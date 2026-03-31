@@ -1,0 +1,70 @@
+import request from '@/utils/request'
+
+export function listPurchaseRequest(query) {
+  return request({
+    url: '/purchase/request/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function getPurchaseRequest(id) {
+  return request({
+    url: '/purchase/request/' + id,
+    method: 'get'
+  })
+}
+
+export function listPurchaseRequestDetail(query) {
+  return request({
+    url: '/purchase/request/detail/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function addPurchaseRequest(data) {
+  return request({
+    url: '/purchase/request',
+    method: 'post',
+    data: data
+  })
+}
+
+export function updatePurchaseRequest(data) {
+  return request({
+    url: '/purchase/request',
+    method: 'put',
+    data: data
+  })
+}
+
+export function delPurchaseRequest(id) {
+  return request({
+    url: '/purchase/request/' + id,
+    method: 'delete'
+  })
+}
+
+export function listMoldForPurchase(query) {
+  return request({
+    url: '/system/mold/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function getMoldBomShortage(moldId) {
+  return request({
+    url: '/system/bom/shortage/' + moldId,
+    method: 'get'
+  })
+}
+
+export function addPurchaseRequestDetail(data) {
+  return request({
+    url: '/purchase/request/detail',
+    method: 'post',
+    data: data
+  })
+}

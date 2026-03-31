@@ -1,0 +1,371 @@
+<template>
+  <div class="app-container">
+    <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
+      <el-form-item label="试模单号" prop="trialNo">
+        <el-input
+          v-model="queryParams.trialNo"
+          placeholder="请输入试模单号"
+          clearable
+          style="width: 200px"
+          @keyup.enter="handleQuery"
+        />
+      </el-form-item>
+      <el-form-item label="模具编号" prop="moldNo">
+        <el-input
+          v-model="queryParams.moldNo"
+          placeholder="请输入模具编号"
+          clearable
+          style="width: 200px"
+          @keyup.enter="handleQuery"
+        />
+      </el-form-item>
+      <el-form-item label="试模类型" prop="trialType">
+        <el-select v-model="queryParams.trialType" placeholder="请选择" clearable style="width: 150px">
+          <el-option label="首次试模" value="first" />
+          <el-option label="改模试模" value="modify" />
+          <el-option label="最终试模" value="final" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="状态" prop="status">
+        <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 150px">
+          <el-option label="待试模" value="pending" />
+          <el-option label="试模中" value="running" />
+          <el-option label="已完成" value="completed" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+        <el-button icon="Refresh" @click="resetQuery">重置</el-button>
+      </el-form-item>
+    </el-form>
+
+    <el-row :gutter="10" class="mb8" style="margin-bottom: 15px;">
+      <el-col :span="1.5">
+        <el-button
+          type="primary"
+          plain
+          icon="Plus"
+          @click="handleAdd"
+          v-hasPermi="['trial:mold:add']"
+        >新增</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button
+          type="danger"
+          plain
+          icon="Delete"
+          :disabled="multiple"
+          @click="handleDelete"
+          v-hasPermi="['trial:mold:remove']"
+        >删除</el-button>
+      </el-col>
+    </el-row>
+
+    <el-table v-loading="loading" :data="trialList" @selection-change="handleSelectionChange">
+      <el-table-column type="selection" width="55" align="center" />
+      <el-table-column label="试模单号" align="center" prop="trialNo" width="180" />
+      <el-table-column label="模具编号" align="center" prop="moldNo" width="150" />
+      <el-table-column label="模具名称" align="center" prop="moldName" :show-overflow-tooltip="true" />
+      <el-table-column label="试模类型" align="center" prop="trialType" width="100">
+        <template #default="scope">
+          <el-tag v-if="scope.row.trialType === 'first'" type="primary">首次试模</el-tag>
+          <el-tag v-else-if="scope.row.trialType === 'modify'" type="warning">改模试模</el-tag>
+          <el-tag v-else-if="scope.row.trialType === 'final'" type="success">最终试模</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="试模机台" align="center" prop="trialMachine" width="120" />
+      <el-table-column label="试模材料" align="center" prop="trialMaterial" width="120" />
+      <el-table-column label="试模数量" align="center" prop="trialQuantity" width="100" />
+      <el-table-column label="试模日期" align="center" prop="trialDate" width="120">
+        <template #default="scope">
+          <span>{{ parseTime(scope.row.trialDate, '{y}-{m}-{d}') }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" align="center" prop="status" width="100">
+        <template #default="scope">
+          <el-tag v-if="scope.row.status === 'pending'" type="info">待试模</el-tag>
+          <el-tag v-else-if="scope.row.status === 'running'" type="warning">试模中</el-tag>
+          <el-tag v-else type="success">已完成</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="试模人" align="center" prop="trialByName" width="100" />
+      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
+        <template #default="scope">
+          <el-tooltip content="编辑" placement="top" v-if="scope.row.status === 'pending'">
+            <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['trial:mold:edit']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="开始试模" placement="top" v-if="scope.row.status === 'pending'">
+            <el-button link type="primary" icon="VideoPlay" @click="handleStart(scope.row)" v-hasPermi="['trial:mold:execute']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="完成试模" placement="top" v-if="scope.row.status === 'running'">
+            <el-button link type="primary" icon="Check" @click="handleComplete(scope.row)" v-hasPermi="['trial:mold:execute']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="删除" placement="top" v-if="scope.row.status === 'pending'">
+            <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['trial:mold:remove']"></el-button>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <pagination
+      v-show="total > 0"
+      :total="total"
+      v-model:page="queryParams.pageNum"
+      v-model:limit="queryParams.pageSize"
+      @pagination="getList"
+    />
+
+    <el-dialog :title="title" v-model="open" width="700px" append-to-body>
+      <el-form ref="trialFormRef" :model="form" :rules="rules" label-width="100px">
+        <el-row>
+          <el-col :span="12">
+            <el-form-item label="模具" prop="moldId">
+              <el-select v-model="form.moldId" placeholder="请选择模具" style="width: 100%" filterable @change="handleMoldChange">
+                <el-option
+                  v-for="item in moldOptions"
+                  :key="item.id"
+                  :label="item.moldNo + ' - ' + item.moldName"
+                  :value="item.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="试模类型" prop="trialType">
+              <el-select v-model="form.trialType" placeholder="请选择" style="width: 100%">
+                <el-option label="首次试模" value="first" />
+                <el-option label="改模试模" value="modify" />
+                <el-option label="最终试模" value="final" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row>
+          <el-col :span="12">
+            <el-form-item label="试模机台" prop="trialMachine">
+              <el-input v-model="form.trialMachine" placeholder="请输入试模机台" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="试模材料" prop="trialMaterial">
+              <el-input v-model="form.trialMaterial" placeholder="请输入试模材料" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row>
+          <el-col :span="12">
+            <el-form-item label="试模数量" prop="trialQuantity">
+              <el-input-number v-model="form.trialQuantity" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="试模日期" prop="trialDate">
+              <el-date-picker
+                v-model="form.trialDate"
+                type="date"
+                placeholder="选择日期"
+                value-format="YYYY-MM-DD"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="缺陷描述" prop="defectDescription">
+          <el-input v-model="form.defectDescription" type="textarea" :rows="3" placeholder="请输入缺陷描述" />
+        </el-form-item>
+        <el-form-item label="改进建议" prop="improvementSuggestion">
+          <el-input v-model="form.improvementSuggestion" type="textarea" :rows="3" placeholder="请输入改进建议" />
+        </el-form-item>
+        <el-form-item label="备注" prop="remark">
+          <el-input v-model="form.remark" type="textarea" placeholder="请输入备注" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitForm">确 定</el-button>
+          <el-button @click="open = false">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup name="TrialMold">
+import { listTrialMold, getTrialMold, addTrialMold, updateTrialMold, delTrialMold, startTrial, completeTrial } from "@/api/production/trialMold";
+import { listMold } from "@/api/system/mold";
+import { parseTime } from "@/utils/ruoyi";
+import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+
+const { proxy } = getCurrentInstance();
+
+const trialList = ref([]);
+const moldOptions = ref([]);
+const open = ref(false);
+const loading = ref(true);
+const showSearch = ref(true);
+const total = ref(0);
+const title = ref("");
+const ids = ref([]);
+const multiple = ref(true);
+
+const data = reactive({
+  queryParams: {
+    pageNum: 1,
+    pageSize: 10,
+    trialNo: undefined,
+    moldNo: undefined,
+    trialType: undefined,
+    status: undefined
+  },
+  form: {}
+});
+
+const { queryParams, form } = toRefs(data);
+
+const rules = {
+  moldId: [
+    { required: true, message: "模具不能为空", trigger: "change" }
+  ],
+  trialType: [
+    { required: true, message: "试模类型不能为空", trigger: "change" }
+  ]
+};
+
+function getList() {
+  loading.value = true;
+  listTrialMold(queryParams.value).then(response => {
+    trialList.value = response.rows;
+    total.value = response.total;
+    loading.value = false;
+  }).catch(() => {
+    loading.value = false;
+  });
+}
+
+function getMoldList() {
+  listMold({ pageNum: 1, pageSize: 1000 }).then(response => {
+    moldOptions.value = response.rows || [];
+  });
+}
+
+function handleQuery() {
+  queryParams.value.pageNum = 1;
+  getList();
+}
+
+function resetQuery() {
+  proxy.resetForm("queryRef");
+  handleQuery();
+}
+
+function handleSelectionChange(selection) {
+  ids.value = selection.map(item => item.id);
+  multiple.value = !selection.length;
+}
+
+function resetForm() {
+  form.value = {
+    id: undefined,
+    moldId: undefined,
+    moldNo: undefined,
+    moldName: undefined,
+    trialType: undefined,
+    trialMachine: undefined,
+    trialMaterial: undefined,
+    trialQuantity: 0,
+    trialDate: undefined,
+    defectDescription: undefined,
+    improvementSuggestion: undefined,
+    remark: undefined
+  };
+  proxy.resetForm("trialFormRef");
+}
+
+function handleAdd() {
+  resetForm();
+  getMoldList();
+  open.value = true;
+  title.value = "新增试模记录";
+}
+
+function handleUpdate(row) {
+  resetForm();
+  getMoldList();
+  getTrialMold(row.id).then(response => {
+    form.value = response;
+    open.value = true;
+    title.value = "修改试模记录";
+  });
+}
+
+function handleMoldChange(moldId) {
+  const mold = moldOptions.value.find(m => m.id === moldId);
+  if (mold) {
+    form.value.moldNo = mold.moldNo;
+    form.value.moldName = mold.moldName;
+  }
+}
+
+function submitForm() {
+  proxy.$refs["trialFormRef"].validate(valid => {
+    if (valid) {
+      if (form.value.id != undefined) {
+        updateTrialMold(form.value).then(response => {
+          ElMessage.success("修改成功");
+          open.value = false;
+          getList();
+        });
+      } else {
+        addTrialMold(form.value).then(response => {
+          ElMessage.success("新增成功");
+          open.value = false;
+          getList();
+        });
+      }
+    }
+  });
+}
+
+function handleStart(row) {
+  ElMessageBox.confirm('确认开始试模?', '提示', {
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    type: 'warning'
+  }).then(function() {
+    return startTrial(row.id);
+  }).then(() => {
+    getList();
+    ElMessage.success("操作成功");
+  }).catch(() => {});
+}
+
+function handleComplete(row) {
+  ElMessageBox.confirm('确认完成试模?', '提示', {
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    type: 'warning'
+  }).then(function() {
+    return completeTrial(row.id);
+  }).then(() => {
+    getList();
+    ElMessage.success("操作成功");
+  }).catch(() => {});
+}
+
+function handleDelete(row) {
+  const trialIds = row.id || ids.value.join(',');
+  ElMessageBox.confirm('是否确认删除选中的试模记录?', '警告', {
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    type: 'warning'
+  }).then(function() {
+    return delTrialMold(trialIds);
+  }).then(() => {
+    getList();
+    ElMessage.success("删除成功");
+  }).catch(() => {});
+}
+
+getList();
+</script>

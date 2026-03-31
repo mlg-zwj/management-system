@@ -1,0 +1,61 @@
+from typing import Any
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from common.vo import PageModel
+from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
+from module_admin.entity.vo.purchase_request_detail_vo import PurchaseRequestDetailModel, PurchaseRequestDetailPageQueryModel
+from utils.page_util import PageUtil
+
+
+class PurchaseRequestDetailDao:
+    """
+    采购申请明细数据库操作层
+    """
+
+    @classmethod
+    async def get_purchase_request_detail_by_id(cls, db: AsyncSession, purchase_request_detail_id: int) -> PurchaseRequestDetail | None:
+        purchase_request_detail_info = (
+            await db.execute(select(PurchaseRequestDetail).where(PurchaseRequestDetail.id == purchase_request_detail_id))
+        ).scalars().first()
+        return purchase_request_detail_info
+
+    @classmethod
+    async def get_purchase_request_detail_list(
+        cls, db: AsyncSession, query_object: PurchaseRequestDetailPageQueryModel, is_page: bool = False
+    ) -> PageModel | list[dict[str, Any]]:
+        query = (
+            select(PurchaseRequestDetail)
+            .where(
+                PurchaseRequestDetail.request_id == query_object.request_id if query_object.request_id is not None else True,
+                PurchaseRequestDetail.material_no.like(f'%{query_object.material_no}%') if query_object.material_no else True,
+                PurchaseRequestDetail.material_name.like(f'%{query_object.material_name}%') if query_object.material_name else True,
+                PurchaseRequestDetail.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
+            )
+            .order_by(PurchaseRequestDetail.id.asc())
+            .distinct()
+        )
+        purchase_request_detail_list: PageModel | list[dict[str, Any]] = await PageUtil.paginate(
+            db, query, query_object.page_num, query_object.page_size, is_page
+        )
+        return purchase_request_detail_list
+
+    @classmethod
+    async def add_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail: PurchaseRequestDetailModel) -> PurchaseRequestDetail:
+        db_purchase_request_detail = PurchaseRequestDetail(
+            **purchase_request_detail.model_dump(exclude={'id'}, exclude_none=True)
+        )
+        db.add(db_purchase_request_detail)
+        await db.flush()
+        return db_purchase_request_detail
+
+    @classmethod
+    async def edit_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail: dict) -> None:
+        await db.execute(
+            update(PurchaseRequestDetail).where(PurchaseRequestDetail.id == purchase_request_detail.get('id')).values(**purchase_request_detail)
+        )
+
+    @classmethod
+    async def delete_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail_ids: list[int]) -> None:
+        await db.execute(delete(PurchaseRequestDetail).where(PurchaseRequestDetail.id.in_(purchase_request_detail_ids)))

@@ -1,0 +1,229 @@
+from typing import Optional
+from sqlalchemy import select, and_, or_
+from sqlalchemy.ext.asyncio import AsyncSession
+from module_admin.entity.do.workflow_do import (
+    ProcessDefinition, NodeDefinition, ProcessInstance, ApprovalRecord, TodoTask
+)
+from module_admin.entity.vo.workflow_vo import (
+    ProcessDefinitionModel, ProcessDefinitionPageQueryModel,
+    NodeDefinitionModel, ProcessInstanceModel, ProcessInstancePageQueryModel,
+    ApprovalRecordModel, TodoTaskModel, TodoTaskPageQueryModel, StartProcessModel, ApproveModel
+)
+from utils.page_util import PageUtil
+from datetime import datetime
+
+
+class WorkflowDao:
+
+    @staticmethod
+    async def get_process_definition_by_id(db: AsyncSession, process_id: int) -> Optional[ProcessDefinition]:
+        result = await db.execute(
+            select(ProcessDefinition).where(
+                and_(ProcessDefinition.id == process_id, ProcessDefinition.is_deleted == 0)
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_process_definition_by_code(db: AsyncSession, process_code: str) -> Optional[ProcessDefinition]:
+        result = await db.execute(
+            select(ProcessDefinition).where(
+                and_(ProcessDefinition.process_code == process_code, ProcessDefinition.is_deleted == 0)
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_process_definition_list(
+        db: AsyncSession,
+        query: ProcessDefinitionPageQueryModel
+    ):
+        conditions = [ProcessDefinition.is_deleted == 0]
+        if query.process_code:
+            conditions.append(ProcessDefinition.process_code.ilike(f'%{query.process_code}%'))
+        if query.process_name:
+            conditions.append(ProcessDefinition.process_name.ilike(f'%{query.process_name}%'))
+        if query.process_type:
+            conditions.append(ProcessDefinition.process_type == query.process_type)
+        if query.status:
+            conditions.append(ProcessDefinition.status == query.status)
+        stmt = select(ProcessDefinition).where(and_(*conditions)).order_by(ProcessDefinition.id.desc())
+        return await PageUtil.paginate(db, stmt, query.page_num, query.page_size, is_page=True)
+
+    @staticmethod
+    async def add_process_definition(db: AsyncSession, process: ProcessDefinition) -> ProcessDefinition:
+        db.add(process)
+        await db.flush()
+        return process
+
+    @staticmethod
+    async def update_process_definition(db: AsyncSession, process: ProcessDefinition) -> ProcessDefinition:
+        process.updated_at = datetime.now()
+        await db.flush()
+        return process
+
+    @staticmethod
+    async def delete_process_definition(db: AsyncSession, process_ids: list[int]):
+        await db.execute(
+            select(ProcessDefinition).where(ProcessDefinition.id.in_(process_ids))
+        )
+        processes = (await db.execute(
+            select(ProcessDefinition).where(ProcessDefinition.id.in_(process_ids))
+        )).scalars().all()
+        for process in processes:
+            process.is_deleted = 1
+            process.updated_at = datetime.now()
+
+    @staticmethod
+    async def get_node_definitions_by_process_id(db: AsyncSession, process_id: int) -> list[NodeDefinition]:
+        result = await db.execute(
+            select(NodeDefinition).where(
+                and_(NodeDefinition.process_id == process_id, NodeDefinition.is_deleted == 0)
+            ).order_by(NodeDefinition.node_order)
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def get_node_definition_by_id(db: AsyncSession, node_id: int) -> Optional[NodeDefinition]:
+        result = await db.execute(
+            select(NodeDefinition).where(NodeDefinition.id == node_id)
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def add_node_definition(db: AsyncSession, node: NodeDefinition) -> NodeDefinition:
+        db.add(node)
+        await db.flush()
+        return node
+
+    @staticmethod
+    async def delete_node_definitions_by_process_id(db: AsyncSession, process_id: int):
+        nodes = (await db.execute(
+            select(NodeDefinition).where(NodeDefinition.process_id == process_id)
+        )).scalars().all()
+        for node in nodes:
+            node.is_deleted = 1
+
+    @staticmethod
+    async def get_process_instance_by_id(db: AsyncSession, instance_id: int) -> Optional[ProcessInstance]:
+        result = await db.execute(
+            select(ProcessInstance).where(
+                and_(ProcessInstance.id == instance_id, ProcessInstance.is_deleted == 0)
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_process_instance_by_business(
+        db: AsyncSession,
+        business_type: str,
+        business_id: int
+    ) -> Optional[ProcessInstance]:
+        result = await db.execute(
+            select(ProcessInstance).where(
+                and_(
+                    ProcessInstance.business_type == business_type,
+                    ProcessInstance.business_id == business_id,
+                    ProcessInstance.is_deleted == 0
+                )
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_process_instance_list(
+        db: AsyncSession,
+        query: ProcessInstancePageQueryModel
+    ):
+        conditions = [ProcessInstance.is_deleted == 0]
+        if query.process_type:
+            conditions.append(ProcessInstance.process_code.ilike(f'%{query.process_type}%'))
+        if query.business_type:
+            conditions.append(ProcessInstance.business_type == query.business_type)
+        if query.status:
+            conditions.append(ProcessInstance.status == query.status)
+        if query.initiator_id:
+            conditions.append(ProcessInstance.initiator_id == query.initiator_id)
+        stmt = select(ProcessInstance).where(and_(*conditions)).order_by(ProcessInstance.id.desc())
+        return await PageUtil.paginate(db, stmt, query.page_num, query.page_size, is_page=True)
+
+    @staticmethod
+    async def add_process_instance(db: AsyncSession, instance: ProcessInstance) -> ProcessInstance:
+        db.add(instance)
+        await db.flush()
+        return instance
+
+    @staticmethod
+    async def update_process_instance(db: AsyncSession, instance: ProcessInstance) -> ProcessInstance:
+        instance.updated_at = datetime.now()
+        await db.flush()
+        return instance
+
+    @staticmethod
+    async def get_approval_records_by_instance_id(db: AsyncSession, instance_id: int) -> list[ApprovalRecord]:
+        result = await db.execute(
+            select(ApprovalRecord).where(ApprovalRecord.instance_id == instance_id).order_by(ApprovalRecord.action_time)
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def add_approval_record(db: AsyncSession, record: ApprovalRecord) -> ApprovalRecord:
+        db.add(record)
+        await db.flush()
+        return record
+
+    @staticmethod
+    async def get_todo_task_by_id(db: AsyncSession, task_id: int) -> Optional[TodoTask]:
+        result = await db.execute(
+            select(TodoTask).where(
+                and_(TodoTask.id == task_id, TodoTask.is_deleted == 0)
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_todo_task_list(
+        db: AsyncSession,
+        query: TodoTaskPageQueryModel
+    ):
+        conditions = [TodoTask.is_deleted == 0]
+        if query.business_type:
+            conditions.append(TodoTask.business_type == query.business_type)
+        if query.status:
+            conditions.append(TodoTask.status == query.status)
+        if query.assignee_id:
+            conditions.append(TodoTask.assignee_id == query.assignee_id)
+        stmt = select(TodoTask).where(and_(*conditions)).order_by(TodoTask.created_at.desc())
+        return await PageUtil.paginate(db, stmt, query.page_num, query.page_size, is_page=True)
+
+    @staticmethod
+    async def get_pending_tasks_by_instance(db: AsyncSession, instance_id: int) -> list[TodoTask]:
+        result = await db.execute(
+            select(TodoTask).where(
+                and_(TodoTask.instance_id == instance_id, TodoTask.status == 'pending', TodoTask.is_deleted == 0)
+            )
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def add_todo_task(db: AsyncSession, task: TodoTask) -> TodoTask:
+        db.add(task)
+        await db.flush()
+        return task
+
+    @staticmethod
+    async def update_todo_task(db: AsyncSession, task: TodoTask) -> TodoTask:
+        task.updated_at = datetime.now()
+        await db.flush()
+        return task
+
+    @staticmethod
+    async def cancel_todo_tasks_by_instance(db: AsyncSession, instance_id: int):
+        tasks = (await db.execute(
+            select(TodoTask).where(
+                and_(TodoTask.instance_id == instance_id, TodoTask.status == 'pending', TodoTask.is_deleted == 0)
+            )
+        )).scalars().all()
+        for task in tasks:
+            task.status = 'cancelled'
+            task.updated_at = datetime.now()

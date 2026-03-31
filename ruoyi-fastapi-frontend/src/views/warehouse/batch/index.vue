@@ -1,0 +1,174 @@
+<template>
+  <div class="app-container">
+    <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
+      <el-form-item label="批次号" prop="batchNo">
+        <el-input
+          v-model="queryParams.batchNo"
+          placeholder="请输入批次号"
+          clearable
+          style="width: 200px"
+          @keyup.enter="handleQuery"
+        />
+      </el-form-item>
+      <el-form-item label="物料名称" prop="materialName">
+        <el-input
+          v-model="queryParams.materialName"
+          placeholder="请输入物料名称"
+          clearable
+          style="width: 200px"
+          @keyup.enter="handleQuery"
+        />
+      </el-form-item>
+      <el-form-item label="状态" prop="status">
+        <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 150px">
+          <el-option label="可用" value="available" />
+          <el-option label="锁定" value="locked" />
+          <el-option label="耗尽" value="depleted" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+        <el-button icon="Refresh" @click="resetQuery">重置</el-button>
+      </el-form-item>
+    </el-form>
+
+    <el-table v-loading="loading" :data="batchList">
+      <el-table-column label="批次号" align="center" prop="batchNo" width="150" />
+      <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
+      <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
+      <el-table-column label="规格型号" align="center" prop="specification" width="150" />
+      <el-table-column label="单位" align="center" prop="unit" width="80" />
+      <el-table-column label="批次数量" align="center" prop="quantity" width="100" />
+      <el-table-column label="剩余数量" align="center" prop="remainingQuantity" width="100">
+        <template #default="scope">
+          <el-tag :type="scope.row.remainingQuantity > 0 ? 'success' : 'danger'" size="small">
+            {{ scope.row.remainingQuantity }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="单价" align="center" prop="unitPrice" width="100" />
+      <el-table-column label="供应商" align="center" prop="partnerName" :show-overflow-tooltip="true" />
+      <el-table-column label="供应商批次号" align="center" prop="supplierBatchNo" width="120" />
+      <el-table-column label="入库单号" align="center" prop="inboundNo" width="150" />
+      <el-table-column label="存放仓库" align="center" prop="warehouse" width="100" />
+      <el-table-column label="存放位置" align="center" prop="location" width="100" />
+      <el-table-column label="生产日期" align="center" prop="productionDate" width="120">
+        <template #default="scope">
+          <span>{{ parseTime(scope.row.productionDate, '{y}-{m}-{d}') }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="有效期" align="center" prop="expiryDate" width="120">
+        <template #default="scope">
+          <span>{{ parseTime(scope.row.expiryDate, '{y}-{m}-{d}') }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" align="center" prop="status" width="100">
+        <template #default="scope">
+          <el-tag v-if="scope.row.status === 'available'" type="success">可用</el-tag>
+          <el-tag v-else-if="scope.row.status === 'locked'" type="warning">锁定</el-tag>
+          <el-tag v-else type="danger">耗尽</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" align="center" width="100" class-name="small-padding fixed-width">
+        <template #default="scope">
+          <el-tooltip content="详情" placement="top">
+            <el-button link type="primary" icon="View" @click="handleDetail(scope.row)" v-hasPermi="['material:batch:query']"></el-button>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <pagination
+      v-show="total > 0"
+      :total="total"
+      v-model:page="queryParams.pageNum"
+      v-model:limit="queryParams.pageSize"
+      @pagination="getList"
+    />
+
+    <el-dialog :title="title" v-model="open" width="600px" append-to-body>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="批次号">{{ detailForm.batchNo }}</el-descriptions-item>
+        <el-descriptions-item label="物料编号">{{ detailForm.materialNo }}</el-descriptions-item>
+        <el-descriptions-item label="物料名称">{{ detailForm.materialName }}</el-descriptions-item>
+        <el-descriptions-item label="规格型号">{{ detailForm.specification }}</el-descriptions-item>
+        <el-descriptions-item label="单位">{{ detailForm.unit }}</el-descriptions-item>
+        <el-descriptions-item label="批次数量">{{ detailForm.quantity }}</el-descriptions-item>
+        <el-descriptions-item label="剩余数量">{{ detailForm.remainingQuantity }}</el-descriptions-item>
+        <el-descriptions-item label="单价">{{ detailForm.unitPrice }}</el-descriptions-item>
+        <el-descriptions-item label="供应商">{{ detailForm.partnerName }}</el-descriptions-item>
+        <el-descriptions-item label="供应商批次号">{{ detailForm.supplierBatchNo }}</el-descriptions-item>
+        <el-descriptions-item label="存放仓库">{{ detailForm.warehouse }}</el-descriptions-item>
+        <el-descriptions-item label="存放位置">{{ detailForm.location }}</el-descriptions-item>
+        <el-descriptions-item label="生产日期">{{ parseTime(detailForm.productionDate, '{y}-{m}-{d}') }}</el-descriptions-item>
+        <el-descriptions-item label="有效期">{{ parseTime(detailForm.expiryDate, '{y}-{m}-{d}') }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag v-if="detailForm.status === 'available'" type="success">可用</el-tag>
+          <el-tag v-else-if="detailForm.status === 'locked'" type="warning">锁定</el-tag>
+          <el-tag v-else type="danger">耗尽</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="备注">{{ detailForm.remark }}</el-descriptions-item>
+      </el-descriptions>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup name="MaterialBatch">
+import { listMaterialBatch, getMaterialBatch } from "@/api/material/batch";
+import { parseTime } from "@/utils/ruoyi";
+import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
+import { ElMessage } from 'element-plus';
+
+const { proxy } = getCurrentInstance();
+
+const batchList = ref([]);
+const open = ref(false);
+const loading = ref(true);
+const showSearch = ref(true);
+const total = ref(0);
+const title = ref("");
+const detailForm = ref({});
+
+const data = reactive({
+  queryParams: {
+    pageNum: 1,
+    pageSize: 10,
+    batchNo: undefined,
+    materialName: undefined,
+    status: undefined
+  }
+});
+
+const { queryParams } = toRefs(data);
+
+function getList() {
+  loading.value = true;
+  listMaterialBatch(queryParams.value).then(response => {
+    batchList.value = response.rows;
+    total.value = response.total;
+    loading.value = false;
+  }).catch(() => {
+    loading.value = false;
+  });
+}
+
+function handleQuery() {
+  queryParams.value.pageNum = 1;
+  getList();
+}
+
+function resetQuery() {
+  proxy.resetForm("queryRef");
+  handleQuery();
+}
+
+function handleDetail(row) {
+  getMaterialBatch(row.id).then(response => {
+    detailForm.value = response;
+    open.value = true;
+    title.value = "物料批次详情";
+  });
+}
+
+getList();
+</script>

@@ -1,0 +1,116 @@
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from common.vo import PageModel
+from module_admin.entity.do.mold_do import Mold, MoldAmount
+from module_admin.entity.vo.mold_vo import MoldAmountModel, MoldModel, MoldPageQueryModel
+from utils.page_util import PageUtil
+
+
+class MoldDao:
+    @classmethod
+    async def get_mold_by_id(cls, db: AsyncSession, mold_id: int) -> Mold | None:
+        return (await db.execute(select(Mold).where(Mold.id == mold_id))).scalars().first()
+
+    @classmethod
+    async def get_mold_list(
+        cls, db: AsyncSession, query_object: MoldPageQueryModel, is_page: bool = False
+    ) -> PageModel | list[Mold]:
+        query = (
+            select(Mold)
+            .where(
+                Mold.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
+                Mold.mold_name.like(f'%{query_object.mold_name}%') if query_object.mold_name else True,
+                Mold.project_id == query_object.project_id if query_object.project_id is not None else True,
+                Mold.project_no.like(f'%{query_object.project_no}%') if query_object.project_no else True,
+                Mold.status == query_object.status if query_object.status else True,
+                Mold.is_deleted == 0 if query_object.is_deleted is None else Mold.is_deleted == query_object.is_deleted,
+            )
+            .order_by(Mold.id.desc())
+            .distinct()
+        )
+        return await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size, is_page)
+
+    @classmethod
+    async def add_mold_dao(cls, db: AsyncSession, mold: MoldModel) -> Mold:
+        db_mold = Mold(**mold.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True))
+        db.add(db_mold)
+        await db.flush()
+        return db_mold
+
+    @classmethod
+    async def edit_mold_dao(cls, db: AsyncSession, mold: dict) -> None:
+        await db.execute(update(Mold).where(Mold.id == mold.get('id')).values(**mold))
+
+    @classmethod
+    async def delete_mold_dao(cls, db: AsyncSession, mold_ids: list[int]) -> None:
+        await db.execute(delete(Mold).where(Mold.id.in_(mold_ids)))
+
+    @classmethod
+    async def get_molds_by_project_id(cls, db: AsyncSession, project_id: int) -> list[Mold]:
+        query = select(Mold).where(Mold.project_id == project_id, Mold.is_deleted == 0)
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    async def get_molds_by_project_ids(cls, db: AsyncSession, project_ids: list[int]) -> list[Mold]:
+        if not project_ids:
+            return []
+        query = select(Mold).where(Mold.project_id.in_(project_ids)).order_by(Mold.id.desc())
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    async def get_mold_amount(cls, db: AsyncSession, mold_id: int) -> MoldAmount | None:
+        query = select(MoldAmount).where(MoldAmount.mold_id == mold_id, MoldAmount.is_deleted == 0)
+        return (await db.execute(query)).scalars().first()
+
+    @classmethod
+    async def get_mold_amount_list_by_mold_id(cls, db: AsyncSession, mold_id: int) -> list[MoldAmount]:
+        query = (
+            select(MoldAmount)
+            .where(MoldAmount.mold_id == mold_id, MoldAmount.is_deleted == 0)
+            .order_by(MoldAmount.id)
+        )
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    async def get_mold_amount_list(cls, db: AsyncSession, project_id: int) -> list[MoldAmount]:
+        query = (
+            select(MoldAmount)
+            .where(MoldAmount.project_id == project_id, MoldAmount.is_deleted == 0)
+            .order_by(MoldAmount.id)
+        )
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    async def add_mold_amount_dao(cls, db: AsyncSession, amount: MoldAmountModel) -> MoldAmount:
+        db_amount = MoldAmount(**amount.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True))
+        db.add(db_amount)
+        await db.flush()
+        return db_amount
+
+    @classmethod
+    async def edit_mold_amount_dao(cls, db: AsyncSession, amount: dict) -> None:
+        await db.execute(update(MoldAmount).where(MoldAmount.id == amount.get('id')).values(**amount))
+
+    @classmethod
+    async def delete_mold_amount_dao(cls, db: AsyncSession, amount_id: int) -> None:
+        await db.execute(update(MoldAmount).where(MoldAmount.id == amount_id).values(is_deleted=1))
+
+    @classmethod
+    async def delete_mold_amounts_by_relation_ids(
+        cls,
+        db: AsyncSession,
+        contract_ids: list[int] | None = None,
+        project_ids: list[int] | None = None,
+        mold_ids: list[int] | None = None,
+    ) -> None:
+        conditions = []
+        if contract_ids:
+            conditions.append(MoldAmount.contract_id.in_(contract_ids))
+        if project_ids:
+            conditions.append(MoldAmount.project_id.in_(project_ids))
+        if mold_ids:
+            conditions.append(MoldAmount.mold_id.in_(mold_ids))
+        if not conditions:
+            return
+        await db.execute(delete(MoldAmount).where(or_(*conditions)))

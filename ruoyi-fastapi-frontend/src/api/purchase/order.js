@@ -1,0 +1,39 @@
+import request from '@/utils/request'
+
+export function listPurchaseOrder(query) {
+  return request({
+    url: '/purchase/order/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function getPurchaseOrder(id) {
+  return request({
+    url: '/purchase/order/' + id,
+    method: 'get'
+  })
+}
+
+export function addPurchaseOrder(data) {
+  return request({
+    url: '/purchase/order',
+    method: 'post',
+    data: data
+  })
+}
+
+export function updatePurchaseOrder(data) {
+  return request({
+    url: '/purchase/order',
+    method: 'put',
+    data: data
+  })
+}
+
+export function delPurchaseOrder(id) {
+  return request({
+    url: '/purchase/order/' + id,
+    method: 'delete'
+  })
+}
