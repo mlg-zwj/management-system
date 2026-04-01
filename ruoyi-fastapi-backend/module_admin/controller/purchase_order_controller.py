@@ -10,14 +10,16 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import PageResponseModel, ResponseBaseModel, DynamicResponseModel
+from common.vo import PageResponseModel, ResponseBaseModel, DynamicResponseModel, DataResponseModel
 from module_admin.entity.vo.purchase_order_vo import (
     PurchaseOrderModel,
     PurchaseOrderPageQueryModel,
     DeletePurchaseOrderModel,
 )
+from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
+from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -61,8 +63,8 @@ async def add_purchase_order(
 ) -> Response:
     add_purchase_order.created_by = current_user.user.user_id
     add_purchase_order.created_at = datetime.now()
-    add_purchase_order.buyer_id = current_user.user.user_id
-    add_purchase_order.buyer_name = current_user.user.nick_name
+    add_purchase_order.buyer_id = add_purchase_order.buyer_id or current_user.user.user_id
+    add_purchase_order.buyer_name = add_purchase_order.buyer_name or current_user.user.nick_name
     await PurchaseOrderService.add_purchase_order_services(query_db, add_purchase_order)
     logger.info('新增采购订单成功')
     return ResponseUtil.success(msg='新增成功')
@@ -109,6 +111,23 @@ async def delete_purchase_order(
     await PurchaseOrderService.delete_purchase_order_services(query_db, delete_purchase_order)
     logger.info('删除采购订单成功')
     return ResponseUtil.success(msg='删除成功')
+
+
+@purchase_order_controller.get(
+    '/detail/list/{order_id}',
+    summary='根据订单ID获取采购订单明细接口',
+    description='用于根据订单ID获取采购订单明细列表',
+    response_model=DataResponseModel[list[PurchaseOrderDetailModel]],
+    dependencies=[UserInterfaceAuthDependency('purchase:order:list')],
+)
+async def get_purchase_order_detail_list(
+    request: Request,
+    order_id: Annotated[int, Path(description='采购订单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()]
+) -> Response:
+    detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(query_db, order_id)
+    logger.info('获取采购订单明细列表成功')
+    return ResponseUtil.success(data=detail_list)
 
 
 @purchase_order_controller.get(

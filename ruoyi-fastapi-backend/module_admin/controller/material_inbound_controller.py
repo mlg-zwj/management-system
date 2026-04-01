@@ -119,6 +119,6 @@ async def query_detail_material_inbound(
     material_inbound_id: Annotated[int, Path(description='物料入库ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()]
 ) -> Response:
-    material_inbound = await MaterialInboundService.get_material_inbound_detail_services(query_db, material_inbound_id)
+    material_inbound = await MaterialInboundService.get_material_inbound_with_detail_services(query_db, material_inbound_id)
     logger.info('获取物料入库详情成功')
     return ResponseUtil.success(data=material_inbound)

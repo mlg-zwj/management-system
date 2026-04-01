@@ -18,12 +18,29 @@ class MaterialCheckRecordDao:
     物料齐套检查记录数据库操作层
     """
 
+    @staticmethod
+    def _normalize_record_time(record: MaterialCheckRecord | dict[str, Any]) -> MaterialCheckRecord | dict[str, Any]:
+        if isinstance(record, dict):
+            check_time = record.get('checkTime') or record.get('check_time')
+            created_at = record.get('createdAt') or record.get('created_at')
+            year = getattr(check_time, 'year', None)
+            if check_time is None or (year is not None and year <= 1970):
+                record['checkTime'] = created_at
+                record['check_time'] = created_at
+            return record
+
+        check_time = getattr(record, 'check_time', None)
+        created_at = getattr(record, 'created_at', None)
+        if check_time is None or getattr(check_time, 'year', 1971) <= 1970:
+            record.check_time = created_at
+        return record
+
     @classmethod
     async def get_record_by_id(cls, db: AsyncSession, record_id: int) -> MaterialCheckRecord | None:
         record_info = (
             await db.execute(select(MaterialCheckRecord).where(MaterialCheckRecord.id == record_id))
         ).scalars().first()
-        return record_info
+        return cls._normalize_record_time(record_info) if record_info else None
 
     @classmethod
     async def get_record_list(
@@ -45,6 +62,10 @@ class MaterialCheckRecordDao:
         record_list: PageModel | list[dict[str, Any]] = await PageUtil.paginate(
             db, query, query_object.page_num, query_object.page_size, is_page
         )
+        if hasattr(record_list, 'rows'):
+          record_list.rows = [cls._normalize_record_time(item) for item in record_list.rows]
+        elif isinstance(record_list, list):
+          record_list = [cls._normalize_record_time(item) for item in record_list]
         return record_list
 
     @classmethod

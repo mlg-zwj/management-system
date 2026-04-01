@@ -295,7 +295,7 @@ async def download_excel(
     summary='预览Excel文件内容',
     description='预览Excel文件内容（返回JSON格式）',
     response_model=DynamicResponseModel,
-    dependencies=[UserInterfaceAuthDependency('system:contract:list')],
+    dependencies=[UserInterfaceAuthDependency('system:contract:query')],
 )
 async def preview_excel(
     request: Request,

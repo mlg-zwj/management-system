@@ -3,6 +3,8 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
+
 
 class PurchaseOrderModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
@@ -30,6 +32,7 @@ class PurchaseOrderModel(BaseModel):
     is_deleted: int | None = Field(default=None, description='软删除标记')
     created_by: int | None = Field(default=None, description='创建人')
     updated_by: int | None = Field(default=None, description='更新人')
+    detail_list: list[PurchaseOrderDetailModel] | None = Field(default=None, description='采购订单明细列表')
 
 
 class PurchaseOrderQueryModel(PurchaseOrderModel):

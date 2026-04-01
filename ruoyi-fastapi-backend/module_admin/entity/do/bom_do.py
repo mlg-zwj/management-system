@@ -19,6 +19,7 @@ class Bom(Base):
     unit = Column(String(20), nullable=True, default='', comment='单位')
     stock_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment='库存数量')
     shortage_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment='缺料数量')
+    allocated_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment='已分配数量')
     is_purchased = Column(SmallInteger, nullable=True, default=0, comment='是否已采购')
     purchase_id = Column(BigInteger, nullable=True, comment='采购单ID')
     expected_date = Column(Date, nullable=True, comment='预计到货日期')

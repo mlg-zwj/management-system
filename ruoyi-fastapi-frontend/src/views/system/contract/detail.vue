@@ -645,6 +645,7 @@ import { RefreshRight, Plus, View, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import FileUpload from '@/components/FileUpload'
 import { getContract, getContractByNo, listContractChange, previewContractAttachment, addContractChange, updateContractChange, delContractChange, getContractChange, listPaymentPlan, addPaymentPlan, updatePaymentPlan, delPaymentPlan, listPaymentRecord, addPaymentRecord, updatePaymentRecord, delPaymentRecord } from '@/api/system/contract'
+import { previewExcel } from '@/api/system/pdfImport'
 import { addProject, listProject, updateProject, delProject, getProject } from '@/api/system/project'
 import { getProjectProgress } from '@/api/system/projectNode'
 import {
@@ -1291,6 +1292,18 @@ function attachmentCount(value) {
   return parseAttachmentList(value).length
 }
 
+function getImportedExcelFilename(resource) {
+  const match = String(resource || '').match(/\/system\/contract\/pdf\/excel\/([^/?#]+)/i)
+  if (!match?.[1]) {
+    return ''
+  }
+  try {
+    return decodeURIComponent(match[1])
+  } catch (_error) {
+    return match[1]
+  }
+}
+
 function viewChangeAttachments(fileUrl) {
   const attachmentList = parseAttachmentList(fileUrl)
   if (!attachmentList.length) {
@@ -1342,6 +1355,20 @@ async function openAttachmentPreview(attachment) {
   attachmentPreviewLoading.value = true
   resetAttachmentPreview()
   try {
+    const importedExcelFilename = getImportedExcelFilename(resource)
+    if (importedExcelFilename) {
+      try {
+        attachmentPreviewTitle.value = attachment?.name || extractFileName(resource) || '文件预览'
+        attachmentPreviewType.value = 'excel'
+        attachmentPreviewSheets.value = dataOf(await previewExcel(importedExcelFilename))
+        attachmentPreviewActiveSheet.value = Object.keys(attachmentPreviewSheets.value)[0] || ''
+        attachmentPreviewVisible.value = true
+        return true
+      } catch (_excelPreviewError) {
+        resetAttachmentPreview()
+      }
+    }
+
     const previewResult = dataOf(await previewContractAttachment(resource))
     if (!previewResult?.type || previewResult.type === 'direct') {
       return openAttachment({

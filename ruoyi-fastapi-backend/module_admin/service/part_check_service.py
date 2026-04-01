@@ -30,13 +30,13 @@ class PartCheckService:
     @classmethod
     async def check_part_complete_services(cls, db: AsyncSession, mold_id: int, checker_id: int, checker_name: str) -> PartCheckRecord:
         from module_admin.dao.part_dao import PartDao
-        from module_admin.dao.work_report_dao import WorkReportDao
+        from module_admin.dao.mold_dao import MoldDao
+        from module_admin.entity.vo.part_vo import PartPageQueryModel
 
-        part_list = await PartDao.get_part_list(db, mold_id=mold_id, is_page=False)
+        part_query = PartPageQueryModel(mold_id=mold_id, page_num=1, page_size=1000)
+        part_list = await PartDao.get_part_list(db, part_query, is_page=False)
 
         check_no = f'PC{datetime.now().strftime("%Y%m%d%H%M%S")}'
-
-        from module_admin.dao.mold_dao import MoldDao
         mold = await MoldDao.get_mold_by_id(db, mold_id)
 
         record = PartCheckRecord(
@@ -62,19 +62,24 @@ class PartCheckService:
         details = []
 
         for part in part_list if isinstance(part_list, list) else []:
-            total_ops = part.get('total_operations', 0) or 0
-            completed_ops = part.get('completed_operations', 0) or 0
+            part_id = getattr(part, 'id', None)
+            part_no = getattr(part, 'part_no', None)
+            part_name = getattr(part, 'part_name', None)
+            process_id = getattr(part, 'process_id', None)
+            process_name = getattr(part, 'process_name', None)
+            total_ops = int(getattr(part, 'quantity', 0) or 0)
+            completed_ops = int(getattr(part, 'completed_quantity', 0) or 0)
             progress = int((completed_ops / total_ops) * 100) if total_ops > 0 else 0
             is_complete = 1 if progress >= 100 else 0
 
             detail = PartCheckDetail(
                 record_id=saved_record.id,
                 check_no=check_no,
-                part_id=part.get('id'),
-                part_no=part.get('part_no'),
-                part_name=part.get('part_name'),
-                process_id=part.get('process_id'),
-                process_name=part.get('process_name'),
+                part_id=part_id,
+                part_no=part_no,
+                part_name=part_name,
+                process_id=process_id,
+                process_name=process_name,
                 total_operations=total_ops,
                 completed_operations=completed_ops,
                 progress=progress,
@@ -100,6 +105,14 @@ class PartCheckService:
         saved_record.status = 1
         saved_record.check_result = 1 if incomplete_count == 0 else 0
         saved_record.updated_at = datetime.now()
+
+        is_complete = 1 if incomplete_count == 0 else 0
+        await MoldDao.edit_mold_dao(db, {
+            'id': mold_id,
+            'part_complete': is_complete,
+            'part_complete_date': datetime.now() if is_complete == 1 else None,
+            'updated_at': datetime.now()
+        })
 
         await db.commit()
         await db.refresh(saved_record)

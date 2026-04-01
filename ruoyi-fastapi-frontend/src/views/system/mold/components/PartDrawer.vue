@@ -65,6 +65,15 @@
 
       <el-row :gutter="20">
         <el-col :span="12">
+          <el-form-item label="零件状态" prop="status">
+            <el-select v-model="form.status" placeholder="请选择零件状态" style="width: 100%">
+              <el-option label="待加工" value="pending" />
+              <el-option label="加工中" value="machining" />
+              <el-option label="已完成" value="completed" />
+            </el-select>
+          </el-form-item>
+        </el-col>
+        <el-col :span="12">
           <el-form-item label="材质" prop="material">
             <el-input v-model="form.material" placeholder="请输入材质" />
           </el-form-item>
@@ -218,6 +227,7 @@ function newForm() {
     width: undefined,
     height: undefined,
     quantity: 1,
+    status: 'pending',
   }
 }
 
@@ -246,6 +256,7 @@ function normalize(src = {}) {
     width: num(src.width ?? src.short),
     height: num(src.height ?? src.high),
     quantity: num(src.quantity) ?? 1,
+    status: src.status ?? 'pending',
   }
 }
 

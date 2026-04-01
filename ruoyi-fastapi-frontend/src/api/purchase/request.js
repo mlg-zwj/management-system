@@ -68,3 +68,24 @@ export function addPurchaseRequestDetail(data) {
     data: data
   })
 }
+
+export function delPurchaseRequestDetail(id) {
+  return request({
+    url: '/purchase/request/detail/' + id,
+    method: 'delete'
+  })
+}
+
+export function approvePurchaseRequest(id) {
+  return request({
+    url: '/purchase/request/approve/' + id,
+    method: 'put'
+  })
+}
+
+export function cancelPurchaseRequest(id) {
+  return request({
+    url: '/purchase/request/cancel/' + id,
+    method: 'put'
+  })
+}

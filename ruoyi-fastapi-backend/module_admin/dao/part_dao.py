@@ -23,6 +23,17 @@ class PartDao:
         return part_info
 
     @classmethod
+    async def get_part_by_part_no(cls, db: AsyncSession, part_no: str) -> Part | None:
+        """
+        根据零件编号获取零件信息
+        """
+        if not part_no:
+            return None
+        return (
+            await db.execute(select(Part).where(Part.part_no == part_no, Part.is_deleted == 0))
+        ).scalars().first()
+
+    @classmethod
     async def get_part_list_by_ids(cls, db: AsyncSession, part_ids: list[int]) -> list[Part]:
         """
         根据零件ID列表获取零件信息

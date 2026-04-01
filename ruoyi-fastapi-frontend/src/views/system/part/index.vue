@@ -51,6 +51,9 @@
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['system:part:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
+        <el-button type="warning" plain icon="Upload" @click="handleOpenImport" v-hasPermi="['system:part:add']">Excel导入</el-button>
+      </el-col>
+      <el-col :span="1.5">
         <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:part:remove']">删除</el-button>
       </el-col>
       <el-col :span="1.5">
@@ -162,7 +165,17 @@
             </el-form-item>
           </el-col>
         </el-row>
+
         <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="零件状态" prop="status">
+              <el-select v-model="form.status" placeholder="请选择零件状态" style="width: 100%">
+                <el-option label="待加工" value="pending" />
+                <el-option label="加工中" value="machining" />
+                <el-option label="已完成" value="completed" />
+              </el-select>
+            </el-form-item>
+          </el-col>
           <el-col :span="12">
             <el-form-item label="材质" prop="material">
               <el-input v-model="form.material" placeholder="请输入材质" />
@@ -238,6 +251,42 @@
       </template>
     </el-dialog>
 
+    <el-dialog title="导入零件报价单" v-model="importOpen" width="620px" append-to-body>
+      <el-form ref="importRef" :model="importForm" :rules="importRules" label-width="100px">
+        <el-form-item label="关联模具" prop="moldId">
+          <el-select v-model="importForm.moldId" placeholder="请选择模具" style="width: 100%" filterable clearable>
+            <el-option v-for="item in moldOptions" :key="item.id" :label="moldOptionLabel(item)" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="Excel文件" prop="file">
+          <el-upload
+            ref="partUploadRef"
+            drag
+            :auto-upload="false"
+            :show-file-list="true"
+            :limit="1"
+            accept=".xlsx,.xls"
+            :on-change="handleImportFileChange"
+            :on-exceed="handleImportFileExceed"
+            :file-list="importFileList"
+          >
+            <div class="el-upload__text">将 Excel 文件拖到这里，或 <em>点击选择文件</em></div>
+            <template #tip>
+              <div class="el-upload__tip">仅支持报价单 Excel（.xlsx / .xls），导入字段为：零件名称、编号、材质、长宽厚、数量、重量。</div>
+            </template>
+          </el-upload>
+          <div v-if="importFileName" class="import-tip">当前文件：{{ importFileName }}</div>
+        </el-form-item>
+        <el-alert title="本次导入仅生成零件基础资料，不会在导入时自动绑定物料库；材质会先作为零件属性保存。" type="info" :closable="false" show-icon />
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :loading="importLoading" @click="submitImport">上传并导入</el-button>
+          <el-button @click="cancelImport">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
     <el-dialog title="发起整修单" v-model="launchRepairOpen" width="520px" append-to-body>
       <el-form ref="launchRepairRef" :model="launchRepairForm" :rules="launchRepairRules" label-width="100px">
         <el-form-item label="零件" prop="partId">
@@ -261,13 +310,15 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addPart, delPart, getPart, listPart, updatePart } from "@/api/system/part";
+import { addPart, delPart, getPart, importPart, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
 import { addRepair as createRepairOrder } from "@/api/system/repair";
 import { listProcess } from "@/api/system/process";
 
 const queryRef = ref();
 const partRef = ref();
+const importRef = ref();
+const partUploadRef = ref();
 const launchRepairRef = ref();
 const partList = ref([]);
 const partOptions = ref([]);
@@ -275,7 +326,9 @@ const moldOptions = ref([]);
 const processOptions = ref([]);
 const open = ref(false);
 const launchRepairOpen = ref(false);
+const importOpen = ref(false);
 const loading = ref(false);
+const importLoading = ref(false);
 const showSearch = ref(true);
 const ids = ref([]);
 const rows = ref([]);
@@ -287,7 +340,11 @@ const router = useRouter();
 
 const queryParams = ref(newQuery());
 const form = ref(newForm());
+const importForm = ref(newImportForm());
 const launchRepairForm = ref(newLaunchRepairForm());
+const importRawFile = ref(null);
+const importFileName = ref("");
+const importFileList = ref([]);
 
 const rules = {
   moldId: [{ required: true, message: "请选择关联模具", trigger: "change" }],
@@ -297,6 +354,10 @@ const rules = {
 
 const launchRepairRules = {
   partId: [{ required: true, message: "请选择零件", trigger: "change" }],
+};
+
+const importRules = {
+  moldId: [{ required: true, message: "请选择关联模具", trigger: "change" }],
 };
 
 const selectedMoldNo = computed(() => {
@@ -336,12 +397,19 @@ function newForm() {
     width: undefined,
     height: undefined,
     quantity: 1,
+    status: 'pending',
   };
 }
 
 function newLaunchRepairForm() {
   return {
     partId: undefined,
+  };
+}
+
+function newImportForm() {
+  return {
+    moldId: undefined,
   };
 }
 
@@ -376,6 +444,7 @@ function normalize(src = {}) {
     width: num(src.width),
     height: num(src.height),
     quantity: num(src.quantity) ?? 1,
+    status: src.status ?? 'pending',
   };
 }
 
@@ -487,12 +556,27 @@ function resetLaunchRepairForm() {
   launchRepairForm.value = newLaunchRepairForm();
 }
 
+function resetImportForm() {
+  importRef.value?.resetFields();
+  importForm.value = newImportForm();
+  importRawFile.value = null;
+  importFileName.value = "";
+  importFileList.value = [];
+  partUploadRef.value?.clearFiles();
+}
+
 async function handleAdd() {
   resetForm();
   await loadMoldOptions();
   await loadProcessOptions();
   title.value = "新增零件";
   open.value = true;
+}
+
+async function handleOpenImport() {
+  resetImportForm();
+  await loadMoldOptions();
+  importOpen.value = true;
 }
 
 function handleMoldChange(value) {
@@ -576,6 +660,11 @@ function cancel() {
   resetForm();
 }
 
+function cancelImport() {
+  importOpen.value = false;
+  resetImportForm();
+}
+
 function handleDetail(row) {
   router.push({ path: '/system/part-detail/index/' + row.id });
 }
@@ -583,6 +672,43 @@ function handleDetail(row) {
 function cancelLaunchRepair() {
   launchRepairOpen.value = false;
   resetLaunchRepairForm();
+}
+
+function handleImportFileChange(uploadFile, uploadFiles) {
+  importRawFile.value = uploadFile.raw || uploadFile;
+  importFileName.value = uploadFile.name;
+  importFileList.value = uploadFiles.slice(-1);
+}
+
+function handleImportFileExceed(files) {
+  partUploadRef.value?.clearFiles();
+  const file = files[0];
+  importRawFile.value = file;
+  importFileName.value = file.name;
+  importFileList.value = [{ name: file.name, raw: file }];
+}
+
+function submitImport() {
+  importRef.value?.validate(async (valid) => {
+    if (!valid) return;
+    if (!importRawFile.value) {
+      ElMessage.warning("请先选择 Excel 文件");
+      return;
+    }
+    importLoading.value = true;
+    try {
+      const res = await importPart(importRawFile.value, importForm.value.moldId);
+      const result = res?.data || {};
+      ElMessage.success(`导入成功：共 ${result.totalCount || 0} 条，新增 ${result.createCount || 0} 条，更新 ${result.updateCount || 0} 条`);
+      importOpen.value = false;
+      resetImportForm();
+      getList();
+    } catch (error) {
+      ElMessage.error(`导入失败：${error.message || "未知错误"}`);
+    } finally {
+      importLoading.value = false;
+    }
+  });
 }
 
 function submitLaunchRepair() {

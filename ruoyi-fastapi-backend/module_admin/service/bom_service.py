@@ -1,13 +1,19 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from common.vo import PageModel
+from exceptions.exception import ServiceException
 from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.material_dao import MaterialDao
-from module_admin.entity.do.bom_do import Bom
-from module_admin.entity.vo.bom_vo import (
-    BomModel,
-    BomPageQueryModel,
-    DeleteBomModel,
-)
+from module_admin.dao.mold_dao import MoldDao
+from module_admin.dao.part_dao import PartDao
+from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel, DeleteBomModel
+
 
 class BomService:
     """
@@ -15,19 +21,213 @@ class BomService:
     """
 
     @staticmethod
-    def _fill_material_fields_from_master(bom: dict, material) -> None:
-        if not material:
+    def _to_decimal(value) -> Decimal:
+        if value is None or value == '':
+            return Decimal('0')
+        if isinstance(value, Decimal):
+            return value
+        return Decimal(str(value))
+
+    @classmethod
+    async def sync_bom_shortage_by_bom_ids(
+        cls, db: AsyncSession, bom_ids: set[int] | list[int], updated_by: int | None = None
+    ) -> set[int]:
+        valid_bom_ids = {int(bom_id) for bom_id in bom_ids if bom_id is not None}
+        if not valid_bom_ids:
+            return set()
+
+        bom_list = await BomDao.get_boms_by_ids(db, list(valid_bom_ids))
+        if not bom_list:
+            return set()
+
+        material_ids = {int(bom.material_id) for bom in bom_list if bom.material_id is not None}
+        material_stock_map: dict[int, Decimal] = {}
+        if material_ids:
+            material_rows = (
+                await db.execute(select(Material.id, Material.stock_quantity).where(Material.id.in_(material_ids)))
+            ).all()
+            material_stock_map = {
+                int(material_id): cls._to_decimal(stock_quantity)
+                for material_id, stock_quantity in material_rows
+                if material_id is not None
+            }
+
+        inbound_rows = (
+            await db.execute(
+                select(
+                    MaterialInboundDetail.bom_id,
+                    func.coalesce(
+                        func.sum(func.coalesce(MaterialInboundDetail.qualified_quantity, MaterialInboundDetail.inbound_quantity, 0)),
+                        0,
+                    ),
+                )
+                .where(MaterialInboundDetail.bom_id.in_(valid_bom_ids))
+                .group_by(MaterialInboundDetail.bom_id)
+            )
+        ).all()
+        inbound_quantity_map = {
+            int(bom_id): cls._to_decimal(quantity)
+            for bom_id, quantity in inbound_rows
+            if bom_id is not None
+        }
+
+        affected_mold_ids: set[int] = set()
+        now = datetime.now()
+        for bom in bom_list:
+            material_id = int(bom.material_id) if bom.material_id is not None else None
+            stock_quantity = material_stock_map.get(material_id, Decimal('0')) if material_id is not None else Decimal('0')
+            inbound_quantity = inbound_quantity_map.get(int(bom.id), Decimal('0')) if bom.id is not None else Decimal('0')
+            allocated_quantity = cls._to_decimal(bom.allocated_quantity)
+            fulfilled_quantity = max(stock_quantity, inbound_quantity, allocated_quantity)
+            shortage_quantity = max(Decimal('0'), cls._to_decimal(bom.quantity) - fulfilled_quantity)
+
+            bom.stock_quantity = stock_quantity
+            bom.shortage_quantity = shortage_quantity
+            bom.updated_at = now
+            if updated_by is not None:
+                bom.updated_by = updated_by
+            if bom.mold_id is not None:
+                affected_mold_ids.add(int(bom.mold_id))
+
+        return affected_mold_ids
+
+    @classmethod
+    async def sync_bom_shortage_by_material_ids(
+        cls, db: AsyncSession, material_ids: set[int] | list[int], updated_by: int | None = None
+    ) -> set[int]:
+        valid_material_ids = {int(material_id) for material_id in material_ids if material_id is not None}
+        if not valid_material_ids:
+            return set()
+        bom_list = await BomDao.get_boms_by_material_ids(db, list(valid_material_ids))
+        return await cls.sync_bom_shortage_by_bom_ids(
+            db,
+            {int(bom.id) for bom in bom_list if bom.id is not None},
+            updated_by=updated_by,
+        )
+
+    @classmethod
+    async def sync_mold_material_complete_by_mold_ids(
+        cls, db: AsyncSession, mold_ids: set[int] | list[int], updated_by: int | None = None
+    ) -> None:
+        valid_mold_ids = {int(mold_id) for mold_id in mold_ids if mold_id is not None}
+        if not valid_mold_ids:
             return
-        material_name = bom.get('materialName') or bom.get('material_name')
-        specification = bom.get('specification')
-        unit = bom.get('unit')
-        if not material_name or not str(material_name).strip():
-            bom['materialName'] = material.material_name
-            bom['material_name'] = material.material_name
-        if not specification or not str(specification).strip():
-            bom['specification'] = material.specification
-        if not unit or not str(unit).strip():
-            bom['unit'] = material.unit
+
+        bom_list = await BomDao.get_boms_by_mold_ids(db, list(valid_mold_ids))
+        bom_map: dict[int, list] = {mold_id: [] for mold_id in valid_mold_ids}
+        for bom in bom_list:
+            if bom.mold_id is not None:
+                bom_map.setdefault(int(bom.mold_id), []).append(bom)
+
+        now = datetime.now()
+        for mold_id in valid_mold_ids:
+            mold = await MoldDao.get_mold_by_id(db, mold_id)
+            if not mold:
+                continue
+            mold_boms = bom_map.get(mold_id, [])
+            is_complete = 1 if mold_boms and all(cls._to_decimal(bom.shortage_quantity) <= 0 for bom in mold_boms) else 0
+
+            mold.material_complete = is_complete
+            if is_complete == 1:
+                mold.material_complete_date = mold.material_complete_date or now
+            else:
+                mold.material_complete_date = None
+            mold.updated_at = now
+            if updated_by is not None:
+                mold.updated_by = updated_by
+
+    @classmethod
+    async def sync_bom_and_mold_material_complete_by_material_ids(
+        cls, db: AsyncSession, material_ids: set[int] | list[int], updated_by: int | None = None
+    ) -> set[int]:
+        affected_mold_ids = await cls.sync_bom_shortage_by_material_ids(db, material_ids, updated_by=updated_by)
+        await cls.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids, updated_by=updated_by)
+        return affected_mold_ids
+
+    @classmethod
+    async def sync_bom_and_mold_material_complete_by_bom_ids(
+        cls, db: AsyncSession, bom_ids: set[int] | list[int], updated_by: int | None = None
+    ) -> set[int]:
+        affected_mold_ids = await cls.sync_bom_shortage_by_bom_ids(db, bom_ids, updated_by=updated_by)
+        await cls.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids, updated_by=updated_by)
+        return affected_mold_ids
+
+    @classmethod
+    def _resolve_purchase_status(cls, row: dict) -> str:
+        shortage_quantity = cls._to_decimal(row.get('shortageQuantity') or row.get('shortage_quantity'))
+        required_quantity = cls._to_decimal(
+            row.get('requiredQuantity')
+            or row.get('required_quantity')
+            or row.get('totalQuantity')
+            or row.get('total_quantity')
+            or row.get('quantity')
+        )
+        requested_quantity = cls._to_decimal(row.get('requestedQuantity') or row.get('requested_quantity'))
+        ordered_quantity = cls._to_decimal(row.get('orderedQuantity') or row.get('ordered_quantity'))
+        inbound_quantity = cls._to_decimal(row.get('inboundQuantity') or row.get('inbound_quantity'))
+        is_purchased = int(row.get('isPurchased') or row.get('is_purchased') or 0)
+
+        if shortage_quantity <= 0:
+            return '库存充足'
+        if required_quantity > 0 and inbound_quantity >= required_quantity:
+            return '已满足'
+        if inbound_quantity > 0:
+            return '部分到货'
+        if ordered_quantity > 0:
+            return '已下单'
+        if requested_quantity > 0 or is_purchased == 1:
+            return '已请购'
+        return '待采购'
+
+    @classmethod
+    def _decorate_purchase_status(cls, rows: list[dict]) -> list[dict]:
+        for row in rows:
+            row['purchaseStatus'] = cls._resolve_purchase_status(row)
+        return rows
+
+    @classmethod
+    def _decorate_page_or_rows(cls, result: PageModel | list[dict]) -> PageModel | list[dict]:
+        if isinstance(result, PageModel):
+            result.rows = cls._decorate_purchase_status(result.rows)
+            return result
+        return cls._decorate_purchase_status(result)
+
+    @classmethod
+    async def _validate_and_prepare_bom(
+        cls, db: AsyncSession, bom: BomModel, exclude_id: int | None = None
+    ) -> None:
+        if not bom.mold_id:
+            raise ServiceException(message='关联模具不能为空')
+        if not bom.material_id:
+            raise ServiceException(message='关联物料不能为空')
+        if cls._to_decimal(bom.quantity) <= 0:
+            raise ServiceException(message='需求数量必须大于 0')
+
+        mold = await MoldDao.get_mold_by_id(db, bom.mold_id)
+        if not mold:
+            raise ServiceException(message='关联模具不存在')
+
+        if bom.part_id:
+            part = await PartDao.get_part_by_id(db, bom.part_id)
+            if not part:
+                raise ServiceException(message='关联零件不存在')
+            if part.mold_id != bom.mold_id:
+                raise ServiceException(message='关联零件不属于当前模具')
+
+        material = await MaterialDao.get_by_id(db, bom.material_id)
+        if not material:
+            raise ServiceException(message='关联物料不存在')
+
+        duplicate = await BomDao.get_bom_by_unique_key(db, bom.mold_id, bom.part_id, bom.material_id, exclude_id)
+        if duplicate:
+            raise ServiceException(message='当前模具/零件下已存在相同物料的 BOM 记录')
+
+        bom.material_name = material.material_name
+        bom.specification = material.specification
+        bom.unit = material.unit
+        bom.stock_quantity = material.stock_quantity or Decimal('0')
+        bom.shortage_quantity = max(Decimal('0'), cls._to_decimal(bom.quantity) - cls._to_decimal(bom.stock_quantity))
+        bom.allocated_quantity = bom.allocated_quantity or Decimal('0')
 
     @classmethod
     async def get_bom_list_services(
@@ -36,63 +236,21 @@ class BomService:
         """
         获取物料清单列表信息
         """
-        bom_list_result = await BomDao.get_bom_list(db, query_object, is_page)
-        
-        # 获取每个BOM对应的物料的最新库存数量
-        if isinstance(bom_list_result, list):
-            for bom in bom_list_result:
-                # 检查material_id或materialId字段
-                material_id = bom.get('material_id') or bom.get('materialId')
-                if material_id:
-                    material = await MaterialDao.get_by_id(db, material_id)
-                    if material:
-                        cls._fill_material_fields_from_master(bom, material)
-                        # 同时设置下划线和驼峰命名的字段
-                        bom['stock_quantity'] = material.stock_quantity
-                        bom['stockQuantity'] = material.stock_quantity
-                        # 重新计算缺料数量
-                        try:
-                            quantity = float(bom.get('quantity', 0) or 0)
-                            stock_quantity = float(bom.get('stock_quantity', 0) or 0)
-                            bom['shortage_quantity'] = max(0, quantity - stock_quantity)
-                            bom['shortageQuantity'] = bom['shortage_quantity']
-                        except (ValueError, TypeError):
-                            bom['shortage_quantity'] = 0
-                            bom['shortageQuantity'] = 0
-        elif hasattr(bom_list_result, 'rows'):
-            for bom in bom_list_result.rows:
-                # 检查material_id或materialId字段
-                material_id = bom.get('material_id') or bom.get('materialId')
-                if material_id:
-                    material = await MaterialDao.get_by_id(db, material_id)
-                    if material:
-                        cls._fill_material_fields_from_master(bom, material)
-                        # 同时设置下划线和驼峰命名的字段
-                        bom['stock_quantity'] = material.stock_quantity
-                        bom['stockQuantity'] = material.stock_quantity
-                        # 重新计算缺料数量
-                        try:
-                            quantity = float(bom.get('quantity', 0) or 0)
-                            stock_quantity = float(bom.get('stock_quantity', 0) or 0)
-                            bom['shortage_quantity'] = max(0, quantity - stock_quantity)
-                            bom['shortageQuantity'] = bom['shortage_quantity']
-                        except (ValueError, TypeError):
-                            bom['shortage_quantity'] = 0
-                            bom['shortageQuantity'] = 0
-        
-        return bom_list_result
+        result = await BomDao.get_bom_list(db, query_object, is_page)
+        return cls._decorate_page_or_rows(result)
 
     @classmethod
     async def add_bom_services(cls, db: AsyncSession, bom: BomModel) -> None:
         """
         新增物料清单信息
         """
-        # 根据materialId获取物料的库存数量
-        if bom.material_id:
-            material = await MaterialDao.get_by_id(db, bom.material_id)
-            if material:
-                bom.stock_quantity = material.stock_quantity
-        await BomDao.add_bom_dao(db, bom)
+        await cls._validate_and_prepare_bom(db, bom)
+        db_bom = await BomDao.add_bom_dao(db, bom)
+        await cls.sync_bom_and_mold_material_complete_by_bom_ids(
+            db,
+            {int(db_bom.id)} if db_bom.id is not None else set(),
+            updated_by=bom.created_by,
+        )
         await db.commit()
 
     @classmethod
@@ -100,13 +258,22 @@ class BomService:
         """
         编辑物料清单信息
         """
-        # 根据materialId获取物料的库存数量
-        if bom.material_id:
-            material = await MaterialDao.get_by_id(db, bom.material_id)
-            if material:
-                bom.stock_quantity = material.stock_quantity
+        if not bom.id:
+            raise ServiceException(message='BOM ID 不能为空')
+        original_bom = await BomDao.get_bom_by_id(db, int(bom.id))
+        await cls._validate_and_prepare_bom(db, bom, exclude_id=bom.id)
         bom_dict = bom.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         await BomDao.edit_bom_dao(db, bom_dict)
+        affected_mold_ids = await cls.sync_bom_shortage_by_bom_ids(
+            db,
+            {int(bom.id)} if bom.id is not None else set(),
+            updated_by=bom.updated_by,
+        )
+        if original_bom and original_bom.mold_id is not None:
+            affected_mold_ids.add(int(original_bom.mold_id))
+        if bom.mold_id is not None:
+            affected_mold_ids.add(int(bom.mold_id))
+        await cls.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids, updated_by=bom.updated_by)
         await db.commit()
 
     @classmethod
@@ -116,43 +283,67 @@ class BomService:
         """
         bom_id_list = delete_bom.ids.split(',') if delete_bom.ids else []
         if bom_id_list:
-            await BomDao.delete_bom_dao(db, [int(bom_id) for bom_id in bom_id_list])
+            bom_ids = [int(bom_id) for bom_id in bom_id_list]
+            if await BomDao.has_related_records(db, bom_ids):
+                raise ServiceException(message='当前 BOM 已被采购、入库或分配流程引用，无法删除')
+            bom_list = await BomDao.get_boms_by_ids(db, bom_ids)
+            affected_mold_ids = {int(bom.mold_id) for bom in bom_list if bom.mold_id is not None}
+            await BomDao.delete_bom_dao(db, bom_ids)
+            await cls.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids)
             await db.commit()
 
     @classmethod
-    async def get_bom_detail_services(cls, db: AsyncSession, bom_id: int) -> Bom | None:
+    async def get_bom_detail_services(cls, db: AsyncSession, bom_id: int) -> dict | None:
         """
         获取物料清单详细信息
         """
-        bom = await BomDao.get_bom_by_id(db, bom_id)
-        return bom
+        detail = await BomDao.get_bom_detail(db, bom_id)
+        if not detail:
+            return None
+        return cls._decorate_purchase_status([detail])[0]
 
     @classmethod
     async def get_bom_shortage_by_mold_services(cls, db: AsyncSession, mold_id: int) -> list[dict]:
         """
-        根据模具ID获取BOM缺料信息
+        根据模具 ID 获取 BOM 缺料信息
         """
-        bom_list = await BomDao.get_bom_shortage_by_mold_id(db, mold_id)
-        
-        # 获取每个BOM对应的物料的最新库存数量
-        for bom in bom_list:
-            # 检查material_id或materialId字段
-            material_id = bom.get('material_id') or bom.get('materialId')
-            if material_id:
-                material = await MaterialDao.get_by_id(db, material_id)
-                if material:
-                    cls._fill_material_fields_from_master(bom, material)
-                    # 同时设置下划线和驼峰命名的字段
-                    bom['stock_quantity'] = material.stock_quantity
-                    bom['stockQuantity'] = material.stock_quantity
-                    # 重新计算缺料数量
-                    try:
-                        quantity = float(bom.get('quantity', 0) or 0)
-                        stock_quantity = float(bom.get('stock_quantity', 0) or 0)
-                        bom['shortage_quantity'] = max(0, quantity - stock_quantity)
-                        bom['shortageQuantity'] = bom['shortage_quantity']
-                    except (ValueError, TypeError):
-                        bom['shortage_quantity'] = 0
-                        bom['shortageQuantity'] = 0
-        
-        return bom_list
+        rows = await BomDao.get_bom_shortage_by_mold_id(db, mold_id)
+        return cls._decorate_purchase_status(rows)
+
+    @classmethod
+    async def get_bom_mold_summary_report_services(
+        cls, db: AsyncSession, query_object: BomReportQueryModel
+    ) -> list[dict]:
+        rows = await BomDao.get_mold_summary_report(db, query_object)
+        return cls._decorate_purchase_status(rows)
+
+    @classmethod
+    async def get_bom_material_summary_report_services(
+        cls, db: AsyncSession, query_object: BomReportQueryModel
+    ) -> list[dict]:
+        rows = await BomDao.get_material_summary_report(db, query_object)
+        return cls._decorate_purchase_status(rows)
+
+    @classmethod
+    async def get_bom_purchase_progress_report_services(
+        cls, db: AsyncSession, query_object: BomReportQueryModel
+    ) -> list[dict]:
+        rows = await BomDao.get_purchase_progress_report(db, query_object)
+        return cls._decorate_purchase_status(rows)
+
+    @classmethod
+    async def get_bom_pending_purchase_report_services(
+        cls, db: AsyncSession, query_object: BomReportQueryModel
+    ) -> list[dict]:
+        rows = await cls.get_bom_purchase_progress_report_services(db, query_object)
+        pending_rows = []
+        for row in rows:
+            shortage_quantity = cls._to_decimal(row.get('shortageQuantity') or row.get('shortage_quantity'))
+            if shortage_quantity <= 0:
+                continue
+            purchase_status = row.get('purchaseStatus')
+            if query_object.purchase_status and query_object.purchase_status != purchase_status:
+                continue
+            row['pendingPurchaseQuantity'] = shortage_quantity
+            pending_rows.append(row)
+        return pending_rows

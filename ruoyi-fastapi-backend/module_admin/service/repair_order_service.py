@@ -491,6 +491,8 @@ class RepairOrderService:
             action_content=payload.comment or ('验收通过' if payload.passed else '验收退回'),
             operator=operator,
         )
+        if payload.passed:
+            await cls._recover_linked_work_order(db, repair_order)
         await db.commit()
 
     @classmethod
@@ -532,6 +534,7 @@ class RepairOrderService:
             action_content=comment or '整修单闭环完成',
             operator=operator,
         )
+        await cls._recover_linked_work_order(db, repair_order)
         await db.commit()
 
     @classmethod
@@ -1012,3 +1015,20 @@ class RepairOrderService:
             RepairOrderStatus.CLOSED: [],
         }
         return action_map.get(int(status or 0), [])
+
+    @classmethod
+    async def _recover_linked_work_order(cls, db: AsyncSession, repair_order: RepairOrder) -> None:
+        if getattr(repair_order, 'source_type', None) != 'work_order' or not getattr(repair_order, 'source_id', None):
+            return
+        work_order = await WorkOrderDao.get_work_order_by_id(db, int(repair_order.source_id))
+        if not work_order or work_order.is_deleted == 1:
+            return
+
+        update_data = {
+            'id': int(work_order.id),
+            'abnormal_status': 0,
+            'updated_at': datetime.now(),
+        }
+        if int(work_order.status or 0) == 2:
+            update_data['status'] = 0
+        await WorkOrderDao.edit_work_order_dao(db, update_data)

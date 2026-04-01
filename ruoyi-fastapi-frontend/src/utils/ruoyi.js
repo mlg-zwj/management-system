@@ -18,12 +18,17 @@ export function parseTime(time, pattern) {
     if ((typeof time === 'string') && (/^[0-9]+$/.test(time))) {
       time = parseInt(time)
     } else if (typeof time === 'string') {
-      time = time.replace(new RegExp(/-/gm), '/').replace('T', ' ').replace(new RegExp(/\.[\d]{3}/gm), '');
+      // 处理 ISO 格式的日期字符串
+      time = time.replace(new RegExp(/-/gm), '/').replace('T', ' ').replace(new RegExp(/\.[\d]{3,}/gm), '').replace(/Z$/, '');
     }
     if ((typeof time === 'number') && (time.toString().length === 10)) {
       time = time * 1000
     }
     date = new Date(time)
+  }
+  // 检查日期是否有效
+  if (isNaN(date.getTime())) {
+    return null
   }
   const formatObj = {
     y: date.getFullYear(),

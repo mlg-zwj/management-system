@@ -14,7 +14,7 @@ from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
-from config.env import UploadConfig
+from config.env import AppConfig, UploadConfig
 from module_admin.entity.do.contract_do import Contract
 from module_admin.entity.vo.contract_vo import (
     ContractChangeModel,
@@ -34,6 +34,47 @@ from utils.response_util import ResponseUtil
 PROJECT_ROOT = FilePath(__file__).resolve().parents[3]
 INPUT_DIR = PROJECT_ROOT / 'input'
 OUTPUT_DIR = PROJECT_ROOT / 'output'
+
+
+def resolve_contract_attachment_path(resource: str) -> tuple[str, FilePath | None]:
+    normalized = unquote(resource or '').strip()
+    if not normalized:
+        return normalized, None
+
+    parsed = urlparse(normalized)
+    resource_path = parsed.path or normalized
+    app_root = (AppConfig.app_root_path or '').rstrip('/')
+    if app_root and resource_path.startswith(f'{app_root}/'):
+        resource_path = resource_path[len(app_root) :]
+    elif app_root and resource_path == app_root:
+        resource_path = '/'
+
+    upload_root = (PROJECT_ROOT / UploadConfig.UPLOAD_PATH).resolve()
+
+    if resource_path.startswith(f'{UploadConfig.UPLOAD_PREFIX}/'):
+        relative_path = resource_path[len(UploadConfig.UPLOAD_PREFIX) :].lstrip('/\\')
+        candidate = upload_root / relative_path
+        return normalized, candidate if candidate.exists() else None
+
+    if resource_path.startswith('/system/contract/pdf/excel/'):
+        candidate = OUTPUT_DIR / FilePath(resource_path).name
+        return normalized, candidate if candidate.exists() else None
+
+    if resource_path.startswith('/system/contract/pdf/source/'):
+        candidate = INPUT_DIR / FilePath(resource_path).name
+        return normalized, candidate if candidate.exists() else None
+
+    candidate = FilePath(normalized)
+    if candidate.is_absolute():
+        return normalized, candidate if candidate.exists() else None
+
+    relative_candidate = resource_path.lstrip('/\\')
+    for root in (upload_root, INPUT_DIR, OUTPUT_DIR, PROJECT_ROOT):
+        probe = root / relative_candidate
+        if probe.exists():
+            return normalized, probe
+
+    return normalized, None
 
 contract_controller = APIRouterPro(
     prefix='/system/contract', order_num=10, tags=['系统管理-合同管理'], dependencies=[PreAuthDependency()]
@@ -173,25 +214,79 @@ async def preview_contract_attachment(
     request: Request,
     resource: Annotated[str, Query(description='附件资源路径')],
 ) -> Response:
-    normalized = unquote(resource or '').strip()
-    if not normalized:
-        return ResponseUtil.success(data={'type': 'direct', 'url': ''})
+    try:
+        import pandas as pd
 
-    parsed = urlparse(normalized)
-    if parsed.scheme in {'http', 'https'}:
-        return ResponseUtil.success(data={'type': 'direct', 'url': normalized})
+        normalized, local_path = resolve_contract_attachment_path(resource)
+        if not normalized:
+            return ResponseUtil.success(data={'type': 'direct', 'url': ''})
 
-    candidate = normalized.lstrip('/\\')
-    upload_root = FilePath(UploadConfig.UPLOAD_PATH)
-    local_path = upload_root / candidate if not FilePath(candidate).is_absolute() else FilePath(candidate)
-    if not local_path.exists():
-        for root in (INPUT_DIR, OUTPUT_DIR):
-            probe = root / candidate
-            if probe.exists():
-                local_path = probe
-                break
+        if local_path is None:
+            return ResponseUtil.success(data={'type': 'direct', 'url': normalized})
 
-    return ResponseUtil.success(data={'type': 'direct', 'url': str(local_path) if local_path.exists() else normalized})
+        suffix = local_path.suffix.lower()
+        if suffix in {'.xlsx', '.xls'}:
+            sheets = {}
+            xls = pd.ExcelFile(local_path)
+            for sheet_name in xls.sheet_names:
+                dataframe = pd.read_excel(local_path, sheet_name=sheet_name, dtype=str).fillna('')
+                preview_dataframe = dataframe.head(200)
+                sheets[sheet_name] = {
+                    'columns': preview_dataframe.columns.tolist(),
+                    'data': preview_dataframe.to_dict(orient='records'),
+                    'total': len(dataframe),
+                    'previewCount': len(preview_dataframe),
+                    'truncated': len(dataframe) > len(preview_dataframe),
+                }
+            return ResponseUtil.success(
+                data={
+                    'type': 'excel',
+                    'name': local_path.name,
+                    'sheets': sheets,
+                }
+            )
+
+        if suffix == '.csv':
+            dataframe = pd.read_csv(local_path, dtype=str).fillna('')
+            preview_dataframe = dataframe.head(200)
+            return ResponseUtil.success(
+                data={
+                    'type': 'excel',
+                    'name': local_path.name,
+                    'sheets': {
+                        'Sheet1': {
+                            'columns': preview_dataframe.columns.tolist(),
+                            'data': preview_dataframe.to_dict(orient='records'),
+                            'total': len(dataframe),
+                            'previewCount': len(preview_dataframe),
+                            'truncated': len(dataframe) > len(preview_dataframe),
+                        }
+                    },
+                }
+            )
+
+        if suffix in {'.txt', '.log'}:
+            content = local_path.read_text(encoding='utf-8', errors='ignore')
+            preview_content = content[:20000]
+            return ResponseUtil.success(
+                data={
+                    'type': 'text',
+                    'name': local_path.name,
+                    'content': preview_content,
+                    'truncated': len(content) > len(preview_content),
+                }
+            )
+
+        return ResponseUtil.success(
+            data={
+                'type': 'direct',
+                'name': local_path.name,
+                'url': normalized if normalized.startswith('/') else str(local_path),
+            }
+        )
+    except Exception as e:
+        logger.error(f'preview contract attachment failed: {e}')
+        return ResponseUtil.error(msg=f'预览附件失败: {str(e)}')
 
 
 @contract_controller.get(

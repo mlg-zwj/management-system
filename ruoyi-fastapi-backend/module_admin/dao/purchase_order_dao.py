@@ -98,7 +98,7 @@ class PurchaseOrderDao:
     @classmethod
     async def add_purchase_order_dao(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
         db_purchase_order = PurchaseOrder(
-            **purchase_order.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+            **purchase_order.model_dump(exclude={'id', 'created_at', 'updated_at', 'buyer_phone', 'detail_list'}, exclude_none=True)
         )
         db.add(db_purchase_order)
         await db.flush()
@@ -106,6 +106,10 @@ class PurchaseOrderDao:
 
     @classmethod
     async def edit_purchase_order_dao(cls, db: AsyncSession, purchase_order: dict) -> None:
+        if 'buyer_phone' in purchase_order:
+            del purchase_order['buyer_phone']
+        if 'detail_list' in purchase_order:
+            del purchase_order['detail_list']
         await db.execute(
             update(PurchaseOrder).where(PurchaseOrder.id == purchase_order.get('id')).values(**purchase_order)
         )

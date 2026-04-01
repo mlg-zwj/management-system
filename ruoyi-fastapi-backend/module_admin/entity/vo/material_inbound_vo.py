@@ -1,7 +1,10 @@
 from datetime import datetime
+from typing import List
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+
+from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
 
 
 class MaterialInboundModel(BaseModel):
@@ -29,6 +32,7 @@ class MaterialInboundModel(BaseModel):
     is_deleted: int | None = Field(default=None, description='软删除标记')
     created_by: int | None = Field(default=None, description='创建人')
     updated_by: int | None = Field(default=None, description='更新人')
+    detail_list: List[MaterialInboundDetailModel] | None = Field(default=None, description='入库明细列表')
 
 
 class MaterialInboundQueryModel(MaterialInboundModel):

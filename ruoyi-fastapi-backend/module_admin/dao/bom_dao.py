@@ -1,36 +1,124 @@
+from decimal import Decimal
 from typing import Any
+
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+
 from common.vo import PageModel
 from module_admin.entity.do.bom_do import Bom
+from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.do.part_do import Part
-from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
+from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel
 from utils.common_util import CamelCaseUtil
 from utils.page_util import PageUtil
+
 
 class BomDao:
     """
     物料清单管理模块数据库操作层
     """
 
-    @classmethod
-    async def get_bom_by_id(cls, db: AsyncSession, bom_id: int) -> Bom | None:
-        """
-        根据BOM id获取BOM详细信息
-        """
-        bom_info = (await db.execute(select(Bom).where(Bom.id == bom_id))).scalars().first()
-        return bom_info
+    @staticmethod
+    def _material_name_expr():
+        return func.coalesce(func.nullif(Bom.material_name, ''), Material.material_name)
+
+    @staticmethod
+    def _specification_expr():
+        return func.coalesce(func.nullif(Bom.specification, ''), Material.specification)
+
+    @staticmethod
+    def _unit_expr():
+        return func.coalesce(func.nullif(Bom.unit, ''), Material.unit)
+
+    @staticmethod
+    def _stock_quantity_expr():
+        return func.coalesce(Material.stock_quantity, Bom.stock_quantity, 0)
+
+    @staticmethod
+    def _allocated_quantity_expr():
+        return func.coalesce(Bom.allocated_quantity, 0)
+
+    @staticmethod
+    def _base_shortage_quantity_expr(quantity_expr, stock_quantity_expr):
+        return func.greatest(0, func.coalesce(quantity_expr, 0) - func.coalesce(stock_quantity_expr, 0))
 
     @classmethod
-    async def get_bom_list(
-        cls, db: AsyncSession, query_object: BomPageQueryModel, is_page: bool = False
-    ) -> PageModel | list[dict[str, Any]]:
-        """
-        根据查询参数获取BOM列表信息（关联查询模具和零件名称）
-        """
+    def _shortage_quantity_expr(cls, quantity_expr, stock_quantity_expr):
+        return func.coalesce(Bom.shortage_quantity, cls._base_shortage_quantity_expr(quantity_expr, stock_quantity_expr))
+
+    @classmethod
+    def _purchase_request_subquery(cls):
+        return (
+            select(
+                PurchaseRequestDetail.bom_id.label('bom_id'),
+                func.coalesce(func.sum(PurchaseRequestDetail.quantity), 0).label('requested_quantity'),
+            )
+            .join(PurchaseRequest, PurchaseRequestDetail.request_id == PurchaseRequest.id)
+            .where(PurchaseRequestDetail.bom_id.is_not(None))
+            .where(PurchaseRequest.status != 4)
+            .group_by(PurchaseRequestDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _purchase_order_subquery(cls):
+        return (
+            select(
+                PurchaseOrderDetail.bom_id.label('bom_id'),
+                func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('ordered_quantity'),
+            )
+            .where(PurchaseOrderDetail.bom_id.is_not(None))
+            .group_by(PurchaseOrderDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _material_inbound_subquery(cls):
+        return (
+            select(
+                MaterialInboundDetail.bom_id.label('bom_id'),
+                func.coalesce(
+                    func.sum(func.coalesce(MaterialInboundDetail.qualified_quantity, MaterialInboundDetail.inbound_quantity, 0)),
+                    0,
+                ).label('inbound_quantity'),
+            )
+            .where(MaterialInboundDetail.bom_id.is_not(None))
+            .group_by(MaterialInboundDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _apply_common_filters(
+        cls,
+        query,
+        query_object: BomPageQueryModel | BomReportQueryModel,
+        material_name_expr,
+    ):
+        material_no = getattr(query_object, 'material_no', None)
+        return query.where(
+            Bom.bom_no.like(f'%{query_object.bom_no}%') if query_object.bom_no else True,
+            Bom.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
+            Bom.part_id == query_object.part_id if query_object.part_id is not None else True,
+            Material.material_no.like(f'%{material_no}%') if material_no else True,
+            material_name_expr.like(f'%{query_object.material_name}%') if query_object.material_name else True,
+            Bom.is_deleted == 0,
+        )
+
+    @classmethod
+    def _build_detail_query(cls, query_object: BomPageQueryModel | BomReportQueryModel | None = None):
+        material_name_expr = cls._material_name_expr()
+        specification_expr = cls._specification_expr()
+        unit_expr = cls._unit_expr()
+        stock_quantity_expr = cls._stock_quantity_expr()
+        allocated_quantity_expr = cls._allocated_quantity_expr()
+        shortage_quantity_expr = cls._shortage_quantity_expr(Bom.quantity, stock_quantity_expr)
+
         query = (
             select(
                 Bom.id,
@@ -40,11 +128,14 @@ class BomDao:
                 Bom.part_id,
                 Part.part_name.label('part_name'),
                 Bom.material_id,
-                func.coalesce(func.nullif(Bom.material_name, ''), Material.material_name).label('material_name'),
-                func.coalesce(func.nullif(Bom.specification, ''), Material.specification).label('specification'),
+                Material.material_no.label('material_no'),
+                material_name_expr.label('material_name'),
+                specification_expr.label('specification'),
                 Bom.quantity,
-                func.coalesce(func.nullif(Bom.unit, ''), Material.unit).label('unit'),
-                Bom.stock_quantity,
+                unit_expr.label('unit'),
+                stock_quantity_expr.label('stock_quantity'),
+                shortage_quantity_expr.label('shortage_quantity'),
+                allocated_quantity_expr.label('allocated_quantity'),
                 Bom.is_purchased,
                 Bom.purchase_id,
                 Bom.expected_date,
@@ -58,54 +149,104 @@ class BomDao:
             .outerjoin(Mold, Bom.mold_id == Mold.id)
             .outerjoin(Part, Bom.part_id == Part.id)
             .outerjoin(Material, Bom.material_id == Material.id)
-            .where(
-                Bom.bom_no.like(f'%{query_object.bom_no}%') if query_object.bom_no else True,
-                Bom.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
-                Bom.part_id == query_object.part_id if query_object.part_id is not None else True,
-                Bom.material_name.like(f'%{query_object.material_name}%') if query_object.material_name else True,
-                Bom.is_deleted == 0,
-            )
-            .order_by(Bom.id.desc())
-            .distinct()
         )
+        if query_object is not None:
+            query = cls._apply_common_filters(query, query_object, material_name_expr)
+        return query.order_by(Bom.id.desc()).distinct()
+
+    @staticmethod
+    def _finalize_rows(result: PageModel | list[dict[str, Any]]) -> PageModel | list[dict[str, Any]]:
+        if isinstance(result, PageModel):
+            for item in result.rows:
+                item['quantity'] = item.get('quantity') or Decimal('0')
+                item['stock_quantity'] = item.get('stock_quantity') or Decimal('0')
+                item['shortage_quantity'] = item.get('shortage_quantity') or Decimal('0')
+                item['allocated_quantity'] = item.get('allocated_quantity') or Decimal('0')
+            return CamelCaseUtil.transform_result(result)
+        for item in result:
+            item['quantity'] = item.get('quantity') or Decimal('0')
+            item['stock_quantity'] = item.get('stock_quantity') or Decimal('0')
+            item['shortage_quantity'] = item.get('shortage_quantity') or Decimal('0')
+            item['allocated_quantity'] = item.get('allocated_quantity') or Decimal('0')
+        return CamelCaseUtil.transform_result(result)
+
+    @classmethod
+    async def get_bom_by_id(cls, db: AsyncSession, bom_id: int) -> Bom | None:
+        """
+        根据BOM id获取BOM实体信息
+        """
+        return (await db.execute(select(Bom).where(Bom.id == bom_id))).scalars().first()
+
+    @classmethod
+    async def get_boms_by_ids(cls, db: AsyncSession, bom_ids: list[int]) -> list[Bom]:
+        if not bom_ids:
+            return []
+        result = await db.execute(select(Bom).where(Bom.id.in_(bom_ids), Bom.is_deleted == 0))
+        return result.scalars().all()
+
+    @classmethod
+    async def get_boms_by_material_ids(cls, db: AsyncSession, material_ids: list[int]) -> list[Bom]:
+        if not material_ids:
+            return []
+        result = await db.execute(select(Bom).where(Bom.material_id.in_(material_ids), Bom.is_deleted == 0))
+        return result.scalars().all()
+
+    @classmethod
+    async def get_boms_by_mold_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Bom]:
+        if not mold_ids:
+            return []
+        result = await db.execute(select(Bom).where(Bom.mold_id.in_(mold_ids), Bom.is_deleted == 0))
+        return result.scalars().all()
+
+    @classmethod
+    async def get_bom_detail(cls, db: AsyncSession, bom_id: int) -> dict[str, Any] | None:
+        """
+        根据BOM id获取BOM详情信息
+        """
+        query = cls._build_detail_query().where(Bom.id == bom_id)
+        result = await db.execute(query)
+        row = result.mappings().first()
+        if not row:
+            return None
+        detail = dict(row)
+        detail['quantity'] = detail.get('quantity') or Decimal('0')
+        detail['stock_quantity'] = detail.get('stock_quantity') or Decimal('0')
+        detail['shortage_quantity'] = detail.get('shortage_quantity') or Decimal('0')
+        detail['allocated_quantity'] = detail.get('allocated_quantity') or Decimal('0')
+        return CamelCaseUtil.transform_result(detail)
+
+    @classmethod
+    async def get_bom_list(
+        cls, db: AsyncSession, query_object: BomPageQueryModel, is_page: bool = False
+    ) -> PageModel | list[dict[str, Any]]:
+        """
+        根据查询参数获取BOM列表信息
+        """
+        query = cls._build_detail_query(query_object)
         bom_list: PageModel | list[dict[str, Any]] = await PageUtil.paginate(
             db, query, query_object.page_num, query_object.page_size, is_page
         )
-        
-        # 动态计算缺料数量
-        if isinstance(bom_list, PageModel):
-            for item in bom_list.rows:
-                try:
-                    quantity = float(item.get('quantity', 0) or 0)
-                    stock_quantity = float(item.get('stock_quantity', 0) or 0)
-                    item['stockQuantity'] = stock_quantity  # 添加驼峰命名的库存字段
-                    item['shortage_quantity'] = max(0, quantity - stock_quantity)
-                    item['shortageQuantity'] = item['shortage_quantity']  # 添加驼峰命名的字段
-                except (ValueError, TypeError):
-                    item['stockQuantity'] = 0  # 添加驼峰命名的库存字段
-                    item['shortage_quantity'] = 0
-                    item['shortageQuantity'] = 0
-        else:
-            for item in bom_list:
-                try:
-                    quantity = float(item.get('quantity', 0) or 0)
-                    stock_quantity = float(item.get('stock_quantity', 0) or 0)
-                    item['stockQuantity'] = stock_quantity  # 添加驼峰命名的库存字段
-                    item['shortage_quantity'] = max(0, quantity - stock_quantity)
-                    item['shortageQuantity'] = item['shortage_quantity']  # 添加驼峰命名的字段
-                except (ValueError, TypeError):
-                    item['stockQuantity'] = 0  # 添加驼峰命名的库存字段
-                    item['shortage_quantity'] = 0
-                    item['shortageQuantity'] = 0
-        
-        return CamelCaseUtil.transform_result(bom_list)
+        return cls._finalize_rows(bom_list)
 
     @classmethod
     async def add_bom_dao(cls, db: AsyncSession, bom: BomModel) -> Bom:
         """
         新增物料清单数据库操作
         """
-        db_bom = Bom(**bom.model_dump(exclude={'id', 'created_at', 'updated_at', 'mold_name', 'part_name'}, exclude_none=True))
+        db_bom = Bom(
+            **bom.model_dump(
+                exclude={
+                    'id',
+                    'created_at',
+                    'updated_at',
+                    'mold_name',
+                    'part_name',
+                    'material_no',
+                    'shortage_quantity',
+                },
+                exclude_none=True,
+            )
+        )
         db.add(db_bom)
         await db.flush()
         return db_bom
@@ -115,7 +256,13 @@ class BomDao:
         """
         编辑物料清单数据库操作
         """
-        exclude_keys = {'id', 'mold_name', 'part_name'}
+        exclude_keys = {
+            'id',
+            'mold_name',
+            'part_name',
+            'material_no',
+            'shortage_quantity',
+        }
         filtered_bom = {k: v for k, v in bom.items() if k not in exclude_keys}
         await db.execute(update(Bom).where(Bom.id == bom.get('id')).values(**filtered_bom))
 
@@ -131,46 +278,179 @@ class BomDao:
         """
         根据模具ID获取BOM缺料信息
         """
+        report_query = BomReportQueryModel(mold_id=mold_id)
+        query = cls._build_detail_query(report_query)
+        result = await db.execute(query)
+        bom_list = [dict(row) for row in result.mappings().all()]
+        return cls._finalize_rows(bom_list)
+
+    @classmethod
+    async def get_bom_by_unique_key(
+        cls, db: AsyncSession, mold_id: int, part_id: int | None, material_id: int, exclude_id: int | None = None
+    ) -> Bom | None:
+        query = select(Bom).where(
+            Bom.mold_id == mold_id,
+            Bom.material_id == material_id,
+            Bom.part_id == part_id if part_id is not None else Bom.part_id.is_(None),
+            Bom.is_deleted == 0,
+        )
+        if exclude_id is not None:
+            query = query.where(Bom.id != exclude_id)
+        return (await db.execute(query)).scalars().first()
+
+    @classmethod
+    async def has_related_records(cls, db: AsyncSession, bom_ids: list[int]) -> bool:
+        if not bom_ids:
+            return False
+
+        statements = (
+            select(func.count()).select_from(PurchaseRequestDetail).where(PurchaseRequestDetail.bom_id.in_(bom_ids)),
+            select(func.count()).select_from(PurchaseOrderDetail).where(PurchaseOrderDetail.bom_id.in_(bom_ids)),
+            select(func.count()).select_from(MaterialInboundDetail).where(MaterialInboundDetail.bom_id.in_(bom_ids)),
+            select(func.count()).select_from(InboundAllocation).where(InboundAllocation.bom_id.in_(bom_ids)),
+        )
+        for statement in statements:
+            if (await db.scalar(statement) or 0) > 0:
+                return True
+        return False
+
+    @classmethod
+    async def get_mold_summary_report(
+        cls, db: AsyncSession, query_object: BomReportQueryModel
+    ) -> list[dict[str, Any]]:
+        material_name_expr = cls._material_name_expr()
+        specification_expr = cls._specification_expr()
+        unit_expr = cls._unit_expr()
+        stock_quantity_expr = cls._stock_quantity_expr()
+        allocated_quantity_expr = cls._allocated_quantity_expr()
+        quantity_sum_expr = func.coalesce(func.sum(Bom.quantity), 0)
+        shortage_quantity_expr = func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0)
+
         query = (
             select(
-                Bom.id,
+                Bom.mold_id,
+                Mold.mold_name.label('mold_name'),
+                Bom.material_id,
+                Material.material_no.label('material_no'),
+                material_name_expr.label('material_name'),
+                specification_expr.label('specification'),
+                unit_expr.label('unit'),
+                func.count(Bom.id).label('bom_count'),
+                quantity_sum_expr.label('total_quantity'),
+                stock_quantity_expr.label('stock_quantity'),
+                shortage_quantity_expr.label('shortage_quantity'),
+                func.coalesce(func.sum(allocated_quantity_expr), 0).label('allocated_quantity'),
+                func.max(Bom.is_purchased).label('is_purchased'),
+                func.max(Bom.expected_date).label('expected_date'),
+            )
+            .outerjoin(Mold, Bom.mold_id == Mold.id)
+            .outerjoin(Material, Bom.material_id == Material.id)
+        )
+        query = cls._apply_common_filters(query, query_object, material_name_expr)
+        query = query.group_by(
+            Bom.mold_id,
+            Mold.mold_name,
+            Bom.material_id,
+            Material.material_no,
+            material_name_expr,
+            specification_expr,
+            unit_expr,
+            stock_quantity_expr,
+        ).order_by(Mold.mold_name.asc(), material_name_expr.asc())
+
+        result = await db.execute(query)
+        rows = [dict(row) for row in result.mappings().all()]
+        return cls._finalize_rows(rows)
+
+    @classmethod
+    async def get_material_summary_report(
+        cls, db: AsyncSession, query_object: BomReportQueryModel
+    ) -> list[dict[str, Any]]:
+        material_name_expr = cls._material_name_expr()
+        specification_expr = cls._specification_expr()
+        unit_expr = cls._unit_expr()
+        stock_quantity_expr = cls._stock_quantity_expr()
+        allocated_quantity_expr = cls._allocated_quantity_expr()
+        quantity_sum_expr = func.coalesce(func.sum(Bom.quantity), 0)
+        shortage_quantity_expr = func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0)
+
+        query = (
+            select(
+                Bom.material_id,
+                Material.material_no.label('material_no'),
+                material_name_expr.label('material_name'),
+                specification_expr.label('specification'),
+                unit_expr.label('unit'),
+                func.count(Bom.id).label('bom_count'),
+                func.count(func.distinct(Bom.mold_id)).label('mold_count'),
+                quantity_sum_expr.label('total_quantity'),
+                stock_quantity_expr.label('stock_quantity'),
+                shortage_quantity_expr.label('shortage_quantity'),
+                func.coalesce(func.sum(allocated_quantity_expr), 0).label('allocated_quantity'),
+                func.max(Bom.is_purchased).label('is_purchased'),
+                func.max(Bom.expected_date).label('expected_date'),
+            )
+            .outerjoin(Material, Bom.material_id == Material.id)
+        )
+        query = cls._apply_common_filters(query, query_object, material_name_expr)
+        query = query.group_by(
+            Bom.material_id,
+            Material.material_no,
+            material_name_expr,
+            specification_expr,
+            unit_expr,
+            stock_quantity_expr,
+        ).order_by(material_name_expr.asc())
+
+        result = await db.execute(query)
+        rows = [dict(row) for row in result.mappings().all()]
+        return cls._finalize_rows(rows)
+
+    @classmethod
+    async def get_purchase_progress_report(
+        cls, db: AsyncSession, query_object: BomReportQueryModel
+    ) -> list[dict[str, Any]]:
+        request_subquery = cls._purchase_request_subquery()
+        order_subquery = cls._purchase_order_subquery()
+        inbound_subquery = cls._material_inbound_subquery()
+        material_name_expr = cls._material_name_expr()
+        specification_expr = cls._specification_expr()
+        unit_expr = cls._unit_expr()
+        stock_quantity_expr = cls._stock_quantity_expr()
+        shortage_quantity_expr = cls._shortage_quantity_expr(Bom.quantity, stock_quantity_expr)
+        allocated_quantity_expr = cls._allocated_quantity_expr()
+
+        query = (
+            select(
+                Bom.id.label('bom_id'),
                 Bom.bom_no,
                 Bom.mold_id,
+                Mold.mold_name.label('mold_name'),
                 Bom.part_id,
                 Part.part_name.label('part_name'),
                 Bom.material_id,
-                func.coalesce(func.nullif(Bom.material_name, ''), Material.material_name).label('material_name'),
-                func.coalesce(func.nullif(Bom.specification, ''), Material.specification).label('specification'),
-                Bom.quantity,
-                func.coalesce(func.nullif(Bom.unit, ''), Material.unit).label('unit'),
-                Bom.stock_quantity,
+                Material.material_no.label('material_no'),
+                material_name_expr.label('material_name'),
+                specification_expr.label('specification'),
+                unit_expr.label('unit'),
+                Bom.quantity.label('required_quantity'),
+                stock_quantity_expr.label('stock_quantity'),
+                shortage_quantity_expr.label('shortage_quantity'),
+                allocated_quantity_expr.label('allocated_quantity'),
+                func.coalesce(request_subquery.c.requested_quantity, 0).label('requested_quantity'),
+                func.coalesce(order_subquery.c.ordered_quantity, 0).label('ordered_quantity'),
+                func.coalesce(inbound_subquery.c.inbound_quantity, 0).label('inbound_quantity'),
                 Bom.is_purchased,
-                Bom.purchase_id,
                 Bom.expected_date,
-                Bom.remark,
             )
+            .outerjoin(Mold, Bom.mold_id == Mold.id)
             .outerjoin(Part, Bom.part_id == Part.id)
             .outerjoin(Material, Bom.material_id == Material.id)
-            .where(
-                Bom.mold_id == mold_id,
-                Bom.is_deleted == 0,
-            )
-            .order_by(Bom.id.desc())
+            .outerjoin(request_subquery, request_subquery.c.bom_id == Bom.id)
+            .outerjoin(order_subquery, order_subquery.c.bom_id == Bom.id)
+            .outerjoin(inbound_subquery, inbound_subquery.c.bom_id == Bom.id)
         )
+        query = cls._apply_common_filters(query, query_object, material_name_expr).order_by(Bom.id.desc())
         result = await db.execute(query)
-        bom_list = [dict(row._mapping) for row in result.fetchall()]
-        
-        # 动态计算缺料数量
-        for item in bom_list:
-            try:
-                quantity = float(item.get('quantity', 0) or 0)
-                stock_quantity = float(item.get('stock_quantity', 0) or 0)
-                item['stockQuantity'] = stock_quantity  # 添加驼峰命名的库存字段
-                item['shortage_quantity'] = max(0, quantity - stock_quantity)
-                item['shortageQuantity'] = item['shortage_quantity']  # 添加驼峰命名的字段
-            except (ValueError, TypeError):
-                item['stockQuantity'] = 0  # 添加驼峰命名的库存字段
-                item['shortage_quantity'] = 0
-                item['shortageQuantity'] = 0
-        
-        return bom_list
+        rows = [dict(row) for row in result.mappings().all()]
+        return cls._finalize_rows(rows)

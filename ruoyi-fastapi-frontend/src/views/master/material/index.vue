@@ -199,20 +199,24 @@ const queryParams = ref({
   category: undefined,
 });
 
-const form = ref({
-  id: undefined,
-  materialNo: undefined,
-  materialName: undefined,
-  category: undefined,
-  specification: undefined,
-  unit: undefined,
-  unitPrice: undefined,
-  stockQuantity: 0,
-  safetyStock: 0,
-  supplierId: undefined,
-  supplierName: undefined,
-  remark: undefined,
-});
+function newForm() {
+  return {
+    id: undefined,
+    materialNo: undefined,
+    materialName: undefined,
+    category: undefined,
+    specification: undefined,
+    unit: undefined,
+    unitPrice: undefined,
+    stockQuantity: 0,
+    safetyStock: 0,
+    supplierId: undefined,
+    supplierName: undefined,
+    remark: undefined,
+  };
+}
+
+const form = ref(newForm());
 
 const rules = {
   materialNo: [{ required: true, message: "物料编号不能为空", trigger: "blur" }],
@@ -220,6 +224,33 @@ const rules = {
   category: [{ required: true, message: "请选择类别", trigger: "change" }],
   unit: [{ required: true, message: "请选择单位", trigger: "change" }],
 };
+
+function normalizeMaterial(source = {}) {
+  return {
+    id: source.id,
+    materialNo: source.materialNo ?? source.material_no,
+    materialName: source.materialName ?? source.material_name,
+    category: source.category,
+    specification: source.specification,
+    unit: source.unit,
+    unitPrice: source.unitPrice ?? source.unit_price,
+    stockQuantity: source.stockQuantity ?? source.stock_quantity ?? 0,
+    safetyStock: source.safetyStock ?? source.safety_stock ?? 0,
+    supplierId: source.supplierId ?? source.supplier_id,
+    supplierName: source.supplierName ?? source.supplier_name,
+    remark: source.remark,
+  };
+}
+
+function mergeDefined(base, patch) {
+  const result = { ...base };
+  Object.keys(patch || {}).forEach((key) => {
+    if (patch[key] !== undefined) {
+      result[key] = patch[key];
+    }
+  });
+  return result;
+}
 
 function formatDateTime(date) {
   if (!date) return "";
@@ -257,20 +288,7 @@ function handleSelectionChange(selection) {
 
 function resetForm() {
   formRef.value?.resetFields();
-  form.value = {
-    id: undefined,
-    materialNo: undefined,
-    materialName: undefined,
-    category: undefined,
-    specification: undefined,
-    unit: undefined,
-    unitPrice: undefined,
-    stockQuantity: 0,
-    safetyStock: 0,
-    supplierId: undefined,
-    supplierName: undefined,
-    remark: undefined,
-  };
+  form.value = newForm();
 }
 
 function handleAdd() {
@@ -281,24 +299,16 @@ function handleAdd() {
 
 async function handleUpdate(row) {
   resetForm();
-  const res = await getMaterial(row.id);
-  if (res) {
-    const { code, msg, success, time, ...data } = res;
-    form.value = {
-      id: data.id,
-      materialNo: data.materialNo || data.material_no,
-      materialName: data.materialName || data.material_name,
-      category: data.category,
-      specification: data.specification,
-      unit: data.unit,
-      unitPrice: data.unitPrice || data.unit_price,
-      stockQuantity: data.stockQuantity ?? data.stock_quantity ?? 0,
-      safetyStock: data.safetyStock ?? data.safety_stock ?? 0,
-      supplierId: data.supplierId || data.supplier_id,
-      supplierName: data.supplierName || data.supplier_name,
-      remark: data.remark,
-    };
+  const id = row?.id ?? ids.value[0];
+  if (!id) {
+    ElMessage.warning("请选择一条需要修改的物料数据");
+    return;
   }
+  const pickedRow = row || materialList.value.find((item) => String(item.id) === String(id)) || rows.value[0];
+  const rowData = normalizeMaterial(pickedRow);
+  const detailData = normalizeMaterial(await getMaterial(id));
+  form.value = mergeDefined(mergeDefined(newForm(), rowData), detailData);
+  form.value.id = detailData.id ?? rowData.id ?? id;
   open.value = true;
   title.value = "修改物料";
 }

@@ -15,6 +15,13 @@ export function getPurchaseOrder(id) {
   })
 }
 
+export function getPurchaseOrderDetailList(orderId) {
+  return request({
+    url: '/purchase/order/detail/list/' + orderId,
+    method: 'get'
+  })
+}
+
 export function addPurchaseOrder(data) {
   return request({
     url: '/purchase/order',

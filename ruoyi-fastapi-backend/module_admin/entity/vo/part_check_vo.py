@@ -5,7 +5,7 @@ from pydantic.alias_generators import to_camel
 
 
 class PartCheckRecordModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
     id: int | None = None
     check_no: str | None = None
@@ -42,7 +42,7 @@ class PartCheckRecordPageQueryModel(PartCheckRecordQueryModel):
 
 
 class PartCheckDetailModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
     id: int | None = None
     record_id: int | None = None

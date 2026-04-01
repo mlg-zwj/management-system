@@ -430,7 +430,7 @@ import {
   previewContractAttachment,
   updateContract,
 } from '@/api/system/contract'
-import { importExcelData, uploadExcel } from '@/api/system/pdfImport'
+import { importExcelData, previewExcel, uploadExcel } from '@/api/system/pdfImport'
 import {
   canPreviewAttachment,
   extractFileName,
@@ -596,6 +596,18 @@ function attachmentCount(value) {
   return parseAttachmentList(value).length
 }
 
+function getImportedExcelFilename(resource) {
+  const match = String(resource || '').match(/\/system\/contract\/pdf\/excel\/([^/?#]+)/i)
+  if (!match?.[1]) {
+    return ''
+  }
+  try {
+    return decodeURIComponent(match[1])
+  } catch (_error) {
+    return match[1]
+  }
+}
+
 async function getList() {
   loading.value = true
   try {
@@ -661,6 +673,20 @@ async function openAttachmentPreview(attachment) {
   attachmentPreviewLoading.value = true
   resetAttachmentPreview()
   try {
+    const importedExcelFilename = getImportedExcelFilename(resource)
+    if (importedExcelFilename) {
+      try {
+        attachmentPreviewTitle.value = attachment?.name || extractFileName(resource) || '文件预览'
+        attachmentPreviewType.value = 'excel'
+        attachmentPreviewSheets.value = dataOf(await previewExcel(importedExcelFilename))
+        attachmentPreviewActiveSheet.value = Object.keys(attachmentPreviewSheets.value)[0] || ''
+        attachmentPreviewVisible.value = true
+        return true
+      } catch (_excelPreviewError) {
+        resetAttachmentPreview()
+      }
+    }
+
     const previewResult = dataOf(await previewContractAttachment(resource))
     if (!previewResult?.type || previewResult.type === 'direct') {
       return openAttachment({

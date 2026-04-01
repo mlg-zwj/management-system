@@ -42,3 +42,18 @@ export function delPart(partId) {
     method: 'delete'
   })
 }
+
+// 导入零件Excel
+export function importPart(file, moldId) {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('mold_id', moldId)
+  return request({
+    url: '/system/part/import',
+    method: 'post',
+    data: formData,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}

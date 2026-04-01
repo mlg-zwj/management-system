@@ -175,7 +175,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="关联模具" prop="moldId">
-              <el-input v-model="bomForm.moldId" placeholder="模具ID" disabled />
+              <el-input :model-value="part.moldNo || part.mold_no || '无'" placeholder="模具编号" disabled />
             </el-form-item>
           </el-col>
         </el-row>
@@ -288,10 +288,9 @@ const bomForm = ref(newBomForm())
 
 const statusLabel = computed(() => {
   const map = {
-    pending: '待开始',
+    pending: '待加工',
     machining: '加工中',
     completed: '已完成',
-    designing: '设计中',
   }
   return map[part.value.status] || part.value.status || '-'
 })
@@ -301,7 +300,6 @@ const statusTagType = computed(() => {
     pending: 'info',
     machining: 'warning',
     completed: 'success',
-    designing: 'primary',
   }
   return map[part.value.status] || 'info'
 })

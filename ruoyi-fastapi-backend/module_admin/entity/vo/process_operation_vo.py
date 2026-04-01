@@ -12,6 +12,7 @@ class ProcessOperationModel(BaseModel):
     id: int | None = Field(default=None, description='主键')
     process_id: int | None = Field(default=None, description='工艺ID')
     operation_id: int | None = Field(default=None, description='工序ID')
+    operation_no: str | None = Field(default=None, description='工序编号')
     operation_name: str | None = Field(default=None, description='工序名称')
     sequence: int | None = Field(default=0, description='工序顺序')
     hours: Decimal | None = Field(default=None, description='工时(小时)')

@@ -12,7 +12,7 @@
  Target Server Version : 180003 (180003)
  File Encoding         : 65001
 
- Date: 31/03/2026 08:02:52
+ Date: 31/03/2026 15:45:11
 */
 
 
@@ -1475,7 +1475,7 @@ COMMENT ON COLUMN "public"."bom"."allocated_quantity" IS '已分配数量';
 -- ----------------------------
 INSERT INTO "public"."bom" VALUES (13, 'BOM001', 162, 152, 24, '切削液', '水溶性 5L/桶', 111.000, 'L', 100.000, 0.000, 0, NULL, NULL, NULL, '2026-03-30 14:10:54.439018', '2026-03-30 14:48:05.204845', 0, 1, 1, 0.000);
 INSERT INTO "public"."bom" VALUES (14, 'BOM002', 162, 152, 25, '防锈油', 'WD-40 400ml', 30.000, 'PCS', 50.000, 0.000, 1, NULL, '2026-03-02', NULL, '2026-03-30 14:26:26.636684', '2026-03-30 14:51:23.60033', 0, 1, 1, 0.000);
-INSERT INTO "public"."bom" VALUES (15, 'BOM003', 161, 151, 23, '球头铣刀R5', 'R5x60 2刃', 1.000, 'PCS', 20.000, 0.000, 0, NULL, NULL, NULL, '2026-03-30 14:27:48.784362', '2026-03-30 16:26:36.60287', 0, 1, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (15, 'BOM003', 161, 151, 23, '球头铣刀R5', 'R5x60 2刃', 5.000, 'PCS', 3.000, 0.000, 0, NULL, NULL, NULL, '2026-03-30 14:27:48.784362', '2026-03-31 14:33:47.155356', 0, 1, 1, 0.000);
 
 -- ----------------------------
 -- Table structure for contract
@@ -2465,14 +2465,14 @@ INSERT INTO "public"."material" VALUES (14, 'M014', '导柱D20', '配件', 'D20x
 INSERT INTO "public"."material" VALUES (15, 'M015', '导套D20', '配件', 'D20x80 L=80', 'PCS', 35.00, 50.000, 10.000, NULL, '东莞模具配件', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
 INSERT INTO "public"."material" VALUES (16, 'M016', '弹簧黄色M20', '配件', '外径20 长度50', 'PCS', 8.00, 200.000, 50.000, NULL, '东莞模具配件', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
 INSERT INTO "public"."material" VALUES (17, 'M017', '弹簧红色M25', '配件', '外径25 长度60', 'PCS', 12.00, 150.000, 30.000, NULL, '东莞模具配件', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
-INSERT INTO "public"."material" VALUES (18, 'M018', '球头拉杆M16', '配件', 'M16x100', 'PCS', 25.00, 100.000, 20.000, NULL, '东莞模具配件', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
 INSERT INTO "public"."material" VALUES (19, 'M019', '钨钢铣刀D6', '耗材', 'D6x50 4刃', 'PCS', 85.00, 30.000, 10.000, NULL, '株洲钻石', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
 INSERT INTO "public"."material" VALUES (20, 'M020', '钨钢铣刀D8', '耗材', 'D8x60 4刃', 'PCS', 95.00, 25.000, 8.000, NULL, '株洲钻石', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
 INSERT INTO "public"."material" VALUES (21, 'M021', '钨钢铣刀D10', '耗材', 'D10x75 4刃', 'PCS', 120.00, 20.000, 5.000, NULL, '株洲钻石', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
 INSERT INTO "public"."material" VALUES (22, 'M022', '球头铣刀R3', '耗材', 'R3x50 2刃', 'PCS', 75.00, 25.000, 8.000, NULL, '株洲钻石', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
-INSERT INTO "public"."material" VALUES (23, 'M023', '球头铣刀R5', '耗材', 'R5x60 2刃', 'PCS', 95.00, 20.000, 5.000, NULL, '株洲钻石', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
-INSERT INTO "public"."material" VALUES (24, 'M024', '切削液', '耗材', '水溶性 5L/桶', 'L', 45.00, 100.000, 30.000, NULL, '嘉实多', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
 INSERT INTO "public"."material" VALUES (25, 'M025', '防锈油', '耗材', 'WD-40 400ml', 'PCS', 25.00, 50.000, 20.000, NULL, 'WD-40', NULL, 1, '2026-03-23 10:31:35', NULL, 0);
+INSERT INTO "public"."material" VALUES (18, 'M018', '球头拉杆M16', '配件', 'M16x100', 'PCS', 25.00, 21.000, 20.000, NULL, '东莞模具配件', NULL, 1, '2026-03-23 10:31:35', '2026-03-31 10:24:46', 0);
+INSERT INTO "public"."material" VALUES (23, 'M023', '球头铣刀R5', '耗材', 'R5x60 2刃', 'PCS', 95.00, 3.000, 5.000, NULL, '株洲钻石', NULL, 1, '2026-03-23 10:31:35', '2026-03-31 10:24:46', 0);
+INSERT INTO "public"."material" VALUES (24, 'M024', '切削液', '耗材', '水溶性 5L/桶', 'L', 45.00, 231.000, 30.000, NULL, '嘉实多', NULL, 1, '2026-03-23 10:31:35', '2026-03-31 10:24:54', 0);
 
 -- ----------------------------
 -- Table structure for material_batch
@@ -2532,6 +2532,10 @@ COMMENT ON TABLE "public"."material_batch" IS '物料批次表';
 -- ----------------------------
 -- Records of material_batch
 -- ----------------------------
+INSERT INTO "public"."material_batch" VALUES (8, 'IN202603310001-001', 24, 'M024', '切削液', '水溶性 5L/桶', 'L', 100.000, 100.000, 4.00, 2, '海信容声（扬州）冰箱有限公司', NULL, 8, 'IN202603310001', NULL, NULL, NULL, NULL, 'available', '123', '2026-03-31 10:24:46', NULL);
+INSERT INTO "public"."material_batch" VALUES (9, 'IN202603310001-002', 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 3.000, 3.000, 2.00, 2, '海信容声（扬州）冰箱有限公司', NULL, 8, 'IN202603310001', NULL, NULL, NULL, NULL, 'available', NULL, '2026-03-31 10:24:46', NULL);
+INSERT INTO "public"."material_batch" VALUES (10, 'IN202603310001-003', 18, 'M018', '球头拉杆M16', 'M16x100', 'PCS', 21.000, 21.000, 123.00, 2, '海信容声（扬州）冰箱有限公司', NULL, 8, 'IN202603310001', NULL, NULL, NULL, NULL, 'available', NULL, '2026-03-31 10:24:46', NULL);
+INSERT INTO "public"."material_batch" VALUES (11, 'IN202603310002-001', 24, 'M024', '切削液', '水溶性 5L/桶', 'L', 131.000, 131.000, 4.00, 2, '海信容声（扬州）冰箱有限公司', NULL, 9, 'IN202603310002', NULL, NULL, NULL, NULL, 'available', '123', '2026-03-31 10:24:54', NULL);
 
 -- ----------------------------
 -- Table structure for material_check_detail
@@ -2581,11 +2585,13 @@ COMMENT ON TABLE "public"."material_check_detail" IS '物料齐套检查明细�
 -- ----------------------------
 -- Records of material_check_detail
 -- ----------------------------
-INSERT INTO "public"."material_check_detail" VALUES (10, 15, 'MC20260326094434', 3, 15, NULL, '导套D20', 'D20x80 L=80', 'PCS', 1.000, 50.000, 0.000, 1, 67, '内筒前盖2/2修边', NULL, '2026-03-26 09:44:34', NULL);
-INSERT INTO "public"."material_check_detail" VALUES (11, 16, 'MC20260326094453', 1, 19, NULL, '钨钢铣刀D6', 'D6x50 4刃', 'PCS', 1.000, 30.000, 0.000, 1, 68, '内筒前盖3/3翻边', NULL, '2026-03-26 09:44:54', NULL);
-INSERT INTO "public"."material_check_detail" VALUES (12, 17, 'MC20260326094458', 4, 3, NULL, '718预硬塑料模具钢', '718 180x250x350', 'KG', 1.000, 450.000, 0.000, 1, 69, '内筒前盖4/4卷圆', NULL, '2026-03-26 09:44:58', NULL);
-INSERT INTO "public"."material_check_detail" VALUES (13, 20, 'MC20260330103350', 8, 22, NULL, '球头铣刀R3', 'R3x50 2刃', 'PCS', 1.000, 25.000, 0.000, 1, NULL, NULL, NULL, '2026-03-30 10:33:50', NULL);
-INSERT INTO "public"."material_check_detail" VALUES (16, 23, 'MC20260330133452', 8, 22, NULL, '球头铣刀R3', 'R3x50 2刃', 'PCS', 1.000, 25.000, 0.000, 1, NULL, NULL, NULL, '2026-03-30 13:34:53', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (38, 35, 'MC20260331141426', 14, 25, NULL, '防锈油', 'WD-40 400ml', 'PCS', 30.000, 50.000, 0.000, 1, 152, '侧板加强铁（3、折弯）', NULL, '2026-03-31 14:14:26', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (39, 35, 'MC20260331141426', 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 111.000, 231.000, 0.000, 1, 152, '侧板加强铁（3、折弯）', NULL, '2026-03-31 14:14:26', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (40, 36, 'MC20260331141433', 14, 25, NULL, '防锈油', 'WD-40 400ml', 'PCS', 30.000, 50.000, 0.000, 1, 152, '侧板加强铁（3、折弯）', NULL, '2026-03-31 14:14:33', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (41, 36, 'MC20260331141433', 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 111.000, 231.000, 0.000, 1, 152, '侧板加强铁（3、折弯）', NULL, '2026-03-31 14:14:33', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (42, 37, 'MC20260331141830', 14, 25, NULL, '防锈油', 'WD-40 400ml', 'PCS', 30.000, 50.000, 0.000, 1, 152, '侧板加强铁（3、折弯）', NULL, '2026-03-31 14:18:30', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (43, 37, 'MC20260331141830', 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 111.000, 231.000, 0.000, 1, 152, '侧板加强铁（3、折弯）', NULL, '2026-03-31 14:18:30', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (44, 38, 'MC20260331143503', 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 5.000, 3.000, 2.000, 0, 151, '侧板加强铁（2、折弯）', NULL, '2026-03-31 14:35:03', NULL);
 
 -- ----------------------------
 -- Table structure for material_check_record
@@ -2645,13 +2651,10 @@ COMMENT ON TABLE "public"."material_check_record" IS '物料齐套检查记录�
 -- ----------------------------
 -- Records of material_check_record
 -- ----------------------------
-INSERT INTO "public"."material_check_record" VALUES (15, 'MC20260326094434', 35, 'MJ381WT312525102', '内筒前盖2/2修边', NULL, NULL, NULL, 1, 1, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-26 09:44:34', NULL, '2026-03-26 09:44:34', '2026-03-26 09:44:34', 0, 1, NULL);
-INSERT INTO "public"."material_check_record" VALUES (16, 'MC20260326094453', 36, '未找到', '内筒前盖3/3翻边', NULL, NULL, NULL, 1, 1, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-26 09:44:54', NULL, '2026-03-26 09:44:54', '2026-03-26 09:44:54', 0, 1, NULL);
-INSERT INTO "public"."material_check_record" VALUES (17, 'MC20260326094458', 37, 'MJ381WT312525104', '内筒前盖4/4卷圆', NULL, NULL, NULL, 1, 1, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-26 09:44:58', NULL, '2026-03-26 09:44:58', '2026-03-26 09:44:58', 0, 1, NULL);
-INSERT INTO "public"."material_check_record" VALUES (18, 'MC20260329084313', 40, 'M21126F4111D', '前板', NULL, NULL, NULL, 0, 0, 0, 0.00, 1, 1, 1, '超级管理员', '2026-03-29 08:43:13', NULL, '2026-03-29 08:43:13', '2026-03-29 08:43:13', 0, 1, NULL);
-INSERT INTO "public"."material_check_record" VALUES (19, 'MC20260330103333', 162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', NULL, NULL, NULL, 0, 0, 0, 0.00, 1, 1, 1, '超级管理员', '2026-03-30 10:33:34', NULL, '2026-03-30 10:33:34', '2026-03-30 10:33:34', 0, 1, NULL);
-INSERT INTO "public"."material_check_record" VALUES (20, 'MC20260330103350', 161, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', NULL, NULL, NULL, 1, 1, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-30 10:33:50', NULL, '2026-03-30 10:33:50', '2026-03-30 10:33:50', 0, 1, NULL);
-INSERT INTO "public"."material_check_record" VALUES (23, 'MC20260330133452', 161, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', NULL, NULL, NULL, 1, 1, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-30 13:34:53', NULL, '2026-03-30 13:34:53', '2026-03-30 13:34:53', 0, 1, NULL);
+INSERT INTO "public"."material_check_record" VALUES (35, 'MC20260331141426', 162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', NULL, NULL, NULL, 2, 2, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-31 14:14:26', NULL, '2026-03-31 14:14:26', '2026-03-31 14:14:26', 0, 1, NULL);
+INSERT INTO "public"."material_check_record" VALUES (36, 'MC20260331141433', 162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', NULL, NULL, NULL, 2, 2, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-31 14:14:33', NULL, '2026-03-31 14:14:33', '2026-03-31 14:14:33', 0, 1, NULL);
+INSERT INTO "public"."material_check_record" VALUES (37, 'MC20260331141830', 162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', NULL, NULL, NULL, 2, 2, 0, 100.00, 1, 1, 1, '超级管理员', '2026-03-31 14:18:30', NULL, '2026-03-31 14:18:30', '2026-03-31 14:18:30', 0, 1, NULL);
+INSERT INTO "public"."material_check_record" VALUES (38, 'MC20260331143503', 161, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', NULL, NULL, NULL, 1, 0, 1, 0.00, 1, 0, 1, '超级管理员', '2026-03-31 14:35:03', NULL, '2026-03-31 14:35:03', '2026-03-31 14:35:03', 0, 1, NULL);
 
 -- ----------------------------
 -- Table structure for material_inbound
@@ -2709,6 +2712,8 @@ COMMENT ON TABLE "public"."material_inbound" IS '物料入库单表';
 -- ----------------------------
 -- Records of material_inbound
 -- ----------------------------
+INSERT INTO "public"."material_inbound" VALUES (8, 'IN202603310001', 7, 'PO20260330175159', 2, '海信容声（扬州）冰箱有限公司', 1, 124.000, 2989.00, 0, '2026-03-04 00:00:00', NULL, NULL, NULL, NULL, 0, NULL, '2026-03-31 10:24:32', '2026-03-31 10:24:46', 0, 1, 1);
+INSERT INTO "public"."material_inbound" VALUES (9, 'IN202603310002', 7, 'PO20260330175159', 2, '海信容声（扬州）冰箱有限公司', 1, 131.000, 524.00, 0, '2026-02-26 00:00:00', NULL, NULL, NULL, NULL, 0, NULL, '2026-03-31 10:24:54', NULL, 0, 1, NULL);
 
 -- ----------------------------
 -- Table structure for material_inbound_detail
@@ -2776,6 +2781,10 @@ COMMENT ON TABLE "public"."material_inbound_detail" IS '物料入库明细表';
 -- ----------------------------
 -- Records of material_inbound_detail
 -- ----------------------------
+INSERT INTO "public"."material_inbound_detail" VALUES (8, 8, 'IN202603310001', 15, NULL, 24, 'M024', '切削液', '水溶性 5L/桶', 'L', 231.000, 100.000, NULL, NULL, 4.00, 400.00, 'IN202603310001-001', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '123', '2026-03-31 10:24:46', NULL);
+INSERT INTO "public"."material_inbound_detail" VALUES (9, 8, 'IN202603310001', 16, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 3.000, 3.000, NULL, NULL, 2.00, 6.00, 'IN202603310001-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '', '2026-03-31 10:24:46', NULL);
+INSERT INTO "public"."material_inbound_detail" VALUES (10, 8, 'IN202603310001', 17, NULL, 18, 'M018', '球头拉杆M16', 'M16x100', 'PCS', 21.000, 21.000, NULL, NULL, 123.00, 2583.00, 'IN202603310001-003', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '2026-03-31 10:24:46', NULL);
+INSERT INTO "public"."material_inbound_detail" VALUES (11, 9, 'IN202603310002', 15, NULL, 24, 'M024', '切削液', '水溶性 5L/桶', 'L', 231.000, 131.000, NULL, NULL, 4.00, 524.00, 'IN202603310002-001', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '123', '2026-03-31 10:24:54', NULL);
 
 -- ----------------------------
 -- Table structure for md_equipment_type
@@ -2991,8 +3000,8 @@ COMMENT ON TABLE "public"."mold" IS '模具表';
 -- Records of mold
 -- ----------------------------
 INSERT INTO "public"."mold" VALUES (159, 'BXBJ2513123A01', '箱底顶板（4、折弯）', 91, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'machining', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2507000019-001", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-03-29 11:12:07', '2026-03-29 12:35:22', 0, 1, 1, 'IMJ6330010009D2507000019-001');
-INSERT INTO "public"."mold" VALUES (162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 92, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, 1, NULL, '2026-03-30 10:33:34', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-03-29 11:12:07', '2026-03-30 10:33:34', 0, 1, NULL, 'IMJ6330010009D2501000028-007');
-INSERT INTO "public"."mold" VALUES (161, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', 92, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, 1, NULL, '2026-03-30 13:34:53', NULL, 'designing', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, '', '2026-03-29 11:12:07', '2026-03-30 13:34:53', 0, 1, 1, 'IMJ6330010009D2501000028-007');
+INSERT INTO "public"."mold" VALUES (162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 92, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, 1, 0, '2026-03-31 14:18:30', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-03-29 11:12:07', '2026-03-31 14:18:32', 0, 1, NULL, 'IMJ6330010009D2501000028-007');
+INSERT INTO "public"."mold" VALUES (161, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', 92, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, 0, 0, NULL, NULL, 'designing', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, '', '2026-03-29 11:12:07', '2026-03-31 14:35:03', 0, 1, 1, 'IMJ6330010009D2501000028-007');
 INSERT INTO "public"."mold" VALUES (158, 'BXBJ2511509C01', '箱底顶板（3、折弯）', 90, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-006", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-03-29 11:12:07', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-006');
 INSERT INTO "public"."mold" VALUES (140, 'BXBJ2511506A01', '控制板盒盖（1、拉伸）', 87, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-03-29 11:12:07', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030');
 INSERT INTO "public"."mold" VALUES (141, 'BXBJ2511506B01', '控制板盒盖（2、落料）', 87, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-03-29 11:12:07', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030');
@@ -3387,9 +3396,9 @@ INSERT INTO "public"."part" VALUES (146, 'BXBJ2511509A01', '箱底顶板（1、�
 INSERT INTO "public"."part" VALUES (147, 'BXBJ2511509B01', '箱底顶板（2、冲孔抽孔）', 157, NULL, NULL, NULL, NULL, NULL, NULL, 'B04041578', NULL, NULL, NULL, '2026-03-29 11:12:07', NULL, NULL, NULL, NULL, 1, NULL, NULL, 0, 1, NULL, 'BXBJ2511509B01');
 INSERT INTO "public"."part" VALUES (148, 'BXBJ2511509C01', '箱底顶板（3、折弯）', 158, NULL, NULL, NULL, NULL, NULL, NULL, 'B04041578', NULL, NULL, NULL, '2026-03-29 11:12:07', NULL, NULL, NULL, NULL, 1, NULL, NULL, 0, 1, NULL, 'BXBJ2511509C01');
 INSERT INTO "public"."part" VALUES (149, 'BXBJ2513123A01', '箱底顶板（4、折弯）', 159, NULL, NULL, NULL, NULL, NULL, NULL, 'B04041578', NULL, NULL, NULL, '2026-03-29 11:12:07', NULL, NULL, NULL, NULL, 1, NULL, NULL, 0, 1, NULL, 'BXBJ2513123A01');
-INSERT INTO "public"."part" VALUES (150, 'BXBJ2511510A01', '侧板加强铁（1、落料模）', 160, NULL, NULL, NULL, NULL, NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, '2026-03-29 11:12:07', NULL, NULL, NULL, NULL, 1, NULL, NULL, 0, 1, NULL, 'BXBJ2511510A01');
-INSERT INTO "public"."part" VALUES (151, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', 161, NULL, NULL, NULL, NULL, NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, '2026-03-29 11:12:07', NULL, NULL, NULL, NULL, 1, NULL, NULL, 0, 1, NULL, 'BXBJ2511510B01');
-INSERT INTO "public"."part" VALUES (152, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 162, '16', '2', NULL, NULL, NULL, '312', 'B04051415-001/B04051415-002', NULL, NULL, NULL, '2026-03-29 11:12:07', '2026-03-30 17:13:10', 2.00, 2.00, 2.00, 1, NULL, NULL, 0, 1, 1, 'BXBJ2511510C01');
+INSERT INTO "public"."part" VALUES (151, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', 161, NULL, NULL, NULL, NULL, NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, '2026-03-29 11:12:07', '2026-03-31 15:20:55', NULL, NULL, NULL, 1, NULL, 'completed', 0, 1, 1, 'BXBJ2511510B01');
+INSERT INTO "public"."part" VALUES (152, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 162, '16', '2', '模仁', '德萨', NULL, '120', 'B04051415-001/B04051415-002', NULL, NULL, NULL, '2026-03-29 11:12:07', '2026-03-31 15:21:00', 2.00, 2.00, 2.00, 1, NULL, 'pending', 0, 1, 1, 'BXBJ2511510C01');
+INSERT INTO "public"."part" VALUES (150, 'BXBJ2511510A01', '侧板加强铁（1、落料模）', 160, NULL, NULL, NULL, NULL, NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, '2026-03-29 11:12:07', '2026-03-31 15:21:04', NULL, NULL, NULL, 1, NULL, 'machining', 0, 1, 1, 'BXBJ2511510A01');
 INSERT INTO "public"."part" VALUES (66, 'MJ381WT312525101', '内筒前盖1/1拉伸', 44, NULL, NULL, NULL, NULL, NULL, NULL, 'MFN100-UU1205B_D02E-EU_NC-301032', NULL, NULL, NULL, '2026-03-25 13:46:24', '2026-03-29 10:01:24', NULL, NULL, NULL, 1, NULL, NULL, 1, 1, 1, 'MJ381WT312525101');
 INSERT INTO "public"."part" VALUES (67, 'MJ381WT312525102', '内筒前盖2/2修边', 45, NULL, NULL, NULL, NULL, NULL, NULL, 'MFN100-UU1205B_D02E-EU_NC-301032', NULL, NULL, NULL, '2026-03-25 13:46:24', '2026-03-29 10:01:24', NULL, NULL, NULL, 1, NULL, NULL, 1, 1, 1, 'MJ381WT312525102');
 INSERT INTO "public"."part" VALUES (68, '未找到', '内筒前盖3/3翻边', 46, NULL, NULL, '1', '1', NULL, NULL, 'MFN100-UU1205B_D02E-EU_NC-301032', NULL, NULL, NULL, '2026-03-25 13:46:24', '2026-03-29 10:01:24', NULL, NULL, NULL, 1, NULL, NULL, 1, 1, 1, '未找到');
@@ -3442,6 +3451,8 @@ COMMENT ON TABLE "public"."part_check_detail" IS '零件齐套检查明细表';
 -- ----------------------------
 -- Records of part_check_detail
 -- ----------------------------
+INSERT INTO "public"."part_check_detail" VALUES (24, 24, 'PC20260331141427', NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, NULL, '2026-03-31 14:14:27.574345', NULL);
+INSERT INTO "public"."part_check_detail" VALUES (25, 25, 'PC20260331141831', NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, NULL, '2026-03-31 14:18:31.602063', NULL);
 
 -- ----------------------------
 -- Table structure for part_check_record
@@ -3495,6 +3506,8 @@ COMMENT ON TABLE "public"."part_check_record" IS '零件齐套检查记录表';
 -- ----------------------------
 -- Records of part_check_record
 -- ----------------------------
+INSERT INTO "public"."part_check_record" VALUES (24, 'PC20260331141427', 162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 1, 0, 1, 0, 0, 1, 1, '超级管理员', '2026-03-31 14:14:27.567818', NULL, '2026-03-31 14:14:27.567818', '2026-03-31 14:14:27.574345', 0, 1, NULL);
+INSERT INTO "public"."part_check_record" VALUES (25, 'PC20260331141831', 162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 1, 0, 1, 0, 0, 1, 1, '超级管理员', '2026-03-31 14:18:31.600063', NULL, '2026-03-31 14:18:31.600063', '2026-03-31 14:18:31.602063', 0, 1, NULL);
 
 -- ----------------------------
 -- Table structure for partner
@@ -3621,10 +3634,10 @@ COMMENT ON TABLE "public"."process" IS '工艺表';
 -- ----------------------------
 -- Records of process
 -- ----------------------------
-INSERT INTO "public"."process" VALUES (16, 'GY0002', '2', 0, NULL, NULL, NULL, '2026-03-30 11:00:28', NULL, 0);
 INSERT INTO "public"."process" VALUES (21, 'GY0003', '21', 0, NULL, NULL, NULL, '2026-03-30 11:02:14', NULL, 0);
 INSERT INTO "public"."process" VALUES (22, 'GY0004', '213', 0, NULL, NULL, NULL, '2026-03-30 11:02:22', NULL, 0);
-INSERT INTO "public"."process" VALUES (23, 'GY0001', '231', 0, NULL, NULL, NULL, '2026-03-30 11:05:46', '2026-03-30 13:19:27', 0);
+INSERT INTO "public"."process" VALUES (23, 'GY0001', '切割路线', 0, NULL, NULL, NULL, '2026-03-30 11:05:46', '2026-03-31 14:41:29', 0);
+INSERT INTO "public"."process" VALUES (16, 'GY0002', '研磨路线', 0, NULL, NULL, NULL, '2026-03-30 11:00:28', '2026-03-31 14:41:50', 0);
 
 -- ----------------------------
 -- Table structure for process_operation
@@ -3660,9 +3673,12 @@ INSERT INTO "public"."process_operation" VALUES (12, 1, 4, 6, 0.00, 0, NULL, NUL
 INSERT INTO "public"."process_operation" VALUES (20, 5, 12, 1, 0.00, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
 INSERT INTO "public"."process_operation" VALUES (23, 7, 12, 1, 0.00, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
 INSERT INTO "public"."process_operation" VALUES (24, 7, 9, 2, 0.00, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (44, 23, 13, 1, 0.00, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (45, 23, 8, 2, 0.00, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (46, 23, 9, 3, 0.00, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
+INSERT INTO "public"."process_operation" VALUES (47, 23, 13, 1, 0.00, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
+INSERT INTO "public"."process_operation" VALUES (48, 23, 8, 2, 0.00, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
+INSERT INTO "public"."process_operation" VALUES (49, 23, 9, 3, 0.00, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
+INSERT INTO "public"."process_operation" VALUES (50, 16, 9, 1, 1.50, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
+INSERT INTO "public"."process_operation" VALUES (51, 16, 7, 2, 1.00, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
+INSERT INTO "public"."process_operation" VALUES (52, 16, 4, 3, 0.00, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0);
 
 -- ----------------------------
 -- Table structure for production_schedule
@@ -3935,7 +3951,7 @@ COMMENT ON TABLE "public"."purchase_order" IS '采购订单表';
 -- ----------------------------
 -- Records of purchase_order
 -- ----------------------------
-INSERT INTO "public"."purchase_order" VALUES (7, 'PO20260330175159', NULL, NULL, 2, '海信容声（扬州）冰箱有限公司', 'zhangsan', '13277777777', 0.00, 0, '2026-03-04 00:00:00', '2026-03-11 00:00:00', 0, 0.00, NULL, NULL, NULL, '2026-03-30 17:52:17', '2026-03-30 17:54:56', 0, 1, 1);
+INSERT INTO "public"."purchase_order" VALUES (7, 'PO20260330175159', NULL, NULL, 2, '海信容声（扬州）冰箱有限公司', 'zhangsan', '13277777777', 3513.00, 3, '2026-03-04 00:00:00', '2026-03-11 00:00:00', 0, 0.00, 1, '超级管理员', NULL, '2026-03-30 17:52:17', '2026-03-31 10:24:54', 0, 1, 1);
 
 -- ----------------------------
 -- Table structure for purchase_order_detail
@@ -3993,6 +4009,9 @@ COMMENT ON TABLE "public"."purchase_order_detail" IS '采购订单明细表';
 -- ----------------------------
 -- Records of purchase_order_detail
 -- ----------------------------
+INSERT INTO "public"."purchase_order_detail" VALUES (16, 7, 'PO20260330175159', NULL, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 3.000, 2.00, 6.00, NULL, NULL, NULL, NULL, 3.000, 2, '', '2026-03-31 09:48:39', '2026-03-31 10:24:46');
+INSERT INTO "public"."purchase_order_detail" VALUES (17, 7, 'PO20260330175159', NULL, NULL, 18, 'M018', '球头拉杆M16', 'M16x100', 'PCS', 21.000, 123.00, 2583.00, NULL, NULL, NULL, NULL, 21.000, 2, NULL, '2026-03-31 09:48:39', '2026-03-31 10:24:46');
+INSERT INTO "public"."purchase_order_detail" VALUES (15, 7, 'PO20260330175159', NULL, NULL, 24, 'M024', '切削液', '水溶性 5L/桶', 'L', 231.000, 4.00, 924.00, NULL, NULL, NULL, NULL, 231.000, 2, '123', '2026-03-31 09:48:39', '2026-03-31 10:24:54');
 
 -- ----------------------------
 -- Table structure for purchase_request
@@ -4044,8 +4063,7 @@ COMMENT ON TABLE "public"."purchase_request" IS '采购申请单表';
 -- ----------------------------
 -- Records of purchase_request
 -- ----------------------------
-INSERT INTO "public"."purchase_request" VALUES (67, 'PR20260330165528', 1, '模具BXBJ2511510C01采购申请', 0.00, 0, NULL, NULL, NULL, '2026-03-12 00:00:00', NULL, NULL, NULL, '由模具BXBJ2511510C01的BOM清单自动生成', '2026-03-30 16:55:28', '2026-03-30 16:56:41', 0, 1, 1);
-INSERT INTO "public"."purchase_request" VALUES (68, 'PR20260330171052', 1, '模具BXBJ2511510C01采购申请', 0.00, 0, NULL, NULL, NULL, '2026-03-04 00:00:00', NULL, NULL, NULL, '由模具BXBJ2511510C01的BOM清单自动生成', '2026-03-30 17:10:53', '2026-03-30 17:21:43', 0, 1, 1);
+INSERT INTO "public"."purchase_request" VALUES (72, 'PR20260331144027', 1, '模具BXBJ2511510B01采购申请', 0.00, 0, NULL, NULL, NULL, '2026-03-31 00:00:00', NULL, NULL, NULL, '由模具BXBJ2511510B01的BOM清单自动生成', '2026-03-31 14:40:28', NULL, 0, 1, NULL);
 
 -- ----------------------------
 -- Table structure for purchase_request_detail
@@ -4120,6 +4138,10 @@ INSERT INTO "public"."purchase_request_detail" VALUES (14, 65, NULL, 13, 24, NUL
 INSERT INTO "public"."purchase_request_detail" VALUES (15, 66, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:55:03', NULL, 1, NULL);
 INSERT INTO "public"."purchase_request_detail" VALUES (16, 67, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:55:28', NULL, 1, NULL);
 INSERT INTO "public"."purchase_request_detail" VALUES (17, 68, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 17:10:53', NULL, 1, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (18, 69, NULL, NULL, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, NULL, NULL, NULL, NULL, 0.000, 0.000, 0, '模具 BXBJ2511510B01 缺料', '2026-03-31 14:33:49', NULL, 1, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (19, 70, NULL, 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-03-31 14:35:17', NULL, 1, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (20, 71, NULL, 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-03-31 14:38:35', NULL, 1, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (21, 72, NULL, 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-03-31 14:40:28', NULL, 1, NULL);
 
 -- ----------------------------
 -- Table structure for quality_agreement
@@ -5062,6 +5084,15 @@ INSERT INTO "public"."sys_logininfor" VALUES (197, 'admin', '', '未知', 'Edge 
 INSERT INTO "public"."sys_logininfor" VALUES (198, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-30 13:00:45');
 INSERT INTO "public"."sys_logininfor" VALUES (199, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-30 15:35:50');
 INSERT INTO "public"."sys_logininfor" VALUES (200, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-30 17:54:10');
+INSERT INTO "public"."sys_logininfor" VALUES (201, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 08:07:03');
+INSERT INTO "public"."sys_logininfor" VALUES (202, 'admin', '', '未知', 'Edge 146', 'Windows 10', '1', '验证码已失效', '2026-03-31 08:36:34');
+INSERT INTO "public"."sys_logininfor" VALUES (203, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 08:36:36');
+INSERT INTO "public"."sys_logininfor" VALUES (204, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 10:57:12');
+INSERT INTO "public"."sys_logininfor" VALUES (205, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 12:13:31');
+INSERT INTO "public"."sys_logininfor" VALUES (206, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 12:58:59');
+INSERT INTO "public"."sys_logininfor" VALUES (207, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 13:00:32');
+INSERT INTO "public"."sys_logininfor" VALUES (208, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 13:33:24');
+INSERT INTO "public"."sys_logininfor" VALUES (209, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-03-31 14:09:42');
 
 -- ----------------------------
 -- Table structure for sys_menu
@@ -10030,6 +10061,11 @@ INSERT INTO "public"."sys_oper_log" VALUES (518, '主资源管理', 2, 'module_a
     }
   ]
 }', '{"code": 200, "msg": "保存成功", "success": true, "time": "2026-03-29T17:37:01.665913"}', 0, '', '2026-03-29 17:37:02', 15);
+INSERT INTO "public"."sys_oper_log" VALUES (763, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/161', '', '未知', '{
+  "path_params": {
+    "mold_id": "161"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 3, "check_no": "PC20260331112200"}, "success": true, "time": "2026-03-31T11:22:00.489316"}', 0, '', '2026-03-31 11:22:00', 26);
 INSERT INTO "public"."sys_oper_log" VALUES (499, '主资源管理', 6, 'module_admin.controller.equipment_controller.import_equipment_excel()', 'POST', 1, 'admin', '生产2部', '/dev-api/system/equipment/import', '', '未知', '{
   "files": {
     "file": {
@@ -11342,6 +11378,11 @@ INSERT INTO "public"."sys_oper_log" VALUES (597, '采购申请详情', 1, 'modul
     "partName": "侧板加强铁（3、折弯）"
   }
 }', '{"code": 500, "msg": "''created_by'' is an invalid keyword argument for PurchaseRequestDetail", "success": false, "time": "2026-03-30T15:23:27.683721"}', 1, '''created_by'' is an invalid keyword argument for PurchaseRequestDetail', '2026-03-30 15:23:28', 9);
+INSERT INTO "public"."sys_oper_log" VALUES (759, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 26, "check_no": "MC20260331111032"}, "success": true, "time": "2026-03-31T11:10:32.944461"}', 0, '', '2026-03-31 11:10:33', 68);
 INSERT INTO "public"."sys_oper_log" VALUES (598, '采购申请', 1, 'module_admin.controller.purchase_request_controller.add_purchase_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
   "json_body": {
     "requestNo": "PR20260330152327",
@@ -11465,6 +11506,11 @@ INSERT INTO "public"."sys_oper_log" VALUES (609, '采购申请', 1, 'module_admi
     "remark": "由模具BXBJ2511510C01的BOM清单自动生成"
   }
 }', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-30T15:24:46.220331"}', 0, '', '2026-03-30 15:24:46', 8);
+INSERT INTO "public"."sys_oper_log" VALUES (760, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 500, "msg": "PartDao.get_part_list() got an unexpected keyword argument ''mold_id''", "success": false, "time": "2026-03-31T11:11:36.995470"}', 1, 'PartDao.get_part_list() got an unexpected keyword argument ''mold_id''', '2026-03-31 11:11:37', 17);
 INSERT INTO "public"."sys_oper_log" VALUES (608, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
   "json_body": {
     "bomId": 13,
@@ -12344,6 +12390,11 @@ INSERT INTO "public"."sys_oper_log" VALUES (678, '采购申请详情', 1, 'modul
     "partName": "侧板加强铁（3、折弯）"
   }
 }', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-30T16:37:26.163645"}', 0, '', '2026-03-30 16:37:26', 7);
+INSERT INTO "public"."sys_oper_log" VALUES (756, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 25, "check_no": "MC20260331105759"}, "success": true, "time": "2026-03-31T10:57:59.951591"}', 0, '', '2026-03-31 10:58:00', 27);
 INSERT INTO "public"."sys_oper_log" VALUES (679, '采购申请', 2, 'module_admin.controller.purchase_request_controller.edit_purchase_request()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
   "json_body": {
     "id": 65,
@@ -12796,6 +12847,1937 @@ INSERT INTO "public"."sys_oper_log" VALUES (710, '采购订单', 2, 'module_admi
     "remark": null
   }
 }', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-30T17:54:56.069164"}', 0, '', '2026-03-30 17:54:56', 8);
+INSERT INTO "public"."sys_oper_log" VALUES (711, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "partnerId": 2,
+    "inboundType": 1,
+    "inspectResult": 0
+  }
+}', '{"code": 500, "msg": "(sqlalchemy.dialects.postgresql.asyncpg.IntegrityError) <class ''asyncpg.exceptions.NotNullViolationError''>: null value in column \"inbound_no\" of relation \"material_inbound\" violates not-null constraint\nDETAIL:  失败, 行包含(3, null, null, null, 2, null, 1, 0.000, 0.00, 0, null, null, null, null, null, 0, null, 2026-03-31 08:09:42, null, 0, 1, null).\n[SQL: INSERT INTO material_inbound (inbound_no, order_id, order_no, partner_id, partner_name, inbound_type, total_quantity, total_amount, status, inbound_date, warehouse, inspector_id, inspector_name, inspect_time, inspect_result, remark, created_at, updated_at, is_deleted, created_by, updated_by) VALUES ($1::VARCHAR, $2::BIGINT, $3::VARCHAR, $4::BIGINT, $5::VARCHAR, $6::SMALLINT, $7::NUMERIC(10, 3), $8::NUMERIC(12, 2), $9::SMALLINT, $10::TIMESTAMP WITHOUT TIME ZONE, $11::VARCHAR, $12::BIGINT, $13::VARCHAR, $14::TIMESTAMP WITHOUT TIME ZONE, $15::SMALLINT, $16::VARCHAR, $17::TIMESTAMP WITHOUT TIME ZONE, $18::TIMESTAMP WITHOUT TIME ZONE, $19::SMALLINT, $20::BIGINT, $21::BIGINT) RETURNING material_inbound.id]\n[parameters: (None, None, None, 2, None, 1, 0, 0, 0, None, None, None, None, None, 0, None, datetime.datetime(2026, 3, 31, 8, 9, 41, 517661), None, 0, 1, None)]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)", "success": false, "time": "2026-03-31T08:09:41.582455"}', 1, '(sqlalchemy.dialects.postgresql.asyncpg.IntegrityError) <class ''asyncpg.exceptions.NotNullViolationError''>: null value in column "inbound_no" of relation "material_inbound" violates not-null constraint
+DETAIL:  失败, 行包含(3, null, null, null, 2, null, 1, 0.000, 0.00, 0, null, null, null, null, null, 0, null, 2026-03-31 08:09:42, null, 0, 1, null).
+[SQL: INSERT INTO material_inbound (inbound_no, order_id, order_no, partner_id, partner_name, inbound_type, total_quantity, total_amount, status, inbound_date, warehouse, inspector_id, inspector_name, inspect_time, inspect_result, remark, created_at, updated_at, is_deleted, created_by, updated_by) VALUES ($1::VARCHAR, $2::BIGINT, $3::VARCHAR, $4::BIGINT, $5::VARCHAR, $6::SMALLINT, $7::NUMERIC(10, 3), $8::NUMERIC(12, 2), $9::SMALLINT, $10::TIMESTAMP WITHOUT TIME ZONE, $11::VARCHAR, $12::BIGINT, $13::VARCHAR, $14::TIMESTAMP WITHOUT TIME ZONE, $15::SMALLINT, $16::VARCHAR, $17::TIMESTAMP WITHOUT TIME ZONE, $18::TIMESTAMP WITHOUT TIME ZONE, $19::SMALLINT, $20::BIGINT, $21::BIGINT) RETURNING material_inbound.id]
+[parameters: (None, None, None, 2, None, 1, 0, 0, 0, None, None, None, None, None, 0, None, datetime.datetime(2026, 3, 31, 8, 9, 41, 517661), None, 0, 1, None)]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)', '2026-03-31 08:09:42', 68);
+INSERT INTO "public"."sys_oper_log" VALUES (712, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "partnerId": 2,
+    "inboundType": 1,
+    "inspectResult": 0
+  }
+}', '{"code": 500, "msg": "(sqlalchemy.dialects.postgresql.asyncpg.IntegrityError) <class ''asyncpg.exceptions.NotNullViolationError''>: null value in column \"inbound_no\" of relation \"material_inbound\" violates not-null constraint\nDETAIL:  失败, 行包含(4, null, null, null, 2, null, 1, 0.000, 0.00, 0, null, null, null, null, null, 0, null, 2026-03-31 08:09:57, null, 0, 1, null).\n[SQL: INSERT INTO material_inbound (inbound_no, order_id, order_no, partner_id, partner_name, inbound_type, total_quantity, total_amount, status, inbound_date, warehouse, inspector_id, inspector_name, inspect_time, inspect_result, remark, created_at, updated_at, is_deleted, created_by, updated_by) VALUES ($1::VARCHAR, $2::BIGINT, $3::VARCHAR, $4::BIGINT, $5::VARCHAR, $6::SMALLINT, $7::NUMERIC(10, 3), $8::NUMERIC(12, 2), $9::SMALLINT, $10::TIMESTAMP WITHOUT TIME ZONE, $11::VARCHAR, $12::BIGINT, $13::VARCHAR, $14::TIMESTAMP WITHOUT TIME ZONE, $15::SMALLINT, $16::VARCHAR, $17::TIMESTAMP WITHOUT TIME ZONE, $18::TIMESTAMP WITHOUT TIME ZONE, $19::SMALLINT, $20::BIGINT, $21::BIGINT) RETURNING material_inbound.id]\n[parameters: (None, None, None, 2, None, 1, 0, 0, 0, None, None, None, None, None, 0, None, datetime.datetime(2026, 3, 31, 8, 9, 57, 429148), None, 0, 1, None)]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)", "success": false, "time": "2026-03-31T08:09:57.458493"}', 1, '(sqlalchemy.dialects.postgresql.asyncpg.IntegrityError) <class ''asyncpg.exceptions.NotNullViolationError''>: null value in column "inbound_no" of relation "material_inbound" violates not-null constraint
+DETAIL:  失败, 行包含(4, null, null, null, 2, null, 1, 0.000, 0.00, 0, null, null, null, null, null, 0, null, 2026-03-31 08:09:57, null, 0, 1, null).
+[SQL: INSERT INTO material_inbound (inbound_no, order_id, order_no, partner_id, partner_name, inbound_type, total_quantity, total_amount, status, inbound_date, warehouse, inspector_id, inspector_name, inspect_time, inspect_result, remark, created_at, updated_at, is_deleted, created_by, updated_by) VALUES ($1::VARCHAR, $2::BIGINT, $3::VARCHAR, $4::BIGINT, $5::VARCHAR, $6::SMALLINT, $7::NUMERIC(10, 3), $8::NUMERIC(12, 2), $9::SMALLINT, $10::TIMESTAMP WITHOUT TIME ZONE, $11::VARCHAR, $12::BIGINT, $13::VARCHAR, $14::TIMESTAMP WITHOUT TIME ZONE, $15::SMALLINT, $16::VARCHAR, $17::TIMESTAMP WITHOUT TIME ZONE, $18::TIMESTAMP WITHOUT TIME ZONE, $19::SMALLINT, $20::BIGINT, $21::BIGINT) RETURNING material_inbound.id]
+[parameters: (None, None, None, 2, None, 1, 0, 0, 0, None, None, None, None, None, 0, None, datetime.datetime(2026, 3, 31, 8, 9, 57, 429148), None, 0, 1, None)]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)', '2026-03-31 08:09:57', 30);
+INSERT INTO "public"."sys_oper_log" VALUES (713, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "partnerId": 2,
+    "inboundType": 1,
+    "inspectResult": 0
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T08:16:45.049487"}', 0, '', '2026-03-31 08:16:45', 282);
+INSERT INTO "public"."sys_oper_log" VALUES (714, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "code": 200,
+    "msg": "操作成功",
+    "data": {
+      "total_amount": 0,
+      "remark": null,
+      "inbound_no": "IN202603310001",
+      "status": 0,
+      "created_at": "2026-03-31T08:16:45",
+      "id": 5,
+      "order_id": null,
+      "inbound_date": "2026-03-31T08:16:45",
+      "updated_at": null,
+      "order_no": null,
+      "warehouse": null,
+      "is_deleted": 0,
+      "partner_id": 2,
+      "inspector_id": null,
+      "created_by": 1,
+      "partner_name": "海信容声（扬州）冰箱有限公司",
+      "inspector_name": null,
+      "updated_by": null,
+      "inbound_type": 1,
+      "inspect_time": null,
+      "total_quantity": 0,
+      "inspect_result": 0
+    },
+    "success": true,
+    "time": "2026-03-31T08:20:21.201006",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 2
+  }
+}', '{"code": 500, "msg": "''dict'' object has no attribute ''order_no''", "success": false, "time": "2026-03-31T08:20:31.199317"}', 1, '''dict'' object has no attribute ''order_no''', '2026-03-31 08:20:31', 74);
+INSERT INTO "public"."sys_oper_log" VALUES (715, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "code": 200,
+    "msg": "操作成功",
+    "data": {
+      "total_amount": 0,
+      "remark": null,
+      "inbound_no": "IN202603310001",
+      "status": 0,
+      "created_at": "2026-03-31T08:16:45",
+      "id": 5,
+      "order_id": null,
+      "inbound_date": "2026-03-31T08:16:45",
+      "updated_at": null,
+      "order_no": null,
+      "warehouse": null,
+      "is_deleted": 0,
+      "partner_id": 2,
+      "inspector_id": null,
+      "created_by": 1,
+      "partner_name": "海信容声（扬州）冰箱有限公司",
+      "inspector_name": null,
+      "updated_by": null,
+      "inbound_type": 1,
+      "inspect_time": null,
+      "total_quantity": 0,
+      "inspect_result": 0
+    },
+    "success": true,
+    "time": "2026-03-31T08:20:21.201006",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1
+  }
+}', '{"code": 500, "msg": "''dict'' object has no attribute ''order_no''", "success": false, "time": "2026-03-31T08:20:34.781076"}', 1, '''dict'' object has no attribute ''order_no''', '2026-03-31 08:20:35', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (716, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "code": 200,
+    "msg": "操作成功",
+    "data": {
+      "total_amount": 0,
+      "remark": null,
+      "inbound_no": "IN202603310001",
+      "status": 0,
+      "created_at": "2026-03-31T08:16:45",
+      "id": 5,
+      "order_id": null,
+      "inbound_date": "2026-03-31T08:16:45",
+      "updated_at": null,
+      "order_no": null,
+      "warehouse": null,
+      "is_deleted": 0,
+      "partner_id": 2,
+      "inspector_id": null,
+      "created_by": 1,
+      "partner_name": "海信容声（扬州）冰箱有限公司",
+      "inspector_name": null,
+      "updated_by": null,
+      "inbound_type": 1,
+      "inspect_time": null,
+      "total_quantity": 0,
+      "inspect_result": 0
+    },
+    "success": true,
+    "time": "2026-03-31T08:20:21.201006",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "inspectResult": 0
+  }
+}', '{"code": 500, "msg": "''dict'' object has no attribute ''order_no''", "success": false, "time": "2026-03-31T08:20:56.558647"}', 1, '''dict'' object has no attribute ''order_no''', '2026-03-31 08:20:57', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (717, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1
+  }
+}', '{"code": 500, "msg": "''dict'' object has no attribute ''order_no''", "success": false, "time": "2026-03-31T08:21:48.644005"}', 1, '''dict'' object has no attribute ''order_no''', '2026-03-31 08:21:49', 14);
+INSERT INTO "public"."sys_oper_log" VALUES (720, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1
+  }
+}', '{"code": 500, "msg": "''dict'' object has no attribute ''order_no''", "success": false, "time": "2026-03-31T08:22:25.504711"}', 1, '''dict'' object has no attribute ''order_no''', '2026-03-31 08:22:25', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (718, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1
+  }
+}', '{"code": 500, "msg": "''dict'' object has no attribute ''order_no''", "success": false, "time": "2026-03-31T08:21:49.718269"}', 1, '''dict'' object has no attribute ''order_no''', '2026-03-31 08:21:50', 12);
+INSERT INTO "public"."sys_oper_log" VALUES (719, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1
+  }
+}', '{"code": 500, "msg": "''dict'' object has no attribute ''order_no''", "success": false, "time": "2026-03-31T08:22:19.204662"}', 1, '''dict'' object has no attribute ''order_no''', '2026-03-31 08:22:19', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (721, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T08:23:08.735188"}', 0, '', '2026-03-31 08:23:09', 213);
+INSERT INTO "public"."sys_oper_log" VALUES (722, '物料入库', 2, 'module_admin.controller.material_inbound_controller.edit_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "id": 6,
+    "inboundNo": "IN202603310002",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "totalQuantity": 0,
+    "totalAmount": 0,
+    "status": 0,
+    "inboundDate": "2026-03-31T08:23:09",
+    "warehouse": null,
+    "inspectorId": null,
+    "inspectorName": null,
+    "inspectTime": null,
+    "inspectResult": 0,
+    "remark": null,
+    "createdAt": "2026-03-31T08:23:09",
+    "updatedAt": null,
+    "isDeleted": 0,
+    "createdBy": 1,
+    "updatedBy": null,
+    "detailList": []
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T08:47:34.687953"}', 0, '', '2026-03-31 08:47:35', 17);
+INSERT INTO "public"."sys_oper_log" VALUES (723, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "remark": null,
+    "detailList": [
+      {
+        "materialId": 25,
+        "materialNo": "M025",
+        "materialName": "防锈油",
+        "specification": "WD-40 400ml",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      },
+      {
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:01:33.926216"}', 0, '', '2026-03-31 09:01:34', 16);
+INSERT INTO "public"."sys_oper_log" VALUES (724, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "materialId": 25,
+        "materialNo": "M025",
+        "materialName": "防锈油",
+        "specification": "WD-40 400ml",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "Unconsumed column names: buyer_phone", "success": false, "time": "2026-03-31T09:02:42.012235"}', 1, 'Unconsumed column names: buyer_phone', '2026-03-31 09:02:42', 279);
+INSERT INTO "public"."sys_oper_log" VALUES (725, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "materialId": 25,
+        "materialNo": "M025",
+        "materialName": "防锈油",
+        "specification": "WD-40 400ml",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "Unconsumed column names: buyer_phone", "success": false, "time": "2026-03-31T09:06:13.554853"}', 1, 'Unconsumed column names: buyer_phone', '2026-03-31 09:06:14', 266);
+INSERT INTO "public"."sys_oper_log" VALUES (726, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "Unconsumed column names: buyer_phone", "success": false, "time": "2026-03-31T09:11:43.107025"}', 1, 'Unconsumed column names: buyer_phone', '2026-03-31 09:11:43', 220);
+INSERT INTO "public"."sys_oper_log" VALUES (727, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "Unconsumed column names: buyer_phone", "success": false, "time": "2026-03-31T09:11:44.311734"}', 1, 'Unconsumed column names: buyer_phone', '2026-03-31 09:11:44', 24);
+INSERT INTO "public"."sys_oper_log" VALUES (728, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "Unconsumed column names: buyer_phone", "success": false, "time": "2026-03-31T09:11:50.994543"}', 1, 'Unconsumed column names: buyer_phone', '2026-03-31 09:11:51', 23);
+INSERT INTO "public"."sys_oper_log" VALUES (729, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": []
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:15:26.148728"}', 0, '', '2026-03-31 09:15:26', 297);
+INSERT INTO "public"."sys_oper_log" VALUES (730, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:15:30.494322"}', 0, '', '2026-03-31 09:15:30', 14);
+INSERT INTO "public"."sys_oper_log" VALUES (731, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "id": 1,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:15:58.451994"}', 0, '', '2026-03-31 09:15:58', 11);
+INSERT INTO "public"."sys_oper_log" VALUES (732, '物料入库', 2, 'module_admin.controller.material_inbound_controller.edit_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "id": 6,
+    "inboundNo": "IN202603310002",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "totalQuantity": 0,
+    "totalAmount": 0,
+    "status": 0,
+    "inboundDate": "2026-03-31T08:23:09",
+    "warehouse": "原材料仓库",
+    "inspectorId": null,
+    "inspectorName": null,
+    "inspectTime": null,
+    "inspectResult": 0,
+    "remark": null,
+    "createdAt": "2026-03-31T08:23:09",
+    "updatedAt": "2026-03-31T08:47:35",
+    "isDeleted": 0,
+    "createdBy": 1,
+    "updatedBy": 1,
+    "detailList": []
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:22:14.068741"}', 0, '', '2026-03-31 09:22:14', 24);
+INSERT INTO "public"."sys_oper_log" VALUES (733, '物料入库', 3, 'module_admin.controller.material_inbound_controller.delete_material_inbound()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/inbound/5', '', '未知', '{
+  "path_params": {
+    "material_inbound_ids": "5"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T09:22:17.611976"}', 0, '', '2026-03-31 09:22:18', 9);
+INSERT INTO "public"."sys_oper_log" VALUES (734, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "id": 2,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0,
+        "remark": "123"
+      },
+      {
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      },
+      {
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:22:38.910043"}', 0, '', '2026-03-31 09:22:39', 17);
+INSERT INTO "public"."sys_oper_log" VALUES (757, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/161', '', '未知', '{
+  "path_params": {
+    "mold_id": "161"
+  }
+}', '{"code": 500, "msg": "PartDao.get_part_list() got an unexpected keyword argument ''mold_id''", "success": false, "time": "2026-03-31T11:01:00.318300"}', 1, 'PartDao.get_part_list() got an unexpected keyword argument ''mold_id''', '2026-03-31 11:01:00', 23);
+INSERT INTO "public"."sys_oper_log" VALUES (761, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 1, "check_no": "PC20260331111812"}, "success": true, "time": "2026-03-31T11:18:12.273524"}', 0, '', '2026-03-31 11:18:12', 469);
+INSERT INTO "public"."sys_oper_log" VALUES (735, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 0,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "id": 3,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0,
+        "remark": "123"
+      },
+      {
+        "id": 4,
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0,
+        "remark": null
+      },
+      {
+        "id": 5,
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0,
+        "remark": null
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:30:29.857424"}', 0, '', '2026-03-31 09:30:30', 412);
+INSERT INTO "public"."sys_oper_log" VALUES (736, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 60,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "id": 6,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 15,
+        "unitPrice": 4,
+        "totalPrice": 60,
+        "remark": "123"
+      },
+      {
+        "id": 7,
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0,
+        "remark": null
+      },
+      {
+        "id": 8,
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "quantity": 0,
+        "unitPrice": 0,
+        "totalPrice": 0,
+        "remark": null
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:30:54.676811"}', 0, '', '2026-03-31 09:30:55', 30);
+INSERT INTO "public"."sys_oper_log" VALUES (737, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 3513,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "id": 9,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 231,
+        "unitPrice": 4,
+        "totalPrice": 924,
+        "remark": "123"
+      },
+      {
+        "id": 10,
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "quantity": 3,
+        "unitPrice": 2,
+        "totalPrice": 6,
+        "remark": null
+      },
+      {
+        "id": 11,
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "quantity": 21,
+        "unitPrice": 123,
+        "totalPrice": 2583,
+        "remark": null
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:45:51.575823"}', 0, '', '2026-03-31 09:45:51', 249);
+INSERT INTO "public"."sys_oper_log" VALUES (738, '采购订单', 2, 'module_admin.controller.purchase_order_controller.edit_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '{
+  "json_body": {
+    "id": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "contactPerson": "zhangsan",
+    "contactPhone": "13277777777",
+    "totalAmount": 3513,
+    "status": 0,
+    "orderDate": "2026-03-04T00:00:00",
+    "expectedDate": "2026-03-11T00:00:00",
+    "paymentStatus": 0,
+    "paymentAmount": 0,
+    "buyerId": 1,
+    "buyerName": "超级管理员",
+    "buyerPhone": "15888888888",
+    "remark": null,
+    "detailList": [
+      {
+        "id": 12,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "quantity": 231,
+        "unitPrice": 4,
+        "totalPrice": 924,
+        "remark": "123"
+      },
+      {
+        "id": 13,
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "quantity": 3,
+        "unitPrice": 2,
+        "totalPrice": 6,
+        "remark": ""
+      },
+      {
+        "id": 14,
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "quantity": 21,
+        "unitPrice": 123,
+        "totalPrice": 2583,
+        "remark": null
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:48:38.786264"}', 0, '', '2026-03-31 09:48:39', 42);
+INSERT INTO "public"."sys_oper_log" VALUES (739, '物料入库', 2, 'module_admin.controller.material_inbound_controller.edit_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "id": 6,
+    "inboundNo": "IN202603310002",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "totalQuantity": 0,
+    "totalAmount": 0,
+    "status": 0,
+    "inboundDate": "2026-03-31T08:23:09",
+    "warehouse": "原材料仓库",
+    "inspectorId": null,
+    "inspectorName": null,
+    "inspectTime": null,
+    "inspectResult": 0,
+    "remark": null,
+    "createdAt": "2026-03-31T08:23:09",
+    "updatedAt": "2026-03-31T09:22:14",
+    "isDeleted": 0,
+    "createdBy": 1,
+    "updatedBy": 1,
+    "detailList": []
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T09:52:11.136442"}', 0, '', '2026-03-31 09:52:11', 45);
+INSERT INTO "public"."sys_oper_log" VALUES (740, '物料入库', 2, 'module_admin.controller.material_inbound_controller.edit_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "id": 6,
+    "inboundNo": "IN202603310002",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "totalQuantity": 124,
+    "totalAmount": 2989,
+    "status": 0,
+    "inboundDate": "2026-03-31T08:23:09",
+    "warehouse": "原材料仓库",
+    "inspectorId": null,
+    "inspectorName": null,
+    "inspectTime": null,
+    "inspectResult": 0,
+    "remark": null,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 100,
+        "unitPrice": 4,
+        "totalPrice": 400,
+        "remark": "123"
+      },
+      {
+        "orderDetailId": 16,
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "orderQuantity": 3,
+        "inboundQuantity": 3,
+        "unitPrice": 2,
+        "totalPrice": 6,
+        "remark": ""
+      },
+      {
+        "orderDetailId": 17,
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "orderQuantity": 21,
+        "inboundQuantity": 21,
+        "unitPrice": 123,
+        "totalPrice": 2583,
+        "remark": null
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T10:13:59.180768"}', 0, '', '2026-03-31 10:13:59', 690);
+INSERT INTO "public"."sys_oper_log" VALUES (741, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "inspectResult": 0,
+    "totalQuantity": 20,
+    "totalAmount": 80,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 20,
+        "unitPrice": 4,
+        "totalPrice": 80,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "''detail_list'' is an invalid keyword argument for MaterialInbound", "success": false, "time": "2026-03-31T10:14:08.869657"}', 1, '''detail_list'' is an invalid keyword argument for MaterialInbound', '2026-03-31 10:14:09', 64);
+INSERT INTO "public"."sys_oper_log" VALUES (742, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "inspectResult": 0,
+    "totalQuantity": 20,
+    "totalAmount": 80,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 20,
+        "unitPrice": 4,
+        "totalPrice": 80,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "''detail_list'' is an invalid keyword argument for MaterialInbound", "success": false, "time": "2026-03-31T10:14:12.013126"}', 1, '''detail_list'' is an invalid keyword argument for MaterialInbound', '2026-03-31 10:14:12', 31);
+INSERT INTO "public"."sys_oper_log" VALUES (743, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "warehouse": "原材料仓库",
+    "inspectResult": 0,
+    "totalQuantity": 20,
+    "totalAmount": 80,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 20,
+        "unitPrice": 4,
+        "totalPrice": 80,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "''detail_list'' is an invalid keyword argument for MaterialInbound", "success": false, "time": "2026-03-31T10:14:16.870902"}', 1, '''detail_list'' is an invalid keyword argument for MaterialInbound', '2026-03-31 10:14:17', 23);
+INSERT INTO "public"."sys_oper_log" VALUES (744, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "warehouse": "原材料仓库",
+    "inboundDate": "2026-03-02",
+    "inspectResult": 0,
+    "totalQuantity": 20,
+    "totalAmount": 80,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 20,
+        "unitPrice": 4,
+        "totalPrice": 80,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "''detail_list'' is an invalid keyword argument for MaterialInbound", "success": false, "time": "2026-03-31T10:14:20.100658"}', 1, '''detail_list'' is an invalid keyword argument for MaterialInbound', '2026-03-31 10:14:20', 34);
+INSERT INTO "public"."sys_oper_log" VALUES (745, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "warehouse": "原材料仓库",
+    "inboundDate": "2026-03-02",
+    "inspectResult": 0,
+    "totalQuantity": 20,
+    "totalAmount": 80,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 20,
+        "unitPrice": 4,
+        "totalPrice": 80,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 500, "msg": "''detail_list'' is an invalid keyword argument for MaterialInbound", "success": false, "time": "2026-03-31T10:15:15.513821"}', 1, '''detail_list'' is an invalid keyword argument for MaterialInbound', '2026-03-31 10:15:15', 27);
+INSERT INTO "public"."sys_oper_log" VALUES (758, '物料齐套检查', 3, 'module_admin.controller.material_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/check/25', '', '未知', '{
+  "path_params": {
+    "record_ids": "25"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T11:10:26.635615"}', 0, '', '2026-03-31 11:10:27', 262);
+INSERT INTO "public"."sys_oper_log" VALUES (762, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 2, "check_no": "PC20260331112013"}, "success": true, "time": "2026-03-31T11:20:13.908493"}', 0, '', '2026-03-31 11:20:14', 373);
+INSERT INTO "public"."sys_oper_log" VALUES (746, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "warehouse": "原材料仓库",
+    "inboundDate": "2026-03-12",
+    "inspectResult": 0,
+    "totalQuantity": 131,
+    "totalAmount": 524,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 131,
+        "unitPrice": 4,
+        "totalPrice": 524,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T10:17:16.370263"}', 0, '', '2026-03-31 10:17:16', 366);
+INSERT INTO "public"."sys_oper_log" VALUES (747, '物料入库', 3, 'module_admin.controller.material_inbound_controller.delete_material_inbound()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/inbound/7', '', '未知', '{
+  "path_params": {
+    "material_inbound_ids": "7"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T10:22:15.472530"}', 0, '', '2026-03-31 10:22:15', 63);
+INSERT INTO "public"."sys_oper_log" VALUES (748, '物料入库', 3, 'module_admin.controller.material_inbound_controller.delete_material_inbound()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/inbound/6', '', '未知', '{
+  "path_params": {
+    "material_inbound_ids": "6"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T10:22:17.767107"}', 0, '', '2026-03-31 10:22:18', 163);
+INSERT INTO "public"."sys_oper_log" VALUES (749, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "inboundDate": "2026-03-04",
+    "inspectResult": 0,
+    "totalQuantity": 255,
+    "totalAmount": 3513,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 231,
+        "unitPrice": 4,
+        "totalPrice": 924,
+        "remark": "123"
+      },
+      {
+        "orderDetailId": 16,
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "orderQuantity": 3,
+        "inboundQuantity": 3,
+        "unitPrice": 2,
+        "totalPrice": 6,
+        "remark": ""
+      },
+      {
+        "orderDetailId": 17,
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "orderQuantity": 21,
+        "inboundQuantity": 21,
+        "unitPrice": 123,
+        "totalPrice": 2583,
+        "remark": null
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T10:24:32.251201"}', 0, '', '2026-03-31 10:24:32', 103);
+INSERT INTO "public"."sys_oper_log" VALUES (750, '物料入库', 2, 'module_admin.controller.material_inbound_controller.edit_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "id": 8,
+    "inboundNo": "IN202603310001",
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "totalQuantity": 124,
+    "totalAmount": 2989,
+    "status": 0,
+    "inboundDate": "2026-03-04T00:00:00",
+    "warehouse": null,
+    "inspectorId": null,
+    "inspectorName": null,
+    "inspectTime": null,
+    "inspectResult": 0,
+    "remark": null,
+    "detailList": [
+      {
+        "id": 5,
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 100,
+        "unitPrice": 4,
+        "totalPrice": 400,
+        "remark": "123"
+      },
+      {
+        "id": 6,
+        "orderDetailId": 16,
+        "materialId": 23,
+        "materialNo": "M023",
+        "materialName": "球头铣刀R5",
+        "specification": "R5x60 2刃",
+        "unit": "PCS",
+        "orderQuantity": 3,
+        "inboundQuantity": 3,
+        "unitPrice": 2,
+        "totalPrice": 6,
+        "remark": ""
+      },
+      {
+        "id": 7,
+        "orderDetailId": 17,
+        "materialId": 18,
+        "materialNo": "M018",
+        "materialName": "球头拉杆M16",
+        "specification": "M16x100",
+        "unit": "PCS",
+        "orderQuantity": 21,
+        "inboundQuantity": 21,
+        "unitPrice": 123,
+        "totalPrice": 2583,
+        "remark": null
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T10:24:45.719780"}', 0, '', '2026-03-31 10:24:46', 146);
+INSERT INTO "public"."sys_oper_log" VALUES (751, '物料入库', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
+  "json_body": {
+    "orderId": 7,
+    "orderNo": "PO20260330175159",
+    "partnerId": 2,
+    "partnerName": "海信容声（扬州）冰箱有限公司",
+    "inboundType": 1,
+    "inboundDate": "2026-02-26",
+    "inspectResult": 0,
+    "totalQuantity": 131,
+    "totalAmount": 524,
+    "detailList": [
+      {
+        "orderDetailId": 15,
+        "materialId": 24,
+        "materialNo": "M024",
+        "materialName": "切削液",
+        "specification": "水溶性 5L/桶",
+        "unit": "L",
+        "orderQuantity": 231,
+        "inboundQuantity": 131,
+        "unitPrice": 4,
+        "totalPrice": 524,
+        "remark": "123"
+      }
+    ]
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T10:24:54.096945"}', 0, '', '2026-03-31 10:24:54', 78);
+INSERT INTO "public"."sys_oper_log" VALUES (752, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 24, "check_no": "MC20260331105746"}, "success": true, "time": "2026-03-31T10:57:46.059590"}', 0, '', '2026-03-31 10:57:46', 56);
+INSERT INTO "public"."sys_oper_log" VALUES (753, '物料齐套检查', 3, 'module_admin.controller.material_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/check/24', '', '未知', '{
+  "path_params": {
+    "record_ids": "24"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T10:57:50.710248"}', 0, '', '2026-03-31 10:57:51', 11);
+INSERT INTO "public"."sys_oper_log" VALUES (754, '物料齐套检查', 3, 'module_admin.controller.material_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/check/23', '', '未知', '{
+  "path_params": {
+    "record_ids": "23"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T10:57:53.134173"}', 0, '', '2026-03-31 10:57:53', 18);
+INSERT INTO "public"."sys_oper_log" VALUES (755, '物料齐套检查', 3, 'module_admin.controller.material_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/check/20,19,18,17,16,15', '', '未知', '{
+  "path_params": {
+    "record_ids": "20,19,18,17,16,15"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T10:57:56.229518"}', 0, '', '2026-03-31 10:57:56', 15);
+INSERT INTO "public"."sys_oper_log" VALUES (764, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/161', '', '未知', '{
+  "path_params": {
+    "mold_id": "161"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 27, "check_no": "MC20260331112204"}, "success": true, "time": "2026-03-31T11:22:04.390630"}', 0, '', '2026-03-31 11:22:04', 44);
+INSERT INTO "public"."sys_oper_log" VALUES (765, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/161', '', '未知', '{
+  "path_params": {
+    "mold_id": "161"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 4, "check_no": "PC20260331112205"}, "success": true, "time": "2026-03-31T11:22:05.941329"}', 0, '', '2026-03-31 11:22:06', 31);
+INSERT INTO "public"."sys_oper_log" VALUES (766, '零件齐套检查', 3, 'module_admin.controller.part_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/part/check/4,3,2,1', '', '未知', '{
+  "path_params": {
+    "record_ids": "4,3,2,1"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T11:26:24.737301"}', 0, '', '2026-03-31 11:26:25', 14);
+INSERT INTO "public"."sys_oper_log" VALUES (767, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 5, "check_no": "PC20260331112630"}, "success": true, "time": "2026-03-31T11:26:30.936465"}', 0, '', '2026-03-31 11:26:31', 28);
+INSERT INTO "public"."sys_oper_log" VALUES (768, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 6, "check_no": "PC20260331112636"}, "success": true, "time": "2026-03-31T11:26:36.987134"}', 0, '', '2026-03-31 11:26:37', 22);
+INSERT INTO "public"."sys_oper_log" VALUES (769, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 7, "check_no": "PC20260331121346"}, "success": true, "time": "2026-03-31T12:13:46.095972"}', 0, '', '2026-03-31 12:13:46', 37);
+INSERT INTO "public"."sys_oper_log" VALUES (770, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 28, "check_no": "MC20260331121348"}, "success": true, "time": "2026-03-31T12:13:48.935082"}', 0, '', '2026-03-31 12:13:49', 42);
+INSERT INTO "public"."sys_oper_log" VALUES (771, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 29, "check_no": "MC20260331121424"}, "success": true, "time": "2026-03-31T12:14:24.628438"}', 0, '', '2026-03-31 12:14:25', 37);
+INSERT INTO "public"."sys_oper_log" VALUES (772, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 8, "check_no": "PC20260331121425"}, "success": true, "time": "2026-03-31T12:14:25.986613"}', 0, '', '2026-03-31 12:14:26', 30);
+INSERT INTO "public"."sys_oper_log" VALUES (773, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 9, "check_no": "PC20260331125906"}, "success": true, "time": "2026-03-31T12:59:07.005239"}', 0, '', '2026-03-31 12:59:07', 36);
+INSERT INTO "public"."sys_oper_log" VALUES (774, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 10, "check_no": "PC20260331125908"}, "success": true, "time": "2026-03-31T12:59:08.642378"}', 0, '', '2026-03-31 12:59:09', 24);
+INSERT INTO "public"."sys_oper_log" VALUES (775, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 11, "check_no": "PC20260331125909"}, "success": true, "time": "2026-03-31T12:59:09.652607"}', 0, '', '2026-03-31 12:59:10', 25);
+INSERT INTO "public"."sys_oper_log" VALUES (776, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 12, "check_no": "PC20260331125910"}, "success": true, "time": "2026-03-31T12:59:10.970914"}', 0, '', '2026-03-31 12:59:11', 19);
+INSERT INTO "public"."sys_oper_log" VALUES (777, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 13, "check_no": "PC20260331125913"}, "success": true, "time": "2026-03-31T12:59:13.588483"}', 0, '', '2026-03-31 12:59:14', 27);
+INSERT INTO "public"."sys_oper_log" VALUES (778, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 30, "check_no": "MC20260331125915"}, "success": true, "time": "2026-03-31T12:59:15.438570"}', 0, '', '2026-03-31 12:59:15', 50);
+INSERT INTO "public"."sys_oper_log" VALUES (779, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 14, "check_no": "PC20260331125916"}, "success": true, "time": "2026-03-31T12:59:16.971216"}', 0, '', '2026-03-31 12:59:17', 24);
+INSERT INTO "public"."sys_oper_log" VALUES (780, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 15, "check_no": "PC20260331125919"}, "success": true, "time": "2026-03-31T12:59:19.146581"}', 0, '', '2026-03-31 12:59:19', 21);
+INSERT INTO "public"."sys_oper_log" VALUES (781, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 16, "check_no": "PC20260331125923"}, "success": true, "time": "2026-03-31T12:59:23.200375"}', 0, '', '2026-03-31 12:59:23', 27);
+INSERT INTO "public"."sys_oper_log" VALUES (782, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 31, "check_no": "MC20260331130040"}, "success": true, "time": "2026-03-31T13:00:40.733410"}', 0, '', '2026-03-31 13:00:41', 45);
+INSERT INTO "public"."sys_oper_log" VALUES (783, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 17, "check_no": "PC20260331130042"}, "success": true, "time": "2026-03-31T13:00:42.156738"}', 0, '', '2026-03-31 13:00:42', 36);
+INSERT INTO "public"."sys_oper_log" VALUES (784, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 18, "check_no": "PC20260331130044"}, "success": true, "time": "2026-03-31T13:00:44.344626"}', 0, '', '2026-03-31 13:00:44', 20);
+INSERT INTO "public"."sys_oper_log" VALUES (785, '物料齐套检查', 3, 'module_admin.controller.material_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/check/31,30,29,28,27,26', '', '未知', '{
+  "path_params": {
+    "record_ids": "31,30,29,28,27,26"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T13:01:17.023443"}', 0, '', '2026-03-31 13:01:17', 21);
+INSERT INTO "public"."sys_oper_log" VALUES (786, '零件齐套检查', 3, 'module_admin.controller.part_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/part/check/18,17,16,15,14,13,12,11,10,9', '', '未知', '{
+  "path_params": {
+    "record_ids": "18,17,16,15,14,13,12,11,10,9"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T13:21:31.894012"}', 0, '', '2026-03-31 13:21:32', 375);
+INSERT INTO "public"."sys_oper_log" VALUES (787, '零件齐套检查', 3, 'module_admin.controller.part_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/part/check/8,7,6,5', '', '未知', '{
+  "path_params": {
+    "record_ids": "8,7,6,5"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T13:21:37.007264"}', 0, '', '2026-03-31 13:21:37', 18);
+INSERT INTO "public"."sys_oper_log" VALUES (788, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 19, "check_no": "PC20260331132143"}, "success": true, "time": "2026-03-31T13:21:43.779224"}', 0, '', '2026-03-31 13:21:44', 63);
+INSERT INTO "public"."sys_oper_log" VALUES (789, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 20, "check_no": "PC20260331134212"}, "success": true, "time": "2026-03-31T13:42:12.593452"}', 0, '', '2026-03-31 13:42:13', 507);
+INSERT INTO "public"."sys_oper_log" VALUES (790, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 32, "check_no": "MC20260331134214"}, "success": true, "time": "2026-03-31T13:42:14.701230"}', 0, '', '2026-03-31 13:42:15', 77);
+INSERT INTO "public"."sys_oper_log" VALUES (791, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 33, "check_no": "MC20260331135131"}, "success": true, "time": "2026-03-31T13:51:31.408282"}', 0, '', '2026-03-31 13:51:31', 544);
+INSERT INTO "public"."sys_oper_log" VALUES (792, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 34, "check_no": "MC20260331141013"}, "success": true, "time": "2026-03-31T14:10:13.182751"}', 0, '', '2026-03-31 14:10:13', 48);
+INSERT INTO "public"."sys_oper_log" VALUES (793, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 21, "check_no": "PC20260331141014"}, "success": true, "time": "2026-03-31T14:10:14.306886"}', 0, '', '2026-03-31 14:10:14', 42);
+INSERT INTO "public"."sys_oper_log" VALUES (794, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 22, "check_no": "PC20260331141017"}, "success": true, "time": "2026-03-31T14:10:17.218902"}', 0, '', '2026-03-31 14:10:17', 31);
+INSERT INTO "public"."sys_oper_log" VALUES (795, '零件齐套检查', 3, 'module_admin.controller.part_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/part/check/22,21,20,19', '', '未知', '{
+  "path_params": {
+    "record_ids": "22,21,20,19"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T14:11:28.021586"}', 0, '', '2026-03-31 14:11:28', 18);
+INSERT INTO "public"."sys_oper_log" VALUES (796, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 23, "check_no": "PC20260331141131"}, "success": true, "time": "2026-03-31T14:11:31.090245"}', 0, '', '2026-03-31 14:11:31', 26);
+INSERT INTO "public"."sys_oper_log" VALUES (797, '物料齐套检查', 3, 'module_admin.controller.material_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/check/34,33,32', '', '未知', '{
+  "path_params": {
+    "record_ids": "34,33,32"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T14:14:12.658070"}', 0, '', '2026-03-31 14:14:13', 10);
+INSERT INTO "public"."sys_oper_log" VALUES (798, '零件齐套检查', 3, 'module_admin.controller.part_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/part/check/23', '', '未知', '{
+  "path_params": {
+    "record_ids": "23"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T14:14:20.147092"}', 0, '', '2026-03-31 14:14:20', 7);
+INSERT INTO "public"."sys_oper_log" VALUES (799, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 35, "check_no": "MC20260331141426"}, "success": true, "time": "2026-03-31T14:14:26.230912"}', 0, '', '2026-03-31 14:14:26', 36);
+INSERT INTO "public"."sys_oper_log" VALUES (800, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 24, "check_no": "PC20260331141427"}, "success": true, "time": "2026-03-31T14:14:27.587413"}', 0, '', '2026-03-31 14:14:28', 28);
+INSERT INTO "public"."sys_oper_log" VALUES (801, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 36, "check_no": "MC20260331141433"}, "success": true, "time": "2026-03-31T14:14:33.455280"}', 0, '', '2026-03-31 14:14:33', 57);
+INSERT INTO "public"."sys_oper_log" VALUES (802, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 37, "check_no": "MC20260331141830"}, "success": true, "time": "2026-03-31T14:18:30.462857"}', 0, '', '2026-03-31 14:18:30', 35);
+INSERT INTO "public"."sys_oper_log" VALUES (803, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/162', '', '未知', '{
+  "path_params": {
+    "mold_id": "162"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 25, "check_no": "PC20260331141831"}, "success": true, "time": "2026-03-31T14:18:31.627800"}', 0, '', '2026-03-31 14:18:32', 35);
+INSERT INTO "public"."sys_oper_log" VALUES (805, '采购申请', 1, 'module_admin.controller.purchase_request_controller.add_purchase_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "projectId": 92,
+    "requestNo": "PR1774938829110",
+    "requestDate": "2026-03-31",
+    "requester": "系统自动生成",
+    "status": 0,
+    "remark": "模具 BXBJ2511510B01 - 侧板加强铁（2、折弯） 缺料采购申请"
+  }
+}', '{"code": 200, "msg": "操作成功", "data": {"id": 69}, "success": true, "time": "2026-03-31T14:33:49.190483"}', 0, '', '2026-03-31 14:33:49', 36);
+INSERT INTO "public"."sys_oper_log" VALUES (804, 'BOM管理', 2, 'module_admin.controller.bom_controller.edit_system_bom()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/bom', '', '未知', '{
+  "json_body": {
+    "id": 15,
+    "bomNo": "BOM003",
+    "moldId": 161,
+    "partId": 151,
+    "materialId": 23,
+    "materialName": "球头铣刀R5",
+    "specification": "R5x60 2刃",
+    "quantity": 5,
+    "unit": "PCS",
+    "stockQuantity": 20,
+    "isPurchased": 0,
+    "expectedDate": null,
+    "remark": null,
+    "code": 200,
+    "msg": "操作成功",
+    "moldName": null,
+    "partName": null,
+    "shortageQuantity": 0,
+    "purchaseId": null,
+    "createdAt": "2026-03-30T14:27:48.784362",
+    "updatedAt": "2026-03-30T16:26:36.602870",
+    "isDeleted": 0,
+    "createdBy": 1,
+    "updatedBy": 1,
+    "success": true,
+    "time": "2026-03-31T14:33:42.906292"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T14:33:47.162354"}', 0, '', '2026-03-31 14:33:47', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (806, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 69,
+    "materialId": 23,
+    "materialName": "球头铣刀R5",
+    "specification": "R5x60 2刃",
+    "quantity": 2,
+    "unit": "PCS",
+    "estimatedPrice": 0,
+    "remark": "模具 BXBJ2511510B01 缺料"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T14:33:49.246729"}', 0, '', '2026-03-31 14:33:49', 9);
+INSERT INTO "public"."sys_oper_log" VALUES (808, '采购申请', 1, 'module_admin.controller.purchase_request_controller.add_purchase_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "requestNo": "PR20260331143517",
+    "requestType": 1,
+    "title": "模具BXBJ2511510B01采购申请",
+    "expectedDate": "2026-03-31",
+    "remark": "由模具BXBJ2511510B01的BOM清单自动生成"
+  }
+}', '{"code": 200, "msg": "操作成功", "data": {"id": 70}, "success": true, "time": "2026-03-31T14:35:17.288978"}', 0, '', '2026-03-31 14:35:17', 6);
+INSERT INTO "public"."sys_oper_log" VALUES (810, '采购申请', 2, 'module_admin.controller.purchase_request_controller.edit_purchase_request()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "id": 70,
+    "requestType": 1,
+    "title": "模具BXBJ2511510B01采购申请",
+    "department": null,
+    "expectedDate": "2026-03-05",
+    "totalAmount": 0,
+    "remark": "由模具BXBJ2511510B01的BOM清单自动生成",
+    "is_deleted": 0,
+    "request_type": 1,
+    "expected_date": "2026-03-31T00:00:00",
+    "created_by": 1,
+    "approval_id": null,
+    "updated_by": null,
+    "approval_name": null,
+    "total_amount": 0,
+    "approval_time": null,
+    "status": 0,
+    "applicant_id": null,
+    "created_at": "2026-03-31T14:35:17",
+    "request_no": "PR20260331143517",
+    "applicant_name": null,
+    "updated_at": null
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T14:35:24.285643"}', 0, '', '2026-03-31 14:35:24', 5);
+INSERT INTO "public"."sys_oper_log" VALUES (807, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/161', '', '未知', '{
+  "path_params": {
+    "mold_id": "161"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 38, "check_no": "MC20260331143503"}, "success": true, "time": "2026-03-31T14:35:03.232293"}', 0, '', '2026-03-31 14:35:03', 38);
+INSERT INTO "public"."sys_oper_log" VALUES (809, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 70,
+    "bomId": 15,
+    "materialId": 23,
+    "materialName": "球头铣刀R5",
+    "specification": "R5x60 2刃",
+    "unit": "PCS",
+    "quantity": 2,
+    "moldId": 161,
+    "moldNo": "BXBJ2511510B01",
+    "partId": 151,
+    "partName": "侧板加强铁（2、折弯）"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T14:35:17.337946"}', 0, '', '2026-03-31 14:35:17', 6);
+INSERT INTO "public"."sys_oper_log" VALUES (817, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": null,
+    "material": null,
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T14:41:11.961062"}', 0, '', '2026-03-31 14:41:12', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (811, '采购申请', 1, 'module_admin.controller.purchase_request_controller.add_purchase_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "requestNo": "PR20260331143834",
+    "requestType": 1,
+    "title": "模具BXBJ2511510B01采购申请",
+    "expectedDate": "2026-03-31",
+    "remark": "由模具BXBJ2511510B01的BOM清单自动生成"
+  }
+}', '{"code": 200, "msg": "操作成功", "data": {"id": 71}, "success": true, "time": "2026-03-31T14:38:34.855057"}', 0, '', '2026-03-31 14:38:35', 9);
+INSERT INTO "public"."sys_oper_log" VALUES (813, '采购申请', 2, 'module_admin.controller.purchase_request_controller.edit_purchase_request()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "id": 71,
+    "requestType": 1,
+    "title": "模具BXBJ2511510B01采购申请",
+    "department": null,
+    "expectedDate": "2026-03-19",
+    "totalAmount": 0,
+    "remark": "由模具BXBJ2511510B01的BOM清单自动生成",
+    "is_deleted": 0,
+    "request_type": 1,
+    "expected_date": "2026-03-31T00:00:00",
+    "created_by": 1,
+    "approval_id": null,
+    "updated_by": null,
+    "approval_name": null,
+    "total_amount": 0,
+    "approval_time": null,
+    "status": 0,
+    "applicant_id": null,
+    "created_at": "2026-03-31T14:38:35",
+    "request_no": "PR20260331143834",
+    "applicant_name": null,
+    "updated_at": null
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T14:38:40.967269"}', 0, '', '2026-03-31 14:38:41', 6);
+INSERT INTO "public"."sys_oper_log" VALUES (812, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 71,
+    "bomId": 15,
+    "materialId": 23,
+    "materialName": "球头铣刀R5",
+    "specification": "R5x60 2刃",
+    "unit": "PCS",
+    "quantity": 2,
+    "moldId": 161,
+    "moldNo": "BXBJ2511510B01",
+    "partId": 151,
+    "partName": "侧板加强铁（2、折弯）"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T14:38:34.919386"}', 0, '', '2026-03-31 14:38:35', 7);
+INSERT INTO "public"."sys_oper_log" VALUES (815, '采购申请', 1, 'module_admin.controller.purchase_request_controller.add_purchase_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "requestNo": "PR20260331144027",
+    "requestType": 1,
+    "title": "模具BXBJ2511510B01采购申请",
+    "expectedDate": "2026-03-31",
+    "remark": "由模具BXBJ2511510B01的BOM清单自动生成"
+  }
+}', '{"code": 200, "msg": "操作成功", "data": {"id": 72}, "success": true, "time": "2026-03-31T14:40:27.823556"}', 0, '', '2026-03-31 14:40:28', 8);
+INSERT INTO "public"."sys_oper_log" VALUES (814, '采购申请', 3, 'module_admin.controller.purchase_request_controller.delete_purchase_request()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/purchase/request/71,70,69,68,67', '', '未知', '{
+  "path_params": {
+    "purchase_request_ids": "71,70,69,68,67"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-31T14:38:47.255405"}', 0, '', '2026-03-31 14:38:47', 8);
+INSERT INTO "public"."sys_oper_log" VALUES (816, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 72,
+    "bomId": 15,
+    "materialId": 23,
+    "materialName": "球头铣刀R5",
+    "specification": "R5x60 2刃",
+    "unit": "PCS",
+    "quantity": 2,
+    "moldId": 161,
+    "moldNo": "BXBJ2511510B01",
+    "partId": 151,
+    "partName": "侧板加强铁（2、折弯）"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-31T14:40:27.871280"}', 0, '', '2026-03-31 14:40:28', 5);
+INSERT INTO "public"."sys_oper_log" VALUES (818, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 151,
+    "moldId": 161,
+    "moldNo": "BXBJ2511510B01",
+    "partNo": "BXBJ2511510B01",
+    "partName": "侧板加强铁（2、折弯）",
+    "category": null,
+    "material": null,
+    "dimension": null,
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "quantity": 1,
+    "status": "machining"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:10:52.945694"}', 0, '', '2026-03-31 15:10:53', 16);
+INSERT INTO "public"."sys_oper_log" VALUES (819, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 151,
+    "moldId": 161,
+    "moldNo": "BXBJ2511510B01",
+    "partNo": "BXBJ2511510B01",
+    "partName": "侧板加强铁（2、折弯）",
+    "category": null,
+    "material": null,
+    "dimension": null,
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "quantity": 1,
+    "status": "machining"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:10:53.020616"}', 0, '', '2026-03-31 15:10:53', 19);
+INSERT INTO "public"."sys_oper_log" VALUES (820, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": null,
+    "material": null,
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "designing"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:12:36.421826"}', 0, '', '2026-03-31 15:12:36', 25);
+INSERT INTO "public"."sys_oper_log" VALUES (821, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": null,
+    "material": null,
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "completed"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:12:43.442997"}', 0, '', '2026-03-31 15:12:43', 5);
+INSERT INTO "public"."sys_oper_log" VALUES (822, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": null,
+    "material": null,
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "designing"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:12:47.626776"}', 0, '', '2026-03-31 15:12:48', 6);
+INSERT INTO "public"."sys_oper_log" VALUES (823, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": null,
+    "material": null,
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "designing"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:17:09.452321"}', 0, '', '2026-03-31 15:17:09', 10);
+INSERT INTO "public"."sys_oper_log" VALUES (824, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": "模仁",
+    "material": null,
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "designing"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:19:43.183598"}', 0, '', '2026-03-31 15:19:43', 7);
+INSERT INTO "public"."sys_oper_log" VALUES (825, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": "模仁",
+    "material": "德萨",
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "designing"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:19:53.849463"}', 0, '', '2026-03-31 15:19:54', 7);
+INSERT INTO "public"."sys_oper_log" VALUES (826, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": "模仁",
+    "material": "德萨",
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "completed"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:20:22.582026"}', 0, '', '2026-03-31 15:20:23', 8);
+INSERT INTO "public"."sys_oper_log" VALUES (827, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": "模仁",
+    "material": "德萨",
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "designing"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:20:26.388464"}', 0, '', '2026-03-31 15:20:26', 10);
+INSERT INTO "public"."sys_oper_log" VALUES (828, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 151,
+    "moldId": 161,
+    "moldNo": "BXBJ2511510B01",
+    "partNo": "BXBJ2511510B01",
+    "partName": "侧板加强铁（2、折弯）",
+    "category": null,
+    "material": null,
+    "dimension": null,
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "quantity": 1,
+    "status": "completed"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:20:55.501467"}', 0, '', '2026-03-31 15:20:55', 11);
+INSERT INTO "public"."sys_oper_log" VALUES (829, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 152,
+    "moldId": 162,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "BXBJ2511510C01",
+    "partName": "侧板加强铁（3、折弯）",
+    "processId": "16",
+    "processName": "2",
+    "category": "模仁",
+    "material": "德萨",
+    "dimension": "120",
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "length": 2,
+    "width": 2,
+    "height": 2,
+    "quantity": 1,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:21:00.487114"}', 0, '', '2026-03-31 15:21:00', 6);
+INSERT INTO "public"."sys_oper_log" VALUES (830, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 150,
+    "moldId": 160,
+    "moldNo": "BXBJ2511510A01",
+    "partNo": "BXBJ2511510A01",
+    "partName": "侧板加强铁（1、落料模）",
+    "category": null,
+    "material": null,
+    "dimension": null,
+    "drawingNo": "B04051415-001/B04051415-002",
+    "hardness": null,
+    "quantity": 1,
+    "status": "machining"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-03-31T15:21:04.210098"}', 0, '', '2026-03-31 15:21:04', 5);
 
 -- ----------------------------
 -- Table structure for sys_post
@@ -13199,7 +15181,7 @@ INSERT INTO "public"."sys_user" VALUES (10, 104, 'repair_init_01', '整修发起
 INSERT INTO "public"."sys_user" VALUES (11, 104, 'repair_approver_01', '整修审批测试', '00', 'repair_approver_01@qdfactory.com', '15800000011', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 16:55:59', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-审批人');
 INSERT INTO "public"."sys_user" VALUES (12, 101, 'repair_handler_01', '整修改改测试', '00', 'repair_handler_01@qdfactory.com', '15800000012', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 16:57:05', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-整改人');
 INSERT INTO "public"."sys_user" VALUES (13, 105, 'repair_accept_01', '整修验收测试', '00', 'repair_accept_01@qdfactory.com', '15800000013', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 17:36:22', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-验收人');
-INSERT INTO "public"."sys_user" VALUES (1, 103, 'admin', '超级管理员', '00', 'niangao@163.com', '15888888888', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-30 17:54:10', '2026-03-23 10:31:18', 'admin', '2026-03-23 10:31:18', '', NULL, '管理员');
+INSERT INTO "public"."sys_user" VALUES (1, 103, 'admin', '超级管理员', '00', 'niangao@163.com', '15888888888', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-31 14:09:42', '2026-03-23 10:31:18', 'admin', '2026-03-23 10:31:18', '', NULL, '管理员');
 
 -- ----------------------------
 -- Table structure for sys_user_post
@@ -13996,21 +15978,21 @@ SELECT setval('"public"."inbound_allocation_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."material_batch_id_seq"
 OWNED BY "public"."material_batch"."id";
-SELECT setval('"public"."material_batch_id_seq"', 1, false);
+SELECT setval('"public"."material_batch_id_seq"', 11, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_check_detail_id_seq"
 OWNED BY "public"."material_check_detail"."id";
-SELECT setval('"public"."material_check_detail_id_seq"', 16, true);
+SELECT setval('"public"."material_check_detail_id_seq"', 44, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_check_record_id_seq"
 OWNED BY "public"."material_check_record"."id";
-SELECT setval('"public"."material_check_record_id_seq"', 23, true);
+SELECT setval('"public"."material_check_record_id_seq"', 38, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -14024,14 +16006,14 @@ SELECT setval('"public"."material_id_seq"', 25, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."material_inbound_detail_id_seq"
 OWNED BY "public"."material_inbound_detail"."id";
-SELECT setval('"public"."material_inbound_detail_id_seq"', 1, false);
+SELECT setval('"public"."material_inbound_detail_id_seq"', 11, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_inbound_id_seq"
 OWNED BY "public"."material_inbound"."id";
-SELECT setval('"public"."material_inbound_id_seq"', 2, true);
+SELECT setval('"public"."material_inbound_id_seq"', 9, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -14101,14 +16083,14 @@ SELECT setval('"public"."outsource_tracking_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."part_check_detail_id_seq"
 OWNED BY "public"."part_check_detail"."id";
-SELECT setval('"public"."part_check_detail_id_seq"', 1, false);
+SELECT setval('"public"."part_check_detail_id_seq"', 25, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."part_check_record_id_seq"
 OWNED BY "public"."part_check_record"."id";
-SELECT setval('"public"."part_check_record_id_seq"', 1, false);
+SELECT setval('"public"."part_check_record_id_seq"', 25, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -14143,7 +16125,7 @@ SELECT setval('"public"."process_id_seq"', 23, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."process_operation_id_seq"
 OWNED BY "public"."process_operation"."id";
-SELECT setval('"public"."process_operation_id_seq"', 46, true);
+SELECT setval('"public"."process_operation_id_seq"', 52, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -14178,7 +16160,7 @@ SELECT setval('"public"."project_node_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_order_detail_id_seq"
 OWNED BY "public"."purchase_order_detail"."id";
-SELECT setval('"public"."purchase_order_detail_id_seq"', 1, false);
+SELECT setval('"public"."purchase_order_detail_id_seq"', 17, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -14192,14 +16174,14 @@ SELECT setval('"public"."purchase_order_id_seq"', 7, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_request_detail_id_seq"
 OWNED BY "public"."purchase_request_detail"."id";
-SELECT setval('"public"."purchase_request_detail_id_seq"', 17, true);
+SELECT setval('"public"."purchase_request_detail_id_seq"', 21, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_request_id_seq"
 OWNED BY "public"."purchase_request"."id";
-SELECT setval('"public"."purchase_request_id_seq"', 68, true);
+SELECT setval('"public"."purchase_request_id_seq"', 72, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -14332,7 +16314,7 @@ SELECT setval('"public"."sys_job_log_job_log_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_logininfor_info_id_seq"
 OWNED BY "public"."sys_logininfor"."info_id";
-SELECT setval('"public"."sys_logininfor_info_id_seq"', 200, true);
+SELECT setval('"public"."sys_logininfor_info_id_seq"', 209, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -14360,7 +16342,7 @@ SELECT setval('"public"."sys_notice_notice_id_seq"', 2, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_oper_log_oper_id_seq"
 OWNED BY "public"."sys_oper_log"."oper_id";
-SELECT setval('"public"."sys_oper_log_oper_id_seq"', 710, true);
+SELECT setval('"public"."sys_oper_log_oper_id_seq"', 830, true);
 
 -- ----------------------------
 -- Alter sequences owned by

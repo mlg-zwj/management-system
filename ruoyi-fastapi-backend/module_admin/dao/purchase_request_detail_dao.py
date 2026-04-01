@@ -22,6 +22,26 @@ class PurchaseRequestDetailDao:
         return purchase_request_detail_info
 
     @classmethod
+    async def get_purchase_request_detail_by_ids(
+        cls, db: AsyncSession, purchase_request_detail_ids: list[int]
+    ) -> list[PurchaseRequestDetail]:
+        if not purchase_request_detail_ids:
+            return []
+        result = await db.execute(
+            select(PurchaseRequestDetail).where(PurchaseRequestDetail.id.in_(purchase_request_detail_ids))
+        )
+        return result.scalars().all()
+
+    @classmethod
+    async def get_purchase_request_detail_list_by_request_id(
+        cls, db: AsyncSession, request_id: int
+    ) -> list[PurchaseRequestDetail]:
+        result = await db.execute(
+            select(PurchaseRequestDetail).where(PurchaseRequestDetail.request_id == request_id).order_by(PurchaseRequestDetail.id.asc())
+        )
+        return result.scalars().all()
+
+    @classmethod
     async def get_purchase_request_detail_list(
         cls, db: AsyncSession, query_object: PurchaseRequestDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

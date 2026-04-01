@@ -123,13 +123,51 @@
             </div>
           </div>
         </el-card>
+        <el-card class="mb20 readiness-card" shadow="hover">
+          <template #header>
+            <div class="card-header">
+              <span>齐套状态</span>
+            </div>
+          </template>
+          <div class="readiness-group">
+            <div class="readiness-item">
+              <div class="readiness-title-row">
+                <span class="readiness-title">物料齐套</span>
+                <el-tag :type="materialCompleteTag">{{ materialCompleteLabel }}</el-tag>
+              </div>
+              <div class="readiness-meta">
+                <span>最近检查：{{ latestMaterialCheckTime }}</span>
+                <span>齐套率：{{ latestMaterialCheckRate }}%</span>
+              </div>
+              <div class="readiness-actions">
+                <el-button type="primary" size="small" :loading="materialCheckLoading" @click="handleExecuteMaterialCheck">执行检查</el-button>
+                <el-button type="success" size="small" @click="handleGenerateMaterialPurchaseRequest">一键生成采购申请</el-button>
+                <el-button size="small" @click="handleOpenMaterialCheckHistory">查看记录</el-button>
+              </div>
+            </div>
+            <div class="readiness-item">
+              <div class="readiness-title-row">
+                <span class="readiness-title">零件齐套</span>
+                <el-tag :type="partCompleteTag">{{ partCompleteLabel }}</el-tag>
+              </div>
+              <div class="readiness-meta">
+                <span>最近检查：{{ latestPartCheckTime }}</span>
+                <span>完成率：{{ latestPartCheckRate }}%</span>
+              </div>
+              <div class="readiness-actions">
+                <el-button type="primary" size="small" :loading="partCheckLoading" @click="handleExecutePartCheck">执行检查</el-button>
+                <el-button size="small" @click="handleOpenPartCheckHistory">查看记录</el-button>
+              </div>
+            </div>
+          </div>
+        </el-card>
       </el-col>
     </el-row>
 
     <div class="tabs-section">
-      <el-tabs v-model="activeTab" class="project-tabs">
+      <el-tabs v-model="activeTab" class="project-tabs" @tab-change="handleTabChange">
         <el-tab-pane label="关联零件" name="parts">
-          <el-table :data="partList" border stripe>
+          <el-table v-if="activeTab === 'parts'" :data="partList" border stripe>
             <el-table-column align="center" label="零件编号" min-width="140" prop="partNo" />
             <el-table-column align="center" label="零件名称" min-width="180" prop="partName" show-overflow-tooltip />
             <el-table-column align="center" label="分类" min-width="120" prop="category" />
@@ -160,7 +198,161 @@
         </el-tab-pane>
 
         <el-tab-pane label="BOM清单" name="bom">
-          <el-table :data="bomList" border stripe>
+          <div class="bom-summary" v-if="activeTab === 'bom'">
+            <el-card shadow="hover" class="mb10">
+              <div class="summary-content">
+                <div class="summary-item">
+                  <span class="summary-label">物料种类数</span>
+                  <span class="summary-value">{{ bomSummaryCount }}</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-label">缺料物料数</span>
+                  <span class="summary-value text-danger">{{ shortageMaterialCount }}</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-label">缺料比例</span>
+                  <span class="summary-value">{{ shortageMaterialRate }}%</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-label">总缺料数量</span>
+                  <span class="summary-value text-danger">{{ totalShortageQuantity }}</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-label">已请购物料数</span>
+                  <span class="summary-value">{{ purchasedMaterialCount }}</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-label">已满足率</span>
+                  <span class="summary-value">{{ materialSatisfiedRate }}</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-label">预计齐套日期</span>
+                  <span class="summary-value">{{ formatDate(estimatedMaterialCompleteDate) }}</span>
+                </div>
+              </div>
+            </el-card>
+            <div class="bom-view-switch">
+              <el-radio-group v-model="bomViewMode" size="small">
+                <el-radio-button label="summary">汇总视图</el-radio-button>
+                <el-radio-button label="detail">明细视图</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div class="bom-quick-actions mb10">
+              <el-button type="primary" size="small" @click="handleGeneratePurchaseRequest">一键生成采购申请</el-button>
+              <el-button size="small" @click="handleViewPurchaseProgress">查看采购进度</el-button>
+              <el-button size="small" @click="handleViewInboundAllocation">查看入库分配</el-button>
+              <el-button size="small" :loading="materialCheckLoading" @click="handleExecuteMaterialCheck">重新执行齐套检查</el-button>
+            </div>
+            <el-row :gutter="16" class="bom-insight-row">
+              <el-col :xs="24" :lg="10">
+                <el-card shadow="hover" class="mb10">
+                  <template #header>
+                    <div class="card-header">
+                      <span>异常提示</span>
+                      <el-tag :type="moldAlertList.length ? 'danger' : 'success'">{{ moldAlertList.length }} 项</el-tag>
+                    </div>
+                  </template>
+                  <div v-if="moldAlertList.length" class="alert-list">
+                    <div v-for="alert in moldAlertList" :key="alert.key" class="alert-item" :class="alert.type">
+                      <div class="alert-title-row">
+                        <span class="alert-title">{{ alert.title }}</span>
+                        <el-tag size="small" :type="alert.tagType">{{ alert.level }}</el-tag>
+                      </div>
+                      <div class="alert-description">{{ alert.description }}</div>
+                    </div>
+                  </div>
+                  <el-empty v-else description="当前暂无异常提示" />
+                </el-card>
+              </el-col>
+              <el-col :xs="24" :lg="14">
+                <el-card shadow="hover" class="mb10">
+                  <template #header>
+                    <div class="card-header">
+                      <span>采购进度</span>
+                      <el-button link type="primary" @click="handleViewPurchaseProgress">查看全部</el-button>
+                    </div>
+                  </template>
+                  <div class="progress-kpis">
+                    <div class="progress-kpi">
+                      <span class="progress-kpi-label">已请购</span>
+                      <strong class="progress-kpi-value">{{ purchaseProgressStats.requested }}</strong>
+                    </div>
+                    <div class="progress-kpi">
+                      <span class="progress-kpi-label">已下单</span>
+                      <strong class="progress-kpi-value">{{ purchaseProgressStats.ordered }}</strong>
+                    </div>
+                    <div class="progress-kpi">
+                      <span class="progress-kpi-label">部分到货</span>
+                      <strong class="progress-kpi-value">{{ purchaseProgressStats.inbound }}</strong>
+                    </div>
+                    <div class="progress-kpi">
+                      <span class="progress-kpi-label">已满足</span>
+                      <strong class="progress-kpi-value">{{ purchaseProgressStats.satisfied }}</strong>
+                    </div>
+                  </div>
+                  <el-table :data="purchaseProgressPreview" size="small" border>
+                    <el-table-column align="center" label="物料" min-width="150" prop="materialName" show-overflow-tooltip />
+                    <el-table-column align="center" label="缺料" width="80" prop="shortageQuantity" />
+                    <el-table-column align="center" label="请购" width="80" prop="requestedQuantity" />
+                    <el-table-column align="center" label="下单" width="80" prop="orderedQuantity" />
+                    <el-table-column align="center" label="到货" width="80" prop="inboundQuantity" />
+                    <el-table-column align="center" label="状态" min-width="110">
+                      <template #default="scope">
+                        <el-tag :type="purchaseStatusTag(scope.row.purchaseStatus)">{{ scope.row.purchaseStatus || '-' }}</el-tag>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </el-card>
+              </el-col>
+            </el-row>
+            <el-card shadow="hover" class="mb10">
+              <template #header>
+                <div class="card-header">
+                  <span>最近入库记录</span>
+                  <el-button link type="primary" @click="handleFocusRecentInbound">刷新当前区块</el-button>
+                </div>
+              </template>
+              <el-table :data="recentInboundPreview" size="small" border>
+                <el-table-column align="center" label="入库单号" width="150" prop="inboundNo" />
+                <el-table-column align="center" label="入库日期" width="120">
+                  <template #default="scope">{{ formatDate(scope.row.inboundDate) }}</template>
+                </el-table-column>
+                <el-table-column align="center" label="物料" min-width="160" prop="materialName" show-overflow-tooltip />
+                <el-table-column align="center" label="批号" min-width="140" prop="batchNo" show-overflow-tooltip />
+                <el-table-column align="center" label="入库量" width="100" prop="inboundQuantity" />
+                <el-table-column align="center" label="合格量" width="100" prop="qualifiedQuantity" />
+                <el-table-column align="center" label="已分配" width="100" prop="allocatedQuantity" />
+                <el-table-column align="center" label="仓库" min-width="120" prop="warehouse" show-overflow-tooltip />
+              </el-table>
+            </el-card>
+          </div>
+          <el-table v-if="activeTab === 'bom' && bomViewMode === 'summary'" :data="bomSummaryList" border stripe>
+            <el-table-column align="center" label="物料编号" min-width="120" prop="materialNo" />
+            <el-table-column align="center" label="物料名称" min-width="180" prop="materialName" show-overflow-tooltip />
+            <el-table-column align="center" label="规格型号" min-width="180" prop="specification" show-overflow-tooltip />
+            <el-table-column align="center" label="条目数" min-width="80" prop="bomCount" />
+            <el-table-column align="center" label="总需求数量" min-width="100" prop="totalQuantity" />
+            <el-table-column align="center" label="单位" min-width="80" prop="unit" />
+            <el-table-column align="center" label="库存数量" min-width="100" prop="stockQuantity" />
+            <el-table-column align="center" label="缺料数量" min-width="100">
+              <template #default="scope">
+                <span :style="{ color: scope.row.shortageQuantity > 0 ? 'red' : 'green' }">
+                  {{ scope.row.shortageQuantity }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column align="center" label="采购状态" min-width="110">
+              <template #default="scope">
+                <el-tag :type="purchaseStatusTag(scope.row.purchaseStatus)">
+                  {{ scope.row.purchaseStatus || '待采购' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column align="center" label="预计到货" min-width="120">
+              <template #default="scope">{{ formatDate(scope.row.expectedDate) }}</template>
+            </el-table-column>
+          </el-table>
+          <el-table v-if="activeTab === 'bom' && bomViewMode === 'detail'" :data="bomList" border stripe>
             <el-table-column align="center" label="物料名称" min-width="180" prop="materialName" show-overflow-tooltip />
             <el-table-column align="center" label="规格型号" min-width="180" prop="specification" show-overflow-tooltip />
             <el-table-column align="center" label="需求数量" min-width="90" prop="quantity" />
@@ -175,8 +367,8 @@
             </el-table-column>
             <el-table-column align="center" label="采购状态" min-width="110">
               <template #default="scope">
-                <el-tag :type="scope.row.isPurchased === 1 ? 'success' : 'danger'">
-                  {{ scope.row.isPurchased === 1 ? '已采购' : '未采购' }}
+                <el-tag :type="purchaseStatusTag(scope.row.purchaseStatus || (scope.row.isPurchased === 1 ? '已请购' : '待采购'))">
+                  {{ scope.row.purchaseStatus || (scope.row.isPurchased === 1 ? '已请购' : '待采购') }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -200,7 +392,7 @@
         </el-tab-pane>
 
         <el-tab-pane label="金额信息" name="amount">
-          <div v-loading="amountLoading">
+          <div v-if="activeTab === 'amount'" v-loading="amountLoading">
             <el-table :data="amountTableData" border stripe>
               <el-table-column align="center" label="单价" min-width="120" prop="unitPrice" />
               <el-table-column align="center" label="数量" min-width="100" prop="quantity" />
@@ -574,6 +766,144 @@
   gap: 10px;
   margin-right: 10px;
 }
+
+.bom-summary {
+  margin-bottom: 15px;
+}
+
+.bom-view-switch {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+.summary-content {
+  display: flex;
+  gap: 30px;
+  flex-wrap: wrap;
+}
+
+.summary-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 120px;
+}
+
+.summary-label {
+  font-size: 14px;
+  color: #606266;
+  margin-bottom: 4px;
+}
+
+.summary-value {
+  font-size: 18px;
+  font-weight: bold;
+  color: #303133;
+}
+
+.text-danger {
+  color: #f56c6c;
+}
+
+.mb10 {
+  margin-bottom: 10px;
+}
+
+.readiness-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.bom-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.bom-insight-row {
+  margin-bottom: 10px;
+}
+
+.alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alert-item {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--el-border-color-light);
+  background: var(--el-fill-color-blank);
+}
+
+.alert-item.danger {
+  border-color: rgba(245, 108, 108, 0.35);
+  background: rgba(254, 240, 240, 0.6);
+}
+
+.alert-item.warning {
+  border-color: rgba(230, 162, 60, 0.35);
+  background: rgba(253, 246, 236, 0.8);
+}
+
+.alert-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.alert-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.alert-description {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.progress-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.progress-kpi {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+
+.progress-kpi-label {
+  display: block;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.progress-kpi-value {
+  font-size: 20px;
+  color: var(--el-text-color-primary);
+}
+
+@media (max-width: 768px) {
+  .progress-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bom-quick-actions {
+    justify-content: flex-start;
+  }
+}
 </style>
 
 <script setup name="MoldDetail">
@@ -581,12 +911,15 @@ import { Plus, RefreshRight, View, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
+import { listBom, addBom, updateBom, delBom, getBom, getBomMoldSummaryReport, getBomPurchaseProgressReport } from '@/api/system/bom'
 import { listMaterial } from '@/api/master/material'
+import { listMaterialInbound, getMaterialInbound } from '@/api/material/inbound'
 import { getMold, updateMold, getMoldAmount, addMoldAmount, updateMoldAmount, delMoldAmount, listMoldAmountByMoldId } from '@/api/system/mold'
 import { listPart, delPart } from '@/api/system/part'
 import { listProject } from '@/api/system/project'
 import { addPurchaseRequest, addPurchaseRequestDetail } from '@/api/purchase/request'
+import { listMaterialCheckRecord, executeMaterialCheck } from '@/api/warehouse/materialCheck'
+import { listPartCheckRecord, executePartCheck } from '@/api/production/partCheck'
 import { parseTime } from '@/utils/ruoyi'
 import PartDrawer from './components/PartDrawer.vue'
 
@@ -597,13 +930,21 @@ const loading = ref(true)
 const amountLoading = ref(false)
 const amountSaving = ref(false)
 const activeTab = ref('parts')
+const bomViewMode = ref('summary')
 
 const mold = ref({})
 const moldAmountList = ref([])
 const amountForm = ref(newAmountForm())
 const partList = ref([])
 const bomList = ref([])
+const bomSummaryList = ref([])
+const purchaseProgressList = ref([])
+const recentInboundList = ref([])
 const materialOptions = ref([])
+const latestMaterialCheckRecord = ref(null)
+const latestPartCheckRecord = ref(null)
+const materialCheckLoading = ref(false)
+const partCheckLoading = ref(false)
 
 const partDrawerVisible = ref(false)
 const partDrawerRef = ref()
@@ -647,7 +988,156 @@ const materialCompleteLabel = computed(() => booleanStatusLabel(mold.value?.mate
 const materialCompleteTag = computed(() => booleanStatusTag(mold.value?.materialComplete))
 const partCompleteLabel = computed(() => booleanStatusLabel(mold.value?.partComplete))
 const partCompleteTag = computed(() => booleanStatusTag(mold.value?.partComplete))
+const latestMaterialCheckTime = computed(() => formatCheckRecordTime(latestMaterialCheckRecord.value))
+const latestPartCheckTime = computed(() => formatCheckRecordTime(latestPartCheckRecord.value))
+const latestMaterialCheckRate = computed(() => Number(latestMaterialCheckRecord.value?.completeRate ?? 0))
+const latestPartCheckRate = computed(() => Number(latestPartCheckRecord.value?.completeRate ?? 0))
 const showOutsourceFields = computed(() => Number(mold.value?.isOutsourced) === 1)
+
+// BOM 缺料统计
+const bomSummaryCount = computed(() => bomSummaryList.value.length)
+
+const shortageMaterialCount = computed(() => {
+  return bomSummaryList.value.filter(item => Number(item.shortageQuantity) > 0).length
+})
+
+const shortageMaterialRate = computed(() => {
+  if (bomSummaryList.value.length === 0) return 0
+  const shortageCount = bomSummaryList.value.filter(item => Number(item.shortageQuantity) > 0).length
+  return Math.round((shortageCount / bomSummaryList.value.length) * 100)
+})
+
+const totalShortageQuantity = computed(() => {
+  return bomSummaryList.value.reduce((total, item) => total + Math.max(0, Number(item.shortageQuantity) || 0), 0)
+})
+
+const purchasedMaterialCount = computed(() => {
+  return bomSummaryList.value.filter((item) =>
+    ['已请购', '已下单', '部分到货', '已满足'].includes(item.purchaseStatus)
+  ).length
+})
+
+const materialSatisfiedRate = computed(() => {
+  if (bomSummaryList.value.length === 0) return '0%'
+  const satisfiedCount = bomSummaryList.value.filter((item) => Number(item.shortageQuantity || 0) <= 0).length
+  return `${((satisfiedCount / bomSummaryList.value.length) * 100).toFixed(1)}%`
+})
+
+const estimatedMaterialCompleteDate = computed(() => {
+  if (Number(mold.value?.materialComplete) === 1) {
+    return mold.value?.materialCompleteDate || mold.value?.material_complete_date || null
+  }
+
+  const expectedDates = bomSummaryList.value
+    .filter((item) => Number(item.shortageQuantity || 0) > 0 && item.expectedDate)
+    .map((item) => new Date(item.expectedDate))
+    .filter((item) => !Number.isNaN(item.getTime()))
+
+  if (!expectedDates.length) {
+    return null
+  }
+
+  return expectedDates.reduce((latest, current) => (current > latest ? current : latest))
+})
+
+const bomAllocationMap = computed(() => {
+  return new Map(bomList.value.map((item) => [String(item.id), Number(item.allocatedQuantity || 0)]))
+})
+
+const mergedPurchaseProgressList = computed(() => {
+  return purchaseProgressList.value.map((item) => ({
+    ...item,
+    allocatedQuantity: bomAllocationMap.value.get(String(item.bomId ?? item.id)) ?? 0,
+  }))
+})
+
+const purchaseProgressPreview = computed(() => mergedPurchaseProgressList.value.slice(0, 6))
+
+const purchaseProgressStats = computed(() => {
+  const rows = mergedPurchaseProgressList.value
+  return {
+    requested: rows.filter((item) => item.purchaseStatus === '已请购').length,
+    ordered: rows.filter((item) => item.purchaseStatus === '已下单').length,
+    inbound: rows.filter((item) => item.purchaseStatus === '部分到货').length,
+    satisfied: rows.filter((item) => ['已满足', '库存充足'].includes(item.purchaseStatus)).length,
+  }
+})
+
+const moldAlertList = computed(() => {
+  const alerts = []
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  if (shortageMaterialCount.value > 0) {
+    alerts.push({
+      key: 'shortage',
+      level: '需处理',
+      tagType: 'danger',
+      type: 'danger',
+      title: `当前仍有 ${shortageMaterialCount.value} 种缺料物料`,
+      description: `累计缺料数量 ${totalShortageQuantity.value.toFixed(3)}，建议优先处理未请购或长期未到货项目。`,
+    })
+  }
+
+  const overdueRows = mergedPurchaseProgressList.value.filter((item) => {
+    const expectedDate = item.expectedDate ? new Date(item.expectedDate) : null
+    return (
+      Number(item.shortageQuantity || 0) > 0 &&
+      ['已请购', '已下单', '部分到货'].includes(item.purchaseStatus) &&
+      expectedDate &&
+      !Number.isNaN(expectedDate.getTime()) &&
+      expectedDate < today &&
+      Number(item.inboundQuantity || 0) <= 0
+    )
+  })
+  if (overdueRows.length > 0) {
+    alerts.push({
+      key: 'overdue',
+      level: '关注',
+      tagType: 'warning',
+      type: 'warning',
+      title: `有 ${overdueRows.length} 条采购进度已超预计到货日期`,
+      description: '建议采购人员优先核对供应商回复、订单状态和催料情况。',
+    })
+  }
+
+  const inboundUnallocatedRows = mergedPurchaseProgressList.value.filter((item) => {
+    return Number(item.inboundQuantity || 0) > 0 && Number(item.allocatedQuantity || 0) <= 0
+  })
+  if (inboundUnallocatedRows.length > 0) {
+    alerts.push({
+      key: 'inbound_unallocated',
+      level: '待分配',
+      tagType: 'warning',
+      type: 'warning',
+      title: `有 ${inboundUnallocatedRows.length} 条已到货物料尚未分配`,
+      description: '建议仓库尽快执行入库分配，避免到货物料未及时回写到具体 BOM。',
+    })
+  }
+
+  const allocatedIncompleteRows = bomList.value.filter((item) => {
+    return Number(item.allocatedQuantity || 0) > 0 && Number(item.shortageQuantity || 0) > 0
+  })
+  if (allocatedIncompleteRows.length > 0) {
+    alerts.push({
+      key: 'allocated_incomplete',
+      level: '继续跟进',
+      tagType: 'info',
+      type: 'info',
+      title: `有 ${allocatedIncompleteRows.length} 条 BOM 已分配但仍未齐套`,
+      description: '说明当前分配量尚不足以满足需求，仍需继续采购或补充分配。',
+    })
+  }
+
+  return alerts
+})
+
+const recentInboundPreview = computed(() => {
+  return recentInboundList.value.slice(0, 8).map((item) => ({
+    ...item,
+    allocatedQuantity: bomAllocationMap.value.get(String(item.bomId)) ?? 0,
+  }))
+})
 const showAssemblyStatus = computed(() => {
   const status = mold.value?.status
   const assemblyStatus = Number(mold.value?.assemblyStatus)
@@ -853,10 +1343,113 @@ async function getDetail() {
   try {
     const response = await getMold(route.params.moldId)
     mold.value = dataOf(response)
-    await Promise.allSettled([getRelatedData(), getAmountDetail(), loadProjectOptions()])
+    await Promise.allSettled([getRelatedData(), getAmountDetail(), loadProjectOptions(), loadCheckSnapshots()])
   } finally {
     loading.value = false
   }
+}
+
+async function refreshMoldSnapshot() {
+  const response = await getMold(route.params.moldId)
+  mold.value = dataOf(response)
+}
+
+async function loadMaterialCheckSnapshot() {
+  if (!mold.value?.moldNo) {
+    latestMaterialCheckRecord.value = null
+    return
+  }
+  try {
+    const response = await listMaterialCheckRecord({ pageNum: 1, pageSize: 1, moldNo: mold.value.moldNo })
+    latestMaterialCheckRecord.value = response?.rows?.[0] ?? null
+  } catch (error) {
+    console.error('加载物料齐套检查记录失败:', error)
+    latestMaterialCheckRecord.value = null
+  }
+}
+
+async function loadPartCheckSnapshot() {
+  if (!mold.value?.moldNo) {
+    latestPartCheckRecord.value = null
+    return
+  }
+  try {
+    const response = await listPartCheckRecord({ pageNum: 1, pageSize: 1, moldNo: mold.value.moldNo })
+    latestPartCheckRecord.value = response?.rows?.[0] ?? null
+  } catch (error) {
+    console.error('加载零件齐套检查记录失败:', error)
+    latestPartCheckRecord.value = null
+  }
+}
+
+async function loadCheckSnapshots() {
+  await Promise.allSettled([
+    loadMaterialCheckSnapshot(),
+    loadPartCheckSnapshot()
+  ])
+}
+
+async function handleExecuteMaterialCheck() {
+  if (!mold.value?.id) return
+  materialCheckLoading.value = true
+  try {
+    await executeMaterialCheck(mold.value.id)
+    ElMessage.success('物料齐套检查执行成功')
+    await Promise.allSettled([loadMaterialCheckSnapshot(), refreshMoldSnapshot(), getRelatedData()])
+  } finally {
+    materialCheckLoading.value = false
+  }
+}
+
+async function handleExecutePartCheck() {
+  if (!mold.value?.id) return
+  partCheckLoading.value = true
+  try {
+    await executePartCheck(mold.value.id)
+    ElMessage.success('零件齐套检查执行成功')
+    await Promise.allSettled([loadPartCheckSnapshot(), refreshMoldSnapshot()])
+  } finally {
+    partCheckLoading.value = false
+  }
+}
+
+async function handleGenerateMaterialPurchaseRequest() {
+  // 直接调用现有的 BOM 采购申请生成函数
+  await handleGeneratePurchaseRequest()
+}
+
+function handleOpenMaterialCheckHistory() {
+  router.push({ path: '/warehouse/materialCheck', query: { moldNo: mold.value?.moldNo } })
+}
+
+function handleOpenPartCheckHistory() {
+  router.push({ path: '/production/partCheck', query: { moldNo: mold.value?.moldNo } })
+}
+
+function handleViewPurchaseProgress() {
+  router.push({
+    path: '/system/bom',
+    query: {
+      moldId: String(mold.value?.id ?? ''),
+      activeTab: 'purchaseProgress',
+      t: String(Date.now())
+    }
+  })
+}
+
+function handleViewInboundAllocation() {
+  router.push({
+    path: '/warehouse/inboundAllocation',
+    query: {
+      moldNo: mold.value?.moldNo ?? '',
+      t: String(Date.now())
+    }
+  })
+}
+
+function handleFocusRecentInbound() {
+  activeTab.value = 'bom'
+  getRelatedData()
 }
 
 async function loadProjectOptions() {
@@ -917,10 +1510,65 @@ async function submitEditForm() {
 
 async function getRelatedData() {
   const moldId = mold.value?.id || route.params.moldId
-  const [partResponse, bomResponse] = await Promise.allSettled([listPart({ moldId }), listBom({ moldId })])
+  const [partResponse, bomResponse, bomSummaryResponse, purchaseProgressResponse, recentInboundResponse] = await Promise.allSettled([
+    listPart({ moldId }),
+    listBom({ moldId }),
+    getBomMoldSummaryReport({ moldId }),
+    getBomPurchaseProgressReport({ moldId }),
+    loadRecentInboundRecords(moldId)
+  ])
 
   partList.value = partResponse.status === 'fulfilled' ? rowsOf(partResponse.value) : []
   bomList.value = bomResponse.status === 'fulfilled' ? rowsOf(bomResponse.value) : []
+  bomSummaryList.value = bomSummaryResponse.status === 'fulfilled' ? dataOf(bomSummaryResponse.value) : []
+  purchaseProgressList.value = purchaseProgressResponse.status === 'fulfilled' ? dataOf(purchaseProgressResponse.value) : []
+  recentInboundList.value = recentInboundResponse.status === 'fulfilled' ? recentInboundResponse.value : []
+}
+
+async function loadRecentInboundRecords(moldId) {
+  const response = await listMaterialInbound({ pageNum: 1, pageSize: 20 })
+  const inboundHeaders = rowsOf(response)
+  if (!inboundHeaders.length) {
+    return []
+  }
+
+  const detailResponses = await Promise.allSettled(
+    inboundHeaders.slice(0, 12).map((item) => getMaterialInbound(item.id))
+  )
+
+  const rows = []
+  detailResponses.forEach((result) => {
+    if (result.status !== 'fulfilled') {
+      return
+    }
+    const inboundDetail = dataOf(result.value)
+    const detailList = inboundDetail?.detailList || inboundDetail?.detail_list || []
+    detailList.forEach((detail) => {
+      const currentMoldId = detail?.moldId ?? detail?.mold_id
+      if (String(currentMoldId) !== String(moldId)) {
+        return
+      }
+
+      rows.push({
+        inboundId: inboundDetail?.id,
+        inboundNo: inboundDetail?.inboundNo ?? inboundDetail?.inbound_no,
+        inboundDate: inboundDetail?.inboundDate ?? inboundDetail?.inbound_date,
+        warehouse: inboundDetail?.warehouse,
+        bomId: detail?.bomId ?? detail?.bom_id,
+        materialNo: detail?.materialNo ?? detail?.material_no,
+        materialName: detail?.materialName ?? detail?.material_name,
+        batchNo: detail?.batchNo ?? detail?.batch_no,
+        inboundQuantity: Number(detail?.inboundQuantity ?? detail?.inbound_quantity ?? 0),
+        qualifiedQuantity: Number(
+          detail?.qualifiedQuantity ?? detail?.qualified_quantity ?? detail?.inboundQuantity ?? detail?.inbound_quantity ?? 0
+        )
+      })
+    })
+  })
+
+  return rows
+    .sort((a, b) => new Date(b.inboundDate || 0).getTime() - new Date(a.inboundDate || 0).getTime())
+    .slice(0, 8)
 }
 
 async function getAmountDetail() {
@@ -1138,6 +1786,19 @@ function handleBomDetail(row) {
   ElMessage.info('BOM详情功能待完善')
 }
 
+function purchaseStatusTag(status) {
+  return (
+    {
+      待采购: 'danger',
+      已请购: 'warning',
+      已下单: 'warning',
+      部分到货: 'primary',
+      已满足: 'success',
+      库存充足: 'success'
+    }[status] || 'info'
+  )
+}
+
 async function handleBomEdit(row) {
   await loadMaterialOptions()
   const detail = dataOf(await getBom(row.id))
@@ -1201,6 +1862,11 @@ async function handleRefreshCurrentTab() {
   }
 
   await getDetail()
+}
+
+async function handleTabChange(name) {
+  activeTab.value = String(name)
+  await handleRefreshCurrentTab()
 }
 
 function goBack() {
@@ -1275,8 +1941,7 @@ function partStatusLabel(value) {
     {
       completed: '已完成',
       machining: '加工中',
-      pending: '待处理',
-      designing: '设计中',
+      pending: '待加工',
     }[value] || value || '-'
   )
 }
@@ -1287,7 +1952,6 @@ function partStatusTag(value) {
       completed: 'success',
       machining: 'warning',
       pending: 'info',
-      designing: 'primary',
     }[value] || 'info'
   )
 }
@@ -1297,6 +1961,30 @@ function formatDate(value) {
     return '-'
   }
   return parseTime(value, '{y}-{m}-{d}') || '-'
+}
+
+function formatDateTime(value) {
+  if (!value) {
+    return '-'
+  }
+  const formatted = parseTime(value)
+  if (!formatted || formatted.includes('0-0-0')) {
+    return '-'
+  }
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1970) {
+    return '-'
+  }
+  return formatted
+}
+
+function formatCheckRecordTime(record) {
+  return formatDateTime(
+    record?.checkTime ??
+      record?.check_time ??
+      record?.createdAt ??
+      record?.created_at
+  )
 }
 
 onMounted(() => {
@@ -1389,6 +2077,47 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.readiness-group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.readiness-item {
+  padding: 14px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 10px;
+  background: var(--el-fill-color-blank);
+}
+
+.readiness-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.readiness-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.readiness-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.readiness-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .mb20 {

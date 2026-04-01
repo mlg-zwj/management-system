@@ -30,10 +30,19 @@
         <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:request:add']">新增</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['purchase:request:edit']">修改</el-button>
+        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['purchase:request:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['purchase:request:remove']">删除</el-button>
+        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()" v-hasPermi="['purchase:request:remove']">删除</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="success" plain icon="Check" :disabled="single" @click="handleApprove()" v-hasPermi="['purchase:request:approve']">审批</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="info" plain icon="Close" :disabled="single" @click="handleCancel()" v-hasPermi="['purchase:request:cancel']">取消</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="ShoppingCart" :disabled="multiple" @click="handleConvertToOrder()" v-hasPermi="['purchase:order:add']">转采购订单</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
@@ -72,13 +81,22 @@
           <span>{{ parseTime(scope.row.createdAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="260" class-name="small-padding fixed-width">
         <template #default="scope">
-          <el-tooltip content="修改" placement="top">
+          <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
-          <el-tooltip content="删除" placement="top">
+          <el-tooltip content="删除" placement="top" v-if="scope.row.status === 0 || scope.row.status === 4">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:request:remove']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="审批" placement="top" v-if="scope.row.status === 0">
+            <el-button link type="success" icon="Check" @click="handleApprove(scope.row)" v-hasPermi="['purchase:request:approve']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="取消" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1">
+            <el-button link type="info" icon="Close" @click="handleCancel(scope.row)" v-hasPermi="['purchase:request:cancel']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="转采购订单" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
+            <el-button link type="warning" icon="ShoppingCart" @click="handleConvertToOrder(scope.row)" v-hasPermi="['purchase:order:add']"></el-button>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -242,8 +260,11 @@ import {
   updatePurchaseRequest,
   listPurchaseRequestDetail,
   addPurchaseRequestDetail,
+  delPurchaseRequestDetail,
   listMoldForPurchase,
-  getMoldBomShortage
+  getMoldBomShortage,
+  approvePurchaseRequest,
+  cancelPurchaseRequest
 } from "@/api/purchase/request";
 import { getMold } from "@/api/system/mold";
 import { parseTime } from "@/utils/ruoyi";
@@ -260,6 +281,7 @@ const open = ref(false);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref([]);
+const selectedRequestRows = ref([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -278,6 +300,7 @@ const bomTableRef = ref(null);
 const bomList = ref([]);
 const bomLoading = ref(false);
 const selectedBomList = ref([]);
+const originalRequestDetailIds = ref([]);
 
 const data = reactive({
   form: {},
@@ -411,9 +434,34 @@ function resetQuery() {
 }
 
 function handleSelectionChange(selection) {
+  selectedRequestRows.value = selection;
   ids.value = selection.map(item => item.id);
   single.value = selection.length !== 1;
   multiple.value = !selection.length;
+}
+
+function findSelectedRequestRow(row, requestId) {
+  if (row) {
+    return row;
+  }
+  if (selectedRequestRows.value.length === 1) {
+    return selectedRequestRows.value[0];
+  }
+  if (requestId === undefined || requestId === null) {
+    return undefined;
+  }
+  return requestList.value.find(item => String(item.id) === String(requestId));
+}
+
+function getRequestRowStatus(row) {
+  return Number(row?.status ?? -1);
+}
+
+function getSelectedRequestRows(row) {
+  if (row) {
+    return [row];
+  }
+  return selectedRequestRows.value.slice();
 }
 
 function handleAdd() {
@@ -424,6 +472,7 @@ function handleAdd() {
   selectedMold.value = null;
   bomList.value = [];
   selectedBomList.value = [];
+  originalRequestDetailIds.value = [];
   open.value = true;
   title.value = "新建采购申请";
   getMoldList();
@@ -436,6 +485,7 @@ async function loadRequestDetails(requestId) {
     pageSize: 1000
   });
   const details = detailResponse.rows || [];
+  originalRequestDetailIds.value = details.map(item => item.id).filter(item => item !== undefined && item !== null);
   selectedBomList.value = details.map(item => ({
     ...item,
     purchaseQuantity: item.quantity
@@ -473,6 +523,7 @@ async function handleUpdate(row) {
   selectedMold.value = null;
   bomList.value = [];
   selectedBomList.value = [];
+  originalRequestDetailIds.value = [];
   try {
     await getMoldList();
     const response = await getPurchaseRequest(requestId);
@@ -559,6 +610,12 @@ async function submitForm() {
   try {
     if (isEdit.value && form.value.id) {
       await updatePurchaseRequest(data);
+      if (originalRequestDetailIds.value.length > 0) {
+        await delPurchaseRequestDetail(originalRequestDetailIds.value.join(','));
+      }
+      if (selectedBomList.value.length > 0) {
+        await createRequestDetails(form.value.id);
+      }
       ElMessage.success("修改成功");
     } else {
       const response = await addPurchaseRequest(data);
@@ -591,6 +648,7 @@ function reset() {
   selectedMold.value = null;
   bomList.value = [];
   selectedBomList.value = [];
+  originalRequestDetailIds.value = [];
   proxy.resetForm("requestRef");
 }
 
@@ -604,6 +662,85 @@ function handleDelete(row) {
     getList();
     ElMessage.success("删除成功");
   }).catch(() => {});
+}
+
+async function handleApprove(row) {
+  const requestId = row?.id || ids.value[0];
+  if (!requestId) {
+    ElMessage.warning("请选择一条采购申请");
+    return;
+  }
+  const selectedRow = findSelectedRequestRow(row, requestId);
+  if (!selectedRow) {
+    ElMessage.warning("未找到选中的采购申请");
+    return;
+  }
+  if (getRequestRowStatus(selectedRow) !== 0) {
+    ElMessage.warning("只有待审批状态的采购申请才能审批");
+    return;
+  }
+  try {
+    await ElMessageBox.confirm('是否确认审批通过该采购申请？', '提示', {
+      type: 'warning'
+    });
+    await approvePurchaseRequest(requestId);
+    ElMessage.success("审批成功");
+    getList();
+  } catch {
+    // 用户取消
+  }
+}
+
+async function handleCancel(row) {
+  const requestId = row?.id || ids.value[0];
+  if (!requestId) {
+    ElMessage.warning("请选择一条采购申请");
+    return;
+  }
+  const selectedRow = findSelectedRequestRow(row, requestId);
+  if (!selectedRow) {
+    ElMessage.warning("未找到选中的采购申请");
+    return;
+  }
+  const status = getRequestRowStatus(selectedRow);
+  if (status !== 0 && status !== 1) {
+    ElMessage.warning("只有待审批或已审批状态的采购申请才能取消");
+    return;
+  }
+  try {
+    await ElMessageBox.confirm('是否确认取消该采购申请？', '提示', {
+      type: 'warning'
+    });
+    await cancelPurchaseRequest(requestId);
+    ElMessage.success("取消成功");
+    getList();
+  } catch {
+    // 用户取消
+  }
+}
+
+async function handleConvertToOrder(row) {
+  const selectedRows = getSelectedRequestRows(row);
+  if (!selectedRows.length) {
+    ElMessage.warning("请至少选择一条采购申请");
+    return;
+  }
+  const invalidRow = selectedRows.find(item => ![1, 2].includes(getRequestRowStatus(item)));
+  if (invalidRow) {
+    ElMessage.warning("只有已审批或采购中的采购申请才能转采购订单");
+    return;
+  }
+  const requestIds = selectedRows
+    .map(item => item.id)
+    .filter(item => item !== undefined && item !== null);
+  router.push({
+    path: '/purchase/order',
+    query: {
+      fromRequest: '1',
+      requestId: requestIds.length === 1 ? String(requestIds[0]) : undefined,
+      requestIds: requestIds.length > 1 ? requestIds.join(',') : undefined
+    }
+  });
 }
 
 function cancel() {

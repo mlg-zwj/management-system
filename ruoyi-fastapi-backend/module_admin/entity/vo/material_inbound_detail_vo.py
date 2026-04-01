@@ -1,0 +1,51 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+
+class MaterialInboundDetailModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
+
+    id: int | None = Field(default=None, description='主键')
+    inbound_id: int | None = Field(default=None, description='入库单ID')
+    inbound_no: str | None = Field(default=None, description='入库单号')
+    order_detail_id: int | None = Field(default=None, description='采购订单明细ID')
+    bom_id: int | None = Field(default=None, description='BOM ID')
+    material_id: int | None = Field(default=None, description='物料ID')
+    material_no: str | None = Field(default=None, description='物料编号')
+    material_name: str | None = Field(default=None, description='物料名称')
+    specification: str | None = Field(default=None, description='规格型号')
+    unit: str | None = Field(default=None, description='单位')
+    order_quantity: float | None = Field(default=None, description='订单数量')
+    inbound_quantity: float | None = Field(default=None, description='入库数量')
+    qualified_quantity: float | None = Field(default=None, description='合格数量')
+    unqualified_quantity: float | None = Field(default=None, description='不合格数量')
+    unit_price: float | None = Field(default=None, description='单价')
+    total_price: float | None = Field(default=None, description='总价')
+    batch_no: str | None = Field(default=None, description='批次号')
+    mold_id: int | None = Field(default=None, description='模具ID')
+    mold_no: str | None = Field(default=None, description='模具编号')
+    part_id: int | None = Field(default=None, description='零件ID')
+    part_name: str | None = Field(default=None, description='零件名称')
+    production_date: datetime | None = Field(default=None, description='生产日期')
+    expiry_date: datetime | None = Field(default=None, description='有效期')
+    inspect_result: int | None = Field(default=None, description='检验结果')
+    remark: str | None = Field(default=None, description='备注')
+    created_at: datetime | None = Field(default=None, description='创建时间')
+    updated_at: datetime | None = Field(default=None, description='更新时间')
+
+
+class MaterialInboundDetailQueryModel(MaterialInboundDetailModel):
+    begin_time: str | None = Field(default=None, description='开始时间')
+    end_time: str | None = Field(default=None, description='结束时间')
+
+
+class MaterialInboundDetailPageQueryModel(MaterialInboundDetailQueryModel):
+    page_num: int = Field(default=1, description='当前页码')
+    page_size: int = Field(default=10, description='每页记录数')
+
+
+class DeleteMaterialInboundDetailModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    ids: str = Field(description='需要删除的ID列表')

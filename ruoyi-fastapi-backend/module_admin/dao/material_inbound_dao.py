@@ -45,7 +45,7 @@ class MaterialInboundDao:
     @classmethod
     async def add_material_inbound_dao(cls, db: AsyncSession, material_inbound: MaterialInboundModel) -> MaterialInbound:
         db_material_inbound = MaterialInbound(
-            **material_inbound.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+            **material_inbound.model_dump(exclude={'id', 'created_at', 'updated_at', 'detail_list'}, exclude_none=True)
         )
         db.add(db_material_inbound)
         await db.flush()
@@ -53,6 +53,8 @@ class MaterialInboundDao:
 
     @classmethod
     async def edit_material_inbound_dao(cls, db: AsyncSession, material_inbound: dict) -> None:
+        if 'detail_list' in material_inbound:
+            del material_inbound['detail_list']
         await db.execute(
             update(MaterialInbound).where(MaterialInbound.id == material_inbound.get('id')).values(**material_inbound)
         )

@@ -37,3 +37,90 @@ export function delWorkOrder(id) {
     method: 'delete'
   })
 }
+
+export function listWorkOrderCandidates(query) {
+  return request({
+    url: '/production/workOrder/candidates',
+    method: 'get',
+    params: query
+  })
+}
+
+export function generateWorkOrder(data) {
+  return request({
+    url: '/production/workOrder/generate',
+    method: 'post',
+    data: data
+  })
+}
+
+export function listPendingScheduleWorkOrder(query) {
+  return request({
+    url: '/production/workOrder/pending/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function writebackSchedule(data) {
+  return request({
+    url: '/production/workOrder/schedule/writeback',
+    method: 'post',
+    data: data
+  })
+}
+
+export function writebackScheduleFailure(data) {
+  return request({
+    url: '/production/workOrder/schedule/fail',
+    method: 'post',
+    data: data
+  })
+}
+
+export function createRepairFromWorkOrder(data) {
+  return request({
+    url: '/production/workOrder/abnormal/repair',
+    method: 'post',
+    data: data
+  })
+}
+
+export function analyzeWorkOrderDesignImpact(id) {
+  return request({
+    url: '/production/workOrder/' + id + '/design-impact',
+    method: 'get'
+  })
+}
+
+export function markWorkOrderDesignImpact(data) {
+  return request({
+    url: '/production/workOrder/design-impact/mark',
+    method: 'post',
+    data: data
+  })
+}
+
+export function createReworkWorkOrder(data) {
+  return request({
+    url: '/production/workOrder/rework/create',
+    method: 'post',
+    data: data
+  })
+}
+
+export function submitRescheduleRequest(data) {
+  return request({
+    url: '/production/workOrder/reschedule/request',
+    method: 'post',
+    data: data
+  })
+}
+
+export function handleRescheduleRequest(data) {
+  return request({
+    url: '/production/workOrder/reschedule/handle',
+    method: 'post',
+    data: data
+  })
+}

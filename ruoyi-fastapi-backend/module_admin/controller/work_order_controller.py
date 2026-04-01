@@ -10,11 +10,21 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import PageResponseModel, ResponseBaseModel, DynamicResponseModel
+from common.vo import PageResponseModel, ResponseBaseModel, DynamicResponseModel, ResultModel
 from module_admin.entity.vo.work_order_vo import (
+    GenerateWorkOrderModel,
+    ScheduleFailureModel,
+    ScheduleWritebackModel,
+    WorkOrderAbnormalSubmitModel,
+    WorkOrderCandidateQueryModel,
+    WorkOrderDesignImpactModel,
+    WorkOrderReworkCreateModel,
+    WorkOrderRescheduleHandleModel,
+    WorkOrderRescheduleRequestModel,
     WorkOrderModel,
     WorkOrderPageQueryModel,
     DeleteWorkOrderModel,
+    WorkOrderCandidateModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.work_order_service import WorkOrderService
@@ -42,6 +52,25 @@ async def get_work_order_list(
         query_db, work_order_page_query, is_page=True
     )
     logger.info('获取工单列表成功')
+    return ResponseUtil.success(model_content=work_order_page_query_result)
+
+
+@work_order_controller.get(
+    '/pending/list',
+    summary='获取待排产工单分页列表接口',
+    description='用于排产组获取待排产工单',
+    response_model=PageResponseModel[WorkOrderModel],
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:list')],
+)
+async def get_pending_schedule_work_order_list(
+    request: Request,
+    work_order_page_query: Annotated[WorkOrderPageQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()]
+) -> Response:
+    work_order_page_query_result = await WorkOrderService.get_pending_schedule_work_order_list_services(
+        query_db, work_order_page_query, is_page=True
+    )
+    logger.info('获取待排产工单列表成功')
     return ResponseUtil.success(model_content=work_order_page_query_result)
 
 
@@ -105,6 +134,215 @@ async def delete_work_order(
     await WorkOrderService.delete_work_order_services(query_db, delete_work_order)
     logger.info('删除工单成功')
     return ResponseUtil.success(msg='删除成功')
+
+
+@work_order_controller.get(
+    '/candidates',
+    summary='获取可生成工单零件列表接口',
+    description='用于获取满足齐套和工艺条件的零件列表',
+    response_model=ResultModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:list')],
+)
+async def get_work_order_candidates(
+    request: Request,
+    candidate_query: Annotated[WorkOrderCandidateQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()]
+) -> Response:
+    candidate_list = await WorkOrderService.get_work_order_candidate_list_services(query_db, candidate_query)
+    logger.info('获取工单候选零件列表成功')
+    return ResultModel.ok(candidate_list)
+
+
+@work_order_controller.post(
+    '/generate',
+    summary='批量生成工单接口',
+    description='按零件工艺展开生成待排产工单',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:add')],
+)
+@Log(title='工单管理', business_type=BusinessType.INSERT)
+async def generate_work_order(
+    request: Request,
+    generate_model: GenerateWorkOrderModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    result = await WorkOrderService.generate_work_order_services(
+        query_db, generate_model, current_user.user.user_id
+    )
+    logger.info('批量生成工单成功')
+    return ResponseUtil.success(msg='生成成功', data=result)
+
+
+@work_order_controller.post(
+    '/schedule/writeback',
+    summary='排产结果回写接口',
+    description='用于将排产组的排产结果回写到工单',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def writeback_schedule(
+    request: Request,
+    writeback_model: ScheduleWritebackModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    result = await WorkOrderService.writeback_schedule_services(
+        query_db, writeback_model, current_user.user.user_id
+    )
+    logger.info('排产结果回写成功')
+    return ResponseUtil.success(msg='回写成功', data=result)
+
+
+@work_order_controller.post(
+    '/schedule/fail',
+    summary='排产失败回写接口',
+    description='用于回写排产失败结果与冲突原因',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def writeback_schedule_failure(
+    request: Request,
+    failure_model: ScheduleFailureModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    result = await WorkOrderService.writeback_schedule_failure_services(
+        query_db, failure_model, current_user.user.user_id
+    )
+    logger.info('排产失败回写成功')
+    return ResponseUtil.success(msg='回写成功', data=result)
+
+
+@work_order_controller.post(
+    '/abnormal/repair',
+    summary='工单发起整修单接口',
+    description='用于从工单直接发起整修单',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def create_repair_from_work_order(
+    request: Request,
+    submit_model: WorkOrderAbnormalSubmitModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    result = await WorkOrderService.create_repair_order_from_work_order_services(
+        query_db,
+        submit_model,
+        {
+            'user_id': current_user.user.user_id,
+            'user_name': current_user.user.nick_name or current_user.user.user_name,
+            'dept_id': current_user.user.dept_id,
+            'is_admin': bool(current_user.user.admin),
+        },
+    )
+    logger.info('工单发起整修单成功')
+    return ResponseUtil.success(msg='发起整修成功', data=result)
+
+
+@work_order_controller.get(
+    '/{work_order_id}/design-impact',
+    summary='工单设变影响分析接口',
+    description='用于分析当前工单受到的设变影响',
+    response_model=ResultModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:query')],
+)
+async def analyze_design_change_impact_by_work_order(
+    request: Request,
+    work_order_id: Annotated[int, Path(description='工单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()]
+) -> Response:
+    result = await WorkOrderService.analyze_design_change_impact_by_work_order_services(query_db, work_order_id)
+    logger.info('工单设变影响分析成功')
+    return ResultModel.ok(result)
+
+
+@work_order_controller.post(
+    '/design-impact/mark',
+    summary='标记工单设变影响接口',
+    description='用于将设变影响结果标记到工单',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def mark_design_change_impact(
+    request: Request,
+    impact_model: WorkOrderDesignImpactModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await WorkOrderService.mark_design_change_impact_services(
+        query_db, impact_model, current_user.user.user_id
+    )
+    logger.info('工单设变影响标记成功')
+    return ResponseUtil.success(msg='标记成功')
+
+
+@work_order_controller.post(
+    '/rework/create',
+    summary='工单派生返工工单接口',
+    description='用于基于当前工单创建返工工单',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.INSERT)
+async def create_rework_work_order(
+    request: Request,
+    rework_model: WorkOrderReworkCreateModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    result = await WorkOrderService.create_rework_work_order_services(
+        query_db, rework_model, current_user.user.user_id
+    )
+    logger.info('工单派生返工工单成功')
+    return ResponseUtil.success(msg='返工工单创建成功', data=result)
+
+
+@work_order_controller.post(
+    '/reschedule/request',
+    summary='提交工单重排申请接口',
+    description='用于提交工单重排申请',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def submit_reschedule_request(
+    request: Request,
+    request_model: WorkOrderRescheduleRequestModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await WorkOrderService.submit_reschedule_request_services(
+        query_db, request_model, current_user.user.user_id
+    )
+    logger.info('工单重排申请提交成功')
+    return ResponseUtil.success(msg='重排申请已提交')
+
+
+@work_order_controller.post(
+    '/reschedule/handle',
+    summary='处理工单重排申请接口',
+    description='用于将工单重排申请标记为已处理',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def handle_reschedule_request(
+    request: Request,
+    handle_model: WorkOrderRescheduleHandleModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await WorkOrderService.handle_reschedule_request_services(
+        query_db, handle_model, current_user.user.user_id
+    )
+    logger.info('工单重排申请处理成功')
+    return ResponseUtil.success(msg='重排申请已处理')
 
 
 @work_order_controller.get(

@@ -22,6 +22,15 @@ class PurchaseOrderDetailDao:
         return purchase_order_detail_info
 
     @classmethod
+    async def get_purchase_order_detail_list_by_order_id(
+        cls, db: AsyncSession, order_id: int
+    ) -> list[PurchaseOrderDetail]:
+        result = await db.execute(
+            select(PurchaseOrderDetail).where(PurchaseOrderDetail.order_id == order_id).order_by(PurchaseOrderDetail.id)
+        )
+        return result.scalars().all()
+
+    @classmethod
     async def get_purchase_order_detail_list(
         cls, db: AsyncSession, query_object: PurchaseOrderDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

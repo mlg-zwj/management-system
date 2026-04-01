@@ -116,7 +116,7 @@ class ProcessDao:
         获取工艺关联的工序列表
         """
         query = (
-            select(ProcessOperation, Operation.operation_name)
+            select(ProcessOperation, Operation.operation_no, Operation.operation_name)
             .join(Operation, ProcessOperation.operation_id == Operation.id)
             .where(ProcessOperation.process_id == process_id, ProcessOperation.is_deleted == 0)
             .order_by(ProcessOperation.sequence.asc())
@@ -125,9 +125,10 @@ class ProcessDao:
         op_list = []
         for row in result.all():
             do_obj = row[0]
-            op_name = row[1]
+            op_no = row[1]
+            op_name = row[2]
             model = ProcessOperationModel.model_validate(do_obj)
-            model = model.model_copy(update={'operation_name': op_name})
+            model = model.model_copy(update={'operation_no': op_no, 'operation_name': op_name})
             op_list.append(model)
         return op_list
 

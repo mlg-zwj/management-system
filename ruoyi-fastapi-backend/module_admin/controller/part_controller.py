@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import Path, Query, Request, Response
+from fastapi import File, Form, Path, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -123,3 +123,30 @@ async def query_detail_system_part(
     logger.info(f'获取part_id为{part_id}的信息成功')
     part_model = PartModel.model_validate(detail_part_result) if detail_part_result else None
     return ResponseUtil.success(model_content=part_model)
+
+
+@part_controller.post(
+    '/import',
+    summary='导入零件Excel接口',
+    description='用于导入零件报价单Excel数据',
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency('system:part:add')],
+)
+@Log(title='零件管理', business_type=BusinessType.IMPORT)
+async def import_system_part_excel(
+    request: Request,
+    mold_id: Annotated[int, Form(description='关联模具ID')],
+    file: UploadFile = File(..., description='Excel文件'),
+    query_db: Annotated[AsyncSession, DBSessionDependency()] = None,
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()] = None,
+) -> Response:
+    try:
+        result = await PartService.import_part_excel_services(
+            query_db, file, mold_id, current_user.user.user_id
+        )
+        logger.info(f'用户 {current_user.user.user_name} 导入零件Excel成功')
+        return ResponseUtil.success(data=result, msg='导入成功')
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'导入零件Excel失败: {e}')
+        return ResponseUtil.error(msg=f'导入失败: {str(e)}')

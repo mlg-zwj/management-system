@@ -122,3 +122,43 @@ async def query_detail_purchase_request(
     purchase_request = await PurchaseRequestService.get_purchase_request_detail_services(query_db, purchase_request_id)
     logger.info('获取采购申请详情成功')
     return ResponseUtil.success(data=purchase_request)
+
+
+@purchase_request_controller.put(
+    '/approve/{purchase_request_id}',
+    summary='审批采购申请接口',
+    description='用于审批采购申请',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:request:approve')],
+)
+@Log(title='采购申请', business_type=BusinessType.UPDATE)
+async def approve_purchase_request(
+    request: Request,
+    purchase_request_id: Annotated[int, Path(description='采购申请ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await PurchaseRequestService.approve_purchase_request_services(
+        query_db, purchase_request_id, current_user.user.user_id, current_user.user.nick_name
+    )
+    logger.info('审批采购申请成功')
+    return ResponseUtil.success(msg='审批成功')
+
+
+@purchase_request_controller.put(
+    '/cancel/{purchase_request_id}',
+    summary='取消采购申请接口',
+    description='用于取消采购申请',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:request:cancel')],
+)
+@Log(title='采购申请', business_type=BusinessType.UPDATE)
+async def cancel_purchase_request(
+    request: Request,
+    purchase_request_id: Annotated[int, Path(description='采购申请ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await PurchaseRequestService.cancel_purchase_request_services(query_db, purchase_request_id)
+    logger.info('取消采购申请成功')
+    return ResponseUtil.success(msg='取消成功')

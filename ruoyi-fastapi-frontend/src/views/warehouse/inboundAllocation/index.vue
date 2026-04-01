@@ -64,7 +64,7 @@
       <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
       <el-table-column label="模具名称" align="center" prop="moldName" :show-overflow-tooltip="true" />
       <el-table-column label="BOM编号" align="center" prop="bomNo" width="120" />
-      <el-table-column label="批次号" align="center" prop="batchNo" width="120" />
+      <el-table-column label="批次号" align="center" prop="batchNo" width="200" />
       <el-table-column label="状态" align="center" prop="status" width="100">
         <template #default="scope">
           <el-tag v-if="scope.row.status === 0" type="success">已分配</el-tag>
@@ -140,9 +140,11 @@
 import { listInboundAllocation, getMaterialRequirements, allocateToMold, delInboundAllocation } from "@/api/warehouse/inboundAllocation";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 
 const allocationList = ref([]);
 const moldRequirements = ref([]);
@@ -250,6 +252,10 @@ function handleDelete(row) {
     getList();
     ElMessage.success("删除成功");
   }).catch(() => {});
+}
+
+if (typeof route.query?.moldNo === 'string' && route.query.moldNo) {
+  queryParams.value.moldNo = route.query.moldNo;
 }
 
 getList();

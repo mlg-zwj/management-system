@@ -1,32 +1,23 @@
 <template>
   <div class="app-container">
-    <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
+    <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch" class="query-form">
       <el-form-item label="BOM编号" prop="bomNo">
-        <el-input
-          v-model="queryParams.bomNo"
-          placeholder="请输入BOM编号"
-          clearable
-          style="width: 200px"
-          @keyup.enter="handleQuery"
-        />
-      </el-form-item>
-      <el-form-item label="物料名称" prop="materialName">
-        <el-input
-          v-model="queryParams.materialName"
-          placeholder="请输入物料名称"
-          clearable
-          style="width: 200px"
-          @keyup.enter="handleQuery"
-        />
+        <el-input v-model="queryParams.bomNo" placeholder="请输入 BOM 编号" clearable style="width: 180px" @keyup.enter="handleQuery" />
       </el-form-item>
       <el-form-item label="模具" prop="moldId">
-        <el-select v-model="queryParams.moldId" placeholder="选择模具" clearable style="width: 200px" @change="handleQuery">
-          <el-option
-            v-for="item in moldOptions"
-            :key="item.id"
-            :label="item.moldName"
-            :value="item.id"
-          />
+        <el-select v-model="queryParams.moldId" placeholder="请选择模具" clearable filterable style="width: 220px">
+          <el-option v-for="item in moldOptions" :key="item.id" :label="item.moldName" :value="item.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="物料编号" prop="materialNo">
+        <el-input v-model="queryParams.materialNo" placeholder="请输入物料编号" clearable style="width: 180px" @keyup.enter="handleQuery" />
+      </el-form-item>
+      <el-form-item label="物料名称" prop="materialName">
+        <el-input v-model="queryParams.materialName" placeholder="请输入物料名称" clearable style="width: 180px" @keyup.enter="handleQuery" />
+      </el-form-item>
+      <el-form-item label="采购状态" prop="purchaseStatus">
+        <el-select v-model="queryParams.purchaseStatus" placeholder="全部状态" clearable style="width: 160px">
+          <el-option v-for="item in purchaseStatusOptions" :key="item" :label="item" :value="item" />
         </el-select>
       </el-form-item>
       <el-form-item>
@@ -37,83 +28,201 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:bom:add']">新增</el-button>
+        <el-button
+          v-if="activeTab === 'detail'"
+          type="primary"
+          plain
+          icon="Plus"
+          @click="handleAdd"
+          v-hasPermi="['system:bom:add']"
+        >
+          新增
+        </el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['system:bom:edit']">修改</el-button>
+        <el-button
+          v-if="activeTab === 'detail'"
+          type="success"
+          plain
+          icon="Edit"
+          :disabled="single"
+          @click="handleUpdate"
+          v-hasPermi="['system:bom:edit']"
+        >
+          修改
+        </el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:bom:remove']">删除</el-button>
+        <el-button
+          v-if="activeTab === 'detail'"
+          type="danger"
+          plain
+          icon="Delete"
+          :disabled="multiple"
+          @click="handleDelete"
+          v-hasPermi="['system:bom:remove']"
+        >
+          删除
+        </el-button>
       </el-col>
-      <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
+      <right-toolbar v-model:showSearch="showSearch" @queryTable="loadActiveTab"></right-toolbar>
     </el-row>
 
-    <el-table v-loading="loading" :data="bomList" @selection-change="handleSelectionChange">
-      <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="BOM编号" align="center" prop="bomNo" width="150" />
-      <el-table-column label="模具" align="center" prop="moldName" :show-overflow-tooltip="true" />
-      <el-table-column label="零件" align="center" prop="partName" :show-overflow-tooltip="true" />
-      <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
-      <el-table-column label="规格" align="center" prop="specification" width="120" />
-      <el-table-column label="需求数量" align="center" prop="quantity" width="80" />
-      <el-table-column label="单位" align="center" prop="unit" width="60" />
-      <el-table-column label="库存数量" align="center" prop="stockQuantity" width="80" />
-      <el-table-column label="缺料数量" align="center" prop="shortageQuantity" width="80">
-        <template #default="scope">
-          <span :style="{ color: scope.row.shortageQuantity > 0 ? 'red' : 'green' }">
-            {{ scope.row.shortageQuantity }}
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column label="采购状态" align="center" prop="isPurchased" width="100">
-        <template #default="scope">
-          <el-tag v-if="scope.row.isPurchased === 1" type="success">已采购</el-tag>
-          <el-tag v-else type="danger">未采购</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="预计日期" align="center" prop="expectedDate" width="120">
-        <template #default="scope">
-          <span>{{ parseTime(scope.row.expectedDate, '{y}-{m}-{d}') }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" align="center" width="160" class-name="small-padding fixed-width">
-        <template #default="scope">
-          <el-tooltip content="修改" placement="top">
-            <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:bom:edit']"></el-button>
-          </el-tooltip>
-          <el-tooltip content="删除" placement="top">
-            <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['system:bom:remove']"></el-button>
-          </el-tooltip>
-        </template>
-      </el-table-column>
-    </el-table>
+    <el-row :gutter="16" class="summary-row">
+      <el-col :xs="12" :sm="12" :md="6" v-for="card in summaryCards" :key="card.label">
+        <el-card shadow="hover" class="summary-card">
+          <div class="summary-label">{{ card.label }}</div>
+          <div class="summary-value" :class="card.type">{{ card.value }}</div>
+        </el-card>
+      </el-col>
+    </el-row>
 
-    <pagination
-      v-show="total > 0"
-      :total="total"
-      v-model:page="queryParams.pageNum"
-      v-model:limit="queryParams.pageSize"
-      @pagination="getList"
-    />
+    <el-card shadow="never" class="content-card">
+      <template #header>
+        <div class="card-header">
+          <span>业务视图</span>
+          <el-radio-group v-model="activeTab" @change="handleTabChange">
+            <el-radio-button label="detail">BOM明细</el-radio-button>
+            <el-radio-button label="moldSummary">按模具汇总</el-radio-button>
+            <el-radio-button label="materialSummary">按物料汇总</el-radio-button>
+            <el-radio-button label="purchaseProgress">采购进度</el-radio-button>
+            <el-radio-button label="pendingPurchase">待采购</el-radio-button>
+          </el-radio-group>
+        </div>
+      </template>
 
-    <!-- 添加或修改BOM对话框 -->
-    <el-dialog :title="title" v-model="open" width="800px" append-to-body>
+      <el-table
+        v-if="activeTab === 'detail'"
+        v-loading="loading"
+        :data="detailRows"
+        border
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="55" align="center" />
+        <el-table-column label="BOM编号" align="center" prop="bomNo" min-width="140" />
+        <el-table-column label="模具" align="center" prop="moldName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
+        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" show-overflow-tooltip />
+        <el-table-column label="物料名称" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="规格型号" align="center" prop="specification" min-width="160" show-overflow-tooltip />
+        <el-table-column label="需求量" align="center" prop="quantity" width="90" />
+        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90">
+          <template #default="{ row }">
+            <span :class="row.shortageQuantity > 0 ? 'text-danger' : 'text-success'">{{ row.shortageQuantity }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
+        <el-table-column label="采购状态" align="center" min-width="110">
+          <template #default="{ row }">
+            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
+          <template #default="{ row }">
+            <span>{{ parseTime(row.expectedDate, '{y}-{m}-{d}') || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
+          <template #default="{ row }">
+            <el-button link type="primary" icon="Edit" @click="handleUpdate(row)" v-hasPermi="['system:bom:edit']">修改</el-button>
+            <el-button link type="danger" icon="Delete" @click="handleDelete(row)" v-hasPermi="['system:bom:remove']">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-table v-else-if="activeTab === 'moldSummary'" v-loading="loading" :data="reportRows" border>
+        <el-table-column label="模具" align="center" prop="moldName" min-width="150" show-overflow-tooltip />
+        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
+        <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" show-overflow-tooltip />
+        <el-table-column label="规格型号" align="center" prop="specification" min-width="160" show-overflow-tooltip />
+        <el-table-column label="BOM条目数" align="center" prop="bomCount" width="100" />
+        <el-table-column label="总需求量" align="center" prop="totalQuantity" width="100" />
+        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
+        <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
+        <el-table-column label="采购状态" align="center" min-width="110">
+          <template #default="{ row }">
+            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-table v-else-if="activeTab === 'materialSummary'" v-loading="loading" :data="reportRows" border>
+        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
+        <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" show-overflow-tooltip />
+        <el-table-column label="规格型号" align="center" prop="specification" min-width="160" show-overflow-tooltip />
+        <el-table-column label="关联模具数" align="center" prop="moldCount" width="110" />
+        <el-table-column label="BOM条目数" align="center" prop="bomCount" width="100" />
+        <el-table-column label="总需求量" align="center" prop="totalQuantity" width="100" />
+        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
+        <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
+        <el-table-column label="采购状态" align="center" min-width="110">
+          <template #default="{ row }">
+            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-table v-else-if="activeTab === 'purchaseProgress'" v-loading="loading" :data="reportRows" border>
+        <el-table-column label="BOM编号" align="center" prop="bomNo" min-width="140" />
+        <el-table-column label="模具" align="center" prop="moldName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
+        <el-table-column label="物料" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="需求量" align="center" prop="requiredQuantity" width="90" />
+        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
+        <el-table-column label="请购量" align="center" prop="requestedQuantity" width="90" />
+        <el-table-column label="下单量" align="center" prop="orderedQuantity" width="90" />
+        <el-table-column label="到货量" align="center" prop="inboundQuantity" width="90" />
+        <el-table-column label="采购状态" align="center" min-width="110">
+          <template #default="{ row }">
+            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-table v-else v-loading="loading" :data="reportRows" border>
+        <el-table-column label="BOM编号" align="center" prop="bomNo" min-width="140" />
+        <el-table-column label="模具" align="center" prop="moldName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
+        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
+        <el-table-column label="物料名称" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="需求量" align="center" prop="requiredQuantity" width="90" />
+        <el-table-column label="缺料量" align="center" prop="pendingPurchaseQuantity" width="100" />
+        <el-table-column label="请购量" align="center" prop="requestedQuantity" width="90" />
+        <el-table-column label="下单量" align="center" prop="orderedQuantity" width="90" />
+        <el-table-column label="到货量" align="center" prop="inboundQuantity" width="90" />
+        <el-table-column label="采购状态" align="center" min-width="110">
+          <template #default="{ row }">
+            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <pagination
+        v-if="activeTab === 'detail'"
+        v-show="total > 0"
+        :total="total"
+        v-model:page="queryParams.pageNum"
+        v-model:limit="queryParams.pageSize"
+        @pagination="getDetailList"
+      />
+    </el-card>
+
+    <el-dialog :title="title" v-model="open" width="820px" append-to-body>
       <el-form ref="bomRef" :model="form" :rules="rules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="BOM编号" prop="bomNo">
-              <el-input v-model="form.bomNo" placeholder="请输入BOM编号" />
+              <el-input v-model="form.bomNo" placeholder="请输入 BOM 编号" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="模具" prop="moldId">
-              <el-select v-model="form.moldId" placeholder="请选择模具" style="width: 100%" @change="handleMoldChange">
-                <el-option
-                  v-for="item in moldOptions"
-                  :key="item.id"
-                  :label="item.moldName"
-                  :value="item.id"
-                />
+              <el-select v-model="form.moldId" placeholder="请选择模具" style="width: 100%" filterable @change="handleMoldChange">
+                <el-option v-for="item in moldOptions" :key="item.id" :label="item.moldName" :value="item.id" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -121,18 +230,13 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="关联零件" prop="partId">
-              <el-select v-model="form.partId" placeholder="请选择零件(可选)" clearable style="width: 100%">
-                <el-option
-                  v-for="item in currentPartOptions"
-                  :key="item.id"
-                  :label="item.partName"
-                  :value="item.id"
-                />
+              <el-select v-model="form.partId" placeholder="请选择零件，可为空" clearable style="width: 100%" filterable>
+                <el-option v-for="item in currentPartOptions" :key="item.id" :label="item.partName" :value="item.id" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="物料名称" prop="materialId">
+            <el-form-item label="物料" prop="materialId">
               <el-select
                 v-model="form.materialId"
                 placeholder="请选择物料"
@@ -144,7 +248,7 @@
                 <el-option
                   v-for="item in materialOptions"
                   :key="item.id"
-                  :label="item.materialName"
+                  :label="`${item.materialNo || '-'} / ${item.materialName}`"
                   :value="item.id"
                 />
               </el-select>
@@ -153,13 +257,25 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="规格型号" prop="specification">
-              <el-input v-model="form.specification" placeholder="规格型号" disabled />
+            <el-form-item label="物料编号">
+              <el-input v-model="form.materialNo" disabled />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="单位" prop="unit">
-              <el-input v-model="form.unit" placeholder="KG/PCS/SET" disabled />
+            <el-form-item label="物料名称">
+              <el-input v-model="form.materialName" disabled />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="规格型号">
+              <el-input v-model="form.specification" disabled />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="单位">
+              <el-input v-model="form.unit" disabled />
             </el-form-item>
           </el-col>
         </el-row>
@@ -170,39 +286,35 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="库存数量" prop="stockQuantity">
+            <el-form-item label="库存数量">
               <el-input-number v-model="form.stockQuantity" :precision="3" :min="0" style="width: 100%" disabled />
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="是否已采购" prop="isPurchased">
-              <el-radio-group v-model="form.isPurchased">
-                <el-radio :label="0">否</el-radio>
-                <el-radio :label="1">是</el-radio>
-              </el-radio-group>
+            <el-form-item label="采购状态">
+              <el-select v-model="form.isPurchased" style="width: 100%">
+                <el-option label="未采购" :value="0" />
+                <el-option label="已请购/已采购" :value="1" />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="到货日期" prop="expectedDate">
+            <el-form-item label="预计到货">
               <el-date-picker
                 v-model="form.expectedDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="预计到货日期"
+                placeholder="请选择日期"
                 style="width: 100%"
               />
             </el-form-item>
           </el-col>
         </el-row>
-        <el-row :gutter="20">
-          <el-col :span="24">
-            <el-form-item label="备注" prop="remark">
-              <el-input v-model="form.remark" type="textarea" placeholder="请输入内容" />
-            </el-form-item>
-          </el-col>
-        </el-row>
+        <el-form-item label="备注">
+          <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" />
+        </el-form-item>
       </el-form>
       <template #footer>
         <div class="dialog-footer">
@@ -215,29 +327,48 @@
 </template>
 
 <script setup name="Bom">
-import { listBom, getBom, delBom, addBom, updateBom } from "@/api/system/bom";
-import { listMold } from "@/api/system/mold";
-import { listPart } from "@/api/system/part";
-import { listMaterial } from "@/api/master/material";
-import { ref, reactive, toRefs, getCurrentInstance, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { computed, getCurrentInstance, reactive, ref, toRefs } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  addBom,
+  delBom,
+  getBom,
+  getBomMaterialSummaryReport,
+  getBomMoldSummaryReport,
+  getBomPendingPurchaseReport,
+  getBomPurchaseProgressReport,
+  listBom,
+  updateBom
+} from '@/api/system/bom'
+import { listMold } from '@/api/system/mold'
+import { listPart } from '@/api/system/part'
+import { listMaterial } from '@/api/master/material'
+import { parseTime } from '@/utils/ruoyi'
 
-const { proxy } = getCurrentInstance();
+const { proxy } = getCurrentInstance()
+const route = useRoute()
 
-const bomList = ref([]);
-const open = ref(false);
-const loading = ref(true);
-const showSearch = ref(true);
-const ids = ref([]);
-const single = ref(true);
-const multiple = ref(true);
-const total = ref(0);
-const title = ref("");
+const showSearch = ref(true)
+const loading = ref(false)
+const open = ref(false)
+const title = ref('')
+const activeTab = ref('detail')
+const queryRef = ref()
+const bomRef = ref()
+const ids = ref([])
+const single = ref(true)
+const multiple = ref(true)
+const total = ref(0)
 
-const moldOptions = ref([]);
-const allPartOptions = ref([]);
-const currentPartOptions = ref([]);
-const materialOptions = ref([]);
+const detailRows = ref([])
+const reportRows = ref([])
+const moldOptions = ref([])
+const allPartOptions = ref([])
+const currentPartOptions = ref([])
+const materialOptions = ref([])
+
+const purchaseStatusOptions = ['待采购', '已请购', '已下单', '部分到货', '已满足', '库存充足']
 
 const data = reactive({
   form: {},
@@ -245,201 +376,350 @@ const data = reactive({
     pageNum: 1,
     pageSize: 10,
     bomNo: undefined,
+    moldId: undefined,
+    materialNo: undefined,
     materialName: undefined,
-    moldId: undefined
+    purchaseStatus: undefined
   },
   rules: {
-    bomNo: [{ required: true, message: "BOM编号不能为空", trigger: "blur" }],
-    moldId: [{ required: true, message: "关联模具不能为空", trigger: "change" }],
-    materialName: [{ required: true, message: "物料名称不能为空", trigger: "blur" }],
-    quantity: [{ required: true, message: "数量不能为空", trigger: "blur" }]
+    bomNo: [{ required: true, message: 'BOM 编号不能为空', trigger: 'blur' }],
+    moldId: [{ required: true, message: '请选择模具', trigger: 'change' }],
+    materialId: [{ required: true, message: '请选择物料', trigger: 'change' }],
+    quantity: [{ required: true, message: '需求数量不能为空', trigger: 'blur' }]
   }
-});
+})
 
-const { queryParams, form, rules } = toRefs(data);
+const { form, queryParams, rules } = toRefs(data)
 
-/** 查询BOM列表 */
-function getList() {
-  loading.value = true;
-  listBom(queryParams.value).then(response => {
-    bomList.value = response.rows;
-    total.value = response.total;
-    loading.value = false;
-  }).catch(() => {
-    loading.value = false;
-  });
+const summaryCards = computed(() => {
+  const rows = activeTab.value === 'detail' ? detailRows.value : reportRows.value
+  const totalItems = rows.length
+  const shortageItems = rows.filter(item => Number(item.shortageQuantity || item.pendingPurchaseQuantity || 0) > 0).length
+  const totalShortage = rows.reduce((sum, item) => sum + Number(item.shortageQuantity || item.pendingPurchaseQuantity || 0), 0)
+  const purchasedItems = rows.filter(item => ['已请购', '已下单', '部分到货', '已满足'].includes(item.purchaseStatus)).length
+  return [
+    { label: '当前条目数', value: totalItems, type: '' },
+    { label: '缺料条目数', value: shortageItems, type: 'danger' },
+    { label: '已进入采购闭环', value: purchasedItems, type: 'primary' },
+    { label: '总缺料数量', value: totalShortage.toFixed(3), type: 'danger' }
+  ]
+})
+
+function purchaseStatusTag(status) {
+  return (
+    {
+      待采购: 'danger',
+      已请购: 'warning',
+      已下单: 'warning',
+      部分到货: 'primary',
+      已满足: 'success',
+      库存充足: 'success'
+    }[status] || 'info'
+  )
 }
 
-/** 查询模具下拉库 */
-function getMoldOptions() {
-  listMold({ pageSize: 1000 }).then(response => {
-    moldOptions.value = response.rows;
-  });
-}
-
-/** 查询零件下拉库 */
-function getPartOptions() {
-  listPart({ pageSize: 5000 }).then(response => {
-    allPartOptions.value = response.rows;
-  });
-}
-
-/** 查询物料下拉库 */
-function getMaterialOptions() {
-  listMaterial({ pageNum: 1, pageSize: 1000 }).then(response => {
-    materialOptions.value = response.rows;
-  });
-}
-
-/** 物料选择变更 */
-function handleMaterialChange(materialId) {
-  const selected = materialOptions.value.find(item => item.id === materialId);
-  if (selected) {
-    form.value.materialName = selected.materialName;
-    form.value.specification = selected.specification;
-    form.value.unit = selected.unit;
-    form.value.stockQuantity = selected.stockQuantity || 0;
-  }
-}
-
-/** 当模具变化时，过滤零件列表 */
-function handleMoldChange(val) {
-  if (val) {
-    currentPartOptions.value = allPartOptions.value.filter(p => p.moldId === val);
-    // 如果当前选中的part不属于该模具，清空
-    if (form.value.partId && !currentPartOptions.value.find(p => p.id === form.value.partId)) {
-      form.value.partId = undefined;
-    }
-  } else {
-    currentPartOptions.value = [];
-    form.value.partId = undefined;
-  }
-}
-
-/** 搜索按钮操作 */
-function handleQuery() {
-  queryParams.value.pageNum = 1;
-  getList();
-}
-
-/** 重置按钮操作 */
-function resetQuery() {
-  proxy.resetForm("queryRef");
-  handleQuery();
-}
-
-/** 多选框选中数据 */
-function handleSelectionChange(selection) {
-  ids.value = selection.map(item => item.id);
-  single.value = selection.length !== 1;
-  multiple.value = !selection.length;
-}
-
-/** 新增按钮操作 */
-function handleAdd() {
-  reset();
-  getMaterialOptions();
-  // 自动生成BOM编号
-  generateBomNo();
-  open.value = true;
-  title.value = "添加BOM";
-}
-
-/** 生成BOM编号 */
-function generateBomNo() {
-  // 查找当前最大的BOM编号
-  let maxNo = 0;
-  bomList.value.forEach(item => {
-    if (item.bomNo && item.bomNo.startsWith('BOM')) {
-      const num = parseInt(item.bomNo.substring(3));
-      if (!isNaN(num) && num > maxNo) {
-        maxNo = num;
-      }
-    }
-  });
-  // 生成新编号，格式为BOM001
-  const newNo = maxNo + 1;
-  form.value.bomNo = `BOM${String(newNo).padStart(3, '0')}`;
-}
-
-/** 修改按钮操作 */
-function handleUpdate(row) {
-  reset();
-  const bomId = row.id || ids.value;
-  getBom(bomId).then(response => {
-    form.value = response;
-    // 初始化零件下拉
-    if (form.value.moldId) {
-      currentPartOptions.value = allPartOptions.value.filter(p => p.moldId === form.value.moldId);
-    }
-    open.value = true;
-    title.value = "修改BOM";
-  });
-}
-
-/** 提交按钮 */
-function submitForm() {
-  proxy.$refs["bomRef"].validate(valid => {
-    if (valid) {
-      if (form.value.id != undefined) {
-        updateBom(form.value).then(response => {
-          ElMessage.success("修改成功");
-          open.value = false;
-          getList();
-        });
-      } else {
-        addBom(form.value).then(response => {
-          ElMessage.success("新增成功");
-          open.value = false;
-          getList();
-        });
-      }
-    }
-  });
-}
-
-/** 表单重置 */
-function reset() {
-  form.value = {
+function newForm() {
+  return {
     id: undefined,
     bomNo: undefined,
     moldId: undefined,
     partId: undefined,
     materialId: undefined,
+    materialNo: undefined,
     materialName: undefined,
     specification: undefined,
     quantity: 1,
-    unit: 'PCS',
+    unit: undefined,
     stockQuantity: 0,
     isPurchased: 0,
     expectedDate: undefined,
     remark: undefined
-  };
-  proxy.resetForm("bomRef");
-  currentPartOptions.value = [];
+  }
 }
 
-/** 删除按钮操作 */
-function handleDelete(row) {
-  const bomIds = row.id || ids.value;
-   ElMessageBox.confirm('是否确认删除BOM编号为"' + bomIds + '"的数据项？', '提示', {
-    type: 'warning'
-  }).then(function() {
-    return delBom(bomIds);
-  }).then(() => {
-    getList();
-    ElMessage.success("删除成功");
-  }).catch(() => {});
+function rowsOf(response) {
+  return Array.isArray(response?.rows) ? response.rows : []
 }
 
-/** 取消按钮 */
+function dataOf(response) {
+  if (Array.isArray(response?.data)) {
+    return response.data
+  }
+  return []
+}
+
+function detailOf(response) {
+  if (!response || typeof response !== 'object') {
+    return {}
+  }
+  const {
+    code,
+    msg,
+    success,
+    time,
+    pageNum,
+    pageSize,
+    total: _total,
+    rows,
+    data,
+    ...detail
+  } = response
+  return detail
+}
+
+async function getMoldOptions() {
+  const response = await listMold({ pageNum: 1, pageSize: 1000 })
+  moldOptions.value = rowsOf(response)
+}
+
+async function getPartOptions() {
+  const response = await listPart({ pageNum: 1, pageSize: 5000 })
+  allPartOptions.value = rowsOf(response)
+}
+
+async function getMaterialOptions() {
+  const response = await listMaterial({ pageNum: 1, pageSize: 2000 })
+  materialOptions.value = rowsOf(response)
+}
+
+async function getDetailList() {
+  loading.value = true
+  try {
+    const response = await listBom(queryParams.value)
+    detailRows.value = rowsOf(response)
+    total.value = Number(response?.total || 0)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function getReportList() {
+  loading.value = true
+  try {
+    const reportQuery = {
+      bomNo: queryParams.value.bomNo,
+      moldId: queryParams.value.moldId,
+      materialNo: queryParams.value.materialNo,
+      materialName: queryParams.value.materialName,
+      purchaseStatus: queryParams.value.purchaseStatus
+    }
+    const requestMap = {
+      moldSummary: getBomMoldSummaryReport,
+      materialSummary: getBomMaterialSummaryReport,
+      purchaseProgress: getBomPurchaseProgressReport,
+      pendingPurchase: getBomPendingPurchaseReport
+    }
+    const response = await requestMap[activeTab.value](reportQuery)
+    reportRows.value = dataOf(response)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadActiveTab() {
+  if (activeTab.value === 'detail') {
+    await getDetailList()
+    return
+  }
+  await getReportList()
+}
+
+function handleSelectionChange(selection) {
+  ids.value = selection.map(item => item.id)
+  single.value = selection.length !== 1
+  multiple.value = !selection.length
+}
+
+function handleMaterialChange(materialId) {
+  const selected = materialOptions.value.find(item => item.id === materialId)
+  if (!selected) {
+    return
+  }
+  form.value.materialId = selected.id
+  form.value.materialNo = selected.materialNo
+  form.value.materialName = selected.materialName
+  form.value.specification = selected.specification
+  form.value.unit = selected.unit
+  form.value.stockQuantity = selected.stockQuantity || 0
+}
+
+function handleMoldChange(moldId) {
+  currentPartOptions.value = moldId ? allPartOptions.value.filter(item => item.moldId === moldId) : []
+  if (form.value.partId && !currentPartOptions.value.find(item => item.id === form.value.partId)) {
+    form.value.partId = undefined
+  }
+}
+
+function reset() {
+  form.value = newForm()
+  currentPartOptions.value = []
+  proxy?.resetForm('bomRef')
+}
+
+function generateBomNo() {
+  const sourceRows = detailRows.value
+  let maxNo = 0
+  sourceRows.forEach(item => {
+    if (item.bomNo && item.bomNo.startsWith('BOM')) {
+      const value = Number.parseInt(item.bomNo.slice(3), 10)
+      if (!Number.isNaN(value)) {
+        maxNo = Math.max(maxNo, value)
+      }
+    }
+  })
+  form.value.bomNo = `BOM${String(maxNo + 1).padStart(3, '0')}`
+}
+
+async function handleAdd() {
+  reset()
+  generateBomNo()
+  open.value = true
+  title.value = '新增 BOM'
+}
+
+async function handleUpdate(row) {
+  const bomId = row?.id || ids.value[0]
+  if (!bomId) {
+    return
+  }
+  reset()
+  const response = await getBom(bomId)
+  form.value = { ...newForm(), ...detailOf(response) }
+  handleMoldChange(form.value.moldId)
+  open.value = true
+  title.value = '修改 BOM'
+}
+
+async function submitForm() {
+  await bomRef.value?.validate()
+  if (form.value.id) {
+    await updateBom(form.value)
+    ElMessage.success('修改成功')
+  } else {
+    await addBom(form.value)
+    ElMessage.success('新增成功')
+  }
+  open.value = false
+  await loadActiveTab()
+}
+
 function cancel() {
-  open.value = false;
-  reset();
+  open.value = false
+  reset()
 }
 
-getMoldOptions();
-getPartOptions();
-getMaterialOptions();
-getList();
+function handleQuery() {
+  queryParams.value.pageNum = 1
+  loadActiveTab()
+}
+
+function resetQuery() {
+  proxy.resetForm('queryRef')
+  handleQuery()
+}
+
+function handleTabChange() {
+  ids.value = []
+  single.value = true
+  multiple.value = true
+  loadActiveTab()
+}
+
+function handleDelete(row) {
+  const bomIds = row?.id || ids.value.join(',')
+  if (!bomIds) {
+    return
+  }
+  ElMessageBox.confirm(`是否确认删除 BOM 记录“${bomIds}”？`, '系统提示', { type: 'warning' })
+    .then(() => delBom(bomIds))
+    .then(async () => {
+      ElMessage.success('删除成功')
+      await loadActiveTab()
+    })
+    .catch(() => {})
+}
+
+function applyRouteQuery() {
+  const moldId = route.query?.moldId
+  const activeTabQuery = route.query?.activeTab
+  const purchaseStatus = route.query?.purchaseStatus
+
+  if (moldId !== undefined && moldId !== null && moldId !== '') {
+    queryParams.value.moldId = Number(moldId)
+  }
+  if (typeof purchaseStatus === 'string' && purchaseStatus) {
+    queryParams.value.purchaseStatus = purchaseStatus
+  }
+  if (
+    typeof activeTabQuery === 'string' &&
+    ['detail', 'moldSummary', 'materialSummary', 'purchaseProgress', 'pendingPurchase'].includes(activeTabQuery)
+  ) {
+    activeTab.value = activeTabQuery
+  }
+}
+
+async function init() {
+  form.value = newForm()
+  applyRouteQuery()
+  await Promise.all([getMoldOptions(), getPartOptions(), getMaterialOptions()])
+  await loadActiveTab()
+}
+
+init()
 </script>
+
+<style scoped>
+.query-form {
+  margin-bottom: 12px;
+}
+
+.summary-row {
+  margin-bottom: 16px;
+}
+
+.summary-card {
+  border-radius: 12px;
+}
+
+.summary-label {
+  font-size: 13px;
+  color: #606266;
+}
+
+.summary-value {
+  margin-top: 8px;
+  font-size: 26px;
+  font-weight: 700;
+  color: #1f2d3d;
+}
+
+.summary-value.primary {
+  color: #409eff;
+}
+
+.summary-value.danger {
+  color: #f56c6c;
+}
+
+.content-card {
+  border-radius: 12px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.text-danger {
+  color: #f56c6c;
+  font-weight: 600;
+}
+
+.text-success {
+  color: #67c23a;
+  font-weight: 600;
+}
+</style>

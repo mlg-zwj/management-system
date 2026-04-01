@@ -1,15 +1,18 @@
 from typing import Any
 
-from sqlalchemy import delete, select, func
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
+from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.vo.inbound_allocation_vo import (
     InboundAllocationModel,
     InboundAllocationPageQueryModel,
     MoldBomRequirementModel,
 )
+from utils.common_util import CamelCaseUtil
 
 
 class InboundAllocationDao:
@@ -68,6 +71,24 @@ class InboundAllocationDao:
         return allocation.scalar_one_or_none()
 
     @classmethod
+    async def get_allocations_by_ids(cls, db: AsyncSession, allocation_ids: list[int]) -> list[InboundAllocation]:
+        if not allocation_ids:
+            return []
+        result = await db.execute(select(InboundAllocation).where(InboundAllocation.id.in_(allocation_ids)))
+        return result.scalars().all()
+
+    @classmethod
+    async def get_allocations_by_inbound_detail_ids(
+        cls, db: AsyncSession, inbound_detail_ids: list[int]
+    ) -> list[InboundAllocation]:
+        if not inbound_detail_ids:
+            return []
+        result = await db.execute(
+            select(InboundAllocation).where(InboundAllocation.inbound_detail_id.in_(inbound_detail_ids))
+        )
+        return result.scalars().all()
+
+    @classmethod
     async def add_allocation_dao(cls, db: AsyncSession, allocation: InboundAllocation) -> InboundAllocation:
         db.add(allocation)
         await db.flush()
@@ -96,30 +117,45 @@ class InboundAllocationDao:
         from module_admin.entity.do.bom_do import Bom
         from module_admin.entity.do.mold_do import Mold
 
-        query = select(Bom, Mold).join(Mold, Bom.mold_id == Mold.id).where(
-            Bom.material_id == material_id,
-            Bom.is_deleted == 0,
-            Mold.is_deleted == 0,
-            Bom.shortage_quantity > 0
-        ).order_by(Mold.priority.desc(), Bom.created_at.asc())
+        purchase_subquery = (
+            select(
+                PurchaseOrderDetail.bom_id.label('bom_id'),
+                func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('purchased_quantity'),
+            )
+            .where(PurchaseOrderDetail.bom_id.is_not(None))
+            .group_by(PurchaseOrderDetail.bom_id)
+            .subquery()
+        )
 
-        results = (await db.execute(query)).all()
-        requirements = []
-        for bom, mold in results:
-            requirements.append({
-                'mold_id': mold.id,
-                'mold_no': mold.mold_no,
-                'mold_name': mold.mold_name,
-                'bom_id': bom.id,
-                'bom_no': bom.bom_no,
-                'material_id': bom.material_id,
-                'material_no': bom.material_no,
-                'material_name': bom.material_name,
-                'specification': bom.specification,
-                'unit': bom.unit,
-                'required_quantity': bom.required_quantity,
-                'purchased_quantity': bom.purchased_quantity,
-                'allocated_quantity': bom.allocated_quantity,
-                'shortage_quantity': bom.shortage_quantity
-            })
-        return requirements
+        query = (
+            select(
+                Mold.id.label('mold_id'),
+                Mold.mold_no.label('mold_no'),
+                Mold.mold_name.label('mold_name'),
+                Bom.id.label('bom_id'),
+                Bom.bom_no.label('bom_no'),
+                Bom.material_id.label('material_id'),
+                Material.material_no.label('material_no'),
+                func.coalesce(func.nullif(Bom.material_name, ''), Material.material_name).label('material_name'),
+                func.coalesce(func.nullif(Bom.specification, ''), Material.specification).label('specification'),
+                func.coalesce(func.nullif(Bom.unit, ''), Material.unit).label('unit'),
+                func.coalesce(Bom.quantity, 0).label('required_quantity'),
+                func.coalesce(purchase_subquery.c.purchased_quantity, 0).label('purchased_quantity'),
+                func.coalesce(Bom.allocated_quantity, 0).label('allocated_quantity'),
+                func.coalesce(Bom.shortage_quantity, 0).label('shortage_quantity'),
+            )
+            .join(Mold, Bom.mold_id == Mold.id)
+            .outerjoin(Material, Bom.material_id == Material.id)
+            .outerjoin(purchase_subquery, purchase_subquery.c.bom_id == Bom.id)
+            .where(
+                Bom.material_id == material_id,
+                Bom.is_deleted == 0,
+                Mold.is_deleted == 0,
+                Bom.shortage_quantity > 0,
+            )
+            .order_by(Mold.priority.desc(), Bom.created_at.asc())
+        )
+
+        results = (await db.execute(query)).mappings().all()
+        requirements = [dict(row) for row in results]
+        return CamelCaseUtil.transform_result(requirements)

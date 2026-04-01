@@ -69,14 +69,21 @@
           <span>{{ scope.row.completeItems }} / {{ scope.row.totalItems }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="齐套率" align="center" prop="completeRate" width="100">
+      <el-table-column label="齐套率" align="center" prop="completeRate" width="120">
         <template #default="scope">
-          <el-progress :percentage="scope.row.completeRate || 0" :stroke-width="10" :text-inside="true" />
+          <el-progress 
+            :percentage="scope.row.completeRate || 0" 
+            :stroke-width="12" 
+            :text-inside="true"
+            :color="getProgressColor(scope.row.completeRate || 0)"
+            :status="scope.row.completeRate === 100 ? 'success' : ''"
+            :show-text="true"
+          />
         </template>
       </el-table-column>
       <el-table-column label="检查时间" align="center" prop="checkTime" width="160">
         <template #default="scope">
-          <span>{{ parseTime(scope.row.checkTime) }}</span>
+          <span>{{ formatCheckTime(scope.row) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="检查人" align="center" prop="checkerName" width="100" />
@@ -202,6 +209,28 @@ const rules = {
     { required: true, message: "模具不能为空", trigger: "change" }
   ]
 };
+
+function formatCheckTime(row = {}) {
+  const value = row.checkTime ?? row.check_time ?? row.createdAt ?? row.created_at;
+  if (!value) {
+    return "-";
+  }
+  const formatted = parseTime(value);
+  if (!formatted || formatted.includes("0-0-0")) {
+    return "-";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1970) {
+    return "-";
+  }
+  return formatted;
+}
+
+function getProgressColor(rate) {
+  if (rate >= 100) return '#67c23a'; // 绿色 - 完全齐套
+  if (rate >= 80) return '#e6a23c'; // 橙色 - 基本齐套
+  return '#f56c6c'; // 红色 - 不齐套
+}
 
 function getList() {
   loading.value = true;
