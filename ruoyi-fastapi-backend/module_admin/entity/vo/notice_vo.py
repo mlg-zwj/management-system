@@ -11,7 +11,7 @@ class NoticeModel(BaseModel):
     通知公告表对应pydantic模型
     """
 
-    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     notice_id: int | None = Field(default=None, description='公告ID')
     notice_title: str | None = Field(default=None, description='公告标题')
@@ -57,6 +57,6 @@ class DeleteNoticeModel(BaseModel):
     删除通知公告模型
     """
 
-    model_config = ConfigDict(alias_generator=to_camel)
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     notice_ids: str = Field(description='需要删除的公告ID')

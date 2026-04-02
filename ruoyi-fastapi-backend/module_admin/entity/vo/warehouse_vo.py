@@ -25,6 +25,8 @@ class WarehouseModel(BaseModel):
 
 
 class WarehouseQueryModel(WarehouseModel):
+    warehouse_type: int | None = Field(default=None, description='仓库类型')
+    status: int | None = Field(default=None, description='状态')
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
 

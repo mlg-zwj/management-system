@@ -26,6 +26,7 @@ from module_admin.entity.vo.repair_order_flow_vo import (
     RepairOrderReviewModel,
 )
 from module_admin.entity.vo.repair_order_vo import DeleteRepairOrderModel, RepairOrderModel, RepairOrderPageQueryModel
+from module_admin.service.message_center_service import MessageCenterService
 from utils.common_util import CamelCaseUtil
 
 
@@ -245,11 +246,24 @@ class RepairOrderService:
             action_content=payload.comment or ('审批通过' if payload.passed else '审批驳回'),
             operator=operator,
         )
-        # 审批通过时，自动通知责任部门
         if payload.passed:
-            # 这里可以添加通知责任部门的逻辑
-            # 例如：发送系统内通知给责任部门的负责人
-            pass
+            await cls._notify_repair_order_status_change(
+                db,
+                repair_order,
+                title=f'整修单待处理通知-{repair_order.repair_no}',
+                content=f'整修单 {repair_order.repair_no} 审批已通过，请责任人开始处理。',
+                create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+                create_todo=True,
+            )
+        else:
+            await cls._notify_repair_order_status_change(
+                db,
+                repair_order,
+                title=f'整修单审批退回通知-{repair_order.repair_no}',
+                content=f'整修单 {repair_order.repair_no} 审批已退回，请申请人复核并重新提交。',
+                create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+                create_todo=False,
+            )
         await db.commit()
 
     @classmethod
@@ -359,6 +373,15 @@ class RepairOrderService:
             action_content=payload.comment or ('方案评审通过' if payload.passed else '方案退回'),
             operator=operator,
         )
+        if not payload.passed:
+            await cls._notify_repair_order_status_change(
+                db,
+                repair_order,
+                title=f'整修方案退回通知-{repair_order.repair_no}',
+                content=f'整修单 {repair_order.repair_no} 的整改方案已被退回，请责任人补充方案后重新提交。',
+                create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+                create_todo=True,
+            )
         await db.commit()
 
     @classmethod
@@ -445,6 +468,14 @@ class RepairOrderService:
             action_content=comment or '提交整改结果验收',
             operator=operator,
         )
+        await cls._notify_repair_order_status_change(
+            db,
+            repair_order,
+            title=f'整修单待验收通知-{repair_order.repair_no}',
+            content=f'整修单 {repair_order.repair_no} 已提交验收，请相关人员尽快处理。',
+            create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+            create_todo=False,
+        )
         await db.commit()
 
     @classmethod
@@ -492,7 +523,25 @@ class RepairOrderService:
             operator=operator,
         )
         if payload.passed:
+            await cls._notify_repair_order_status_change(
+                db,
+                repair_order,
+                title=f'整修单验收通过通知-{repair_order.repair_no}',
+                content=f'整修单 {repair_order.repair_no} 已验收通过，可进入后续归档/关闭处理。',
+                create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+                create_todo=False,
+                finish_todo=True,
+            )
             await cls._recover_linked_work_order(db, repair_order)
+        else:
+            await cls._notify_repair_order_status_change(
+                db,
+                repair_order,
+                title=f'整修单验收退回通知-{repair_order.repair_no}',
+                content=f'整修单 {repair_order.repair_no} 验收退回，请责任人继续整改。',
+                create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+                create_todo=True,
+            )
         await db.commit()
 
     @classmethod
@@ -535,6 +584,15 @@ class RepairOrderService:
             operator=operator,
         )
         await cls._recover_linked_work_order(db, repair_order)
+        await cls._notify_repair_order_status_change(
+            db,
+            repair_order,
+            title=f'整修单完成通知-{repair_order.repair_no}',
+            content=f'整修单 {repair_order.repair_no} 已完成闭环。',
+            create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+            create_todo=False,
+            finish_todo=True,
+        )
         await db.commit()
 
     @classmethod
@@ -572,7 +630,63 @@ class RepairOrderService:
             action_content=payload.reason,
             operator=operator,
         )
+        await cls._notify_repair_order_status_change(
+            db,
+            repair_order,
+            title=f'整修单关闭通知-{repair_order.repair_no}',
+            content=f'整修单 {repair_order.repair_no} 已关闭，原因：{payload.reason}',
+            create_by=str(operator.get('user_name') or operator.get('user_id') or 'system'),
+            create_todo=False,
+            finish_todo=True,
+        )
         await db.commit()
+
+    @classmethod
+    async def _notify_repair_order_status_change(
+        cls,
+        db: AsyncSession,
+        repair_order: RepairOrder,
+        *,
+        title: str,
+        content: str,
+        create_by: str,
+        create_todo: bool = False,
+        finish_todo: bool = False,
+    ) -> None:
+        await MessageCenterService.create_notice(
+            db,
+            title=title,
+            content=content,
+            create_by=create_by,
+            remark=f'对象：整修单 {repair_order.repair_no}',
+        )
+        assignee_id = int(getattr(repair_order, 'responsible_user_id', 0) or 0)
+        if create_todo and assignee_id:
+            assignee_name = await cls._resolve_responsible_user_name(db, assignee_id)
+            await MessageCenterService.upsert_todo_task(
+                db,
+                business_type='repair_order',
+                business_id=int(repair_order.id),
+                business_no=repair_order.repair_no,
+                title=title,
+                assignee_id=assignee_id,
+                assignee_name=assignee_name,
+                node_name='repair_handle',
+                due_time=getattr(repair_order, 'plan_deadline', None),
+            )
+        if finish_todo:
+            await MessageCenterService.finish_todo_tasks(
+                db,
+                business_type='repair_order',
+                business_id=int(repair_order.id),
+            )
+
+    @classmethod
+    async def _resolve_responsible_user_name(cls, db: AsyncSession, user_id: int) -> str:
+        user = await UserDao.get_user_basic_by_id(db, user_id)
+        if not user:
+            return str(user_id)
+        return user.nick_name or user.user_name or str(user_id)
 
     @classmethod
     async def _prepare_new_repair_order(cls, db: AsyncSession, repair_order: RepairOrderModel) -> None:

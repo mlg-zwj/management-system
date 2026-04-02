@@ -166,6 +166,33 @@
 
           <el-empty v-else description="暂无承接信息">
           </el-empty>
+
+          <div v-if="outsourceTrace.nodeSummary.length" class="outsource-trace">
+            <div class="outsource-trace__title">节点跟踪</div>
+            <div class="outsource-trace__nodes">
+              <div v-for="item in outsourceTrace.nodeSummary" :key="item.node" class="outsource-trace__node">
+                <div class="outsource-trace__node-label">{{ item.label }}</div>
+                <el-tag :type="traceNodeTag(item.status)">
+                  {{ traceNodeLabel(item.status) }}
+                </el-tag>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="outsourceTrace.history.length" class="outsource-trace-history">
+            <div class="outsource-trace__title">历史轨迹</div>
+            <el-timeline>
+              <el-timeline-item
+                v-for="(item, index) in outsourceTrace.history"
+                :key="index"
+                :timestamp="datetimeText(item.time)"
+                placement="top"
+              >
+                <div class="trace-history__title">{{ item.title }}</div>
+                <div class="trace-history__content">{{ item.content || '-' }}</div>
+              </el-timeline-item>
+            </el-timeline>
+          </div>
         </div>
       </el-tab-pane>
 
@@ -1120,6 +1147,7 @@ import {
   getProjectDesignChanges,
   getProjectDelayAgreements,
   getProjectOutsourcePackage,
+  getProjectOutsourcePackageTrace,
   getProjectQualityAgreements,
   addProjectDesignChange,
   addProjectDelayAgreement,
@@ -1254,6 +1282,7 @@ const moldAmountList = ref([])
 const nodeList = ref([])
 const projectProgress = ref({ totalNodes: 0, completedNodes: 0, progress: 0 })
 const packageRecord = ref(newPackageForm())
+const outsourceTrace = ref({ nodeSummary: [], history: [] })
 const designChangeList = ref([])
 const delayAgreementList = ref([])
 const qualityAgreementList = ref([])
@@ -1880,12 +1909,15 @@ async function getProgress() {
 async function getPackageDetail() {
   if (!showOutsourcePackage.value) {
     packageRecord.value = newPackageForm()
+    outsourceTrace.value = { nodeSummary: [], history: [] }
     return
   }
   packageLoading.value = true
   try {
     const res = await getProjectOutsourcePackage(projectId)
     packageRecord.value = normalizePackage(dataOf(res))
+    const traceRes = await getProjectOutsourcePackageTrace(projectId)
+    outsourceTrace.value = traceRes?.data || { nodeSummary: [], history: [] }
   } finally {
     packageLoading.value = false
   }
@@ -2244,6 +2276,14 @@ function packageStatusTag(value) {
 
 function packageNodeLabel(value) {
   return packageNodeOptions.find(item => item.value === value)?.label || value || '-'
+}
+
+function traceNodeLabel(value) {
+  return { done: '已完成', in_progress: '进行中', pending: '未开始' }[value] || '-'
+}
+
+function traceNodeTag(value) {
+  return { done: 'success', in_progress: 'warning', pending: 'info' }[value] || 'info'
 }
 
 function designChangeTypeLabel(value) {

@@ -53,6 +53,13 @@ export function updateProjectOutsourcePackage(projectId, data) {
   })
 }
 
+export function getProjectOutsourcePackageTrace(projectId) {
+  return request({
+    url: '/system/project/' + projectId + '/outsourcePackage/trace',
+    method: 'get'
+  })
+}
+
 export function getProjectDesignChanges(projectId) {
   return request({
     url: '/system/project/' + projectId + '/designChanges',

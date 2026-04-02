@@ -33,6 +33,7 @@
           <el-option label="待交付" value="pending" />
           <el-option label="已交付" value="delivered" />
           <el-option label="已签收" value="received" />
+          <el-option label="已退回" value="returned" />
         </el-select>
       </el-form-item>
       <el-form-item>
@@ -87,13 +88,20 @@
         <template #default="scope">
           <el-tag v-if="scope.row.status === 'pending'" type="info">待交付</el-tag>
           <el-tag v-else-if="scope.row.status === 'delivered'" type="warning">已交付</el-tag>
-          <el-tag v-else type="success">已签收</el-tag>
+          <el-tag v-else-if="scope.row.status === 'received'" type="success">已签收</el-tag>
+          <el-tag v-else type="danger">已退回</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="验收结果" align="center" prop="acceptanceResult" width="100">
         <template #default="scope">
           <el-tag v-if="scope.row.acceptanceResult === 1" type="success">合格</el-tag>
           <el-tag v-else-if="scope.row.acceptanceResult === 0" type="danger">不合格</el-tag>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="设变影响" align="center" width="120">
+        <template #default="scope">
+          <el-tag v-if="Number(scope.row.designChangeImpactFlag || 0) === 1" type="danger">待复核</el-tag>
           <span v-else>-</span>
         </template>
       </el-table-column>
@@ -227,10 +235,12 @@
 import { listDelivery, getDelivery, addDelivery, updateDelivery, delDelivery, deliver, receive } from "@/api/production/trialMold";
 import { listMold } from "@/api/system/mold";
 import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
+import { ref, reactive, toRefs, getCurrentInstance, onMounted } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 
 const deliveryList = ref([]);
 const moldOptions = ref([]);
@@ -423,6 +433,18 @@ function handleDelete(row) {
     ElMessage.success("删除成功");
   }).catch(() => {});
 }
+
+onMounted(() => {
+  if (route.query.moldId) {
+    resetForm();
+    getMoldList();
+    form.value.moldId = Number(route.query.moldId);
+    form.value.moldNo = route.query.moldNo;
+    form.value.moldName = route.query.moldName;
+    open.value = true;
+    title.value = "新增交付记录";
+  }
+});
 
 getList();
 </script>

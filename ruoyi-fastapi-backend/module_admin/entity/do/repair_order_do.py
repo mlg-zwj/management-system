@@ -42,6 +42,8 @@ class RepairOrder(Base):
     accept_time = Column(DateTime, nullable=True, comment='Accept time')
     is_schedule_locked = Column(SmallInteger, nullable=True, default=0, comment='Schedule lock flag')
     schedule_handle_type = Column(SmallInteger, nullable=True, comment='Schedule handle type')
+    design_change_impact_flag = Column(SmallInteger, nullable=True, default=0, comment='Design change impact flag')
+    design_change_impact_note = Column(Text, nullable=True, comment='Design change impact note')
     remark = Column(Text, nullable=True, comment='Remark')
     close_reason = Column(String(500), nullable=True, comment='Close reason')
     closed_at = Column(DateTime, nullable=True, comment='Closed at')

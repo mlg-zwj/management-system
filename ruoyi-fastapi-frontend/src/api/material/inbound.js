@@ -31,6 +31,13 @@ export function updateMaterialInbound(data) {
   })
 }
 
+export function confirmMaterialInbound(id) {
+  return request({
+    url: '/material/inbound/' + id + '/confirm',
+    method: 'put'
+  })
+}
+
 export function delMaterialInbound(id) {
   return request({
     url: '/material/inbound/' + id,

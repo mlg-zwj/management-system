@@ -8,6 +8,7 @@ class AssemblyModel(BaseModel):
     """
     组装管理表对应pydantic模型
     """
+
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='主键')
@@ -32,24 +33,21 @@ class AssemblyModel(BaseModel):
 
 
 class AssemblyQueryModel(AssemblyModel):
-    """
-    组装管理不分页查询模型
-    """
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
 
 
 class AssemblyPageQueryModel(AssemblyQueryModel):
-    """
-    组装管理分页查询模型
-    """
     page_num: int = Field(default=1, description='当前页码')
     page_size: int = Field(default=10, description='每页记录数')
 
 
 class DeleteAssemblyModel(BaseModel):
-    """
-    删除组装模型
-    """
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
     ids: str = Field(description='需要删除的组装ID列表')
+
+
+class AssemblyActionModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    remark: str | None = Field(default=None, description='备注/原因')

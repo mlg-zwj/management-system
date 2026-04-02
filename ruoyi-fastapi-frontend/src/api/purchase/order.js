@@ -38,6 +38,13 @@ export function updatePurchaseOrder(data) {
   })
 }
 
+export function confirmPurchaseOrder(id) {
+  return request({
+    url: '/purchase/order/' + id + '/confirm',
+    method: 'put'
+  })
+}
+
 export function delPurchaseOrder(id) {
   return request({
     url: '/purchase/order/' + id,

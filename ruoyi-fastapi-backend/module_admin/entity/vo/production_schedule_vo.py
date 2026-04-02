@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -8,166 +8,178 @@ from pydantic.alias_generators import to_camel
 class ProductionScheduleModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
 
-    id: int | None = Field(default=None, description='主键')
-    schedule_no: str | None = Field(default=None, description='排产单号')
-    schedule_date: datetime | None = Field(default=None, description='排产日期')
-    schedule_time: datetime | None = Field(default=None, description='排产时间点')
-    status: str | None = Field(default='draft', description='状态')
-    total_molds: int | None = Field(default=0, description='模具总数')
-    total_hours: Decimal | None = Field(default=0, description='总工时')
-    remark: str | None = Field(default=None, description='备注')
-    created_by: int | None = Field(default=None, description='创建人')
-    created_at: datetime | None = Field(default=None, description='创建时间')
-    updated_at: datetime | None = Field(default=None, description='更新时间')
-    is_deleted: int | None = Field(default=0, description='软删除标记')
+    id: int | None = Field(default=None, description='primary key')
+    schedule_no: str | None = Field(default=None, description='schedule no')
+    schedule_date: datetime | None = Field(default=None, description='schedule date')
+    schedule_time: datetime | None = Field(default=None, description='schedule time')
+    status: str | None = Field(default='draft', description='status')
+    total_molds: int | None = Field(default=0, description='total molds')
+    total_hours: Decimal | None = Field(default=0, description='total hours')
+    remark: str | None = Field(default=None, description='remark')
+    created_by: int | None = Field(default=None, description='created by')
+    created_at: datetime | None = Field(default=None, description='created at')
+    updated_at: datetime | None = Field(default=None, description='updated at')
+    is_deleted: int | None = Field(default=0, description='is deleted')
 
 
 class ProductionScheduleQueryModel(ProductionScheduleModel):
-    begin_time: str | None = Field(default=None, description='开始时间')
-    end_time: str | None = Field(default=None, description='结束时间')
+    begin_time: str | None = Field(default=None, description='begin time')
+    end_time: str | None = Field(default=None, description='end time')
 
 
 class ProductionSchedulePageQueryModel(ProductionScheduleQueryModel):
-    page_num: int = Field(default=1, description='当前页码')
-    page_size: int = Field(default=10, description='每页记录数')
+    page_num: int = Field(default=1, description='page num')
+    page_size: int = Field(default=10, description='page size')
 
 
 class DeleteProductionScheduleModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
-    ids: str = Field(description='需要删除的排产计划ID列表')
+
+    ids: str = Field(description='ids')
 
 
 class ProductionScheduleDetailModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
 
-    id: int | None = Field(default=None, description='主键')
-    schedule_id: int | None = Field(default=None, description='排产计划ID')
-    mold_id: int | None = Field(default=None, description='模具ID')
-    mold_no: str | None = Field(default=None, description='模具编号')
-    mold_name: str | None = Field(default=None, description='模具名称')
-    process_id: int | None = Field(default=None, description='工艺ID')
-    process_name: str | None = Field(default=None, description='工艺名称')
-    operation_id: int | None = Field(default=None, description='工序ID')
-    operation_name: str | None = Field(default=None, description='工序名称')
-    equipment_id: int | None = Field(default=None, description='分配设备ID')
-    equipment_name: str | None = Field(default=None, description='分配设备名称')
-    priority: int | None = Field(default=0, description='优先级')
-    planned_start_time: datetime | None = Field(default=None, description='计划开始时间')
-    planned_end_time: datetime | None = Field(default=None, description='计划结束时间')
-    actual_start_time: datetime | None = Field(default=None, description='实际开始时间')
-    actual_end_time: datetime | None = Field(default=None, description='实际结束时间')
-    status: str | None = Field(default='pending', description='状态')
-    hours: Decimal | None = Field(default=None, description='工时')
-    remark: str | None = Field(default=None, description='备注')
-    created_at: datetime | None = Field(default=None, description='创建时间')
-    updated_at: datetime | None = Field(default=None, description='更新时间')
-    is_deleted: int | None = Field(default=0, description='软删除标记')
+    id: int | None = Field(default=None, description='primary key')
+    schedule_id: int | None = Field(default=None, description='schedule id')
+    mold_id: int | None = Field(default=None, description='mold id')
+    mold_no: str | None = Field(default=None, description='mold no')
+    mold_name: str | None = Field(default=None, description='mold name')
+    part_id: int | None = Field(default=None, description='part id')
+    part_no: str | None = Field(default=None, description='part no')
+    part_name: str | None = Field(default=None, description='part name')
+    process_id: int | None = Field(default=None, description='process id')
+    process_name: str | None = Field(default=None, description='process name')
+    operation_id: int | None = Field(default=None, description='operation id')
+    operation_name: str | None = Field(default=None, description='operation name')
+    equipment_id: int | None = Field(default=None, description='equipment id')
+    equipment_name: str | None = Field(default=None, description='equipment name')
+    worker_id: int | None = Field(default=None, description='worker id')
+    worker_name: str | None = Field(default=None, description='worker name')
+    priority: int | None = Field(default=0, description='priority')
+    planned_start_time: datetime | None = Field(default=None, description='planned start time')
+    planned_end_time: datetime | None = Field(default=None, description='planned end time')
+    actual_start_time: datetime | None = Field(default=None, description='actual start time')
+    actual_end_time: datetime | None = Field(default=None, description='actual end time')
+    status: str | None = Field(default='pending', description='status')
+    hours: Decimal | None = Field(default=None, description='hours')
+    design_change_impact_flag: int | None = Field(default=0, description='design change impact flag')
+    design_change_impact_note: str | None = Field(default=None, description='design change impact note')
+    remark: str | None = Field(default=None, description='remark')
+    created_at: datetime | None = Field(default=None, description='created at')
+    updated_at: datetime | None = Field(default=None, description='updated at')
+    is_deleted: int | None = Field(default=0, description='is deleted')
 
 
 class ProductionScheduleDetailQueryModel(ProductionScheduleDetailModel):
-    begin_time: str | None = Field(default=None, description='开始时间')
-    end_time: str | None = Field(default=None, description='结束时间')
+    begin_time: str | None = Field(default=None, description='begin time')
+    end_time: str | None = Field(default=None, description='end time')
 
 
 class ProductionScheduleDetailPageQueryModel(ProductionScheduleDetailQueryModel):
-    page_num: int = Field(default=1, description='当前页码')
-    page_size: int = Field(default=10, description='每页记录数')
+    page_num: int = Field(default=1, description='page num')
+    page_size: int = Field(default=10, description='page size')
 
 
 class MoldForScheduleModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
 
-    id: int | None = Field(default=None, description='模具ID')
-    mold_no: str | None = Field(default=None, description='模具编号')
-    mold_name: str | None = Field(default=None, description='模具名称')
-    project_id: int | None = Field(default=None, description='项目ID')
-    project_name: str | None = Field(default=None, description='项目名称')
-    material_complete: int | None = Field(default=0, description='物料齐套')
-    material_complete_date: datetime | None = Field(default=None, description='物料齐套日期')
-    priority: int | None = Field(default=0, description='优先级')
-    planned_end_time: datetime | None = Field(default=None, description='预计完成时间')
-    status: str | None = Field(default=None, description='状态')
+    id: int | None = Field(default=None, description='mold id')
+    mold_no: str | None = Field(default=None, description='mold no')
+    mold_name: str | None = Field(default=None, description='mold name')
+    project_id: int | None = Field(default=None, description='project id')
+    project_name: str | None = Field(default=None, description='project name')
+    material_complete: int | None = Field(default=0, description='material complete')
+    material_complete_date: datetime | None = Field(default=None, description='material complete date')
+    priority: int | None = Field(default=0, description='priority')
+    planned_end_time: datetime | None = Field(default=None, description='planned end time')
+    status: str | None = Field(default=None, description='status')
 
 
 class AutoScheduleRequestModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    mold_ids: list[int] | None = Field(default=None, description='要排产的模具ID列表')
-    start_time: datetime | None = Field(default=None, description='排产开始时间')
+    schedule_id: int | None = Field(default=None, description='schedule id')
+    mold_ids: list[int] | None = Field(default=None, description='mold ids')
+    part_ids: list[int] | None = Field(default=None, description='part ids')
+    start_time: datetime | None = Field(default=None, description='start time')
 
 
 class BackwardScheduleRequestModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    mold_ids: list[int] | None = Field(default=None, description='要排产的模具ID列表')
-    delivery_date: date | None = Field(default=None, description='交期')
+    schedule_id: int | None = Field(default=None, description='schedule id')
+    mold_ids: list[int] | None = Field(default=None, description='mold ids')
+    part_ids: list[int] | None = Field(default=None, description='part ids')
+    delivery_date: date | None = Field(default=None, description='delivery date')
 
 
 class ScheduledTaskModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    part_id: int = Field(description='零件ID')
-    part_no: str = Field(description='零件编号')
-    part_name: str = Field(description='零件名称')
-    mold_id: int = Field(description='模具ID')
-    mold_no: str = Field(description='模具编号')
-    mold_name: str = Field(description='模具名称')
-    operation_id: int = Field(description='工序ID')
-    operation_no: str = Field(description='工序编号')
-    operation_name: str = Field(description='工序名称')
-    process_id: int = Field(description='工艺ID')
-    process_name: str = Field(description='工艺名称')
-    estimated_hours: Decimal = Field(description='预估工时')
-    priority: int = Field(default=3, description='优先级')
-    delivery_date: date | None = Field(default=None, description='交期')
-    sequence: int = Field(default=0, description='工序顺序')
-    planned_start_time: datetime | None = Field(default=None, description='计划开始时间')
-    planned_end_time: datetime | None = Field(default=None, description='计划结束时间')
-    assigned_equipment_id: int | None = Field(default=None, description='分配设备ID')
-    assigned_equipment_name: str | None = Field(default=None, description='分配设备名称')
+    part_id: int = Field(description='part id')
+    part_no: str = Field(description='part no')
+    part_name: str = Field(description='part name')
+    mold_id: int = Field(description='mold id')
+    mold_no: str = Field(description='mold no')
+    mold_name: str = Field(description='mold name')
+    operation_id: int = Field(description='operation id')
+    operation_no: str = Field(description='operation no')
+    operation_name: str = Field(description='operation name')
+    process_id: int = Field(description='process id')
+    process_name: str = Field(description='process name')
+    estimated_hours: Decimal = Field(description='estimated hours')
+    priority: int = Field(default=3, description='priority')
+    delivery_date: date | None = Field(default=None, description='delivery date')
+    sequence: int = Field(default=0, description='sequence')
+    planned_start_time: datetime | None = Field(default=None, description='planned start time')
+    planned_end_time: datetime | None = Field(default=None, description='planned end time')
+    assigned_equipment_id: int | None = Field(default=None, description='assigned equipment id')
+    assigned_equipment_name: str | None = Field(default=None, description='assigned equipment name')
 
 
 class ScheduleConflictModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    part_no: str | None = Field(default=None, description='零件编号')
-    operation_name: str | None = Field(default=None, description='工序名称')
-    reason: str | None = Field(default=None, description='冲突原因')
+    part_no: str | None = Field(default=None, description='part no')
+    operation_name: str | None = Field(default=None, description='operation name')
+    reason: str | None = Field(default=None, description='reason')
 
 
 class ScheduleResultModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    success: bool = Field(description='是否成功')
-    tasks: list[ScheduledTaskModel] = Field(default_factory=list, description='排产任务列表')
-    conflicts: list[ScheduleConflictModel] = Field(default_factory=list, description='冲突列表')
-    message: str = Field(default='', description='消息')
+    success: bool = Field(description='success')
+    tasks: list[ScheduledTaskModel] = Field(default_factory=list, description='tasks')
+    conflicts: list[ScheduleConflictModel] = Field(default_factory=list, description='conflicts')
+    message: str = Field(default='', description='message')
 
 
 class GanttTaskModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    id: str = Field(description='任务ID')
-    part_no: str = Field(description='零件编号')
-    part_name: str = Field(description='零件名称')
-    mold_no: str = Field(description='模具编号')
-    operation_name: str = Field(description='工序名称')
-    start: str | None = Field(default=None, description='开始时间')
-    end: str | None = Field(default=None, description='结束时间')
-    priority: int = Field(default=3, description='优先级')
+    id: str = Field(description='task id')
+    part_no: str = Field(description='part no')
+    part_name: str = Field(description='part name')
+    mold_no: str = Field(description='mold no')
+    operation_name: str = Field(description='operation name')
+    start: str | None = Field(default=None, description='start')
+    end: str | None = Field(default=None, description='end')
+    priority: int = Field(default=3, description='priority')
 
 
 class GanttEquipmentModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    name: str = Field(description='设备名称')
-    tasks: list[GanttTaskModel] = Field(default_factory=list, description='任务列表')
+    name: str = Field(description='equipment name')
+    tasks: list[GanttTaskModel] = Field(default_factory=list, description='tasks')
 
 
 class GanttDataModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
-    equipment: list[GanttEquipmentModel] = Field(default_factory=list, description='设备列表')
-    total_tasks: int = Field(default=0, description='总任务数')
-    start_time: str | None = Field(default=None, description='开始时间')
-    end_time: str | None = Field(default=None, description='结束时间')
+    equipment: list[GanttEquipmentModel] = Field(default_factory=list, description='equipment')
+    total_tasks: int = Field(default=0, description='total tasks')
+    start_time: str | None = Field(default=None, description='start time')
+    end_time: str | None = Field(default=None, description='end time')

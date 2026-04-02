@@ -26,6 +26,8 @@ class PurchaseRequestDetailModel(BaseModel):
     ordered_quantity: float | None = Field(default=None, description='已下单数量')
     inbound_quantity: float | None = Field(default=None, description='已入库数量')
     status: int | None = Field(default=None, description='状态')
+    design_change_impact_flag: int | None = Field(default=None, description='设计变更影响标记')
+    design_change_impact_note: str | None = Field(default=None, description='设计变更影响说明')
     remark: str | None = Field(default=None, description='备注')
     created_at: datetime | None = Field(default=None, description='创建时间')
     updated_at: datetime | None = Field(default=None, description='更新时间')

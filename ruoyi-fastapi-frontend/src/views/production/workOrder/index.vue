@@ -186,6 +186,30 @@
 
       <el-alert :title="candidateAlert.title" :type="candidateAlert.type" :closable="false" show-icon style="margin-bottom: 12px" />
 
+      <div class="candidate-summary" v-if="candidateSummaryVisible">
+        <div class="summary-item">
+          <span>可生成零件</span>
+          <strong>{{ candidateSelectableCount }}</strong>
+        </div>
+        <div class="summary-item">
+          <span>阻塞零件</span>
+          <strong>{{ candidateBlockedCount }}</strong>
+        </div>
+        <div class="summary-item">
+          <span>预计生成工单</span>
+          <strong>{{ candidateExpectedWorkOrderCount }}</strong>
+        </div>
+        <div class="summary-item">
+          <span>当前待排产池</span>
+          <strong>{{ candidatePendingPoolTotal }}</strong>
+        </div>
+        <div class="summary-item">
+          <span>本次勾选预计新增</span>
+          <strong>{{ candidateSelectedExpectedWorkOrderCount }}</strong>
+        </div>
+      </div>
+      <div v-if="candidateSummaryText" class="candidate-summary-note">{{ candidateSummaryText }}</div>
+
       <el-table
         v-loading="candidateLoading"
         :data="candidateList"
@@ -481,7 +505,23 @@ const currentRescheduleOrderId = ref(undefined)
 const currentReworkOrderId = ref(undefined)
 const currentRescheduleHandleOrderId = ref(undefined)
 const impactData = ref(null)
+const candidatePendingPoolTotal = ref(0)
 const candidateSelectableCount = computed(() => candidateList.value.filter((item) => item.selectable).length)
+const candidateBlockedCount = computed(() => candidateList.value.filter((item) => !item.selectable).length)
+const candidateExpectedWorkOrderCount = computed(() => {
+  return candidateList.value
+    .filter((item) => item.selectable)
+    .reduce((sum, item) => sum + Number(item.operationCount || 0), 0)
+})
+const candidateSelectedExpectedWorkOrderCount = computed(() => {
+  const selectedSet = new Set(candidateIds.value)
+  return candidateList.value
+    .filter((item) => selectedSet.has(item.partId))
+    .reduce((sum, item) => sum + Number(item.operationCount || 0), 0)
+})
+const candidateSummaryVisible = computed(() => {
+  return candidateList.value.length > 0 || candidatePendingPoolTotal.value > 0
+})
 const candidateBlockedReasonSummary = computed(() => {
   const summary = {}
   candidateList.value.forEach((item) => {
@@ -529,6 +569,12 @@ const candidateAlert = computed(() => {
     title: `已展示全部相关零件，可勾选“可生成”的零件；不可生成原因：${reasonText}。`,
     type: 'info'
   }
+})
+const candidateSummaryText = computed(() => {
+  if (!candidateSummaryVisible.value) {
+    return ''
+  }
+  return `对账口径：可生成零件数 = ${candidateSelectableCount.value}；预计生成工单数 = 可生成零件工序数汇总 ${candidateExpectedWorkOrderCount.value}；当前待排产池工单数 = ${candidatePendingPoolTotal.value}。`
 })
 
 const data = reactive({
@@ -601,11 +647,24 @@ function getPendingList() {
 function getCandidateList() {
   candidateLoading.value = true
   candidateIds.value = []
+  candidatePendingPoolTotal.value = 0
   listWorkOrderCandidates(candidateQuery.value).then((response) => {
     candidateList.value = response.data || []
     candidateLoading.value = false
   }).catch(() => {
     candidateLoading.value = false
+  })
+  listPendingScheduleWorkOrder({
+    pageNum: 1,
+    pageSize: 1,
+    moldNo: candidateQuery.value.moldNo,
+    partNo: candidateQuery.value.partNo,
+    partName: candidateQuery.value.partName,
+    scheduleStatus: 0
+  }).then((response) => {
+    candidatePendingPoolTotal.value = response.total || 0
+  }).catch(() => {
+    candidatePendingPoolTotal.value = 0
   })
 }
 
@@ -1045,3 +1104,38 @@ function submitRescheduleHandle() {
 
 handleQuery()
 </script>
+
+<style scoped>
+.candidate-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.summary-item {
+  padding: 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.summary-item span {
+  display: block;
+  margin-bottom: 6px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.summary-item strong {
+  color: #1f2d3d;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.candidate-summary-note {
+  margin-bottom: 12px;
+  color: #667085;
+  font-size: 13px;
+}
+</style>

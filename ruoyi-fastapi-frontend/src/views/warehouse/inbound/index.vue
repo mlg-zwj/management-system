@@ -36,6 +36,9 @@
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['material:inbound:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
+        <el-button type="warning" plain icon="Select" :disabled="single" @click="handleConfirm" v-hasPermi="['material:inbound:edit']">确认入库</el-button>
+      </el-col>
+      <el-col :span="1.5">
         <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['material:inbound:remove']">删除</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
@@ -75,8 +78,11 @@
           <el-tag v-else-if="scope.row.inspectResult === 2" type="danger">不合格</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
         <template #default="scope">
+          <el-tooltip v-if="scope.row.status === 0" content="确认入库" placement="top">
+            <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['material:inbound:edit']" />
+          </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['material:inbound:edit']" />
           </el-tooltip>
@@ -207,7 +213,14 @@
 import { ref, reactive, toRefs, getCurrentInstance, nextTick } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
-import { listMaterialInbound, getMaterialInbound, delMaterialInbound, addMaterialInbound, updateMaterialInbound } from "@/api/material/inbound";
+import {
+  listMaterialInbound,
+  getMaterialInbound,
+  delMaterialInbound,
+  addMaterialInbound,
+  updateMaterialInbound,
+  confirmMaterialInbound
+} from "@/api/material/inbound";
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
 import { listPartner } from "@/api/system/partner";
 import { listWarehouse } from "@/api/master/warehouse";
@@ -621,6 +634,29 @@ function reset() {
   };
   detailList.value = [];
   proxy.resetForm("inboundRef");
+}
+
+async function handleConfirm(row) {
+  const currentRow = row || inboundList.value.find(item => item.id === ids.value[0]);
+  const inboundId = currentRow?.id || ids.value[0];
+  if (!inboundId) {
+    ElMessage.warning("请选择入库单");
+    return;
+  }
+  if (Number(currentRow?.status) !== 0) {
+    ElMessage.warning("只有待入库状态的入库单才能确认");
+    return;
+  }
+  if (Number(currentRow?.inspectResult) !== 1) {
+    ElMessage.warning("请先将检验结果设置为合格，再确认入库");
+    return;
+  }
+  await ElMessageBox.confirm(`是否确认入库单"${currentRow?.inboundNo || inboundId}"？`, "提示", {
+    type: "warning"
+  });
+  await confirmMaterialInbound(inboundId);
+  ElMessage.success("确认成功");
+  getList();
 }
 
 async function handleDelete(row) {

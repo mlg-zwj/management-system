@@ -1,6 +1,4 @@
 from datetime import datetime
-from typing import Any
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -14,6 +12,7 @@ from module_admin.dao.process_dao import ProcessDao
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.service.design_change_service import DesignChangeService
 from module_admin.service.repair_order_service import RepairOrderService
+from module_admin.service.work_order_candidate_helper import resolve_candidate_block, resolve_effective_bom_summary
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.vo.work_order_vo import (
     GenerateWorkOrderModel,
@@ -87,7 +86,14 @@ class WorkOrderService:
         open_part_ids = {item.part_id for item in open_orders}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
-            selectable, block_code, block_reason = cls._resolve_candidate_block(item, open_part_ids)
+            selectable, block_code, block_reason = resolve_candidate_block(
+                bom_count=int(item.get('bomCount') or 0),
+                shortage_item_count=int(item.get('shortageItemCount') or 0),
+                process_id=item.get('processId'),
+                operation_count=int(item.get('operationCount') or 0),
+                part_id=item.get('partId'),
+                open_part_ids=open_part_ids,
+            )
             result.append(
                 WorkOrderCandidateModel.model_validate(
                     {
@@ -99,45 +105,6 @@ class WorkOrderService:
                 )
             )
         return result
-
-    @staticmethod
-    def _resolve_candidate_block(
-        item: dict[str, Any], open_part_ids: set[int | None]
-    ) -> tuple[bool, str | None, str | None]:
-        bom_count = int(item.get('bomCount') or 0)
-        shortage_item_count = int(item.get('shortageItemCount') or 0)
-        process_id = item.get('processId')
-        operation_count = int(item.get('operationCount') or 0)
-        part_id = item.get('partId')
-
-        if bom_count <= 0:
-            return False, 'missing_bom', '未配置BOM'
-        if shortage_item_count > 0:
-            return False, 'material_shortage', 'BOM存在缺料'
-        if process_id in (None, ''):
-            return False, 'missing_process', '未配置工艺'
-        if operation_count <= 0:
-            return False, 'missing_operation', '工艺未配置工序'
-        if part_id in open_part_ids:
-            return False, 'open_work_order', '已有未关闭工单'
-        return True, None, None
-
-    @staticmethod
-    def _resolve_effective_bom_summary(
-        part_id: int | None,
-        mold_id: int | None,
-        part_bom_summary_map: dict[int, dict],
-        mold_bom_summary_map: dict[int, dict],
-    ) -> dict | None:
-        if part_id is not None:
-            part_summary = part_bom_summary_map.get(int(part_id))
-            if part_summary:
-                return {**part_summary, 'bom_scope': 'part', 'bom_scope_label': '零件BOM'}
-        if mold_id is not None:
-            mold_summary = mold_bom_summary_map.get(int(mold_id))
-            if mold_summary:
-                return {**mold_summary, 'bom_scope': 'mold', 'bom_scope_label': '模具公共BOM'}
-        return None
 
     @classmethod
     async def generate_work_order_services(
@@ -175,7 +142,7 @@ class WorkOrderService:
             except (TypeError, ValueError) as exc:
                 raise ServiceException(message=f'零件[{part.part_name or part.part_no}]的工艺ID无效') from exc
 
-            bom_summary = cls._resolve_effective_bom_summary(
+            bom_summary = resolve_effective_bom_summary(
                 int(part.id) if part.id is not None else None,
                 int(part.mold_id) if part.mold_id is not None else None,
                 part_bom_summary_map,

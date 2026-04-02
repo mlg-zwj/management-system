@@ -12,7 +12,7 @@
  Target Server Version : 180003 (180003)
  File Encoding         : 65001
 
- Date: 01/04/2026 17:44:25
+ Date: 02/04/2026 14:12:38
 */
 
 
@@ -1385,6 +1385,7 @@ COMMENT ON TABLE "public"."assembly" IS '组装管理表';
 -- ----------------------------
 -- Records of assembly
 -- ----------------------------
+INSERT INTO "public"."assembly" VALUES (1, 'AS202604020001', 'BXBJ2511510A01-侧板加强铁（1、落料模）-组装', 206, 'BXBJ2511510A01', '侧板加强铁（1、落料模）', 2, 0, NULL, NULL, '2026-04-02 13:32:48.952453', '2026-04-02 13:32:50.251635', 100, NULL, '2026-04-02 13:32:45.386205', '2026-04-02 13:32:50.253251', 0, 1, NULL);
 
 -- ----------------------------
 -- Table structure for auxiliary_resource
@@ -1482,6 +1483,7 @@ INSERT INTO "public"."bom" VALUES (15, 'BOM003', 161, 151, 23, '球头铣刀R5',
 INSERT INTO "public"."bom" VALUES (16, 'BOM001', 185, 175, 25, '防锈油', 'WD-40 400ml', 1.000, 'PCS', 50.000, 0.000, 0, NULL, NULL, NULL, '2026-04-01 16:43:23.94285', '2026-04-01 16:43:23.959399', 0, 1, 1, 0.000);
 INSERT INTO "public"."bom" VALUES (17, 'BOM002', 185, 175, 23, '球头铣刀R5', 'R5x60 2刃', 2.000, 'PCS', 3.000, 0.000, 0, NULL, NULL, NULL, '2026-04-01 16:43:47.493805', '2026-04-01 16:43:47.503807', 0, 1, 1, 0.000);
 INSERT INTO "public"."bom" VALUES (18, 'BOM005', 184, 174, 20, '钨钢铣刀D8', 'D8x60 4刃', 1.000, 'PCS', 25.000, 0.000, 0, NULL, NULL, NULL, '2026-04-01 17:10:00.212505', '2026-04-01 17:10:00.234619', 0, 1, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (19, 'BOM001', 208, 232, 24, '切削液', '水溶性 5L/桶', 1.000, 'L', 231.000, 0.000, 0, NULL, NULL, NULL, '2026-04-02 09:12:12.189098', '2026-04-02 09:12:12.208097', 0, 1, 1, 0.000);
 
 -- ----------------------------
 -- Table structure for contract
@@ -1708,7 +1710,9 @@ CREATE TABLE "public"."delivery" (
   "updated_at" timestamp(6),
   "is_deleted" int2,
   "created_by" int8,
-  "updated_by" int8
+  "updated_by" int8,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."delivery"."id" IS '主键';
@@ -1737,11 +1741,14 @@ COMMENT ON COLUMN "public"."delivery"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."delivery"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."delivery"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."delivery"."updated_by" IS '更新人';
+COMMENT ON COLUMN "public"."delivery"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."delivery"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."delivery" IS '交付记录表';
 
 -- ----------------------------
 -- Records of delivery
 -- ----------------------------
+INSERT INTO "public"."delivery" VALUES (1, 'DL20260402133223', 208, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', NULL, '213', NULL, NULL, NULL, 'full', NULL, NULL, NULL, '2026-04-02 13:32:30.279323', 1, '超级管理员', 1, '', 'received', NULL, '2026-04-02 13:32:23.374081', '2026-04-02 13:32:30.279323', 0, 1, NULL, 0, NULL);
 
 -- ----------------------------
 -- Table structure for delivery_change
@@ -1822,7 +1829,12 @@ CREATE TABLE "public"."design_change" (
   "updated_by" int8,
   "mold_id" int8,
   "mold_no" varchar(50) COLLATE "pg_catalog"."default",
-  "mold_name" varchar(200) COLLATE "pg_catalog"."default"
+  "mold_name" varchar(200) COLLATE "pg_catalog"."default",
+  "part_id" int8,
+  "part_no" varchar(50) COLLATE "pg_catalog"."default",
+  "part_name" varchar(200) COLLATE "pg_catalog"."default",
+  "process_id" int8,
+  "process_name" varchar(200) COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."design_change"."id" IS '主键';
@@ -1859,12 +1871,17 @@ COMMENT ON COLUMN "public"."design_change"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."design_change"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."design_change"."created_by" IS '创建人ID';
 COMMENT ON COLUMN "public"."design_change"."updated_by" IS '更新人ID';
+COMMENT ON COLUMN "public"."design_change"."part_id" IS '关联零件ID';
+COMMENT ON COLUMN "public"."design_change"."part_no" IS '零件编号';
+COMMENT ON COLUMN "public"."design_change"."part_name" IS '零件名称';
+COMMENT ON COLUMN "public"."design_change"."process_id" IS '关联工艺ID';
+COMMENT ON COLUMN "public"."design_change"."process_name" IS '工艺名称';
 COMMENT ON TABLE "public"."design_change" IS '设变申请单表';
 
 -- ----------------------------
 -- Records of design_change
 -- ----------------------------
-INSERT INTO "public"."design_change" VALUES (1, '001', '设计更改', NULL, NULL, NULL, NULL, NULL, NULL, 2, NULL, 1, '11', '11', NULL, NULL, NULL, NULL, 4, 1, '超级管理员', '2026-03-23', 1, '2026-03-27', '111', 1, '2026-03-27', NULL, NULL, '2026-03-23 11:12:11.051085', '2026-03-27 08:31:41.851041', 0, 1, NULL, NULL, NULL, NULL);
+INSERT INTO "public"."design_change" VALUES (1, '001', '设计更改', NULL, NULL, NULL, NULL, NULL, NULL, 2, NULL, 1, '11', '11', NULL, NULL, NULL, NULL, 4, 1, '超级管理员', '2026-03-23', 1, '2026-03-27', '111', 1, '2026-03-27', NULL, NULL, '2026-03-23 11:12:11.051085', '2026-03-27 08:31:41.851041', 0, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
 -- ----------------------------
 -- Table structure for design_change_cost
@@ -2960,7 +2977,11 @@ CREATE TABLE "public"."mold" (
   "is_deleted" int2,
   "created_by" int8,
   "updated_by" int8,
-  "project_no" varchar(50) COLLATE "pg_catalog"."default"
+  "project_no" varchar(50) COLLATE "pg_catalog"."default",
+  "trial_status" int2 DEFAULT 0,
+  "trial_count" int2 DEFAULT 0,
+  "trial_date" timestamp(6),
+  "trial_result" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."mold"."id" IS '主键';
@@ -3000,34 +3021,38 @@ COMMENT ON COLUMN "public"."mold"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."mold"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."mold"."updated_by" IS '更新人';
 COMMENT ON COLUMN "public"."mold"."project_no" IS '项目编号（冗余字段）';
+COMMENT ON COLUMN "public"."mold"."trial_status" IS '试模状态：0-待试模 1-试模中 2-试模成功 3-试模失败';
+COMMENT ON COLUMN "public"."mold"."trial_count" IS '试模次数';
+COMMENT ON COLUMN "public"."mold"."trial_date" IS '最近试模日期';
+COMMENT ON COLUMN "public"."mold"."trial_result" IS '试模结果/问题描述';
 COMMENT ON TABLE "public"."mold" IS '模具表';
 
 -- ----------------------------
 -- Records of mold
 -- ----------------------------
-INSERT INTO "public"."mold" VALUES (186, 'BXBJ2511506A01', '控制板盒盖（1、拉伸）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030');
-INSERT INTO "public"."mold" VALUES (187, 'BXBJ2511506B01', '控制板盒盖（2、落料）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030');
-INSERT INTO "public"."mold" VALUES (188, 'BXBJ2511506C01', '控制板盒盖（3、翻直）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030');
-INSERT INTO "public"."mold" VALUES (189, 'BXBJ2511506D01', '控制板盒盖（4、侧冲）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030');
-INSERT INTO "public"."mold" VALUES (190, 'BXBJ2511506E01', '控制板盒盖（5、侧翻）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030');
-INSERT INTO "public"."mold" VALUES (191, 'BXBJ2511507A01', '压缩机支撑板（1、拉伸）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028');
-INSERT INTO "public"."mold" VALUES (192, 'BXBJ2511507B01', '压缩机支撑板（2、落料）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028');
-INSERT INTO "public"."mold" VALUES (193, 'BXBJ2511507C01', '压缩机支撑板（3、翻边）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028');
-INSERT INTO "public"."mold" VALUES (194, 'BXBJ2511507D01', '压缩机支撑板（4、叠边）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028');
-INSERT INTO "public"."mold" VALUES (195, 'BXBJ2511507E01', '压缩机支撑板（5、折弯）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028');
-INSERT INTO "public"."mold" VALUES (196, 'BXBJ2511508A01', '中前梁（1、落料切角）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010');
-INSERT INTO "public"."mold" VALUES (197, 'BXBJ2511508B01', '中前梁（2、折U成型）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010');
-INSERT INTO "public"."mold" VALUES (198, 'BXBJ2511508C01', '中前梁（3、折锐角）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010');
-INSERT INTO "public"."mold" VALUES (199, 'BXBJ2511508D01', '中前梁（4、压平）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010');
-INSERT INTO "public"."mold" VALUES (200, 'BXBJ2511508E01', '中前梁（5、压槽口）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010');
-INSERT INTO "public"."mold" VALUES (201, 'BXBJ2511508F01', '中前梁（6、压型）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010');
-INSERT INTO "public"."mold" VALUES (202, 'BXBJ2511509A01', '箱底顶板（1、切角成型）', 102, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-006", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-006');
-INSERT INTO "public"."mold" VALUES (203, 'BXBJ2511509B01', '箱底顶板（2、冲孔抽孔）', 102, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-006", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-006');
-INSERT INTO "public"."mold" VALUES (204, 'BXBJ2511509C01', '箱底顶板（3、折弯）', 102, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-006", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-006');
-INSERT INTO "public"."mold" VALUES (205, 'BXBJ2513123A01', '箱底顶板（4、折弯）', 103, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2507000019-001", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2507000019-001');
-INSERT INTO "public"."mold" VALUES (206, 'BXBJ2511510A01', '侧板加强铁（1、落料模）', 104, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-007');
-INSERT INTO "public"."mold" VALUES (207, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', 104, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-007');
-INSERT INTO "public"."mold" VALUES (208, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 104, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-007');
+INSERT INTO "public"."mold" VALUES (186, 'BXBJ2511506A01', '控制板盒盖（1、拉伸）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (187, 'BXBJ2511506B01', '控制板盒盖（2、落料）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (188, 'BXBJ2511506C01', '控制板盒盖（3、翻直）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (189, 'BXBJ2511506D01', '控制板盒盖（4、侧冲）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:48', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (190, 'BXBJ2511506E01', '控制板盒盖（5、侧翻）', 99, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04111564-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-030", "产品型号": "BCD-506", "设备吨位": "160T,110T*4", "模具寿命": "50万次", "免费样件数量": "100", "单价": "10万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-030', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (191, 'BXBJ2511507A01', '压缩机支撑板（1、拉伸）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (192, 'BXBJ2511507B01', '压缩机支撑板（2、落料）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (193, 'BXBJ2511507C01', '压缩机支撑板（3、翻边）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (194, 'BXBJ2511507D01', '压缩机支撑板（4、叠边）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (195, 'BXBJ2511507E01', '压缩机支撑板（5、折弯）', 100, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04091420', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-028", "产品型号": "BCD-506", "设备吨位": "200*5", "模具寿命": "50万次", "免费样件数量": "100", "单价": "19万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-028', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (196, 'BXBJ2511508A01', '中前梁（1、落料切角）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (197, 'BXBJ2511508B01', '中前梁（2、折U成型）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (198, 'BXBJ2511508C01', '中前梁（3、折锐角）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (199, 'BXBJ2511508D01', '中前梁（4、压平）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (200, 'BXBJ2511508E01', '中前梁（5、压槽口）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (201, 'BXBJ2511508F01', '中前梁（6、压型）', 101, NULL, 1, 'Cr12MoV', NULL, NULL, 'B01041790', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-010", "产品型号": "BCD-506", "设备吨位": "160T*6", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-010', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (202, 'BXBJ2511509A01', '箱底顶板（1、切角成型）', 102, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-006", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-006', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (203, 'BXBJ2511509B01', '箱底顶板（2、冲孔抽孔）', 102, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-006", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-006', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (204, 'BXBJ2511509C01', '箱底顶板（3、折弯）', 102, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-006", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-006', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (205, 'BXBJ2513123A01', '箱底顶板（4、折弯）', 103, NULL, 1, 'Cr12MoV', NULL, NULL, 'B04041578', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2507000019-001", "产品型号": "BCD-506", "设备吨位": "160T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "22万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2507000019-001', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (207, 'BXBJ2511510B01', '侧板加强铁（2、折弯）', 104, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-04-01 17:38:49', NULL, 0, 1, NULL, 'IMJ6330010009D2501000028-007', 0, 0, NULL, NULL);
+INSERT INTO "public"."mold" VALUES (208, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 104, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, 1, NULL, '2026-04-02 09:12:12', NULL, 'completed', NULL, NULL, '2026-04-02 13:32:30', NULL, NULL, 2, 1, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-04-01 17:38:49', '2026-04-02 13:32:30', 0, 1, 1, 'IMJ6330010009D2501000028-007', 2, 1, '2026-04-02 13:32:10.037317', '123');
+INSERT INTO "public"."mold" VALUES (206, 'BXBJ2511510A01', '侧板加强铁（1、落料模）', 104, NULL, 2, 'Cr12MoV', NULL, NULL, 'B04051415-001/B04051415-002', NULL, NULL, NULL, NULL, 1, NULL, '2026-04-02 13:32:37', 'assembling', NULL, NULL, NULL, NULL, NULL, 2, 0, NULL, NULL, NULL, NULL, NULL, '{"项目编码": "IMJ6330010009D2501000028-007", "产品型号": "BCD-506", "设备吨位": "125T*3", "模具寿命": "50万次", "免费样件数量": "100", "单价": "15万元"}', '2026-04-01 17:38:49', '2026-04-02 13:32:50', 0, 1, NULL, 'IMJ6330010009D2501000028-007', 0, 0, NULL, NULL);
 
 -- ----------------------------
 -- Table structure for mold_amount
@@ -3439,7 +3464,7 @@ INSERT INTO "public"."part" VALUES (228, 'UB-04', '上折弯安装块', 208, NUL
 INSERT INTO "public"."part" VALUES (229, 'UB-05', '上折弯安装块', 208, NULL, NULL, NULL, 'D2', 74.64, '686 x 110 x 126', NULL, NULL, NULL, NULL, '2026-04-01 17:39:10', NULL, 686.00, 110.00, 126.00, 1, NULL, 'pending', 0, 1, NULL, 'BXBJ2511510C01');
 INSERT INTO "public"."part" VALUES (230, 'UB-06', '弹簧限位块', 208, NULL, NULL, NULL, '45#', 14.32, '100 x 38 x 120', NULL, NULL, NULL, NULL, '2026-04-01 17:39:10', NULL, 100.00, 38.00, 120.00, 4, NULL, 'pending', 0, 1, NULL, 'BXBJ2511510C01');
 INSERT INTO "public"."part" VALUES (231, 'UB-07', '上脱板垫板', 208, NULL, NULL, NULL, '45#', 17.71, '110 x 183 x 112.1', NULL, NULL, NULL, NULL, '2026-04-01 17:39:10', NULL, 110.00, 183.00, 112.10, 1, NULL, 'pending', 0, 1, NULL, 'BXBJ2511510C01');
-INSERT INTO "public"."part" VALUES (232, 'UP-01', '上模座', 208, NULL, NULL, NULL, '45#', 545.44, '1150 x 1060 x 57', NULL, NULL, NULL, NULL, '2026-04-01 17:39:10', NULL, 1150.00, 1060.00, 57.00, 1, NULL, 'pending', 0, 1, NULL, 'BXBJ2511510C01');
+INSERT INTO "public"."part" VALUES (232, 'UP-01', '上模座', 208, '16', '研磨路线', NULL, '45#', 545.44, '1150 x 1060 x 57', NULL, NULL, NULL, NULL, '2026-04-01 17:39:10', '2026-04-02 09:12:51', 1150.00, 1060.00, 57.00, 1, NULL, 'pending', 0, 1, 1, 'BXBJ2511510C01');
 
 -- ----------------------------
 -- Table structure for part_check_detail
@@ -3538,6 +3563,7 @@ COMMENT ON TABLE "public"."part_check_record" IS '零件齐套检查记录表';
 -- Records of part_check_record
 -- ----------------------------
 INSERT INTO "public"."part_check_record" VALUES (29, 'PC20260401082916', 162, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 1, 0, 1, 0, 0, 1, 1, '超级管理员', '2026-04-01 08:29:16.835662', NULL, '2026-04-01 08:29:16.835662', '2026-04-01 08:29:16.846136', 0, 1, NULL);
+INSERT INTO "public"."part_check_record" VALUES (30, 'PC20260402133236', 206, 'BXBJ2511510A01', '侧板加强铁（1、落料模）', 0, 0, 0, 0, 1, 1, 1, '超级管理员', '2026-04-02 13:32:36.795279', NULL, '2026-04-02 13:32:36.795279', '2026-04-02 13:32:36.800281', 0, 1, NULL);
 
 -- ----------------------------
 -- Table structure for partner
@@ -3746,7 +3772,7 @@ COMMENT ON TABLE "public"."production_schedule" IS '排产计划表';
 -- ----------------------------
 -- Records of production_schedule
 -- ----------------------------
-INSERT INTO "public"."production_schedule" VALUES (1, 'SC202603240001', '2026-03-25', '2026-03-24 09:45:50.566823', 'draft', 0, 0.00, NULL, NULL, '2026-03-24 09:45:50.583281', NULL, 0);
+INSERT INTO "public"."production_schedule" VALUES (1, 'SC202603240001', '2026-03-25', '2026-03-24 09:45:50.566823', 'confirmed', 0, 0.00, NULL, NULL, '2026-03-24 09:45:50.583281', '2026-04-02 13:33:05.397667', 0);
 
 -- ----------------------------
 -- Table structure for production_schedule_detail
@@ -3779,7 +3805,9 @@ CREATE TABLE "public"."production_schedule_detail" (
   "remark" text COLLATE "pg_catalog"."default",
   "created_at" timestamp(6) DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp(6),
-  "is_deleted" int2 DEFAULT 0
+  "is_deleted" int2 DEFAULT 0,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."production_schedule_detail"."id" IS '主键';
@@ -3809,6 +3837,8 @@ COMMENT ON COLUMN "public"."production_schedule_detail"."remark" IS '备注';
 COMMENT ON COLUMN "public"."production_schedule_detail"."created_at" IS '创建时间';
 COMMENT ON COLUMN "public"."production_schedule_detail"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."production_schedule_detail"."is_deleted" IS '软删除标记';
+COMMENT ON COLUMN "public"."production_schedule_detail"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."production_schedule_detail"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."production_schedule_detail" IS '排产明细表';
 
 -- ----------------------------
@@ -3865,12 +3895,12 @@ COMMENT ON TABLE "public"."project" IS '项目主表';
 -- ----------------------------
 -- Records of project
 -- ----------------------------
+INSERT INTO "public"."project" VALUES (104, 'IMJ6330010009D2501000028-007', 'BCD-506-B04051415-001/B04051415-002', 1, NULL, 'BXYZCG25083510Z', 0, NULL, 2, NULL, NULL, NULL, NULL, 1, '2026-04-01 17:38:48', NULL, '2026-04-02 13:32:50', '{"产品型号": "BCD-506", "零件图号": "B04051415-001/B04051415-002", "合同编号": "BXYZCG25083510Z"}', 0);
 INSERT INTO "public"."project" VALUES (99, 'IMJ6330010009D2501000028-030', 'BCD-506-B04111564-002', 1, NULL, 'BXYZCG25083510Z', 0, NULL, 1, NULL, NULL, NULL, NULL, 1, '2026-04-01 17:38:48', NULL, NULL, '{"产品型号": "BCD-506", "零件图号": "B04111564-002", "合同编号": "BXYZCG25083510Z"}', 0);
 INSERT INTO "public"."project" VALUES (100, 'IMJ6330010009D2501000028-028', 'BCD-506-B04091420', 1, NULL, 'BXYZCG25083510Z', 0, NULL, 1, NULL, NULL, NULL, NULL, 1, '2026-04-01 17:38:48', NULL, NULL, '{"产品型号": "BCD-506", "零件图号": "B04091420", "合同编号": "BXYZCG25083510Z"}', 0);
 INSERT INTO "public"."project" VALUES (101, 'IMJ6330010009D2501000028-010', 'BCD-506-B01041790', 1, NULL, 'BXYZCG25083510Z', 0, NULL, 1, NULL, NULL, NULL, NULL, 1, '2026-04-01 17:38:48', NULL, NULL, '{"产品型号": "BCD-506", "零件图号": "B01041790", "合同编号": "BXYZCG25083510Z"}', 0);
 INSERT INTO "public"."project" VALUES (102, 'IMJ6330010009D2501000028-006', 'BCD-506-B04041578', 1, NULL, 'BXYZCG25083510Z', 0, NULL, 1, NULL, NULL, NULL, NULL, 1, '2026-04-01 17:38:48', NULL, NULL, '{"产品型号": "BCD-506", "零件图号": "B04041578", "合同编号": "BXYZCG25083510Z"}', 0);
 INSERT INTO "public"."project" VALUES (103, 'IMJ6330010009D2507000019-001', 'BCD-506-B04041578', 1, NULL, 'BXYZCG25083510Z', 0, NULL, 1, NULL, NULL, NULL, NULL, 1, '2026-04-01 17:38:48', NULL, NULL, '{"产品型号": "BCD-506", "零件图号": "B04041578", "合同编号": "BXYZCG25083510Z"}', 0);
-INSERT INTO "public"."project" VALUES (104, 'IMJ6330010009D2501000028-007', 'BCD-506-B04051415-001/B04051415-002', 1, NULL, 'BXYZCG25083510Z', 0, NULL, 1, NULL, NULL, NULL, NULL, 1, '2026-04-01 17:38:48', NULL, NULL, '{"产品型号": "BCD-506", "零件图号": "B04051415-001/B04051415-002", "合同编号": "BXYZCG25083510Z"}', 0);
 
 -- ----------------------------
 -- Table structure for project_node
@@ -4012,7 +4042,9 @@ CREATE TABLE "public"."purchase_order_detail" (
   "status" int2 DEFAULT 0,
   "remark" varchar(500) COLLATE "pg_catalog"."default",
   "created_at" timestamp(0),
-  "updated_at" timestamp(0)
+  "updated_at" timestamp(0),
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" varchar(500) COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."purchase_order_detail"."id" IS '主键';
@@ -4037,17 +4069,19 @@ COMMENT ON COLUMN "public"."purchase_order_detail"."status" IS '状态：0-待�
 COMMENT ON COLUMN "public"."purchase_order_detail"."remark" IS '备注';
 COMMENT ON COLUMN "public"."purchase_order_detail"."created_at" IS '创建时间';
 COMMENT ON COLUMN "public"."purchase_order_detail"."updated_at" IS '更新时间';
+COMMENT ON COLUMN "public"."purchase_order_detail"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."purchase_order_detail"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."purchase_order_detail" IS '采购订单明细表';
 
 -- ----------------------------
 -- Records of purchase_order_detail
 -- ----------------------------
-INSERT INTO "public"."purchase_order_detail" VALUES (16, 7, 'PO20260330175159', NULL, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 3.000, 2.00, 6.00, NULL, NULL, NULL, NULL, 3.000, 2, '', '2026-03-31 09:48:39', '2026-03-31 10:24:46');
-INSERT INTO "public"."purchase_order_detail" VALUES (17, 7, 'PO20260330175159', NULL, NULL, 18, 'M018', '球头拉杆M16', 'M16x100', 'PCS', 21.000, 123.00, 2583.00, NULL, NULL, NULL, NULL, 21.000, 2, NULL, '2026-03-31 09:48:39', '2026-03-31 10:24:46');
-INSERT INTO "public"."purchase_order_detail" VALUES (19, 8, 'PO20260401085431', NULL, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, 2131.00, 4262.00, NULL, NULL, NULL, NULL, 0.000, 0, NULL, '2026-04-01 08:55:12', NULL);
-INSERT INTO "public"."purchase_order_detail" VALUES (21, 9, 'PO20260401112304', 26, 25, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, 213.00, 426.00, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0, NULL, '2026-04-01 11:23:25', NULL);
-INSERT INTO "public"."purchase_order_detail" VALUES (23, 10, 'PO20260401131157', NULL, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 25.000, 12.00, 300.00, NULL, NULL, NULL, NULL, 0.000, 0, '123', '2026-04-01 13:13:19', NULL);
-INSERT INTO "public"."purchase_order_detail" VALUES (15, 7, 'PO20260330175159', NULL, NULL, 24, 'M024', '切削液', '水溶性 5L/桶', 'L', 231.000, 4.00, 924.00, NULL, NULL, NULL, NULL, 231.000, 2, '123', '2026-03-31 09:48:39', '2026-04-01 13:52:36');
+INSERT INTO "public"."purchase_order_detail" VALUES (16, 7, 'PO20260330175159', NULL, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 3.000, 2.00, 6.00, NULL, NULL, NULL, NULL, 3.000, 2, '', '2026-03-31 09:48:39', '2026-03-31 10:24:46', 0, NULL);
+INSERT INTO "public"."purchase_order_detail" VALUES (17, 7, 'PO20260330175159', NULL, NULL, 18, 'M018', '球头拉杆M16', 'M16x100', 'PCS', 21.000, 123.00, 2583.00, NULL, NULL, NULL, NULL, 21.000, 2, NULL, '2026-03-31 09:48:39', '2026-03-31 10:24:46', 0, NULL);
+INSERT INTO "public"."purchase_order_detail" VALUES (19, 8, 'PO20260401085431', NULL, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, 2131.00, 4262.00, NULL, NULL, NULL, NULL, 0.000, 0, NULL, '2026-04-01 08:55:12', NULL, 0, NULL);
+INSERT INTO "public"."purchase_order_detail" VALUES (21, 9, 'PO20260401112304', 26, 25, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, 213.00, 426.00, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0, NULL, '2026-04-01 11:23:25', NULL, 0, NULL);
+INSERT INTO "public"."purchase_order_detail" VALUES (23, 10, 'PO20260401131157', NULL, NULL, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 25.000, 12.00, 300.00, NULL, NULL, NULL, NULL, 0.000, 0, '123', '2026-04-01 13:13:19', NULL, 0, NULL);
+INSERT INTO "public"."purchase_order_detail" VALUES (15, 7, 'PO20260330175159', NULL, NULL, 24, 'M024', '切削液', '水溶性 5L/桶', 'L', 231.000, 4.00, 924.00, NULL, NULL, NULL, NULL, 231.000, 2, '123', '2026-03-31 09:48:39', '2026-04-01 13:52:36', 0, NULL);
 
 -- ----------------------------
 -- Table structure for purchase_request
@@ -4131,7 +4165,9 @@ CREATE TABLE "public"."purchase_request_detail" (
   "created_at" timestamp(0),
   "updated_at" timestamp(0),
   "created_by" int8,
-  "updated_by" int8
+  "updated_by" int8,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" varchar(500) COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."purchase_request_detail"."id" IS '主键';
@@ -4158,30 +4194,32 @@ COMMENT ON COLUMN "public"."purchase_request_detail"."created_at" IS '创建时�
 COMMENT ON COLUMN "public"."purchase_request_detail"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."purchase_request_detail"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."purchase_request_detail"."updated_by" IS '更新人';
+COMMENT ON COLUMN "public"."purchase_request_detail"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."purchase_request_detail"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."purchase_request_detail" IS '采购申请明细表';
 
 -- ----------------------------
 -- Records of purchase_request_detail
 -- ----------------------------
-INSERT INTO "public"."purchase_request_detail" VALUES (5, 56, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:49:33', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (6, 57, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:51:01', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (7, 58, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:52:32', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (8, 59, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:53:24', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (9, 60, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:08:04', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (10, 61, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:09:29', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (11, 62, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:23:16', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (12, 63, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:25:56', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (13, 64, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:32:33', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (14, 65, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:37:26', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (15, 66, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:55:03', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (16, 67, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:55:28', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (17, 68, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 17:10:53', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (18, 69, NULL, NULL, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, NULL, NULL, NULL, NULL, 0.000, 0.000, 0, '模具 BXBJ2511510B01 缺料', '2026-03-31 14:33:49', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (19, 70, NULL, 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-03-31 14:35:17', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (20, 71, NULL, 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-03-31 14:38:35', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (26, 76, 'PR20260401085404', 25, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 2.000, 0.000, 2, NULL, '2026-04-01 08:54:14', '2026-04-01 11:23:25', 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (27, 79, 'PR20260401130112', 15, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-04-01 13:01:13', NULL, 1, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (28, 80, 'PR20260401130633', 15, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-04-01 13:06:33', NULL, 1, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (5, 56, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:49:33', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (6, 57, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:51:01', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (7, 58, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:52:32', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (8, 59, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 15:53:24', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (9, 60, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:08:04', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (10, 61, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:09:29', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (11, 62, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:23:16', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (12, 63, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:25:56', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (13, 64, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:32:33', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (14, 65, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:37:26', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (15, 66, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:55:03', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (16, 67, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 16:55:28', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (17, 68, NULL, 13, 24, NULL, '切削液', '水溶性 5L/桶', 'L', 11.000, NULL, NULL, 162, 'BXBJ2511510C01', 152, '侧板加强铁（3、折弯）', 0.000, 0.000, 0, NULL, '2026-03-30 17:10:53', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (18, 69, NULL, NULL, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, NULL, NULL, NULL, NULL, 0.000, 0.000, 0, '模具 BXBJ2511510B01 缺料', '2026-03-31 14:33:49', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (19, 70, NULL, 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-03-31 14:35:17', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (20, 71, NULL, 15, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-03-31 14:38:35', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (26, 76, 'PR20260401085404', 25, 23, NULL, '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 2.000, 0.000, 2, NULL, '2026-04-01 08:54:14', '2026-04-01 11:23:25', 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (27, 79, 'PR20260401130112', 15, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-04-01 13:01:13', NULL, 1, NULL, 0, NULL);
+INSERT INTO "public"."purchase_request_detail" VALUES (28, 80, 'PR20260401130633', 15, 23, 'M023', '球头铣刀R5', 'R5x60 2刃', 'PCS', 2.000, NULL, NULL, 161, 'BXBJ2511510B01', 151, '侧板加强铁（2、折弯）', 0.000, 0.000, 0, NULL, '2026-04-01 13:06:33', NULL, 1, NULL, 0, NULL);
 
 -- ----------------------------
 -- Table structure for quality_agreement
@@ -4281,7 +4319,9 @@ CREATE TABLE "public"."repair_order" (
   "overdue_level" int2 DEFAULT 0,
   "close_reason" varchar(500) COLLATE "pg_catalog"."default",
   "closed_at" timestamp(0),
-  "archived_at" timestamp(0)
+  "archived_at" timestamp(0),
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."repair_order"."id" IS '主键';
@@ -4322,46 +4362,48 @@ COMMENT ON COLUMN "public"."repair_order"."overdue_level" IS 'Overdue level';
 COMMENT ON COLUMN "public"."repair_order"."close_reason" IS 'Close reason';
 COMMENT ON COLUMN "public"."repair_order"."closed_at" IS 'Closed at';
 COMMENT ON COLUMN "public"."repair_order"."archived_at" IS 'Archived at';
+COMMENT ON COLUMN "public"."repair_order"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."repair_order"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."repair_order" IS '整修单主表';
 
 -- ----------------------------
 -- Records of repair_order
 -- ----------------------------
-INSERT INTO "public"."repair_order" VALUES (1, 'RP20260326153110742', 1, 54, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 15:31:11', '2026-03-26 15:31:15', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (2, 'RP20260326153120477', 1, 53, NULL, NULL, 1, NULL, '231', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-26 15:31:47', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 15:31:20', '2026-03-26 15:31:54', 1, 10, NULL, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (5, 'RP20260326162112291', 2, 55, 32, NULL, 1, NULL, '123', '/profile/upload/2026/03/26/50+约束条件_20260326162128A138.pdf', 1, 1, 2, 104, 10, NULL, '2026-03-26 16:21:42', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:21:12', '2026-03-26 16:29:23', 1, 10, 10, NULL, NULL, 'mold', 32, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (4, 'RP20260326160155135', 1, 54, NULL, NULL, 1, NULL, '32132', NULL, 3, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:01:55', '2026-03-26 16:29:25', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (3, 'RP20260326154230228', 1, 54, NULL, NULL, 1, NULL, '0020', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-26 15:42:41', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 15:42:30', '2026-03-26 16:29:26', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (9, 'RP20260326163058063', 1, 52, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:30:58', '2026-03-26 16:31:47', 1, 10, NULL, NULL, NULL, 'project', 52, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (11, 'RP20260326164953949', 1, 50, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-26 16:50:01', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:49:54', '2026-03-26 16:52:23', 1, 10, NULL, NULL, NULL, 'project', 50, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (10, 'RP20260326164621714', 1, 54, NULL, NULL, 1, NULL, '231', '/profile/upload/2026/03/26/工序+工艺路线_20260326164619A680.xlsx', 1, 1, 2, 104, 10, NULL, '2026-03-26 16:49:11', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:46:22', '2026-03-26 16:52:25', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (8, 'RP20260326163037098', 1, 54, NULL, NULL, 1, NULL, '草稿-审批退回', NULL, 1, 1, 1, 104, 10, NULL, '2026-03-26 16:37:57', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:30:37', '2026-03-26 16:52:27', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (7, 'RP20260326163019317', 1, 54, NULL, NULL, 1, NULL, '草稿-审批通过', '/profile/upload/2026/03/26/50+约束条件_20260326163018A554.pdf', 1, 1, 5, 104, 10, NULL, '2026-03-26 16:38:11', NULL, '2026-03-26 16:43:24', '2026-03-26 16:43:24', 0, 1, NULL, '2026-03-26 16:30:19', '2026-03-26 16:52:28', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'archive', 0, NULL, NULL, '2026-03-26 16:43:24');
-INSERT INTO "public"."repair_order" VALUES (6, 'RP20260326163000144', 1, 55, NULL, NULL, 1, NULL, '草稿', NULL, 1, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:30:00', '2026-03-26 16:52:30', 1, 10, NULL, NULL, NULL, 'project', 55, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (19, 'RP20260327150505245', 3, 53, 28, 60, 2, '7', '4554', NULL, 3, 2, 6, 101, 12, '100', NULL, '2026-03-27 15:04:59', NULL, NULL, 0, NULL, NULL, '2026-03-27 15:05:05', '2026-03-27 15:05:47', 1, 1, NULL, NULL, NULL, 'part', 60, 'purchase', 'closed', 0, '46', '2026-03-27 15:05:31', NULL);
-INSERT INTO "public"."repair_order" VALUES (21, 'RP20260327154503334', 1, 54, NULL, NULL, 1, NULL, '21', '/profile/upload/2026/03/27/50+约束条件_20260327154458A029.pdf,/profile/upload/2026/03/27/工序+工艺路线_20260327161945A070.xlsx', 1, 1, 2, 100, 2, NULL, '2026-03-27 15:45:17', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 15:45:03', '2026-03-27 16:19:57', 1, 1, 1, NULL, NULL, 'project', 54, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (18, 'RP20260326173654205', 1, 55, NULL, NULL, 1, NULL, '11', NULL, 1, 1, 5, 101, 12, NULL, '2026-03-26 17:37:00', NULL, '2026-03-26 17:37:11', '2026-03-26 17:37:11', 0, 1, NULL, '2026-03-26 17:36:54', '2026-03-27 14:35:03', 1, 1, NULL, NULL, NULL, 'project', 55, 'design', 'archive', 0, NULL, NULL, '2026-03-26 17:37:11');
-INSERT INTO "public"."repair_order" VALUES (20, 'RP20260327154359565', 1, 54, NULL, NULL, 1, NULL, '21', '/profile/upload/2026/03/27/50+约束条件_20260327154352A043.pdf', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 15:44:00', '2026-03-27 15:44:40', 1, 1, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (17, 'RP20260326165440334', 3, 55, 32, 64, 5, NULL, '草稿-审核通过-关闭', '/profile/upload/2026/03/27/50+约束条件_20260327144811A099.pdf', 1, 1, 6, 104, 10, NULL, '2026-03-26 16:54:53', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:54:40', '2026-03-27 15:44:41', 1, 10, 1, NULL, NULL, 'part', 64, 'design', 'closed', 0, '关闭', '2026-03-26 16:58:34', NULL);
-INSERT INTO "public"."repair_order" VALUES (22, 'RP20260327162008383', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/工序+工艺路线_20260327162007A634.xlsx', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:20:08', '2026-03-27 16:20:22', 1, 1, NULL, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (16, 'RP20260326165424397', 1, 50, NULL, NULL, 3, NULL, '草稿-审核通过-整改-验收退回', NULL, 1, 1, 6, 104, 10, NULL, '2026-03-26 16:55:01', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:54:24', '2026-03-27 15:44:43', 1, 10, 1, NULL, NULL, 'project', 50, 'design', 'closed', 0, '23', '2026-03-27 14:38:55', NULL);
-INSERT INTO "public"."repair_order" VALUES (15, 'RP20260326165415815', 2, 50, 11, NULL, 1, NULL, '草稿-审核通过-整改-验收通过', NULL, 1, 1, 5, 104, 10, NULL, '2026-03-26 16:55:08', NULL, '2026-03-26 16:58:06', '2026-03-26 16:58:06', 0, 1, NULL, '2026-03-26 16:54:16', '2026-03-27 15:44:46', 1, 10, NULL, NULL, NULL, 'mold', 11, 'design', 'archive', 0, NULL, NULL, '2026-03-26 16:58:06');
-INSERT INTO "public"."repair_order" VALUES (28, 'RP20260327163933305', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327163927A533.pdf,/profile/upload/2026/03/27/成本核算 2026.01.20_20260327164015A640.xlsx', 1, 1, 1, 101, 2, NULL, '2026-03-27 16:39:44', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:39:33', '2026-03-27 16:58:47', 1, 1, 1, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (12, 'RP20260326165311686', 1, 55, NULL, NULL, 1, NULL, '草稿测试', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-27 15:06:42', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:53:12', '2026-03-27 15:44:46', 1, 10, NULL, NULL, NULL, 'project', 55, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (13, 'RP20260326165325018', 1, 54, NULL, NULL, 3, NULL, '草稿-审核通过', NULL, 1, 1, 3, 101, 2, NULL, '2026-03-26 16:55:44', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:53:25', '2026-03-27 15:44:46', 1, 10, 1, NULL, NULL, 'project', 54, 'design', 'process_design', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (14, 'RP20260326165340798', 2, 54, 30, NULL, 3, NULL, '草稿-审核退回98498', NULL, 1, 1, 1, 104, 10, NULL, '2026-03-26 16:55:25', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:53:41', '2026-03-27 15:44:46', 1, 10, 1, NULL, NULL, 'mold', 30, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (23, 'RP20260327162035577', 1, 54, NULL, NULL, 2, NULL, '123', '/profile/upload/2026/03/27/APS算法演进_20260327162032A037.txt', 1, 1, 2, 100, 2, NULL, '2026-03-27 16:20:56', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:20:36', '2026-03-27 16:21:30', 1, 1, NULL, NULL, NULL, 'project', 54, 'purchase', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (27, 'RP20260327163646886', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327163757A725.pdf', 1, 1, 2, 102, 2, NULL, '2026-03-27 16:38:10', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:36:47', '2026-03-27 16:39:19', 1, 1, 1, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (26, 'RP20260327163557468', 1, 53, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 2, 101, 2, NULL, '2026-03-27 16:36:13', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:35:57', '2026-03-27 16:36:40', 1, 1, NULL, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (29, 'RP20260327165900795', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327165853A318.pdf', 1, 1, 3, 100, 2, NULL, '2026-03-27 16:59:10', '2026-03-19 00:00:00', NULL, NULL, 0, NULL, NULL, '2026-03-27 16:59:01', '2026-03-27 16:59:56', 0, 1, 1, NULL, NULL, 'project', 53, 'design', 'process_design', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (25, 'RP20260327162551464', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327162549A309.pdf', 1, 1, 2, 100, 2, NULL, '2026-03-27 16:26:09', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:25:51', '2026-03-27 16:39:20', 1, 1, NULL, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (24, 'RP20260327162136051', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/工序+工艺路线_20260327162505A616.xlsx', 1, 1, 2, 100, 2, NULL, '2026-03-27 16:21:46', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:21:36', '2026-03-27 16:39:22', 1, 1, 1, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (31, 'RP20260327172356827', 1, 53, NULL, NULL, 1, NULL, '1231', '/profile/upload/2026/03/27/工序+工艺路线_20260327172350A739.xlsx,/profile/upload/2026/03/27/管理系统（人员与工作日历）_20260327172350A605.xlsx', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:23:57', NULL, 0, 1, NULL, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (30, 'RP20260327170921610', 1, 53, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 3, 100, 2, NULL, '2026-03-27 17:09:49', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:09:22', '2026-03-27 17:10:01', 0, 1, NULL, NULL, NULL, 'project', 53, 'design', 'process_design', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (32, 'RP20260327173702863', 1, 53, NULL, NULL, 1, NULL, '231', '/profile/upload/2026/03/27/工序+工艺路线_20260327173659A066.xlsx,/profile/upload/2026/03/27/成本核算 2026.01.20_20260327173659A451.xlsx,/profile/upload/2026/03/27/JVS智能排产V2.5.X(2)(1)(1)(2)(1)_20260327173659A640.pdf', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:37:03', NULL, 0, 1, NULL, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (33, 'RP20260327174620466', 1, 54, NULL, NULL, 1, NULL, '213', '/profile/upload/2026/03/27/排产信息表_20260327174616A864.png', 1, 1, 6, 100, 2, NULL, '2026-03-27 17:46:52', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:46:20', '2026-03-27 17:48:06', 0, 1, NULL, NULL, NULL, 'project', 54, 'design', 'closed', 0, '3123', '2026-03-27 17:48:06', NULL);
-INSERT INTO "public"."repair_order" VALUES (34, 'RJ20260330160902171', 1, 91, NULL, NULL, 1, NULL, '由项目管理模块发起的项目级整修需求', NULL, 1, 1, 1, 101, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-30 16:09:02', NULL, 0, 1, NULL, NULL, NULL, 'project', 91, 'design', 'draft', 0, NULL, NULL, NULL);
-INSERT INTO "public"."repair_order" VALUES (35, 'RJ20260330162131052', 1, 90, NULL, NULL, 1, NULL, '由项目管理模块发起的项目级整修需求', NULL, 1, 1, 1, 101, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-30 16:21:31', NULL, 0, 1, NULL, NULL, NULL, 'project', 90, 'design', 'draft', 0, NULL, NULL, NULL);
+INSERT INTO "public"."repair_order" VALUES (1, 'RP20260326153110742', 1, 54, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 15:31:11', '2026-03-26 15:31:15', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (2, 'RP20260326153120477', 1, 53, NULL, NULL, 1, NULL, '231', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-26 15:31:47', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 15:31:20', '2026-03-26 15:31:54', 1, 10, NULL, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (5, 'RP20260326162112291', 2, 55, 32, NULL, 1, NULL, '123', '/profile/upload/2026/03/26/50+约束条件_20260326162128A138.pdf', 1, 1, 2, 104, 10, NULL, '2026-03-26 16:21:42', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:21:12', '2026-03-26 16:29:23', 1, 10, 10, NULL, NULL, 'mold', 32, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (4, 'RP20260326160155135', 1, 54, NULL, NULL, 1, NULL, '32132', NULL, 3, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:01:55', '2026-03-26 16:29:25', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (3, 'RP20260326154230228', 1, 54, NULL, NULL, 1, NULL, '0020', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-26 15:42:41', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 15:42:30', '2026-03-26 16:29:26', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (9, 'RP20260326163058063', 1, 52, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:30:58', '2026-03-26 16:31:47', 1, 10, NULL, NULL, NULL, 'project', 52, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (11, 'RP20260326164953949', 1, 50, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-26 16:50:01', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:49:54', '2026-03-26 16:52:23', 1, 10, NULL, NULL, NULL, 'project', 50, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (10, 'RP20260326164621714', 1, 54, NULL, NULL, 1, NULL, '231', '/profile/upload/2026/03/26/工序+工艺路线_20260326164619A680.xlsx', 1, 1, 2, 104, 10, NULL, '2026-03-26 16:49:11', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:46:22', '2026-03-26 16:52:25', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (8, 'RP20260326163037098', 1, 54, NULL, NULL, 1, NULL, '草稿-审批退回', NULL, 1, 1, 1, 104, 10, NULL, '2026-03-26 16:37:57', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:30:37', '2026-03-26 16:52:27', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (7, 'RP20260326163019317', 1, 54, NULL, NULL, 1, NULL, '草稿-审批通过', '/profile/upload/2026/03/26/50+约束条件_20260326163018A554.pdf', 1, 1, 5, 104, 10, NULL, '2026-03-26 16:38:11', NULL, '2026-03-26 16:43:24', '2026-03-26 16:43:24', 0, 1, NULL, '2026-03-26 16:30:19', '2026-03-26 16:52:28', 1, 10, NULL, NULL, NULL, 'project', 54, 'design', 'archive', 0, NULL, NULL, '2026-03-26 16:43:24', 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (6, 'RP20260326163000144', 1, 55, NULL, NULL, 1, NULL, '草稿', NULL, 1, 1, 1, 104, 10, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:30:00', '2026-03-26 16:52:30', 1, 10, NULL, NULL, NULL, 'project', 55, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (19, 'RP20260327150505245', 3, 53, 28, 60, 2, '7', '4554', NULL, 3, 2, 6, 101, 12, '100', NULL, '2026-03-27 15:04:59', NULL, NULL, 0, NULL, NULL, '2026-03-27 15:05:05', '2026-03-27 15:05:47', 1, 1, NULL, NULL, NULL, 'part', 60, 'purchase', 'closed', 0, '46', '2026-03-27 15:05:31', NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (21, 'RP20260327154503334', 1, 54, NULL, NULL, 1, NULL, '21', '/profile/upload/2026/03/27/50+约束条件_20260327154458A029.pdf,/profile/upload/2026/03/27/工序+工艺路线_20260327161945A070.xlsx', 1, 1, 2, 100, 2, NULL, '2026-03-27 15:45:17', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 15:45:03', '2026-03-27 16:19:57', 1, 1, 1, NULL, NULL, 'project', 54, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (18, 'RP20260326173654205', 1, 55, NULL, NULL, 1, NULL, '11', NULL, 1, 1, 5, 101, 12, NULL, '2026-03-26 17:37:00', NULL, '2026-03-26 17:37:11', '2026-03-26 17:37:11', 0, 1, NULL, '2026-03-26 17:36:54', '2026-03-27 14:35:03', 1, 1, NULL, NULL, NULL, 'project', 55, 'design', 'archive', 0, NULL, NULL, '2026-03-26 17:37:11', 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (20, 'RP20260327154359565', 1, 54, NULL, NULL, 1, NULL, '21', '/profile/upload/2026/03/27/50+约束条件_20260327154352A043.pdf', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 15:44:00', '2026-03-27 15:44:40', 1, 1, NULL, NULL, NULL, 'project', 54, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (17, 'RP20260326165440334', 3, 55, 32, 64, 5, NULL, '草稿-审核通过-关闭', '/profile/upload/2026/03/27/50+约束条件_20260327144811A099.pdf', 1, 1, 6, 104, 10, NULL, '2026-03-26 16:54:53', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:54:40', '2026-03-27 15:44:41', 1, 10, 1, NULL, NULL, 'part', 64, 'design', 'closed', 0, '关闭', '2026-03-26 16:58:34', NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (22, 'RP20260327162008383', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/工序+工艺路线_20260327162007A634.xlsx', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:20:08', '2026-03-27 16:20:22', 1, 1, NULL, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (16, 'RP20260326165424397', 1, 50, NULL, NULL, 3, NULL, '草稿-审核通过-整改-验收退回', NULL, 1, 1, 6, 104, 10, NULL, '2026-03-26 16:55:01', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:54:24', '2026-03-27 15:44:43', 1, 10, 1, NULL, NULL, 'project', 50, 'design', 'closed', 0, '23', '2026-03-27 14:38:55', NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (15, 'RP20260326165415815', 2, 50, 11, NULL, 1, NULL, '草稿-审核通过-整改-验收通过', NULL, 1, 1, 5, 104, 10, NULL, '2026-03-26 16:55:08', NULL, '2026-03-26 16:58:06', '2026-03-26 16:58:06', 0, 1, NULL, '2026-03-26 16:54:16', '2026-03-27 15:44:46', 1, 10, NULL, NULL, NULL, 'mold', 11, 'design', 'archive', 0, NULL, NULL, '2026-03-26 16:58:06', 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (28, 'RP20260327163933305', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327163927A533.pdf,/profile/upload/2026/03/27/成本核算 2026.01.20_20260327164015A640.xlsx', 1, 1, 1, 101, 2, NULL, '2026-03-27 16:39:44', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:39:33', '2026-03-27 16:58:47', 1, 1, 1, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (12, 'RP20260326165311686', 1, 55, NULL, NULL, 1, NULL, '草稿测试', NULL, 1, 1, 2, 104, 10, NULL, '2026-03-27 15:06:42', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:53:12', '2026-03-27 15:44:46', 1, 10, NULL, NULL, NULL, 'project', 55, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (13, 'RP20260326165325018', 1, 54, NULL, NULL, 3, NULL, '草稿-审核通过', NULL, 1, 1, 3, 101, 2, NULL, '2026-03-26 16:55:44', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:53:25', '2026-03-27 15:44:46', 1, 10, 1, NULL, NULL, 'project', 54, 'design', 'process_design', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (14, 'RP20260326165340798', 2, 54, 30, NULL, 3, NULL, '草稿-审核退回98498', NULL, 1, 1, 1, 104, 10, NULL, '2026-03-26 16:55:25', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-26 16:53:41', '2026-03-27 15:44:46', 1, 10, 1, NULL, NULL, 'mold', 30, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (23, 'RP20260327162035577', 1, 54, NULL, NULL, 2, NULL, '123', '/profile/upload/2026/03/27/APS算法演进_20260327162032A037.txt', 1, 1, 2, 100, 2, NULL, '2026-03-27 16:20:56', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:20:36', '2026-03-27 16:21:30', 1, 1, NULL, NULL, NULL, 'project', 54, 'purchase', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (27, 'RP20260327163646886', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327163757A725.pdf', 1, 1, 2, 102, 2, NULL, '2026-03-27 16:38:10', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:36:47', '2026-03-27 16:39:19', 1, 1, 1, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (26, 'RP20260327163557468', 1, 53, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 2, 101, 2, NULL, '2026-03-27 16:36:13', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:35:57', '2026-03-27 16:36:40', 1, 1, NULL, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (29, 'RP20260327165900795', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327165853A318.pdf', 1, 1, 3, 100, 2, NULL, '2026-03-27 16:59:10', '2026-03-19 00:00:00', NULL, NULL, 0, NULL, NULL, '2026-03-27 16:59:01', '2026-03-27 16:59:56', 0, 1, 1, NULL, NULL, 'project', 53, 'design', 'process_design', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (25, 'RP20260327162551464', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/50+约束条件_20260327162549A309.pdf', 1, 1, 2, 100, 2, NULL, '2026-03-27 16:26:09', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:25:51', '2026-03-27 16:39:20', 1, 1, NULL, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (24, 'RP20260327162136051', 1, 53, NULL, NULL, 1, NULL, '123', '/profile/upload/2026/03/27/工序+工艺路线_20260327162505A616.xlsx', 1, 1, 2, 100, 2, NULL, '2026-03-27 16:21:46', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 16:21:36', '2026-03-27 16:39:22', 1, 1, 1, NULL, NULL, 'project', 53, 'design', 'approve', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (31, 'RP20260327172356827', 1, 53, NULL, NULL, 1, NULL, '1231', '/profile/upload/2026/03/27/工序+工艺路线_20260327172350A739.xlsx,/profile/upload/2026/03/27/管理系统（人员与工作日历）_20260327172350A605.xlsx', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:23:57', NULL, 0, 1, NULL, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (30, 'RP20260327170921610', 1, 53, NULL, NULL, 1, NULL, '123', NULL, 1, 1, 3, 100, 2, NULL, '2026-03-27 17:09:49', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:09:22', '2026-03-27 17:10:01', 0, 1, NULL, NULL, NULL, 'project', 53, 'design', 'process_design', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (32, 'RP20260327173702863', 1, 53, NULL, NULL, 1, NULL, '231', '/profile/upload/2026/03/27/工序+工艺路线_20260327173659A066.xlsx,/profile/upload/2026/03/27/成本核算 2026.01.20_20260327173659A451.xlsx,/profile/upload/2026/03/27/JVS智能排产V2.5.X(2)(1)(1)(2)(1)_20260327173659A640.pdf', 1, 1, 1, 100, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:37:03', NULL, 0, 1, NULL, NULL, NULL, 'project', 53, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (33, 'RP20260327174620466', 1, 54, NULL, NULL, 1, NULL, '213', '/profile/upload/2026/03/27/排产信息表_20260327174616A864.png', 1, 1, 6, 100, 2, NULL, '2026-03-27 17:46:52', NULL, NULL, NULL, 0, NULL, NULL, '2026-03-27 17:46:20', '2026-03-27 17:48:06', 0, 1, NULL, NULL, NULL, 'project', 54, 'design', 'closed', 0, '3123', '2026-03-27 17:48:06', NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (34, 'RJ20260330160902171', 1, 91, NULL, NULL, 1, NULL, '由项目管理模块发起的项目级整修需求', NULL, 1, 1, 1, 101, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-30 16:09:02', NULL, 0, 1, NULL, NULL, NULL, 'project', 91, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
+INSERT INTO "public"."repair_order" VALUES (35, 'RJ20260330162131052', 1, 90, NULL, NULL, 1, NULL, '由项目管理模块发起的项目级整修需求', NULL, 1, 1, 1, 101, 2, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, '2026-03-30 16:21:31', NULL, 0, 1, NULL, NULL, NULL, 'project', 90, 'design', 'draft', 0, NULL, NULL, NULL, 0, NULL);
 
 -- ----------------------------
 -- Table structure for repair_order_acceptance
@@ -5148,6 +5190,11 @@ INSERT INTO "public"."sys_logininfor" VALUES (221, 'admin', '', '未知', 'Edge 
 INSERT INTO "public"."sys_logininfor" VALUES (222, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-01 16:02:48');
 INSERT INTO "public"."sys_logininfor" VALUES (223, 'admin', '', '未知', 'Edge 146', 'Windows 10', '1', '验证码已失效', '2026-04-01 16:08:33');
 INSERT INTO "public"."sys_logininfor" VALUES (224, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-01 16:08:39');
+INSERT INTO "public"."sys_logininfor" VALUES (225, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-01 17:49:28');
+INSERT INTO "public"."sys_logininfor" VALUES (226, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-02 08:31:30');
+INSERT INTO "public"."sys_logininfor" VALUES (227, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-02 09:47:00');
+INSERT INTO "public"."sys_logininfor" VALUES (228, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-02 10:59:24');
+INSERT INTO "public"."sys_logininfor" VALUES (229, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-02 13:02:13');
 
 -- ----------------------------
 -- Table structure for sys_menu
@@ -5477,6 +5524,12 @@ INSERT INTO "public"."sys_menu" VALUES (2303, '仓库修改', 2300, 3, '#', '', 
 INSERT INTO "public"."sys_menu" VALUES (2304, '仓库删除', 2300, 4, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:warehouse:remove', '#', 'admin', '2026-03-30 08:47:01', '', NULL, '');
 INSERT INTO "public"."sys_menu" VALUES (5000, '仓储管理', 0, 5, 'warehouse', NULL, '', 'WarehouseDir', 1, 0, 'M', '0', '0', '', 'warehouse', 'admin', '2026-03-23 13:41:59', '', NULL, '仓储管理目录');
 INSERT INTO "public"."sys_menu" VALUES (6090, '生产驾驶舱', 6000, 3, 'dashboard', 'production/dashboard/index', NULL, 'ProductionDashboard', 1, 0, 'C', '0', '0', 'production:workOrder:list', 'dashboard', 'admin', '2026-04-01 16:11:33', 'admin', '2026-04-01 16:11:33', '生产驾驶舱菜单');
+INSERT INTO "public"."sys_menu" VALUES (6091, '组装管理', 6000, 5, 'assembly', 'system/assembly/index', NULL, 'Assembly', 1, 0, 'C', '0', '0', 'system:assembly:list', 'setting', 'admin', '2026-04-02 13:29:14', '', NULL, '第三阶段组装管理菜单');
+INSERT INTO "public"."sys_menu" VALUES (6095, '组装删除', 6091, 4, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:assembly:remove', '#', 'admin', '2026-04-02 13:30:32', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (6096, '组装执行', 6091, 5, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:assembly:execute', '#', 'admin', '2026-04-02 13:30:32', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (6094, '组装修改', 6091, 3, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:assembly:edit', '#', 'admin', '2026-04-02 13:30:32', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (6093, '组装新增', 6091, 2, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:assembly:add', '#', 'admin', '2026-04-02 13:30:32', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (6092, '组装查询', 6091, 1, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:assembly:query', '#', 'admin', '2026-04-02 13:30:32', '', NULL, '');
 
 -- ----------------------------
 -- Table structure for sys_mold
@@ -15828,6 +15881,127 @@ INSERT INTO "public"."sys_oper_log" VALUES (903, '零件管理', 6, 'module_admi
     }
   }
 }', '{"code": 200, "msg": "导入成功", "data": {"totalCount": 34, "createCount": 34, "updateCount": 0}, "success": true, "time": "2026-04-01T17:39:10.364161"}', 0, '', '2026-04-01 17:39:10', 599);
+INSERT INTO "public"."sys_oper_log" VALUES (904, 'BOM 管理', 1, 'module_admin.controller.bom_controller.add_system_bom()', 'POST', 1, 'admin', '生产2部', '/dev-api/system/bom', '', '未知', '{
+  "json_body": {
+    "bomNo": "BOM001",
+    "moldId": 208,
+    "partId": 232,
+    "materialId": 24,
+    "materialName": "切削液",
+    "specification": "水溶性 5L/桶",
+    "quantity": 1,
+    "unit": "L",
+    "stockQuantity": 231,
+    "isPurchased": 0
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-02T09:12:12.224096"}', 0, '', '2026-04-02 09:12:12', 304);
+INSERT INTO "public"."sys_oper_log" VALUES (905, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 232,
+    "moldId": 208,
+    "moldNo": "BXBJ2511510C01",
+    "partNo": "UP-01",
+    "partName": "上模座",
+    "processId": "16",
+    "processName": "研磨路线",
+    "category": null,
+    "material": "45#",
+    "weight": 545.44,
+    "dimension": "1150 x 1060 x 57",
+    "hardness": null,
+    "length": 1150,
+    "width": 1060,
+    "height": 57,
+    "quantity": 1,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-02T09:12:51.318368"}', 0, '', '2026-04-02 09:12:51', 14);
+INSERT INTO "public"."sys_oper_log" VALUES (906, '工单管理', 1, 'module_admin.controller.work_order_controller.generate_work_order()', 'POST', 1, 'admin', '生产2部', '/dev-api/production/workOrder/generate', '', '未知', '{
+  "json_body": {
+    "partIds": [
+      232
+    ]
+  }
+}', '{"code": 200, "msg": "生成成功", "data": {"generatedPartCount": 1, "generatedWorkOrderCount": 3}, "success": true, "time": "2026-04-02T09:13:06.461685"}', 0, '', '2026-04-02 09:13:06', 45);
+INSERT INTO "public"."sys_oper_log" VALUES (907, '试模记录', 1, 'module_admin.controller.trial_mold_controller.add_trial_mold()', 'POST', 1, 'admin', '生产2部', '/dev-api/trialMold', '', '未知', '{
+  "json_body": {
+    "moldId": 208,
+    "moldNo": "BXBJ2511510C01",
+    "moldName": "侧板加强铁（3、折弯）",
+    "trialType": "first",
+    "trialQuantity": 0
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-02T13:32:00.574883"}', 0, '', '2026-04-02 13:32:01', 317);
+INSERT INTO "public"."sys_oper_log" VALUES (908, '试模记录', 2, 'module_admin.controller.trial_mold_controller.start_trial()', 'PUT', 1, 'admin', '生产2部', '/dev-api/trialMold/1/start', '', '未知', '{
+  "path_params": {
+    "trial_id": "1"
+  }
+}', '{"code": 200, "msg": "操作成功", "success": true, "time": "2026-04-02T13:32:04.849405"}', 0, '', '2026-04-02 13:32:05', 26);
+INSERT INTO "public"."sys_oper_log" VALUES (909, '试模记录', 2, 'module_admin.controller.trial_mold_controller.complete_trial()', 'PUT', 1, 'admin', '生产2部', '/dev-api/trialMold/1/complete', '', '未知', '{
+  "path_params": {
+    "trial_id": "1"
+  },
+  "json_body": {
+    "passed": true,
+    "trialResult": "123"
+  }
+}', '{"code": 200, "msg": "操作成功", "data": {}, "success": true, "time": "2026-04-02T13:32:10.048840"}', 0, '', '2026-04-02 13:32:10', 16);
+INSERT INTO "public"."sys_oper_log" VALUES (910, '交付记录', 1, 'module_admin.controller.trial_mold_controller.add_delivery()', 'POST', 1, 'admin', '生产2部', '/dev-api/delivery', '', '未知', '{
+  "json_body": {
+    "moldId": 208,
+    "moldNo": "BXBJ2511510C01",
+    "moldName": "侧板加强铁（3、折弯）",
+    "contractNo": "213",
+    "deliveryType": "full"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-02T13:32:23.385115"}', 0, '', '2026-04-02 13:32:23', 10);
+INSERT INTO "public"."sys_oper_log" VALUES (911, '交付记录', 2, 'module_admin.controller.trial_mold_controller.deliver()', 'PUT', 1, 'admin', '生产2部', '/dev-api/delivery/1/deliver', '', '未知', '{
+  "path_params": {
+    "delivery_id": "1"
+  }
+}', '{"code": 200, "msg": "操作成功", "success": true, "time": "2026-04-02T13:32:27.563845"}', 0, '', '2026-04-02 13:32:28', 19);
+INSERT INTO "public"."sys_oper_log" VALUES (912, '交付记录', 2, 'module_admin.controller.trial_mold_controller.receive()', 'PUT', 1, 'admin', '生产2部', '/dev-api/delivery/1/receive', '', '未知', '{
+  "path_params": {
+    "delivery_id": "1"
+  },
+  "query_params": {
+    "acceptance_result": "1",
+    "acceptance_remark": ""
+  }
+}', '{"code": 200, "msg": "操作成功", "success": true, "time": "2026-04-02T13:32:30.297275"}', 0, '', '2026-04-02 13:32:30', 21);
+INSERT INTO "public"."sys_oper_log" VALUES (913, '零件齐套检查', 1, 'module_admin.controller.part_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/part/check/execute/206', '', '未知', '{
+  "path_params": {
+    "mold_id": "206"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 30, "check_no": "PC20260402133236"}, "success": true, "time": "2026-04-02T13:32:36.811282"}', 0, '', '2026-04-02 13:32:37', 26);
+INSERT INTO "public"."sys_oper_log" VALUES (914, '组装管理', 1, 'module_admin.controller.assembly_controller.add_system_assembly()', 'POST', 1, 'admin', '生产2部', '/dev-api/system/assembly', '', '未知', '{
+  "json_body": {
+    "assemblyName": "BXBJ2511510A01-侧板加强铁（1、落料模）-组装",
+    "moldId": 206,
+    "moldNo": "BXBJ2511510A01",
+    "moldName": "侧板加强铁（1、落料模）",
+    "priority": 0
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-02T13:32:45.393235"}', 0, '', '2026-04-02 13:32:45', 19);
+INSERT INTO "public"."sys_oper_log" VALUES (915, 'ç»„è£…ç®¡ç†', 2, 'module_admin.controller.assembly_controller.start_system_assembly()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/assembly/1/start', '', '未知', '{
+  "path_params": {
+    "assembly_id": "1"
+  }
+}', '{"code": 200, "msg": "æ“ä½œæˆåŠŸ", "success": true, "time": "2026-04-02T13:32:48.968287"}', 0, '', '2026-04-02 13:32:49', 18);
+INSERT INTO "public"."sys_oper_log" VALUES (916, 'ç»„è£…ç®¡ç†', 2, 'module_admin.controller.assembly_controller.complete_system_assembly()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/assembly/1/complete', '', '未知', '{
+  "path_params": {
+    "assembly_id": "1"
+  }
+}', '{"code": 200, "msg": "æ“ä½œæˆåŠŸ", "success": true, "time": "2026-04-02T13:32:50.267293"}', 0, '', '2026-04-02 13:32:50', 17);
+INSERT INTO "public"."sys_oper_log" VALUES (917, '试模记录', 1, 'module_admin.controller.trial_mold_controller.add_trial_mold()', 'POST', 1, 'admin', '生产2部', '/dev-api/trialMold', '', '未知', '{
+  "json_body": {
+    "moldId": 206,
+    "moldNo": "BXBJ2511510A01",
+    "moldName": "侧板加强铁（1、落料模）",
+    "trialType": "modify",
+    "trialQuantity": 0
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-02T13:32:57.699039"}', 0, '', '2026-04-02 13:32:58', 8);
 
 -- ----------------------------
 -- Table structure for sys_post
@@ -16173,6 +16347,18 @@ INSERT INTO "public"."sys_role_menu" VALUES (1, 6000);
 INSERT INTO "public"."sys_role_menu" VALUES (2, 6000);
 INSERT INTO "public"."sys_role_menu" VALUES (1, 6090);
 INSERT INTO "public"."sys_role_menu" VALUES (2, 6090);
+INSERT INTO "public"."sys_role_menu" VALUES (1, 6091);
+INSERT INTO "public"."sys_role_menu" VALUES (1, 6092);
+INSERT INTO "public"."sys_role_menu" VALUES (1, 6093);
+INSERT INTO "public"."sys_role_menu" VALUES (1, 6094);
+INSERT INTO "public"."sys_role_menu" VALUES (1, 6095);
+INSERT INTO "public"."sys_role_menu" VALUES (1, 6096);
+INSERT INTO "public"."sys_role_menu" VALUES (2, 6091);
+INSERT INTO "public"."sys_role_menu" VALUES (2, 6092);
+INSERT INTO "public"."sys_role_menu" VALUES (2, 6093);
+INSERT INTO "public"."sys_role_menu" VALUES (2, 6094);
+INSERT INTO "public"."sys_role_menu" VALUES (2, 6095);
+INSERT INTO "public"."sys_role_menu" VALUES (2, 6096);
 
 -- ----------------------------
 -- Table structure for sys_user
@@ -16235,7 +16421,7 @@ INSERT INTO "public"."sys_user" VALUES (10, 104, 'repair_init_01', '整修发起
 INSERT INTO "public"."sys_user" VALUES (11, 104, 'repair_approver_01', '整修审批测试', '00', 'repair_approver_01@qdfactory.com', '15800000011', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 16:55:59', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-审批人');
 INSERT INTO "public"."sys_user" VALUES (12, 101, 'repair_handler_01', '整修改改测试', '00', 'repair_handler_01@qdfactory.com', '15800000012', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 16:57:05', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-整改人');
 INSERT INTO "public"."sys_user" VALUES (13, 105, 'repair_accept_01', '整修验收测试', '00', 'repair_accept_01@qdfactory.com', '15800000013', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 17:36:22', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-验收人');
-INSERT INTO "public"."sys_user" VALUES (1, 103, 'admin', '超级管理员', '00', 'niangao@163.com', '15888888888', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-04-01 16:08:39', '2026-03-23 10:31:18', 'admin', '2026-03-23 10:31:18', '', NULL, '管理员');
+INSERT INTO "public"."sys_user" VALUES (1, 103, 'admin', '超级管理员', '00', 'niangao@163.com', '15888888888', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-04-02 13:02:13', '2026-03-23 10:31:18', 'admin', '2026-03-23 10:31:18', '', NULL, '管理员');
 
 -- ----------------------------
 -- Table structure for sys_user_post
@@ -16323,7 +16509,10 @@ CREATE TABLE "public"."trial_mold" (
   "updated_at" timestamp(6),
   "is_deleted" int2,
   "created_by" int8,
-  "updated_by" int8
+  "updated_by" int8,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default",
+  "trial_result" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."trial_mold"."id" IS '主键';
@@ -16351,11 +16540,16 @@ COMMENT ON COLUMN "public"."trial_mold"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."trial_mold"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."trial_mold"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."trial_mold"."updated_by" IS '更新人';
+COMMENT ON COLUMN "public"."trial_mold"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."trial_mold"."design_change_impact_note" IS '设计变更影响说明';
+COMMENT ON COLUMN "public"."trial_mold"."trial_result" IS '试模结果/问题描述';
 COMMENT ON TABLE "public"."trial_mold" IS '试模记录表';
 
 -- ----------------------------
 -- Records of trial_mold
 -- ----------------------------
+INSERT INTO "public"."trial_mold" VALUES (1, 'TM20260402133200', 208, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 'first', NULL, NULL, 0, NULL, 'completed', NULL, NULL, NULL, 1, '超级管理员', 1, '超级管理员', '2026-04-02 13:32:10.035315', NULL, '2026-04-02 13:32:00.558849', '2026-04-02 13:32:10.035315', 0, 1, NULL, 0, NULL, '123');
+INSERT INTO "public"."trial_mold" VALUES (2, 'TM20260402133257', 206, 'BXBJ2511510A01', '侧板加强铁（1、落料模）', 'modify', NULL, NULL, 0, NULL, 'pending', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '2026-04-02 13:32:57.691645', NULL, 0, 1, NULL, 0, NULL, NULL);
 
 -- ----------------------------
 -- Table structure for warehouse
@@ -16734,6 +16928,9 @@ COMMENT ON TABLE "public"."work_order" IS '工单表';
 -- ----------------------------
 -- Records of work_order
 -- ----------------------------
+INSERT INTO "public"."work_order" VALUES (4, 'WO202604020001', NULL, NULL, 208, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 232, 'UP-01', '上模座', 9, 'OP007', '放电加工', NULL, NULL, NULL, NULL, NULL, 1.000, 0.000, 0.000, 0.000, 0, 3, NULL, NULL, NULL, NULL, 1.50, NULL, 0, NULL, '2026-04-02 09:13:06', NULL, 0, 1, NULL, 16, '研磨路线', 1, NULL, 'part_process', 0, 'BOM001', NULL, NULL, 0, NULL, NULL, 0, NULL, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, 0.000, 0.000, 0.000);
+INSERT INTO "public"."work_order" VALUES (5, 'WO202604020002', NULL, NULL, 208, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 232, 'UP-01', '上模座', 7, 'OP005', '钻孔', NULL, NULL, NULL, NULL, NULL, 1.000, 0.000, 0.000, 0.000, 0, 3, NULL, NULL, NULL, NULL, 1.00, NULL, 0, NULL, '2026-04-02 09:13:06', NULL, 0, 1, NULL, 16, '研磨路线', 2, NULL, 'part_process', 0, 'BOM001', NULL, NULL, 0, NULL, NULL, 0, NULL, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, 0.000, 0.000, 0.000);
+INSERT INTO "public"."work_order" VALUES (6, 'WO202604020003', NULL, NULL, 208, 'BXBJ2511510C01', '侧板加强铁（3、折弯）', 232, 'UP-01', '上模座', 4, 'OP002', '半精加工', NULL, NULL, NULL, NULL, NULL, 1.000, 0.000, 0.000, 0.000, 0, 3, NULL, NULL, NULL, NULL, 0.00, NULL, 0, NULL, '2026-04-02 09:13:06', NULL, 0, 1, NULL, 16, '研磨路线', 3, NULL, 'part_process', 0, 'BOM001', NULL, NULL, 0, NULL, NULL, 0, NULL, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, 0.000, 0.000, 0.000);
 
 -- ----------------------------
 -- Table structure for work_report
@@ -16916,7 +17113,7 @@ SELECT setval('"public"."ai_skills_skill_id_seq"', 1, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."assembly_id_seq"
 OWNED BY "public"."assembly"."id";
-SELECT setval('"public"."assembly_id_seq"', 1, false);
+SELECT setval('"public"."assembly_id_seq"', 1, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -16930,7 +17127,7 @@ SELECT setval('"public"."auxiliary_resource_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."bom_id_seq"
 OWNED BY "public"."bom"."id";
-SELECT setval('"public"."bom_id_seq"', 18, true);
+SELECT setval('"public"."bom_id_seq"', 19, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -16970,7 +17167,7 @@ SELECT setval('"public"."delivery_change_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."delivery_id_seq"
 OWNED BY "public"."delivery"."id";
-SELECT setval('"public"."delivery_id_seq"', 1, false);
+SELECT setval('"public"."delivery_id_seq"', 1, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -17173,7 +17370,7 @@ SELECT setval('"public"."part_check_detail_id_seq"', 29, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."part_check_record_id_seq"
 OWNED BY "public"."part_check_record"."id";
-SELECT setval('"public"."part_check_record_id_seq"', 29, true);
+SELECT setval('"public"."part_check_record_id_seq"', 30, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -17397,7 +17594,7 @@ SELECT setval('"public"."sys_job_log_job_log_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_logininfor_info_id_seq"
 OWNED BY "public"."sys_logininfor"."info_id";
-SELECT setval('"public"."sys_logininfor_info_id_seq"', 224, true);
+SELECT setval('"public"."sys_logininfor_info_id_seq"', 229, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -17425,7 +17622,7 @@ SELECT setval('"public"."sys_notice_notice_id_seq"', 2, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_oper_log_oper_id_seq"
 OWNED BY "public"."sys_oper_log"."oper_id";
-SELECT setval('"public"."sys_oper_log_oper_id_seq"', 903, true);
+SELECT setval('"public"."sys_oper_log_oper_id_seq"', 917, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -17453,7 +17650,7 @@ SELECT setval('"public"."sys_user_user_id_seq"', 17, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."trial_mold_id_seq"
 OWNED BY "public"."trial_mold"."id";
-SELECT setval('"public"."trial_mold_id_seq"', 1, false);
+SELECT setval('"public"."trial_mold_id_seq"', 2, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -17502,7 +17699,7 @@ SELECT setval('"public"."wf_todo_task_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."work_order_id_seq"
 OWNED BY "public"."work_order"."id";
-SELECT setval('"public"."work_order_id_seq"', 3, true);
+SELECT setval('"public"."work_order_id_seq"', 6, true);
 
 -- ----------------------------
 -- Alter sequences owned by

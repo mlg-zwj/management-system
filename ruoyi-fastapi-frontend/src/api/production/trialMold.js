@@ -45,10 +45,11 @@ export function startTrial(trialId) {
   })
 }
 
-export function completeTrial(trialId) {
+export function completeTrial(trialId, data) {
   return request({
     url: '/trialMold/' + trialId + '/complete',
-    method: 'put'
+    method: 'put',
+    data
   })
 }
 

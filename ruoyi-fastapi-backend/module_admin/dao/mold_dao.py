@@ -13,6 +13,13 @@ class MoldDao:
         return (await db.execute(select(Mold).where(Mold.id == mold_id))).scalars().first()
 
     @classmethod
+    async def get_mold_list_by_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Mold]:
+        if not mold_ids:
+            return []
+        result = await db.execute(select(Mold).where(Mold.id.in_(mold_ids), Mold.is_deleted == 0))
+        return list(result.scalars().all())
+
+    @classmethod
     async def get_mold_list(
         cls, db: AsyncSession, query_object: MoldPageQueryModel, is_page: bool = False
     ) -> PageModel | list[Mold]:

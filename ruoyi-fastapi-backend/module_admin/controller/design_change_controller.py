@@ -211,13 +211,19 @@ async def confirm_design_change(
 async def analyze_design_change_impact(
     request: Request,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    change_id: Annotated[int | None, Query(description='设计变更ID')] = None,
     mold_id: Annotated[int | None, Query(description='模具ID')] = None,
     part_id: Annotated[int | None, Query(description='零件ID')] = None,
     process_id: Annotated[int | None, Query(description='工艺ID')] = None,
     contract_id: Annotated[int | None, Query(description='合同ID')] = None
 ) -> Response:
     impact_result = await DesignChangeService.analyze_impact_services(
-        query_db, mold_id=mold_id, part_id=part_id, process_id=process_id, contract_id=contract_id
+        query_db,
+        change_id=change_id,
+        mold_id=mold_id,
+        part_id=part_id,
+        process_id=process_id,
+        contract_id=contract_id,
     )
     logger.info('设变影响分析完成')
     return ResponseUtil.success(data=impact_result)

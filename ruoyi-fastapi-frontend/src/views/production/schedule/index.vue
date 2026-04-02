@@ -181,6 +181,12 @@
             <el-tag v-else type="info">已取消</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="设变影响" align="center" width="120">
+          <template #default="scope">
+            <el-tag v-if="Number(scope.row.designChangeImpactFlag || 0) === 1" type="danger">待复核</el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" align="center" width="150" v-if="scheduleDetail.status === 'draft'">
           <template #default="scope">
             <el-button link type="primary" icon="Edit" @click="handleEditDetail(scope.row)">编辑</el-button>
@@ -197,13 +203,13 @@
             <el-option
               v-for="item in availableMolds"
               :key="item.id"
-              :label="item.moldNo + ' - ' + item.moldName"
+              :label="item.moldNo + ' - ' + item.moldName + '（可排产零件' + (item.selectablePartCount || 0) + '）'"
               :value="item.id"
             />
           </el-select>
         </el-form-item>
         <el-form-item label="选择零件" prop="partId">
-          <el-select v-model="detailForm.partId" placeholder="请选择零件" style="width: 100%" filterable>
+          <el-select v-model="detailForm.partId" placeholder="请选择零件" style="width: 100%" filterable @change="handlePartChange">
             <el-option
               v-for="item in partOptions"
               :key="item.id"
@@ -213,12 +219,12 @@
           </el-select>
         </el-form-item>
         <el-form-item label="选择工序" prop="operationId">
-          <el-select v-model="detailForm.operationId" placeholder="请选择工序" style="width: 100%" filterable>
+          <el-select v-model="detailForm.operationId" placeholder="请选择工序" style="width: 100%" filterable @change="handleOperationChange">
             <el-option
               v-for="item in operationOptions"
-              :key="item.id"
-              :label="item.operationName"
-              :value="item.id"
+              :key="item.operationId"
+              :label="(item.operationNo ? item.operationNo + ' - ' : '') + item.operationName"
+              :value="item.operationId"
             />
           </el-select>
         </el-form-item>
@@ -288,9 +294,9 @@
 </template>
 
 <script setup name="ProductionSchedule">
-import { listProductionSchedule, getProductionSchedule, addProductionSchedule, updateProductionSchedule, delProductionSchedule, confirmProductionSchedule, cancelProductionSchedule, getAvailableMolds, getScheduleDetails, addScheduleDetail, delScheduleDetail, autoSchedule, generateGantt } from "@/api/production/schedule";
+import { listProductionSchedule, getProductionSchedule, addProductionSchedule, updateProductionSchedule, delProductionSchedule, confirmProductionSchedule, cancelProductionSchedule, getAvailableMolds, getScheduleDetails, addScheduleDetail, updateScheduleDetail, delScheduleDetail, autoSchedule, generateGantt } from "@/api/production/schedule";
+import { getProcessOperations } from "@/api/system/process";
 import { listEquipment } from "@/api/system/equipment";
-import { listOperation } from "@/api/system/operation";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -342,6 +348,9 @@ const detailRules = {
   moldId: [
     { required: true, message: "模具不能为空", trigger: "change" }
   ],
+  partId: [
+    { required: true, message: "零件不能为空", trigger: "change" }
+  ],
   operationId: [
     { required: true, message: "工序不能为空", trigger: "change" }
   ]
@@ -361,12 +370,6 @@ function getList() {
 function getEquipmentList() {
   listEquipment({ pageNum: 1, pageSize: 1000 }).then(response => {
     equipmentOptions.value = response.rows || [];
-  });
-}
-
-function getOperationList() {
-  listOperation({ pageNum: 1, pageSize: 1000 }).then(response => {
-    operationOptions.value = response.rows || [];
   });
 }
 
@@ -484,12 +487,15 @@ function handleDetail(row) {
 function resetDetailForm() {
   detailForm.value = {
     scheduleId: undefined,
+    id: undefined,
     moldId: undefined,
     moldNo: undefined,
     moldName: undefined,
     partId: undefined,
     partNo: undefined,
     partName: undefined,
+    processId: undefined,
+    processName: undefined,
     operationId: undefined,
     operationName: undefined,
     equipmentId: undefined,
@@ -507,7 +513,6 @@ function handleAddDetail() {
     availableMolds.value = response.data || [];
   });
   getEquipmentList();
-  getOperationList();
   detailFormOpen.value = true;
 }
 
@@ -517,13 +522,78 @@ function handleMoldChange(moldId) {
     detailForm.value.moldNo = mold.moldNo;
     detailForm.value.moldName = mold.moldName;
     partOptions.value = mold.parts || [];
+  } else {
+    detailForm.value.moldNo = undefined;
+    detailForm.value.moldName = undefined;
+    partOptions.value = [];
   }
+  detailForm.value.partId = undefined;
+  detailForm.value.partNo = undefined;
+  detailForm.value.partName = undefined;
+  detailForm.value.processId = undefined;
+  detailForm.value.processName = undefined;
+  detailForm.value.operationId = undefined;
+  detailForm.value.operationName = undefined;
+  operationOptions.value = [];
+  detailForm.value.hours = 0;
 }
 
 function handleEditDetail(row) {
   resetDetailForm();
   detailForm.value = { ...row };
+  getAvailableMolds().then(async (response) => {
+    availableMolds.value = response.data || [];
+    const mold = availableMolds.value.find(item => item.id === detailForm.value.moldId);
+    partOptions.value = mold?.parts || [];
+    await handlePartChange(detailForm.value.partId, { keepOperationSelection: true });
+  });
+  getEquipmentList();
   detailFormOpen.value = true;
+}
+
+function handlePartChange(partId, options = {}) {
+  const selectedPart = partOptions.value.find(item => item.id === partId);
+  detailForm.value.partNo = selectedPart?.partNo;
+  detailForm.value.partName = selectedPart?.partName;
+  detailForm.value.processId = selectedPart?.processId;
+  detailForm.value.processName = selectedPart?.processName;
+
+  if (!selectedPart?.processId) {
+    operationOptions.value = [];
+    detailForm.value.operationId = undefined;
+    detailForm.value.operationName = undefined;
+    if (!options.keepOperationSelection) {
+      detailForm.value.hours = 0;
+    }
+    return Promise.resolve();
+  }
+
+  return getProcessOperations(selectedPart.processId).then((response) => {
+    operationOptions.value = (response.data || []).map((item) => ({
+      operationId: item.operationId ?? item.id,
+      operationNo: item.operationNo,
+      operationName: item.operationName,
+      hours: item.hours,
+      sequence: item.sequence
+    }));
+
+    if (options.keepOperationSelection) {
+      handleOperationChange(detailForm.value.operationId, { keepHours: true });
+      return;
+    }
+
+    detailForm.value.operationId = undefined;
+    detailForm.value.operationName = undefined;
+    detailForm.value.hours = 0;
+  });
+}
+
+function handleOperationChange(operationId, options = {}) {
+  const selectedOperation = operationOptions.value.find(item => item.operationId === operationId);
+  detailForm.value.operationName = selectedOperation?.operationName;
+  if (selectedOperation && !options.keepHours) {
+    detailForm.value.hours = Number(selectedOperation.hours || 0);
+  }
 }
 
 function submitDetailForm() {
@@ -538,12 +608,13 @@ function submitDetailForm() {
       if (equipment) {
         detailForm.value.equipmentName = equipment.equipmentName;
       }
-      const operation = operationOptions.value.find(o => o.id === detailForm.value.operationId);
-      if (operation) {
+      const operation = operationOptions.value.find(o => o.operationId === detailForm.value.operationId);
+      if (operation && !detailForm.value.operationName) {
         detailForm.value.operationName = operation.operationName;
       }
-      addScheduleDetail(detailForm.value).then(response => {
-        ElMessage.success("添加成功");
+      const request = detailForm.value.id ? updateScheduleDetail(detailForm.value) : addScheduleDetail(detailForm.value);
+      request.then(() => {
+        ElMessage.success(detailForm.value.id ? "修改成功" : "添加成功");
         detailFormOpen.value = false;
         getScheduleDetails(scheduleDetail.value.id).then(res => {
           detailList.value = res.data || [];

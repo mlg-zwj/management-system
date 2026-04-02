@@ -223,6 +223,22 @@ async def edit_project_outsource_package(
 
 
 @project_controller.get(
+    '/{project_id}/outsourcePackage/trace',
+    summary='获取项目外部整套承接节点跟踪',
+    description='按项目查询外部整套承接节点进度、历史轨迹与关键环节串联信息',
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency('system:project:query')],
+)
+async def query_project_outsource_package_trace(
+    request: Request,
+    project_id: Annotated[int, Path(description='项目ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await OutsourcePackageOrderService.get_outsource_package_trace_by_project_services(query_db, project_id)
+    return ResponseUtil.success(data=result)
+
+
+@project_controller.get(
     '/{project_id}/designChanges',
     summary='获取项目设变记录',
     description='按项目查询外部整套承接相关设变记录',

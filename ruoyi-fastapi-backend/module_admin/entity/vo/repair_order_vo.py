@@ -9,7 +9,7 @@ class RepairOrderModel(BaseModel):
     Repair order base model.
     """
 
-    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='Primary key')
     repair_no: str | None = Field(default=None, description='Repair order number')
@@ -46,6 +46,8 @@ class RepairOrderModel(BaseModel):
     accept_time: datetime | None = Field(default=None, description='Accept time')
     is_schedule_locked: int | None = Field(default=None, description='Is schedule locked')
     schedule_handle_type: int | None = Field(default=None, description='Schedule handle type')
+    design_change_impact_flag: int | None = Field(default=None, description='Design change impact flag')
+    design_change_impact_note: str | None = Field(default=None, description='Design change impact note')
     remark: str | None = Field(default=None, description='Remark')
     close_reason: str | None = Field(default=None, description='Close reason')
     closed_at: datetime | None = Field(default=None, description='Closed at')
@@ -80,6 +82,6 @@ class DeleteRepairOrderModel(BaseModel):
     Delete model.
     """
 
-    model_config = ConfigDict(alias_generator=to_camel)
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     ids: str = Field(description='Repair order ids')

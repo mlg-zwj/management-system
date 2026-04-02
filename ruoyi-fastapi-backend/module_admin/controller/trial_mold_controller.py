@@ -10,17 +10,18 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import PageResponseModel, ResponseBaseModel, DynamicResponseModel
+from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.trial_mold_vo import (
-    TrialMoldModel,
-    TrialMoldPageQueryModel,
+    DeleteDeliveryModel,
     DeleteTrialMoldModel,
     DeliveryModel,
     DeliveryPageQueryModel,
-    DeleteDeliveryModel,
+    TrialMoldCompleteModel,
+    TrialMoldModel,
+    TrialMoldPageQueryModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
-from module_admin.service.trial_mold_service import TrialMoldService, DeliveryService
+from module_admin.service.trial_mold_service import DeliveryService, TrialMoldService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -43,7 +44,7 @@ delivery_controller = APIRouterPro(
 async def get_trial_mold_list(
     request: Request,
     query_object: Annotated[TrialMoldPageQueryModel, Query()],
-    query_db: Annotated[AsyncSession, DBSessionDependency()]
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     result = await TrialMoldService.get_trial_mold_list_services(query_db, query_object, is_page=True)
     logger.info('获取试模记录列表成功')
@@ -60,7 +61,7 @@ async def get_trial_mold_list(
 async def query_trial_mold_detail(
     request: Request,
     trial_id: Annotated[int, Path(description='试模记录ID')],
-    query_db: Annotated[AsyncSession, DBSessionDependency()]
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     trial = await TrialMoldService.get_trial_mold_detail_services(query_db, trial_id)
     logger.info('获取试模记录详情成功')
@@ -79,7 +80,7 @@ async def add_trial_mold(
     request: Request,
     trial: TrialMoldModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     await TrialMoldService.add_trial_mold_services(query_db, trial, current_user.user.user_id)
     logger.info('新增试模记录成功')
@@ -98,7 +99,7 @@ async def edit_trial_mold(
     request: Request,
     trial: TrialMoldModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     await TrialMoldService.edit_trial_mold_services(query_db, trial, current_user.user.user_id)
     logger.info('修改试模记录成功')
@@ -117,7 +118,7 @@ async def start_trial(
     request: Request,
     trial_id: Annotated[int, Path(description='试模记录ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     await TrialMoldService.start_trial_services(query_db, trial_id, current_user.user.user_id, current_user.user.nick_name)
     logger.info('开始试模成功')
@@ -127,7 +128,7 @@ async def start_trial(
 @trial_mold_controller.put(
     '/{trial_id}/complete',
     summary='完成试模接口',
-    description='用于完成试模',
+    description='用于完成试模并区分成功/失败分支',
     response_model=ResponseBaseModel,
     dependencies=[UserInterfaceAuthDependency('trial:mold:execute')],
 )
@@ -135,12 +136,15 @@ async def start_trial(
 async def complete_trial(
     request: Request,
     trial_id: Annotated[int, Path(description='试模记录ID')],
+    payload: TrialMoldCompleteModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    await TrialMoldService.complete_trial_services(query_db, trial_id, current_user.user.user_id, current_user.user.nick_name)
+    result = await TrialMoldService.complete_trial_services(
+        query_db, trial_id, payload, current_user.user.user_id, current_user.user.nick_name
+    )
     logger.info('完成试模成功')
-    return ResponseUtil.success(msg='操作成功')
+    return ResponseUtil.success(msg='操作成功', data=result)
 
 
 @trial_mold_controller.delete(
@@ -155,7 +159,7 @@ async def delete_trial_mold(
     request: Request,
     trial_ids: Annotated[str, Path(description='需要删除的试模记录ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     delete_trial = DeleteTrialMoldModel(ids=trial_ids)
     await TrialMoldService.delete_trial_mold_services(query_db, delete_trial)
@@ -173,7 +177,7 @@ async def delete_trial_mold(
 async def get_delivery_list(
     request: Request,
     query_object: Annotated[DeliveryPageQueryModel, Query()],
-    query_db: Annotated[AsyncSession, DBSessionDependency()]
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     result = await DeliveryService.get_delivery_list_services(query_db, query_object, is_page=True)
     logger.info('获取交付记录列表成功')
@@ -190,7 +194,7 @@ async def get_delivery_list(
 async def query_delivery_detail(
     request: Request,
     delivery_id: Annotated[int, Path(description='交付记录ID')],
-    query_db: Annotated[AsyncSession, DBSessionDependency()]
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     delivery = await DeliveryService.get_delivery_detail_services(query_db, delivery_id)
     logger.info('获取交付记录详情成功')
@@ -209,7 +213,7 @@ async def add_delivery(
     request: Request,
     delivery: DeliveryModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     await DeliveryService.add_delivery_services(query_db, delivery, current_user.user.user_id)
     logger.info('新增交付记录成功')
@@ -228,7 +232,7 @@ async def edit_delivery(
     request: Request,
     delivery: DeliveryModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     await DeliveryService.edit_delivery_services(query_db, delivery, current_user.user.user_id)
     logger.info('修改交付记录成功')
@@ -247,7 +251,7 @@ async def deliver(
     request: Request,
     delivery_id: Annotated[int, Path(description='交付记录ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     await DeliveryService.deliver_services(query_db, delivery_id, current_user.user.user_id, current_user.user.nick_name)
     logger.info('发货成功')
@@ -267,7 +271,7 @@ async def receive(
     delivery_id: Annotated[int, Path(description='交付记录ID')],
     acceptance_result: int,
     acceptance_remark: str = '',
-    query_db: Annotated[AsyncSession, DBSessionDependency()] = None
+    query_db: Annotated[AsyncSession, DBSessionDependency()] = None,
 ) -> Response:
     await DeliveryService.receive_services(query_db, delivery_id, acceptance_result, acceptance_remark)
     logger.info('签收成功')
@@ -286,7 +290,7 @@ async def delete_delivery(
     request: Request,
     delivery_ids: Annotated[str, Path(description='需要删除的交付记录ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     delete_delivery = DeleteDeliveryModel(ids=delivery_ids)
     await DeliveryService.delete_delivery_services(query_db, delete_delivery)

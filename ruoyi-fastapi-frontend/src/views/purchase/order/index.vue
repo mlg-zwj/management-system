@@ -38,6 +38,9 @@
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['purchase:order:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
+        <el-button type="warning" plain icon="Select" :disabled="single" @click="handleConfirm" v-hasPermi="['purchase:order:edit']">确认</el-button>
+      </el-col>
+      <el-col :span="1.5">
         <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['purchase:order:remove']">删除</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
@@ -71,8 +74,11 @@
       </el-table-column>
       <el-table-column label="采购员" align="center" prop="buyerName" width="100" />
       <el-table-column label="联系方式" align="center" prop="buyerPhone" width="140" />
-      <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
         <template #default="scope">
+          <el-tooltip v-if="scope.row.status === 0" content="确认" placement="top">
+            <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['purchase:order:edit']" />
+          </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:order:edit']" />
           </el-tooltip>
@@ -245,6 +251,12 @@
               <el-table-column label="申请单号" align="center" prop="requestNo" width="160" :show-overflow-tooltip="true" />
               <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
               <el-table-column label="规格型号" align="center" prop="specification" width="140" />
+              <el-table-column label="设变影响" align="center" width="100">
+                <template #default="scope">
+                  <el-tag v-if="Number(scope.row.designChangeImpactFlag || 0) === 1" type="danger" size="small">待复核</el-tag>
+                  <span v-else>-</span>
+                </template>
+              </el-table-column>
               <el-table-column label="单位" align="center" prop="unit" width="80" />
               <el-table-column label="数量" align="center" width="110">
                 <template #default="scope">
@@ -335,6 +347,7 @@ import {
   delPurchaseOrder,
   addPurchaseOrder,
   updatePurchaseOrder,
+  confirmPurchaseOrder,
   getPurchaseOrderDetailList
 } from "@/api/purchase/order";
 import { getPurchaseRequest, listPurchaseRequestDetail } from "@/api/purchase/request";
@@ -462,19 +475,21 @@ function getRequestDetailRemainingQuantity(detail = {}) {
 function buildOrderDetailFromRequestDetail(detail = {}, requestNo) {
   const quantity = getRequestDetailRemainingQuantity(detail);
   const unitPrice = Number(detail.unitPrice ?? detail.unit_price ?? 0);
+  const materialId = detail.materialId ?? detail.material_id;
+  const matchedMaterial = materialOptions.value.find(item => item.id === materialId);
   return withDetailUiState({
     requestDetailId: detail.id,
     requestNo,
-    bomId: detail.bomId,
-    materialId: detail.materialId,
-    materialNo: detail.materialNo,
-    materialName: detail.materialName,
-    specification: detail.specification,
-    unit: detail.unit,
-    moldId: detail.moldId,
-    moldNo: detail.moldNo,
-    partId: detail.partId,
-    partName: detail.partName,
+    bomId: detail.bomId ?? detail.bom_id,
+    materialId,
+    materialNo: detail.materialNo ?? detail.material_no ?? matchedMaterial?.materialNo,
+    materialName: detail.materialName ?? detail.material_name ?? matchedMaterial?.materialName,
+    specification: detail.specification ?? matchedMaterial?.specification,
+    unit: detail.unit ?? matchedMaterial?.unit,
+    moldId: detail.moldId ?? detail.mold_id,
+    moldNo: detail.moldNo ?? detail.mold_no,
+    partId: detail.partId ?? detail.part_id,
+    partName: detail.partName ?? detail.part_name,
     quantity,
     unitPrice,
     totalPrice: Number((quantity * unitPrice).toFixed(2)),
@@ -605,6 +620,8 @@ function normalizePurchaseOrderDetail(source = {}) {
     moldNo: source.moldNo ?? source.mold_no,
     partId: source.partId ?? source.part_id,
     partName: source.partName ?? source.part_name,
+    designChangeImpactFlag: source.designChangeImpactFlag ?? source.design_change_impact_flag ?? 0,
+    designChangeImpactNote: source.designChangeImpactNote ?? source.design_change_impact_note,
     quantity: source.quantity ?? 0,
     unitPrice: source.unitPrice ?? source.unit_price ?? 0,
     totalPrice: source.totalPrice ?? source.total_price ?? 0,
@@ -971,6 +988,26 @@ async function handleUpdate(row) {
   calculateTotal();
   open.value = true;
   title.value = "修改采购订单";
+}
+
+async function handleConfirm(row) {
+  const currentRow = row || orderList.value.find(item => item.id === ids.value[0]);
+  const orderId = currentRow?.id || ids.value[0];
+  if (!orderId) {
+    ElMessage.warning("请选择采购订单");
+    return;
+  }
+  if (Number(currentRow?.status) !== 0) {
+    ElMessage.warning("只有待确认状态的采购订单才能确认");
+    return;
+  }
+
+  await ElMessageBox.confirm(`是否确认采购订单"${currentRow?.orderNo || orderId}"？`, "提示", {
+    type: "warning"
+  });
+  await confirmPurchaseOrder(orderId);
+  ElMessage.success("确认成功");
+  getList();
 }
 
 function generateOrderNo() {

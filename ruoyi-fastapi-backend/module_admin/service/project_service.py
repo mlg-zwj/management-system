@@ -12,6 +12,7 @@ from module_admin.dao.outsource_package_order_dao import OutsourcePackageOrderDa
 from module_admin.dao.part_dao import PartDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.do.project_do import Project
+from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.outsource_package_order_service import OutsourcePackageOrderService
 from module_admin.entity.vo.project_vo import (
     DeleteProjectModel,
@@ -55,6 +56,7 @@ class ProjectService:
         """
         编辑项目信息
         """
+        old_project = await ProjectDao.get_project_by_id(db, project.id)
         cls._normalize_outsource_fields(project)
         project_dict = project.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         if 'is_outsourcing' in project_dict or 'outsource_type' in project_dict:
@@ -62,10 +64,45 @@ class ProjectService:
         await ProjectDao.edit_project_dao(db, project_dict)
         db_project = await ProjectDao.get_project_by_id(db, project.id)
         if db_project:
+            await cls._handle_project_status_notice(db, old_project, db_project, project.updated_by)
             await OutsourcePackageOrderService.sync_package_by_project_services(
                 db, ProjectModel.model_validate(db_project), project.updated_by
             )
         await db.commit()
+
+    @classmethod
+    async def _handle_project_status_notice(
+        cls, db: AsyncSession, old_project: Project | None, new_project: Project, operator_id: int | None
+    ) -> None:
+        old_status = int(getattr(old_project, 'status', 0) or 0) if old_project else None
+        new_status = int(getattr(new_project, 'status', 0) or 0)
+        if old_status == new_status:
+            return
+
+        title = None
+        content = None
+        remark = '通知对象：业务、采购、生产、仓储'
+        if new_status == 3:
+            title = f'项目暂停通知-{new_project.project_no}'
+            content = (
+                f'项目 {new_project.project_no} / {new_project.project_name} 已被暂停。'
+                '请业务、采购、生产、仓储相关环节暂停继续处理并复核在途事项。'
+            )
+        elif new_status == 4:
+            title = f'项目终止通知-{new_project.project_no}'
+            content = (
+                f'项目 {new_project.project_no} / {new_project.project_name} 已被终止。'
+                '请相关环节停止后续处理，并提示业务部门核算真实成本。'
+            )
+
+        if title and content:
+            await MessageCenterService.create_notice(
+                db,
+                title=title,
+                content=content,
+                create_by=str(operator_id or 'system'),
+                remark=remark,
+            )
 
     @classmethod
     async def delete_project_services(cls, db: AsyncSession, delete_project: DeleteProjectModel) -> None:

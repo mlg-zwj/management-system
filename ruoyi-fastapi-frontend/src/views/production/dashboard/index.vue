@@ -61,15 +61,23 @@
             <div class="kv-item"><span>齐套模具</span><strong>{{ bomOverview.materialCompleteMolds || 0 }}</strong></div>
             <div class="kv-item"><span>缺料模具</span><strong>{{ bomOverview.shortageMolds || 0 }}</strong></div>
             <div class="kv-item"><span>缺料零件</span><strong>{{ bomOverview.shortageParts || 0 }}</strong></div>
-            <div class="kv-item"><span>阻塞工单</span><strong>{{ bomOverview.blockedWorkOrders || 0 }}</strong></div>
+            <div class="kv-item"><span>阻塞零件</span><strong>{{ bomOverview.blockedParts || bomOverview.blockedWorkOrders || 0 }}</strong></div>
           </div>
           <div class="placeholder-note">
             <el-alert
-              :title="bomOverview.message || 'BOM模块未正式接入，当前为预留占位数据'"
-              type="info"
+              :title="bomOverview.message || '已接入真实 BOM 数据'"
+              :type="bomOverview.connected ? 'success' : 'info'"
               :closable="false"
               show-icon
             />
+          </div>
+          <div v-if="(bomOverview.blockReasonSummary || []).length" class="reason-note">
+            <div class="reason-title">当前阻塞原因</div>
+            <div class="reason-tags">
+              <el-tag v-for="item in bomOverview.blockReasonSummary" :key="item.reason" type="danger" effect="plain">
+                {{ item.reason }} {{ item.count }}
+              </el-tag>
+            </div>
           </div>
         </div>
       </el-col>
@@ -94,10 +102,11 @@
           </div>
           <el-empty v-if="!todoItems.length" description="暂无待办事项" />
           <div v-else class="list-stack">
-            <div class="todo-item" v-for="item in todoItems" :key="item.id">
+            <div class="todo-item clickable" v-for="item in todoItems" :key="item.id" @click="openTodo(item)">
               <div class="todo-top">
                 <span class="todo-no">{{ item.orderNo }}</span>
-                <el-tag v-if="item.scheduleStatus === 0" type="warning">待排产</el-tag>
+                <el-tag v-if="item.todoType === 'repair_order'" type="danger">整修待办</el-tag>
+                <el-tag v-else-if="item.scheduleStatus === 0" type="warning">待排产</el-tag>
                 <el-tag v-else-if="item.abnormalStatus === 1" type="danger">异常</el-tag>
                 <el-tag v-else-if="item.rescheduleRequestStatus === 1" type="info">重排待处理</el-tag>
                 <el-tag v-else type="success">处理中</el-tag>
@@ -128,7 +137,7 @@
           </div>
           <el-empty v-if="!notices.length" description="暂无通知" />
           <div v-else class="list-stack">
-            <div class="notice-item" v-for="item in notices" :key="item.id">
+            <div class="notice-item clickable" v-for="item in notices" :key="item.id" @click="openNotices">
               <div class="notice-title">{{ item.title }}</div>
               <div class="notice-content">{{ item.content }}</div>
               <div class="notice-time">{{ formatTime(item.createTime) }}</div>
@@ -142,9 +151,11 @@
 
 <script setup name="ProductionDashboard">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { getProductionDashboardBomOverview, getProductionDashboardOverview } from '@/api/production/dashboard'
 import { parseTime } from '@/utils/ruoyi'
 
+const router = useRouter()
 const loading = ref(false)
 const periodType = ref('month')
 const summary = ref({})
@@ -186,6 +197,32 @@ function loadOverview() {
 
 function formatTime(value) {
   return parseTime(value) || '-'
+}
+
+function openTodo(item) {
+  if (item.todoType === 'repair_order' && item.businessId) {
+    router.push({
+      path: '/abnormal/repair',
+      query: {
+        repairNo: item.orderNo,
+        t: Date.now()
+      }
+    })
+    return
+  }
+  if (item.businessId) {
+    router.push({
+      path: '/production/workOrder',
+      query: {
+        orderId: item.businessId,
+        t: Date.now()
+      }
+    })
+  }
+}
+
+function openNotices() {
+  router.push('/system/notice')
 }
 
 loadOverview()
@@ -294,6 +331,22 @@ loadOverview()
   margin-top: 16px;
 }
 
+.reason-note {
+  margin-top: 12px;
+}
+
+.reason-title {
+  margin-bottom: 8px;
+  color: #5c6a7a;
+  font-size: 12px;
+}
+
+.reason-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .rate-note {
   margin-top: 14px;
   color: #667085;
@@ -312,6 +365,15 @@ loadOverview()
   border-radius: 12px;
   background: #f8fafc;
   border: 1px solid #edf2f7;
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.clickable:hover {
+  border-color: #b7d7ff;
+  box-shadow: 0 6px 18px rgba(30, 111, 255, 0.12);
 }
 
 .todo-top {

@@ -5,7 +5,7 @@ from pydantic.alias_generators import to_camel
 
 
 class TrialMoldModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
     id: int | None = None
     trial_no: str | None = None
@@ -18,6 +18,7 @@ class TrialMoldModel(BaseModel):
     trial_quantity: int | None = 0
     trial_date: datetime | None = None
     status: str | None = 'pending'
+    trial_result: str | None = None
     trial_params: str | None = None
     defect_description: str | None = None
     improvement_suggestion: str | None = None
@@ -26,6 +27,8 @@ class TrialMoldModel(BaseModel):
     confirm_by: int | None = None
     confirm_by_name: str | None = None
     confirm_time: datetime | None = None
+    design_change_impact_flag: int | None = None
+    design_change_impact_note: str | None = None
     remark: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -52,8 +55,16 @@ class DeleteTrialMoldModel(BaseModel):
     ids: str | None = None
 
 
-class DeliveryModel(BaseModel):
+class TrialMoldCompleteModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    passed: bool = Field(description='是否试模通过')
+    trial_result: str | None = Field(default=None, description='试模结果或问题描述')
+    remark: str | None = Field(default=None, description='备注')
+
+
+class DeliveryModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
     id: int | None = None
     delivery_no: str | None = None
@@ -75,6 +86,8 @@ class DeliveryModel(BaseModel):
     acceptance_result: int | None = None
     acceptance_remark: str | None = None
     status: str | None = 'pending'
+    design_change_impact_flag: int | None = None
+    design_change_impact_note: str | None = None
     remark: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None

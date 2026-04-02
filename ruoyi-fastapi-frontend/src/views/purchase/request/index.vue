@@ -228,6 +228,12 @@
             <el-table :data="selectedBomList" size="small" max-height="200px">
               <el-table-column label="物料名称" align="center" prop="materialName" />
               <el-table-column label="规格型号" align="center" prop="specification" width="120" />
+              <el-table-column label="设变影响" align="center" width="100">
+                <template #default="scope">
+                  <el-tag v-if="Number(scope.row.designChangeImpactFlag || 0) === 1" type="danger" size="small">待复核</el-tag>
+                  <span v-else>-</span>
+                </template>
+              </el-table-column>
               <el-table-column label="采购数量" align="center" prop="purchaseQuantity" width="100">
                 <template #default="scope">
                   <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :precision="2" size="small" style="width: 90px" />

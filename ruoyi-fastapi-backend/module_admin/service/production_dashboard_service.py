@@ -4,9 +4,14 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.entity.do.bom_do import Bom
+from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.do.notice_do import SysNotice
+from module_admin.entity.do.workflow_do import TodoTask
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_report_do import WorkReport
+from module_admin.entity.vo.work_order_vo import WorkOrderCandidateQueryModel
+from module_admin.service.work_order_service import WorkOrderService
 
 
 class ProductionDashboardService:
@@ -84,20 +89,83 @@ class ProductionDashboardService:
         }
 
     @classmethod
-    async def get_bom_placeholder_services(cls, db: AsyncSession) -> dict[str, Any]:
-        """
-        生产驾驶舱第二阶段预留：BOM 齐套与缺料占位接口
-        当前不接真实 BOM 逻辑，仅返回统一结构，待 BOM 模块正式接入后替换实现。
-        """
+    async def get_bom_overview_services(cls, db: AsyncSession) -> dict[str, Any]:
+        candidate_list = await WorkOrderService.get_work_order_candidate_list_services(
+            db, WorkOrderCandidateQueryModel()
+        )
+        active_mold_conditions = [Mold.is_deleted == 0, Mold.status.in_(['designing', 'machining', 'assembling'])]
+        active_mold_count = await db.scalar(select(func.count(Mold.id)).where(*active_mold_conditions)) or 0
+        material_complete_molds = (
+            await db.scalar(select(func.count(Mold.id)).where(*active_mold_conditions, Mold.material_complete == 1))
+            or 0
+        )
+        shortage_molds = (
+            await db.scalar(
+                select(func.count(func.distinct(Bom.mold_id)))
+                .select_from(Bom)
+                .join(Mold, Mold.id == Bom.mold_id)
+                .where(
+                    Bom.is_deleted == 0,
+                    func.coalesce(Bom.shortage_quantity, 0) > 0,
+                    Mold.is_deleted == 0,
+                    Mold.status.in_(['designing', 'machining', 'assembling']),
+                )
+            )
+            or 0
+        )
+
+        shortage_part_ids: set[int] = set()
+        blocked_parts = 0
+        selectable_parts = 0
+        block_reason_summary: dict[str, int] = {}
+        for item in candidate_list:
+            part_id = getattr(item, 'part_id', None)
+            if int(getattr(item, 'shortage_item_count', 0) or 0) > 0 and part_id is not None:
+                shortage_part_ids.add(int(part_id))
+            if getattr(item, 'selectable', False):
+                selectable_parts += 1
+                continue
+            blocked_parts += 1
+            reason = getattr(item, 'block_reason', None) or '未知原因'
+            block_reason_summary[reason] = block_reason_summary.get(reason, 0) + 1
+
+        today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        today_end = today_start + timedelta(days=1)
+        today_inbound_affected_work_orders = (
+            await db.scalar(
+                select(func.count(WorkOrder.id))
+                .select_from(WorkOrder)
+                .join(Mold, Mold.id == WorkOrder.mold_id)
+                .where(
+                    WorkOrder.is_deleted == 0,
+                    WorkOrder.schedule_status == 0,
+                    Mold.material_complete_date >= today_start,
+                    Mold.material_complete_date < today_end,
+                )
+            )
+            or 0
+        )
+        complete_rate = round((material_complete_molds / active_mold_count) * 100, 2) if active_mold_count else 0
+        message = (
+            f'已接入真实 BOM 与零件工单口径：当前可生成零件 {selectable_parts} 个，受阻零件 {blocked_parts} 个。'
+            if candidate_list
+            else '已接入真实 BOM 数据，当前暂无可生成工单的零件记录。'
+        )
         return {
-            'connected': False,
-            'materialCompleteMolds': 0,
-            'shortageMolds': 0,
-            'shortageParts': 0,
-            'blockedWorkOrders': 0,
-            'completeRate': 0,
-            'todayInboundAffectedWorkOrders': 0,
-            'message': 'BOM模块未正式接入，当前为驾驶舱第二阶段预留接口',
+            'connected': True,
+            'materialCompleteMolds': material_complete_molds,
+            'shortageMolds': shortage_molds,
+            'shortageParts': len(shortage_part_ids),
+            'blockedWorkOrders': blocked_parts,
+            'blockedParts': blocked_parts,
+            'selectableParts': selectable_parts,
+            'completeRate': complete_rate,
+            'todayInboundAffectedWorkOrders': today_inbound_affected_work_orders,
+            'blockReasonSummary': [
+                {'reason': reason, 'count': count}
+                for reason, count in sorted(block_reason_summary.items(), key=lambda item: (-item[1], item[0]))
+            ],
+            'message': message,
         }
 
     @classmethod
@@ -118,7 +186,7 @@ class ProductionDashboardService:
 
     @classmethod
     async def _get_todo_items(cls, db: AsyncSession) -> list[dict[str, Any]]:
-        query = (
+        work_order_query = (
             select(WorkOrder)
             .where(
                 WorkOrder.is_deleted == 0,
@@ -131,12 +199,13 @@ class ProductionDashboardService:
             .order_by(WorkOrder.priority.desc(), WorkOrder.updated_at.desc().nullslast(), WorkOrder.id.desc())
             .limit(8)
         )
-        rows = (await db.execute(query)).scalars().all()
+        rows = (await db.execute(work_order_query)).scalars().all()
         todo_items = []
         for item in rows:
             todo_items.append(
                 {
                     'id': item.id,
+                    'businessId': item.id,
                     'orderNo': item.order_no,
                     'moldNo': item.mold_no,
                     'partName': item.part_name,
@@ -144,6 +213,29 @@ class ProductionDashboardService:
                     'status': item.status,
                     'abnormalStatus': item.abnormal_status,
                     'rescheduleRequestStatus': item.reschedule_request_status,
+                    'todoType': 'work_order',
+                }
+            )
+        repair_todo_query = (
+            select(TodoTask)
+            .where(TodoTask.is_deleted == 0, TodoTask.status == 'pending', TodoTask.business_type == 'repair_order')
+            .order_by(TodoTask.created_at.desc())
+            .limit(4)
+        )
+        repair_rows = (await db.execute(repair_todo_query)).scalars().all()
+        for item in repair_rows:
+            todo_items.append(
+                {
+                    'id': f'repair-{item.id}',
+                    'businessId': item.business_id,
+                    'orderNo': item.business_no,
+                    'moldNo': '整修待办',
+                    'partName': item.title,
+                    'scheduleStatus': None,
+                    'status': None,
+                    'abnormalStatus': 1,
+                    'rescheduleRequestStatus': None,
+                    'todoType': 'repair_order',
                 }
             )
         return todo_items

@@ -12,7 +12,7 @@
  Target Server Version : 180003 (180003)
  File Encoding         : 65001
 
- Date: 01/04/2026 17:44:58
+ Date: 02/04/2026 13:51:24
 */
 
 
@@ -1557,7 +1557,9 @@ CREATE TABLE "public"."delivery" (
   "updated_at" timestamp(6),
   "is_deleted" int2,
   "created_by" int8,
-  "updated_by" int8
+  "updated_by" int8,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."delivery"."id" IS '主键';
@@ -1586,6 +1588,8 @@ COMMENT ON COLUMN "public"."delivery"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."delivery"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."delivery"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."delivery"."updated_by" IS '更新人';
+COMMENT ON COLUMN "public"."delivery"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."delivery"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."delivery" IS '交付记录表';
 
 -- ----------------------------
@@ -1663,7 +1667,12 @@ CREATE TABLE "public"."design_change" (
   "updated_by" int8,
   "mold_id" int8,
   "mold_no" varchar(50) COLLATE "pg_catalog"."default",
-  "mold_name" varchar(200) COLLATE "pg_catalog"."default"
+  "mold_name" varchar(200) COLLATE "pg_catalog"."default",
+  "part_id" int8,
+  "part_no" varchar(50) COLLATE "pg_catalog"."default",
+  "part_name" varchar(200) COLLATE "pg_catalog"."default",
+  "process_id" int8,
+  "process_name" varchar(200) COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."design_change"."id" IS '主键';
@@ -1700,6 +1709,11 @@ COMMENT ON COLUMN "public"."design_change"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."design_change"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."design_change"."created_by" IS '创建人ID';
 COMMENT ON COLUMN "public"."design_change"."updated_by" IS '更新人ID';
+COMMENT ON COLUMN "public"."design_change"."part_id" IS '关联零件ID';
+COMMENT ON COLUMN "public"."design_change"."part_no" IS '零件编号';
+COMMENT ON COLUMN "public"."design_change"."part_name" IS '零件名称';
+COMMENT ON COLUMN "public"."design_change"."process_id" IS '关联工艺ID';
+COMMENT ON COLUMN "public"."design_change"."process_name" IS '工艺名称';
 COMMENT ON TABLE "public"."design_change" IS '设变申请单表';
 
 -- ----------------------------
@@ -2620,7 +2634,11 @@ CREATE TABLE "public"."mold" (
   "is_deleted" int2,
   "created_by" int8,
   "updated_by" int8,
-  "project_no" varchar(50) COLLATE "pg_catalog"."default"
+  "project_no" varchar(50) COLLATE "pg_catalog"."default",
+  "trial_status" int2 DEFAULT 0,
+  "trial_count" int2 DEFAULT 0,
+  "trial_date" timestamp(6),
+  "trial_result" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."mold"."id" IS '主键';
@@ -2660,6 +2678,10 @@ COMMENT ON COLUMN "public"."mold"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."mold"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."mold"."updated_by" IS '更新人';
 COMMENT ON COLUMN "public"."mold"."project_no" IS '项目编号（冗余字段）';
+COMMENT ON COLUMN "public"."mold"."trial_status" IS '试模状态：0-待试模 1-试模中 2-试模成功 3-试模失败';
+COMMENT ON COLUMN "public"."mold"."trial_count" IS '试模次数';
+COMMENT ON COLUMN "public"."mold"."trial_date" IS '最近试模日期';
+COMMENT ON COLUMN "public"."mold"."trial_result" IS '试模结果/问题描述';
 COMMENT ON TABLE "public"."mold" IS '模具表';
 
 -- ----------------------------
@@ -3253,7 +3275,9 @@ CREATE TABLE "public"."production_schedule_detail" (
   "remark" text COLLATE "pg_catalog"."default",
   "created_at" timestamp(6) DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp(6),
-  "is_deleted" int2 DEFAULT 0
+  "is_deleted" int2 DEFAULT 0,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."production_schedule_detail"."id" IS '主键';
@@ -3283,6 +3307,8 @@ COMMENT ON COLUMN "public"."production_schedule_detail"."remark" IS '备注';
 COMMENT ON COLUMN "public"."production_schedule_detail"."created_at" IS '创建时间';
 COMMENT ON COLUMN "public"."production_schedule_detail"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."production_schedule_detail"."is_deleted" IS '软删除标记';
+COMMENT ON COLUMN "public"."production_schedule_detail"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."production_schedule_detail"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."production_schedule_detail" IS '排产明细表';
 
 -- ----------------------------
@@ -3460,7 +3486,9 @@ CREATE TABLE "public"."purchase_order_detail" (
   "status" int2 DEFAULT 0,
   "remark" varchar(500) COLLATE "pg_catalog"."default",
   "created_at" timestamp(0),
-  "updated_at" timestamp(0)
+  "updated_at" timestamp(0),
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" varchar(500) COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."purchase_order_detail"."id" IS '主键';
@@ -3485,6 +3513,8 @@ COMMENT ON COLUMN "public"."purchase_order_detail"."status" IS '状态：0-待�
 COMMENT ON COLUMN "public"."purchase_order_detail"."remark" IS '备注';
 COMMENT ON COLUMN "public"."purchase_order_detail"."created_at" IS '创建时间';
 COMMENT ON COLUMN "public"."purchase_order_detail"."updated_at" IS '更新时间';
+COMMENT ON COLUMN "public"."purchase_order_detail"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."purchase_order_detail"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."purchase_order_detail" IS '采购订单明细表';
 
 -- ----------------------------
@@ -3562,7 +3592,9 @@ CREATE TABLE "public"."purchase_request_detail" (
   "created_at" timestamp(0),
   "updated_at" timestamp(0),
   "created_by" int8,
-  "updated_by" int8
+  "updated_by" int8,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" varchar(500) COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."purchase_request_detail"."id" IS '主键';
@@ -3589,6 +3621,8 @@ COMMENT ON COLUMN "public"."purchase_request_detail"."created_at" IS '创建时�
 COMMENT ON COLUMN "public"."purchase_request_detail"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."purchase_request_detail"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."purchase_request_detail"."updated_by" IS '更新人';
+COMMENT ON COLUMN "public"."purchase_request_detail"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."purchase_request_detail"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."purchase_request_detail" IS '采购申请明细表';
 
 -- ----------------------------
@@ -3685,7 +3719,9 @@ CREATE TABLE "public"."repair_order" (
   "overdue_level" int2 DEFAULT 0,
   "close_reason" varchar(500) COLLATE "pg_catalog"."default",
   "closed_at" timestamp(0),
-  "archived_at" timestamp(0)
+  "archived_at" timestamp(0),
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."repair_order"."id" IS '主键';
@@ -3726,6 +3762,8 @@ COMMENT ON COLUMN "public"."repair_order"."overdue_level" IS 'Overdue level';
 COMMENT ON COLUMN "public"."repair_order"."close_reason" IS 'Close reason';
 COMMENT ON COLUMN "public"."repair_order"."closed_at" IS 'Closed at';
 COMMENT ON COLUMN "public"."repair_order"."archived_at" IS 'Archived at';
+COMMENT ON COLUMN "public"."repair_order"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."repair_order"."design_change_impact_note" IS '设计变更影响说明';
 COMMENT ON TABLE "public"."repair_order" IS '整修单主表';
 
 -- ----------------------------
@@ -4468,7 +4506,10 @@ CREATE TABLE "public"."trial_mold" (
   "updated_at" timestamp(6),
   "is_deleted" int2,
   "created_by" int8,
-  "updated_by" int8
+  "updated_by" int8,
+  "design_change_impact_flag" int2 DEFAULT 0,
+  "design_change_impact_note" text COLLATE "pg_catalog"."default",
+  "trial_result" text COLLATE "pg_catalog"."default"
 )
 ;
 COMMENT ON COLUMN "public"."trial_mold"."id" IS '主键';
@@ -4496,6 +4537,9 @@ COMMENT ON COLUMN "public"."trial_mold"."updated_at" IS '更新时间';
 COMMENT ON COLUMN "public"."trial_mold"."is_deleted" IS '软删除标记';
 COMMENT ON COLUMN "public"."trial_mold"."created_by" IS '创建人';
 COMMENT ON COLUMN "public"."trial_mold"."updated_by" IS '更新人';
+COMMENT ON COLUMN "public"."trial_mold"."design_change_impact_flag" IS '设计变更影响标记';
+COMMENT ON COLUMN "public"."trial_mold"."design_change_impact_note" IS '设计变更影响说明';
+COMMENT ON COLUMN "public"."trial_mold"."trial_result" IS '试模结果/问题描述';
 COMMENT ON TABLE "public"."trial_mold" IS '试模记录表';
 
 -- ----------------------------
@@ -5015,7 +5059,7 @@ SELECT setval('"public"."ai_skills_skill_id_seq"', 1, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."assembly_id_seq"
 OWNED BY "public"."assembly"."id";
-SELECT setval('"public"."assembly_id_seq"', 1, false);
+SELECT setval('"public"."assembly_id_seq"', 1, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5029,7 +5073,7 @@ SELECT setval('"public"."auxiliary_resource_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."bom_id_seq"
 OWNED BY "public"."bom"."id";
-SELECT setval('"public"."bom_id_seq"', 18, true);
+SELECT setval('"public"."bom_id_seq"', 19, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5069,7 +5113,7 @@ SELECT setval('"public"."delivery_change_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."delivery_id_seq"
 OWNED BY "public"."delivery"."id";
-SELECT setval('"public"."delivery_id_seq"', 1, false);
+SELECT setval('"public"."delivery_id_seq"', 1, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5272,7 +5316,7 @@ SELECT setval('"public"."part_check_detail_id_seq"', 29, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."part_check_record_id_seq"
 OWNED BY "public"."part_check_record"."id";
-SELECT setval('"public"."part_check_record_id_seq"', 29, true);
+SELECT setval('"public"."part_check_record_id_seq"', 30, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5496,7 +5540,7 @@ SELECT setval('"public"."sys_job_log_job_log_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_logininfor_info_id_seq"
 OWNED BY "public"."sys_logininfor"."info_id";
-SELECT setval('"public"."sys_logininfor_info_id_seq"', 224, true);
+SELECT setval('"public"."sys_logininfor_info_id_seq"', 229, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5524,7 +5568,7 @@ SELECT setval('"public"."sys_notice_notice_id_seq"', 2, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_oper_log_oper_id_seq"
 OWNED BY "public"."sys_oper_log"."oper_id";
-SELECT setval('"public"."sys_oper_log_oper_id_seq"', 903, true);
+SELECT setval('"public"."sys_oper_log_oper_id_seq"', 917, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5552,7 +5596,7 @@ SELECT setval('"public"."sys_user_user_id_seq"', 17, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."trial_mold_id_seq"
 OWNED BY "public"."trial_mold"."id";
-SELECT setval('"public"."trial_mold_id_seq"', 1, false);
+SELECT setval('"public"."trial_mold_id_seq"', 2, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5601,7 +5645,7 @@ SELECT setval('"public"."wf_todo_task_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."work_order_id_seq"
 OWNED BY "public"."work_order"."id";
-SELECT setval('"public"."work_order_id_seq"', 3, true);
+SELECT setval('"public"."work_order_id_seq"', 6, true);
 
 -- ----------------------------
 -- Alter sequences owned by

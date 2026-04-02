@@ -51,6 +51,8 @@ class WorkOrderDao:
                 WorkOrder.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
                 WorkOrder.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 WorkOrder.part_id == query_object.part_id if query_object.part_id is not None else True,
+                WorkOrder.part_no.like(f'%{query_object.part_no}%') if query_object.part_no else True,
+                WorkOrder.part_name.like(f'%{query_object.part_name}%') if query_object.part_name else True,
                 WorkOrder.process_id == query_object.process_id if query_object.process_id is not None else True,
                 WorkOrder.operation_id == query_object.operation_id if query_object.operation_id is not None else True,
                 WorkOrder.equipment_id == query_object.equipment_id if query_object.equipment_id is not None else True,

@@ -54,6 +54,9 @@ class MaterialCheckRecordDao:
                 MaterialCheckRecord.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 MaterialCheckRecord.project_id == query_object.project_id if query_object.project_id is not None else True,
                 MaterialCheckRecord.status == query_object.status if query_object.status is not None else True,
+                MaterialCheckRecord.check_result == query_object.check_result
+                if query_object.check_result is not None
+                else True,
                 MaterialCheckRecord.is_deleted == 0,
             )
             .order_by(MaterialCheckRecord.id.desc())

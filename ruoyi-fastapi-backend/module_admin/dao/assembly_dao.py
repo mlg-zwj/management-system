@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -21,6 +21,22 @@ class AssemblyDao:
         """
         assembly_info = (await db.execute(select(Assembly).where(Assembly.id == assembly_id))).scalars().first()
         return assembly_info
+
+    @classmethod
+    async def get_active_assembly_by_mold_id(cls, db: AsyncSession, mold_id: int) -> Assembly | None:
+        query = select(Assembly).where(
+            Assembly.mold_id == mold_id,
+            Assembly.is_deleted == 0,
+            Assembly.status.in_([0, 1]),
+        )
+        return (await db.execute(query)).scalars().first()
+
+    @classmethod
+    async def count_today_assemblies(cls, db: AsyncSession, date_prefix: str) -> int:
+        result = await db.execute(
+            select(func.count('*')).where(Assembly.assembly_no.like(f'AS{date_prefix}%'))
+        )
+        return result.scalar() or 0
 
     @classmethod
     async def get_assembly_list(

@@ -86,6 +86,12 @@
       </el-table-column>
       <el-table-column label="责任部门" prop="responsibleDeptName" min-width="140" show-overflow-tooltip />
       <el-table-column label="责任人" prop="responsibleUserName" min-width="100" show-overflow-tooltip />
+      <el-table-column label="设变影响" width="120">
+        <template #default="{ row }">
+          <el-tag v-if="Number(row.designChangeImpactFlag || 0) === 1" type="danger">待复核</el-tag>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
         <template #default="{ row }">
           <el-button link type="primary" icon="View" @click="handleDetail(row)">详情</el-button>
@@ -1201,6 +1207,8 @@ function normalizeOrder(source = {}) {
     // 直接使用原始状态值，避免错误调整
     status: num(source.status),
     currentNode,
+    designChangeImpactFlag: num(source.designChangeImpactFlag ?? source.design_change_impact_flag),
+    designChangeImpactNote: source.designChangeImpactNote ?? source.design_change_impact_note,
     projectDisplay: source.projectDisplay,
     moldDisplay: source.moldDisplay,
     partDisplay: source.partDisplay,

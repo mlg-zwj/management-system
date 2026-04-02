@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.bom_dao import BomDao
+from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
@@ -28,6 +29,15 @@ class PurchaseOrderService:
     """
     采购订单服务层
     """
+
+    @staticmethod
+    def _apply_material_snapshot(detail, material) -> None:
+        if not material:
+            return
+        detail.material_no = detail.material_no or material.material_no
+        detail.material_name = detail.material_name or material.material_name
+        detail.specification = detail.specification or material.specification
+        detail.unit = detail.unit or material.unit
 
     @staticmethod
     async def _fill_partner_snapshot(db: AsyncSession, purchase_order: PurchaseOrderModel) -> None:
@@ -112,6 +122,11 @@ class PurchaseOrderService:
                 payload_request_quantities[request_detail_id] = current_payload_quantity + detail_quantity
             if detail.bom_id is not None:
                 bom_ids.add(int(detail.bom_id))
+            if detail.material_id is not None and (
+                not detail.material_no or not detail.material_name or not detail.specification or not detail.unit
+            ):
+                material = await MaterialDao.get_by_id(db, int(detail.material_id))
+                cls._apply_material_snapshot(detail, material)
 
         if purchase_order.request_id is not None:
             request_ids.add(int(purchase_order.request_id))
@@ -263,6 +278,40 @@ class PurchaseOrderService:
 
         await PurchaseRequestDetailService.sync_tracking_for_request_details(db, synced_request_detail_ids)
         await cls._sync_bom_purchase_state(db, synced_bom_ids)
+        await db.commit()
+
+    @classmethod
+    async def confirm_purchase_order_services(
+        cls, db: AsyncSession, purchase_order_id: int, updated_by: int | None = None
+    ) -> None:
+        purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, purchase_order_id)
+        if not purchase_order:
+            raise ValueError('采购订单不存在')
+        current_status = int(purchase_order.get('status') or 0)
+        if current_status != 0:
+            raise ValueError('只有待确认状态的采购订单才能确认')
+
+        detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order_id)
+        for detail in detail_list:
+            if detail.material_id is None:
+                continue
+            if detail.material_no and detail.material_name and detail.specification and detail.unit:
+                continue
+            material = await MaterialDao.get_by_id(db, int(detail.material_id))
+            cls._apply_material_snapshot(detail, material)
+            detail.updated_at = datetime.now()
+
+        update_dict = {
+            'id': purchase_order_id,
+            'status': 1,
+            'updated_at': datetime.now(),
+        }
+        if purchase_order.get('order_date') is None:
+            update_dict['order_date'] = datetime.now()
+        if updated_by is not None:
+            update_dict['updated_by'] = updated_by
+
+        await PurchaseOrderDao.edit_purchase_order_dao(db, update_dict)
         await db.commit()
 
     @classmethod

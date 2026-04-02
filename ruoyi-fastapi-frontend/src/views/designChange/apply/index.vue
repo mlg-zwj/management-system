@@ -163,7 +163,7 @@
                 <el-option
                   v-for="item in contractOptions"
                   :key="item.id"
-                  :label="item.contractNo + ' - ' + item.contractName"
+                  :label="contractOptionLabel(item)"
                   :value="item.id"
                 />
               </el-select>
@@ -273,6 +273,55 @@
         </el-col>
       </el-row>
       <el-divider content-position="left">受影响零件列表</el-divider>
+      <el-row :gutter="20" class="mt20">
+        <el-col :span="8">
+          <el-statistic title="BOM" :value="impactResult.summary?.totalBoms || 0">
+            <template #suffix>条</template>
+          </el-statistic>
+        </el-col>
+        <el-col :span="8">
+          <el-statistic title="采购申请" :value="impactResult.summary?.totalPurchaseRequests || 0">
+            <template #suffix>条</template>
+          </el-statistic>
+        </el-col>
+        <el-col :span="8">
+          <el-statistic title="采购订单" :value="impactResult.summary?.totalPurchaseOrders || 0">
+            <template #suffix>条</template>
+          </el-statistic>
+        </el-col>
+      </el-row>
+      <el-row :gutter="20" class="mt20">
+        <el-col :span="8">
+          <el-statistic title="排产明细" :value="impactResult.summary?.totalScheduleDetails || 0">
+            <template #suffix>条</template>
+          </el-statistic>
+        </el-col>
+        <el-col :span="8">
+          <el-statistic title="整修单" :value="impactResult.summary?.totalRepairOrders || 0">
+            <template #suffix>条</template>
+          </el-statistic>
+        </el-col>
+        <el-col :span="8">
+          <el-statistic title="试模交付" :value="(impactResult.summary?.totalTrialMolds || 0) + (impactResult.summary?.totalDeliveries || 0)">
+            <template #suffix>条</template>
+          </el-statistic>
+        </el-col>
+      </el-row>
+      <el-divider content-position="left">建议处理动作</el-divider>
+      <el-descriptions :column="1" border size="small">
+        <el-descriptions-item label="BOM">{{ impactResult.suggestedActions?.bomHandlingRule?.message || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="采购">{{ impactResult.suggestedActions?.purchaseHandlingRule?.message || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="工单">{{ impactResult.suggestedActions?.workOrderHandlingRule?.message || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="排产">{{ impactResult.suggestedActions?.scheduleHandlingRule?.message || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      <el-divider content-position="left">变更前后差异记录</el-divider>
+      <el-table :data="impactResult.differenceRecords" border size="small" max-height="220">
+        <el-table-column label="明细编号" align="center" prop="itemNo" width="120" />
+        <el-table-column label="零件" align="center" prop="partName" width="160" />
+        <el-table-column label="工序" align="center" prop="operationName" width="160" />
+        <el-table-column label="变更前" align="center" prop="beforeContent" min-width="180" show-overflow-tooltip />
+        <el-table-column label="变更后" align="center" prop="afterContent" min-width="180" show-overflow-tooltip />
+      </el-table>
       <el-table :data="impactResult.affectedParts" border size="small" max-height="200">
         <el-table-column label="零件编号" align="center" prop="partNo" width="120" />
         <el-table-column label="零件名称" align="center" prop="partName" />
@@ -303,6 +352,49 @@
             <el-progress :percentage="scope.row.progress || 0" :stroke-width="10" />
           </template>
         </el-table-column>
+      </el-table>
+      <el-divider content-position="left">å—å½±å“BOM</el-divider>
+      <el-table :data="impactResult.affectedBoms" border size="small" max-height="180">
+        <el-table-column label="BOMç¼–å·" align="center" prop="bomNo" width="140" />
+        <el-table-column label="ç‰©æ–™åç§°" align="center" prop="materialName" min-width="160" />
+        <el-table-column label="è§„æ ¼åž‹å·" align="center" prop="specification" min-width="140" />
+        <el-table-column label="ç¼ºæ–™æ•°" align="center" prop="shortageQuantity" width="100" />
+        <el-table-column label="å¤„ç†å»ºè®®" align="center" prop="handlingRule" width="120" />
+      </el-table>
+      <el-divider content-position="left">å—å½±å“æŽ’äº§æ˜Žç»†</el-divider>
+      <el-table :data="impactResult.affectedScheduleDetails" border size="small" max-height="180">
+        <el-table-column label="æŽ’äº§å•ID" align="center" prop="scheduleId" width="120" />
+        <el-table-column label="æ¨¡å…·ç¼–å·" align="center" prop="moldNo" width="120" />
+        <el-table-column label="é›¶ä»¶" align="center" prop="partName" min-width="140" />
+        <el-table-column label="å·¥åº" align="center" prop="operationName" min-width="140" />
+        <el-table-column label="çŠ¶æ€" align="center" prop="status" width="100" />
+        <el-table-column label="å½±å“çŠ¶æ€" align="center" prop="impactStatus" width="140" />
+      </el-table>
+      <el-divider content-position="left">å—å½±å“é‡‡è´­ç”³è¯·/è®¢å•</el-divider>
+      <el-table :data="[...(impactResult.affectedPurchaseRequests || []), ...(impactResult.affectedPurchaseOrders || [])]" border size="small" max-height="180">
+        <el-table-column label="å•æ®ç¼–å·" align="center" min-width="140">
+          <template #default="scope">
+            <span>{{ scope.row.requestNo || scope.row.orderNo || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="é›¶ä»¶" align="center" prop="partName" min-width="140" />
+        <el-table-column label="ç‰©æ–™" align="center" prop="materialName" min-width="160" />
+        <el-table-column label="çŠ¶æ€" align="center" prop="status" width="100" />
+        <el-table-column label="å½±å“çŠ¶æ€" align="center" prop="impactStatus" width="140" />
+      </el-table>
+      <el-divider content-position="left">å—å½±å“æ•´ä¿®/è¯•æ¨¡/äº¤ä»˜</el-divider>
+      <el-table :data="[...(impactResult.affectedRepairOrders || []), ...(impactResult.affectedTrialMolds || []), ...(impactResult.affectedDeliveries || [])]" border size="small" max-height="180">
+        <el-table-column label="ç¼–å·" align="center" min-width="140">
+          <template #default="scope">
+            <span>{{ scope.row.repairNo || scope.row.trialNo || scope.row.deliveryNo || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="å½“å‰çŠ¶æ€" align="center" min-width="120">
+          <template #default="scope">
+            <span>{{ scope.row.currentNode || scope.row.status || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="å½±å“çŠ¶æ€" align="center" prop="impactStatus" width="140" />
       </el-table>
       <template #footer>
         <div class="dialog-footer">
@@ -528,8 +620,17 @@ const itemTitle = ref("");
 const currentChangeId = ref(undefined);
 const impactOpen = ref(false);
 const impactResult = ref({
+  differenceRecords: [],
   affectedParts: [],
   affectedWorkOrders: [],
+  affectedBoms: [],
+  affectedPurchaseRequests: [],
+  affectedPurchaseOrders: [],
+  affectedScheduleDetails: [],
+  affectedRepairOrders: [],
+  affectedTrialMolds: [],
+  affectedDeliveries: [],
+  suggestedActions: {},
   summary: {}
 });
 
@@ -631,6 +732,14 @@ function reset() {
     id: undefined,
     changeNo: undefined,
     changeName: undefined,
+    moldId: undefined,
+    moldNo: undefined,
+    moldName: undefined,
+    partId: undefined,
+    partNo: undefined,
+    partName: undefined,
+    processId: undefined,
+    processName: undefined,
     contractId: undefined,
     contractNo: undefined,
     changeType: undefined,
@@ -665,6 +774,10 @@ function handleDelete(row) {
     getList();
     ElMessage.success("删除成功");
   }).catch(() => {});
+}
+
+function contractOptionLabel(item) {
+  return [item?.contractNo ?? item?.contract_no, item?.contractName ?? item?.contract_name].filter(Boolean).join(" - ") || `ID:${item?.id}`;
 }
 
 function getContractOptions() {
@@ -839,6 +952,7 @@ function handleExecuteItem(row, action) {
 
 function handleAnalyzeImpact() {
   const params = {};
+  if (form.value.id) params.changeId = form.value.id;
   if (form.value.moldId) params.moldId = form.value.moldId;
   if (form.value.partId) params.partId = form.value.partId;
   if (form.value.processId) params.processId = form.value.processId;
@@ -876,6 +990,14 @@ function handleAddFromContract(query) {
   reset();
   form.value.contractId = parseInt(query.contractId);
   form.value.contractNo = query.contractNo;
+  form.value.moldId = query.moldId ? parseInt(query.moldId) : undefined;
+  form.value.moldNo = query.moldNo;
+  form.value.moldName = query.moldName;
+  form.value.partId = query.partId ? parseInt(query.partId) : undefined;
+  form.value.partNo = query.partNo;
+  form.value.partName = query.partName;
+  form.value.processId = query.processId ? parseInt(query.processId) : undefined;
+  form.value.processName = query.processName;
   form.value.changeName = query.contractName + ' - 设变申请';
   form.value.changeType = 1;
   open.value = true;
@@ -886,6 +1008,14 @@ function handleAddFromWorkOrder(query) {
   reset();
   form.value.contractId = query.contractId ? parseInt(query.contractId) : undefined;
   form.value.contractNo = query.contractNo;
+  form.value.moldId = query.moldId ? parseInt(query.moldId) : undefined;
+  form.value.moldNo = query.moldNo;
+  form.value.moldName = query.moldName;
+  form.value.partId = query.partId ? parseInt(query.partId) : undefined;
+  form.value.partNo = query.partNo;
+  form.value.partName = query.partName;
+  form.value.processId = query.processId ? parseInt(query.processId) : undefined;
+  form.value.processName = query.processName;
   form.value.changeName = query.moldName + ' - ' + query.partName + ' - 设变申请';
   form.value.changeType = parseInt(query.changeType) || 2;
   form.value.changeSource = '加工问题';
@@ -895,6 +1025,8 @@ function handleAddFromWorkOrder(query) {
 
 function handleAddFromProcess(query) {
   reset();
+  form.value.processId = query.processId ? parseInt(query.processId) : undefined;
+  form.value.processName = query.processName;
   form.value.changeName = query.processName + ' - 工艺设变申请';
   form.value.changeType = parseInt(query.changeType) || 3;
   form.value.changeSource = '工艺问题';
@@ -904,6 +1036,9 @@ function handleAddFromProcess(query) {
 
 function handleAddFromMold(query) {
   reset();
+  form.value.moldId = query.moldId ? parseInt(query.moldId) : undefined;
+  form.value.moldNo = query.moldNo;
+  form.value.moldName = query.moldName;
   form.value.changeName = query.moldNo + ' - ' + query.moldName + ' - 设变申请';
   form.value.changeType = parseInt(query.changeType) || 2;
   form.value.changeSource = '设计问题';
@@ -913,6 +1048,12 @@ function handleAddFromMold(query) {
 
 function handleAddFromPart(query) {
   reset();
+  form.value.partId = query.partId ? parseInt(query.partId) : undefined;
+  form.value.partNo = query.partNo;
+  form.value.partName = query.partName;
+  form.value.moldId = query.moldId ? parseInt(query.moldId) : undefined;
+  form.value.moldNo = query.moldNo;
+  form.value.moldName = query.moldName;
   form.value.changeName = query.partNo + ' - ' + query.partName + ' - 设变申请';
   form.value.changeType = parseInt(query.changeType) || 2;
   form.value.changeSource = '设计问题';

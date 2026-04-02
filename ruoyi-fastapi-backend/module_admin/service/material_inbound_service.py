@@ -428,3 +428,32 @@ class MaterialInboundService:
     async def get_material_inbound_detail_services(cls, db: AsyncSession, material_inbound_id: int) -> MaterialInbound | None:
         material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, material_inbound_id)
         return material_inbound
+
+    @classmethod
+    async def confirm_material_inbound_services(
+        cls, db: AsyncSession, material_inbound_id: int, user_id: int | None = None, user_name: str | None = None
+    ) -> None:
+        material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, material_inbound_id)
+        if not material_inbound:
+            raise ValueError('物料入库单不存在')
+        if int(material_inbound.status or 0) != 0:
+            raise ValueError('只有待入库状态的入库单才能确认')
+        if int(material_inbound.inspect_result or 0) != 1:
+            raise ValueError('只有检验结果为合格的入库单才能确认')
+
+        update_dict = {
+            'id': material_inbound_id,
+            'status': 1,
+            'updated_at': datetime.now(),
+        }
+        if material_inbound.inspect_time is None:
+            update_dict['inspect_time'] = datetime.now()
+        if user_id is not None:
+            update_dict['updated_by'] = user_id
+            if material_inbound.inspector_id is None:
+                update_dict['inspector_id'] = user_id
+        if user_name and not material_inbound.inspector_name:
+            update_dict['inspector_name'] = user_name
+
+        await MaterialInboundDao.edit_material_inbound_dao(db, update_dict)
+        await db.commit()

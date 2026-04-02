@@ -155,20 +155,34 @@ class BomDao:
         return query.order_by(Bom.id.desc()).distinct()
 
     @staticmethod
+    def _normalize_numeric_fields(item: dict[str, Any]) -> dict[str, Any]:
+        item['quantity'] = item.get('quantity') if item.get('quantity') is not None else Decimal('0')
+
+        stock_key = 'stockQuantity' if 'stockQuantity' in item else 'stock_quantity'
+        shortage_key = 'shortageQuantity' if 'shortageQuantity' in item else 'shortage_quantity'
+        allocated_key = 'allocatedQuantity' if 'allocatedQuantity' in item else 'allocated_quantity'
+
+        item[stock_key] = item.get(stock_key) if item.get(stock_key) is not None else Decimal('0')
+        item[shortage_key] = item.get(shortage_key) if item.get(shortage_key) is not None else Decimal('0')
+        item[allocated_key] = item.get(allocated_key) if item.get(allocated_key) is not None else Decimal('0')
+        return item
+
+    @staticmethod
     def _finalize_rows(result: PageModel | list[dict[str, Any]]) -> PageModel | list[dict[str, Any]]:
         if isinstance(result, PageModel):
             for item in result.rows:
-                item['quantity'] = item.get('quantity') or Decimal('0')
-                item['stock_quantity'] = item.get('stock_quantity') or Decimal('0')
-                item['shortage_quantity'] = item.get('shortage_quantity') or Decimal('0')
-                item['allocated_quantity'] = item.get('allocated_quantity') or Decimal('0')
-            return CamelCaseUtil.transform_result(result)
+                BomDao._normalize_numeric_fields(item)
+            return result
+
+        if not result:
+            return result
+
         for item in result:
-            item['quantity'] = item.get('quantity') or Decimal('0')
-            item['stock_quantity'] = item.get('stock_quantity') or Decimal('0')
-            item['shortage_quantity'] = item.get('shortage_quantity') or Decimal('0')
-            item['allocated_quantity'] = item.get('allocated_quantity') or Decimal('0')
-        return CamelCaseUtil.transform_result(result)
+            BomDao._normalize_numeric_fields(item)
+
+        first_item = result[0]
+        has_snake_case_keys = any(key in first_item for key in ('stock_quantity', 'shortage_quantity', 'allocated_quantity'))
+        return CamelCaseUtil.transform_result(result) if has_snake_case_keys else result
 
     @classmethod
     async def get_bom_by_id(cls, db: AsyncSession, bom_id: int) -> Bom | None:

@@ -12,6 +12,7 @@ from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import PageResponseModel, ResponseBaseModel, DynamicResponseModel
 from module_admin.entity.vo.assembly_vo import (
+    AssemblyActionModel,
     AssemblyModel,
     AssemblyPageQueryModel,
     DeleteAssemblyModel,
@@ -122,3 +123,63 @@ async def query_detail_system_assembly(
     assembly = await AssemblyService.get_assembly_detail_services(query_db, assembly_id)
     logger.info('获取组装详情成功')
     return ResponseUtil.success(data=assembly)
+
+
+@assembly_controller.put(
+    '/{assembly_id}/start',
+    summary='å¼€å§‹ç»„è£…æŽ¥å£',
+    description='ç”¨äºŽå¼€å§‹ç»„è£…',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('system:assembly:execute')],
+)
+@Log(title='ç»„è£…ç®¡ç†', business_type=BusinessType.UPDATE)
+async def start_system_assembly(
+    request: Request,
+    assembly_id: Annotated[int, Path(description='ç»„è£…ID')],
+    action_model: AssemblyActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await AssemblyService.start_assembly_services(query_db, assembly_id, action_model)
+    logger.info('å¼€å§‹ç»„è£…æˆåŠŸ')
+    return ResponseUtil.success(msg='æ“ä½œæˆåŠŸ')
+
+
+@assembly_controller.put(
+    '/{assembly_id}/complete',
+    summary='å®Œæˆç»„è£…æŽ¥å£',
+    description='ç”¨äºŽå®Œæˆç»„è£…',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('system:assembly:execute')],
+)
+@Log(title='ç»„è£…ç®¡ç†', business_type=BusinessType.UPDATE)
+async def complete_system_assembly(
+    request: Request,
+    assembly_id: Annotated[int, Path(description='ç»„è£…ID')],
+    action_model: AssemblyActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await AssemblyService.complete_assembly_services(query_db, assembly_id, action_model)
+    logger.info('å®Œæˆç»„è£…æˆåŠŸ')
+    return ResponseUtil.success(msg='æ“ä½œæˆåŠŸ')
+
+
+@assembly_controller.put(
+    '/{assembly_id}/cancel',
+    summary='ä¸­æ–­ç»„è£…æŽ¥å£',
+    description='ç”¨äºŽä¸­æ–­ç»„è£…',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('system:assembly:execute')],
+)
+@Log(title='ç»„è£…ç®¡ç†', business_type=BusinessType.UPDATE)
+async def cancel_system_assembly(
+    request: Request,
+    assembly_id: Annotated[int, Path(description='ç»„è£…ID')],
+    action_model: AssemblyActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await AssemblyService.cancel_assembly_services(query_db, assembly_id, action_model)
+    logger.info('ä¸­æ–­ç»„è£…æˆåŠŸ')
+    return ResponseUtil.success(msg='æ“ä½œæˆåŠŸ')

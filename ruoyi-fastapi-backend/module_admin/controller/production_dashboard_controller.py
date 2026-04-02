@@ -35,8 +35,8 @@ async def get_production_dashboard_overview(
 
 @production_dashboard_controller.get(
     '/bom-overview',
-    summary='获取生产驾驶舱第二阶段 BOM 占位接口',
-    description='用于生产驾驶舱第二阶段预留 BOM 齐套与缺料模块接口',
+    summary='获取生产驾驶舱 BOM 概览接口',
+    description='用于获取生产驾驶舱中的 BOM 齐套、缺料与阻塞统计',
     response_model=ResultModel,
     dependencies=[UserInterfaceAuthDependency('production:workOrder:list')],
 )
@@ -44,6 +44,6 @@ async def get_production_dashboard_bom_overview(
     request: Request,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
-    result = await ProductionDashboardService.get_bom_placeholder_services(query_db)
-    logger.info('获取生产驾驶舱 BOM 占位数据成功')
+    result = await ProductionDashboardService.get_bom_overview_services(query_db)
+    logger.info('获取生产驾驶舱 BOM 概览成功')
     return ResultModel.ok(result)

@@ -9,6 +9,7 @@ class PurchaseRequestDetail(Base):
     """
     采购申请明细表
     """
+
     __tablename__ = 'purchase_request_detail'
     __table_args__ = {'comment': '采购申请明细表'}
 
@@ -31,6 +32,8 @@ class PurchaseRequestDetail(Base):
     ordered_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment='已下单数量')
     inbound_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment='已入库数量')
     status = Column(SmallInteger, nullable=True, default=0, comment='状态：0-待采购，1-部分下单，2-已下单，3-部分入库，4-已完成')
+    design_change_impact_flag = Column(SmallInteger, nullable=True, default=0, comment='设计变更影响标记')
+    design_change_impact_note = Column(String(500), nullable=True, comment='设计变更影响说明')
     remark = Column(String(500), nullable=True, comment='备注')
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment='更新时间')

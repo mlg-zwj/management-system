@@ -21,6 +21,14 @@ class MaterialCheckService:
     物料齐套检查服务
     """
 
+    @staticmethod
+    def _get_number(row: dict, *keys: str) -> float:
+        for key in keys:
+            value = row.get(key)
+            if value is not None:
+                return float(value)
+        return 0.0
+
     @classmethod
     async def get_record_list_services(
         cls, db: AsyncSession, query_object: MaterialCheckRecordPageQueryModel, is_page: bool = False
@@ -52,6 +60,13 @@ class MaterialCheckService:
         mold_no = mold.mold_no if mold else None
         mold_name = mold.mold_name if mold else None
 
+        current_boms = await BomDao.get_boms_by_mold_ids(db, [mold_id])
+        current_bom_ids = {int(bom.id) for bom in current_boms if bom.id is not None}
+        if current_bom_ids:
+            await BomService.sync_bom_and_mold_material_complete_by_bom_ids(
+                db, current_bom_ids, updated_by=checker_id
+            )
+
         bom_query = BomPageQueryModel(mold_id=mold_id, page_num=1, page_size=1000)
         bom_list = await BomDao.get_bom_list(db, bom_query, is_page=False)
 
@@ -79,9 +94,9 @@ class MaterialCheckService:
         details: list[MaterialCheckDetail] = []
 
         for bom in bom_list if isinstance(bom_list, list) else []:
-            required_quantity = float(bom.get('quantity') or 0.0)
-            available_quantity = float(bom.get('stockQuantity') or bom.get('stock_quantity') or 0.0)
-            shortage_quantity = float(bom.get('shortageQuantity') or bom.get('shortage_quantity') or 0.0)
+            required_quantity = cls._get_number(bom, 'quantity')
+            available_quantity = cls._get_number(bom, 'stockQuantity', 'stock_quantity')
+            shortage_quantity = cls._get_number(bom, 'shortageQuantity', 'shortage_quantity')
             is_complete = 1 if shortage_quantity <= 0 else 0
 
             details.append(
