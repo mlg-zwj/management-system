@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +26,12 @@ from module_admin.entity.vo.repair_order_flow_vo import (
     RepairOrderProgressSubmitModel,
     RepairOrderReviewModel,
 )
-from module_admin.entity.vo.repair_order_vo import DeleteRepairOrderModel, RepairOrderModel, RepairOrderPageQueryModel
+from module_admin.entity.vo.repair_order_vo import (
+    DeleteRepairOrderModel,
+    RepairOrderModel,
+    RepairOrderPageQueryModel,
+    RepairOrderSummaryModel,
+)
 from module_admin.service.message_center_service import MessageCenterService
 from utils.common_util import CamelCaseUtil
 
@@ -63,6 +69,42 @@ class RepairOrderService:
     ) -> PageModel | list[RepairOrderModel]:
         repair_order_list_result = await RepairOrderDao.get_repair_order_list(db, query_object, is_page)
         return await cls._enrich_repair_order_result(db, repair_order_list_result, is_page)
+
+    @classmethod
+    async def get_repair_order_summary_services(
+        cls, db: AsyncSession, dimension: str, entity_ids: list[int]
+    ) -> list[RepairOrderSummaryModel]:
+        deduped_ids: list[int] = []
+        for entity_id in entity_ids:
+            if entity_id not in deduped_ids:
+                deduped_ids.append(entity_id)
+
+        if not deduped_ids:
+            return []
+
+        summary_rows = await RepairOrderDao.get_repair_order_summary_by_dimension(
+            db, dimension=dimension, entity_ids=deduped_ids
+        )
+        summary_map = {int(item.get('entity_id')): item for item in summary_rows if item.get('entity_id') is not None}
+
+        results: list[RepairOrderSummaryModel] = []
+        for entity_id in deduped_ids:
+            row = summary_map.get(entity_id, {})
+            results.append(
+                RepairOrderSummaryModel(
+                    entity_id=entity_id,
+                    total_count=int(row.get('total_count') or 0),
+                    active_count=int(row.get('active_count') or 0),
+                    pending_count=int(row.get('pending_count') or 0),
+                    draft_count=int(row.get('draft_count') or 0),
+                    pending_approval_count=int(row.get('pending_approval_count') or 0),
+                    processing_count=int(row.get('processing_count') or 0),
+                    pending_acceptance_count=int(row.get('pending_acceptance_count') or 0),
+                    completed_count=int(row.get('completed_count') or 0),
+                    closed_count=int(row.get('closed_count') or 0),
+                )
+            )
+        return results
 
     @classmethod
     async def add_repair_order_services(
@@ -658,7 +700,22 @@ class RepairOrderService:
             title=title,
             content=content,
             create_by=create_by,
-            remark=f'对象：整修单 {repair_order.repair_no}',
+            remark=json.dumps(
+                {
+                    'messageType': 'abnormal',
+                    'businessType': 'repair_order',
+                    'businessNo': repair_order.repair_no,
+                    'routePath': '/abnormal/repair',
+                    'routeQuery': {
+                        'repairNo': repair_order.repair_no,
+                        'openDetail': '1',
+                        't': str(int(datetime.now().timestamp() * 1000)),
+                    },
+                    'actionLabel': '去处理',
+                    'summary': f'对象：整修单 {repair_order.repair_no}',
+                },
+                ensure_ascii=False,
+            ),
         )
         assignee_id = int(getattr(repair_order, 'responsible_user_id', 0) or 0)
         if create_todo and assignee_id:

@@ -64,6 +64,152 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
+    <el-card shadow="never" class="repair-guide-card mb12">
+      <div class="repair-guide-card__content">
+        <div>
+          <div class="repair-guide-card__title">整修单处理台</div>
+          <div class="repair-guide-card__desc">
+            列表页直接看当前状态、责任人和下一步动作，优先把待审批、待验收和退回单据处理掉。
+          </div>
+        </div>
+        <div class="repair-guide-card__actions">
+          <el-button v-if="backEntry" plain @click="goBackToEntry">{{ backEntry.label }}</el-button>
+          <el-button :type="queryParams.status === undefined ? 'primary' : 'default'" @click="applyQuickStatusFilter(undefined)">全部</el-button>
+          <el-button :type="Number(queryParams.status) === 2 ? 'primary' : 'default'" @click="applyQuickStatusFilter(2)">待审批</el-button>
+          <el-button :type="Number(queryParams.status) === 3 ? 'primary' : 'default'" @click="applyQuickStatusFilter(3)">整改中</el-button>
+          <el-button :type="Number(queryParams.status) === 4 ? 'primary' : 'default'" @click="applyQuickStatusFilter(4)">待验收</el-button>
+          <el-button :type="Number(queryParams.status) === 7 ? 'primary' : 'default'" @click="applyQuickStatusFilter(7)">验收退回</el-button>
+        </div>
+      </div>
+      <div class="repair-guide-card__focus">
+        <span class="repair-guide-card__focus-tag">{{ repairEntryTag }}</span>
+        <span>{{ repairFocusText }}</span>
+      </div>
+    </el-card>
+
+    <el-row :gutter="12" class="mb12">
+      <el-col :xs="12" :md="6">
+        <el-card shadow="hover" class="repair-summary-card clickable" :class="{ active: queryParams.status === undefined }" @click="applyQuickStatusFilter(undefined)">
+          <div class="repair-summary-card__label">当前结果数</div>
+          <div class="repair-summary-card__value">{{ total }}</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="12" :md="6">
+        <el-card shadow="hover" class="repair-summary-card clickable" :class="{ active: Number(queryParams.status) === 2 }" @click="applyQuickStatusFilter(2)">
+          <div class="repair-summary-card__label">待审批</div>
+          <div class="repair-summary-card__value is-warning">{{ repairPendingApprovalCount }}</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="12" :md="6">
+        <el-card shadow="hover" class="repair-summary-card clickable" :class="{ active: Number(queryParams.status) === 3 }" @click="applyQuickStatusFilter(3)">
+          <div class="repair-summary-card__label">整改中</div>
+          <div class="repair-summary-card__value is-primary">{{ repairProcessingCount }}</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="12" :md="6">
+        <el-card shadow="hover" class="repair-summary-card clickable" :class="{ active: Number(queryParams.status) === 4 }" @click="applyQuickStatusFilter(4)">
+          <div class="repair-summary-card__label">待验收</div>
+          <div class="repair-summary-card__value is-success">{{ repairPendingAcceptanceCount }}</div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <div class="repair-board mb12">
+      <div class="repair-board__grid">
+        <el-card shadow="never" class="repair-console-card">
+          <template #header>
+            <div class="repair-panel-head">
+              <div>
+                <div class="repair-panel-head__title">推进控制台</div>
+                <div class="repair-panel-head__desc">按处理顺序组织整修工作，优先消化审批、验收和退回阻塞。</div>
+              </div>
+            </div>
+          </template>
+          <div class="repair-console-grid">
+            <button
+              v-for="card in repairCommandCards"
+              :key="card.key"
+              type="button"
+              class="repair-console-tile"
+              :class="[card.tone, { active: card.active }]"
+              @click="applyRepairFocus(card.filter)"
+            >
+              <span class="repair-console-tile__badge">{{ card.badge }}</span>
+              <span class="repair-console-tile__title">{{ card.title }}</span>
+              <span class="repair-console-tile__desc">{{ card.description }}</span>
+              <span class="repair-console-tile__action">{{ card.action }}</span>
+            </button>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="repair-queue-card">
+          <template #header>
+            <div class="repair-panel-head">
+              <div>
+                <div class="repair-panel-head__title">关键处理清单</div>
+                <div class="repair-panel-head__desc">自动提取退回、待验收、待审批和到期风险项。</div>
+              </div>
+              <span class="repair-queue-card__count">Top {{ repairPriorityQueue.length }}</span>
+            </div>
+          </template>
+          <div v-if="repairPriorityQueue.length" class="repair-queue-list">
+            <div v-for="item in repairPriorityQueue" :key="`repair-queue-${item.id}`" class="repair-queue-item">
+              <div class="repair-queue-item__top">
+                <div class="repair-queue-item__title">{{ item.repairNo || '未编号整修单' }}</div>
+                <el-tag :type="repairQueueTagType(item)" effect="dark">{{ repairQueueTagLabel(item) }}</el-tag>
+              </div>
+              <div class="repair-queue-item__meta">
+                <span>{{ statusLabel(item.status) || '-' }}</span>
+                <span>{{ currentNodeLabel(item.currentNode) || '-' }}</span>
+                <span>{{ item.responsibleUserName || item.responsibleDeptName || '未分配' }}</span>
+              </div>
+              <div class="repair-queue-item__desc">{{ buildRepairQueueDescription(item) }}</div>
+              <div class="repair-queue-item__actions">
+                <el-button link type="primary" @click="handleQuickAction(item)">{{ nextActionConfig(item).label }}</el-button>
+                <el-button link @click="handleDetail(item)">详情</el-button>
+              </div>
+            </div>
+          </div>
+          <el-empty v-else description="当前没有需要优先跟进的整修单" :image-size="90" />
+        </el-card>
+      </div>
+
+      <el-card shadow="never" class="repair-lane-card">
+        <template #header>
+          <div class="repair-panel-head">
+            <div>
+              <div class="repair-panel-head__title">状态分区</div>
+              <div class="repair-panel-head__desc">把审批、整改、验收、退回拆开看，减少在表格里反复扫描。</div>
+            </div>
+          </div>
+        </template>
+        <div v-if="repairStageLanes.length" class="repair-lane-grid">
+          <div v-for="lane in repairStageLanes" :key="lane.key" class="repair-lane-panel">
+            <div class="repair-lane-panel__head">
+              <div>
+                <div class="repair-lane-panel__title">{{ lane.title }}</div>
+                <div class="repair-lane-panel__meta">预览 {{ lane.total }} 条</div>
+              </div>
+              <el-button text @click="applyRepairFocus(lane.filter)">{{ lane.action }}</el-button>
+            </div>
+            <div class="repair-lane-panel__list">
+              <div v-for="item in lane.items" :key="`${lane.key}-${item.id}`" class="repair-lane-panel__item">
+                <div class="repair-lane-panel__item-main">
+                  <div class="repair-lane-panel__item-title">{{ item.repairNo || '未编号整修单' }}</div>
+                  <div class="repair-lane-panel__item-desc">{{ buildRepairLaneDescription(item) }}</div>
+                </div>
+                <div class="repair-lane-panel__item-side">
+                  <span class="repair-lane-panel__item-time">{{ shortDeadlineText(item.planDeadline) }}</span>
+                  <el-button link type="primary" @click="handleQuickAction(item)">{{ nextActionConfig(item).label }}</el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <el-empty v-else description="当前筛选条件下暂无状态分区数据" :image-size="90" />
+      </el-card>
+    </div>
+
     <el-table v-loading="loading" :data="repairList" @selection-change="handleSelectionChange" class="no-shadow-table">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="整修单号" prop="repairNo" min-width="180" show-overflow-tooltip />
@@ -84,6 +230,13 @@
       <el-table-column label="当前节点" min-width="140">
         <template #default="{ row }">{{ currentNodeLabel(row.currentNode) }}</template>
       </el-table-column>
+      <el-table-column label="下一步动作" min-width="140">
+        <template #default="{ row }">
+          <el-tag :type="nextActionConfig(row).type" effect="plain">
+            {{ nextActionConfig(row).label }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="责任部门" prop="responsibleDeptName" min-width="140" show-overflow-tooltip />
       <el-table-column label="责任人" prop="responsibleUserName" min-width="100" show-overflow-tooltip />
       <el-table-column label="设变影响" width="120">
@@ -92,8 +245,17 @@
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="320" class-name="small-padding fixed-width">
         <template #default="{ row }">
+          <el-button
+            v-if="showQuickAction(row)"
+            link
+            type="primary"
+            icon="Position"
+            @click="handleQuickAction(row)"
+          >
+            {{ nextActionConfig(row).label }}
+          </el-button>
           <el-button link type="primary" icon="View" @click="handleDetail(row)">详情</el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(row)" v-hasPermi="['system:repair:edit']">
             修改
@@ -295,6 +457,35 @@
 
     <el-drawer v-model="detailOpen" title="整修单流程详情" size="70%">
       <template v-if="detailOrder.id">
+        <div class="repair-detail-summary mb12">
+          <div class="repair-detail-summary__grid">
+            <div class="repair-detail-summary__item">
+              <span class="repair-detail-summary__label">当前状态</span>
+              <span class="repair-detail-summary__value">{{ statusLabel(detailOrder.status) || '-' }}</span>
+            </div>
+            <div class="repair-detail-summary__item">
+              <span class="repair-detail-summary__label">当前节点</span>
+              <span class="repair-detail-summary__value">{{ currentNodeLabel(detailOrder.currentNode) || '-' }}</span>
+            </div>
+            <div class="repair-detail-summary__item">
+              <span class="repair-detail-summary__label">当前处理人</span>
+              <span class="repair-detail-summary__value">{{ detailOrder.responsibleUserName || detailOrder.responsibleDeptName || '-' }}</span>
+            </div>
+            <div class="repair-detail-summary__item">
+              <span class="repair-detail-summary__label">上一步结果</span>
+              <span class="repair-detail-summary__value">{{ detailLastResultText }}</span>
+            </div>
+            <div class="repair-detail-summary__item">
+              <span class="repair-detail-summary__label">下一步动作</span>
+              <span class="repair-detail-summary__value">{{ nextActionConfig(detailOrder).label }}</span>
+            </div>
+            <div class="repair-detail-summary__item">
+              <span class="repair-detail-summary__label">计划完成</span>
+              <span class="repair-detail-summary__value">{{ dateTimeText(detailOrder.planDeadline) }}</span>
+            </div>
+          </div>
+          <div class="repair-detail-summary__hint">{{ detailFlowHint }}</div>
+        </div>
         <div class="mb12">
           <el-space wrap>
             <el-tag :type="statusTag(detailOrder.status)">{{ statusLabel(detailOrder.status) }}</el-tag>
@@ -315,6 +506,7 @@
             </el-button>
             <el-button v-if="canDo('complete')" type="success" @click="handleCompleteAction">闭环完成</el-button>
             <el-button v-if="canDo('close')" type="danger" @click="handleCloseAction">关闭整修单</el-button>
+            <el-button plain @click="openRelatedMessages">相关消息</el-button>
           </el-space>
         </div>
 
@@ -530,30 +722,12 @@
         </template>
       </div>
     </el-dialog>
-
-    <!-- 通知组件 -->
-    <div class="notification-container" v-if="notifications.length > 0">
-      <div 
-        v-for="notification in notifications" 
-        :key="notification.id"
-        class="notification-item"
-      >
-        <div class="notification-header">
-          <div class="notification-title">{{ notification.title }}</div>
-          <div class="notification-close" @click.stop="removeNotification(notification.id)">
-            ×
-          </div>
-        </div>
-        <div class="notification-content" @click="handleNotificationClick(notification)">{{ notification.content }}</div>
-        <div class="notification-time">{{ notification.time }}</div>
-      </div>
-    </div>
   </div>
 </template>
 
 <script setup name="Repair">
 import { getCurrentInstance, onMounted, ref, watch, computed } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import FileUpload from "@/components/FileUpload";
 import {
@@ -580,7 +754,6 @@ import { listPart } from "@/api/system/part";
 import { listDept } from "@/api/system/dept";
 import { listUser } from "@/api/system/user";
 import { parseTime } from "@/utils/ruoyi";
-import useUserStore from "@/store/modules/user";
 
 const targetLevelOptions = [
   { label: "项目级", value: 1 },
@@ -615,6 +788,7 @@ const statusOptions = [
   { label: "待验收", value: 4 },
   { label: "已完成", value: 5 },
   { label: "已关闭", value: 6 },
+  { label: "验收退回", value: 7 },
 ];
 
 const currentNodeOptions = [
@@ -645,6 +819,7 @@ const multiple = ref(true);
 const ids = ref([]);
 const total = ref(0);
 const repairList = ref([]);
+const boardPreviewRows = ref([]);
 const open = ref(false);
 const detailOpen = ref(false);
 const submitDialogVisible = ref(false);
@@ -682,12 +857,210 @@ const currentAttachmentPreviewSheet = computed(
   () => attachmentPreviewSheets.value?.[attachmentPreviewActiveSheet.value] || { columns: [], data: [], total: 0, truncated: false }
 );
 
-// 获取用户信息
-const userStore = useUserStore();
+const pendingAutoOpen = ref(false);
+const routeProjectId = computed(() => num(route.query.projectId));
+const routeMoldId = computed(() => num(route.query.moldId));
+const routePartId = computed(() => num(route.query.partId));
+const routeRepairNo = computed(() => (route.query.repairNo ? String(route.query.repairNo) : ""));
+const repairPendingApprovalCount = computed(() => repairList.value.filter((item) => Number(item.status) === 2).length);
+const repairProcessingCount = computed(() => repairList.value.filter((item) => Number(item.status) === 3).length);
+const repairPendingAcceptanceCount = computed(() => repairList.value.filter((item) => Number(item.status) === 4).length);
+const repairReturnedCount = computed(() => repairList.value.filter((item) => Number(item.status) === 7).length);
+const repairDesignImpactCount = computed(() => boardPreviewRows.value.filter((item) => hasDesignImpact(item)).length);
+const repairDueSoonCount = computed(() => boardPreviewRows.value.filter((item) => isRepairDueSoon(item)).length);
+const repairEntryMeta = computed(() => {
+  if (entrySource.value === "workbench") {
+    return { tag: "来自首页工作台", back: { label: "返回首页工作台", path: "/workbench/overview" } };
+  }
+  if (entrySource.value === "productionDashboard") {
+    return { tag: "来自生产驾驶舱", back: { label: "返回生产驾驶舱", path: "/production/dashboard" } };
+  }
+  if (entrySource.value === "myTodo") {
+    return { tag: "来自统一待办", back: { label: "返回我的待办", path: "/workflow/myTodo" } };
+  }
+  if (entrySource.value === "workOrder") {
+    return { tag: "来自工单执行", back: { label: "返回工单列表", path: "/production/workOrder" } };
+  }
+  if (entrySource.value === "projectDetail") {
+    return {
+      tag: "来自项目详情",
+      back: routeProjectId.value
+        ? { label: "返回项目详情", path: `/system/project-detail/index/${routeProjectId.value}` }
+        : { label: "返回项目列表", path: "/data/project" }
+    };
+  }
+  if (entrySource.value === "projectList") {
+    return { tag: "来自项目列表", back: { label: "返回项目列表", path: "/data/project" } };
+  }
+  if (entrySource.value === "moldDetail") {
+    return {
+      tag: "来自模具详情",
+      back: routeMoldId.value
+        ? { label: "返回模具详情", path: `/system/mold-detail/index/${routeMoldId.value}` }
+        : null
+    };
+  }
+  if (entrySource.value === "partDetail") {
+    return {
+      tag: "来自零件详情",
+      back: routePartId.value
+        ? { label: "返回零件详情", path: `/system/part-detail/index/${routePartId.value}` }
+        : null
+    };
+  }
+  if (entrySource.value === "partList") {
+    return { tag: "来自零件列表", back: { label: "返回零件列表", path: "/data/part" } };
+  }
+  if (entrySource.value === "repairDetail") {
+    return { tag: "来自整修详情联动", back: null };
+  }
+  if (routeProjectId.value) {
+    return { tag: "项目整修视图", back: null };
+  }
+  if (routeMoldId.value) {
+    return { tag: "模具整修视图", back: null };
+  }
+  if (routePartId.value) {
+    return { tag: "零件整修视图", back: null };
+  }
+  return { tag: "整修闭环入口", back: null };
+});
+const repairEntryTag = computed(() => repairEntryMeta.value.tag);
+const backEntry = computed(() => repairEntryMeta.value.back);
+const repairRouteContextText = computed(() => {
+  if (routeProjectId.value) {
+    return "当前按项目维度过滤整修单，可直接跟进该项目关联的审批、整改和验收。";
+  }
+  if (routeMoldId.value) {
+    return "当前按模具维度过滤整修单，适合围绕同一模具集中处理异常闭环。";
+  }
+  if (routePartId.value) {
+    return "当前按零件维度过滤整修单，可结合零件进度、BOM 和工单一起判断下一步动作。";
+  }
+  if (routeRepairNo.value) {
+    return `当前已定位到整修单 ${routeRepairNo.value}，可直接展开详情并继续推进。`;
+  }
+  return "";
+});
+const repairFocusText = computed(() => {
+  if (entrySource.value === "workbench") {
+    return `当前从首页工作台进入，建议优先处理待审批 ${repairPendingApprovalCount.value} 条、待验收 ${repairPendingAcceptanceCount.value} 条。`;
+  }
+  if (entrySource.value === "productionDashboard") {
+    return `当前从生产驾驶舱进入，建议优先处理到期风险 ${repairDueSoonCount.value} 条和验收退回 ${repairReturnedCount.value} 条。`;
+  }
+  if (entrySource.value === "myTodo") {
+    return `当前从统一待办进入，建议优先直接处理待审批 ${repairPendingApprovalCount.value} 条、待验收 ${repairPendingAcceptanceCount.value} 条。`;
+  }
+  if (entrySource.value === "workOrder") {
+    return "当前从工单执行页进入，建议先确认整修单状态，再决定是否继续返工、重排或闭环。";
+  }
+  if (repairRouteContextText.value) {
+    return repairRouteContextText.value;
+  }
+  if (Number(queryParams.value.status) === 2) {
+    return `当前聚焦待审批整修单，共 ${repairPendingApprovalCount.value} 条，适合快速处理审批确认。`;
+  }
+  if (Number(queryParams.value.status) === 3) {
+    return `当前聚焦整改中整修单，共 ${repairProcessingCount.value} 条，重点看责任人是否持续上报进展。`;
+  }
+  if (Number(queryParams.value.status) === 4) {
+    return `当前聚焦待验收整修单，共 ${repairPendingAcceptanceCount.value} 条，建议优先完成验收闭环。`;
+  }
+  if (Number(queryParams.value.status) === 7) {
+    return `当前聚焦验收退回整修单，共 ${repairReturnedCount.value} 条，建议先处理退回原因再重新提交。`;
+  }
+  return `当前结果中待审批 ${repairPendingApprovalCount.value} 条、整改中 ${repairProcessingCount.value} 条、待验收 ${repairPendingAcceptanceCount.value} 条、验收退回 ${repairReturnedCount.value} 条。`;
+});
 
-// 通知相关
-const notifications = ref([]);
-let notificationId = 0;
+const repairCommandCards = computed(() => [
+  {
+    key: "all",
+    title: "总览队列",
+    badge: `${total.value}`,
+    description: "回到整修全量视图，统一查看当前处理负载。",
+    action: "查看全部整修单",
+    tone: "slate",
+    active: queryParams.value.status === undefined,
+    filter: { status: undefined, currentNode: undefined }
+  },
+  {
+    key: "approval",
+    title: "审批确认",
+    badge: `${repairPendingApprovalCount.value}`,
+    description: "审批确认后，整修单才能真正进入整改执行。",
+    action: "切到待审批",
+    tone: "warning",
+    active: Number(queryParams.value.status) === 2,
+    filter: { status: 2, currentNode: undefined }
+  },
+  {
+    key: "processing",
+    title: "整改推进",
+    badge: `${repairProcessingCount.value}`,
+    description: repairDueSoonCount.value ? `其中 ${repairDueSoonCount.value} 条接近计划完成时间。` : "重点关注责任人是否持续上报进度。",
+    action: "查看整改中",
+    tone: "primary",
+    active: Number(queryParams.value.status) === 3,
+    filter: { status: 3, currentNode: undefined }
+  },
+  {
+    key: "acceptance",
+    title: "验收闭环",
+    badge: `${repairPendingAcceptanceCount.value}`,
+    description: "适合连续完成验收判断，避免整改结果积压。",
+    action: "切到待验收",
+    tone: "success",
+    active: Number(queryParams.value.status) === 4,
+    filter: { status: 4, currentNode: undefined }
+  },
+  {
+    key: "returned",
+    title: "退回复盘",
+    badge: `${repairReturnedCount.value}`,
+    description: "先处理退回原因，再回到整改或再次提交流程。",
+    action: "查看退回单",
+    tone: "danger",
+    active: Number(queryParams.value.status) === 7,
+    filter: { status: 7, currentNode: undefined }
+  },
+  {
+    key: "impact",
+    title: "设计影响",
+    badge: `${repairDesignImpactCount.value}`,
+    description: "当前预览中需要复核设计变更影响的整修单数量。",
+    action: "回到全量排查",
+    tone: "accent",
+    active: false,
+    filter: { status: undefined, currentNode: undefined }
+  }
+]);
+const repairPriorityQueue = computed(() => {
+  return [...boardPreviewRows.value]
+    .sort((left, right) => repairPriorityScore(right) - repairPriorityScore(left))
+    .slice(0, 5);
+});
+const repairStageLanes = computed(() => {
+  const laneConfigs = [
+    { key: "approval", title: "审批区", status: 2, action: "处理审批" },
+    { key: "processing", title: "整改区", status: 3, action: "跟进整改" },
+    { key: "acceptance", title: "验收区", status: 4, action: "执行验收" },
+    { key: "returned", title: "退回区", status: 7, action: "处理退回" }
+  ];
+  return laneConfigs
+    .map((lane) => {
+      const items = boardPreviewRows.value.filter((item) => Number(item.status) === lane.status);
+      return {
+        key: lane.key,
+        title: lane.title,
+        action: lane.action,
+        total: items.length,
+        filter: { status: lane.status, currentNode: undefined },
+        items: items.sort((left, right) => repairPriorityScore(right) - repairPriorityScore(left)).slice(0, 3)
+      };
+    })
+    .filter((lane) => lane.total > 0);
+});
 
 function parseAttachmentList(value) {
   if (!value) {
@@ -973,6 +1346,22 @@ function buildMergedRecords() {
 const mergedRecords = computed(() => {
   return buildMergedRecords();
 });
+const detailLastResultText = computed(() => {
+  const latest = mergedRecords.value[0];
+  if (!latest) {
+    return "暂无处理记录";
+  }
+  return latest.result || latest.typeLabel || "暂无处理记录";
+});
+const detailFlowHint = computed(() => {
+  if (!detailOrder.value?.id) {
+    return "打开整修单后可以在这里直接判断当前谁处理、上一步结果是什么、下一步应该做什么。";
+  }
+  const currentNode = currentNodeLabel(detailOrder.value.currentNode) || "-";
+  const owner = detailOrder.value.responsibleUserName || detailOrder.value.responsibleDeptName || "当前未分配责任人";
+  const deadline = dateTimeText(detailOrder.value.planDeadline);
+  return `当前由 ${owner} 跟进，节点为 ${currentNode}，建议优先执行“${nextActionConfig(detailOrder.value).label}”，计划完成时间 ${deadline}。`;
+});
 
 // 查看附件
 async function viewAttachments(attachments) {
@@ -1020,9 +1409,11 @@ function downloadAttachment(attachment) {
 }
 
 const route = useRoute();
+const router = useRouter();
 const { proxy } = getCurrentInstance();
 const queryParams = ref(newQuery());
 const form = ref(newForm());
+const entrySource = computed(() => String(route.query.from || "default"));
 
 const rules = {
   targetLevel: [{ required: true, message: "请选择对象层级", trigger: "change" }],
@@ -1037,6 +1428,9 @@ function newQuery() {
     pageNum: 1,
     pageSize: 10,
     repairNo: undefined,
+    projectId: undefined,
+    moldId: undefined,
+    partId: undefined,
     abnormalStage: undefined,
     status: undefined,
     currentNode: undefined,
@@ -1601,9 +1995,22 @@ async function handleResponsibleDeptChange(value) {
 async function getList() {
   loading.value = true;
   try {
-    const response = await listRepair(queryParams.value);
+    const previewQuery = {
+      ...queryParams.value,
+      pageNum: 1,
+      pageSize: Math.max(Number(queryParams.value.pageSize || 10), 24),
+    };
+    const [response, previewResponse] = await Promise.all([
+      listRepair(queryParams.value),
+      listRepair(previewQuery),
+    ]);
     repairList.value = (response?.rows ?? []).map((item) => normalizeOrder(item));
+    boardPreviewRows.value = (previewResponse?.rows ?? []).map((item) => normalizeOrder(item));
     total.value = response?.total ?? 0;
+    if (pendingAutoOpen.value && repairList.value.length > 0) {
+      pendingAutoOpen.value = false;
+      await handleDetail(repairList.value[0]);
+    }
   } finally {
     loading.value = false;
   }
@@ -1612,6 +2019,28 @@ async function getList() {
 function handleQuery() {
   queryParams.value.pageNum = 1;
   getList();
+}
+
+function applyRepairFocus(patch = {}) {
+  queryParams.value = {
+    ...queryParams.value,
+    ...patch,
+    pageNum: 1,
+  };
+  getList();
+}
+
+function applyQuickStatusFilter(status) {
+  applyRepairFocus({
+    status,
+    currentNode: undefined,
+  });
+}
+
+function goBackToEntry() {
+  if (backEntry.value) {
+    router.push(backEntry.value.path);
+  }
 }
 
 function resetQuery() {
@@ -1659,6 +2088,119 @@ async function handleUpdate(row) {
   await ensureContext(form.value.projectId, form.value.moldId, form.value.responsibleDeptId);
   open.value = true;
   title.value = "修改整修单";
+}
+
+function nextActionConfig(row) {
+  const status = Number(row?.status);
+  const config = {
+    1: { label: "继续完善", type: "info" },
+    2: { label: "去审批", type: "warning" },
+    3: { label: "上报进展", type: "primary" },
+    4: { label: "去验收", type: "success" },
+    5: { label: "已完成", type: "success" },
+    6: { label: "已关闭", type: "info" },
+    7: { label: "处理退回", type: "danger" },
+  }[status];
+  return config || { label: "查看详情", type: "info" };
+}
+
+function showQuickAction(row) {
+  return ![5, 6].includes(Number(row?.status));
+}
+
+async function handleQuickAction(row) {
+  const status = Number(row?.status);
+  if ([1, 7].includes(status)) {
+    await handleUpdate(row);
+    return;
+  }
+  await handleDetail(row);
+}
+
+function hasDesignImpact(row) {
+  return Number(row?.designChangeImpactFlag || 0) === 1;
+}
+
+function isRepairActive(row) {
+  return ![5, 6].includes(Number(row?.status));
+}
+
+function getDeadlineTimestamp(value) {
+  if (!value) {
+    return undefined;
+  }
+  const timestamp = new Date(value).getTime();
+  return Number.isNaN(timestamp) ? undefined : timestamp;
+}
+
+function isRepairOverdue(row) {
+  const deadline = getDeadlineTimestamp(row?.planDeadline);
+  return Boolean(isRepairActive(row) && deadline && deadline < Date.now());
+}
+
+function isRepairDueSoon(row) {
+  const deadline = getDeadlineTimestamp(row?.planDeadline);
+  if (!isRepairActive(row) || !deadline) {
+    return false;
+  }
+  const remaining = deadline - Date.now();
+  return remaining >= 0 && remaining <= 3 * 24 * 60 * 60 * 1000;
+}
+
+function shortDeadlineText(value) {
+  if (!value) {
+    return "未排期";
+  }
+  if (getDeadlineTimestamp(value) && getDeadlineTimestamp(value) < Date.now()) {
+    return "已到期";
+  }
+  return parseTime(value, "{m}-{d} {h}:{i}") || "未排期";
+}
+
+function repairPriorityScore(row) {
+  let score = 0;
+  const status = Number(row?.status);
+  if (status === 7) score += 120;
+  if (status === 4) score += 100;
+  if (status === 2) score += 92;
+  if (status === 3) score += 78;
+  if (isRepairOverdue(row)) score += 40;
+  if (isRepairDueSoon(row)) score += 18;
+  if (hasDesignImpact(row)) score += 20;
+  if (Number(row?.priority) === 1) score += 12;
+  return score;
+}
+
+function repairQueueTagLabel(row) {
+  const status = Number(row?.status);
+  if (status === 7) return "退回优先";
+  if (status === 4) return isRepairOverdue(row) ? "验收逾期" : "待验收";
+  if (status === 2) return "待审批";
+  if (isRepairOverdue(row)) return "到期风险";
+  if (hasDesignImpact(row)) return "设计复核";
+  return "处理中";
+}
+
+function repairQueueTagType(row) {
+  const status = Number(row?.status);
+  if (status === 7 || isRepairOverdue(row)) return "danger";
+  if (status === 4) return "success";
+  if (status === 2) return "warning";
+  if (hasDesignImpact(row)) return "warning";
+  return "primary";
+}
+
+function buildRepairQueueDescription(row) {
+  const owner = row?.responsibleUserName || row?.responsibleDeptName || "未分配责任人";
+  const stage = currentNodeLabel(row?.currentNode) || "-";
+  const deadline = shortDeadlineText(row?.planDeadline);
+  return `${statusLabel(row?.status) || "-"} / ${stage} / ${owner} / 截止 ${deadline}`;
+}
+
+function buildRepairLaneDescription(row) {
+  const target = [row?.projectDisplay, row?.moldDisplay, row?.partDisplay].filter(Boolean)[0] || abnormalStageLabel(row?.abnormalStage);
+  const owner = row?.responsibleUserName || row?.responsibleDeptName || "未分配责任人";
+  return `${target || "-"} / ${owner} / ${statusLabel(row?.status) || "-"}`;
 }
 
 function buildSubmitPayload() {
@@ -1816,27 +2358,7 @@ async function submitRepairApproval() {
     attachments: attachments
   });
   ElMessage.success("已提交审批");
-  
-  // 添加提交审批的通知
-  addNotification(
-    "提交审批成功",
-    `您已成功提交了整修单 ${detailOrder.value.repairNo} 的审批`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 检查用户角色，如果是超级管理员，添加待审批通知
-  const isAdmin = userStore.roles.includes('admin') || userStore.roles.includes('ROLE_ADMIN');
-  if (isAdmin) {
-    // 模拟为超级管理员生成待审批通知
-    setTimeout(() => {
-      addNotification(
-        "待审批通知",
-        `${userStore.name}提交了一条整修单 ${detailOrder.value.repairNo}，需要您审批`,
-        { repairOrderId: detailOrder.value.id }
-      );
-    }, 1000);
-  }
-  
+
   submitDialogVisible.value = false;
   await refreshDetail();
   await getList();
@@ -1849,29 +2371,6 @@ async function handleApproveAction(passed) {
   }
   await approveRepair(detailOrder.value.id, { passed, comment });
   ElMessage.success("审批处理成功");
-  
-  // 添加审批结果的通知
-  addNotification(
-    passed ? "审批通过" : "审批驳回",
-    `您已${passed ? "通过" : "驳回"}了整修单 ${detailOrder.value.repairNo} 的审批`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 添加给责任人的通知
-  if (passed) {
-    addNotification(
-      "审批通过通知",
-      `您的整修单 ${detailOrder.value.repairNo} 已通过审批`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  } else {
-    addNotification(
-      "审批退回通知",
-      `您的整修单 ${detailOrder.value.repairNo} 审批被退回，请查看并修改`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  }
-  
   await refreshDetail();
   await getList();
 }
@@ -1892,14 +2391,6 @@ async function handleSubmitPlan() {
     scheduleImpactLevel: 1,
   });
   ElMessage.success("方案提报成功");
-  
-  // 添加方案提报的通知
-  addNotification(
-    "方案提报成功",
-    `您已成功提报了整修单 ${detailOrder.value.repairNo} 的整改方案`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
   await refreshDetail();
   await getList();
 }
@@ -1911,14 +2402,6 @@ async function handlePlanReviewAction(passed) {
   }
   await reviewRepairPlan(detailOrder.value.id, { passed, comment });
   ElMessage.success("方案评审成功");
-  
-  // 添加方案评审的通知
-  addNotification(
-    passed ? "方案通过" : "方案退回",
-    `您已${passed ? "通过" : "退回"}了整修单 ${detailOrder.value.repairNo} 的整改方案`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
   await refreshDetail();
   await getList();
 }
@@ -1957,12 +2440,6 @@ async function submitProgress() {
   });
   ElMessage.success("进展上报成功");
 
-  addNotification(
-    "进展上报成功",
-    `您已成功上报了整修单 ${detailOrder.value.repairNo} 的进展`,
-    { repairOrderId: detailOrder.value.id }
-  );
-
   progressDialogVisible.value = false;
   await refreshDetail();
 }
@@ -1974,21 +2451,6 @@ async function handleSubmitAcceptanceAction() {
   }
   await submitRepairAcceptance(detailOrder.value.id, { comment });
   ElMessage.success("已提交验收");
-  
-  // 添加提交验收的通知
-  addNotification(
-    "提交验收成功",
-    `您已成功提交了整修单 ${detailOrder.value.repairNo} 的验收申请`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 添加待验收通知
-  addNotification(
-    "待验收通知",
-    `有一条整修单 ${detailOrder.value.repairNo} 需要您验收`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
   await refreshDetail();
   await getList();
 }
@@ -2004,29 +2466,6 @@ async function handleAcceptanceReviewAction(passed) {
     comment,
   });
   ElMessage.success("验收处理成功");
-  
-  // 添加验收评审的通知
-  addNotification(
-    passed ? "验收通过" : "验收退回",
-    `您已${passed ? "通过" : "退回"}了整修单 ${detailOrder.value.repairNo} 的验收`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 添加给提交人的通知
-  if (!passed) {
-    addNotification(
-      "验收退回通知",
-      `您的整修单 ${detailOrder.value.repairNo} 验收被退回，请查看并修改`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  } else {
-    addNotification(
-      "验收通过通知",
-      `您的整修单 ${detailOrder.value.repairNo} 已通过验收`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  }
-  
   await refreshDetail();
   await getList();
 }
@@ -2038,14 +2477,6 @@ async function handleCompleteAction() {
   }
   await completeRepair(detailOrder.value.id, { comment });
   ElMessage.success("整修单已完成");
-  
-  // 添加闭环完成的通知
-  addNotification(
-    "闭环完成",
-    `您已成功完成了整修单 ${detailOrder.value.repairNo} 的闭环`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
   await refreshDetail();
   await getList();
 }
@@ -2057,60 +2488,20 @@ async function handleCloseAction() {
   }
   await closeRepair(detailOrder.value.id, { reason });
   ElMessage.success("整修单已关闭");
-  
-  // 添加关闭整修单的通知
-  addNotification(
-    "整修单已关闭",
-    `您已成功关闭了整修单 ${detailOrder.value.repairNo}`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
   await refreshDetail();
   await getList();
 }
 
-// 通知相关函数
-function addNotification(title, content, data) {
-  const id = notificationId++;
-  notifications.value.push({
-    id,
-    title,
-    content,
-    time: new Date().toLocaleString(),
-    data
+function openRelatedMessages() {
+  router.push({
+    path: "/message",
+    query: {
+      from: "repairDetail",
+      messageType: "abnormal",
+      keyword: detailOrder.value.repairNo || undefined,
+      t: String(Date.now()),
+    },
   });
-  
-  // 限制最多显示2条通知
-  if (notifications.value.length > 2) {
-    // 移除最旧的通知
-    notifications.value.shift();
-  }
-  
-  // 30秒后自动移除通知
-  setTimeout(() => {
-    notifications.value = notifications.value.filter(n => n.id !== id);
-  }, 30000);
-}
-
-function handleNotificationClick(notification) {
-  // 点击通知后跳转到整修单流程详情
-  if (notification.data && notification.data.repairOrderId) {
-    handleDetail({ id: notification.data.repairOrderId });
-  }
-  // 移除点击的通知
-  removeNotification(notification.id);
-}
-
-function removeNotification(id) {
-  // 手动移除通知
-  notifications.value = notifications.value.filter(n => n.id !== id);
-}
-
-// 接收通知（实际项目中应该从后端获取）
-function simulateNotifications() {
-  // 实际项目中，应该通过WebSocket或定时轮询从后端获取通知
-  // 这里不再模拟生成通知，只保留实际流程中的通知
-  // 当有实际的审批、验收等操作时，会通过addNotification函数添加通知
 }
 
 function applyRouteQuery() {
@@ -2118,11 +2509,16 @@ function applyRouteQuery() {
     ...newQuery(),
     repairNo: route.query.repairNo ? String(route.query.repairNo) : undefined,
     status: num(route.query.status),
+    projectId: num(route.query.projectId),
+    moldId: num(route.query.moldId),
+    partId: num(route.query.partId),
   };
+  pendingAutoOpen.value = route.query.openDetail === "1";
 }
 
 watch(
-  () => route.query.t ?? route.query.repairNo,
+  () =>
+    `${route.query.t ?? ""}-${route.query.from ?? ""}-${route.query.repairNo ?? ""}-${route.query.status ?? ""}-${route.query.projectId ?? ""}-${route.query.moldId ?? ""}-${route.query.partId ?? ""}-${route.query.openDetail ?? ""}`,
   (newValue, oldValue) => {
     // 只有当值真正变化时才执行，避免组件加载时立即执行
     if (newValue !== oldValue) {
@@ -2133,16 +2529,376 @@ watch(
 );
 
 onMounted(() => {
-  // 无论是否有路由参数，都加载整修单列表数据
+  applyRouteQuery();
   getList();
-  // 模拟接收通知
-  simulateNotifications();
 });
 </script>
 
 <style scoped>
 .mb12 {
   margin-bottom: 12px;
+}
+
+.repair-guide-card {
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.repair-guide-card__content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.repair-guide-card__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.repair-guide-card__desc {
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.repair-guide-card__actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.repair-guide-card__focus {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  line-height: 1.6;
+  font-size: 13px;
+}
+
+.repair-guide-card__focus-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 10px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(230, 162, 60, 0.14);
+  border: 1px solid rgba(230, 162, 60, 0.2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.repair-summary-card {
+  border-radius: 14px;
+}
+
+.repair-summary-card.clickable {
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.repair-summary-card.clickable:hover {
+  transform: translateY(-2px);
+}
+
+.repair-summary-card.active {
+  border-color: var(--el-color-primary);
+  box-shadow: 0 10px 24px rgba(64, 158, 255, 0.12);
+}
+
+.repair-summary-card__label {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.repair-summary-card__value {
+  margin-top: 8px;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+}
+
+.repair-summary-card__value.is-warning {
+  color: var(--el-color-warning);
+}
+
+.repair-summary-card__value.is-primary {
+  color: var(--el-color-primary);
+}
+
+.repair-summary-card__value.is-success {
+  color: var(--el-color-success);
+}
+
+.repair-board {
+  display: grid;
+  gap: 12px;
+}
+
+.repair-board__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.9fr);
+  gap: 12px;
+}
+
+.repair-console-card,
+.repair-queue-card,
+.repair-lane-card {
+  border-radius: 18px;
+}
+
+.repair-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.repair-panel-head__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+}
+
+.repair-panel-head__desc {
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.repair-console-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.repair-console-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.repair-console-tile:hover,
+.repair-console-tile.active {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+}
+
+.repair-console-tile__badge {
+  width: fit-content;
+  min-width: 46px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.repair-console-tile__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+}
+
+.repair-console-tile__desc {
+  min-height: 42px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.repair-console-tile__action {
+  color: var(--el-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.repair-console-tile.slate .repair-console-tile__badge {
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569;
+}
+
+.repair-console-tile.warning .repair-console-tile__badge {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.repair-console-tile.primary .repair-console-tile__badge {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+.repair-console-tile.success .repair-console-tile__badge {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.repair-console-tile.danger .repair-console-tile__badge {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b42318;
+}
+
+.repair-console-tile.accent .repair-console-tile__badge {
+  background: rgba(20, 184, 166, 0.12);
+  color: #0f766e;
+}
+
+.repair-queue-card__count {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.repair-queue-list,
+.repair-lane-panel__list {
+  display: grid;
+  gap: 12px;
+}
+
+.repair-queue-item,
+.repair-lane-panel {
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.repair-queue-item__top,
+.repair-lane-panel__head,
+.repair-lane-panel__item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.repair-queue-item__title,
+.repair-lane-panel__title,
+.repair-lane-panel__item-title {
+  color: var(--el-text-color-primary);
+  font-weight: 700;
+}
+
+.repair-queue-item__title {
+  font-size: 15px;
+}
+
+.repair-queue-item__meta,
+.repair-lane-panel__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.repair-queue-item__desc,
+.repair-lane-panel__item-desc {
+  margin-top: 8px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.7;
+  font-size: 13px;
+}
+
+.repair-queue-item__actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.repair-lane-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.repair-lane-panel__item {
+  padding-top: 12px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.repair-lane-panel__item:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.repair-lane-panel__item-main {
+  min-width: 0;
+}
+
+.repair-lane-panel__item-title {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.repair-lane-panel__item-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.repair-lane-panel__item-time {
+  color: var(--el-text-color-placeholder);
+  font-size: 12px;
+}
+
+.repair-detail-summary {
+  padding: 16px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 12px;
+  background: var(--el-fill-color-light);
+}
+
+.repair-detail-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.repair-detail-summary__item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--el-bg-color);
+}
+
+.repair-detail-summary__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.repair-detail-summary__value {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+  line-height: 1.5;
+}
+
+.repair-detail-summary__hint {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary-dark-2);
+  line-height: 1.6;
+  font-size: 13px;
 }
 
 .repair-flow-panel {
@@ -2319,6 +3075,19 @@ onMounted(() => {
 }
 
 @media (max-width: 960px) {
+  .repair-board__grid,
+  .repair-lane-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .repair-console-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .repair-detail-summary__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .repair-flow-track {
     gap: 8px;
   }
@@ -2335,73 +3104,20 @@ onMounted(() => {
   }
 }
 
-/* 通知组件样式 */
-.notification-container {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  z-index: 9999;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 300px;
-}
+@media (max-width: 640px) {
+  .repair-console-grid {
+    grid-template-columns: 1fr;
+  }
 
-.notification-item {
-  background: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  padding: 12px;
-  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
-  transition: all 0.3s ease;
-}
+  .repair-queue-item__top,
+  .repair-lane-panel__head,
+  .repair-lane-panel__item {
+    flex-direction: column;
+  }
 
-.notification-item:hover {
-  box-shadow: 0 4px 16px 0 rgba(0, 0, 0, 0.15);
-  transform: translateY(-2px);
-}
-
-.notification-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 4px;
-}
-
-.notification-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
-}
-
-.notification-close {
-  font-size: 16px;
-  color: #909399;
-  cursor: pointer;
-  padding: 0 4px;
-  line-height: 1;
-}
-
-.notification-close:hover {
-  color: #606266;
-}
-
-.notification-content {
-  font-size: 13px;
-  color: #606266;
-  margin-bottom: 8px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.notification-content:hover {
-  color: #409eff;
-}
-
-.notification-time {
-  font-size: 12px;
-  color: #909399;
-  text-align: right;
+  .repair-lane-panel__item-side {
+    align-items: flex-start;
+  }
 }
 
 .repair-attachment-preview-image {

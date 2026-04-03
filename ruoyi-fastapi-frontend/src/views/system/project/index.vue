@@ -147,17 +147,42 @@
           <el-tag :type="statusTag(scope.row.status)">{{ statusLabel(scope.row.status) }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="当前异常数" align="center" min-width="110">
+        <template #default="scope">
+          <el-tag
+            :type="projectAbnormalCount(scope.row) > 0 ? 'danger' : 'info'"
+            effect="plain"
+            class="clickable-tag"
+            @click.stop="handleOpenProjectRepairSummary(scope.row, 'active')"
+          >
+            {{ projectAbnormalCount(scope.row) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="待处理数" align="center" min-width="110">
+        <template #default="scope">
+          <el-tag
+            :type="projectPendingCount(scope.row) > 0 ? 'warning' : 'success'"
+            effect="plain"
+            class="clickable-tag"
+            @click.stop="handleOpenProjectRepairSummary(scope.row, 'pending')"
+          >
+            {{ projectPendingCount(scope.row) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="开始日期" align="center" prop="startDate" width="120">
         <template #default="scope">{{ dateText(scope.row.startDate) }}</template>
       </el-table-column>
       <el-table-column label="计划完成" align="center" prop="endDate" width="120">
         <template #default="scope">{{ dateText(scope.row.endDate) }}</template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="240" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click.stop="handleDetail(scope.row)" v-hasPermi="['system:project:query']"></el-button>
           </el-tooltip>
+          <el-button link type="warning" @click.stop="handleViewRepairList(scope.row)">整修单</el-button>
           <el-tooltip content="修改" placement="top">
             <el-button
               link
@@ -385,7 +410,7 @@ import { useRouter } from 'vue-router'
 import { ArrowDown, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { addRepair as createRepairOrder } from '@/api/system/repair'
+import { addRepair as createRepairOrder, getRepairSummary } from '@/api/system/repair'
 import { addProject, delProject, exportProject, getProject, importProject, listProject, updateProject } from '@/api/system/project'
 import { addContractChange, getContractByNo } from '@/api/system/contract'
 import { parseTime } from '@/utils/ruoyi'
@@ -427,6 +452,7 @@ const title = ref('')
 const total = ref(0)
 const projectList = ref([])
 const projectOptions = ref([])
+const repairSummaryMap = ref({})
 const ids = ref([])
 const rows = ref([])
 const single = ref(true)
@@ -524,6 +550,38 @@ function handleSelectionChange(selection) {
 
 function handleDetail(row) {
   router.push('/system/project-detail/index/' + row.id)
+}
+
+function handleViewRepairList(row) {
+  router.push({
+    path: '/abnormal/repair',
+    query: {
+      from: 'projectList',
+      projectId: String(row.id),
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenProjectRepairSummary(row, viewType = 'active') {
+  if (!row?.id) {
+    return
+  }
+  const query = {
+    from: 'projectList',
+    projectId: String(row.id),
+    t: String(Date.now()),
+  }
+  if (viewType === 'pending') {
+    const pendingStatus = projectPendingStatus(summaryOfProject(row))
+    if (pendingStatus !== undefined) {
+      query.status = String(pendingStatus)
+    }
+  }
+  router.push({
+    path: '/abnormal/repair',
+    query,
+  })
 }
 
 function handleAdd() {
@@ -690,7 +748,15 @@ async function promptToOpenRepairList(repairNo) {
         type: 'success',
       }
     )
-    await router.push({ path: '/abnormal/repair', query: { repairNo, t: Date.now() } })
+    await router.push({
+      path: '/abnormal/repair',
+      query: {
+        from: 'projectList',
+        repairNo,
+        openDetail: '1',
+        t: String(Date.now()),
+      },
+    })
   } catch {
     ElMessage.success('发起整修单成功')
   }
@@ -698,6 +764,42 @@ async function promptToOpenRepairList(repairNo) {
 
 function typeLabel(value) {
   return typeOptions.find((item) => item.value === Number(value))?.label || '-'
+}
+
+function summaryOfProject(row) {
+  return repairSummaryMap.value[String(row?.id)] || {
+    activeCount: 0,
+    pendingCount: 0,
+    pendingApprovalCount: 0,
+    processingCount: 0,
+    pendingAcceptanceCount: 0,
+  }
+}
+
+function projectAbnormalCount(row) {
+  return Number(summaryOfProject(row).activeCount || 0)
+}
+
+function projectPendingCount(row) {
+  const summary = summaryOfProject(row)
+  return Number(
+    summary.pendingCount
+      ?? (Number(summary.pendingApprovalCount || 0) + Number(summary.processingCount || 0) + Number(summary.pendingAcceptanceCount || 0))
+      ?? 0
+  )
+}
+
+function projectPendingStatus(summary) {
+  if (Number(summary.pendingApprovalCount || 0) > 0) {
+    return 2
+  }
+  if (Number(summary.processingCount || 0) > 0) {
+    return 3
+  }
+  if (Number(summary.pendingAcceptanceCount || 0) > 0) {
+    return 4
+  }
+  return undefined
 }
 
 function typeTag(value) {
@@ -730,12 +832,31 @@ async function loadProjectOptions() {
   projectOptions.value = res?.rows ?? []
 }
 
+async function loadRepairSummary(rows = []) {
+  const projectIds = rows.map((item) => Number(item.id)).filter((item) => !Number.isNaN(item) && item > 0)
+  if (!projectIds.length) {
+    repairSummaryMap.value = {}
+    return
+  }
+
+  const res = await getRepairSummary({
+    dimension: 'project',
+    ids: projectIds.join(','),
+  })
+  const summaryRows = res?.data ?? []
+  repairSummaryMap.value = summaryRows.reduce((acc, item) => {
+    acc[String(item.entityId)] = item
+    return acc
+  }, {})
+}
+
 async function getList() {
   loading.value = true
   try {
     const res = await listProject(queryParams.value)
     projectList.value = (res?.rows ?? []).map((item) => normalize(item))
     total.value = res?.total ?? 0
+    await loadRepairSummary(projectList.value)
   } finally {
     loading.value = false
   }
@@ -884,5 +1005,9 @@ onMounted(getList)
   margin-top: 12px;
   color: #606266;
   font-size: 14px;
+}
+
+.clickable-tag {
+  cursor: pointer;
 }
 </style>

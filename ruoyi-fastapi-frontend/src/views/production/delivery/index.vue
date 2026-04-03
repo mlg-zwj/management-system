@@ -259,6 +259,7 @@ const data = reactive({
     pageNum: 1,
     pageSize: 10,
     deliveryNo: undefined,
+    moldId: undefined,
     moldNo: undefined,
     customerName: undefined,
     status: undefined
@@ -312,6 +313,8 @@ function handleQuery() {
 
 function resetQuery() {
   proxy.resetForm("queryRef");
+  queryParams.value.moldId = route.query.moldId ? Number(route.query.moldId) : undefined;
+  queryParams.value.moldNo = route.query.moldNo;
   handleQuery();
 }
 
@@ -436,6 +439,12 @@ function handleDelete(row) {
 
 onMounted(() => {
   if (route.query.moldId) {
+    queryParams.value.moldId = Number(route.query.moldId);
+    if (route.query.moldNo) {
+      queryParams.value.moldNo = route.query.moldNo;
+    }
+  }
+  if (route.query.moldId && route.query.openAdd === '1') {
     resetForm();
     getMoldList();
     form.value.moldId = Number(route.query.moldId);

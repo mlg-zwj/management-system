@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import datetime
 
 import pandas as pd
@@ -101,7 +102,20 @@ class ProjectService:
                 title=title,
                 content=content,
                 create_by=str(operator_id or 'system'),
-                remark=remark,
+                remark=json.dumps(
+                    {
+                        'messageType': 'business',
+                        'businessType': 'project',
+                        'businessNo': new_project.project_no,
+                        'routePath': f'/system/project-detail/index/{new_project.id}',
+                        'routeQuery': {
+                            't': str(int(datetime.now().timestamp() * 1000)),
+                        },
+                        'actionLabel': '查看项目',
+                        'summary': remark,
+                    },
+                    ensure_ascii=False,
+                ),
             )
 
     @classmethod
@@ -438,3 +452,4 @@ class ProjectService:
         if isinstance(value, datetime):
             return value.strftime('%Y-%m-%d')
         return str(value)
+import json

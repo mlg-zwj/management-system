@@ -8,6 +8,14 @@ export function listRepair(query) {
   })
 }
 
+export function getRepairSummary(query) {
+  return request({
+    url: '/system/repair/summary',
+    method: 'get',
+    params: query
+  })
+}
+
 export function getRepair(repairId) {
   return request({
     url: '/system/repair/' + repairId,

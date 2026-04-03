@@ -22,6 +22,14 @@ class ProcessDao:
         return (await db.execute(select(Process).where(Process.id == process_id))).scalars().first()
 
     @classmethod
+    async def get_process_by_process_no(cls, db: AsyncSession, process_no: str) -> Process | None:
+        if not process_no:
+            return None
+        return (
+            await db.execute(select(Process).where(Process.process_no == process_no, Process.is_deleted == 0))
+        ).scalars().first()
+
+    @classmethod
     async def get_process_list(
         cls, db: AsyncSession, query_object: ProcessPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

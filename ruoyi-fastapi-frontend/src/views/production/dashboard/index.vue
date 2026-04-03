@@ -3,7 +3,7 @@
     <div class="hero">
       <div class="hero-main">
         <div class="hero-title">生产驾驶舱</div>
-        <div class="hero-subtitle">第一阶段仅接工单项目可控数据，用于生产主管总览工单执行、异常、返工和重排情况。</div>
+        <div class="hero-subtitle">聚焦生产域执行、缺料、异常与整修闭环。首页工作台看全局，生产驾驶舱看现场推进细节。</div>
       </div>
       <div class="hero-side">
         <el-radio-group v-model="periodType" @change="loadOverview">
@@ -14,6 +14,20 @@
           <el-radio-button label="30days">近30天</el-radio-button>
         </el-radio-group>
       </div>
+    </div>
+
+    <div class="entry-grid">
+      <button
+        v-for="item in productionEntryCards"
+        :key="item.key"
+        type="button"
+        class="entry-card"
+        @click="handleEntryAction(item)"
+      >
+        <div class="entry-card__label">{{ item.label }}</div>
+        <div class="entry-card__value">{{ item.value }}</div>
+        <div class="entry-card__desc">{{ item.description }}</div>
+      </button>
     </div>
 
     <el-row :gutter="16" v-loading="loading">
@@ -99,6 +113,7 @@
         <div class="panel">
           <div class="panel-header">
             <span>待办事项</span>
+            <el-button link type="primary" @click="router.push('/approval-center')">统一审批中心</el-button>
           </div>
           <el-empty v-if="!todoItems.length" description="暂无待办事项" />
           <div v-else class="list-stack">
@@ -134,10 +149,11 @@
         <div class="panel">
           <div class="panel-header">
             <span>消息通知</span>
+            <el-button link type="primary" @click="openMessageCenter()">消息中心</el-button>
           </div>
           <el-empty v-if="!notices.length" description="暂无通知" />
           <div v-else class="list-stack">
-            <div class="notice-item clickable" v-for="item in notices" :key="item.id" @click="openNotices">
+            <div class="notice-item clickable" v-for="item in notices" :key="item.id" @click="openNotice(item)">
               <div class="notice-title">{{ item.title }}</div>
               <div class="notice-content">{{ item.content }}</div>
               <div class="notice-time">{{ formatTime(item.createTime) }}</div>
@@ -175,6 +191,51 @@ const summaryCards = computed(() => [
   { key: 'rate', label: '工单完成率', value: `${summary.value.completionRate || 0}%`, foot: '按工单数量统计' },
 ])
 
+const repairTodoCount = computed(() => todoItems.value.filter((item) => item.todoType === 'repair_order').length)
+const workOrderTodoCount = computed(() => todoItems.value.filter((item) => item.todoType !== 'repair_order').length)
+const productionEntryCards = computed(() => [
+  {
+    key: 'approval',
+    label: '生产待办',
+    value: todoItems.value.length,
+    description: '进入统一审批中心，先处理审批、确认和整修卡点',
+    path: '/approval-center',
+    query: { taskScope: 'all' }
+  },
+  {
+    key: 'workOrder',
+    label: '工单执行',
+    value: workOrderTodoCount.value,
+    description: '聚焦待排产、异常、重排和现场执行工单',
+    path: '/production/workOrder',
+    query: { dashboardEntry: '1', filterPreset: 'pendingSchedule', scheduleStatus: '0' }
+  },
+  {
+    key: 'bom',
+    label: '缺料跟进',
+    value: bomOverview.value.shortageMolds || 0,
+    description: '直达 BOM 缺料与采购推进链路',
+    path: '/system/bom',
+    query: { activeTab: 'pendingPurchase' }
+  },
+  {
+    key: 'repair',
+    label: '整修闭环',
+    value: repairTodoCount.value,
+    description: '处理整修审批、整改进展和验收任务',
+    path: '/approval-center',
+    query: { taskScope: 'repair', businessType: 'repair_order' }
+  },
+  {
+    key: 'message',
+    label: '生产消息',
+    value: notices.value.length,
+    description: '查看来自生产域的通知和系统公告',
+    path: '/message',
+    query: { from: 'productionDashboard' }
+  }
+])
+
 function loadOverview() {
   loading.value = true
   Promise.all([
@@ -199,30 +260,89 @@ function formatTime(value) {
   return parseTime(value) || '-'
 }
 
+function cleanQuery(query = {}) {
+  return Object.fromEntries(
+    Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== '')
+  )
+}
+
+function handleEntryAction(item) {
+  if (!item?.path) {
+    return
+  }
+  router.push({
+    path: item.path,
+    query: cleanQuery({
+      ...(item.query || {}),
+      t: String(Date.now())
+    })
+  })
+}
+
 function openTodo(item) {
   if (item.todoType === 'repair_order' && item.businessId) {
     router.push({
       path: '/abnormal/repair',
       query: {
+        from: 'productionDashboard',
         repairNo: item.orderNo,
+        openDetail: '1',
         t: Date.now()
       }
     })
     return
   }
-  if (item.businessId) {
-    router.push({
-      path: '/production/workOrder',
-      query: {
-        orderId: item.businessId,
-        t: Date.now()
-      }
-    })
+  const workOrderQuery = {
+    dashboardEntry: '1',
+    id: item.businessId ? String(item.businessId) : undefined,
+    orderNo: item.orderNo ? String(item.orderNo) : undefined,
+    moldNo: item.moldNo ? String(item.moldNo) : undefined,
+    t: String(Date.now())
   }
+
+  if (Number(item.scheduleStatus) === 0) {
+    workOrderQuery.filterPreset = 'pendingSchedule'
+    workOrderQuery.scheduleStatus = '0'
+  } else if (Number(item.rescheduleRequestStatus) === 1) {
+    workOrderQuery.filterPreset = 'reschedulePending'
+    workOrderQuery.rescheduleRequestStatus = '1'
+  } else if (Number(item.designChangeImpactFlag) === 1 || Number(item.abnormalStatus) === 3) {
+    workOrderQuery.filterPreset = 'designChange'
+    workOrderQuery.designChangeImpactFlag = '1'
+  } else if (Number(item.abnormalStatus) === 1) {
+    workOrderQuery.filterPreset = 'abnormal'
+    workOrderQuery.abnormalStatus = '1'
+  } else if (item.status !== undefined && item.status !== null) {
+    workOrderQuery.filterPreset = 'running'
+    workOrderQuery.status = String(item.status)
+  }
+
+  router.push({
+    path: '/production/workOrder',
+    query: cleanQuery(workOrderQuery)
+  })
 }
 
-function openNotices() {
-  router.push('/system/notice')
+function openMessageCenter(query = {}) {
+  router.push({
+    path: '/message',
+    query: cleanQuery({
+      from: 'productionDashboard',
+      ...query,
+      t: String(Date.now())
+    })
+  })
+}
+
+function openNotice(item) {
+  openMessageCenter(
+    item?.id
+      ? {
+          noticeId: String(item.id),
+          autoOpen: '1'
+        }
+      : {}
+  )
 }
 
 loadOverview()
@@ -266,6 +386,48 @@ loadOverview()
   min-height: 132px;
 }
 
+.entry-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.entry-card {
+  padding: 18px;
+  border: 1px solid #d9e8ff;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #ffffff 0%, #f7fbff 100%);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.entry-card:hover {
+  transform: translateY(-2px);
+  border-color: #9bc2ff;
+  box-shadow: 0 12px 24px rgba(32, 97, 183, 0.1);
+}
+
+.entry-card__label {
+  color: #667085;
+  font-size: 13px;
+}
+
+.entry-card__value {
+  margin-top: 10px;
+  color: #101828;
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.entry-card__desc {
+  margin-top: 8px;
+  color: #475467;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .metric-label {
   color: #5c6a7a;
   font-size: 14px;
@@ -298,6 +460,10 @@ loadOverview()
 }
 
 .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 18px;
   font-weight: 700;
   color: #111827;
@@ -408,6 +574,16 @@ loadOverview()
     flex-direction: column;
     align-items: flex-start;
     gap: 16px;
+  }
+
+  .entry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .entry-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

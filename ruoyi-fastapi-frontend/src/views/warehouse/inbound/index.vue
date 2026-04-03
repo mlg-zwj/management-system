@@ -78,8 +78,18 @@
           <el-tag v-else-if="scope.row.inspectResult === 2" type="danger">不合格</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
+      <el-table-column label="下一步动作" align="center" width="150">
         <template #default="scope">
+          <el-tag :type="nextStepType(scope.row)" effect="plain">
+            {{ nextStepLabel(scope.row) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" align="center" width="320" class-name="small-padding fixed-width">
+        <template #default="scope">
+          <el-button link type="primary" @click="handleOpenNextStep(scope.row)">下一步</el-button>
+          <el-button link type="warning" @click="handleViewOrder(scope.row)">采购订单</el-button>
+          <el-button link type="success" @click="handleViewAllocation(scope.row)">分配</el-button>
           <el-tooltip v-if="scope.row.status === 0" content="确认入库" placement="top">
             <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['material:inbound:edit']" />
           </el-tooltip>
@@ -213,6 +223,7 @@
 import { ref, reactive, toRefs, getCurrentInstance, nextTick } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
+import { useRoute, useRouter } from "vue-router";
 import {
   listMaterialInbound,
   getMaterialInbound,
@@ -226,6 +237,8 @@ import { listPartner } from "@/api/system/partner";
 import { listWarehouse } from "@/api/master/warehouse";
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
+const router = useRouter();
 
 const inboundList = ref([]);
 const partnerOptions = ref([]);
@@ -247,6 +260,7 @@ const data = reactive({
     pageNum: 1,
     pageSize: 10,
     inboundNo: undefined,
+    orderId: undefined,
     partnerId: undefined,
     status: undefined
   },
@@ -403,6 +417,28 @@ function calculateTotal() {
   form.value.totalAmount = toNumber(totalAmount, 2);
 }
 
+function nextStepLabel(row = {}) {
+  const status = Number(row.status);
+  if (status === 0) {
+    return Number(row.inspectResult) === 1 ? "确认入库" : "先检验后入库";
+  }
+  if (status === 1) {
+    return "去做入库分配";
+  }
+  return "入库单已取消";
+}
+
+function nextStepType(row = {}) {
+  const status = Number(row.status);
+  if (status === 0) {
+    return Number(row.inspectResult) === 1 ? "warning" : "info";
+  }
+  if (status === 1) {
+    return "success";
+  }
+  return "info";
+}
+
 function startCellEdit(row, field) {
   finalizeAllDetailEdits();
   if (!row) {
@@ -513,6 +549,15 @@ async function handleOrderChange(orderId) {
   await loadOrderDetailList(orderId);
 }
 
+async function handleAddFromOrder(orderId) {
+  reset();
+  open.value = true;
+  title.value = "从采购订单创建入库单";
+  form.value.inboundType = 1;
+  form.value.orderId = orderId;
+  await handleOrderChange(orderId);
+}
+
 function handleQuery() {
   queryParams.value.pageNum = 1;
   getList();
@@ -520,6 +565,7 @@ function handleQuery() {
 
 function resetQuery() {
   proxy.resetForm("queryRef");
+  queryParams.value.orderId = undefined;
   handleQuery();
 }
 
@@ -558,6 +604,25 @@ async function handleUpdate(row) {
   }
   open.value = true;
   title.value = "修改物料入库";
+}
+
+async function handleRouteAutoOpen() {
+  if (route.query.autoOpen !== "1") {
+    return;
+  }
+  const inboundId = Number(route.query.inboundId);
+  if (!inboundId) {
+    return;
+  }
+  await handleUpdate({ id: inboundId });
+  const nextQuery = {};
+  if (route.query.orderId) {
+    nextQuery.orderId = String(route.query.orderId);
+  }
+  await router.replace({
+    path: "/warehouse/inbound",
+    query: nextQuery,
+  });
 }
 
 async function submitForm() {
@@ -659,6 +724,44 @@ async function handleConfirm(row) {
   getList();
 }
 
+function handleViewOrder(row) {
+  if (!row?.orderId) {
+    ElMessage.warning("当前入库单未关联采购订单");
+    return;
+  }
+  router.push({
+    path: "/purchase/order",
+    query: {
+      orderId: String(row.orderId),
+      autoOpen: "1",
+      t: String(Date.now())
+    }
+  });
+}
+
+function handleViewAllocation(row) {
+  router.push({
+    path: "/warehouse/inboundAllocation",
+    query: {
+      inboundNo: row.inboundNo || undefined,
+      t: String(Date.now())
+    }
+  });
+}
+
+async function handleOpenNextStep(row) {
+  const status = Number(row?.status);
+  if (status === 0) {
+    await handleConfirm(row);
+    return;
+  }
+  if (status === 1) {
+    handleViewAllocation(row);
+    return;
+  }
+  ElMessage.info("当前入库单已取消");
+}
+
 async function handleDelete(row) {
   const inboundIds = row.id || ids.value;
   await ElMessageBox.confirm(`是否确认删除物料入库编号为"${inboundIds}"的数据项？`, "提示", {
@@ -674,10 +777,35 @@ function cancel() {
   reset();
 }
 
-getPartnerOptions();
-getPurchaseOrderOptions();
-getWarehouseOptions();
-getList();
+async function init() {
+  await Promise.all([getPartnerOptions(), getPurchaseOrderOptions(), getWarehouseOptions()]);
+
+  if (route.query.inboundNo) {
+    queryParams.value.inboundNo = String(route.query.inboundNo);
+  }
+  if (route.query.orderId) {
+    const orderId = Number(route.query.orderId);
+    if (orderId) {
+      queryParams.value.orderId = orderId;
+    }
+  }
+
+  await getList();
+  await handleRouteAutoOpen();
+
+  if (route.query.fromOrder === "1" && route.query.autoOpen === "1" && route.query.orderId) {
+    const orderId = Number(route.query.orderId);
+    if (orderId) {
+      await handleAddFromOrder(orderId);
+      await router.replace({
+        path: "/warehouse/inbound",
+        query: queryParams.value.orderId ? { orderId: String(queryParams.value.orderId) } : {}
+      });
+    }
+  }
+}
+
+init();
 </script>
 
 <style scoped>

@@ -81,11 +81,37 @@
           <el-tag v-else type="info">{{ scope.row.status }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
+      <el-table-column label="当前异常状态" align="center" min-width="130">
+        <template #default="scope">
+          <el-tag
+            :type="partAbnormalStatusTag(scope.row)"
+            effect="plain"
+            class="clickable-tag"
+            @click.stop="handleOpenPartRepairSummary(scope.row, 'active')"
+          >
+            {{ partAbnormalStatusText(scope.row) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="当前整修状态" align="center" min-width="150">
+        <template #default="scope">
+          <el-tag
+            :type="partRepairStatusTag(scope.row)"
+            effect="plain"
+            class="clickable-tag"
+            @click.stop="handleOpenPartRepairSummary(scope.row, 'pending')"
+          >
+            {{ partRepairStatusText(scope.row) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" align="center" width="300" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click="handleDetail(scope.row)" v-hasPermi="['system:part:query']"></el-button>
           </el-tooltip>
+          <el-button link type="success" @click.stop="handleViewBom(scope.row)">BOM</el-button>
+          <el-button link type="warning" @click.stop="handleViewRepairList(scope.row)">整修单</el-button>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:part:edit']" />
           </el-tooltip>
@@ -312,7 +338,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { addPart, delPart, getPart, importPart, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
-import { addRepair as createRepairOrder } from "@/api/system/repair";
+import { addRepair as createRepairOrder, getRepairSummary } from "@/api/system/repair";
 import { listProcess } from "@/api/system/process";
 
 const queryRef = ref();
@@ -336,6 +362,7 @@ const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
 const title = ref("");
+const repairSummaryMap = ref({});
 const router = useRouter();
 
 const queryParams = ref(newQuery());
@@ -448,6 +475,90 @@ function normalize(src = {}) {
   };
 }
 
+function summaryOfPart(row) {
+  return repairSummaryMap.value[String(row?.id)] || {
+    activeCount: 0,
+    draftCount: 0,
+    pendingApprovalCount: 0,
+    processingCount: 0,
+    pendingAcceptanceCount: 0,
+    completedCount: 0,
+    closedCount: 0,
+  };
+}
+
+function partAbnormalStatusText(row) {
+  const summary = summaryOfPart(row);
+  const activeCount = Number(summary.activeCount || 0);
+  return activeCount > 0 ? `异常 ${activeCount} 条` : "正常";
+}
+
+function partAbnormalStatusTag(row) {
+  return Number(summaryOfPart(row).activeCount || 0) > 0 ? "danger" : "success";
+}
+
+function partRepairStatusText(row) {
+  const summary = summaryOfPart(row);
+  if (Number(summary.pendingAcceptanceCount || 0) > 0) {
+    return `待验收 ${summary.pendingAcceptanceCount} 条`;
+  }
+  if (Number(summary.pendingApprovalCount || 0) > 0) {
+    return `待审批 ${summary.pendingApprovalCount} 条`;
+  }
+  if (Number(summary.processingCount || 0) > 0) {
+    return `整改中 ${summary.processingCount} 条`;
+  }
+  if (Number(summary.draftCount || 0) > 0) {
+    return `草稿 ${summary.draftCount} 条`;
+  }
+  if (Number(summary.completedCount || 0) > 0) {
+    return "已完成";
+  }
+  if (Number(summary.closedCount || 0) > 0) {
+    return "已关闭";
+  }
+  return "-";
+}
+
+function partRepairStatusTag(row) {
+  const summary = summaryOfPart(row);
+  if (Number(summary.pendingAcceptanceCount || 0) > 0) {
+    return "success";
+  }
+  if (Number(summary.pendingApprovalCount || 0) > 0) {
+    return "warning";
+  }
+  if (Number(summary.processingCount || 0) > 0) {
+    return "primary";
+  }
+  if (Number(summary.draftCount || 0) > 0) {
+    return "info";
+  }
+  if (Number(summary.completedCount || 0) > 0) {
+    return "success";
+  }
+  if (Number(summary.closedCount || 0) > 0) {
+    return "info";
+  }
+  return "info";
+}
+
+function partPendingStatus(summary) {
+  if (Number(summary.pendingAcceptanceCount || 0) > 0) {
+    return 4;
+  }
+  if (Number(summary.pendingApprovalCount || 0) > 0) {
+    return 2;
+  }
+  if (Number(summary.processingCount || 0) > 0) {
+    return 3;
+  }
+  if (Number(summary.draftCount || 0) > 0) {
+    return 1;
+  }
+  return undefined;
+}
+
 function mergeDefined(base, extra) {
   const next = { ...base };
   Object.keys(extra || {}).forEach((key) => {
@@ -485,7 +596,15 @@ async function promptToOpenRepairList(repairNo) {
       cancelButtonText: "留在当前页",
       type: "success",
     });
-    await router.push({ path: "/abnormal/repair", query: { repairNo, t: Date.now() } });
+    await router.push({
+      path: "/abnormal/repair",
+      query: {
+        from: "partList",
+        repairNo,
+        openDetail: "1",
+        t: String(Date.now()),
+      },
+    });
   } catch {
     ElMessage.success("整修单创建成功");
   }
@@ -523,9 +642,28 @@ async function getList() {
     const res = await listPart(queryParams.value);
     partList.value = res?.rows ?? [];
     total.value = res?.total ?? 0;
+    await loadRepairSummary(partList.value);
   } finally {
     loading.value = false;
   }
+}
+
+async function loadRepairSummary(rows = []) {
+  const partIds = rows.map((item) => Number(item.id)).filter((item) => !Number.isNaN(item) && item > 0);
+  if (!partIds.length) {
+    repairSummaryMap.value = {};
+    return;
+  }
+
+  const res = await getRepairSummary({
+    dimension: "part",
+    ids: partIds.join(","),
+  });
+  const summaryRows = res?.data ?? [];
+  repairSummaryMap.value = summaryRows.reduce((acc, item) => {
+    acc[String(item.entityId)] = item;
+    return acc;
+  }, {});
 }
 
 function handleQuery() {
@@ -669,6 +807,54 @@ function handleDetail(row) {
   router.push({ path: '/system/part-detail/index/' + row.id });
 }
 
+function handleViewBom(row) {
+  if (!row?.moldId) {
+    ElMessage.warning("当前零件未关联模具，无法查看 BOM");
+    return;
+  }
+  router.push({
+    path: "/system/bom",
+    query: {
+      moldId: String(row.moldId),
+      partId: String(row.id),
+      activeTab: "detail",
+      t: String(Date.now()),
+    },
+  });
+}
+
+function handleViewRepairList(row) {
+  router.push({
+    path: "/abnormal/repair",
+    query: {
+      from: "partList",
+      partId: String(row.id),
+      t: String(Date.now()),
+    },
+  });
+}
+
+function handleOpenPartRepairSummary(row, viewType = "active") {
+  if (!row?.id) {
+    return;
+  }
+  const query = {
+    from: "partList",
+    partId: String(row.id),
+    t: String(Date.now()),
+  };
+  if (viewType === "pending") {
+    const pendingStatus = partPendingStatus(summaryOfPart(row));
+    if (pendingStatus !== undefined) {
+      query.status = String(pendingStatus);
+    }
+  }
+  router.push({
+    path: "/abnormal/repair",
+    query,
+  });
+}
+
 function cancelLaunchRepair() {
   launchRepairOpen.value = false;
   resetLaunchRepairForm();
@@ -747,3 +933,9 @@ function submitLaunchRepair() {
 
 onMounted(getList);
 </script>
+
+<style scoped>
+.clickable-tag {
+  cursor: pointer;
+}
+</style>

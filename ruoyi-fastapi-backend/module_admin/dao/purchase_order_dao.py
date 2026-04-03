@@ -1,10 +1,11 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.user_do import SysUser
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderPageQueryModel
 from utils.page_util import PageUtil
@@ -53,12 +54,21 @@ class PurchaseOrderDao:
     async def get_purchase_order_list(
         cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
+        detail_subquery = (
+            select(
+                PurchaseOrderDetail.order_id,
+                func.max(PurchaseOrderDetail.mold_no).label('mold_no'),
+            )
+            .group_by(PurchaseOrderDetail.order_id)
+            .subquery()
+        )
         query = (
             select(
                 PurchaseOrder.id,
                 PurchaseOrder.order_no,
                 PurchaseOrder.request_id,
                 PurchaseOrder.request_no,
+                detail_subquery.c.mold_no.label('mold_no'),
                 PurchaseOrder.partner_id,
                 PurchaseOrder.partner_name,
                 PurchaseOrder.contact_person,
@@ -79,12 +89,22 @@ class PurchaseOrderDao:
                 PurchaseOrder.created_by,
                 PurchaseOrder.updated_by,
             )
+            .outerjoin(detail_subquery, PurchaseOrder.id == detail_subquery.c.order_id)
             .outerjoin(SysUser, PurchaseOrder.buyer_id == SysUser.user_id)
             .where(
                 PurchaseOrder.order_no.like(f'%{query_object.order_no}%') if query_object.order_no else True,
+                PurchaseOrder.request_no.like(f'%{query_object.request_no}%') if query_object.request_no else True,
                 PurchaseOrder.partner_id == query_object.partner_id if query_object.partner_id is not None else True,
                 PurchaseOrder.status == query_object.status if query_object.status is not None else True,
                 PurchaseOrder.buyer_id == query_object.buyer_id if query_object.buyer_id is not None else True,
+                exists(
+                    select(1).where(
+                        PurchaseOrderDetail.order_id == PurchaseOrder.id,
+                        PurchaseOrderDetail.mold_no.like(f'%{query_object.mold_no}%'),
+                    )
+                )
+                if query_object.mold_no
+                else True,
                 PurchaseOrder.is_deleted == 0,
             )
             .order_by(PurchaseOrder.id.desc())

@@ -424,7 +424,8 @@ function handleLaunchDelivery(row) {
     query: {
       moldId: row.moldId,
       moldNo: row.moldNo,
-      moldName: row.moldName
+      moldName: row.moldName,
+      openAdd: '1'
     }
   });
 }

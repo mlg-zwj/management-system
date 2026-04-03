@@ -57,8 +57,108 @@
             </el-progress>
           </div>
         </el-card>
+        <el-card class="mb20 node-guide-card" shadow="hover">
+          <template #header>
+            <div class="card-header">
+              <span>当前节点与责任</span>
+              <el-tag :type="currentProjectNode ? nodeStatusTag(currentProjectNode.status) : 'info'">
+                {{ currentProjectNode ? nodeStatusLabel(currentProjectNode.status) : '未配置' }}
+              </el-tag>
+            </div>
+          </template>
+          <div v-if="currentProjectNode" class="node-guide">
+            <div class="node-guide__headline">
+              <div class="node-guide__title">{{ currentProjectNode.nodeName || '未命名节点' }}</div>
+              <div class="node-guide__desc">{{ projectNodeGuide.description }}</div>
+            </div>
+            <div class="node-guide__meta">
+              <div class="node-guide__item">
+                <span class="node-guide__label">项目状态</span>
+                <span class="node-guide__value">{{ statusLabel(project.status) }}</span>
+              </div>
+              <div class="node-guide__item">
+                <span class="node-guide__label">节点类型</span>
+                <span class="node-guide__value">{{ currentProjectNode.nodeType || '-' }}</span>
+              </div>
+              <div class="node-guide__item">
+                <span class="node-guide__label">计划完成</span>
+                <span class="node-guide__value">{{ dateText(currentProjectNode.planEndDate) }}</span>
+              </div>
+              <div class="node-guide__item">
+                <span class="node-guide__label">责任部门</span>
+                <span class="node-guide__value">{{ currentProjectNodeDept }}</span>
+              </div>
+              <div class="node-guide__item">
+                <span class="node-guide__label">责任人</span>
+                <span class="node-guide__value">{{ currentProjectNodeOwner }}</span>
+              </div>
+              <div class="node-guide__item">
+                <span class="node-guide__label">下一步动作</span>
+                <span class="node-guide__value">{{ projectNodeGuide.actionLabel }}</span>
+              </div>
+            </div>
+            <div class="node-guide__hint" :class="{ overdue: isCurrentProjectNodeOverdue }">
+              {{ projectNodeRiskText }}
+            </div>
+            <div class="node-guide__actions">
+              <el-button type="primary" size="small" @click="handleOpenCurrentNodeAction">
+                {{ projectNodeGuide.actionLabel }}
+              </el-button>
+              <el-button size="small" @click="handleOpenProjectNodes">查看全部节点</el-button>
+            </div>
+          </div>
+          <el-empty v-else description="当前项目还没有配置流程节点" />
+        </el-card>
       </el-col>
     </el-row>
+
+    <el-row :gutter="16" class="mb20">
+      <el-col v-for="card in projectSummaryCards" :key="card.key" :xs="24" :sm="12" :lg="6">
+        <el-card shadow="never" class="project-summary-card">
+          <div class="project-summary-card__label">{{ card.label }}</div>
+          <div class="project-summary-card__value">{{ card.value }}</div>
+          <div class="project-summary-card__meta">{{ card.meta }}</div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <el-card class="mb20 project-focus-card" shadow="never">
+      <div class="project-focus-card__header">
+        <div>
+          <div class="project-focus-card__title">{{ projectActionGuide.title }}</div>
+          <div class="project-focus-card__desc">{{ projectActionGuide.description }}</div>
+        </div>
+        <el-tag :type="projectActionGuide.tagType">{{ projectActionGuide.tagLabel }}</el-tag>
+      </div>
+      <div class="project-focus-card__actions">
+        <el-button type="primary" @click="handleProjectGuideAction(projectActionGuide.primaryAction)">
+          {{ projectActionGuide.primaryLabel }}
+        </el-button>
+        <el-button v-if="projectActionGuide.secondaryAction" @click="handleProjectGuideAction(projectActionGuide.secondaryAction)">
+          {{ projectActionGuide.secondaryLabel }}
+        </el-button>
+      </div>
+    </el-card>
+
+    <el-card class="mb20 quick-entry-card" shadow="never">
+      <div class="quick-entry-header">
+        <div>
+          <div class="quick-entry-title">项目业务入口</div>
+          <div class="quick-entry-desc">把整修、模具、节点、BOM 和关键协议入口前置到详情顶部，减少回列表后再二次进入。</div>
+        </div>
+        <div class="quick-entry-actions">
+          <el-button type="primary" @click="handleOpenProjectRepairList">查看项目整修单</el-button>
+          <el-button @click="handleOpenProjectMolds">查看关联模具</el-button>
+          <el-button @click="handleOpenProjectNodes">查看项目节点</el-button>
+          <el-button @click="handleOpenProjectBom">查看 BOM / 采购</el-button>
+          <el-button @click="handleOpenProjectDelivery">查看交付</el-button>
+          <el-button @click="handleOpenProjectPayment">查看金额汇总</el-button>
+          <el-button v-if="showOutsourcePackage" @click="handleOpenProjectDesignChanges">查看设变记录</el-button>
+          <el-button v-if="showOutsourcePackage" @click="handleOpenProjectDelayAgreements">查看延期协议</el-button>
+          <el-button v-if="showOutsourcePackage" @click="handleOpenProjectQualityAgreements">查看质量协议</el-button>
+        </div>
+      </div>
+    </el-card>
 
     <div class="tabs-section">
       <el-button
@@ -332,6 +432,16 @@
               <el-tag>{{ scope.row.nodeType }}</el-tag>
             </template>
           </el-table-column>
+          <el-table-column align="center" label="责任部门" min-width="130">
+            <template #default="scope">
+              {{ nodeDeptText(scope.row) }}
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="责任人" min-width="120">
+            <template #default="scope">
+              {{ nodeOwnerText(scope.row) }}
+            </template>
+          </el-table-column>
           <el-table-column align="center" label="计划开始" min-width="110" prop="planStartDate">
             <template #default="scope">{{ dateText(scope.row.planStartDate) }}</template>
           </el-table-column>
@@ -379,8 +489,12 @@
           <el-table-column align="center" label="预计完成" prop="plannedEndTime" width="120">
             <template #default="scope">{{ dateText(scope.row.plannedEndTime) }}</template>
           </el-table-column>
-          <el-table-column align="center" fixed="right" label="操作" width="180">
+          <el-table-column align="center" fixed="right" label="操作" width="340">
             <template #default="scope">
+              <el-button link type="primary" @click.stop="handleOpenMoldBom(scope.row)">BOM</el-button>
+              <el-button link type="success" @click.stop="handleOpenMoldPurchase(scope.row)">采购跟踪</el-button>
+              <el-button link type="warning" @click.stop="handleOpenMoldRepair(scope.row)">整修单</el-button>
+              <el-button link type="info" @click.stop="handleOpenMoldDelivery(scope.row)">交付</el-button>
               <el-tooltip content="详情" placement="top">
                 <el-button link type="primary" icon="View" @click.stop="handleMoldDetail(scope.row)"></el-button>
               </el-tooltip>
@@ -1321,6 +1435,201 @@ const showOutsourcePackage = computed(
 
 const hasPackageRecord = computed(() => Boolean(packageRecord.value.id || packageRecord.value.packageNo))
 const packageTableData = computed(() => (hasPackageRecord.value ? [packageRecord.value] : []))
+const currentProjectNode = computed(() => {
+  const rows = nodeList.value || []
+  if (!rows.length) {
+    return null
+  }
+
+  return (
+    rows.find(item => Number(item.status) === 1) ||
+    rows.find(item => Number(item.status) === 3) ||
+    rows.find(item => Number(item.status) === 0) ||
+    [...rows].reverse().find(item => Number(item.status) === 2) ||
+    rows[0]
+  )
+})
+const currentProjectNodeDept = computed(() => nodeDeptText(currentProjectNode.value))
+const currentProjectNodeOwner = computed(() => nodeOwnerText(currentProjectNode.value))
+const isCurrentProjectNodeOverdue = computed(() => isProjectNodeOverdue(currentProjectNode.value))
+const projectNodeGuide = computed(() => buildProjectNodeGuide(currentProjectNode.value))
+const overdueNodeCount = computed(() => (nodeList.value || []).filter(item => isProjectNodeOverdue(item)).length)
+const nodeWithoutOwnerCount = computed(() => (nodeList.value || []).filter(item => !hasNodeOwner(item)).length)
+const pendingDesignChangeCount = computed(() => designChangeList.value.filter(item => ![5, 6].includes(Number(item.status))).length)
+const pendingDelayAgreementCount = computed(() => {
+  return delayAgreementList.value.filter(item => ![4, 5].includes(Number(item.status)) || Number(item.signStatus) === 1).length
+})
+const pendingQualityAgreementCount = computed(() => {
+  return qualityAgreementList.value.filter(item => ![4, 5].includes(Number(item.status)) || Number(item.signStatus) === 1).length
+})
+const projectSummaryCards = computed(() => {
+  return [
+    {
+      key: 'progress',
+      label: '项目推进',
+      value: `${projectProgress.value.progress || 0}%`,
+      meta: `已完成 ${projectProgress.value.completedNodes || 0} / ${projectProgress.value.totalNodes || 0} 个节点`
+    },
+    {
+      key: 'node',
+      label: '当前节点',
+      value: currentProjectNode.value?.nodeName || '待配置节点',
+      meta: currentProjectNode.value
+        ? `${currentProjectNodeDept.value} / ${currentProjectNodeOwner.value}，下一步 ${projectNodeGuide.value.actionLabel}`
+        : '建议先补齐项目节点和责任配置'
+    },
+    {
+      key: 'mold',
+      label: '模具与 BOM',
+      value: `${moldList.value.length} 个模具`,
+      meta: overdueNodeCount.value > 0
+        ? `${overdueNodeCount.value} 个节点逾期，查看模具/BOM时同步确认生产节奏`
+        : '可直接从上方入口进入模具、BOM 和采购跟踪'
+    },
+    {
+      key: 'change',
+      label: showOutsourcePackage.value ? '变更与协议' : '项目阻塞',
+      value: showOutsourcePackage.value
+        ? `设变 ${designChangeList.value.length} / 延期 ${delayAgreementList.value.length} / 质量 ${qualityAgreementList.value.length}`
+        : nodeWithoutOwnerCount.value > 0 ? `${nodeWithoutOwnerCount.value} 个节点待分配` : '按节点推进',
+      meta: showOutsourcePackage.value
+        ? `质量协议 ${qualityAgreementList.value.length} 条，待处理 ${pendingDesignChangeCount.value + pendingDelayAgreementCount.value + pendingQualityAgreementCount.value} 项`
+        : nodeWithoutOwnerCount.value > 0 ? '建议优先补齐责任部门和责任人，避免项目停在中间状态' : '当前可按项目节点继续推进'
+    }
+  ]
+})
+const projectNodeRiskText = computed(() => {
+  const node = currentProjectNode.value
+  if (!node) {
+    return '建议先补齐项目节点，避免用户不知道当前项目推进到哪一步。'
+  }
+
+  if (isCurrentProjectNodeOverdue.value) {
+    return `当前节点计划完成时间为 ${dateText(node.planEndDate)}，已经逾期，建议责任部门优先处理。`
+  }
+
+  if (!hasNodeOwner(node)) {
+    return '当前节点还没有明确责任部门或责任人，建议先补齐责任配置后再推进。'
+  }
+
+  if (Number(node.status) === 3) {
+    return '当前节点处于暂停状态，建议先确认阻塞原因、恢复时间和处理责任。'
+  }
+
+  if (Number(node.status) === 2) {
+    return '当前节点已完成，可以切换到下一节点继续推进项目。'
+  }
+
+  return `当前节点建议由 ${currentProjectNodeDept.value} / ${currentProjectNodeOwner.value} 继续跟进。`
+})
+const projectActionGuide = computed(() => {
+  if (!currentProjectNode.value) {
+    return {
+      title: '当前优先动作：先补齐项目节点',
+      description: '项目还没有明确的推进节点，建议先进入“项目节点”补齐当前阶段、责任部门和责任人。',
+      tagType: 'warning',
+      tagLabel: '待补配置',
+      primaryAction: 'nodes',
+      primaryLabel: '去补项目节点',
+      secondaryAction: 'molds',
+      secondaryLabel: '查看关联模具'
+    }
+  }
+  if (isCurrentProjectNodeOverdue.value) {
+    return {
+      title: '当前阻塞：项目节点已逾期',
+      description: projectNodeRiskText.value,
+      tagType: 'danger',
+      tagLabel: '逾期风险',
+      primaryAction: 'nodes',
+      primaryLabel: '查看项目节点',
+      secondaryAction: 'currentNode',
+      secondaryLabel: projectNodeGuide.value.actionLabel
+    }
+  }
+  if (!hasNodeOwner(currentProjectNode.value)) {
+    return {
+      title: '当前阻塞：节点责任未明确',
+      description: projectNodeRiskText.value,
+      tagType: 'warning',
+      tagLabel: '待分配',
+      primaryAction: 'nodes',
+      primaryLabel: '补齐责任配置',
+      secondaryAction: 'currentNode',
+      secondaryLabel: '按当前节点查看'
+    }
+  }
+  if (Number(currentProjectNode.value.status) === 3) {
+    return {
+      title: '当前阻塞：节点处于暂停状态',
+      description: projectNodeRiskText.value,
+      tagType: 'warning',
+      tagLabel: '暂停中',
+      primaryAction: 'nodes',
+      primaryLabel: '查看暂停节点',
+      secondaryAction: 'repairs',
+      secondaryLabel: '查看项目整修单'
+    }
+  }
+  if (showOutsourcePackage.value && !hasPackageRecord.value) {
+    return {
+      title: '当前优先动作：补齐委外承接信息',
+      description: '项目已进入委外打包场景，但承接信息还不完整，建议先补齐供应商、责任人和当前节点。',
+      tagType: 'warning',
+      tagLabel: '待承接',
+      primaryAction: 'package',
+      primaryLabel: '补齐承接信息',
+      secondaryAction: 'designChanges',
+      secondaryLabel: '查看设变记录'
+    }
+  }
+  if (showOutsourcePackage.value && pendingDesignChangeCount.value > 0) {
+    return {
+      title: '当前优先动作：处理项目设变',
+      description: `当前还有 ${pendingDesignChangeCount.value} 条设变未闭环，建议先确认影响和执行状态，再继续往下推进。`,
+      tagType: 'danger',
+      tagLabel: '设变待处理',
+      primaryAction: 'designChanges',
+      primaryLabel: '查看设变记录',
+      secondaryAction: 'currentNode',
+      secondaryLabel: projectNodeGuide.value.actionLabel
+    }
+  }
+  if (showOutsourcePackage.value && pendingDelayAgreementCount.value > 0) {
+    return {
+      title: '当前优先动作：确认延期协议',
+      description: `当前还有 ${pendingDelayAgreementCount.value} 条延期协议待确认或待签署，建议优先处理交期风险。`,
+      tagType: 'warning',
+      tagLabel: '交期待确认',
+      primaryAction: 'delayAgreements',
+      primaryLabel: '查看延期协议',
+      secondaryAction: 'currentNode',
+      secondaryLabel: projectNodeGuide.value.actionLabel
+    }
+  }
+  if (showOutsourcePackage.value && pendingQualityAgreementCount.value > 0) {
+    return {
+      title: '当前优先动作：跟进质量协议',
+      description: `当前还有 ${pendingQualityAgreementCount.value} 条质量协议待处理，建议先锁定质量问题和责任边界。`,
+      tagType: 'warning',
+      tagLabel: '质量待确认',
+      primaryAction: 'qualityAgreements',
+      primaryLabel: '查看质量协议',
+      secondaryAction: 'currentNode',
+      secondaryLabel: projectNodeGuide.value.actionLabel
+    }
+  }
+  return {
+    title: '当前优先动作：按当前节点继续推进',
+    description: projectNodeRiskText.value,
+    tagType: 'success',
+    tagLabel: '可继续推进',
+    primaryAction: 'currentNode',
+    primaryLabel: projectNodeGuide.value.actionLabel,
+    secondaryAction: 'bom',
+    secondaryLabel: '查看 BOM / 采购'
+  }
+})
 
 function validateProjectOutsourceType(_rule, value, callback) {
   if (Number(projectForm.value.isOutsourcing) === 1 && !value) {
@@ -2187,6 +2496,188 @@ function goBack() {
   router.push('/data/project')
 }
 
+function handleOpenProjectRepairList() {
+  router.push({
+    path: '/abnormal/repair',
+    query: {
+      from: 'projectDetail',
+      projectId: String(projectId),
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenProjectMolds() {
+  activeTab.value = 'molds'
+}
+
+function handleOpenProjectNodes() {
+  activeTab.value = 'nodes'
+}
+
+function handleOpenProjectDelivery() {
+  if (moldList.value.length === 1) {
+    handleOpenMoldDelivery(moldList.value[0])
+    return
+  }
+  activeTab.value = 'molds'
+  ElMessage.info('项目下存在多个模具，请在“关联模具”中选择具体模具查看交付记录')
+}
+
+function handleOpenProjectPayment() {
+  activeTab.value = 'payment'
+}
+
+function handleOpenProjectDesignChanges() {
+  if (!showOutsourcePackage.value) {
+    ElMessage.info('当前项目不是委外打包场景，暂无设变台账入口')
+    return
+  }
+  activeTab.value = 'designChanges'
+}
+
+function handleOpenProjectDelayAgreements() {
+  if (!showOutsourcePackage.value) {
+    ElMessage.info('当前项目不是委外打包场景，暂无延期协议入口')
+    return
+  }
+  activeTab.value = 'delayAgreements'
+}
+
+function handleOpenProjectQualityAgreements() {
+  if (!showOutsourcePackage.value) {
+    ElMessage.info('当前项目不是委外打包场景，暂无质量协议入口')
+    return
+  }
+  activeTab.value = 'qualityAgreements'
+}
+
+function handleProjectGuideAction(action) {
+  if (action === 'nodes') {
+    handleOpenProjectNodes()
+    return
+  }
+  if (action === 'molds') {
+    handleOpenProjectMolds()
+    return
+  }
+  if (action === 'repairs') {
+    handleOpenProjectRepairList()
+    return
+  }
+  if (action === 'bom') {
+    handleOpenProjectBom()
+    return
+  }
+  if (action === 'currentNode') {
+    handleOpenCurrentNodeAction()
+    return
+  }
+  if (action === 'designChanges') {
+    handleOpenProjectDesignChanges()
+    return
+  }
+  if (action === 'delayAgreements') {
+    handleOpenProjectDelayAgreements()
+    return
+  }
+  if (action === 'qualityAgreements') {
+    handleOpenProjectQualityAgreements()
+    return
+  }
+  if (action === 'package') {
+    handleOpenPackageDialog()
+  }
+}
+
+function handleOpenCurrentNodeAction() {
+  const nodeType = currentProjectNode.value?.nodeType
+  if (nodeType === '采购') {
+    handleOpenProjectBom()
+    return
+  }
+  if (nodeType === '整修') {
+    handleOpenProjectRepairList()
+    return
+  }
+  if (['加工', '组装', '试模', '入库'].includes(nodeType)) {
+    handleOpenProjectMolds()
+    return
+  }
+  handleOpenProjectNodes()
+}
+
+function handleOpenMoldBom(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法打开 BOM 页面')
+    return
+  }
+  router.push({
+    path: `/system/mold-detail/index/${row.id}`,
+    query: {
+      activeTab: 'bom',
+      bomViewMode: 'detail',
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenMoldPurchase(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法打开采购跟踪')
+    return
+  }
+  router.push({
+    path: `/system/mold-detail/index/${row.id}`,
+    query: {
+      activeTab: 'bom',
+      bomViewMode: 'purchase',
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenMoldRepair(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法查看整修单')
+    return
+  }
+  router.push({
+    path: '/abnormal/repair',
+    query: {
+      from: 'projectDetail',
+      moldId: String(row.id),
+      projectId: String(projectId),
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenMoldDelivery(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法查看交付记录')
+    return
+  }
+  router.push({
+    path: '/production/delivery',
+    query: {
+      moldId: String(row.id),
+      moldNo: row.moldNo ? String(row.moldNo) : undefined,
+      moldName: row.moldName ? String(row.moldName) : undefined,
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenProjectBom() {
+  if (moldList.value.length === 1) {
+    handleOpenMoldBom(moldList.value[0])
+    return
+  }
+  activeTab.value = 'molds'
+  ElMessage.info('项目下存在多个模具，请在“关联模具”中选择具体模具进入 BOM')
+}
+
 function handleMoldDetail(row) {
   router.push(`/system/mold-detail/index/${row.id}`)
 }
@@ -2246,6 +2737,136 @@ function nodeStatusLabel(value) {
 
 function nodeStatusTag(value) {
   return { 0: 'info', 1: 'primary', 2: 'success', 3: 'warning', 4: 'danger' }[Number(value)] || 'info'
+}
+
+function pickNodeTextValue(row, keys = []) {
+  if (!row) {
+    return ''
+  }
+  for (const key of keys) {
+    const value = row[key]
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      return String(value).trim()
+    }
+  }
+  return ''
+}
+
+function nodeDeptText(row) {
+  const text = pickNodeTextValue(row, [
+    'responsibleDeptName',
+    'responsibleDept',
+    'departmentName',
+    'department',
+    'deptName',
+    'dept_name',
+  ])
+  if (text) {
+    return text
+  }
+  const deptId = pickNodeTextValue(row, ['departmentId', 'department_id'])
+  return deptId ? `部门ID:${deptId}` : '未分配'
+}
+
+function nodeOwnerText(row) {
+  const text = pickNodeTextValue(row, [
+    'responsibleUserName',
+    'responsibleUser',
+    'assigneeName',
+    'assignee',
+    'userName',
+    'user_name',
+  ])
+  if (text) {
+    return text
+  }
+  const userId = pickNodeTextValue(row, ['assigneeId', 'assignee_id'])
+  return userId ? `人员ID:${userId}` : '未分配'
+}
+
+function hasNodeOwner(row) {
+  return nodeDeptText(row) !== '未分配' || nodeOwnerText(row) !== '未分配'
+}
+
+function toComparableDate(value) {
+  if (!value) {
+    return null
+  }
+  const date = value instanceof Date ? new Date(value) : new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
+function isProjectNodeOverdue(row) {
+  if (!row || [2, 4].includes(Number(row.status))) {
+    return false
+  }
+  const planEndDate = toComparableDate(row.planEndDate)
+  if (!planEndDate) {
+    return false
+  }
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return planEndDate < today
+}
+
+function buildProjectNodeGuide(row) {
+  if (!row) {
+    return {
+      actionLabel: '查看项目节点',
+      description: '当前项目还没有建立节点节奏，建议先补齐项目节点。',
+    }
+  }
+
+  if (Number(row.status) === 3) {
+    return {
+      actionLabel: '查看项目节点',
+      description: '当前节点已暂停，先确认阻塞原因，再决定恢复时间和后续动作。',
+    }
+  }
+
+  if (row.nodeType === '采购') {
+    return {
+      actionLabel: '查看 BOM / 采购',
+      description: '当前推进重点在缺料、请购、到货和入库分配闭环。',
+    }
+  }
+
+  if (row.nodeType === '整修') {
+    return {
+      actionLabel: '查看项目整修单',
+      description: '当前节点涉及异常处理和确认动作，建议直接从整修单推进。',
+    }
+  }
+
+  if (['加工', '组装', '试模', '入库'].includes(row.nodeType)) {
+    return {
+      actionLabel: '查看关联模具',
+      description: '当前阶段更依赖模具和零件实况，建议进入模具明细继续跟进。',
+    }
+  }
+
+  if (row.nodeType === '设计') {
+    return {
+      actionLabel: '查看项目节点',
+      description: '当前重点是确认设计输出、图纸版本和节点交付时间。',
+    }
+  }
+
+  if (Number(row.status) === 2) {
+    return {
+      actionLabel: '查看项目节点',
+      description: '当前节点已完成，建议开始切换到下一节点继续推进。',
+    }
+  }
+
+  return {
+    actionLabel: '查看项目节点',
+    description: '从节点清单进入可以继续推进当前阶段并核对责任信息。',
+  }
 }
 
 function moldStatusLabel(value) {
@@ -2371,6 +2992,158 @@ onMounted(async () => {
 <style scoped>
 .page-header {
   margin-bottom: 20px;
+}
+
+.quick-entry-card {
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.project-summary-card,
+.project-focus-card {
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.project-summary-card__label {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.project-summary-card__value {
+  margin-top: 8px;
+  color: var(--el-text-color-primary);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.project-summary-card__meta {
+  margin-top: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.project-focus-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.project-focus-card__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.project-focus-card__desc {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.project-focus-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.quick-entry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.quick-entry-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.quick-entry-desc {
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.quick-entry-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.node-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.node-guide__headline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.node-guide__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.node-guide__desc {
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
+  font-size: 13px;
+}
+
+.node-guide__meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.node-guide__item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+
+.node-guide__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.node-guide__value {
+  display: block;
+  color: var(--el-text-color-primary);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.node-guide__hint {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary-dark-2);
+  line-height: 1.6;
+  font-size: 13px;
+}
+
+.node-guide__hint.overdue {
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger-dark-2);
+}
+
+.node-guide__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .tabs-section {

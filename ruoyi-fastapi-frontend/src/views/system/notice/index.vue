@@ -1,5 +1,26 @@
 <template>
    <div class="app-container">
+      <el-card shadow="never" class="notice-manage-card">
+         <div class="notice-manage-head">
+            <div>
+               <div class="notice-manage-title">公告管理</div>
+               <div class="notice-manage-desc">本页是后台发布维护入口，仅负责系统公告、制度通知和固定通知内容；业务提醒和用户查看入口统一走消息中心。</div>
+            </div>
+            <div class="notice-manage-actions">
+               <el-button type="primary" plain @click="goMessageCenter">查看消息中心</el-button>
+            </div>
+         </div>
+         <div class="notice-manage-role-grid">
+            <div class="notice-manage-role-card">
+               <div class="notice-manage-role-card__title">本页负责</div>
+               <div class="notice-manage-role-card__desc">新增、编辑、停用公告，维护制度通知和全员公告的展示内容。</div>
+            </div>
+            <div class="notice-manage-role-card">
+               <div class="notice-manage-role-card__title">消息中心负责</div>
+               <div class="notice-manage-role-card__desc">承接首页工作台、生产驾驶舱和业务页的提醒查看，同时统一阅读已发布公告。</div>
+            </div>
+         </div>
+      </el-card>
       <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
          <el-form-item label="公告标题" prop="noticeTitle">
             <el-input
@@ -160,8 +181,10 @@
 
 <script setup name="Notice">
 import { listNotice, getNotice, delNotice, addNotice, updateNotice } from "@/api/system/notice";
+import { useRouter } from "vue-router";
 
 const { proxy } = getCurrentInstance();
+const router = useRouter();
 const { sys_notice_status, sys_notice_type } = proxy.useDict("sys_notice_status", "sys_notice_type");
 
 const noticeList = ref([]);
@@ -226,6 +249,16 @@ function resetQuery() {
   proxy.resetForm("queryRef");
   handleQuery();
 }
+function goMessageCenter() {
+  router.push({
+    path: "/message",
+    query: {
+      from: "noticeAdmin",
+      noticeType: "2",
+      t: String(Date.now())
+    }
+  });
+}
 /** 多选框选中数据 */
 function handleSelectionChange(selection) {
   ids.value = selection.map(item => item.noticeId);
@@ -281,3 +314,72 @@ function handleDelete(row) {
 
 getList();
 </script>
+
+<style scoped>
+.notice-manage-card {
+  margin-bottom: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.notice-manage-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.notice-manage-title {
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.notice-manage-desc {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.notice-manage-actions {
+  display: flex;
+  align-items: center;
+}
+
+.notice-manage-role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.notice-manage-role-card {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.notice-manage-role-card__title {
+  color: var(--el-text-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.notice-manage-role-card__desc {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@media (max-width: 768px) {
+  .notice-manage-head {
+    flex-direction: column;
+  }
+
+  .notice-manage-role-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
