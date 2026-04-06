@@ -147,7 +147,11 @@
         <el-row>
           <el-col :span="12">
             <el-form-item label="设变单号" prop="changeNo">
-              <el-input v-model="form.changeNo" placeholder="请输入设变单号" />
+              <el-input
+                v-model="form.changeNo"
+                :placeholder="form.id ? '系统生成设变单号' : '保存后自动生成'"
+                disabled
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -568,7 +572,7 @@
 import { listDesignChange, getDesignChange, delDesignChange, addDesignChange, updateDesignChange, reviewDesignChange, confirmDesignChange, submitDesignChange, listDesignChangeItem, addDesignChangeItem, updateDesignChangeItem, delDesignChangeItem, executeDesignChangeItem, analyzeDesignChangeImpact } from "@/api/designChange/apply";
 import { listContract } from "@/api/system/contract";
 import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance, onMounted } from 'vue';
+import { ref, reactive, toRefs, getCurrentInstance, onMounted, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -652,7 +656,6 @@ const data = reactive({
     status: undefined
   },
   rules: {
-    changeNo: [{ required: true, message: "设变单号不能为空", trigger: "blur" }],
     changeName: [{ required: true, message: "设变名称不能为空", trigger: "blur" }],
     changeType: [{ required: true, message: "设变类型不能为空", trigger: "change" }],
     reason: [{ required: true, message: "设变原因不能为空", trigger: "blur" }],
@@ -972,7 +975,44 @@ function handleAnalyzeImpact() {
 getContractOptions();
 getList();
 
-onMounted(() => {
+async function autoOpenFromMessage() {
+  if (route.query.autoOpen !== "1") {
+    return;
+  }
+  const changeId = Number(route.query.changeId);
+  if (!changeId) {
+    return;
+  }
+  const detail = await getDesignChange(changeId);
+  if (!detail?.id) {
+    return;
+  }
+  if (detail.changeNo) {
+    queryParams.value.changeNo = detail.changeNo;
+    queryParams.value.pageNum = 1;
+    await new Promise((resolve) => {
+      listDesignChange(queryParams.value).then(response => {
+        designChangeList.value = response.rows;
+        total.value = response.total;
+        resolve();
+      }).catch(() => resolve());
+    });
+  }
+  handleDetail(detail);
+  const nextQuery = { ...route.query };
+  delete nextQuery.autoOpen;
+  delete nextQuery.changeId;
+  await router.replace({
+    path: route.path,
+    query: nextQuery
+  });
+}
+
+onMounted(async () => {
+  if (route.query.autoOpen === "1" && route.query.changeId) {
+    await autoOpenFromMessage();
+    return;
+  }
   if (route.query.contractId) {
     handleAddFromContract(route.query);
   } else if (route.query.workOrderId) {
@@ -985,6 +1025,15 @@ onMounted(() => {
     handleAddFromPart(route.query);
   }
 });
+
+watch(
+  () => `${route.query.t ?? ""}-${route.query.changeId ?? ""}-${route.query.autoOpen ?? ""}`,
+  async () => {
+    if (route.query.autoOpen === "1" && route.query.changeId) {
+      await autoOpenFromMessage();
+    }
+  }
+);
 
 function handleAddFromContract(query) {
   reset();

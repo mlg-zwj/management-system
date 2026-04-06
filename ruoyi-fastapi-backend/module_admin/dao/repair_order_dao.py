@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from typing import Any
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -94,37 +94,3 @@ class RepairOrderDao:
     @classmethod
     async def delete_repair_order_dao(cls, db: AsyncSession, repair_order_ids: list[int]) -> None:
         await db.execute(update(RepairOrder).where(RepairOrder.id.in_(repair_order_ids)).values(is_deleted=1))
-
-    @classmethod
-    async def get_repair_order_summary_by_dimension(
-        cls, db: AsyncSession, *, dimension: str, entity_ids: list[int]
-    ) -> list[dict[str, Any]]:
-        if not entity_ids:
-            return []
-
-        dimension_column = RepairOrder.project_id if dimension == 'project' else RepairOrder.part_id
-        result = await db.execute(
-            select(
-                dimension_column.label('entity_id'),
-                func.count(RepairOrder.id).label('total_count'),
-                func.coalesce(func.sum(case((RepairOrder.status.in_([1, 2, 3, 4]), 1), else_=0)), 0).label(
-                    'active_count'
-                ),
-                func.coalesce(func.sum(case((RepairOrder.status.in_([2, 3, 4]), 1), else_=0)), 0).label(
-                    'pending_count'
-                ),
-                func.coalesce(func.sum(case((RepairOrder.status == 1, 1), else_=0)), 0).label('draft_count'),
-                func.coalesce(func.sum(case((RepairOrder.status == 2, 1), else_=0)), 0).label(
-                    'pending_approval_count'
-                ),
-                func.coalesce(func.sum(case((RepairOrder.status == 3, 1), else_=0)), 0).label('processing_count'),
-                func.coalesce(func.sum(case((RepairOrder.status == 4, 1), else_=0)), 0).label(
-                    'pending_acceptance_count'
-                ),
-                func.coalesce(func.sum(case((RepairOrder.status == 5, 1), else_=0)), 0).label('completed_count'),
-                func.coalesce(func.sum(case((RepairOrder.status == 6, 1), else_=0)), 0).label('closed_count'),
-            )
-            .where(RepairOrder.is_deleted == 0, dimension_column.in_(entity_ids))
-            .group_by(dimension_column)
-        )
-        return [dict(item) for item in result.mappings().all()]

@@ -52,7 +52,7 @@
               </div>
               <div class="overlay-card__item">
                 <span class="overlay-card__key">2</span>
-                <span>点零件看关联物料，并可直接新增物料</span>
+                <span>点零件看基础信息，并可直接新增物料</span>
               </div>
               <div class="overlay-card__item">
                 <span class="overlay-card__key">3</span>
@@ -146,8 +146,43 @@
     <el-card class="structure-sidebar" shadow="hover">
       <template #header>
         <div class="structure-sidebar__header">
-          <div>
-            <div class="structure-sidebar__title">{{ sidebarTitle }}</div>
+          <div class="structure-sidebar__header-main">
+            <div class="structure-sidebar__header-top">
+              <div class="structure-sidebar__title">{{ sidebarTitle }}</div>
+              <div v-if="selectedNode.type === 'mold'" class="structure-sidebar__header-actions">
+                <el-button link size="small" type="primary" @click="$emit('mold-edit')">
+                  编辑
+                </el-button>
+                <el-button link size="small" @click="$emit('mold-view-purchase')">
+                  采购跟踪
+                </el-button>
+                <el-button link size="small" @click="$emit('mold-view-allocation')">
+                  入库分配
+                </el-button>
+              </div>
+              <div v-else-if="selectedNode.type === 'part'" class="structure-sidebar__header-actions">
+                <el-button link size="small" type="primary" :disabled="selectedPartVirtual" @click="$emit('part-detail', selectedPart)">
+                  详情
+                </el-button>
+                <el-button link size="small" :disabled="selectedPartVirtual" @click="$emit('part-edit', selectedPart)">
+                  编辑
+                </el-button>
+                <el-button link size="small" @click="emitAddBomFromPart">
+                  新增物料
+                </el-button>
+              </div>
+              <div v-else-if="selectedNode.type === 'bom'" class="structure-sidebar__header-actions">
+                <el-button link size="small" @click="$emit('bom-detail', selectedBom)">
+                  BOM管理
+                </el-button>
+                <el-button link size="small" @click="$emit('bom-edit', selectedBom)">
+                  编辑
+                </el-button>
+                <el-button link size="small" type="success" @click="$emit('bom-generate-purchase')">
+                  申请采购
+                </el-button>
+              </div>
+            </div>
             <div class="structure-sidebar__subtitle">{{ sidebarSubtitle }}</div>
           </div>
           <el-tag :type="sidebarTagType">{{ sidebarTagLabel }}</el-tag>
@@ -186,71 +221,12 @@
           </section>
 
           <section class="sidebar-section">
-            <div class="sidebar-section__title">推进指引</div>
-            <div class="guide-card">
-              <div class="guide-card__headline">
-                <strong>{{ moldStageGuide.title }}</strong>
-                <el-tag size="small" :type="moldRiskSummary.tagType">{{ moldRiskSummary.label }}</el-tag>
+            <div class="sidebar-guide">
+              <div class="sidebar-guide__header">
+                <div class="sidebar-section__title sidebar-guide__title">推进建议</div>
+                <el-tag :type="selectedMoldGuide.tagType">{{ selectedMoldGuide.tagLabel }}</el-tag>
               </div>
-              <div class="guide-card__desc">{{ moldStageGuide.description }}</div>
-              <div class="guide-card__grid">
-                <div class="guide-card__mini">
-                  <span>当前阶段</span>
-                  <strong>{{ statusLabel }}</strong>
-                </div>
-                <div class="guide-card__mini">
-                  <span>责任角色</span>
-                  <strong>{{ moldStageGuide.owner }}</strong>
-                </div>
-                <div class="guide-card__mini">
-                  <span>下一步</span>
-                  <strong>{{ moldStageGuide.nextStep }}</strong>
-                </div>
-                <div class="guide-card__mini">
-                  <span>风险提示</span>
-                  <strong>{{ moldRiskSummary.shortText }}</strong>
-                </div>
-              </div>
-              <div class="status-card__actions">
-                <el-button size="small" @click="$emit('mold-view-purchase')">采购跟踪</el-button>
-                <el-button size="small" @click="$emit('mold-view-allocation')">入库分配</el-button>
-              </div>
-            </div>
-            <div v-if="moldAlertList.length" class="alert-stack">
-              <div
-                v-for="alert in moldAlertList.slice(0, 3)"
-                :key="alert.key"
-                class="alert-chip"
-                :class="`is-${alert.type}`"
-              >
-                <div class="alert-chip__title">{{ alert.title }}</div>
-                <div class="alert-chip__desc">{{ alert.description }}</div>
-              </div>
-            </div>
-          </section>
-
-          <section class="sidebar-section">
-            <div class="sidebar-section__title">金额信息</div>
-            <div v-if="amountList.length" class="amount-stack">
-              <div v-for="amount in amountList" :key="amount.id" class="amount-card">
-                <div class="amount-card__row">
-                  <strong>{{ amount.amountTypeLabel }}</strong>
-                  <span>总额 {{ amount.totalAmount }}</span>
-                </div>
-                <div class="amount-card__meta">单价 {{ amount.unitPrice }} / 数量 {{ amount.quantity }}</div>
-                <div class="amount-card__meta">未税 {{ amount.pretaxAmount }} / 税额 {{ amount.taxAmount }}</div>
-                <div class="status-card__actions">
-                  <el-button size="small" link type="primary" @click="$emit('mold-amount-detail', amount)">详情</el-button>
-                  <el-button size="small" link type="primary" @click="$emit('mold-amount-edit', amount)">编辑</el-button>
-                  <el-button size="small" link type="danger" @click="$emit('mold-amount-delete', amount)">删除</el-button>
-                </div>
-              </div>
-            </div>
-            <el-empty v-else description="暂无金额信息" />
-            <div class="status-card__actions">
-              <el-button size="small" type="primary" @click="$emit('mold-amount-add')">新增金额</el-button>
-              <el-button size="small" @click="$emit('part-add')">新增零件</el-button>
-              <el-button size="small" @click="emitAddBomFromMold">新增物料</el-button>
+              <div class="sidebar-guide__text">{{ selectedMoldGuide.description }}</div>
             </div>
           </section>
         </div>
@@ -258,7 +234,7 @@
         <div v-else-if="selectedNode.type === 'part'" class="sidebar-content">
           <section class="sidebar-section">
             <div class="sidebar-section__title">零件信息</div>
-            <el-descriptions :column="1" border size="small">
+            <el-descriptions :column="1" border size="small" class="sidebar-descriptions sidebar-descriptions--part">
               <el-descriptions-item label="零件编号">{{ selectedPart?.partNo || '-' }}</el-descriptions-item>
               <el-descriptions-item label="零件名称">{{ selectedPart?.partName || '-' }}</el-descriptions-item>
               <el-descriptions-item label="分类">{{ selectedPart?.category || '-' }}</el-descriptions-item>
@@ -271,33 +247,21 @@
           </section>
 
           <section class="sidebar-section">
-            <div class="sidebar-section__title">关联物料</div>
-            <div class="status-card">
-              <div class="status-card__row">
-                <span>当前零件物料数</span>
-                <strong>{{ selectedPartMaterials.length }}</strong>
+            <div class="sidebar-guide">
+              <div class="sidebar-guide__header">
+                <div class="sidebar-section__title sidebar-guide__title">推进建议</div>
+                <el-tag :type="selectedPartGuide.tagType">{{ selectedPartGuide.tagLabel }}</el-tag>
               </div>
-              <div class="status-card__meta">
-                缺料物料 {{ selectedPartMaterials.filter((item) => Number(item.shortageQuantity || 0) > 0).length }} 项
-              </div>
+              <div class="sidebar-guide__text">{{ selectedPartGuide.description }}</div>
             </div>
           </section>
 
-          <section class="sidebar-section">
-            <div class="sidebar-section__title">零件动作</div>
-            <div class="sidebar-action-grid">
-              <el-button :disabled="selectedPartVirtual" type="primary" @click="$emit('part-detail', selectedPart)">查看详情</el-button>
-              <el-button :disabled="selectedPartVirtual" @click="$emit('part-edit', selectedPart)">编辑零件</el-button>
-              <el-button :disabled="selectedPartVirtual" type="danger" @click="$emit('part-delete', selectedPart)">删除零件</el-button>
-              <el-button @click="emitAddBomFromPart">新增物料</el-button>
-            </div>
-          </section>
         </div>
 
         <div v-else class="sidebar-content">
           <section class="sidebar-section">
             <div class="sidebar-section__title">物料信息</div>
-            <el-descriptions :column="1" border size="small">
+            <el-descriptions :column="1" border size="small" class="sidebar-descriptions sidebar-descriptions--bom">
               <el-descriptions-item label="物料编号">{{ selectedBom?.materialNo || '-' }}</el-descriptions-item>
               <el-descriptions-item label="物料名称">{{ selectedBom?.materialName || '-' }}</el-descriptions-item>
               <el-descriptions-item label="规格型号">{{ selectedBom?.specification || '-' }}</el-descriptions-item>
@@ -312,25 +276,12 @@
           </section>
 
           <section class="sidebar-section">
-            <div class="sidebar-section__title">采购闭环</div>
-            <div class="status-card">
-              <div class="status-card__row">
-                <span>下一步动作</span>
-                <el-tag :type="nextStepTagType(selectedBom)">{{ nextStepLabel(selectedBom) }}</el-tag>
+            <div class="sidebar-guide">
+              <div class="sidebar-guide__header">
+                <div class="sidebar-section__title sidebar-guide__title">推进建议</div>
+                <el-tag :type="selectedBomGuide.tagType">{{ selectedBomGuide.tagLabel }}</el-tag>
               </div>
-              <div class="status-card__meta">请购 {{ selectedBom?.requestedQuantity ?? 0 }} / 下单 {{ selectedBom?.orderedQuantity ?? 0 }}</div>
-              <div class="status-card__meta">到货 {{ selectedBom?.inboundQuantity ?? 0 }} / 已分配 {{ selectedBom?.allocatedQuantity ?? 0 }}</div>
-            </div>
-          </section>
-
-          <section class="sidebar-section">
-            <div class="sidebar-section__title">物料动作</div>
-            <div class="sidebar-action-grid">
-              <el-button type="primary" @click="$emit('bom-next-step', selectedBom)">下一步</el-button>
-              <el-button @click="$emit('bom-detail', selectedBom)">查看 BOM</el-button>
-              <el-button @click="$emit('bom-edit', selectedBom)">编辑物料</el-button>
-              <el-button type="danger" @click="$emit('bom-delete', selectedBom)">删除物料</el-button>
-              <el-button type="success" @click="$emit('bom-generate-purchase')">生成采购申请</el-button>
+              <div class="sidebar-guide__text">{{ selectedBomGuide.description }}</div>
             </div>
           </section>
         </div>
@@ -340,7 +291,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { parseTime } from '@/utils/ruoyi'
 
 const props = defineProps({
@@ -386,12 +337,9 @@ const emit = defineEmits([
   'part-add',
   'part-detail',
   'part-edit',
-  'part-delete',
   'bom-add',
   'bom-detail',
   'bom-edit',
-  'bom-delete',
-  'bom-next-step',
   'bom-generate-purchase',
 ])
 
@@ -400,7 +348,11 @@ const materialFocus = ref('all')
 const guideCollapsed = ref(false)
 const viewportRef = ref(null)
 const DEFAULT_CANVAS_SCALE = 1.12
-const canvasTransform = reactive({ x: 80, y: 60, scale: DEFAULT_CANVAS_SCALE })
+const DEFAULT_VIEWPORT_LEFT = 28
+const DEFAULT_VIEWPORT_TOP = 60
+const DEFAULT_VIEWPORT_RIGHT = 36
+const SCENE_OVERFLOW_BUFFER = 48
+const canvasTransform = reactive({ x: DEFAULT_VIEWPORT_LEFT, y: DEFAULT_VIEWPORT_TOP, scale: DEFAULT_CANVAS_SCALE })
 const dragState = reactive({ mode: 'idle', startX: 0, startY: 0, originX: 0, originY: 0, nodeKey: '' })
 const nodePositionOverrides = ref({})
 const ROOT_SIZE = { width: 240, height: 72 }
@@ -459,6 +411,37 @@ const selectedPartSection = computed(() => {
 
 const selectedPartVirtual = computed(() => Boolean(selectedPartSection.value?.virtual))
 const selectedPartMaterials = computed(() => selectedPartSection.value?.materials || [])
+const selectedPartShortageCount = computed(() => {
+  return selectedPartMaterials.value.filter((item) => Number(item.shortageQuantity || 0) > 0).length
+})
+const selectedPartGuide = computed(() => {
+  if (selectedPartShortageCount.value > 0) {
+    return {
+      tagType: 'warning',
+      tagLabel: '先补物料',
+      description: `当前还有 ${selectedPartShortageCount.value} 项物料缺口，建议优先在画布中跟进对应物料的采购和分配进度。`,
+    }
+  }
+  if (selectedPart.value?.status === 'machining') {
+    return {
+      tagType: 'primary',
+      tagLabel: '跟进加工',
+      description: '当前零件处于加工中，建议持续关注完成数量和后续装配节奏。',
+    }
+  }
+  if (selectedPart.value?.status === 'completed') {
+    return {
+      tagType: 'success',
+      tagLabel: '可继续推进',
+      description: '当前零件已完成，可继续核对关联物料闭环，并准备进入后续装配或交付流程。',
+    }
+  }
+  return {
+    tagType: 'info',
+    tagLabel: '待启动',
+    description: '当前零件还未开始加工，建议先确认工艺路线、物料准备情况和计划安排。',
+  }
+})
 
 const selectedBom = computed(() => {
   if (selectedNode.value.type !== 'bom') return null
@@ -468,6 +451,40 @@ const selectedBom = computed(() => {
 const selectedBomSection = computed(() => {
   if (selectedNode.value.type !== 'bom') return null
   return partSections.value.find((section) => section.key === selectedNode.value.sectionKey) || null
+})
+const selectedBomGuide = computed(() => {
+  const row = selectedBom.value || {}
+  const shortageQuantity = Number(row.shortageQuantity || 0)
+  const inboundQuantity = Number(row.inboundQuantity || 0)
+  const allocatedQuantity = Number(row.allocatedQuantity || 0)
+  const purchaseStatus = resolvePurchaseStatus(row)
+
+  if (shortageQuantity <= 0) {
+    return {
+      tagType: 'success',
+      tagLabel: '已满足',
+      description: '当前物料需求已满足，建议核对库存、到货和分配数据是否一致。',
+    }
+  }
+  if (inboundQuantity > 0 && allocatedQuantity <= 0) {
+    return {
+      tagType: 'primary',
+      tagLabel: '待分配',
+      description: '当前物料已有到货记录，但还没有完成分配，建议优先处理入库分配闭环。',
+    }
+  }
+  if (['已请购', '已下单', '部分到货'].includes(purchaseStatus)) {
+    return {
+      tagType: 'warning',
+      tagLabel: '跟进采购',
+      description: `当前物料处于${purchaseStatus}状态，建议持续跟进到货时间和缺料补齐节奏。`,
+    }
+  }
+  return {
+    tagType: 'danger',
+    tagLabel: '先发起请购',
+    description: '当前物料仍有缺口且尚未进入采购流程，建议优先发起请购并确认交期。',
+  }
 })
 
 const visiblePartSections = computed(() => {
@@ -487,6 +504,19 @@ const visiblePartSections = computed(() => {
       materials: section.materials.filter(filterMaterial),
     }))
     .filter((section) => section.materials.length || materialFocus.value === 'all')
+})
+const selectedMoldGuide = computed(() => {
+  const guideTitle = props.moldStageGuide?.title || '继续推进'
+  const guideDescription = props.moldStageGuide?.description || ''
+  const nextStep = props.moldStageGuide?.nextStep || ''
+  const riskText = props.moldRiskSummary?.shortText || props.moldRiskSummary?.description || ''
+  const descriptionParts = [guideDescription, nextStep ? `下一步：${nextStep}` : '', riskText ? `风险提示：${riskText}` : ''].filter(Boolean)
+
+  return {
+    tagType: props.moldRiskSummary?.tagType || 'info',
+    tagLabel: props.moldRiskSummary?.label || guideTitle,
+    description: descriptionParts.join(' '),
+  }
 })
 
 const sidebarTitle = computed(() => {
@@ -521,7 +551,7 @@ const selectedSummary = computed(() => {
   if (selectedNode.value.type === 'part') {
     return {
       title: selectedPart.value?.partName || '零件节点',
-      desc: `${selectedPartMaterials.value.length} 个关联物料`,
+      desc: `状态 ${partStatusLabel(selectedPart.value?.status)} / 数量 ${selectedPart.value?.quantity ?? 0}`,
     }
   }
   if (selectedNode.value.type === 'bom') {
@@ -816,8 +846,12 @@ function zoomOut() {
 }
 
 function resetViewport() {
-  canvasTransform.x = 80
-  canvasTransform.y = 60
+  applyDefaultViewport()
+}
+
+function applyDefaultViewport() {
+  canvasTransform.x = DEFAULT_VIEWPORT_LEFT
+  canvasTransform.y = DEFAULT_VIEWPORT_TOP
   canvasTransform.scale = DEFAULT_CANVAS_SCALE
 }
 
@@ -916,6 +950,20 @@ watch(
     }
   }
 )
+
+watch(
+  () => [props.mold?.id, props.partList.length, props.bomList.length],
+  async () => {
+    await nextTick()
+    applyDefaultViewport()
+  },
+  { immediate: true }
+)
+
+onMounted(async () => {
+  await nextTick()
+  applyDefaultViewport()
+})
 
 onBeforeUnmount(() => {
   stopDrag()
@@ -1031,7 +1079,7 @@ function nextStepTagType(row = {}) {
 <style scoped>
 .structure-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-columns: minmax(0, calc(75% - 5px)) minmax(0, calc(25% - 15px));
   gap: 20px;
   margin-top: 2px;
   align-items: stretch;
@@ -1102,7 +1150,7 @@ function nextStepTagType(row = {}) {
 
 .selection-pill--overlay {
   width: 100%;
-  border-radius: 16px;
+  border-radius: var(--mold-detail-radius, 15px);
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid rgba(148, 163, 184, 0.18);
 }
@@ -1116,7 +1164,7 @@ function nextStepTagType(row = {}) {
   position: relative;
   height: 700px;
   overflow: hidden;
-  border-radius: 20px;
+  border-radius: var(--mold-detail-radius, 15px);
   border: 1px solid rgba(148, 163, 184, 0.22);
   background: linear-gradient(180deg, #fbfcfe, #f4f7fb);
   cursor: grab;
@@ -1154,7 +1202,7 @@ function nextStepTagType(row = {}) {
 .overlay-card {
   border: 1px solid rgba(148, 163, 184, 0.18);
   background: rgba(255, 255, 255, 0.96);
-  border-radius: 18px;
+  border-radius: var(--mold-detail-radius, 15px);
   padding: 12px 14px;
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
 }
@@ -1267,8 +1315,8 @@ function nextStepTagType(row = {}) {
   border: 1px solid rgba(148, 163, 184, 0.24);
   background: #fff;
   color: #334155;
-  border-radius: 10px;
-  min-width: 28px;
+  border-radius: var(--mold-detail-radius, 15px);
+  min-width: 10px;
   height: 28px;
   padding: 0 8px;
   font-size: 13px;
@@ -1419,7 +1467,7 @@ function nextStepTagType(row = {}) {
 
 .board-head {
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--mold-detail-radius, 15px);
   background: rgba(16, 35, 59, 0.04);
   color: #41556c;
   font-weight: 600;
@@ -1500,7 +1548,7 @@ function nextStepTagType(row = {}) {
 .branch-row__empty {
   min-height: 88px;
   border: 1px dashed rgba(120, 155, 198, 0.45);
-  border-radius: 18px;
+  border-radius: var(--mold-detail-radius, 15px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1512,7 +1560,7 @@ function nextStepTagType(row = {}) {
   width: 100%;
   border: 1px solid rgba(148, 163, 184, 0.3);
   background: #ffffff;
-  border-radius: 14px;
+  border-radius: var(--mold-detail-radius, 15px);
   padding: 7px 10px;
   text-align: left;
   cursor: pointer;
@@ -1740,7 +1788,7 @@ function nextStepTagType(row = {}) {
 }
 
 .structure-sidebar {
-  border-radius: 24px;
+  border-radius: var(--mold-detail-radius, 15px);
   position: sticky;
   top: 0;
   height: 700px;
@@ -1752,19 +1800,39 @@ function nextStepTagType(row = {}) {
 .structure-sidebar :deep(.el-card__body) {
   flex: 1;
   min-height: 0;
+  padding: 8px 0 10px;
+}
+
+.structure-sidebar :deep(.el-scrollbar__view) {
+  padding: 0;
 }
 
 .structure-sidebar__header {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   align-items: flex-start;
+}
+
+.structure-sidebar__header-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.structure-sidebar__header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
 }
 
 .structure-sidebar__title {
   font-size: 18px;
   font-weight: 700;
   color: #10233b;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .structure-sidebar__subtitle {
@@ -1774,14 +1842,36 @@ function nextStepTagType(row = {}) {
   line-height: 1.6;
 }
 
+.structure-sidebar__header-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.structure-sidebar__header-actions :deep(.el-button) {
+  margin: 0;
+  min-height: auto;
+  padding: 0 2px;
+  border-radius: 0;
+  font-size: 13px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+
 .sidebar-content {
   display: grid;
   gap: 16px;
+  padding: 0;
 }
 
 .sidebar-section {
   border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 18px;
+  border-radius: var(--mold-detail-radius, 15px);
   padding: 14px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.95));
 }
@@ -1799,8 +1889,13 @@ function nextStepTagType(row = {}) {
 
 .status-card {
   padding: 12px;
-  border-radius: 14px;
+  border-radius: var(--mold-detail-radius, 15px);
   background: rgba(15, 23, 42, 0.03);
+}
+
+.status-card--check {
+  background: #fff;
+  border: 1px solid rgba(148, 163, 184, 0.16);
 }
 
 .status-card__row,
@@ -1847,7 +1942,7 @@ function nextStepTagType(row = {}) {
 
 .guide-card__mini {
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--mold-detail-radius, 15px);
   background: rgba(15, 23, 42, 0.03);
   display: flex;
   flex-direction: column;
@@ -1872,7 +1967,7 @@ function nextStepTagType(row = {}) {
 
 .alert-chip {
   padding: 12px;
-  border-radius: 14px;
+  border-radius: var(--mold-detail-radius, 15px);
   border: 1px solid transparent;
 }
 
@@ -1910,7 +2005,7 @@ function nextStepTagType(row = {}) {
 
 .amount-card {
   padding: 12px;
-  border-radius: 14px;
+  border-radius: var(--mold-detail-radius, 15px);
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(148, 163, 184, 0.2);
 }
@@ -1919,6 +2014,63 @@ function nextStepTagType(row = {}) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.sidebar-descriptions--part,
+.sidebar-descriptions--bom {
+  width: 100%;
+}
+
+.sidebar-descriptions--part :deep(.el-descriptions__body),
+.sidebar-descriptions--bom :deep(.el-descriptions__body) {
+  background: #fff;
+}
+
+.sidebar-descriptions--part :deep(.el-descriptions__table),
+.sidebar-descriptions--bom :deep(.el-descriptions__table) {
+  table-layout: fixed;
+}
+
+.sidebar-descriptions--part :deep(.el-descriptions__label.el-descriptions__cell.is-bordered-label),
+.sidebar-descriptions--bom :deep(.el-descriptions__label.el-descriptions__cell.is-bordered-label) {
+  width: 34%;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #4b5563;
+  vertical-align: middle;
+}
+
+.sidebar-descriptions--part :deep(.el-descriptions__content.el-descriptions__cell.is-bordered-content),
+.sidebar-descriptions--bom :deep(.el-descriptions__content.el-descriptions__cell.is-bordered-content) {
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #1f2937;
+  vertical-align: middle;
+  word-break: break-word;
+}
+
+.sidebar-guide {
+  display: grid;
+  gap: 10px;
+}
+
+.sidebar-guide__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sidebar-guide__title {
+  margin-bottom: 0;
+}
+
+.sidebar-guide__text {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #6b7d92;
 }
 
 @media (max-width: 1380px) {
@@ -1950,6 +2102,20 @@ function nextStepTagType(row = {}) {
 
   .canvas-overlay--legend {
     bottom: 12px;
+  }
+
+  .structure-sidebar__header {
+    flex-wrap: wrap;
+  }
+
+  .structure-sidebar__header-top {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .structure-sidebar__header-actions {
+    flex-wrap: wrap;
+    white-space: normal;
   }
 
   .structure-board__heads {

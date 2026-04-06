@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -30,7 +30,6 @@ class PurchaseRequestDao:
             select(
                 PurchaseRequestDetail.request_id,
                 func.max(PurchaseRequestDetail.mold_no).label('mold_no'),
-                func.max(PurchaseRequestDetail.material_no).label('material_no'),
             )
             .group_by(PurchaseRequestDetail.request_id)
             .subquery()
@@ -42,7 +41,6 @@ class PurchaseRequestDao:
                 PurchaseRequest.request_type,
                 PurchaseRequest.title,
                 detail_subquery.c.mold_no.label('mold_no'),
-                detail_subquery.c.material_no.label('material_no'),
                 PurchaseRequest.total_amount,
                 PurchaseRequest.status,
                 PurchaseRequest.applicant_id,
@@ -62,28 +60,9 @@ class PurchaseRequestDao:
             .outerjoin(detail_subquery, PurchaseRequest.id == detail_subquery.c.request_id)
             .where(
                 PurchaseRequest.request_no.like(f'%{query_object.request_no}%') if query_object.request_no else True,
-                PurchaseRequest.request_type == query_object.request_type
-                if query_object.request_type is not None
-                else True,
                 PurchaseRequest.title.like(f'%{query_object.title}%') if query_object.title else True,
                 PurchaseRequest.status == query_object.status if query_object.status is not None else True,
                 PurchaseRequest.applicant_id == query_object.applicant_id if query_object.applicant_id is not None else True,
-                exists(
-                    select(1).where(
-                        PurchaseRequestDetail.request_id == PurchaseRequest.id,
-                        PurchaseRequestDetail.mold_no.like(f'%{query_object.mold_no}%'),
-                    )
-                )
-                if query_object.mold_no
-                else True,
-                exists(
-                    select(1).where(
-                        PurchaseRequestDetail.request_id == PurchaseRequest.id,
-                        PurchaseRequestDetail.material_no.like(f'%{query_object.material_no}%'),
-                    )
-                )
-                if query_object.material_no
-                else True,
                 PurchaseRequest.is_deleted == 0,
             )
             .order_by(PurchaseRequest.id.desc())

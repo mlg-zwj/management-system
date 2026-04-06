@@ -12,6 +12,7 @@ class OperationModel(BaseModel):
     id: int | None = Field(default=None, description='主键')
     operation_no: str | None = Field(default=None, description='工序编号')
     operation_name: str | None = Field(default=None, description='工序名称')
+    price_per_hour: Decimal | None = Field(default=None, description='单价/小时')
     hours: Decimal | None = Field(default=None, description='工时(小时)')
     is_outsourceable: int | None = Field(default=0, description='是否可委外（0-否，1-是）')
     workstation: str | None = Field(default=None, description='工作中心/工位')

@@ -168,20 +168,20 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="计划结束时间" prop="plannedEndTime">
+            <el-form-item label="计划完成时间" prop="plannedEndTime">
               <el-date-picker clearable v-model="form.plannedEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" />
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="实际结束时间" prop="actualEndTime">
-              <el-date-picker clearable v-model="form.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" />
+            <el-form-item label="实际开始时间" prop="actualStartTime">
+              <el-date-picker clearable v-model="form.actualStartTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="生产完成时间" prop="productionEndTime">
-              <el-date-picker clearable v-model="form.productionEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" />
+            <el-form-item label="实际完成时间" prop="actualEndTime">
+              <el-date-picker clearable v-model="form.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -339,8 +339,8 @@ function reset() {
     isOutsourced: 0,
     plannedStartTime: undefined,
     plannedEndTime: undefined,
+    actualStartTime: undefined,
     actualEndTime: undefined,
-    productionEndTime: undefined,
     description: undefined
   };
 }

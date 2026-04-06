@@ -19,81 +19,11 @@
           <el-option label="已取消" :value="4" />
         </el-select>
       </el-form-item>
-      <el-form-item label="来源类型" prop="requestType">
-        <el-select v-model="queryParams.requestType" placeholder="请选择" clearable style="width: 150px">
-          <el-option label="BOM驱动" :value="1" />
-          <el-option label="手动申请" :value="2" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="模具编号" prop="moldNo">
-        <el-input
-          v-model="queryParams.moldNo"
-          placeholder="请输入模具编号"
-          clearable
-          style="width: 180px"
-          @keyup.enter="handleQuery"
-        />
-      </el-form-item>
-      <el-form-item label="物料编号" prop="materialNo">
-        <el-input
-          v-model="queryParams.materialNo"
-          placeholder="请输入物料编号"
-          clearable
-          style="width: 180px"
-          @keyup.enter="handleQuery"
-        />
-      </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
         <el-button icon="Refresh" @click="resetQuery">重置</el-button>
       </el-form-item>
     </el-form>
-
-    <el-card shadow="never" class="guide-card">
-      <div class="guide-card__content">
-        <div>
-          <div class="guide-card__title">采购申请业务入口</div>
-          <div class="guide-card__desc">
-            承接 BOM 缺料转采购、审批待办和后续转单动作，先看来源，再进入下一步处理。
-          </div>
-        </div>
-        <div class="guide-card__actions">
-          <el-button :type="queryParams.requestType === undefined ? 'primary' : 'default'" @click="applyQuickFilter({ requestType: undefined })">全部来源</el-button>
-          <el-button :type="Number(queryParams.requestType) === 1 ? 'primary' : 'default'" @click="applyQuickFilter({ requestType: 1 })">BOM驱动</el-button>
-          <el-button :type="Number(queryParams.status) === 0 ? 'primary' : 'default'" @click="applyQuickFilter({ status: 0 })">待审批</el-button>
-          <el-button :type="Number(queryParams.status) === 1 ? 'primary' : 'default'" @click="applyQuickFilter({ status: 1 })">已审批</el-button>
-          <el-button :type="Number(queryParams.status) === 2 ? 'primary' : 'default'" @click="applyQuickFilter({ status: 2 })">已下单</el-button>
-        </div>
-      </div>
-      <div class="guide-card__focus">{{ requestFocusText }}</div>
-    </el-card>
-
-    <el-row :gutter="12" class="summary-row">
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: queryParams.requestType === undefined && queryParams.status === undefined }" @click="applyQuickFilter({ requestType: undefined, status: undefined })">
-          <div class="summary-label">当前结果数</div>
-          <div class="summary-value">{{ total }}</div>
-        </el-card>
-      </el-col>
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: Number(queryParams.requestType) === 1 }" @click="applyQuickFilter({ requestType: 1 })">
-          <div class="summary-label">BOM驱动</div>
-          <div class="summary-value primary">{{ bomDrivenCount }}</div>
-        </el-card>
-      </el-col>
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: Number(queryParams.status) === 0 }" @click="applyQuickFilter({ status: 0 })">
-          <div class="summary-label">待审批</div>
-          <div class="summary-value warning">{{ pendingApprovalCount }}</div>
-        </el-card>
-      </el-col>
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: Number(queryParams.status) === 2 }" @click="applyQuickFilter({ status: 2 })">
-          <div class="summary-label">已下单</div>
-          <div class="summary-value success">{{ orderedCount }}</div>
-        </el-card>
-      </el-col>
-    </el-row>
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
@@ -122,17 +52,11 @@
       <el-table-column label="申请单号" align="center" prop="requestNo" width="170" />
       <el-table-column label="申请标题" align="center" prop="title" :show-overflow-tooltip="true" />
       <el-table-column label="关联模具" align="center" prop="moldNo" width="150" />
-      <el-table-column label="来源物料" align="center" prop="materialNo" width="140" />
       <el-table-column label="申请类型" align="center" prop="requestType" width="100">
         <template #default="scope">
           <el-tag :type="scope.row.requestType === 1 ? 'primary' : 'info'" size="small">
             {{ scope.row.requestType === 1 ? 'BOM驱动' : '手动申请' }}
           </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="来源说明" align="center" min-width="180" show-overflow-tooltip>
-        <template #default="scope">
-          {{ requestSourceSummary(scope.row) }}
         </template>
       </el-table-column>
       <el-table-column label="预估金额" align="center" prop="totalAmount" width="120" />
@@ -152,23 +76,13 @@
           <el-tag v-else type="danger">已取消</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="下一步动作" align="center" min-width="150">
-        <template #default="scope">
-          <el-tag :type="nextStepType(scope.row.status)" effect="plain">
-            {{ nextStepLabel(scope.row.status) }}
-          </el-tag>
-        </template>
-      </el-table-column>
       <el-table-column label="创建时间" align="center" prop="createdAt" width="160">
         <template #default="scope">
           <span>{{ parseTime(scope.row.createdAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="380" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="260" class-name="small-padding fixed-width">
         <template #default="scope">
-          <el-button link type="primary" @click="handleOpenNextStep(scope.row)">下一步</el-button>
-          <el-button link type="warning" @click="handleViewSourceMold(scope.row)">模具</el-button>
-          <el-button link type="success" @click="handleViewSourceBom(scope.row)">BOM</el-button>
           <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
@@ -206,8 +120,8 @@
       <div v-show="currentStep === 0">
         <el-form :model="moldQueryParams" ref="moldQueryRef" :inline="true" class="mb10">
           <el-form-item label="模具编号" prop="moldNo">
-            <el-input v-model="moldQueryParams.moldNo" placeholder="请输入模具编号" clearable style="width: 150px" @keyup.enter="getMoldList" />
-          </el-form-item>
+              <el-input v-model="moldQueryParams.moldNo" placeholder="请输入模具编号" clearable style="width: 150px" @keyup.enter="getMoldList" />
+            </el-form-item>
           <el-form-item label="模具名称" prop="moldName">
             <el-input v-model="moldQueryParams.moldName" placeholder="请输入模具名称" clearable style="width: 150px" @keyup.enter="getMoldList" />
           </el-form-item>
@@ -218,7 +132,7 @@
         <el-table v-loading="moldLoading" :data="moldList" highlight-current-row @current-change="handleMoldSelect" height="350px">
           <el-table-column label="选择" width="60" align="center">
             <template #default="scope">
-              <el-radio :label="scope.row.id" v-model="selectedMoldId">&nbsp;</el-radio>
+              <el-radio :label="scope.row.id" v-model="selectedMoldId" :disabled="isReadOnly">&nbsp;</el-radio>
             </template>
           </el-table-column>
           <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
@@ -286,29 +200,29 @@
           <el-row :gutter="20">
             <el-col :span="12">
               <el-form-item label="申请标题" prop="title">
-                <el-input v-model="form.title" placeholder="请输入申请标题" />
+                <el-input v-model="form.title" placeholder="请输入申请标题" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="申请部门" prop="department">
-                <el-input v-model="form.department" placeholder="请输入申请部门" />
+                <el-input v-model="form.department" placeholder="请输入申请部门" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
           </el-row>
           <el-row :gutter="20">
             <el-col :span="12">
               <el-form-item label="期望到货日期" prop="expectedDate">
-                <el-date-picker clearable v-model="form.expectedDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" />
+                <el-date-picker clearable v-model="form.expectedDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="预估金额" prop="totalAmount">
-                <el-input-number v-model="form.totalAmount" :precision="2" :min="0" style="width: 100%" />
+                <el-input-number v-model="form.totalAmount" :precision="2" :min="0" style="width: 100%" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
           </el-row>
           <el-form-item label="备注" prop="remark">
-            <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" />
+            <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" :disabled="isReadOnly" />
           </el-form-item>
           <el-form-item label="采购明细">
             <el-table :data="selectedBomList" size="small" max-height="200px">
@@ -322,7 +236,7 @@
               </el-table-column>
               <el-table-column label="采购数量" align="center" prop="purchaseQuantity" width="100">
                 <template #default="scope">
-                  <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :precision="2" size="small" style="width: 90px" />
+                  <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :precision="2" size="small" style="width: 90px" :disabled="isReadOnly" />
                 </template>
               </el-table-column>
               <el-table-column label="单位" align="center" prop="unit" width="60" />
@@ -333,10 +247,10 @@
 
       <template #footer>
         <div class="dialog-footer">
-          <el-button v-if="currentStep > 0" @click="prevStep">上一步</el-button>
-          <el-button v-if="currentStep < 2" type="primary" @click="nextStep" :disabled="!canNextStep">下一步</el-button>
-          <el-button v-if="currentStep === 2" type="primary" @click="submitForm" :loading="submitting">提 交</el-button>
-          <el-button @click="cancel">取 消</el-button>
+          <el-button v-if="!isReadOnly && currentStep > 0" @click="prevStep">上一步</el-button>
+          <el-button v-if="!isReadOnly && currentStep < 2" type="primary" @click="nextStep" :disabled="!canNextStep">下一步</el-button>
+          <el-button v-if="!isReadOnly && currentStep === 2" type="primary" @click="submitForm" :loading="submitting">提 交</el-button>
+          <el-button @click="cancel">{{ isReadOnly ? '关 闭' : '取 消' }}</el-button>
         </div>
       </template>
     </el-dialog>
@@ -381,6 +295,7 @@ const title = ref("");
 const currentStep = ref(0);
 const submitting = ref(false);
 const isEdit = ref(false);
+const dialogMode = ref("edit");
 
 const moldList = ref([]);
 const moldLoading = ref(false);
@@ -393,7 +308,6 @@ const bomList = ref([]);
 const bomLoading = ref(false);
 const selectedBomList = ref([]);
 const originalRequestDetailIds = ref([]);
-const requestContextCache = ref({});
 
 const data = reactive({
   form: {},
@@ -401,10 +315,7 @@ const data = reactive({
     pageNum: 1,
     pageSize: 10,
     requestNo: undefined,
-    status: undefined,
-    requestType: undefined,
-    moldNo: undefined,
-    materialNo: undefined
+    status: undefined
   },
   moldQueryParams: {
     pageNum: 1,
@@ -423,25 +334,8 @@ const { queryParams, form, rules, moldQueryParams } = toRefs(data);
 const shortageCount = computed(() => {
   return bomList.value.filter(item => item.shortageQuantity > 0).length;
 });
-const bomDrivenCount = computed(() => requestList.value.filter(item => Number(item.requestType) === 1).length);
-const pendingApprovalCount = computed(() => requestList.value.filter(item => Number(item.status) === 0).length);
-const orderedCount = computed(() => requestList.value.filter(item => Number(item.status) === 2).length);
-const requestFocusText = computed(() => {
-  if (route.query.fromBom === '1') {
-    const parts = [queryParams.value.moldNo, queryParams.value.materialNo].filter(Boolean).join(' / ');
-    return `当前从 BOM 业务链路进入采购申请页${parts ? `，正在查看 ${parts}` : ''}。`;
-  }
-  if (Number(queryParams.value.requestType) === 1) {
-    return `当前聚焦 BOM 驱动采购申请，共 ${bomDrivenCount.value} 条，优先处理缺料转采购的闭环动作。`;
-  }
-  if (Number(queryParams.value.status) === 0) {
-    return `当前聚焦待审批采购申请，共 ${pendingApprovalCount.value} 条，可直接从这里进入审批或跳转审批中心。`;
-  }
-  if (Number(queryParams.value.status) === 2) {
-    return `当前聚焦已下单采购申请，共 ${orderedCount.value} 条，建议继续跟进采购进度和到货闭环。`;
-  }
-  return `当前页承接 BOM 驱动、审批待办和转采购订单动作，共 ${total.value} 条申请。`;
-});
+
+const isReadOnly = computed(() => dialogMode.value === "view");
 
 const canNextStep = computed(() => {
   if (currentStep.value === 0) {
@@ -488,6 +382,23 @@ function buildSelectedBomMap() {
   );
 }
 
+function normalizeExpectedDate(value) {
+  if (!value) {
+    return undefined;
+  }
+  if (typeof value === "string") {
+    return value.slice(0, 10);
+  }
+  return parseTime(value, "{y}-{m}-{d}") || undefined;
+}
+
+function normalizeRequestFormPayload(source = {}) {
+  return {
+    ...source,
+    expectedDate: normalizeExpectedDate(source.expectedDate ?? source.expected_date)
+  };
+}
+
 function mergeBomRowWithSelected(row, selectedMap) {
   const existing = selectedMap.get(row.id) || {};
   return {
@@ -530,6 +441,9 @@ async function loadBomData() {
 }
 
 function checkBomSelectable(row) {
+  if (isReadOnly.value) {
+    return false;
+  }
   return row.shortageQuantity > 0 && row.isPurchased !== 1;
 }
 
@@ -543,20 +457,8 @@ function handleQuery() {
   getList();
 }
 
-function applyQuickFilter(patch = {}) {
-  queryParams.value = {
-    ...queryParams.value,
-    ...patch,
-    pageNum: 1
-  };
-  getList();
-}
-
 function resetQuery() {
   proxy.resetForm("queryRef");
-  queryParams.value.requestType = undefined;
-  queryParams.value.moldNo = undefined;
-  queryParams.value.materialNo = undefined;
   handleQuery();
 }
 
@@ -591,40 +493,10 @@ function getSelectedRequestRows(row) {
   return selectedRequestRows.value.slice();
 }
 
-function nextStepLabel(status) {
-  return (
-    {
-      0: '去审批中心处理',
-      1: '转采购订单',
-      2: '查看采购进度',
-      3: '查看到货/入库',
-      4: '重新发起申请'
-    }[Number(status)] || '查看详情'
-  );
-}
-
-function nextStepType(status) {
-  return (
-    {
-      0: 'warning',
-      1: 'primary',
-      2: 'success',
-      3: 'success',
-      4: 'info'
-    }[Number(status)] || 'info'
-  );
-}
-
-function requestSourceSummary(row = {}) {
-  const sourceType = Number(row.requestType) === 1 ? '来源于 BOM 缺料闭环' : '来源于手动发起'
-  const mold = row.moldNo ? `模具 ${row.moldNo}` : ''
-  const material = row.materialNo ? `物料 ${row.materialNo}` : ''
-  return [sourceType, mold, material].filter(Boolean).join(' / ') || '-'
-}
-
 function handleAdd() {
   reset();
   isEdit.value = false;
+  dialogMode.value = "edit";
   currentStep.value = 0;
   selectedMoldId.value = null;
   selectedMold.value = null;
@@ -673,121 +545,13 @@ async function loadRequestDetails(requestId) {
   await loadBomData();
 }
 
-async function ensureRequestContext(row) {
-  const requestId = row?.id;
-  if (!requestId) {
-    return null;
-  }
-  if (requestContextCache.value[requestId]) {
-    return requestContextCache.value[requestId];
-  }
-  const detailResponse = await listPurchaseRequestDetail({
-    requestId,
-    pageNum: 1,
-    pageSize: 1000
-  });
-  const details = detailResponse.rows || [];
-  const firstDetail = details[0];
-  const context = firstDetail
-    ? {
-        requestId,
-        moldId: firstDetail.moldId,
-        moldNo: firstDetail.moldNo,
-        partId: firstDetail.partId,
-        partName: firstDetail.partName,
-        materialNo: firstDetail.materialNo,
-        materialName: firstDetail.materialName,
-        bomId: firstDetail.bomId || firstDetail.id
-      }
-    : null;
-  requestContextCache.value = {
-    ...requestContextCache.value,
-    [requestId]: context
-  };
-  return context;
-}
-
-async function handleViewSourceMold(row) {
-  try {
-    const context = await ensureRequestContext(row);
-    if (!context?.moldId) {
-      ElMessage.warning('当前申请单缺少来源模具信息');
-      return;
-    }
-    router.push(`/system/mold-detail/index/${context.moldId}`);
-  } catch (error) {
-    console.error('加载请购来源模具失败:', error);
-    ElMessage.error('加载来源模具失败，请稍后重试');
-  }
-}
-
-async function handleViewSourceBom(row) {
-  try {
-    const context = await ensureRequestContext(row);
-    if (!context?.moldId) {
-      ElMessage.warning('当前申请单缺少来源 BOM 上下文');
-      return;
-    }
-    router.push({
-      path: '/system/bom',
-      query: {
-        moldId: String(context.moldId),
-        partId: context.partId ? String(context.partId) : undefined,
-        materialNo: context.materialNo || undefined,
-        activeTab: 'detail',
-        t: String(Date.now())
-      }
-    });
-  } catch (error) {
-    console.error('加载请购来源 BOM 失败:', error);
-    ElMessage.error('加载来源 BOM 失败，请稍后重试');
-  }
-}
-
-async function handleOpenNextStep(row) {
-  try {
-    const status = Number(row?.status);
-    if (status === 0) {
-      router.push({
-        path: '/workflow/myTodo',
-        query: {
-          t: String(Date.now())
-        }
-      });
-      return;
-    }
-    if (status === 1) {
-      await handleConvertToOrder(row);
-      return;
-    }
-    if (status === 2 || status === 3) {
-      const context = await ensureRequestContext(row);
-      if (!context?.moldId) {
-        ElMessage.warning('当前申请单缺少采购进度上下文');
-        return;
-      }
-      router.push({
-        path: '/system/bom',
-        query: {
-          moldId: String(context.moldId),
-          activeTab: 'purchaseProgress',
-          materialNo: context.materialNo || undefined,
-          t: String(Date.now())
-        }
-      });
-      return;
-    }
-    handleAdd();
-  } catch (error) {
-    console.error('打开请购下一步失败:', error);
-    ElMessage.error('打开下一步操作失败，请稍后重试');
-  }
-}
-
-async function handleUpdate(row) {
+async function openRequestDialog(row, mode = "edit") {
   reset();
   const requestId = row?.id || ids.value[0];
-  isEdit.value = true;
+  const selectedRow = findSelectedRequestRow(row, requestId);
+  const currentStatus = getRequestRowStatus(selectedRow);
+  dialogMode.value = mode === "view" || currentStatus !== 0 ? "view" : "edit";
+  isEdit.value = dialogMode.value === "edit";
   selectedMoldId.value = null;
   selectedMold.value = null;
   bomList.value = [];
@@ -796,50 +560,33 @@ async function handleUpdate(row) {
   try {
     await getMoldList();
     const response = await getPurchaseRequest(requestId);
+    const payload = response.data || {};
     form.value = {
       ...form.value,
-      ...(response.data || {})
+      ...normalizeRequestFormPayload(payload)
     };
     await loadRequestDetails(requestId);
     currentStep.value = 2;
     open.value = true;
-    title.value = "修改采购申请";
+    title.value = dialogMode.value === "view" ? "查看采购申请" : "修改采购申请";
   } catch (error) {
     console.error('加载采购申请失败:', error);
   }
 }
 
-async function applyRouteQuery() {
-  const nextQuery = { ...queryParams.value };
-  if (route.query.status !== undefined && route.query.status !== null && route.query.status !== '') {
-    nextQuery.status = Number(route.query.status);
+async function handleUpdate(row) {
+  const requestId = row?.id || ids.value[0];
+  if (!requestId) {
+    ElMessage.warning("请选择一条采购申请");
+    return;
   }
-  if (route.query.requestNo) {
-    nextQuery.requestNo = String(route.query.requestNo);
+  const selectedRow = findSelectedRequestRow(row, requestId);
+  const currentStatus = getRequestRowStatus(selectedRow);
+  if (currentStatus !== 0) {
+    await openRequestDialog(selectedRow || { id: requestId }, "view");
+    return;
   }
-  if (route.query.materialNo) {
-    nextQuery.materialNo = String(route.query.materialNo);
-  }
-  if (route.query.fromBom === '1') {
-    nextQuery.requestType = 1;
-  }
-  if (route.query.requestType !== undefined && route.query.requestType !== null && route.query.requestType !== '') {
-    nextQuery.requestType = Number(route.query.requestType);
-  }
-  if (route.query.moldNo) {
-    nextQuery.moldNo = String(route.query.moldNo);
-  } else if (route.query.moldId) {
-    const moldId = Number(route.query.moldId);
-    if (moldId) {
-      try {
-        const moldResponse = await getMold(moldId);
-        nextQuery.moldNo = moldResponse?.data?.moldNo || undefined;
-      } catch (error) {
-        console.error('根据路由参数加载模具编号失败:', error);
-      }
-    }
-  }
-  queryParams.value = nextQuery;
+  await openRequestDialog(selectedRow || { id: requestId }, "edit");
 }
 
 async function handleRouteAutoOpen() {
@@ -850,7 +597,7 @@ async function handleRouteAutoOpen() {
   if (!requestId) {
     return
   }
-  await handleUpdate({ id: requestId })
+  await openRequestDialog({ id: requestId }, "view")
   const nextQuery = { ...route.query }
   delete nextQuery.requestId
   delete nextQuery.autoOpen
@@ -900,6 +647,9 @@ async function createRequestDetails(requestId) {
 }
 
 async function submitForm() {
+  if (isReadOnly.value) {
+    return;
+  }
   const valid = await proxy.$refs["requestRef"].validate().catch(() => false);
   if (!valid) {
     return;
@@ -936,6 +686,7 @@ async function submitForm() {
 
 function reset() {
   isEdit.value = false;
+  dialogMode.value = "edit";
   form.value = {
     id: undefined,
     requestType: 1,
@@ -1051,7 +802,6 @@ function cancel() {
 }
 
 onMounted(async () => {
-  await applyRouteQuery();
   getList();
   await handleRouteAutoOpen();
 });
@@ -1066,78 +816,6 @@ onMounted(async () => {
 }
 .mt10 {
   margin-top: 10px;
-}
-.guide-card {
-  margin-bottom: 16px;
-  border: 1px solid var(--el-border-color-lighter);
-}
-.guide-card__content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.guide-card__title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.guide-card__desc {
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  line-height: 1.6;
-}
-.guide-card__actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.guide-card__focus {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary-dark-2);
-  font-size: 13px;
-  line-height: 1.6;
-}
-.summary-row {
-  margin-bottom: 16px;
-}
-.summary-card {
-  border-radius: 12px;
-}
-.summary-card.clickable {
-  cursor: pointer;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-}
-.summary-card.clickable:hover {
-  transform: translateY(-2px);
-}
-.summary-card.active {
-  border-color: var(--el-color-primary);
-  box-shadow: 0 10px 24px rgba(64, 158, 255, 0.12);
-}
-.summary-label {
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-.summary-value {
-  margin-top: 8px;
-  font-size: 26px;
-  font-weight: 700;
-  color: var(--el-text-color-primary);
-}
-.summary-value.primary {
-  color: var(--el-color-primary);
-}
-.summary-value.warning {
-  color: var(--el-color-warning);
-}
-.summary-value.success {
-  color: var(--el-color-success);
 }
 .text-danger {
   color: #f56c6c;

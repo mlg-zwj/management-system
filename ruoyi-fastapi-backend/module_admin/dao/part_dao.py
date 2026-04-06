@@ -25,6 +25,12 @@ class PartDao:
         return (await db.execute(select(Part).where(Part.part_no == part_no, Part.is_deleted == 0))).scalars().first()
 
     @classmethod
+    async def get_part_by_part_no_any(cls, db: AsyncSession, part_no: str) -> Part | None:
+        if not part_no:
+            return None
+        return (await db.execute(select(Part).where(Part.part_no == part_no).order_by(Part.id.desc()))).scalars().first()
+
+    @classmethod
     async def get_part_list_by_ids(cls, db: AsyncSession, part_ids: list[int]) -> list[Part]:
         if not part_ids:
             return []
@@ -37,6 +43,15 @@ class PartDao:
             return []
         result = await db.execute(
             select(Part).where(Part.mold_id == mold_id, Part.is_deleted == 0).order_by(Part.id.asc())
+        )
+        return list(result.scalars().all())
+
+    @classmethod
+    async def get_parts_by_mold_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Part]:
+        if not mold_ids:
+            return []
+        result = await db.execute(
+            select(Part).where(Part.mold_id.in_(mold_ids), Part.is_deleted == 0).order_by(Part.id.asc())
         )
         return list(result.scalars().all())
 

@@ -36,7 +36,10 @@ class DelayAgreementService:
     async def sync_by_delivery_change_services(
         cls, db: AsyncSession, delivery_change: DeliveryChangeModel, operator_id: int | None
     ) -> DelayAgreement | None:
-        if delivery_change.change_type != 'delay':
+        is_delay_change = delivery_change.change_type == 'delay' or (
+            delivery_change.change_type == 'schedule' and (delivery_change.change_days or 0) > 0
+        )
+        if not is_delay_change:
             return None
 
         existed = None
@@ -56,7 +59,7 @@ class DelayAgreementService:
             'original_date': delivery_change.original_date,
             'new_date': delivery_change.new_date,
             'delay_days': delivery_change.change_days,
-            'delay_reason': delivery_change.reason or '交期变更自动生成延期协议',
+            'delay_reason': delivery_change.change_reason or delivery_change.reason or '交期变更自动生成延期协议',
             'status': 2,
             'sign_status': 1,
             'updated_by': operator_id,

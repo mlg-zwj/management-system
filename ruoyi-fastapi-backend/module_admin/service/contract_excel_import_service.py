@@ -1,5 +1,6 @@
 import json
 import hashlib
+import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -45,6 +46,9 @@ class ContractExcelImportService:
         contract_row = contract_df.iloc[0].to_dict()
         payment_rows = payment_df.to_dict(orient='records') if not payment_df.empty else []
         mold_rows = mold_df.to_dict(orient='records') if not mold_df.empty else []
+        if mold_rows:
+            mold_rows = cls._expand_mold_rows(mold_rows)
+            mold_df = cls._normalize_df(pd.DataFrame(mold_rows))
 
         contract = await cls._upsert_contract(
             db,
@@ -89,6 +93,7 @@ class ContractExcelImportService:
                 row=row,
                 project=project,
                 current_user_id=current_user_id,
+                row_index=row_index,
             )
             mold_count += 1
 
@@ -103,9 +108,11 @@ class ContractExcelImportService:
             if part:
                 part_count += 1
 
+        contract_id_value = int(contract.id)
         contract_no_value = cls._clean(contract.contract_no)
         await db.commit()
         return {
+            'contractId': contract_id_value,
             'contractNo': contract_no_value,
             'projectCount': len(project_map),
             'moldCount': mold_count,
@@ -124,6 +131,94 @@ class ContractExcelImportService:
             return ''
         text = str(value).strip()
         return '' if text.lower() == 'nan' else text
+
+    @classmethod
+    def _is_missing_placeholder(cls, value: Any) -> bool:
+        text = cls._clean(value)
+        return text in {'', '未找到', '无', '无信息', '-', '--', 'N/A', 'NA', 'null', 'None'}
+
+    @classmethod
+    def _split_customer_mold_numbers(cls, value: Any) -> list[str]:
+        text = cls._clean(value)
+        if cls._is_missing_placeholder(text):
+            return []
+
+        mold_numbers: list[str] = []
+        seen: set[str] = set()
+        for item in re.split(r'[/／、,，;；\r\n\s]+', text):
+            candidate = cls._clean(item)
+            if cls._is_missing_placeholder(candidate) or candidate in seen:
+                continue
+            seen.add(candidate)
+            mold_numbers.append(candidate)
+        return mold_numbers
+
+    @classmethod
+    def _expand_mold_rows(cls, mold_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        expanded_rows: list[dict[str, Any]] = []
+        for row in mold_rows:
+            mold_numbers = cls._split_customer_mold_numbers(row.get('客户模具编号'))
+            if not mold_numbers:
+                expanded_rows.append(dict(row))
+                continue
+
+            for mold_no in mold_numbers:
+                expanded_row = dict(row)
+                expanded_row['客户模具编号'] = mold_no
+                expanded_rows.append(expanded_row)
+        return expanded_rows
+
+    @classmethod
+    def _clean_compact(cls, value: Any) -> str:
+        text = cls._clean(value)
+        if not text:
+            return ''
+        return re.sub(r'\s+', ' ', text).strip()
+
+    @classmethod
+    def _looks_like_requirement_block(cls, value: Any) -> bool:
+        raw_text = cls._clean(value)
+        compact_text = cls._clean_compact(value)
+        if not compact_text:
+            return False
+        return (
+            len(compact_text) > 100
+            or '\n' in raw_text
+            or '\r' in raw_text
+            or bool(re.search(r'(^|[\s])\d+[、.]', raw_text))
+            or compact_text.count('；') >= 2
+            or compact_text.count(';') >= 2
+        )
+
+    @classmethod
+    def _parse_cavity_num(cls, value: Any) -> int | None:
+        text = cls._clean_compact(value)
+        if not text:
+            return None
+
+        matched = re.fullmatch(r'(\d+)\s*[*xX×]\s*(\d+)', text)
+        if matched:
+            left, right = matched.groups()
+            return int(left) * int(right)
+
+        return cls._parse_int(text)
+
+    @classmethod
+    def _extract_mold_material(cls, row: dict[str, Any], description_payload: dict[str, Any]) -> str | None:
+        raw_material = cls._clean(row.get('模具材料'))
+        if cls._is_missing_placeholder(raw_material):
+            return None
+
+        compact_material = cls._clean_compact(raw_material)
+        if cls._looks_like_requirement_block(raw_material):
+            description_payload['模具材料原文'] = raw_material
+            return None
+
+        if len(compact_material) > 100:
+            description_payload['模具材料原文'] = raw_material
+            return compact_material[:100]
+
+        return compact_material
 
     @classmethod
     def _parse_int(cls, value: Any) -> int | None:
@@ -328,10 +423,9 @@ class ContractExcelImportService:
         row: dict[str, Any],
         project: Project,
         current_user_id: int,
+        row_index: int,
     ) -> Mold:
-        mold_no = cls._clean(row.get('客户模具编号'))
-        if not mold_no:
-            raise ServiceException(message='模具明细中存在缺少客户模具编号的数据')
+        mold_no = cls._build_mold_no(row=row, project=project, row_index=row_index)
 
         now = datetime.now()
         mold = (
@@ -343,11 +437,13 @@ class ContractExcelImportService:
         description_payload = {
             '项目编码': cls._clean(row.get('项目编码')),
             '产品型号': cls._clean(row.get('产品型号')),
+            '原始客户模具编号': cls._clean(row.get('客户模具编号')),
             '设备吨位': cls._clean(row.get('设备吨位')),
             '模具寿命': cls._clean(row.get('模具寿命')),
             '免费样件数量': cls._clean(row.get('免费样件数量')),
             '单价': cls._clean(row.get('单价')),
         }
+        mold_material = cls._extract_mold_material(row=row, description_payload=description_payload)
 
         if not mold:
             mold = Mold(
@@ -355,8 +451,8 @@ class ContractExcelImportService:
                 mold_name=cls._clean(row.get('零件名称')) or mold_no,
                 project_id=project.id,
                 project_no=project.project_no,
-                cavity_num=cls._parse_int(row.get('型腔数')),
-                material=cls._clean(row.get('模具材料')) or None,
+                cavity_num=cls._parse_cavity_num(row.get('型腔数')),
+                material=mold_material,
                 drawing_no=cls._clean(row.get('零件图号')) or None,
                 created_by=current_user_id,
                 created_at=now,
@@ -369,8 +465,8 @@ class ContractExcelImportService:
         mold.mold_name = cls._clean(row.get('零件名称')) or mold.mold_name
         mold.project_id = project.id
         mold.project_no = project.project_no
-        mold.cavity_num = cls._parse_int(row.get('型腔数'))
-        mold.material = cls._clean(row.get('模具材料')) or mold.material
+        mold.cavity_num = cls._parse_cavity_num(row.get('型腔数'))
+        mold.material = mold_material or mold.material
         mold.drawing_no = cls._clean(row.get('零件图号')) or mold.drawing_no
         mold.description = json.dumps(description_payload, ensure_ascii=False)
         mold.is_deleted = 0
@@ -386,13 +482,47 @@ class ContractExcelImportService:
             if column not in mold_df.columns:
                 continue
             values = mold_df[column].map(cls._clean)
-            values = values[values != '']
+            values = values[~values.map(cls._is_missing_placeholder)]
             if not values.empty and values.nunique() == len(values):
                 return column
         for column in candidate_columns:
             if column in mold_df.columns:
                 return column
         return '客户模具编号'
+
+    @classmethod
+    def _normalize_mold_no(cls, value: str) -> str:
+        text = cls._clean(value)
+        if not text:
+            return ''
+        if len(text) <= 50:
+            return text
+        digest = hashlib.md5(text.encode('utf-8')).hexdigest()[:8]
+        return f'{text[:41]}-{digest}'
+
+    @classmethod
+    def _build_mold_no(
+        cls,
+        row: dict[str, Any],
+        project: Project,
+        row_index: int,
+    ) -> str:
+        customer_mold_no = cls._clean(row.get('客户模具编号'))
+        if not cls._is_missing_placeholder(customer_mold_no):
+            return cls._normalize_mold_no(customer_mold_no)
+
+        fallback_segments = [
+            cls._clean(getattr(project, 'project_no', None)),
+            cls._clean(row.get('序号')),
+            cls._clean(row.get('零件图号')),
+            cls._clean(row.get('物料号')),
+            cls._clean(row.get('零件名称')),
+        ]
+        fallback_segments = [
+            value for value in fallback_segments if value and not cls._is_missing_placeholder(value)
+        ]
+        fallback_seed = '-'.join(fallback_segments) or f'ROW-{row_index}'
+        return cls._normalize_mold_no(f'AUTO-{fallback_seed}')
 
     @classmethod
     def _normalize_part_no(cls, value: str) -> str:
@@ -423,7 +553,7 @@ class ContractExcelImportService:
                 continue
             seen_columns.add(column)
             value = cls._clean(row.get(column))
-            if value:
+            if value and not cls._is_missing_placeholder(value):
                 return cls._normalize_part_no(value)
 
         fallback_seed = cls._clean(row.get('零件名称')) or str(row_index)

@@ -1,6 +1,8 @@
-from sqlalchemy import desc, select, update
+from sqlalchemy import desc, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config.env import DataBaseConfig
 from module_admin.entity.do.repair_order_flow_do import (
     RepairOrderAcceptance,
     RepairOrderActionLog,
@@ -14,6 +16,61 @@ class RepairOrderFlowDao:
     """
     Repair order flow data access.
     """
+
+    _SEQUENCE_SYNC_TABLES = frozenset(
+        {
+            RepairOrderPlan.__tablename__,
+            RepairOrderReview.__tablename__,
+            RepairOrderProgress.__tablename__,
+            RepairOrderAcceptance.__tablename__,
+            RepairOrderActionLog.__tablename__,
+        }
+    )
+
+    @classmethod
+    async def _add_with_sequence_repair(cls, db: AsyncSession, model, payload: dict):
+        try:
+            return await cls._flush_model(db, model, payload)
+        except IntegrityError as exc:
+            if not cls._is_sequence_conflict(exc, model.__tablename__):
+                raise
+
+        await cls._sync_identity_sequence(db, model.__tablename__)
+        return await cls._flush_model(db, model, payload)
+
+    @classmethod
+    async def _flush_model(cls, db: AsyncSession, model, payload: dict):
+        async with db.begin_nested():
+            db_obj = model(**payload)
+            db.add(db_obj)
+            await db.flush()
+            return db_obj
+
+    @classmethod
+    def _is_sequence_conflict(cls, exc: IntegrityError, table_name: str) -> bool:
+        if DataBaseConfig.db_type != 'postgresql':
+            return False
+        error_text = str(getattr(exc, 'orig', exc))
+        return f'"{table_name}_pkey"' in error_text
+
+    @classmethod
+    async def _sync_identity_sequence(cls, db: AsyncSession, table_name: str, column_name: str = 'id') -> None:
+        if DataBaseConfig.db_type != 'postgresql':
+            return
+        if table_name not in cls._SEQUENCE_SYNC_TABLES or column_name != 'id':
+            raise ValueError(f'unsupported sequence sync target: {table_name}.{column_name}')
+
+        await db.execute(
+            text(
+                f"""
+                SELECT setval(
+                    pg_get_serial_sequence('public.{table_name}', '{column_name}'),
+                    COALESCE((SELECT MAX({column_name}) FROM public.{table_name}), 0) + 1,
+                    false
+                )
+                """
+            )
+        )
 
     @classmethod
     async def get_plan_list(cls, db: AsyncSession, repair_order_id: int) -> list[RepairOrderPlan]:
@@ -52,10 +109,7 @@ class RepairOrderFlowDao:
 
     @classmethod
     async def add_plan(cls, db: AsyncSession, plan: dict) -> RepairOrderPlan:
-        db_obj = RepairOrderPlan(**plan)
-        db.add(db_obj)
-        await db.flush()
-        return db_obj
+        return await cls._add_with_sequence_repair(db, RepairOrderPlan, plan)
 
     @classmethod
     async def update_plan(cls, db: AsyncSession, plan_id: int, update_data: dict) -> None:
@@ -63,10 +117,7 @@ class RepairOrderFlowDao:
 
     @classmethod
     async def add_review(cls, db: AsyncSession, review: dict) -> RepairOrderReview:
-        db_obj = RepairOrderReview(**review)
-        db.add(db_obj)
-        await db.flush()
-        return db_obj
+        return await cls._add_with_sequence_repair(db, RepairOrderReview, review)
 
     @classmethod
     async def get_review_list(cls, db: AsyncSession, repair_order_id: int) -> list[RepairOrderReview]:
@@ -81,10 +132,7 @@ class RepairOrderFlowDao:
 
     @classmethod
     async def add_progress(cls, db: AsyncSession, progress: dict) -> RepairOrderProgress:
-        db_obj = RepairOrderProgress(**progress)
-        db.add(db_obj)
-        await db.flush()
-        return db_obj
+        return await cls._add_with_sequence_repair(db, RepairOrderProgress, progress)
 
     @classmethod
     async def get_progress_list(cls, db: AsyncSession, repair_order_id: int) -> list[RepairOrderProgress]:
@@ -99,10 +147,7 @@ class RepairOrderFlowDao:
 
     @classmethod
     async def add_acceptance(cls, db: AsyncSession, acceptance: dict) -> RepairOrderAcceptance:
-        db_obj = RepairOrderAcceptance(**acceptance)
-        db.add(db_obj)
-        await db.flush()
-        return db_obj
+        return await cls._add_with_sequence_repair(db, RepairOrderAcceptance, acceptance)
 
     @classmethod
     async def get_acceptance_list(cls, db: AsyncSession, repair_order_id: int) -> list[RepairOrderAcceptance]:
@@ -117,10 +162,7 @@ class RepairOrderFlowDao:
 
     @classmethod
     async def add_action_log(cls, db: AsyncSession, action: dict) -> RepairOrderActionLog:
-        db_obj = RepairOrderActionLog(**action)
-        db.add(db_obj)
-        await db.flush()
-        return db_obj
+        return await cls._add_with_sequence_repair(db, RepairOrderActionLog, action)
 
     @classmethod
     async def get_action_log_list(cls, db: AsyncSession, repair_order_id: int) -> list[RepairOrderActionLog]:

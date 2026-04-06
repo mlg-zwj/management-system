@@ -32,44 +32,40 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
-    <el-table v-loading="loading" :data="processList" @selection-change="handleSelectionChange">
-      <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="工艺编号" align="center" prop="processNo" width="100" />
-      <el-table-column label="工艺名称" align="center" prop="processName" width="120" :show-overflow-tooltip="true" />
-      <el-table-column label="工艺路线" align="center" min-width="250" :show-overflow-tooltip="true">
+    <el-table v-loading="loading" :data="processList" @selection-change="handleSelectionChange" style="margin-bottom: 20px; width: 100%;">
+      <el-table-column type="selection" width="55" align="center" fixed="left" />
+      <el-table-column label="工艺编号" align="center" prop="processNo" min-width="130" :show-overflow-tooltip="true" />
+      <el-table-column label="工艺名称" align="center" prop="processName" min-width="180" :show-overflow-tooltip="true" />
+      <el-table-column label="工艺路线" align="center" min-width="220">
         <template #default="scope">
-          <div v-if="scope.row.operations && scope.row.operations.length > 0">
-            <template v-for="(op, index) in scope.row.operations" :key="op.operationId">
-              <span :class="{ 'mr-2': index < scope.row.operations.length - 1 }">
-                {{ op.operationName }}
-                <el-tag v-if="op.isOutsourceable === 1" size="small" type="warning" style="margin-left: 4px;">委外</el-tag>
-              </span>
-              <span v-if="index < scope.row.operations.length - 1" class="text-gray-400" style="margin: 0 8px;">→</span>
-            </template>
-          </div>
-          <span v-else></span>
+          <span
+            class="process-route-text"
+            :title="formatProcessRoute(scope.row.operations)"
+          >
+            {{ formatProcessRoute(scope.row.operations) || "-" }}
+          </span>
         </template>
       </el-table-column>
-      <el-table-column label="版本" align="center" prop="version" width="80" />
-      <el-table-column label="总工时(小时)" align="center" prop="totalHours" width="100" />
-      <el-table-column label="工艺类型" align="center" prop="isStandard" width="90">
+      <el-table-column label="版本" align="center" prop="version" min-width="90" :show-overflow-tooltip="true" />
+      <el-table-column label="总工时(小时)" align="center" prop="totalHours" min-width="110" />
+      <el-table-column label="工艺类型" align="center" prop="isStandard" min-width="90">
         <template #default="scope">
           <el-tag :type="scope.row.isStandard === 1 ? 'success' : 'info'">
             {{ scope.row.isStandard === 1 ? "标准" : "自定义" }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="创建时间" align="center" prop="createdAt" width="140">
+      <el-table-column label="创建时间" align="center" prop="createdAt" min-width="135">
         <template #default="scope">
-          {{ formatDateTime(scope.row.createdAt) }}
+          <span>{{ formatDateTime(scope.row.createdAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="更新时间" align="center" prop="updatedAt" width="140">
+      <el-table-column label="更新时间" align="center" prop="updatedAt" min-width="135">
         <template #default="scope">
-          {{ formatDateTime(scope.row.updatedAt) }}
+          <span>{{ formatDateTime(scope.row.updatedAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="120">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="120" fixed="right">
         <template #default="scope">
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:process:edit']" />
@@ -239,6 +235,13 @@ function formatDateTime(date) {
   if (!date) return "";
   const d = new Date(date);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatProcessRoute(operations = []) {
+  if (!Array.isArray(operations) || operations.length === 0) return "";
+  return operations
+    .map((op) => `${op.operationName || "-"}${op.isOutsourceable === 1 ? "(委)" : ""}`)
+    .join(" -> ");
 }
 
 async function getList() {
@@ -471,5 +474,13 @@ onMounted(getList);
 
 .el-table__cell {
   padding: 8px 12px;
+}
+
+.process-route-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

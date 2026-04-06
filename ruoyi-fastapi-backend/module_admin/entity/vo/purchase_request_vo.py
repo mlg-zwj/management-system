@@ -10,8 +10,6 @@ class PurchaseRequestModel(BaseModel):
     id: int | None = Field(default=None, description='主键')
     request_no: str | None = Field(default=None, description='申请单号')
     request_type: int | None = Field(default=None, description='申请类型：1-BOM驱动，2-手动申请')
-    mold_no: str | None = Field(default=None, description='来源模具编号')
-    material_no: str | None = Field(default=None, description='来源物料编号')
     title: str | None = Field(default=None, description='申请标题')
     total_amount: float | None = Field(default=None, description='预估总金额')
     status: int | None = Field(default=None, description='状态：0-待审批，1-已审批，2-已下单，3-已完成，4-已取消')

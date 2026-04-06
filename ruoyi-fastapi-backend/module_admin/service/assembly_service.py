@@ -13,6 +13,7 @@ from module_admin.entity.vo.assembly_vo import (
     AssemblyPageQueryModel,
     DeleteAssemblyModel,
 )
+from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.production_lifecycle_service import ProductionLifecycleService
 
 
@@ -28,7 +29,7 @@ class AssemblyService:
         return await AssemblyDao.get_assembly_list(db, query_object, is_page)
 
     @classmethod
-    async def add_assembly_services(cls, db: AsyncSession, assembly: AssemblyModel) -> None:
+    async def add_assembly_services(cls, db: AsyncSession, assembly: AssemblyModel, operator_name: str) -> None:
         mold = await cls._get_valid_mold(db, int(assembly.mold_id or 0))
         existed_active = await AssemblyDao.get_active_assembly_by_mold_id(db, int(mold.id))
         if existed_active:
@@ -43,7 +44,23 @@ class AssemblyService:
         assembly.status = 0
         assembly.progress = 0
         assembly.created_at = assembly.created_at or datetime.now()
-        await AssemblyDao.add_assembly_dao(db, assembly)
+        db_assembly = await AssemblyDao.add_assembly_dao(db, assembly)
+        trace_operator = operator_name or '系统'
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'组装单创建-{db_assembly.assembly_no}',
+            content=f'{trace_operator} 创建了组装单 {db_assembly.assembly_no}，当前状态为待组装。',
+            module_name='组装管理',
+            business_type='assembly',
+            business_id=int(db_assembly.id),
+            business_no=db_assembly.assembly_no,
+            operator_name=trace_operator,
+            operation_type='create',
+            operation_type_label='创建组装单',
+            operation_status='pending',
+            operation_status_label='待组装',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod
@@ -71,7 +88,11 @@ class AssemblyService:
 
     @classmethod
     async def start_assembly_services(
-        cls, db: AsyncSession, assembly_id: int, action_model: AssemblyActionModel | None = None
+        cls,
+        db: AsyncSession,
+        assembly_id: int,
+        action_model: AssemblyActionModel | None = None,
+        operator_name: str | None = None,
     ) -> None:
         assembly = await cls._get_required_assembly(db, assembly_id)
         if int(assembly.status or 0) != 0:
@@ -87,11 +108,31 @@ class AssemblyService:
             },
         )
         await ProductionLifecycleService.handle_assembly_started(db, assembly.mold_id)
+        trace_operator = operator_name or '系统'
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'组装开始-{assembly.assembly_no}',
+            content=f'{trace_operator} 开始执行组装单 {assembly.assembly_no}，当前状态为组装中。',
+            module_name='组装管理',
+            business_type='assembly',
+            business_id=int(assembly.id),
+            business_no=assembly.assembly_no,
+            operator_name=trace_operator,
+            operation_type='start',
+            operation_type_label='开始组装',
+            operation_status='success',
+            operation_status_label='组装中',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod
     async def complete_assembly_services(
-        cls, db: AsyncSession, assembly_id: int, action_model: AssemblyActionModel | None = None
+        cls,
+        db: AsyncSession,
+        assembly_id: int,
+        action_model: AssemblyActionModel | None = None,
+        operator_name: str | None = None,
     ) -> None:
         assembly = await cls._get_required_assembly(db, assembly_id)
         if int(assembly.status or 0) not in {0, 1}:
@@ -107,10 +148,32 @@ class AssemblyService:
             },
         )
         await ProductionLifecycleService.handle_assembly_completed(db, assembly.mold_id)
+        trace_operator = operator_name or '系统'
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'组装完成-{assembly.assembly_no}',
+            content=f'{trace_operator} 完成了组装单 {assembly.assembly_no}。',
+            module_name='组装管理',
+            business_type='assembly',
+            business_id=int(assembly.id),
+            business_no=assembly.assembly_no,
+            operator_name=trace_operator,
+            operation_type='complete',
+            operation_type_label='完成组装',
+            operation_status='success',
+            operation_status_label='已完成',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod
-    async def cancel_assembly_services(cls, db: AsyncSession, assembly_id: int, action_model: AssemblyActionModel) -> None:
+    async def cancel_assembly_services(
+        cls,
+        db: AsyncSession,
+        assembly_id: int,
+        action_model: AssemblyActionModel,
+        operator_name: str | None = None,
+    ) -> None:
         assembly = await cls._get_required_assembly(db, assembly_id)
         if int(assembly.status or 0) == 2:
             raise ServiceException(message='已完成的组装单不允许中断')
@@ -124,6 +187,23 @@ class AssemblyService:
             },
         )
         await ProductionLifecycleService.handle_assembly_interrupted(db, assembly.mold_id)
+        trace_operator = operator_name or '系统'
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'组装中断-{assembly.assembly_no}',
+            content=f'{trace_operator} 中断了组装单 {assembly.assembly_no}。'
+            + (f' 原因：{action_model.remark}' if action_model.remark else ''),
+            module_name='组装管理',
+            business_type='assembly',
+            business_id=int(assembly.id),
+            business_no=assembly.assembly_no,
+            operator_name=trace_operator,
+            operation_type='cancel',
+            operation_type_label='中断组装',
+            operation_status='cancelled',
+            operation_status_label='已中断',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod

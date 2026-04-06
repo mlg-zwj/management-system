@@ -11,6 +11,7 @@ class Operation(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment='主键')
     operation_no = Column(String(50), nullable=False, comment='工序编号')
     operation_name = Column(String(200), nullable=False, comment='工序名称')
+    price_per_hour = Column(Numeric(10, 2), nullable=True, comment='单价/小时')
     hours = Column(Numeric(10, 2), nullable=True, comment='工时(小时)')
     is_outsourceable = Column(SmallInteger, nullable=True, default=0, comment='是否可委外（0-否，1-是）')
     workstation = Column(String(50), nullable=True, comment='工作中心/工位')

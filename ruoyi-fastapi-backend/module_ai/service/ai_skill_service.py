@@ -7,6 +7,8 @@ from common.vo import CrudResponseModel, PageModel
 from exceptions.exception import ServiceException
 from module_ai.dao.ai_skill_dao import AiSkillDao
 from module_ai.entity.vo.ai_skill_vo import AiSkillModel, AiSkillPageQueryModel, DeleteAiSkillModel
+from module_ai.service.workflow_runtime.contract_data_skill import ContractDataSkillService
+from module_ai.service.workflow_runtime.contract_import_skill import ContractImportWorkflowSkillService
 from utils.common_util import CamelCaseUtil
 
 
@@ -16,6 +18,40 @@ class AiSkillService:
     """
 
     @classmethod
+    def _builtin_skill_map(cls) -> dict[str, AiSkillModel]:
+        skills = [
+            ContractImportWorkflowSkillService.build_builtin_skill(),
+            ContractDataSkillService.build_builtin_skill(),
+        ]
+        return {skill.skill_code: skill for skill in skills}
+
+    @classmethod
+    def _management_builtin_skills(cls) -> list[AiSkillModel]:
+        skills = [
+            ContractDataSkillService.build_builtin_skill(),
+            ContractImportWorkflowSkillService.build_builtin_skill(),
+        ]
+        return sorted(skills, key=lambda item: (item.skill_sort or 0, item.skill_name or ''))
+
+    @classmethod
+    def _management_builtin_skill_map_by_id(cls) -> dict[int, AiSkillModel]:
+        return {int(skill.skill_id): skill for skill in cls._management_builtin_skills() if skill.skill_id is not None}
+
+    @classmethod
+    def _matches_management_query(cls, skill: AiSkillModel, query_object: AiSkillPageQueryModel) -> bool:
+        if query_object.skill_id and skill.skill_id != query_object.skill_id:
+            return False
+        if query_object.skill_name and query_object.skill_name not in str(skill.skill_name or ''):
+            return False
+        if query_object.skill_code and query_object.skill_code not in str(skill.skill_code or ''):
+            return False
+        if query_object.skill_type and query_object.skill_type != skill.skill_type:
+            return False
+        if query_object.status and query_object.status != skill.status:
+            return False
+        return True
+
+    @classmethod
     async def get_ai_skill_list_services(
         cls,
         query_db: AsyncSession,
@@ -23,6 +59,20 @@ class AiSkillService:
         data_scope_sql: ColumnElement,
         is_page: bool = False,
     ) -> PageModel | list[dict[str, Any]]:
+        if is_page:
+            skills = [skill.model_dump(by_alias=True) for skill in cls._management_builtin_skills() if cls._matches_management_query(skill, query_object)]
+            page_num = max(1, int(query_object.page_num or 1))
+            page_size = max(1, int(query_object.page_size or 10))
+            start = (page_num - 1) * page_size
+            end = start + page_size
+            total = len(skills)
+            return PageModel(
+                rows=skills[start:end],
+                pageNum=page_num,
+                pageSize=page_size,
+                total=total,
+                hasNext=end < total,
+            )
         return await AiSkillDao.get_ai_skill_list(query_db, query_object, data_scope_sql, is_page)
 
     @classmethod
@@ -90,24 +140,24 @@ class AiSkillService:
 
     @classmethod
     async def ai_skill_detail_services(cls, query_db: AsyncSession, skill_id: int) -> AiSkillModel:
+        builtin_skill = cls._management_builtin_skill_map_by_id().get(int(skill_id))
+        if builtin_skill:
+            return builtin_skill
         ai_skill = await AiSkillDao.get_ai_skill_detail_by_id(query_db, skill_id=skill_id)
         return AiSkillModel(**CamelCaseUtil.transform_result(ai_skill)) if ai_skill else AiSkillModel()
 
     @classmethod
     async def ai_skill_detail_by_code_services(cls, query_db: AsyncSession, skill_code: str) -> AiSkillModel:
         ai_skill = await AiSkillDao.get_ai_skill_detail_by_code(query_db, skill_code=skill_code)
-        return AiSkillModel(**CamelCaseUtil.transform_result(ai_skill)) if ai_skill else AiSkillModel()
+        if ai_skill:
+            return AiSkillModel(**CamelCaseUtil.transform_result(ai_skill))
+        return cls._builtin_skill_map().get(skill_code, AiSkillModel())
 
     @classmethod
     async def get_ai_skill_all_services(
         cls, query_db: AsyncSession, data_scope_sql: ColumnElement
     ) -> list[dict[str, Any]]:
-        return await cls.get_ai_skill_list_services(
-            query_db,
-            AiSkillPageQueryModel(status='0'),
-            data_scope_sql,
-            is_page=False,
-        )
+        return [skill.model_dump(by_alias=True) for skill in cls._management_builtin_skills()]
 
     @classmethod
     async def _check_skill_code_unique(

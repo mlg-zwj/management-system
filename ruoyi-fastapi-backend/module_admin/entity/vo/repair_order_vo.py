@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -76,36 +75,6 @@ class RepairOrderPageQueryModel(RepairOrderQueryModel):
 
     page_num: int = Field(default=1, description='Current page')
     page_size: int = Field(default=10, description='Page size')
-
-
-class RepairOrderSummaryQueryModel(BaseModel):
-    """
-    Repair summary query model.
-    """
-
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-    dimension: Literal['project', 'part'] = Field(description='Summary dimension')
-    ids: str = Field(description='Comma separated ids')
-
-
-class RepairOrderSummaryModel(BaseModel):
-    """
-    Repair summary model for project/part list pages.
-    """
-
-    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
-
-    entity_id: int = Field(description='Current entity id')
-    total_count: int = Field(default=0, description='Total repair orders')
-    active_count: int = Field(default=0, description='Current active abnormal count')
-    pending_count: int = Field(default=0, description='Current pending repair count')
-    draft_count: int = Field(default=0, description='Draft repair orders')
-    pending_approval_count: int = Field(default=0, description='Pending approval repair orders')
-    processing_count: int = Field(default=0, description='Processing repair orders')
-    pending_acceptance_count: int = Field(default=0, description='Pending acceptance repair orders')
-    completed_count: int = Field(default=0, description='Completed repair orders')
-    closed_count: int = Field(default=0, description='Closed repair orders')
 
 
 class DeleteRepairOrderModel(BaseModel):

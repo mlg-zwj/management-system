@@ -64,53 +64,9 @@ export const constantRoutes = [
     children: [
       {
         path: '/index',
-        alias: ['/dashboard/index', '/home/index'],
         component: () => import('@/views/dashboard/index'),
         name: 'Index',
         meta: { title: '首页', icon: 'dashboard', affix: true }
-      }
-    ]
-  },
-  {
-    path: '/workbench',
-    component: Layout,
-    hidden: true,
-    redirect: '/workbench/overview',
-    children: [
-      {
-        path: 'overview',
-        alias: ['/workbench/index', '/workbench/home'],
-        component: () => import('@/views/dashboard/index'),
-        name: 'WorkbenchOverview',
-        meta: { title: '首页工作台', icon: 'dashboard' }
-      },
-      {
-        path: 'todo',
-        alias: ['/workbench/todo/index'],
-        component: () => import('@/views/workflow/myTodo/index.vue'),
-        name: 'WorkbenchTodo',
-        meta: { title: '我的待办', icon: 'guide' }
-      },
-      {
-        path: 'message',
-        alias: ['/workbench/message/index'],
-        component: () => import('@/views/message/index.vue'),
-        name: 'WorkbenchMessage',
-        meta: { title: '我的消息', icon: 'message' }
-      }
-    ]
-  },
-  {
-    path: '/approval-center',
-    component: Layout,
-    hidden: true,
-    children: [
-      {
-        path: '',
-        alias: ['/approval-center/index'],
-        component: () => import('@/views/workflow/myTodo/index.vue'),
-        name: 'ApprovalCenter',
-        meta: { title: '审批中心', icon: 'guide' }
       }
     ]
   },
@@ -125,20 +81,6 @@ export const constantRoutes = [
         component: () => import('@/views/system/user/profile/index'),
         name: 'Profile',
         meta: { title: '个人中心', icon: 'user' }
-      }
-    ]
-  },
-  {
-    path: '/message',
-    component: Layout,
-    hidden: true,
-    children: [
-      {
-        path: '',
-        alias: ['/message/index', '/workbench/messages'],
-        component: () => import('@/views/message/index.vue'),
-        name: 'MessageCenter',
-        meta: { title: '消息中心', icon: 'message' }
       }
     ]
   }

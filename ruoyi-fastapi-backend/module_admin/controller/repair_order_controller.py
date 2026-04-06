@@ -23,7 +23,6 @@ from module_admin.entity.vo.repair_order_flow_vo import (
     RepairOrderProgressSubmitModel,
 )
 from module_admin.entity.vo.repair_order_vo import DeleteRepairOrderModel, RepairOrderModel, RepairOrderPageQueryModel
-from module_admin.entity.vo.repair_order_vo import RepairOrderSummaryModel, RepairOrderSummaryQueryModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.repair_order_service import RepairOrderService
 from utils.log_util import logger
@@ -60,32 +59,6 @@ async def get_system_repair_order_list(
     )
     logger.info('获取整修单列表成功')
     return ResponseUtil.success(model_content=repair_order_page_query_result)
-
-
-@repair_order_controller.get(
-    '/summary',
-    summary='获取整修单摘要接口',
-    description='用于按项目或零件批量汇总整修单状态',
-    response_model=DataResponseModel[list[RepairOrderSummaryModel]],
-    dependencies=[UserInterfaceAuthDependency('system:repair:list')],
-)
-async def get_system_repair_order_summary(
-    request: Request,
-    summary_query: Annotated[RepairOrderSummaryQueryModel, Query()],
-    query_db: Annotated[AsyncSession, DBSessionDependency()],
-) -> Response:
-    entity_ids = []
-    for item in (summary_query.ids or '').split(','):
-        text = item.strip()
-        if not text:
-            continue
-        entity_ids.append(int(text))
-
-    summary_result = await RepairOrderService.get_repair_order_summary_services(
-        query_db, summary_query.dimension, entity_ids
-    )
-    logger.info('获取整修单摘要成功')
-    return ResponseUtil.success(data=[item.model_dump(by_alias=True) for item in summary_result])
 
 
 @repair_order_controller.post(

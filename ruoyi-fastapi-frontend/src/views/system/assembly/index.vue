@@ -132,14 +132,15 @@
 </template>
 
 <script setup name="Assembly">
-import { ref, reactive, toRefs, getCurrentInstance } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, toRefs, getCurrentInstance, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listAssembly, getAssembly, addAssembly, updateAssembly, delAssembly, startAssembly, completeAssembly, cancelAssembly } from '@/api/system/assembly'
 import { listMold } from '@/api/system/mold'
 import { parseTime } from '@/utils/ruoyi'
 
 const { proxy } = getCurrentInstance()
+const route = useRoute()
 const router = useRouter()
 
 const assemblyList = ref([])
@@ -172,7 +173,7 @@ const { queryParams, form, rules } = toRefs(data)
 
 function getList() {
   loading.value = true
-  listAssembly(queryParams.value).then((response) => {
+  return listAssembly(queryParams.value).then((response) => {
     assemblyList.value = response.rows || []
     total.value = response.total || 0
     loading.value = false
@@ -308,6 +309,47 @@ function handleLaunchTrial(row) {
     }
   })
 }
+
+async function autoOpenFromMessage() {
+  if (route.query.autoOpen !== '1') {
+    return
+  }
+  const assemblyId = Number(route.query.assemblyId)
+  if (!assemblyId) {
+    return
+  }
+  const detailResponse = await getAssembly(assemblyId)
+  const detail = detailResponse?.data || detailResponse
+  const assemblyNo = detail?.assemblyNo || detail?.assembly_no
+  if (!assemblyNo) {
+    return
+  }
+  queryParams.value.assemblyNo = assemblyNo
+  queryParams.value.pageNum = 1
+  await getList()
+  const nextQuery = { ...route.query }
+  delete nextQuery.autoOpen
+  delete nextQuery.assemblyId
+  await router.replace({
+    path: route.path,
+    query: nextQuery
+  })
+}
+
+onMounted(async () => {
+  if (route.query.autoOpen === '1' && route.query.assemblyId) {
+    await autoOpenFromMessage()
+  }
+})
+
+watch(
+  () => `${route.query.t ?? ''}-${route.query.assemblyId ?? ''}-${route.query.autoOpen ?? ''}`,
+  async () => {
+    if (route.query.autoOpen === '1' && route.query.assemblyId) {
+      await autoOpenFromMessage()
+    }
+  }
+)
 
 getList()
 </script>

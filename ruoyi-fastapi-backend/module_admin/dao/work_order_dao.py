@@ -47,9 +47,7 @@ class WorkOrderDao:
         query = (
             select(WorkOrder)
             .where(
-                WorkOrder.id == query_object.id if query_object.id is not None else True,
                 WorkOrder.order_no.like(f'%{query_object.order_no}%') if query_object.order_no else True,
-                WorkOrder.schedule_no.like(f'%{query_object.schedule_no}%') if query_object.schedule_no else True,
                 WorkOrder.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
                 WorkOrder.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 WorkOrder.part_id == query_object.part_id if query_object.part_id is not None else True,
@@ -62,33 +60,6 @@ class WorkOrderDao:
                 WorkOrder.status == query_object.status if query_object.status is not None else True,
                 WorkOrder.schedule_status == query_object.schedule_status
                 if query_object.schedule_status is not None
-                else True,
-                WorkOrder.conflict_flag == query_object.conflict_flag
-                if query_object.conflict_flag is not None
-                else True,
-                WorkOrder.abnormal_status == query_object.abnormal_status
-                if query_object.abnormal_status is not None
-                else True,
-                WorkOrder.repair_order_id == query_object.repair_order_id
-                if query_object.repair_order_id is not None
-                else True,
-                WorkOrder.repair_order_no.like(f'%{query_object.repair_order_no}%')
-                if query_object.repair_order_no
-                else True,
-                WorkOrder.design_change_impact_flag == query_object.design_change_impact_flag
-                if query_object.design_change_impact_flag is not None
-                else True,
-                WorkOrder.is_rework_order == query_object.is_rework_order
-                if query_object.is_rework_order is not None
-                else True,
-                WorkOrder.parent_order_id == query_object.parent_order_id
-                if query_object.parent_order_id is not None
-                else True,
-                WorkOrder.parent_order_no.like(f'%{query_object.parent_order_no}%')
-                if query_object.parent_order_no
-                else True,
-                WorkOrder.reschedule_request_status == query_object.reschedule_request_status
-                if query_object.reschedule_request_status is not None
                 else True,
                 WorkOrder.is_deleted == 0,
             )

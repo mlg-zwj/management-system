@@ -24,75 +24,11 @@
           <el-option label="已取消" :value="4" />
         </el-select>
       </el-form-item>
-      <el-form-item label="申请单号" prop="requestNo">
-        <el-input
-          v-model="queryParams.requestNo"
-          placeholder="请输入申请单号"
-          clearable
-          style="width: 180px"
-          @keyup.enter="handleQuery"
-        />
-      </el-form-item>
-      <el-form-item label="模具编号" prop="moldNo">
-        <el-input
-          v-model="queryParams.moldNo"
-          placeholder="请输入模具编号"
-          clearable
-          style="width: 180px"
-          @keyup.enter="handleQuery"
-        />
-      </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
         <el-button icon="Refresh" @click="resetQuery">重置</el-button>
       </el-form-item>
     </el-form>
-
-    <el-card shadow="never" class="guide-card">
-      <div class="guide-card__content">
-        <div>
-          <div class="guide-card__title">采购订单推进区</div>
-          <div class="guide-card__desc">
-            这里承接采购申请转单、订单确认和入库推进，先看当前订单卡在哪一步，再继续处理。
-          </div>
-        </div>
-        <div class="guide-card__actions">
-          <el-button :type="queryParams.status === undefined ? 'primary' : 'default'" @click="applyQuickFilter({ status: undefined })">全部订单</el-button>
-          <el-button :type="Number(queryParams.status) === 0 ? 'primary' : 'default'" @click="applyQuickFilter({ status: 0 })">待确认</el-button>
-          <el-button :type="Number(queryParams.status) === 1 ? 'primary' : 'default'" @click="applyQuickFilter({ status: 1 })">已确认</el-button>
-          <el-button :type="Number(queryParams.status) === 2 ? 'primary' : 'default'" @click="applyQuickFilter({ status: 2 })">部分入库</el-button>
-          <el-button :type="Boolean(queryParams.requestNo) ? 'primary' : 'default'" @click="applyQuickFilter({ requestNo: route.query.requestNo ? String(route.query.requestNo) : undefined })">来源请购</el-button>
-        </div>
-      </div>
-      <div class="guide-card__focus">{{ orderFocusText }}</div>
-    </el-card>
-
-    <el-row :gutter="12" class="summary-row">
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: queryParams.status === undefined }" @click="applyQuickFilter({ status: undefined })">
-          <div class="summary-label">当前结果数</div>
-          <div class="summary-value">{{ total }}</div>
-        </el-card>
-      </el-col>
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: Number(queryParams.status) === 0 }" @click="applyQuickFilter({ status: 0 })">
-          <div class="summary-label">待确认</div>
-          <div class="summary-value warning">{{ pendingConfirmCount }}</div>
-        </el-card>
-      </el-col>
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: Number(queryParams.status) === 1 }" @click="applyQuickFilter({ status: 1 })">
-          <div class="summary-label">已确认</div>
-          <div class="summary-value primary">{{ confirmedCount }}</div>
-        </el-card>
-      </el-col>
-      <el-col :xs="12" :md="6">
-        <el-card shadow="hover" class="summary-card clickable" :class="{ active: Number(queryParams.status) === 2 }" @click="applyQuickFilter({ status: 2 })">
-          <div class="summary-label">部分入库</div>
-          <div class="summary-value success">{{ partialInboundCount }}</div>
-        </el-card>
-      </el-col>
-    </el-row>
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
@@ -113,9 +49,7 @@
     <el-table v-loading="loading" :data="orderList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="订单号" align="center" prop="orderNo" width="160" />
-      <el-table-column label="来源请购" align="center" prop="requestNo" width="160" :show-overflow-tooltip="true" />
       <el-table-column label="供应商" align="center" prop="partnerName" :show-overflow-tooltip="true" />
-      <el-table-column label="来源模具" align="center" prop="moldNo" width="130" />
       <el-table-column label="联系人" align="center" prop="contactPerson" width="100" />
       <el-table-column label="联系电话" align="center" prop="contactPhone" width="120" />
       <el-table-column label="订单金额" align="center" prop="totalAmount" width="120" />
@@ -138,25 +72,10 @@
           <el-tag v-else type="danger">已取消</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="来源说明" align="center" min-width="180" show-overflow-tooltip>
-        <template #default="scope">
-          {{ orderSourceSummary(scope.row) }}
-        </template>
-      </el-table-column>
-      <el-table-column label="下一步动作" align="center" width="150">
-        <template #default="scope">
-          <el-tag :type="nextStepType(scope.row.status)" effect="plain">
-            {{ nextStepLabel(scope.row.status) }}
-          </el-tag>
-        </template>
-      </el-table-column>
       <el-table-column label="采购员" align="center" prop="buyerName" width="100" />
       <el-table-column label="联系方式" align="center" prop="buyerPhone" width="140" />
-      <el-table-column label="操作" align="center" width="340" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
         <template #default="scope">
-          <el-button link type="primary" @click="handleOpenNextStep(scope.row)">下一步</el-button>
-          <el-button link type="warning" @click="handleViewSourceRequest(scope.row)">请购</el-button>
-          <el-button link type="success" @click="handleOpenInbound(scope.row)">入库</el-button>
           <el-tooltip v-if="scope.row.status === 0" content="确认" placement="top">
             <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['purchase:order:edit']" />
           </el-tooltip>
@@ -414,7 +333,7 @@
 </template>
 
 <script setup name="PurchaseOrder">
-import { computed, ref, reactive, toRefs, getCurrentInstance, onMounted, nextTick } from "vue";
+import { ref, reactive, toRefs, getCurrentInstance, onMounted, nextTick } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useRoute, useRouter } from "vue-router";
 import { parseTime } from "@/utils/ruoyi";
@@ -458,10 +377,7 @@ const data = reactive({
   queryParams: {
     pageNum: 1,
     pageSize: 10,
-    orderId: undefined,
     orderNo: undefined,
-    requestNo: undefined,
-    moldNo: undefined,
     partnerId: undefined,
     status: undefined
   },
@@ -485,25 +401,6 @@ const data = reactive({
 });
 
 const { queryParams, form, rules } = toRefs(data);
-const pendingConfirmCount = computed(() => orderList.value.filter(item => Number(item?.status) === 0).length);
-const confirmedCount = computed(() => orderList.value.filter(item => Number(item?.status) === 1).length);
-const partialInboundCount = computed(() => orderList.value.filter(item => Number(item?.status) === 2).length);
-const orderFocusText = computed(() => {
-  const sourceParts = [queryParams.value.requestNo, queryParams.value.moldNo].filter(Boolean).join(" / ");
-  if (route.query.fromRequest === "1" || queryParams.value.requestNo) {
-    return `当前从采购申请进入采购订单页${sourceParts ? `，正在查看 ${sourceParts}` : ""}，建议先确认订单，再继续推进入库。`;
-  }
-  if (Number(queryParams.value.status) === 0) {
-    return `当前聚焦待确认订单，共 ${pendingConfirmCount.value} 条，适合集中确认采购订单并锁定后续入库动作。`;
-  }
-  if (Number(queryParams.value.status) === 1) {
-    return `当前聚焦已确认订单，共 ${confirmedCount.value} 条，下一步建议创建入库单并跟进入库执行。`;
-  }
-  if (Number(queryParams.value.status) === 2) {
-    return `当前聚焦部分入库订单，共 ${partialInboundCount.value} 条，建议继续查看到货和分配闭环。`;
-  }
-  return `当前页承接请购转单、订单确认和入库推进，共 ${total.value} 条采购订单。`;
-});
 
 function createDefaultDetail() {
   return withDetailUiState({
@@ -905,67 +802,13 @@ function calculateTotal() {
   form.value.totalAmount = Number(totalAmount.toFixed(2));
 }
 
-function nextStepLabel(status) {
-  return (
-    {
-      0: "确认采购订单",
-      1: "创建入库单",
-      2: "查看入库进度",
-      3: "查看入库记录",
-      4: "订单已取消"
-    }[Number(status)] || "查看详情"
-  );
-}
-
-function nextStepType(status) {
-  return (
-    {
-      0: "warning",
-      1: "primary",
-      2: "success",
-      3: "success",
-      4: "info"
-    }[Number(status)] || "info"
-  );
-}
-
-function orderSourceSummary(row = {}) {
-  const requestNo = row.requestNo ?? row.request_no;
-  const moldNo = row.moldNo ?? row.mold_no;
-  const status = Number(row.status);
-  const source = requestNo ? `来源请购 ${requestNo}` : "手动创建订单";
-  const mold = moldNo ? `模具 ${moldNo}` : "";
-  const progress = (
-    {
-      0: "待确认",
-      1: "待创建入库单",
-      2: "跟进入库中",
-      3: "已完成闭环",
-      4: "已取消"
-    }[status] || "查看详情"
-  );
-  return [source, mold, progress].filter(Boolean).join(" / ");
-}
-
 function handleQuery() {
   queryParams.value.pageNum = 1;
   getList();
 }
 
-function applyQuickFilter(patch = {}) {
-  queryParams.value = {
-    ...queryParams.value,
-    ...patch,
-    pageNum: 1
-  };
-  getList();
-}
-
 function resetQuery() {
   proxy.resetForm("queryRef");
-  queryParams.value.orderId = undefined;
-  queryParams.value.requestNo = undefined;
-  queryParams.value.moldNo = undefined;
   handleQuery();
 }
 
@@ -1167,57 +1010,6 @@ async function handleConfirm(row) {
   getList();
 }
 
-function handleViewSourceRequest(row) {
-  if (!row?.requestId) {
-    ElMessage.warning("当前采购订单未关联采购申请");
-    return;
-  }
-  router.push({
-    path: "/purchase/request",
-    query: {
-      requestId: String(row.requestId),
-      autoOpen: "1",
-      t: String(Date.now())
-    }
-  });
-}
-
-function handleOpenInbound(row, options = {}) {
-  if (!row?.id) {
-    ElMessage.warning("当前采购订单信息缺失");
-    return;
-  }
-  const query = {
-    orderId: String(row.id),
-    t: String(Date.now())
-  };
-  if (options.create === true) {
-    query.fromOrder = "1";
-    query.autoOpen = "1";
-  }
-  router.push({
-    path: "/warehouse/inbound",
-    query
-  });
-}
-
-async function handleOpenNextStep(row) {
-  const status = Number(row?.status);
-  if (status === 0) {
-    await handleConfirm(row);
-    return;
-  }
-  if (status === 1) {
-    handleOpenInbound(row, { create: true });
-    return;
-  }
-  if (status === 2 || status === 3) {
-    handleOpenInbound(row);
-    return;
-  }
-  ElMessage.info("当前订单已取消，如需继续采购请重新生成订单");
-}
-
 function generateOrderNo() {
   const now = new Date();
   const year = now.getFullYear();
@@ -1308,48 +1100,6 @@ function cancel() {
   reset();
 }
 
-async function applyRouteQuery() {
-  const nextQuery = { ...queryParams.value };
-  if (route.query.status !== undefined && route.query.status !== null && route.query.status !== "") {
-    nextQuery.status = Number(route.query.status);
-  }
-  if (route.query.orderNo) {
-    nextQuery.orderNo = String(route.query.orderNo);
-  }
-  if (route.query.requestNo) {
-    nextQuery.requestNo = String(route.query.requestNo);
-  }
-  if (route.query.moldNo) {
-    nextQuery.moldNo = String(route.query.moldNo);
-  }
-  if (route.query.orderId && !route.query.autoOpen) {
-    const orderId = Number(route.query.orderId);
-    if (orderId) {
-      nextQuery.orderId = orderId;
-    }
-  }
-  queryParams.value = nextQuery;
-}
-
-async function handleRouteAutoOpen() {
-  if (route.query.autoOpen !== "1" || !route.query.orderId) {
-    return false;
-  }
-  const orderId = Number(route.query.orderId);
-  if (!orderId) {
-    return false;
-  }
-  await handleUpdate({ id: orderId });
-  const nextQuery = { ...route.query };
-  delete nextQuery.orderId;
-  delete nextQuery.autoOpen;
-  await router.replace({
-    path: "/purchase/order",
-    query: nextQuery
-  });
-  return true;
-}
-
 onMounted(async () => {
   await Promise.all([
     getCurrentBuyerInfo(),
@@ -1357,13 +1107,8 @@ onMounted(async () => {
     getMaterialOptions(),
     loadBuyerDeptOptions()
   ]);
-  await applyRouteQuery();
-  await getList();
-
-  if (await handleRouteAutoOpen()) {
-    return;
-  }
-
+  getList();
+  
   if (route.query.fromRequest === '1') {
     if (route.query.requestIds) {
       const requestIds = String(route.query.requestIds)
@@ -1384,94 +1129,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.guide-card {
-  margin-bottom: 16px;
-  border: 1px solid var(--el-border-color-lighter);
-}
-
-.guide-card__content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.guide-card__title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.guide-card__desc {
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.guide-card__actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.guide-card__focus {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary-dark-2);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.summary-row {
-  margin-bottom: 16px;
-}
-
-.summary-card {
-  border-radius: 12px;
-}
-
-.summary-card.clickable {
-  cursor: pointer;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-}
-
-.summary-card.clickable:hover {
-  transform: translateY(-2px);
-}
-
-.summary-card.active {
-  border-color: var(--el-color-primary);
-  box-shadow: 0 10px 24px rgba(64, 158, 255, 0.12);
-}
-
-.summary-label {
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
-.summary-value {
-  margin-top: 8px;
-  font-size: 26px;
-  font-weight: 700;
-  color: var(--el-text-color-primary);
-}
-
-.summary-value.primary {
-  color: var(--el-color-primary);
-}
-
-.summary-value.warning {
-  color: var(--el-color-warning);
-}
-
-.summary-value.success {
-  color: var(--el-color-success);
-}
-
 .purchase-order-dialog :deep(.el-dialog) {
   max-width: calc(100vw - 32px);
 }

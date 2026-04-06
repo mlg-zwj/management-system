@@ -36,6 +36,49 @@ INPUT_DIR = PROJECT_ROOT / 'input'
 OUTPUT_DIR = PROJECT_ROOT / 'output'
 
 
+def resolve_contract_excel_attachment(filename: str) -> FilePath | None:
+    normalized_name = FilePath(filename or '').name
+    if not normalized_name:
+        return None
+
+    direct_candidates = [
+        OUTPUT_DIR / normalized_name,
+        INPUT_DIR / normalized_name,
+    ]
+    for candidate in direct_candidates:
+        if candidate.exists() and candidate.is_file():
+            return candidate
+
+    fuzzy_patterns = [
+        f'*_{normalized_name}',
+        f'*{normalized_name}',
+    ]
+    for root in (OUTPUT_DIR, INPUT_DIR):
+        for pattern in fuzzy_patterns:
+            matched = sorted(root.glob(pattern), key=lambda item: item.stat().st_mtime, reverse=True)
+            if matched:
+                return matched[0]
+
+    stem = FilePath(normalized_name).stem
+    suffix = FilePath(normalized_name).suffix
+    contract_match = None
+    if '合同分析结果_' in stem:
+        contract_match = stem.split('合同分析结果_', 1)[-1]
+        contract_match = contract_match.split('_', 1)[0].strip()
+    if contract_match:
+        contract_patterns = [
+            f'*合同分析结果*{contract_match}*{suffix}',
+            f'*{contract_match}*{suffix}',
+        ]
+        for root in (OUTPUT_DIR, INPUT_DIR):
+            for pattern in contract_patterns:
+                matched = sorted(root.glob(pattern), key=lambda item: item.stat().st_mtime, reverse=True)
+                if matched:
+                    return matched[0]
+
+    return None
+
+
 def resolve_contract_attachment_path(resource: str) -> tuple[str, FilePath | None]:
     normalized = unquote(resource or '').strip()
     if not normalized:
@@ -57,8 +100,8 @@ def resolve_contract_attachment_path(resource: str) -> tuple[str, FilePath | Non
         return normalized, candidate if candidate.exists() else None
 
     if resource_path.startswith('/system/contract/pdf/excel/'):
-        candidate = OUTPUT_DIR / FilePath(resource_path).name
-        return normalized, candidate if candidate.exists() else None
+        candidate = resolve_contract_excel_attachment(FilePath(resource_path).name)
+        return normalized, candidate
 
     if resource_path.startswith('/system/contract/pdf/source/'):
         candidate = INPUT_DIR / FilePath(resource_path).name
@@ -163,10 +206,11 @@ async def edit_system_contract(
 @Log(title='合同管理', business_type=BusinessType.DELETE)
 async def delete_system_contract(
     request: Request,
-    contract_id: Annotated[int, Path(description='合同ID')],
+    contract_id: Annotated[str, Path(description='合同ID，支持单个id或逗号分隔的id集合')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
-    await ContractService.delete_contract_services(query_db, DeleteContractModel(ids=str(contract_id)))
+    contract_ids = str(contract_id).replace('，', ',').strip()
+    await ContractService.delete_contract_services(query_db, DeleteContractModel(ids=contract_ids))
     logger.info('删除合同成功')
     return ResponseUtil.success(msg='删除成功')
 

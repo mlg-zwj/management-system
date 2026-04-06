@@ -10,6 +10,8 @@ import pandas as pd
 from pathlib import Path
 from datetime import datetime
 
+from module_admin.service.contract_analysis_normalizer import ContractAnalysisNormalizer
+
 # 输入输出路径
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 INPUT_JSON = PROJECT_ROOT / "output" / "llm_analysis" / "analyzed_results.json"
@@ -138,6 +140,8 @@ def json_to_excel():
     try:
         with open(INPUT_JSON, 'r', encoding='utf-8') as f:
             data_list = json.load(f)
+        if isinstance(data_list, list):
+            data_list = ContractAnalysisNormalizer.normalize_analysis_results(data_list)
         print(f"✓ 成功读取JSON文件: {len(data_list)} 个合同")
     except Exception as e:
         print(f"✗ 读取JSON文件失败: {e}")

@@ -13,7 +13,6 @@ class PurchaseOrderModel(BaseModel):
     order_no: str | None = Field(default=None, description='订单号')
     request_id: int | None = Field(default=None, description='采购申请单ID')
     request_no: str | None = Field(default=None, description='申请单号')
-    mold_no: str | None = Field(default=None, description='来源模具编号')
     partner_id: int | None = Field(default=None, description='供应商ID')
     partner_name: str | None = Field(default=None, description='供应商名称')
     contact_person: str | None = Field(default=None, description='联系人')

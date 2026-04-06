@@ -3,9 +3,11 @@ from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from exceptions.exception import ServiceException
 from module_admin.dao.contract_dao import ContractDao
 from module_admin.dao.design_change_dao import DesignChangeDao
 from module_admin.dao.design_change_item_dao import DesignChangeItemDao
@@ -29,6 +31,7 @@ from module_admin.entity.vo.design_change_vo import (
     DesignChangePageQueryModel,
     DesignChangeReviewModel,
 )
+from module_admin.service.message_center_service import MessageCenterService
 
 
 class DesignChangeService:
@@ -51,17 +54,37 @@ class DesignChangeService:
         """
         新增设计变更申请信息
         """
-        await DesignChangeDao.add_design_change_dao(db, design_change)
-        await db.commit()
+        if not (design_change.change_no or '').strip():
+            design_change.change_no = await cls.generate_change_no(db)
+        await cls._ensure_change_no_unique(db, design_change.change_no)
+        try:
+            await DesignChangeDao.add_design_change_dao(db, design_change)
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            cls._raise_if_change_no_conflict(exc, design_change.change_no)
+            raise
+
+    @classmethod
+    async def generate_change_no(cls, db: AsyncSession) -> str:
+        date_str = datetime.now().strftime('%Y%m%d')
+        seq = await DesignChangeDao.get_max_change_no(db, date_str)
+        return f'EC{date_str}{str(seq + 1).zfill(4)}'
 
     @classmethod
     async def edit_design_change_services(cls, db: AsyncSession, design_change: DesignChangeModel) -> None:
         """
         编辑设计变更申请信息
         """
+        await cls._ensure_change_no_unique(db, design_change.change_no, exclude_id=design_change.id)
         design_change_dict = design_change.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
-        await DesignChangeDao.edit_design_change_dao(db, design_change_dict)
-        await db.commit()
+        try:
+            await DesignChangeDao.edit_design_change_dao(db, design_change_dict)
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            cls._raise_if_change_no_conflict(exc, design_change.change_no)
+            raise
 
     @classmethod
     async def delete_design_change_services(cls, db: AsyncSession, delete_design_change: DeleteDesignChangeModel) -> None:
@@ -84,18 +107,63 @@ class DesignChangeService:
         return design_change
 
     @classmethod
-    async def submit_design_change_services(cls, db: AsyncSession, design_change_id: int) -> None:
+    async def _ensure_change_no_unique(
+        cls, db: AsyncSession, change_no: str | None, exclude_id: int | None = None
+    ) -> None:
+        normalized_change_no = (change_no or '').strip()
+        if not normalized_change_no:
+            return
+        existed = await DesignChangeDao.get_design_change_by_change_no(db, normalized_change_no)
+        if existed and int(existed.id) != int(exclude_id or 0):
+            raise ServiceException(message=f'设变单号[{normalized_change_no}]已存在，请更换后再保存')
+
+    @classmethod
+    def _raise_if_change_no_conflict(cls, exc: IntegrityError, change_no: str | None) -> None:
+        error_text = str(getattr(exc, 'orig', exc))
+        if 'design_change_change_no_key' in error_text:
+            normalized_change_no = (change_no or '').strip()
+            raise ServiceException(message=f'设变单号[{normalized_change_no}]已存在，请更换后再保存') from exc
+
+    @classmethod
+    async def submit_design_change_services(cls, db: AsyncSession, design_change_id: int, operator_name: str) -> None:
         """
         提交设计变更申请（状态从草稿变为待评审）
         """
+        design_change = await DesignChangeDao.get_design_change_by_id(db, design_change_id)
+        if not design_change:
+            return
         await DesignChangeDao.update_design_change_status(db, design_change_id, 2)
+        change_no = getattr(design_change, 'change_no', None) or f'ID{design_change_id}'
+        trace_operator = operator_name or getattr(design_change, 'applicant_name', None) or '系统'
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'设变提交评审-{change_no}',
+            content=f'{trace_operator} 提交了设变申请 {change_no} 进行评审，当前状态为待评审。',
+            module_name='设变申请',
+            business_type='design_change',
+            business_id=int(design_change_id),
+            business_no=change_no,
+            operator_name=trace_operator,
+            operation_type='submit_review',
+            operation_type_label='提交评审',
+            operation_status='pending',
+            operation_status_label='待评审',
+            message_type='approval',
+        )
         await db.commit()
 
     @classmethod
-    async def review_design_change_services(cls, db: AsyncSession, review: DesignChangeReviewModel, reviewer_id: int) -> None:
+    async def review_design_change_services(
+        cls, db: AsyncSession, review: DesignChangeReviewModel, reviewer_id: int, reviewer_name: str
+    ) -> None:
         """
         评审设计变更申请
         """
+        design_change = await DesignChangeDao.get_design_change_by_id(db, review.id)
+        if not design_change:
+            return
+        change_no = getattr(design_change, 'change_no', None) or f'ID{review.id}'
+        trace_operator = reviewer_name or str(reviewer_id)
         if review.review_result == 1:
             await DesignChangeDao.update_design_change_status(
                 db,
@@ -105,6 +173,21 @@ class DesignChangeService:
                 review_date=date.today(),
                 review_comment=review.review_comment,
             )
+            await MessageCenterService.create_business_trace(
+                db,
+                title=f'设变评审通过-{change_no}',
+                content=f'{trace_operator} 评审通过了设变申请 {change_no}，当前状态为待确认。',
+                module_name='设变申请',
+                business_type='design_change',
+                business_id=int(review.id),
+                business_no=change_no,
+                operator_name=trace_operator,
+                operation_type='review_pass',
+                operation_type_label='评审通过',
+                operation_status='pending',
+                operation_status_label='待确认',
+                message_type='approval',
+            )
         else:
             await DesignChangeDao.update_design_change_status(
                 db,
@@ -113,6 +196,21 @@ class DesignChangeService:
                 reviewer_id=reviewer_id,
                 review_date=date.today(),
                 review_comment=review.review_comment,
+            )
+            await MessageCenterService.create_business_trace(
+                db,
+                title=f'设变评审驳回-{change_no}',
+                content=f'{trace_operator} 驳回了设变申请 {change_no}。',
+                module_name='设变申请',
+                business_type='design_change',
+                business_id=int(review.id),
+                business_no=change_no,
+                operator_name=trace_operator,
+                operation_type='review_reject',
+                operation_type_label='评审驳回',
+                operation_status='rejected',
+                operation_status_label='已取消',
+                message_type='approval',
             )
         await db.commit()
 
@@ -126,6 +224,8 @@ class DesignChangeService:
         design_change = await DesignChangeDao.get_design_change_by_id(db, confirm.id)
         if not design_change:
             return
+        change_no = getattr(design_change, 'change_no', None) or f'ID{confirm.id}'
+        trace_operator = confirmer_name or str(confirmer_id)
         if confirm.confirm_result == 1:
             extra_fields = {
                 'confirmer_id': confirmer_id,
@@ -162,9 +262,39 @@ class DesignChangeService:
                 change_no=design_change.change_no,
                 impact_result=impact_result,
             )
+            await MessageCenterService.create_business_trace(
+                db,
+                title=f'设变确认执行-{change_no}',
+                content=f'{trace_operator} 确认执行了设变申请 {change_no}，当前状态为执行中。',
+                module_name='设变申请',
+                business_type='design_change',
+                business_id=int(confirm.id),
+                business_no=change_no,
+                operator_name=trace_operator,
+                operation_type='confirm_pass',
+                operation_type_label='确认执行',
+                operation_status='approved',
+                operation_status_label='执行中',
+                message_type='approval',
+            )
         else:
             await DesignChangeDao.update_design_change_status(
                 db, confirm.id, 6, confirmer_id=confirmer_id, confirm_date=date.today()
+            )
+            await MessageCenterService.create_business_trace(
+                db,
+                title=f'设变确认拒绝-{change_no}',
+                content=f'{trace_operator} 拒绝执行设变申请 {change_no}。',
+                module_name='设变申请',
+                business_type='design_change',
+                business_id=int(confirm.id),
+                business_no=change_no,
+                operator_name=trace_operator,
+                operation_type='confirm_reject',
+                operation_type_label='拒绝执行',
+                operation_status='rejected',
+                operation_status_label='已取消',
+                message_type='approval',
             )
         await db.commit()
 

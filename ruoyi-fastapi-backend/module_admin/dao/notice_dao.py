@@ -71,7 +71,6 @@ class NoticeDao:
                 SysNotice.notice_title.like(f'%{query_object.notice_title}%') if query_object.notice_title else True,
                 SysNotice.create_by.like(f'%{query_object.create_by}%') if query_object.create_by else True,
                 SysNotice.notice_type == query_object.notice_type if query_object.notice_type else True,
-                SysNotice.status == query_object.status if query_object.status else True,
                 SysNotice.create_time.between(
                     datetime.combine(datetime.strptime(query_object.begin_time, '%Y-%m-%d'), time(00, 00, 00)),
                     datetime.combine(datetime.strptime(query_object.end_time, '%Y-%m-%d'), time(23, 59, 59)),

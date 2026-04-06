@@ -2,51 +2,53 @@
   <div :class="{ 'is-dark-mode': isDarkMode }" class="app-container chat-container">
     <el-container ref="chatLayoutRef" class="chat-layout">
       <!-- 侧边栏：会话历史 -->
-      <el-aside :width="`${sidebarWidth}px`" class="session-sidebar">
-        <div class="sidebar-header">
-          <el-button
-            type="primary"
-            class="new-chat-btn"
-            icon="Plus"
-            @click="clearChat"
-            >新建对话</el-button
-          >
-        </div>
-        <div class="session-list" v-loading="sessionLoading">
-          <div
-            v-for="session in sessionList"
-            :key="session.sessionId"
-            :class="[
-              'session-item',
-              currentSessionId === session.sessionId ? 'active' : '',
-            ]"
-            @click="loadSession(session.sessionId)"
-          >
-            <div class="session-icon">
-              <el-icon><ChatDotRound /></el-icon>
-            </div>
-            <div class="session-info">
-              <div class="session-title">
-                {{ session.sessionTitle || "新对话" }}
-              </div>
-            </div>
+      <div class="session-sidebar-shell" :style="{ width: `${sidebarWidth}px` }">
+        <el-aside class="session-sidebar">
+          <div class="sidebar-header">
             <el-button
-              class="delete-btn"
-              type="danger"
-              link
-              icon="Delete"
-              @click.stop="handleDeleteSession(session.sessionId)"
-            ></el-button>
+              type="primary"
+              class="new-chat-btn"
+              icon="Plus"
+              @click="clearChat"
+              >新建对话</el-button
+            >
           </div>
-          <div
-            v-if="sessionList.length === 0 && !sessionLoading"
-            class="empty-session"
-          >
-            暂无历史对话
+          <div class="session-list" v-loading="sessionLoading">
+            <div
+              v-for="session in sessionList"
+              :key="session.sessionId"
+              :class="[
+                'session-item',
+                currentSessionId === session.sessionId ? 'active' : '',
+              ]"
+              @click="loadSession(session.sessionId)"
+            >
+              <div class="session-icon">
+                <el-icon><ChatDotRound /></el-icon>
+              </div>
+              <div class="session-info">
+                <div class="session-title">
+                  {{ session.sessionTitle || "新对话" }}
+                </div>
+              </div>
+              <el-button
+                class="delete-btn"
+                type="danger"
+                link
+                icon="Delete"
+                @click.stop="handleDeleteSession(session.sessionId)"
+              ></el-button>
+            </div>
+            <div
+              v-if="sessionList.length === 0 && !sessionLoading"
+              class="empty-session"
+            >
+              暂无历史对话
+            </div>
           </div>
-        </div>
-      </el-aside>
-      <div class="sidebar-resizer" @mousedown="startSidebarResize"></div>
+        </el-aside>
+        <div class="sidebar-resizer" @mousedown="startSidebarResize"></div>
+      </div>
 
       <!-- 主区域：对话窗口 -->
       <el-main class="chat-main">
@@ -64,21 +66,6 @@
                 @click="openConfigDialog"
               ></el-button>
             </el-tooltip>
-            <el-select
-              class="skill-select"
-              v-model="selectedSkillCode"
-              clearable
-              placeholder="选择技能"
-              size="large"
-              @change="handleSkillChange"
-            >
-              <el-option
-                v-for="item in skillOptions"
-                :key="item.skillCode"
-                :label="item.skillName"
-                :value="item.skillCode"
-              />
-            </el-select>
             <el-select
               class="model-select"
               v-model="currentModelId"
@@ -131,9 +118,23 @@
             >
               <div class="message-avatar">
                 <el-avatar
-                  :icon="msg.role === 'user' ? 'UserFilled' : 'Service'"
+                  v-if="msg.role === 'user' && currentUserAvatar"
+                  :src="currentUserAvatar"
                   :size="40"
-                  :class="msg.role === 'user' ? 'avatar-user' : 'avatar-ai'"
+                  :class="['avatar-user', 'avatar-image']"
+                ></el-avatar>
+                <el-avatar
+                  v-else-if="msg.role === 'assistant'"
+                  :size="40"
+                  class="avatar-ai avatar-ai-text"
+                >
+                  AI
+                </el-avatar>
+                <el-avatar
+                  v-else
+                  :icon="'UserFilled'"
+                  :size="40"
+                  class="avatar-user"
                 ></el-avatar>
               </div>
               <div class="message-content-wrapper">
@@ -144,7 +145,7 @@
                   }}</span>
                 </div>
                 <div class="message-bubble">
-                  <div v-if="msg.role === 'user'">
+                  <div v-if="msg.role === 'user'" class="user-message-stack">
                     <div
                       v-if="msg.images && msg.images.length > 0"
                       class="user-images"
@@ -187,7 +188,7 @@
                     :reasoning-content="msg.reasoningContent"
                     :loading="loading && index === messageList.length - 1"
                     :ui-actions="getMessageUiActions(msg, index)"
-                    @action="handleMessageAction"
+                    @action="(payload) => handleMessageAction(payload, index)"
                   />
                 </div>
                 <div class="message-footer">
@@ -349,7 +350,7 @@
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 6 }"
               resize="none"
-              placeholder="发送消息或输入 “/” 选择技能"
+              placeholder="发送消息，系统会自动判断调用哪个技能"
               @keydown.enter.exact.prevent="handleSend"
               :disabled="loading"
             />
@@ -550,7 +551,151 @@
         <div v-if="entityResultSummary" class="project-result-summary">
           {{ entityResultSummary }}
         </div>
+        <div v-if="isContractEntityResult" class="contract-result-workspace">
+          <div class="contract-result-list">
+            <div
+              v-for="item in contractResultRowsNormalized"
+              :key="item.key"
+              :class="['contract-result-card', { 'is-active': item.key === contractPreviewSelectionKey }]"
+              @click="loadContractPreview(item)"
+            >
+              <div class="contract-result-card__top">
+                <div class="contract-result-card__no">{{ item.contractNo || "未命名合同" }}</div>
+                <el-tag size="small" effect="light" :type="contractStatusTag(item.status)">
+                  {{ contractStatusLabel(item.status) }}
+                </el-tag>
+              </div>
+              <div class="contract-result-card__name">{{ item.contractName || "未命名合同" }}</div>
+              <div class="contract-result-card__meta">
+                <span>{{ item.supplierName || "未填写供应商" }}</span>
+                <span>{{ formatMoney(item.contractAmount) }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div v-loading="contractPreviewLoading" class="contract-preview-panel">
+            <el-empty
+              v-if="!selectedContractResult"
+              description="当前没有可预览的合同结果"
+            />
+            <template v-else>
+              <el-alert
+                v-if="contractPreviewError"
+                :title="contractPreviewError"
+                type="warning"
+                :closable="false"
+                class="contract-preview-alert"
+              />
+              <div class="contract-preview-hero">
+                <div>
+                  <div class="contract-preview-hero__eyebrow">CONTRACT PREVIEW</div>
+                  <div class="contract-preview-hero__title">
+                    {{ contractPreviewDetail.contractNo || selectedContractResult.contractNo || "-" }}
+                  </div>
+                  <div class="contract-preview-hero__subtitle">
+                    {{ contractPreviewDetail.contractName || selectedContractResult.contractName || "未命名合同" }}
+                  </div>
+                </div>
+                <el-tag size="large" effect="dark" :type="contractStatusTag(contractPreviewDetail.status)">
+                  {{ contractStatusLabel(contractPreviewDetail.status) }}
+                </el-tag>
+              </div>
+
+              <div class="contract-preview-stats">
+                <div class="contract-preview-stat">
+                  <span class="contract-preview-stat__label">合同金额</span>
+                  <span class="contract-preview-stat__value">{{ formatMoney(contractPreviewDetail.contractAmount) }}</span>
+                </div>
+                <div class="contract-preview-stat">
+                  <span class="contract-preview-stat__label">关联项目</span>
+                  <span class="contract-preview-stat__value">{{ contractPreviewStats.projectCount }}</span>
+                </div>
+                <div class="contract-preview-stat">
+                  <span class="contract-preview-stat__label">变更记录</span>
+                  <span class="contract-preview-stat__value">{{ contractPreviewStats.changeCount }}</span>
+                </div>
+                <div class="contract-preview-stat">
+                  <span class="contract-preview-stat__label">实付金额</span>
+                  <span class="contract-preview-stat__value">{{ formatMoney(contractPreviewStats.paidAmount) }}</span>
+                </div>
+              </div>
+
+              <el-tabs v-model="contractPreviewActiveTab" class="contract-preview-tabs">
+                <el-tab-pane label="基本信息" name="overview">
+                  <el-descriptions :column="2" border class="contract-preview-descriptions">
+                    <el-descriptions-item label="合同编号">{{ contractPreviewDetail.contractNo || "-" }}</el-descriptions-item>
+                    <el-descriptions-item label="合同名称">{{ contractPreviewDetail.contractName || "-" }}</el-descriptions-item>
+                    <el-descriptions-item label="供应商ID">{{ contractPreviewDetail.supplierId ?? "-" }}</el-descriptions-item>
+                    <el-descriptions-item label="供应商名称">{{ contractPreviewDetail.supplierName || "-" }}</el-descriptions-item>
+                    <el-descriptions-item label="合同类型">{{ contractTypeLabel(contractPreviewDetail.contractType) }}</el-descriptions-item>
+                    <el-descriptions-item label="签署日期">{{ formatDate(contractPreviewDetail.signDate) }}</el-descriptions-item>
+                    <el-descriptions-item label="创建时间">{{ formatDateTime(contractPreviewDetail.createdAt) }}</el-descriptions-item>
+                    <el-descriptions-item label="更新时间">{{ formatDateTime(contractPreviewDetail.updatedAt) }}</el-descriptions-item>
+                    <el-descriptions-item label="备注" :span="2">{{ contractPreviewDetail.remark || "-" }}</el-descriptions-item>
+                  </el-descriptions>
+                </el-tab-pane>
+                <el-tab-pane label="关联项目" name="projects">
+                  <el-table :data="contractPreviewProjects" border stripe max-height="360" empty-text="暂无关联项目">
+                    <el-table-column label="项目编号" prop="projectNo" min-width="140" />
+                    <el-table-column label="项目名称" prop="projectName" min-width="180" show-overflow-tooltip />
+                    <el-table-column label="状态" min-width="100">
+                      <template #default="scope">
+                        <el-tag size="small" :type="projectStatusTag(scope.row.status)">
+                          {{ projectStatusLabel(scope.row.status) }}
+                        </el-tag>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="计划完成" min-width="120">
+                      <template #default="scope">{{ formatDate(scope.row.endDate) }}</template>
+                    </el-table-column>
+                  </el-table>
+                </el-tab-pane>
+                <el-tab-pane label="变更记录" name="changes">
+                  <el-table :data="contractPreviewChanges" border stripe max-height="360" empty-text="暂无变更记录">
+                    <el-table-column label="变更类型" prop="changeType" min-width="100" />
+                    <el-table-column label="变更原因" prop="changeReason" min-width="220" show-overflow-tooltip />
+                    <el-table-column label="变更金额" min-width="120">
+                      <template #default="scope">{{ formatMoney(scope.row.changeAmount) }}</template>
+                    </el-table-column>
+                    <el-table-column label="变更日期" min-width="120">
+                      <template #default="scope">{{ formatDate(scope.row.changeDate) }}</template>
+                    </el-table-column>
+                  </el-table>
+                </el-tab-pane>
+                <el-tab-pane label="付款明细" name="payments">
+                  <div class="contract-preview-payment-grid">
+                    <div class="contract-preview-payment-card">
+                      <div class="contract-preview-payment-card__title">付款计划</div>
+                      <el-table :data="contractPreviewPaymentPlans" border stripe max-height="320" empty-text="暂无付款计划">
+                        <el-table-column label="阶段" prop="paymentStage" min-width="120" />
+                        <el-table-column label="比例" min-width="90">
+                          <template #default="scope">{{ scope.row.paymentRatio ? `${scope.row.paymentRatio}%` : "-" }}</template>
+                        </el-table-column>
+                        <el-table-column label="金额" min-width="110">
+                          <template #default="scope">{{ formatMoney(scope.row.paymentAmount) }}</template>
+                        </el-table-column>
+                      </el-table>
+                    </div>
+                    <div class="contract-preview-payment-card">
+                      <div class="contract-preview-payment-card__title">实际付款</div>
+                      <el-table :data="contractPreviewPaymentRecords" border stripe max-height="320" empty-text="暂无付款记录">
+                        <el-table-column label="付款单号" prop="paymentNo" min-width="140" />
+                        <el-table-column label="金额" min-width="110">
+                          <template #default="scope">{{ formatMoney(scope.row.paymentAmount) }}</template>
+                        </el-table-column>
+                        <el-table-column label="付款日期" min-width="120">
+                          <template #default="scope">{{ formatDate(scope.row.paymentDate) }}</template>
+                        </el-table-column>
+                      </el-table>
+                    </div>
+                  </div>
+                </el-tab-pane>
+              </el-tabs>
+            </template>
+          </div>
+        </div>
         <el-table
+          v-else
           v-loading="entityResultLoading"
           :data="entityResultRows"
           border
@@ -699,12 +844,23 @@
       class="chat-image-input"
       @change="handleAttachmentInputChange"
     />
+    <PdfImportDialog
+      v-model="contractPdfImportDialogVisible"
+      :attachment="contractWorkflowAttachment"
+      :auto-start="true"
+      @success="handleContractPdfImportSuccess"
+    />
+    <ExcelImportDialog
+      v-model="contractExcelImportDialogVisible"
+      :attachment="contractWorkflowAttachment"
+      :auto-prepare="true"
+      @success="handleContractExcelImportSuccess"
+    />
   </div>
 </template>
 
 <script setup name="AiChat">
 import { listModelAll } from "@/api/ai/model";
-import { listSkillAll } from "@/api/ai/skill";
 import {
   listChatSession,
   delChatSession,
@@ -716,8 +872,20 @@ import {
 } from "@/api/ai/chat";
 import { getToken } from "@/utils/auth";
 import request from "@/utils/request";
+import {
+  getContract,
+  getContractByNo,
+  listContractChange,
+  listPaymentPlan,
+  listPaymentRecord,
+} from "@/api/system/contract";
+import { listProject } from "@/api/system/project";
+import { parseTime } from "@/utils/ruoyi";
 import useTagsViewStore from "@/store/modules/tagsView";
+import useUserStore from "@/store/modules/user";
 import AiMessage from "./components/AiMessage.vue";
+import PdfImportDialog from "@/views/system/contract/components/PdfImportDialog.vue";
+import ExcelImportDialog from "@/views/system/contract/components/ExcelImportDialog.vue";
 import {
   Picture,
   DocumentCopy,
@@ -736,6 +904,7 @@ getUseMonaco();
 const { proxy } = getCurrentInstance();
 const isDarkMode = useDark();
 const tagsViewStore = useTagsViewStore();
+const userStore = useUserStore();
 const SIDEBAR_WIDTH_STORAGE_KEY = "ai-chat-sidebar-width";
 const MODEL_ID_STORAGE_KEY = "ai-chat-current-model-id";
 const SIDEBAR_MIN_WIDTH = 190;
@@ -753,9 +922,7 @@ function getInitialSidebarWidth() {
 }
 
 const modelOptions = ref([]);
-const skillOptions = ref([]);
 const currentModelId = ref(undefined);
-const selectedSkillCode = ref(undefined);
 const messageList = ref([]);
 const inputMessage = ref("");
 const inputImages = ref([]);
@@ -777,7 +944,6 @@ const currentRunId = ref(null);
 const isAutoScroll = ref(true);
 const currentSessionAgentData = ref(null);
 const isProgrammaticScroll = ref(false);
-const skillSelectionDirty = ref(false);
 const entityResultDialogVisible = ref(false);
 const entityResultDialogTitle = ref("AI 查询结果");
 const entityResultSummary = ref("");
@@ -785,6 +951,15 @@ const entityResultRows = ref([]);
 const entityResultColumns = ref([]);
 const entityResultAction = ref(null);
 const entityResultLoading = ref(false);
+const contractPreviewLoading = ref(false);
+const contractPreviewError = ref("");
+const contractPreviewSelectionKey = ref("");
+const contractPreviewActiveTab = ref("overview");
+const contractPreviewDetail = ref(newContractPreview());
+const contractPreviewProjects = ref([]);
+const contractPreviewChanges = ref([]);
+const contractPreviewPaymentPlans = ref([]);
+const contractPreviewPaymentRecords = ref([]);
 const entityFormRef = ref(null);
 const entityFormDialogVisible = ref(false);
 const entityFormDialogTitle = ref("AI 表单");
@@ -793,82 +968,13 @@ const entityFormAction = ref(null);
 const entityFormSchema = ref([]);
 const entityFormRules = ref({});
 const entityFormModel = reactive({});
+const contractPdfImportDialogVisible = ref(false);
+const contractExcelImportDialogVisible = ref(false);
+const contractWorkflowAttachment = ref(null);
 const sidebarWidth = ref(getInitialSidebarWidth());
 let scrollTimeout = null;
 let isResizingSidebar = false;
 const router = useRouter();
-
-const localFallbackEntityConfigs = {
-  project: {
-    entityTitle: "项目",
-    title: "项目新增草稿",
-    routeTitle: "项目管理",
-    routePath: "/data/project",
-    listApiUrl: "/system/project/list",
-    openPageLabel: "打开项目管理",
-    editDialogLabel: "弹窗编辑新增",
-    openDialogLabel: "弹窗查看结果",
-    tableColumns: [
-      { prop: "projectNo", label: "项目编号", tableMinWidth: 220 },
-      { prop: "projectName", label: "项目名称", tableMinWidth: 200, showOverflowTooltip: true },
-      { prop: "contractNo", label: "合同号", tableMinWidth: 160 },
-      { prop: "projectType", label: "项目类型", tableMinWidth: 120 },
-      { prop: "status", label: "状态", tableMinWidth: 110 },
-    ],
-    submitConfig: {
-      url: "/system/project",
-      method: "post",
-      payloadMode: "body",
-    },
-    summaryFields: ["projectNo", "projectName"],
-    formSchema: [
-      { prop: "projectNo", label: "项目编号", component: "input", required: true, formSpan: 12 },
-      { prop: "projectName", label: "项目名称", component: "input", required: true, formSpan: 12 },
-      {
-        prop: "projectType",
-        label: "项目类型",
-        component: "select",
-        required: true,
-        formSpan: 12,
-        options: [
-          { label: "新模开发", value: 1 },
-          { label: "备模制作", value: 2 },
-          { label: "项目变更", value: 3 },
-        ],
-      },
-      { prop: "contractNo", label: "合同号", component: "input", required: true, formSpan: 12 },
-      {
-        prop: "isOutsourcing",
-        label: "是否外协",
-        component: "select",
-        formSpan: 12,
-        options: [
-          { label: "否", value: 0 },
-          { label: "是", value: 1 },
-        ],
-      },
-      {
-        prop: "status",
-        label: "状态",
-        component: "select",
-        required: true,
-        formSpan: 12,
-        options: [
-          { label: "未开始", value: 1 },
-          { label: "进行中", value: 2 },
-          { label: "已暂停", value: 3 },
-          { label: "已取消", value: 4 },
-          { label: "已完成", value: 5 },
-        ],
-      },
-      { prop: "startDate", label: "开始日期", component: "date", formSpan: 12 },
-      { prop: "endDate", label: "计划完成", component: "date", formSpan: 12 },
-      { prop: "productionEndDate", label: "生产完成", component: "date", formSpan: 12 },
-      { prop: "actualEndDate", label: "实际完成", component: "date", formSpan: 12 },
-      { prop: "remark", label: "备注", component: "textarea", formSpan: 24 },
-    ],
-  },
-};
 
 const quickPrompts = [
   "帮我梳理这个模块的实现思路",
@@ -921,6 +1027,56 @@ const editingUserConfig = reactive({
 const currentModelInfo = computed(() => {
   if (!currentModelId.value) return null;
   return modelOptions.value.find((m) => m.modelId === currentModelId.value);
+});
+
+const currentUserAvatar = computed(() => userStore.avatar || "");
+const contractTypeOptions = [
+  { label: "采购合同", value: 1 },
+  { label: "销售合同", value: 2 },
+  { label: "加工承揽合同", value: 3 },
+  { label: "其他合同", value: 4 },
+];
+const contractStatusOptions = [
+  { label: "草稿", value: 1, tag: "info" },
+  { label: "审批中", value: 2, tag: "warning" },
+  { label: "执行中", value: 3, tag: "primary" },
+  { label: "已完成", value: 4, tag: "success" },
+  { label: "已作废", value: 5, tag: "danger" },
+];
+const projectStatusOptions = [
+  { label: "未开始", value: 1, tag: "info" },
+  { label: "进行中", value: 2, tag: "warning" },
+  { label: "已暂停", value: 3, tag: "" },
+  { label: "已取消", value: 4, tag: "danger" },
+  { label: "已完成", value: 5, tag: "success" },
+];
+const contractResultRowsNormalized = computed(() =>
+  entityResultRows.value.map((row) => normalizeContractResultRow(row)).filter((item) => item.key),
+);
+const isContractEntityResult = computed(() => isContractEntityAction(entityResultAction.value));
+const selectedContractResult = computed(() => {
+  if (!isContractEntityResult.value) {
+    return null;
+  }
+  return (
+    contractResultRowsNormalized.value.find((item) => item.key === contractPreviewSelectionKey.value) ||
+    contractResultRowsNormalized.value[0] ||
+    null
+  );
+});
+const contractPreviewStats = computed(() => {
+  const projects = contractPreviewProjects.value || [];
+  const completedProjects = projects.filter((item) => Number(item?.status) === 5).length;
+  const paymentPlans = contractPreviewPaymentPlans.value || [];
+  const paymentRecords = contractPreviewPaymentRecords.value || [];
+  return {
+    projectCount: projects.length,
+    completedProjects,
+    changeCount: contractPreviewChanges.value.length,
+    paymentPlanCount: paymentPlans.length,
+    paymentRecordCount: paymentRecords.length,
+    paidAmount: paymentRecords.reduce((sum, item) => sum + Number(item?.paymentAmount || 0), 0),
+  };
 });
 
 function supportsImageInput(model) {
@@ -1025,147 +1181,131 @@ function formatTime(timeStr) {
   }
 }
 
-function looksLikeCreateIntent(text = "") {
-  return ["新增", "创建", "录入", "添加", "增加"].some((token) => text.includes(token));
-}
-
-function looksLikeDeleteIntent(text = "") {
-  return ["删除", "删掉", "移除", "去掉"].some((token) => text.includes(token));
-}
-
-function looksLikeProjectCreateMessage(text = "") {
-  if (!text || !text.includes("项目")) {
-    return false;
-  }
-  return (
-    looksLikeCreateIntent(text) ||
-    text.includes("新增草稿") ||
-    text.includes("创建项目") ||
-    text.includes("创建项目记录")
-  );
-}
-
-function buildLocalCreateAction(tableName, draftData = {}) {
-  const config = localFallbackEntityConfigs[tableName];
-  if (!config) {
-    return null;
-  }
+function newContractPreview() {
   return {
-    id: `${tableName}_create_preview_local`,
-    type: "entity_create_preview",
-    actionKind: "create",
-    title: config.title,
-    entityTitle: config.entityTitle,
-    tableName,
-    routeTitle: config.routeTitle,
-    routePath: config.routePath,
-    routeQuery: { pageNum: 1, pageSize: 10 },
-    openPageLabel: config.openPageLabel,
-    editDialogLabel: config.editDialogLabel,
-    draftData: cloneEntityValue(draftData),
-    summaryFields: cloneEntityValue(config.summaryFields),
-    formSchema: cloneEntityValue(config.formSchema),
-    submitConfig: cloneEntityValue(config.submitConfig),
+    id: undefined,
+    contractNo: "",
+    contractName: "",
+    supplierId: undefined,
+    supplierName: "",
+    contractType: undefined,
+    contractAmount: undefined,
+    signDate: "",
+    status: undefined,
+    createdAt: "",
+    updatedAt: "",
+    remark: "",
   };
 }
 
-function extractLocalIdentifierValue(text = "") {
-  const content = String(text || "").trim();
-  if (!content) {
-    return "";
+function unwrapResponseData(response) {
+  if (!response || typeof response !== "object") {
+    return response;
   }
-  const explicitMatch = content.match(
-    /(?:项目编号|project_no|projectNo|项目ID|project_id|projectId|id)\s*[：:]\s*([A-Za-z0-9_-]+)/i,
-  );
-  if (explicitMatch?.[1]) {
-    return explicitMatch[1].trim();
+  if ("data" in response) {
+    return response.data;
   }
-  if (/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(content)) {
-    return content;
-  }
-  const trailingMatch = content.match(/([A-Za-z0-9][A-Za-z0-9_-]{3,})/);
-  return trailingMatch?.[1] || "";
+  return response;
 }
 
-function buildLocalDeleteAction(tableName, rawMessage = "") {
-  const config = localFallbackEntityConfigs[tableName];
-  const identifier = extractLocalIdentifierValue(rawMessage);
-  if (!config || !identifier) {
-    return null;
-  }
-  return {
-    id: `${tableName}_delete_preview_local`,
-    type: "entity_delete_preview",
-    actionKind: "delete",
-    title: `${config.entityTitle}删除预览`,
-    entityTitle: config.entityTitle,
-    tableName,
-    routeTitle: config.routeTitle,
-    routePath: config.routePath,
-    routeQuery: { pageNum: 1, pageSize: 10, projectNo: identifier },
-    openPageLabel: config.openPageLabel,
-    openDialogLabel: config.openDialogLabel || "弹窗查看结果",
-    directSubmitLabel: null,
-    filters: { project_no: identifier },
-    draftData: {},
-    summaryFields: cloneEntityValue(config.summaryFields),
-    tableColumns: cloneEntityValue(config.tableColumns || []),
-    previewRows: [],
-    summaryText: `准备删除项目，当前筛选条件为 项目编号=${identifier}。`,
-    submitConfig: {
-      urlTemplate: "/system/project/{id}",
-      method: "delete",
-      payloadMode: "none",
-    },
-    fetchConfig: {
-      url: config.listApiUrl,
-      method: "get",
-      params: { pageNum: 1, pageSize: 10, projectNo: identifier },
-      rowsPath: "rows",
-      totalPath: "total",
-    },
-  };
-}
-
-function inferLocalFallbackUiActions(msg, index) {
-  if (selectedSkillCode.value !== "db_assistant" || msg?.role !== "assistant") {
-    return [];
-  }
-
-  const assistantText = String(msg?.content || "");
-  const previousUserText = String(messageList.value?.[index - 1]?.content || "");
-  const recentContext = [
-    messageList.value?.[index - 3]?.content || "",
-    messageList.value?.[index - 2]?.content || "",
-    previousUserText,
-    assistantText,
+function isContractEntityAction(action) {
+  const text = [
+    action?.entityTitle,
+    action?.title,
+    action?.routeTitle,
+    action?.routePath,
+    action?.fetchConfig?.url,
   ]
     .filter(Boolean)
-    .join("\n");
-  if (
-    looksLikeProjectCreateMessage(previousUserText) &&
-    looksLikeProjectCreateMessage(assistantText)
-  ) {
-    const action = buildLocalCreateAction("project");
-    return action ? [action] : [];
-  }
-  if (
-    previousUserText &&
-    recentContext.includes("项目") &&
-    looksLikeDeleteIntent(recentContext)
-  ) {
-    const action = buildLocalDeleteAction("project", previousUserText);
-    return action ? [action] : [];
-  }
-  return [];
+    .join(" ")
+    .toLowerCase();
+  return text.includes("合同") || text.includes("/system/contract");
 }
 
-function getMessageUiActions(msg, index) {
-  const actions = msg?.uiActions || msg?.metrics?.uiActions || msg?.metrics?.ui_actions || [];
-  if (actions.length) {
-    return actions;
+function normalizeContractResultRow(row = {}) {
+  const contractNo = row.contractNo ?? row.contract_no ?? row.no ?? "";
+  const key = String(row.id ?? row.contractId ?? row.contract_id ?? contractNo ?? "");
+  return {
+    ...row,
+    id: row.id ?? row.contractId ?? row.contract_id,
+    key,
+    contractNo,
+    contractName: row.contractName ?? row.contract_name ?? row.name ?? "",
+    supplierName: row.supplierName ?? row.supplier_name ?? "",
+    contractType: row.contractType ?? row.contract_type,
+    contractAmount: row.contractAmount ?? row.contract_amount,
+    signDate: row.signDate ?? row.sign_date,
+    status: row.status,
+    remark: row.remark ?? "",
+  };
+}
+
+function normalizeContractPreview(source = {}) {
+  return {
+    ...newContractPreview(),
+    id: source.id,
+    contractNo: source.contractNo ?? source.contract_no ?? "",
+    contractName: source.contractName ?? source.contract_name ?? "",
+    supplierId: source.supplierId ?? source.supplier_id,
+    supplierName: source.supplierName ?? source.supplier_name ?? "",
+    contractType: source.contractType ?? source.contract_type,
+    contractAmount: source.contractAmount ?? source.contract_amount,
+    signDate: source.signDate ?? source.sign_date ?? "",
+    status: source.status,
+    createdAt: source.createdAt ?? source.created_at ?? "",
+    updatedAt: source.updatedAt ?? source.updated_at ?? "",
+    remark: source.remark ?? "",
+  };
+}
+
+function contractTypeLabel(value) {
+  return contractTypeOptions.find((item) => item.value === Number(value))?.label || "-";
+}
+
+function contractStatusLabel(value) {
+  return contractStatusOptions.find((item) => item.value === Number(value))?.label || "-";
+}
+
+function contractStatusTag(value) {
+  return contractStatusOptions.find((item) => item.value === Number(value))?.tag || "info";
+}
+
+function projectStatusLabel(value) {
+  return projectStatusOptions.find((item) => item.value === Number(value))?.label || "-";
+}
+
+function projectStatusTag(value) {
+  return projectStatusOptions.find((item) => item.value === Number(value))?.tag || "info";
+}
+
+function formatDate(value) {
+  return value ? parseTime(value, "{y}-{m}-{d}") || "-" : "-";
+}
+
+function formatDateTime(value) {
+  return value ? parseTime(value, "{y}-{m}-{d} {h}:{i}:{s}") || "-" : "-";
+}
+
+function formatMoney(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
   }
-  return inferLocalFallbackUiActions(msg, index);
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount.toFixed(2) : String(value);
+}
+
+function getMessageUiActions(msg) {
+  const actions = msg?.uiActions || msg?.metrics?.uiActions || msg?.metrics?.ui_actions || [];
+  return actions.map((action) => {
+    if (!isContractEntityAction(action)) {
+      return action;
+    }
+    return {
+      ...action,
+      openDialogLabel: action?.openDialogLabel || "弹窗查看合同",
+      openPageLabel: undefined,
+    };
+  });
 }
 
 function cloneEntityValue(value) {
@@ -1390,12 +1530,6 @@ function getModels() {
   });
 }
 
-function getSkills() {
-  listSkillAll().then((res) => {
-    skillOptions.value = res.data || [];
-  });
-}
-
 // 监听模型切换，更新默认配置
 watch(currentModelId, (newVal, oldVal) => {
   const model = modelOptions.value.find((m) => m.modelId === newVal);
@@ -1445,11 +1579,6 @@ function legacyLoadSession(sessionId) {
   getChatSession(sessionId).then((res) => {
     messageList.value = res.data.messages;
     currentSessionAgentData.value = res.data.agentData;
-    selectedSkillCode.value =
-      res.data?.sessionData?.sessionState?.skill_code ||
-      res.data?.sessionData?.sessionState?.skillCode ||
-      undefined;
-    skillSelectionDirty.value = false;
     loading.value = false;
     isAutoScroll.value = true;
     scrollToBottom();
@@ -1457,10 +1586,6 @@ function legacyLoadSession(sessionId) {
 }
 
 */
-
-function handleSkillChange() {
-  skillSelectionDirty.value = true;
-}
 
 function applyPrompt(prompt) {
   inputMessage.value = prompt;
@@ -1532,11 +1657,6 @@ function applySessionDetail(sessionData) {
   if (sessionModel?.modelId) {
     currentModelId.value = sessionModel.modelId;
   }
-  selectedSkillCode.value =
-    sessionData?.sessionData?.sessionState?.skill_code ||
-    sessionData?.sessionData?.sessionState?.skillCode ||
-    undefined;
-  skillSelectionDirty.value = false;
 }
 
 async function fetchSessionDetail(sessionId) {
@@ -1642,11 +1762,6 @@ async function sendRequest(text, images, attachmentPaths = []) {
 
   loading.value = true;
   const imageList = images ? images.slice() : [];
-  const requestSkillCode = selectedSkillCode.value
-    ? selectedSkillCode.value
-    : skillSelectionDirty.value
-      ? ""
-      : undefined;
 
   const aiMsgIndex =
     messageList.value.push({
@@ -1672,7 +1787,6 @@ async function sendRequest(text, images, attachmentPaths = []) {
         body: JSON.stringify({
           modelId: currentModelId.value,
           message: text,
-          skillCode: requestSkillCode,
           images: imageList,
           attachmentPaths,
           sessionId: currentSessionId.value,
@@ -1753,11 +1867,19 @@ async function sendRequest(text, images, attachmentPaths = []) {
             if (data.metrics?.uiActions || data.metrics?.ui_actions) {
               messageList.value[aiMsgIndex].uiActions =
                 data.metrics.uiActions || data.metrics.ui_actions || [];
+              await maybeAutoOpenWorkflowAction(aiMsgIndex);
             }
           } else if (data.type === "ui_actions") {
             messageList.value[aiMsgIndex].uiActions = data.uiActions || [];
+            await maybeAutoOpenWorkflowAction(aiMsgIndex);
           } else if (data.type === "error") {
-            proxy.$modal.msgError(data.error);
+            const errorText =
+              data?.error ||
+              data?.message ||
+              (typeof data === "string" ? data : JSON.stringify(data)) ||
+              "请求失败";
+            messageList.value[aiMsgIndex].content = errorText;
+            proxy.$modal.msgError(errorText);
           }
         } catch (e) {
           console.error("Parse error", e);
@@ -1776,7 +1898,13 @@ async function sendRequest(text, images, attachmentPaths = []) {
     if (err.name === "AbortError") {
       // 用户中止
     } else {
-      proxy.$modal.msgError("请求失败: " + err.message);
+      const errorText =
+        err?.message ||
+        err?.msg ||
+        (typeof err === "string" ? err : JSON.stringify(err)) ||
+        "请求失败";
+      messageList.value[aiMsgIndex].content = `请求失败: ${errorText}`;
+      proxy.$modal.msgError("请求失败: " + errorText);
     }
   } finally {
     loading.value = false;
@@ -1788,13 +1916,15 @@ function clearChat() {
   messageList.value = [];
   currentSessionId.value = generateSessionId();
   currentSessionAgentData.value = null;
-  skillSelectionDirty.value = false;
   inputMessage.value = "";
   inputImages.value = [];
   inputAttachments.value = [];
+  contractWorkflowAttachment.value = null;
+  contractPdfImportDialogVisible.value = false;
+  contractExcelImportDialogVisible.value = false;
 }
 
-async function handleMessageAction(payload) {
+async function handleMessageAction(payload, messageIndex) {
   const { action, mode } = payload || {};
   if (!action) return;
 
@@ -1814,6 +1944,9 @@ async function handleMessageAction(payload) {
   }
 
   if (mode === "dialog") {
+    if (await openWorkflowDialog(action, { messageIndex })) {
+      return;
+    }
     await openEntityResultDialog(action);
   }
 }
@@ -1945,6 +2078,79 @@ async function openEntityManager(action) {
   await navigateToAppPage(routePath, routeTitle, routeQuery);
 }
 
+function getFileExtension(fileName = "") {
+  const normalizedName = String(fileName || "").trim().toLowerCase();
+  const dotIndex = normalizedName.lastIndexOf(".");
+  return dotIndex === -1 ? "" : normalizedName.slice(dotIndex);
+}
+
+function findWorkflowAttachment(messageIndex, action) {
+  const expectedExtensions =
+    action?.type === "workflow_contract_pdf_import"
+      ? [".pdf"]
+      : action?.type === "workflow_contract_excel_import"
+        ? [".xlsx", ".xls"]
+        : [];
+
+  for (let index = messageIndex; index >= 0; index -= 1) {
+    const message = messageList.value[index];
+    if (!message || message.role !== "user" || !Array.isArray(message.attachments)) {
+      continue;
+    }
+
+    if (!expectedExtensions.length) {
+      return message.attachments[0] || null;
+    }
+
+    const matchedAttachment = message.attachments.find((item) =>
+      expectedExtensions.includes(getFileExtension(item?.name)),
+    );
+    if (matchedAttachment) {
+      return matchedAttachment;
+    }
+  }
+
+  return null;
+}
+
+async function openWorkflowDialog(action, options = {}) {
+  const attachment =
+    options.attachment || findWorkflowAttachment(options.messageIndex ?? messageList.value.length - 1, action);
+  contractWorkflowAttachment.value = attachment ? { ...attachment } : null;
+
+  if (action?.type === "workflow_contract_pdf_import") {
+    contractPdfImportDialogVisible.value = true;
+    return true;
+  }
+  if (action?.type === "workflow_contract_excel_import") {
+    contractExcelImportDialogVisible.value = true;
+    return true;
+  }
+  return false;
+}
+
+async function maybeAutoOpenWorkflowAction(messageIndex) {
+  const message = messageList.value[messageIndex];
+  if (!message || message.workflowAutoOpened) {
+    return;
+  }
+
+  const workflowAction = getMessageUiActions(message).find((item) =>
+    ["workflow_contract_pdf_import", "workflow_contract_excel_import"].includes(item?.type),
+  );
+  if (!workflowAction) {
+    return;
+  }
+
+  const attachment = findWorkflowAttachment(messageIndex, workflowAction);
+  if (!attachment) {
+    return;
+  }
+
+  message.workflowAutoOpened = true;
+  await openWorkflowDialog(workflowAction, { messageIndex, attachment });
+}
+
 async function handleEntityResultPrimaryAction() {
   if (!entityResultAction.value) {
     return;
@@ -1986,6 +2192,81 @@ async function loadEntityResultRows(action) {
   };
 }
 
+function resetContractPreviewState() {
+  contractPreviewError.value = "";
+  contractPreviewSelectionKey.value = "";
+  contractPreviewActiveTab.value = "overview";
+  contractPreviewDetail.value = newContractPreview();
+  contractPreviewProjects.value = [];
+  contractPreviewChanges.value = [];
+  contractPreviewPaymentPlans.value = [];
+  contractPreviewPaymentRecords.value = [];
+}
+
+async function loadContractPreview(row) {
+  const normalizedRow = normalizeContractResultRow(row);
+  if (!normalizedRow.key) {
+    resetContractPreviewState();
+    contractPreviewError.value = "缺少合同标识，无法加载详情";
+    return;
+  }
+
+  contractPreviewSelectionKey.value = normalizedRow.key;
+  contractPreviewDetail.value = normalizeContractPreview(normalizedRow);
+  contractPreviewLoading.value = true;
+  contractPreviewError.value = "";
+  try {
+    const detailRes = normalizedRow.id
+      ? await getContract(normalizedRow.id)
+      : await getContractByNo(normalizedRow.contractNo);
+    const detail = normalizeContractPreview(unwrapResponseData(detailRes) || normalizedRow);
+    contractPreviewDetail.value = detail;
+
+    const [projectRes, changeRes, paymentPlanRes, paymentRecordRes] = await Promise.all([
+      detail.contractNo
+        ? listProject({ pageNum: 1, pageSize: 100, contractNo: detail.contractNo })
+        : Promise.resolve({ rows: [] }),
+      detail.id ? listContractChange(detail.id) : Promise.resolve({ data: [] }),
+      detail.id ? listPaymentPlan(detail.id) : Promise.resolve({ data: [] }),
+      detail.id ? listPaymentRecord(detail.id) : Promise.resolve({ data: [] }),
+    ]);
+
+    contractPreviewProjects.value = Array.isArray(projectRes?.rows) ? projectRes.rows : [];
+    contractPreviewChanges.value = Array.isArray(changeRes)
+      ? changeRes
+      : Array.isArray(changeRes?.data)
+        ? changeRes.data
+        : [];
+    contractPreviewPaymentPlans.value = Array.isArray(paymentPlanRes?.data)
+      ? paymentPlanRes.data
+      : Array.isArray(paymentPlanRes)
+        ? paymentPlanRes
+        : [];
+    contractPreviewPaymentRecords.value = Array.isArray(paymentRecordRes?.data)
+      ? paymentRecordRes.data
+      : Array.isArray(paymentRecordRes)
+        ? paymentRecordRes
+        : [];
+  } catch (error) {
+    contractPreviewError.value = error?.message || "合同详情加载失败";
+  } finally {
+    contractPreviewLoading.value = false;
+  }
+}
+
+async function ensureContractPreviewLoaded() {
+  if (!isContractEntityResult.value) {
+    resetContractPreviewState();
+    return;
+  }
+  const target = selectedContractResult.value || contractResultRowsNormalized.value[0];
+  if (!target) {
+    resetContractPreviewState();
+    return;
+  }
+  await loadContractPreview(target);
+}
+
 async function openEntityResultDialog(action) {
   entityResultAction.value = action;
   entityResultDialogTitle.value = action?.title || "AI 查询结果";
@@ -2000,6 +2281,7 @@ async function openEntityResultDialog(action) {
     (entityResultRows.value.length
       ? `本次 AI 查询返回 ${entityResultRows.value.length} 条记录。`
       : "本次 AI 查询未返回记录。");
+  resetContractPreviewState();
 
   entityResultLoading.value = false;
   if (!entityResultRows.value.length && action?.fetchConfig?.url) {
@@ -2026,6 +2308,10 @@ async function openEntityResultDialog(action) {
     } finally {
       entityResultLoading.value = false;
     }
+  }
+
+  if (isContractEntityAction(action) && entityResultRows.value.length) {
+    await ensureContractPreviewLoaded();
   }
 
   entityResultDialogVisible.value = true;
@@ -2065,6 +2351,29 @@ function copyText(text) {
     .catch(() => {
       proxy.$modal.msgError("复制失败");
     });
+}
+
+function appendWorkflowSuccessMessage(title, result = {}) {
+  const summary = `合同 ${result.contractNo || "-"} 已导入完成，项目 ${result.projectCount || 0} 条，模具 ${result.moldCount || 0} 条，零件 ${result.partCount || 0} 条。`;
+  messageList.value.push({
+    role: "assistant",
+    content: `${title}\n\n${summary}`,
+    reasoningContent: "",
+    uiActions: [],
+  });
+  scrollToBottom();
+}
+
+function handleContractPdfImportSuccess(result) {
+  proxy.$modal.msgSuccess("合同导入完成");
+  contractWorkflowAttachment.value = null;
+  appendWorkflowSuccessMessage("已完成合同 PDF 导入。", result || {});
+}
+
+function handleContractExcelImportSuccess(result) {
+  proxy.$modal.msgSuccess("合同Excel导入完成");
+  contractWorkflowAttachment.value = null;
+  appendWorkflowSuccessMessage("已完成合同 Excel 导入。", result || {});
 }
 
 function formatFileSize(size = 0) {
@@ -2241,9 +2550,6 @@ async function handleSend() {
   const attachmentPaths = attachments
     .map((item) => item.localPath)
     .filter((item) => !!item);
-  if (text.startsWith("/db") && !selectedSkillCode.value) {
-    selectedSkillCode.value = "db_assistant";
-  }
   messageList.value.push({
     role: "user",
     content: text,
@@ -2338,7 +2644,6 @@ useResizeObserver(chatContentRef, () => {
 
 onMounted(() => {
   getModels();
-  getSkills();
   getSessions();
   loadUserConfig();
   window.addEventListener("mousemove", handleSidebarResize);
@@ -2417,21 +2722,216 @@ onBeforeUnmount(() => {
     font-size: 13px;
     line-height: 1.7;
   }
+
+  .contract-result-workspace {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: 16px;
+    min-height: 520px;
+  }
+
+  .contract-result-list {
+    padding: 8px;
+    border-radius: 18px;
+    background: linear-gradient(180deg, rgba(245, 247, 250, 0.92) 0%, rgba(236, 242, 248, 0.88) 100%);
+    border: 1px solid rgba(30, 64, 96, 0.08);
+    overflow: auto;
+  }
+
+  .contract-result-card {
+    padding: 14px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: all 0.2s ease;
+
+    & + .contract-result-card {
+      margin-top: 10px;
+    }
+
+    &:hover {
+      transform: translateY(-1px);
+      border-color: rgba(64, 158, 255, 0.25);
+      box-shadow: 0 10px 22px rgba(15, 23, 42, 0.08);
+    }
+
+    &.is-active {
+      border-color: rgba(64, 158, 255, 0.45);
+      box-shadow: 0 14px 24px rgba(64, 158, 255, 0.12);
+    }
+  }
+
+  .contract-result-card__top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .contract-result-card__no {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--el-text-color-primary);
+    word-break: break-all;
+  }
+
+  .contract-result-card__name {
+    margin-top: 10px;
+    font-size: 13px;
+    color: var(--el-text-color-primary);
+    line-height: 1.5;
+  }
+
+  .contract-result-card__meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 10px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .contract-preview-panel {
+    min-width: 0;
+    padding: 6px 2px 2px;
+  }
+
+  .contract-preview-alert {
+    margin-bottom: 14px;
+  }
+
+  .contract-preview-hero {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 20px 22px;
+    border-radius: 20px;
+    background:
+      radial-gradient(circle at top left, rgba(64, 158, 255, 0.16), transparent 44%),
+      linear-gradient(135deg, #f7fbff 0%, #edf5ff 100%);
+    border: 1px solid rgba(64, 158, 255, 0.18);
+  }
+
+  .contract-preview-hero__eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    color: #7c8ea4;
+  }
+
+  .contract-preview-hero__title {
+    margin-top: 8px;
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: #18324c;
+  }
+
+  .contract-preview-hero__subtitle {
+    margin-top: 8px;
+    font-size: 14px;
+    color: #5f7287;
+    line-height: 1.6;
+  }
+
+  .contract-preview-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  .contract-preview-stat {
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: rgba(248, 250, 252, 0.96);
+    border: 1px solid rgba(15, 23, 42, 0.06);
+  }
+
+  .contract-preview-stat__label {
+    display: block;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .contract-preview-stat__value {
+    display: block;
+    margin-top: 6px;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--el-text-color-primary);
+  }
+
+  .contract-preview-tabs {
+    margin-top: 16px;
+  }
+
+  .contract-preview-descriptions {
+    :deep(.el-descriptions__label) {
+      width: 112px;
+    }
+  }
+
+  .contract-preview-payment-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .contract-preview-payment-card {
+    min-width: 0;
+    padding: 14px;
+    border-radius: 18px;
+    background: rgba(248, 250, 252, 0.94);
+    border: 1px solid rgba(15, 23, 42, 0.06);
+  }
+
+  .contract-preview-payment-card__title {
+    margin-bottom: 10px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--el-text-color-primary);
+  }
+}
+
+.session-sidebar-shell {
+  position: relative;
+  flex: 0 0 auto;
+  height: 100%;
+  min-width: 0;
+  overflow: visible;
 }
 
 .session-sidebar {
+  width: 100%;
+  height: 100%;
   background: var(--chat-sidebar-bg);
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 auto;
+  display: block;
   box-shadow: none;
   z-index: 10;
   margin-bottom: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--el-border-color) transparent;
+
+  &::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--el-border-color);
+    border-radius: 999px;
+  }
 
   .sidebar-header {
-    padding: 14px 4px 10px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 14px 0 10px 4px;
     border-bottom: none;
+    background: var(--chat-sidebar-bg);
 
     .new-chat-btn {
       width: 100%;
@@ -2443,23 +2943,13 @@ onBeforeUnmount(() => {
   }
 
   .session-list {
-    flex: 1;
-    overflow-y: auto;
-    padding: 8px 4px 16px;
-
-    &::-webkit-scrollbar {
-      width: 2px;
-    }
-    &::-webkit-scrollbar-thumb {
-      background: var(--el-border-color);
-      border-radius: 2px;
-    }
+    padding: 8px 0 16px 0;
 
     .session-item {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 10px 14px;
+      padding: 12px 40px 12px 16px;
       margin-bottom: 4px;
       width: 100%;
       box-sizing: border-box;
@@ -2506,7 +2996,7 @@ onBeforeUnmount(() => {
         color: var(--el-text-color-secondary);
         display: flex;
         align-items: center;
-        font-size: 14px;
+        font-size: 16px;
       }
 
       .session-info {
@@ -2514,7 +3004,8 @@ onBeforeUnmount(() => {
         overflow: hidden;
 
         .session-title {
-          font-size: 13px;
+          font-size: 14px;
+          line-height: 1.4;
           color: var(--el-text-color-primary);
           overflow: hidden;
           text-overflow: ellipsis;
@@ -2523,13 +3014,19 @@ onBeforeUnmount(() => {
       }
 
       .delete-btn {
+        position: absolute;
+        top: 50%;
+        right: 12px;
+        transform: translateY(-50%);
         opacity: 0;
         transition: opacity 0.2s;
         padding: 0;
+        pointer-events: none;
       }
 
       &:hover .delete-btn {
         opacity: 1;
+        pointer-events: auto;
       }
     }
 
@@ -2543,12 +3040,14 @@ onBeforeUnmount(() => {
 }
 
 .sidebar-resizer {
-  width: 12px;
-  flex: 0 0 12px;
+  width: 8px;
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
   cursor: col-resize;
-  position: relative;
   background: transparent;
-  align-self: stretch;
+  z-index: 20;
 
   &::before {
     content: "";
@@ -2569,11 +3068,7 @@ onBeforeUnmount(() => {
   }
 
   &:hover {
-    background: linear-gradient(
-      90deg,
-      rgba(64, 158, 255, 0.06) 0,
-      rgba(64, 158, 255, 0.02) 100%
-    );
+    background: transparent;
   }
 }
 
@@ -2635,10 +3130,6 @@ onBeforeUnmount(() => {
         border: 1px solid var(--chat-header-border);
       }
 
-      .skill-select {
-        width: 180px;
-      }
-
       .model-select {
         width: 210px;
       }
@@ -2661,6 +3152,7 @@ onBeforeUnmount(() => {
       width: 100%;
       max-width: 1560px;
       margin: 0 auto;
+      padding-top: 12px;
       padding-bottom: 12px;
 
       &.is-empty {
@@ -2747,12 +3239,29 @@ onBeforeUnmount(() => {
         margin-right: 12px;
         margin-top: 2px;
 
+        .avatar-image {
+          overflow: hidden;
+        }
+
+        .avatar-image :deep(img) {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
+
         .avatar-user {
           background-color: var(--el-color-primary);
         }
 
         .avatar-ai {
           background-color: var(--el-color-success);
+        }
+
+        .avatar-ai-text {
+          color: #fff;
+          font-size: 13px;
+          font-weight: 700;
+          letter-spacing: 0.08em;
         }
       }
 
@@ -2779,7 +3288,7 @@ onBeforeUnmount(() => {
         .message-bubble {
           padding: 12px 16px;
           border-radius: 12px;
-          font-size: 15px;
+          font-size: 14px;
           line-height: 1.6;
           max-width: 100%;
           min-width: 60px;
@@ -2814,7 +3323,7 @@ onBeforeUnmount(() => {
 
       &.message-user {
         flex-direction: row-reverse;
-        padding-left: clamp(120px, 16vw, 240px);
+        padding-left: clamp(28px, 4vw, 72px);
 
         .message-avatar {
           margin-left: 12px;
@@ -2829,11 +3338,30 @@ onBeforeUnmount(() => {
           }
 
           .message-bubble {
-            background-color: var(--el-color-primary);
-            color: #fff;
-            border-top-right-radius: 2px;
+            padding: 0;
+            background: transparent;
+            color: var(--el-text-color-primary);
+            border-radius: 0;
+            box-shadow: none;
+            min-width: 0;
+            width: fit-content;
+            max-width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+
+            .user-message-stack {
+              display: flex;
+              flex-direction: column;
+              align-items: flex-end;
+              width: fit-content;
+              max-width: 100%;
+            }
 
             .user-text {
+              width: fit-content;
+              max-width: 100%;
+              text-align: right;
               white-space: pre-wrap;
               word-break: break-word;
             }
@@ -2848,9 +3376,9 @@ onBeforeUnmount(() => {
               .user-image-item {
                 width: 100px;
                 height: 100px;
-                border-radius: 4px;
+                border-radius: 10px;
                 cursor: pointer;
-                background-color: rgba(255, 255, 255, 0.1);
+                background-color: rgba(15, 23, 42, 0.06);
               }
             }
 
@@ -2869,7 +3397,7 @@ onBeforeUnmount(() => {
                 max-width: min(100%, 320px);
                 padding: 10px 12px;
                 border-radius: 12px;
-                background: rgba(255, 255, 255, 0.14);
+                background: rgba(15, 23, 42, 0.05);
               }
 
               .user-attachment-icon {
@@ -2879,8 +3407,8 @@ onBeforeUnmount(() => {
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                background: rgba(255, 255, 255, 0.18);
-                color: rgba(255, 255, 255, 0.92);
+                background: rgba(15, 23, 42, 0.08);
+                color: var(--el-text-color-regular);
                 flex: 0 0 auto;
               }
 
@@ -2892,7 +3420,7 @@ onBeforeUnmount(() => {
               .user-attachment-name {
                 font-size: 13px;
                 line-height: 1.35;
-                color: #fff;
+                color: var(--el-text-color-primary);
                 white-space: nowrap;
                 overflow: hidden;
                 text-overflow: ellipsis;
@@ -2902,7 +3430,7 @@ onBeforeUnmount(() => {
                 margin-top: 2px;
                 font-size: 12px;
                 line-height: 1.35;
-                color: rgba(255, 255, 255, 0.72);
+                color: var(--el-text-color-secondary);
               }
             }
           }
@@ -2918,16 +3446,18 @@ onBeforeUnmount(() => {
       }
 
       &.message-ai {
-        padding-right: clamp(120px, 16vw, 240px);
+        padding-right: clamp(28px, 4vw, 72px);
 
         .message-content-wrapper {
           align-items: stretch;
 
           .message-bubble {
-            background-color: var(--el-bg-color);
-            border: 1px solid var(--el-border-color);
-            border-top-left-radius: 2px;
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.02);
+            padding: 0;
+            background: transparent;
+            border: none;
+            border-radius: 0;
+            box-shadow: none;
+            min-width: 0;
           }
         }
       }
@@ -3183,6 +3713,17 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 1200px) {
+  .project-result-dialog {
+    .contract-result-workspace {
+      grid-template-columns: 1fr;
+    }
+
+    .contract-preview-stats,
+    .contract-preview-payment-grid {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
   .chat-main {
     .chat-header {
       padding: 0 16px;
@@ -3198,7 +3739,6 @@ onBeforeUnmount(() => {
       .header-right {
         right: 16px;
 
-        .skill-select,
         .model-select {
           width: 144px;
         }
@@ -3227,6 +3767,19 @@ onBeforeUnmount(() => {
       .input-wrapper {
         max-width: 100%;
       }
+    }
+  }
+}
+
+@media (max-width: 768px) {
+  .project-result-dialog {
+    .contract-preview-hero {
+      flex-direction: column;
+    }
+
+    .contract-preview-stats,
+    .contract-preview-payment-grid {
+      grid-template-columns: 1fr;
     }
   }
 }

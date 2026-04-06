@@ -83,8 +83,6 @@ class DeliveryDao:
         query = select(Delivery).where(Delivery.is_deleted == 0)
         if query_object.delivery_no:
             query = query.where(Delivery.delivery_no.like(f'%{query_object.delivery_no}%'))
-        if query_object.mold_id is not None:
-            query = query.where(Delivery.mold_id == query_object.mold_id)
         if query_object.mold_no:
             query = query.where(Delivery.mold_no.like(f'%{query_object.mold_no}%'))
         if query_object.mold_name:
@@ -100,8 +98,6 @@ class DeliveryDao:
             count_query = select(func.count()).select_from(Delivery).where(Delivery.is_deleted == 0)
             if query_object.delivery_no:
                 count_query = count_query.where(Delivery.delivery_no.like(f'%{query_object.delivery_no}%'))
-            if query_object.mold_id is not None:
-                count_query = count_query.where(Delivery.mold_id == query_object.mold_id)
             if query_object.mold_no:
                 count_query = count_query.where(Delivery.mold_no.like(f'%{query_object.mold_no}%'))
             if query_object.mold_name:

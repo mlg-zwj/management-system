@@ -10,6 +10,10 @@ from pathlib import Path
 from typing import Dict, List
 from openai import OpenAI
 
+from module_admin.service.contract_analysis_normalizer import ContractAnalysisNormalizer
+from module_admin.service.contract_table_candidate_service import ContractTableCandidateService
+from module_admin.service.contract_table_layout_cleaner import ContractTableLayoutCleaner
+
 # 大模型配置
 LLM_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 LLM_MODEL = "qwen3-max"
@@ -128,6 +132,12 @@ class LLMAnalyzer:
         
         # 2. 提取结构化信息
         structured_info = self._extract_structured_info(pdf_data, contract_type)
+        structured_info = ContractTableCandidateService.repair_structured_info(
+            structured_info=structured_info,
+            pdf_data=pdf_data,
+            contract_type=contract_type,
+        )
+        structured_info = ContractAnalysisNormalizer.normalize_analysis_result(structured_info)
         
         # 3. 添加元数据
         structured_info['filename'] = filename
@@ -326,13 +336,17 @@ class LLMAnalyzer:
          * 示例：序号21-23的侧板加强铁（3个工序）共用一个单价15万元，只在第21行显示
          * 【处理方法】当某一行的单价为空或null时，向上查找同一零件组（相同零件名称前缀）的第一行，使用该行的单价
          * 【识别零件组】通过零件名称的前缀识别（如"控制板盒盖"、"压缩机支撑板"、"中前梁"等，去掉括号内的工序编号）
-       - 【关键】多值字段拆分规则：
-         * 如果一个单元格包含用"/"分隔的多个值（如"B04051415-001/B04051415-002"或"2274269/2274279"），要拆分成独立的多个条目
-         * 示例：零件图号"B04051415-001/B04051415-002"要拆分为两行对象
-         * 拆分后，其他字段（零件名称、模具编号等）也要相应复制，保持对应关系
-       - 保持表格数据的完整性和一一对应关系
-       - 【关键】不要删减、不要合并、不要去重，逐行提取所有数据
-       - 【关键】不要将表格数据拆分成多个独立的数组（如"零件名称"数组、"物料号"数组等），而是保持为完整的对象数组
+       - 【关键】字段级多值处理规则：
+         * 不要看到"/"就自动拆分，必须先判断字段语义
+         * 客户模具编号/模具编号：如果一个单元格中包含多个编号（如"A01/B01/C01"），默认理解为多个模具实体，可以拆分为多行对象
+         * 项目编码、物料号：只有在它们本身也是多值，并且数量与客户模具编号/模具编号一致时，才同步一一对应拆分
+         * 零件图号：默认保留原字符串，不因包含"/"自动拆分；只有合同文本明确表示它代表多条独立记录时才拆分
+         * 零件名称、产品型号、模具材料、设备吨位、模具寿命、免费样件数量、单价：默认按当前行共享，不因客户模具编号拆分而再拆字段值
+         * 如果多个可拆字段的数量不一致（例如客户模具编号有5个、项目编码有2个），不要强行拆分，保留原值并优先保证字段内容准确
+         * 如果无法判断是否应拆分，优先保留原字符串，不要臆造行数
+        - 保持表格数据的完整性和一一对应关系
+        - 【关键】不要删减、不要合并、不要去重，逐行提取所有数据
+        - 【关键】不要将表格数据拆分成多个独立的数组（如"零件名称"数组、"物料号"数组等），而是保持为完整的对象数组
     9. 【重要】T1交期识别：
        - 查找"第一次试模"、"首次试模"、"第一次试模"等关键词
        - 示例："乙方在2025年8月10日前进行模具第一次试模" → T1交期为"2025-08-10"
@@ -462,6 +476,11 @@ class LLMAnalyzer:
   * 交模日期（如表格中有此列）
   * 首试工期（如表格中有此列，单位：天）
   * 合格工期（如表格中有此列，单位：天）
+- 表格字段约束：
+  * 客户模具编号：若单元格内有多个编号，用"/"分隔时可理解为多个模具实体
+  * 项目编码、物料号：只有当它们也是多值且数量与客户模具编号一致时才同步拆分
+  * 零件图号：默认保留原字符串，不因包含"/"自动拆分
+  * 其他字段默认视为当前行共享字段，不单独按"/"拆分
 """
             # 海信冰箱有限公司特殊字段
             if "海信冰箱" in customer or ("海信" in customer and "容声" not in customer and "扬州" not in customer):
@@ -537,6 +556,11 @@ class LLMAnalyzer:
   * 含税价格（如表格中有此列，单位：元或万元）
 - 改模完成期限
 - 改模费用构成
+- 表格字段约束：
+  * 原模具编号/客户模具编号：若一格中有多个编号，可按多个改模对象理解
+  * 项目编码、物料号：只有数量与模具编号一致时才同步拆分
+  * 零件图号：默认保留原字符串，不因包含"/"自动拆分
+  * 改模内容默认作为当前行共享描述，不因模具编号拆分而再次拆分文本
 """
             # 海信容声改模特殊字段
             if "海信容声" in customer or "扬州" in customer or ("海信" in customer and ("容声" in customer or "扬州" in customer)):
@@ -553,6 +577,9 @@ class LLMAnalyzer:
 - 客户模具编号
 - 备模降价比例
 - 备模交付周期
+- 表格字段约束：
+  * 首模关联编号、客户模具编号：若单元格中有多个编号，可按多个备模对象理解
+  * 其他字段默认共享，不因"/"自动拆分
 """
         
         else:
@@ -569,6 +596,9 @@ class LLMAnalyzer:
             
             # 【新增】检测并修复OCR识别错误的表格（如南京创维）
             table_data = self._fix_ocr_table(table['data'])
+            table_data = ContractTableLayoutCleaner.clean_table(table_data)
+            if not table_data:
+                continue
             
             # 检查是否包含"样件要求"列（海信冰箱重要字段）
             has_sample_requirement = False

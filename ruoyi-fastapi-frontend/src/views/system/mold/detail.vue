@@ -1,11 +1,10 @@
 ﻿<template>
-  <div class="app-container" v-loading="loading">
+  <div class="app-container mold-detail-page" v-loading="loading">
     <el-page-header class="page-header" @back="goBack">
       <template #content>
         <span class="page-title">模具详情 - {{ mold.moldNo || '-' }}</span>
       </template>
       <template #extra>
-        <el-button type="warning" @click="handleDesignChange">申请设计变更</el-button>
         <el-button type="primary" @click="handleEdit">编辑</el-button>
       </template>
     </el-page-header>
@@ -69,11 +68,11 @@
               <el-descriptions-item label="计划完成">
                 <span>{{ formatDate(mold.plannedEndTime) }}</span>
               </el-descriptions-item>
+              <el-descriptions-item label="实际开始">
+                <span>{{ formatDate(mold.actualStartTime) }}</span>
+              </el-descriptions-item>
               <el-descriptions-item label="实际完成">
                 <span>{{ formatDate(mold.actualEndTime) }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="生产完成">
-                <span>{{ formatDate(mold.productionEndTime) }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="装配状态">
                 <el-tag :type="assemblyStatusTagType">{{ assemblyStatusLabel }}</el-tag>
@@ -170,10 +169,37 @@
       @bom-add="handleAddBom"
       @bom-detail="handleBomDetail"
       @bom-edit="handleBomEdit"
-      @bom-delete="handleBomDelete"
-      @bom-next-step="handleBomNextStep"
       @bom-generate-purchase="handleGeneratePurchaseRequest"
     />
+
+    <div class="tabs-section mb20">
+      <el-button class="tabs-add-amount" link type="primary" :icon="Plus" @click="handleAddAmount">
+        新增金额
+      </el-button>
+      <el-button class="tabs-refresh" link type="primary" :icon="RefreshRight" @click="getAmountDetail">
+        刷新
+      </el-button>
+      <el-tabs class="project-tabs" model-value="amount">
+        <el-tab-pane label="金额明细" name="amount">
+          <el-table :data="amountTableData" v-loading="amountLoading" border stripe>
+            <el-table-column align="center" label="模具编号" prop="moldNo" min-width="140" />
+            <el-table-column align="center" label="单价" prop="unitPrice" min-width="120" />
+            <el-table-column align="center" label="数量" prop="quantity" min-width="100" />
+            <el-table-column align="center" label="总金额" prop="totalAmount" min-width="120" />
+            <el-table-column align="center" label="税率" prop="taxRateText" min-width="100" />
+            <el-table-column align="center" label="金额类型" prop="amountTypeLabel" min-width="120" />
+            <el-table-column align="center" label="备注" prop="remark" min-width="180" show-overflow-tooltip />
+            <el-table-column align="center" fixed="right" label="操作" width="180">
+              <template #default="scope">
+                <el-button link type="primary" @click.stop="handleAmountDetail(scope.row)">详情</el-button>
+                <el-button link type="primary" @click.stop="handleAmountEdit(scope.row)">修改</el-button>
+                <el-button link type="danger" @click.stop="handleAmountDelete(scope.row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </div>
 
     <PartDrawer
       ref="partDrawerRef"
@@ -183,7 +209,7 @@
       @success="handlePartDrawerSuccess"
     />
 
-    <el-dialog v-model="bomDialogVisible" :title="bomDialogTitle" width="800px" append-to-body>
+    <el-dialog v-model="bomDialogVisible" :title="bomDialogTitle" width="800px" append-to-body class="mold-detail-dialog">
       <el-form ref="bomFormRef" :model="bomForm" :rules="bomRules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
@@ -279,7 +305,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="修改模具" v-model="editDialogVisible" width="820px" append-to-body>
+    <el-dialog title="修改模具" v-model="editDialogVisible" width="820px" append-to-body class="mold-detail-dialog">
       <el-form ref="editFormRef" :model="editForm" :rules="editRules" label-width="110px">
         <el-row :gutter="20">
           <el-col :span="12">
@@ -413,13 +439,13 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="实际完成" prop="actualEndTime">
-              <el-date-picker v-model="editForm.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
+            <el-form-item label="实际开始" prop="actualStartTime">
+              <el-date-picker v-model="editForm.actualStartTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="生产完成" prop="productionEndTime">
-              <el-date-picker v-model="editForm.productionEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
+            <el-form-item label="实际完成" prop="actualEndTime">
+              <el-date-picker v-model="editForm.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
             </el-form-item>
           </el-col>
         </el-row>
@@ -439,7 +465,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="amountDialogVisible" :title="amountDialogTitle" width="800px" append-to-body>
+    <el-dialog v-model="amountDialogVisible" :title="amountDialogTitle" width="800px" append-to-body class="mold-detail-dialog">
       <el-form ref="amountFormRef" :model="amountForm" label-width="120px">
         <el-row :gutter="20">
           <el-col :xs="24" :md="8">
@@ -554,7 +580,7 @@
 
 .alert-item {
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   border: 1px solid var(--el-border-color-light);
   background: var(--el-fill-color-blank);
 }
@@ -598,7 +624,7 @@
 
 .progress-kpi {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   background: var(--el-fill-color-light);
 }
 
@@ -1138,6 +1164,7 @@ const displayProjectNo = computed(() => {
 const amountTableData = computed(() => 
   moldAmountList.value.map(item => ({
     id: item.id,
+    moldNo: item?.moldNo || mold.value?.moldNo || '-',
     unitPrice: item?.unitPrice ?? '-',
     quantity: item?.quantity ?? '-',
     totalAmount: item?.totalAmount ?? '-',
@@ -1215,8 +1242,8 @@ function newEditForm() {
     status: 'designing',
     plannedStartTime: undefined,
     plannedEndTime: undefined,
+    actualStartTime: undefined,
     actualEndTime: undefined,
-    productionEndTime: undefined,
     priority: undefined,
     assemblyStatus: undefined,
     isComplete: undefined,
@@ -1258,8 +1285,8 @@ function normalize(src = {}) {
     status: src.status ?? 'designing',
     plannedStartTime: dateOf(src.plannedStartTime ?? src.planned_start_time),
     plannedEndTime: dateOf(src.plannedEndTime ?? src.planned_end_time),
+    actualStartTime: dateOf(src.actualStartTime ?? src.actual_start_time ?? src.productionEndTime ?? src.production_end_time),
     actualEndTime: dateOf(src.actualEndTime ?? src.actual_end_time),
-    productionEndTime: dateOf(src.productionEndTime ?? src.production_end_time),
     priority: num(src.priority),
     assemblyStatus: num(src.assemblyStatus ?? src.assembly_status),
     isComplete: num(src.isComplete ?? src.is_complete),
@@ -1385,8 +1412,14 @@ function handleOpenPartCheckHistory() {
 }
 
 function handleViewPurchaseProgress() {
-  activeTab.value = 'bom'
-  bomViewMode.value = 'purchase'
+  router.push({
+    name: 'Bom',
+    query: {
+      moldId: String(mold.value?.id ?? ''),
+      activeTab: 'purchaseProgress',
+      t: String(Date.now())
+    }
+  })
 }
 
 function handleViewInboundAllocation() {
@@ -1400,70 +1433,7 @@ function handleViewInboundAllocation() {
 }
 
 function handleFocusRecentInbound() {
-  activeTab.value = 'bom'
-  bomViewMode.value = 'purchase'
   getRelatedData()
-}
-
-function handleOpenMoldGuideAction(actionKey) {
-  switch (actionKey) {
-    case 'purchase':
-      handleViewPurchaseProgress()
-      break
-    case 'bomDetail':
-      activeTab.value = 'bom'
-      bomViewMode.value = 'detail'
-      break
-    case 'bomSummary':
-      activeTab.value = 'bom'
-      bomViewMode.value = 'summary'
-      break
-    case 'parts':
-      activeTab.value = 'parts'
-      break
-    case 'partCheck':
-      handleOpenPartCheckHistory()
-      break
-    case 'allocation':
-      handleViewInboundAllocation()
-      break
-    case 'repair':
-      router.push({
-        path: '/abnormal/repair',
-        query: {
-          from: 'moldDetail',
-          moldId: String(mold.value?.id ?? ''),
-          t: String(Date.now()),
-        },
-      })
-      break
-    default:
-      activeTab.value = 'bom'
-      bomViewMode.value = 'summary'
-      break
-  }
-}
-
-function bomNextStepLabel(row = {}) {
-  return (
-    {
-      pendingPurchase: '去生成请购',
-      purchasing: '查看采购进度',
-      pendingAllocation: '执行入库分配',
-      satisfied: '查看物料闭环'
-    }[resolveBomBusinessState(row)] || '查看详情'
-  )
-}
-
-function bomNextStepType(row = {}) {
-  return (
-    {
-      pendingPurchase: 'danger',
-      purchasing: 'warning',
-      pendingAllocation: 'primary',
-      satisfied: 'success'
-    }[resolveBomBusinessState(row)] || 'info'
-  )
 }
 
 async function loadProjectOptions() {
@@ -1957,25 +1927,6 @@ function handleDesignChange() {
   })
 }
 
-async function handleRefreshCurrentTab() {
-  if (activeTab.value === 'amount') {
-    await getAmountDetail()
-    return
-  }
-
-  if (activeTab.value === 'parts' || activeTab.value === 'bom') {
-    await getRelatedData()
-    return
-  }
-
-  await getDetail()
-}
-
-async function handleTabChange(name) {
-  activeTab.value = String(name)
-  await handleRefreshCurrentTab()
-}
-
 function goBack() {
   router.back()
 }
@@ -2120,8 +2071,41 @@ watch(
 </script>
 
 <style scoped>
+.app-container.mold-detail-page {
+  --mold-detail-radius: 15px;
+}
+
 .page-header {
   margin-bottom: 20px;
+}
+
+.mold-detail-page :deep(.el-card),
+.mold-detail-page :deep(.el-button),
+.mold-detail-page :deep(.el-input__wrapper),
+.mold-detail-page :deep(.el-textarea__inner),
+.mold-detail-page :deep(.el-select__wrapper),
+.mold-detail-page :deep(.el-input-number),
+.mold-detail-page :deep(.el-input-number__decrease),
+.mold-detail-page :deep(.el-input-number__increase) {
+  border-radius: var(--mold-detail-radius);
+}
+
+:deep(.mold-detail-dialog .el-dialog) {
+  border-radius: var(--mold-detail-radius, 15px);
+}
+
+:deep(.mold-detail-dialog .el-button),
+:deep(.mold-detail-dialog .el-input__wrapper),
+:deep(.mold-detail-dialog .el-textarea__inner),
+:deep(.mold-detail-dialog .el-select__wrapper),
+:deep(.mold-detail-dialog .el-input-number),
+:deep(.mold-detail-dialog .el-input-number__decrease),
+:deep(.mold-detail-dialog .el-input-number__increase) {
+  border-radius: var(--mold-detail-radius, 15px);
+}
+
+.page-header :deep(.el-button) {
+  border-radius: 0 !important;
 }
 
 .page-title {
@@ -2131,6 +2115,52 @@ watch(
 
 .tabs-section {
   position: relative;
+}
+
+.tabs-add-amount {
+  position: absolute;
+  top: 6px;
+  right: 80px;
+  z-index: 2;
+  height: 40px;
+  padding: 0 4px;
+}
+
+.tabs-refresh {
+  position: absolute;
+  top: 6px;
+  right: 0;
+  z-index: 2;
+  height: 40px;
+  padding: 0 4px;
+}
+
+.project-tabs :deep(.el-tabs__header) {
+  padding-right: 220px;
+}
+
+.project-tabs :deep(.el-tabs__nav-wrap::after) {
+  display: none;
+}
+
+.project-tabs :deep(.el-tabs__nav) {
+  position: relative;
+}
+
+.project-tabs :deep(.el-tabs__nav)::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--el-border-color-lighter);
+  z-index: 0;
+}
+
+.project-tabs :deep(.el-tabs__item) {
+  position: relative;
+  z-index: 1;
 }
 
 .el-row {
@@ -2170,7 +2200,7 @@ watch(
 .readiness-item {
   padding: 14px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   background: var(--el-fill-color-blank);
 }
 
@@ -2234,7 +2264,7 @@ watch(
 
 .mold-guide__item {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   background: var(--el-fill-color-light);
 }
 
@@ -2254,7 +2284,7 @@ watch(
 
 .mold-guide__risk {
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   line-height: 1.6;
   font-size: 13px;
 }

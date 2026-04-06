@@ -5,7 +5,7 @@
         <span class="page-title">零件详情 - {{ part.partNo || '-' }}</span>
       </template>
       <template #extra>
-        <el-button type="warning" @click="handleDesignChange">申请设计变更</el-button>
+        <el-button type="primary" @click="handleEdit">编辑</el-button>
       </template>
     </el-page-header>
 
@@ -45,7 +45,7 @@
                 <span>{{ part.drawingVersion || '-' }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="工艺路线">
-                <span>{{ part.processName || part.processRoute || '-' }}</span>
+                <span>{{ displayProcessName || '-' }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="数量">
                 <span>{{ part.quantity ?? '-' }}</span>
@@ -112,87 +112,60 @@
       </el-col>
     </el-row>
 
-    <el-row :gutter="16" class="mb20">
-      <el-col v-for="card in partSummaryCards" :key="card.key" :xs="24" :sm="12" :lg="8">
-        <el-card shadow="never" class="part-summary-card">
-          <div class="part-summary-card__label">{{ card.label }}</div>
-          <div class="part-summary-card__value">{{ card.value }}</div>
-          <div class="part-summary-card__meta">{{ card.meta }}</div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-card class="mb20" shadow="hover">
-      <template #header>
-        <div class="card-header">
-          <span>工艺工时</span>
-          <el-tag :type="processOperations.length ? 'success' : 'info'">
-            {{ processOperations.length ? `共 ${processOperations.length} 道工序` : '暂无工艺工时' }}
-          </el-tag>
-        </div>
-      </template>
-      <el-row :gutter="16" class="mb16">
-        <el-col :xs="24" :sm="8">
-          <div class="process-hour-stat">
-            <div class="process-hour-stat__label">工艺总工时</div>
-            <div class="process-hour-stat__value">{{ totalProcessHours }} h</div>
-          </div>
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <div class="process-hour-stat">
-            <div class="process-hour-stat__label">工序数量</div>
-            <div class="process-hour-stat__value">{{ processOperations.length || 0 }}</div>
-          </div>
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <div class="process-hour-stat">
-            <div class="process-hour-stat__label">当前工艺</div>
-            <div class="process-hour-stat__value process-hour-stat__value--small">
-              {{ part.processName || '-' }}
-            </div>
-          </div>
-        </el-col>
-      </el-row>
-      <el-table v-if="processOperations.length" :data="processOperations" border stripe>
-        <el-table-column label="顺序" align="center" prop="sequence" width="80" />
-        <el-table-column label="工序编号" align="center" prop="operationNo" width="140" />
-        <el-table-column label="工序名称" align="center" prop="operationName" min-width="180" />
-        <el-table-column label="工时(h)" align="center" width="100">
-          <template #default="scope">
-            {{ formatHours(scope.row.hours) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="说明" align="center" prop="description" min-width="220" show-overflow-tooltip />
-      </el-table>
-      <el-empty v-else description="当前零件还没有可展示的工艺工时" />
-    </el-card>
-
-    <el-alert
-      :title="partActionGuide.title"
-      :description="partActionGuide.description"
-      :type="partActionGuide.type"
-      :closable="false"
-      show-icon
-      class="mb20"
-    />
-
     <div class="tabs-section">
-      <el-card class="mb20 quick-entry-card" shadow="never">
-        <div class="quick-entry-header">
-          <div>
-            <div class="quick-entry-title">常用业务入口</div>
-            <div class="quick-entry-desc">从零件详情直接进入 BOM、整修和关联模具，减少来回查找页面。</div>
-          </div>
-          <div class="quick-entry-actions">
-            <el-button type="primary" @click="handleViewWorkOrders">查看工单</el-button>
-            <el-button type="primary" @click="handleOpenBomWorkbench()">查看全局 BOM</el-button>
-            <el-button type="success" @click="handleViewPurchaseTrack()">查看采购跟踪</el-button>
-            <el-button @click="handleViewRepairList">查看整修单</el-button>
-            <el-button @click="handleViewMoldDetail">查看关联模具</el-button>
-          </div>
-        </div>
-      </el-card>
       <el-tabs v-model="activeTab" class="project-tabs">
+        <el-tab-pane label="关联工序" name="operation">
+          <div class="operation-panel">
+            <div class="operation-panel__header">
+              <div>
+                <div class="operation-panel__title">工艺路线工序</div>
+                <div class="operation-panel__subtitle">
+                  当前工艺：
+                  <span>{{ displayProcessName || '未绑定工艺路线' }}</span>
+                </div>
+              </div>
+              <el-tag v-if="displayProcessName" type="success" effect="light">
+                已关联 {{ operationList.length }} 道工序
+              </el-tag>
+            </div>
+
+            <el-alert
+              v-if="!currentProcessId"
+              title="当前零件还没有绑定工艺路线，绑定后这里会自动展示对应工序。"
+              type="info"
+              :closable="false"
+              class="operation-panel__alert"
+            />
+
+            <el-table v-else v-loading="operationLoading" :data="operationList" border stripe>
+              <el-table-column align="center" label="顺序" min-width="80" prop="sequence" />
+              <el-table-column align="center" label="工序编号" min-width="140" prop="operationNo" show-overflow-tooltip />
+              <el-table-column align="center" label="工序名称" min-width="160" prop="operationName" show-overflow-tooltip />
+              <el-table-column align="center" label="工时(小时)" min-width="110">
+                <template #default="scope">
+                  {{ formatHours(scope.row.hours) }}
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="状态" min-width="100">
+                <template #default="scope">
+                  <el-tag :type="getOperationStatusTagType(scope.row.status)" effect="light">
+                    {{ getOperationStatusLabel(scope.row.status) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="工作中心/工位" min-width="160" prop="workstation" show-overflow-tooltip />
+              <el-table-column align="center" label="是否委外" min-width="100">
+                <template #default="scope">
+                  <el-tag :type="Number(scope.row.isOutsourceable) === 1 ? 'warning' : 'info'" effect="light">
+                    {{ Number(scope.row.isOutsourceable) === 1 ? '是' : '否' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="说明" min-width="200" prop="description" show-overflow-tooltip />
+            </el-table>
+            <el-empty v-if="currentProcessId && !operationLoading && !operationList.length" description="当前工艺路线暂无关联工序" />
+          </div>
+        </el-tab-pane>
         <el-tab-pane label="BOM清单" name="bom">
           <el-table :data="bomList" border stripe>
             <el-table-column align="center" label="物料名称" min-width="180" prop="materialName" show-overflow-tooltip />
@@ -235,7 +208,7 @@
         </el-tab-pane>
       </el-tabs>
       <div class="tabs-actions">
-        <el-button class="tabs-action" link type="primary" :icon="Plus" @click="handleAddBom">
+        <el-button v-if="activeTab === 'bom'" class="tabs-action" link type="primary" :icon="Plus" @click="handleAddBom">
           新增物料
         </el-button>
         <el-button class="tabs-action" link type="primary" :icon="RefreshRight" @click="handleRefreshCurrentTab">
@@ -243,6 +216,152 @@
         </el-button>
       </div>
     </div>
+
+    <el-dialog v-model="partEditVisible" title="编辑零件" width="820px" append-to-body @closed="resetPartEditForm">
+      <el-form ref="partEditRef" :model="partEditForm" :rules="partEditRules" label-width="110px">
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="所属模具" prop="moldId">
+              <el-select
+                v-model="partEditForm.moldId"
+                placeholder="请选择模具"
+                style="width: 100%"
+                filterable
+                clearable
+                @change="handlePartEditMoldChange"
+              >
+                <el-option v-for="item in moldOptions" :key="item.id" :label="moldOptionLabel(item)" :value="item.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="模具编号">
+              <el-input :model-value="selectedEditMoldNo" disabled />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="零件编号" prop="partNo">
+              <el-input v-model="partEditForm.partNo" placeholder="请输入零件编号" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="零件名称" prop="partName">
+              <el-input v-model="partEditForm.partName" placeholder="请输入零件名称" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="类别" prop="category">
+              <el-input v-model="partEditForm.category" placeholder="请输入类别" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="工艺路线" prop="processId">
+              <el-select
+                v-model="partEditForm.processId"
+                placeholder="请选择工艺路线"
+                style="width: 100%"
+                filterable
+                clearable
+                @change="handlePartEditProcessChange"
+              >
+                <el-option
+                  v-for="item in processOptions"
+                  :key="item.id"
+                  :label="item.processName"
+                  :value="String(item.id)"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="零件状态" prop="status">
+              <el-select v-model="partEditForm.status" placeholder="请选择零件状态" style="width: 100%">
+                <el-option label="待加工" value="pending" />
+                <el-option label="加工中" value="machining" />
+                <el-option label="已完成" value="completed" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="材料" prop="material">
+              <el-input v-model="partEditForm.material" placeholder="请输入材料" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="重量(KG)" prop="weight">
+              <el-input-number v-model="partEditForm.weight" :precision="2" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="尺寸规格" prop="dimension">
+              <el-input v-model="partEditForm.dimension" placeholder="请输入尺寸规格" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="数量" prop="quantity">
+              <el-input-number v-model="partEditForm.quantity" :min="1" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="图号" prop="drawingNo">
+              <el-input v-model="partEditForm.drawingNo" placeholder="请输入图号" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="图纸版本" prop="drawingVersion">
+              <el-input v-model="partEditForm.drawingVersion" placeholder="请输入图纸版本" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="硬度要求" prop="hardness">
+              <el-input v-model="partEditForm.hardness" placeholder="请输入硬度要求" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="表面处理" prop="surfaceTreatment">
+              <el-input v-model="partEditForm.surfaceTreatment" placeholder="请输入表面处理" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="8">
+            <el-form-item label="长(mm)" prop="length">
+              <el-input-number v-model="partEditForm.length" :min="0" :controls="false" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="宽(mm)" prop="width">
+              <el-input-number v-model="partEditForm.width" :min="0" :controls="false" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="高(mm)" prop="height">
+              <el-input-number v-model="partEditForm.height" :min="0" :controls="false" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitPartEditForm">确 定</el-button>
+          <el-button @click="partEditVisible = false">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="bomDialogVisible" :title="bomDialogTitle" width="800px" append-to-body>
       <el-form ref="bomFormRef" :model="bomForm" :rules="bomRules" label-width="120px">
@@ -346,9 +465,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { parseTime } from '@/utils/ruoyi'
-import { getPart } from '@/api/system/part'
-import { getProcessOperations } from '@/api/system/process'
+import { getPart, updatePart } from '@/api/system/part'
 import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
+import { getProcessOperations, listProcess } from '@/api/system/process'
+import { listMold } from '@/api/system/mold'
 import { listMaterial } from '@/api/master/material'
 
 const route = useRoute()
@@ -356,10 +476,16 @@ const router = useRouter()
 
 const loading = ref(true)
 const part = ref({})
-const activeTab = ref('bom')
+const activeTab = ref('operation')
 const bomList = ref([])
+const operationList = ref([])
 const materialOptions = ref([])
-const processOperations = ref([])
+const operationLoading = ref(false)
+const moldOptions = ref([])
+const processOptions = ref([])
+const partEditVisible = ref(false)
+const partEditRef = ref()
+const partEditForm = ref(newPartEditForm())
 
 const bomDialogVisible = ref(false)
 const bomDialogTitle = ref('新增BOM')
@@ -394,84 +520,12 @@ const completionProgress = computed(() => {
   return 0
 })
 
-const pendingQuantity = computed(() => {
-  const quantity = Number(part.value?.quantity ?? 0)
-  const completedQuantity = Number(part.value?.completedQuantity ?? 0)
-  return Math.max(0, quantity - completedQuantity)
+const currentProcessId = computed(() => {
+  return part.value?.processId ?? part.value?.process_id ?? undefined
 })
 
-const shortageItemsCount = computed(() => {
-  return bomList.value.filter(item => Number(item.shortageQuantity || 0) > 0).length
-})
-
-const shortageQuantityTotal = computed(() => {
-  return bomList.value.reduce((sum, item) => sum + Number(item.shortageQuantity || 0), 0)
-})
-
-const pendingPurchaseCount = computed(() => {
-  return bomList.value.filter(item => Number(item.isPurchased) !== 1).length
-})
-
-const latestExpectedDate = computed(() => {
-  const dates = bomList.value
-    .map(item => item.expectedDate)
-    .filter(Boolean)
-    .sort()
-  return dates[0] || ''
-})
-
-const totalProcessHours = computed(() => {
-  const total = processOperations.value.reduce((sum, item) => sum + Number(item?.hours || 0), 0)
-  return Number.isFinite(total) ? total.toFixed(2) : '0.00'
-})
-
-const partSummaryCards = computed(() => {
-  return [
-    {
-      key: 'production',
-      label: '当前生产',
-      value: `${statusLabel.value} · ${completionProgress.value}%`,
-      meta: pendingQuantity.value > 0 ? `待完工 ${pendingQuantity.value} 件，建议继续跟进工单和报工。` : '已无待完工数量，可转入完工确认。'
-    },
-    {
-      key: 'bom',
-      label: 'BOM 齐套',
-      value: shortageItemsCount.value > 0 ? `${shortageItemsCount.value} 项缺料` : '已齐套',
-      meta: shortageItemsCount.value > 0
-        ? `累计缺口 ${shortageQuantityTotal.value}，优先联动采购与到货跟踪。`
-        : '当前未发现缺料项，可继续推进加工或装配。'
-    },
-    {
-      key: 'abnormal',
-      label: '异常与整修',
-      value: pendingPurchaseCount.value > 0 ? `${pendingPurchaseCount.value} 项待采购` : '可直接跟进整修',
-      meta: latestExpectedDate.value
-        ? `最近预计到货 ${formatDate(latestExpectedDate.value)}，也可直接查看整修单。`
-        : '当前没有到货时间约束时，可优先核对整修、设变和关联工单。'
-    }
-  ]
-})
-
-const partActionGuide = computed(() => {
-  if (shortageItemsCount.value > 0) {
-    return {
-      title: '当前优先动作：先补料，再推进加工或整修',
-      description: `该零件仍有 ${shortageItemsCount.value} 项缺料，建议先进入 BOM / 采购跟踪确认到货，再同步检查整修和工单执行状态。`,
-      type: 'warning'
-    }
-  }
-  if (pendingQuantity.value > 0) {
-    return {
-      title: '当前优先动作：跟进工单执行与异常闭环',
-      description: `该零件还有 ${pendingQuantity.value} 件待完工，可直接查看工单、整修单和关联模具，减少来回切页。`,
-      type: 'info'
-    }
-  }
-  return {
-    title: '当前优先动作：做完工确认与资料复核',
-    description: '零件已接近或达到完工状态，建议复核 BOM、整修闭环和图纸/设变信息，准备后续交付。',
-    type: 'success'
-  }
+const displayProcessName = computed(() => {
+  return normalizeProcessName(part.value?.processName ?? part.value?.process_name ?? part.value?.processRoute)
 })
 
 const bomRules = {
@@ -480,33 +534,141 @@ const bomRules = {
   quantity: [{ required: true, message: '数量不能为空', trigger: 'blur' }],
 }
 
+const partEditRules = {
+  moldId: [{ required: true, message: '请选择模具', trigger: 'change' }],
+  partNo: [{ required: true, message: '请输入零件编号', trigger: 'blur' }],
+  partName: [{ required: true, message: '请输入零件名称', trigger: 'blur' }],
+}
+
+const selectedEditMoldNo = computed(() => {
+  const selectedMold = moldOptions.value.find((item) => String(item.id) === String(partEditForm.value.moldId))
+  return selectedMold?.moldNo ?? selectedMold?.mold_no ?? partEditForm.value.moldNo ?? ''
+})
+
 function dataOf(response) {
   return response?.data ?? response ?? {}
+}
+
+function num(value) {
+  if (value === undefined || value === null || value === '') return undefined
+  const next = Number(value)
+  return Number.isNaN(next) ? undefined : next
 }
 
 function rowsOf(response) {
   return response?.rows ?? response?.data ?? []
 }
 
-function listOf(response) {
-  const data = response?.data ?? response ?? []
-  return Array.isArray(data) ? data : []
+function newPartEditForm() {
+  return {
+    id: undefined,
+    moldId: undefined,
+    moldNo: undefined,
+    partNo: undefined,
+    partName: undefined,
+    processId: undefined,
+    processName: undefined,
+    category: undefined,
+    material: undefined,
+    weight: undefined,
+    dimension: undefined,
+    drawingNo: undefined,
+    drawingVersion: undefined,
+    hardness: undefined,
+    surfaceTreatment: undefined,
+    length: undefined,
+    width: undefined,
+    height: undefined,
+    quantity: 1,
+    status: 'pending',
+  }
+}
+
+function normalizePartForm(src = {}) {
+  const rawProcessId = src.processId ?? src.process_id
+  return {
+    id: num(src.id),
+    moldId: num(src.moldId ?? src.mold_id),
+    moldNo: src.moldNo ?? src.mold_no,
+    partNo: src.partNo ?? src.part_no,
+    partName: src.partName ?? src.part_name,
+    processId: rawProcessId !== undefined && rawProcessId !== null && rawProcessId !== '' ? String(rawProcessId) : undefined,
+    processName: src.processName ?? src.process_name,
+    category: src.category,
+    material: src.material,
+    weight: num(src.weight),
+    dimension: src.dimension,
+    drawingNo: src.drawingNo ?? src.drawing_no,
+    drawingVersion: src.drawingVersion ?? src.drawing_version,
+    hardness: src.hardness,
+    surfaceTreatment: src.surfaceTreatment ?? src.surface_treatment,
+    length: num(src.length),
+    width: num(src.width),
+    height: num(src.height),
+    quantity: num(src.quantity) ?? 1,
+    status: src.status ?? 'pending',
+  }
+}
+
+function moldOptionLabel(item) {
+  const projectNo = item?.projectNo ?? item?.project_no
+  const moldNo = item?.moldNo ?? item?.mold_no
+  const moldName = item?.moldName ?? item?.mold_name
+  return [projectNo, moldNo, moldName].filter(Boolean).join(' / ') || `ID:${item?.id}`
+}
+
+async function loadMoldOptions() {
+  const res = await listMold({ pageNum: 1, pageSize: 1000 })
+  moldOptions.value = res?.rows ?? []
+}
+
+async function loadProcessOptions() {
+  const res = await listProcess({ pageNum: 1, pageSize: 1000 })
+  processOptions.value = res?.rows ?? []
+}
+
+function handlePartEditMoldChange(value) {
+  partEditForm.value.moldId = num(value)
+}
+
+function handlePartEditProcessChange(value) {
+  const selectedProcess = processOptions.value.find(item => String(item.id) === String(value))
+  if (selectedProcess) {
+    partEditForm.value.processId = String(selectedProcess.id)
+    partEditForm.value.processName = selectedProcess.processName
+  } else {
+    partEditForm.value.processId = undefined
+    partEditForm.value.processName = undefined
+  }
 }
 
 function goBack() {
   router.back()
 }
 
-function handleDesignChange() {
-  router.push({
-    path: '/designChange/apply',
-    query: {
-      partId: part.value.id,
-      partNo: part.value.partNo,
-      partName: part.value.partName,
-      moldId: part.value.moldId,
-      changeType: 1,
-    },
+async function handleEdit() {
+  if (!part.value?.id) return
+  resetPartEditForm()
+  await Promise.all([loadMoldOptions(), loadProcessOptions()])
+  partEditForm.value = {
+    ...newPartEditForm(),
+    ...normalizePartForm(part.value),
+  }
+  partEditVisible.value = true
+}
+
+function resetPartEditForm() {
+  partEditRef.value?.resetFields?.()
+  partEditForm.value = newPartEditForm()
+}
+
+function submitPartEditForm() {
+  partEditRef.value?.validate(async (valid) => {
+    if (!valid) return
+    await updatePart(partEditForm.value)
+    ElMessage.success('修改成功')
+    partEditVisible.value = false
+    await getDetail()
   })
 }
 
@@ -518,8 +680,42 @@ function formatDate(value) {
 }
 
 function formatHours(value) {
-  const num = Number(value || 0)
-  return Number.isFinite(num) ? num.toFixed(2) : '0.00'
+  if (value === undefined || value === null || value === '') {
+    return '-'
+  }
+  return Number(value)
+}
+
+function getOperationStatusLabel(status) {
+  const finalStatus = status || part.value?.status
+  const map = {
+    pending: '待加工',
+    machining: '加工中',
+    completed: '已完成',
+  }
+  return map[finalStatus] || finalStatus || '-'
+}
+
+function getOperationStatusTagType(status) {
+  const finalStatus = status || part.value?.status
+  const map = {
+    pending: 'info',
+    machining: 'warning',
+    completed: 'success',
+  }
+  return map[finalStatus] || 'info'
+}
+
+function normalizeProcessName(value) {
+  if (!value) return ''
+  const text = String(value).trim()
+  if (text.startsWith('报价导入工艺-')) {
+    return text.replace(/^报价导入工艺-/, '')
+  }
+  if (text.startsWith('报价导入工艺')) {
+    return text.replace(/^报价导入工艺/, '').replace(/^-/, '')
+  }
+  return text
 }
 
 function newBomForm() {
@@ -560,24 +756,9 @@ async function getDetail() {
   try {
     const response = await getPart(route.params.partId)
     part.value = dataOf(response)
-    await loadProcessOperations()
-    await getBomList()
+    await Promise.all([getBomList(), getOperationList()])
   } finally {
     loading.value = false
-  }
-}
-
-async function loadProcessOperations() {
-  processOperations.value = []
-  if (!part.value.processId) {
-    return
-  }
-  try {
-    const response = await getProcessOperations(part.value.processId)
-    processOperations.value = listOf(response)
-  } catch (error) {
-    console.error('获取工艺工时失败:', error)
-    processOperations.value = []
   }
 }
 
@@ -591,9 +772,31 @@ async function getBomList() {
   }
 }
 
+async function getOperationList() {
+  const processId = currentProcessId.value
+  if (!processId) {
+    operationList.value = []
+    return
+  }
+  operationLoading.value = true
+  try {
+    const response = await getProcessOperations(processId)
+    operationList.value = rowsOf(response)
+  } catch (error) {
+    console.error('获取工序列表失败:', error)
+    operationList.value = []
+  } finally {
+    operationLoading.value = false
+  }
+}
+
 function handleRefreshCurrentTab() {
   if (activeTab.value === 'bom') {
     getBomList()
+    return
+  }
+  if (activeTab.value === 'operation') {
+    getOperationList()
   }
 }
 
@@ -606,82 +809,8 @@ async function handleAddBom() {
   bomDialogVisible.value = true
 }
 
-function handleOpenBomWorkbench(row) {
-  const moldId = row?.moldId ?? part.value.moldId
-  if (!moldId) {
-    ElMessage.warning('当前零件未关联模具，无法打开 BOM 页面')
-    return
-  }
-  router.push({
-    path: '/system/bom',
-    query: {
-      moldId: String(moldId),
-      partId: String(part.value.id ?? route.params.partId),
-      materialNo: row?.materialNo || undefined,
-      activeTab: 'detail',
-      t: String(Date.now()),
-    },
-  })
-}
-
-function handleViewWorkOrders() {
-  if (!part.value.partNo) {
-    ElMessage.warning('当前零件缺少编号，无法定位工单')
-    return
-  }
-  router.push({
-    path: '/production/workOrder',
-    query: {
-      partNo: String(part.value.partNo),
-      moldNo: part.value.moldNo ? String(part.value.moldNo) : undefined,
-      t: String(Date.now()),
-    },
-  })
-}
-
-function handleViewRepairList() {
-  if (!part.value.id) {
-    ElMessage.warning('当前零件信息缺失，无法查看整修单')
-    return
-  }
-  router.push({
-    path: '/abnormal/repair',
-    query: {
-      from: 'partDetail',
-      partId: String(part.value.id),
-      t: String(Date.now()),
-    },
-  })
-}
-
-function handleViewMoldDetail() {
-  const moldId = part.value.moldId
-  if (!moldId) {
-    ElMessage.warning('当前零件未关联模具')
-    return
-  }
-  router.push(`/system/mold-detail/index/${moldId}`)
-}
-
-function handleViewPurchaseTrack(row) {
-  const moldId = row?.moldId ?? part.value.moldId
-  if (!moldId) {
-    ElMessage.warning('当前零件未关联模具，无法打开采购跟踪')
-    return
-  }
-  router.push({
-    path: `/system/mold-detail/index/${moldId}`,
-    query: {
-      activeTab: 'bom',
-      bomViewMode: 'purchase',
-      materialNo: row?.materialNo || undefined,
-      t: String(Date.now()),
-    },
-  })
-}
-
-function handleBomDetail(row) {
-  handleOpenBomWorkbench(row)
+function handleBomDetail() {
+  ElMessage.info('BOM详情功能待完善')
 }
 
 async function handleBomEdit(row) {
@@ -792,6 +921,39 @@ onMounted(() => {
   z-index: 1;
 }
 
+.operation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.operation-panel__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.operation-panel__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.operation-panel__subtitle {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.operation-panel__subtitle span {
+  color: var(--el-text-color-primary);
+}
+
+.operation-panel__alert {
+  margin-bottom: 4px;
+}
+
 .el-row {
   display: flex;
   align-items: stretch;
@@ -822,89 +984,6 @@ onMounted(() => {
 
 .mb20 {
   margin-bottom: 20px;
-}
-
-.quick-entry-card {
-  margin-bottom: 16px;
-  border: 1px solid var(--el-border-color-lighter);
-}
-
-.part-summary-card {
-  border: 1px solid var(--el-border-color-lighter);
-}
-
-.part-summary-card__label {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.part-summary-card__value {
-  margin-top: 8px;
-  color: var(--el-text-color-primary);
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.part-summary-card__meta {
-  margin-top: 8px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.mb16 {
-  margin-bottom: 16px;
-}
-
-.process-hour-stat {
-  height: 100%;
-  padding: 16px;
-  border-radius: 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  background: var(--el-fill-color-light);
-}
-
-.process-hour-stat__label {
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
-.process-hour-stat__value {
-  margin-top: 8px;
-  color: var(--el-text-color-primary);
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.process-hour-stat__value--small {
-  font-size: 18px;
-}
-
-.quick-entry-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.quick-entry-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.quick-entry-desc {
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
-.quick-entry-actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
 }
 
 .info-card {

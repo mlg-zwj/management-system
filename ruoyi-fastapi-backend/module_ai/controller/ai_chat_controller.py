@@ -44,7 +44,8 @@ async def send_chat_message(
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> StreamingResponse:
     user_id = current_user.user.user_id if current_user and current_user.user else 1
-    chat_stream = AiChatService.chat_services(query_db, chat_req, user_id)
+    user_name = current_user.user.user_name if current_user and current_user.user else 'AI助手'
+    chat_stream = AiChatService.chat_services(query_db, chat_req, user_id, user_name)
     logger.info(f'用户{user_id}发送对话消息成功')
     return StreamingResponse(content=chat_stream, media_type='text/event-stream')
 

@@ -18,7 +18,7 @@ SQL_FILE_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), 
     "ruoyi-fastapi-backend", 
     "sql", 
-    "base.sql"
+    "full_process_test_seed.sql"
 )
 
 def import_sql():

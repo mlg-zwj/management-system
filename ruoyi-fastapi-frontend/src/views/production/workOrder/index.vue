@@ -1,31 +1,8 @@
 <template>
   <div class="app-container">
-    <el-card shadow="never" class="work-order-guide-card">
-      <div class="work-order-guide-card__content">
-        <div>
-          <div class="work-order-guide-card__title">工单执行中心</div>
-          <div class="work-order-guide-card__desc">{{ workOrderGuideText }}</div>
-        </div>
-        <div class="work-order-guide-card__actions">
-          <el-button :type="quickFilterKey === 'pendingSchedule' ? 'primary' : 'default'" @click="applyQuickFilter('pendingSchedule')">待排产</el-button>
-          <el-button :type="quickFilterKey === 'abnormal' ? 'primary' : 'default'" @click="applyQuickFilter('abnormal')">异常挂起</el-button>
-          <el-button :type="quickFilterKey === 'reschedulePending' ? 'primary' : 'default'" @click="applyQuickFilter('reschedulePending')">待处理重排</el-button>
-          <el-button :type="quickFilterKey === 'designChange' ? 'primary' : 'default'" @click="applyQuickFilter('designChange')">设变影响</el-button>
-          <el-button :type="quickFilterKey === 'running' ? 'primary' : 'default'" @click="applyQuickFilter('running')">进行中</el-button>
-          <el-button v-if="hasRouteContext" link type="primary" @click="clearEntryFilters">清除来源筛选</el-button>
-        </div>
-      </div>
-      <div class="work-order-guide-card__tags">
-        <el-tag v-for="tag in activeFilterTags" :key="tag" effect="plain">{{ tag }}</el-tag>
-      </div>
-    </el-card>
-
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
       <el-form-item label="工单号" prop="orderNo">
         <el-input v-model="queryParams.orderNo" placeholder="请输入工单号" clearable style="width: 180px" @keyup.enter="handleQuery" />
-      </el-form-item>
-      <el-form-item label="零件编号" prop="partNo">
-        <el-input v-model="queryParams.partNo" placeholder="请输入零件编号" clearable style="width: 180px" @keyup.enter="handleQuery" />
       </el-form-item>
       <el-form-item label="模具编号" prop="moldNo">
         <el-input v-model="queryParams.moldNo" placeholder="请输入模具编号" clearable style="width: 180px" @keyup.enter="handleQuery" />
@@ -48,64 +25,53 @@
           <el-option label="已取消" :value="4" />
         </el-select>
       </el-form-item>
-      <el-form-item label="异常状态" prop="abnormalStatus">
-        <el-select v-model="queryParams.abnormalStatus" clearable style="width: 150px">
-          <el-option label="全部" :value="undefined" />
-          <el-option label="异常挂起" :value="1" />
-          <el-option label="返工中" :value="2" />
-          <el-option label="设变影响" :value="3" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="重排申请" prop="rescheduleRequestStatus">
-        <el-select v-model="queryParams.rescheduleRequestStatus" clearable style="width: 150px">
-          <el-option label="全部" :value="undefined" />
-          <el-option label="待处理" :value="1" />
-          <el-option label="已处理" :value="2" />
-        </el-select>
-      </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
         <el-button icon="Refresh" @click="resetQuery">重置</el-button>
       </el-form-item>
     </el-form>
 
-    <div class="work-order-toolbar mb8">
-      <div class="work-order-toolbar__summary">
-        <div class="work-order-toolbar__title">第三阶段动作分组</div>
-        <div class="work-order-toolbar__desc">把排产、执行、异常和设变动作拆成四组，减少来回找按钮。</div>
-      </div>
+    <el-row :gutter="10" class="mb8">
+      <el-col :span="1.5">
+        <el-button type="primary" plain icon="Plus" @click="openGenerateDialog" v-hasPermi="['production:workOrder:add']">生成工单</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="Upload" :disabled="single" @click="openWritebackDialog()" v-hasPermi="['production:workOrder:edit']">排产回写</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="info" plain icon="CircleClose" :disabled="single" @click="openFailureDialog()" v-hasPermi="['production:workOrder:edit']">排产失败</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="danger" plain icon="Warning" :disabled="single" @click="openRepairDialog()" v-hasPermi="['production:workOrder:edit']">发起整修</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="primary" plain icon="DataAnalysis" :disabled="single" @click="openImpactDialog()" v-hasPermi="['production:workOrder:query']">设变影响</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="RefreshRight" :disabled="single" @click="openRescheduleDialog()" v-hasPermi="['production:workOrder:edit']">重排申请</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="success" plain icon="Check" :disabled="single" @click="openRescheduleHandleDialog()" v-hasPermi="['production:workOrder:edit']">处理重排</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="info" plain icon="DocumentCopy" :disabled="single" @click="openReworkDialog()" v-hasPermi="['production:workOrder:edit']">返工工单</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['production:workOrder:edit']">修改</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()" v-hasPermi="['production:workOrder:remove']">删除</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="handleQuery" />
-    </div>
+    </el-row>
 
-    <div class="work-order-action-groups mb8">
-      <el-card v-for="group in toolbarActionGroups" :key="group.key" shadow="never" class="work-order-action-group">
-        <div class="work-order-action-group__header">
-          <div class="work-order-action-group__title">{{ group.title }}</div>
-          <div class="work-order-action-group__desc">{{ group.description }}</div>
-        </div>
-        <div class="work-order-action-group__actions">
-          <el-button
-            v-for="action in group.actions"
-            :key="action.key"
-            :type="action.type"
-            :icon="action.icon"
-            :disabled="action.disabled"
-            plain
-            @click="handleToolbarAction(action.key)"
-          >
-            {{ action.label }}
-          </el-button>
-        </div>
-      </el-card>
-    </div>
-
-    <el-table v-loading="loading" :data="workOrderList" @selection-change="handleSelectionChange">
+    <el-table class="work-order-table" v-loading="loading" :data="workOrderList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="工单号" align="center" prop="orderNo" width="150" />
-      <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
+      <el-table-column label="模具编号" align="center" prop="moldNo" width="160" show-overflow-tooltip />
       <el-table-column label="零件编号" align="center" prop="partNo" width="120" />
       <el-table-column label="零件名称" align="center" prop="partName" width="120" />
-      <el-table-column label="工艺" align="center" prop="processName" width="120" />
+      <el-table-column label="工艺" align="center" prop="processName" width="120" show-overflow-tooltip />
       <el-table-column label="工序" align="center" prop="operationName" width="120" />
       <el-table-column label="顺序" align="center" prop="operationSequence" width="70" />
       <el-table-column label="排产状态" align="center" prop="scheduleStatus" width="100">
@@ -135,34 +101,12 @@
         </template>
       </el-table-column>
       <el-table-column label="来源工单" align="center" prop="parentOrderNo" width="140" />
-      <el-table-column label="整修单号" align="center" prop="repairOrderNo" width="160">
-        <template #default="scope">
-          <el-button v-if="scope.row.repairOrderNo" link type="danger" @click="openRepairOrder(scope.row)">
-            {{ scope.row.repairOrderNo }}
-          </el-button>
-          <span v-else>--</span>
-        </template>
-      </el-table-column>
+      <el-table-column label="整修单号" align="center" prop="repairOrderNo" width="140" />
       <el-table-column label="重排申请" align="center" prop="rescheduleRequestStatus" width="100">
         <template #default="scope">
           <el-tag v-if="scope.row.rescheduleRequestStatus === 1" type="warning">待处理</el-tag>
           <el-tag v-else-if="scope.row.rescheduleRequestStatus === 2" type="success">已处理</el-tag>
           <el-tag v-else type="info">无</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态提示" align="center" min-width="220">
-        <template #default="scope">
-          <div class="work-order-status-hints">
-            <el-tag
-              v-for="item in getWorkOrderStatusHintItems(scope.row)"
-              :key="item.label"
-              :type="item.type"
-              effect="plain"
-            >
-              {{ item.label }}
-            </el-tag>
-          </div>
-          <div class="work-order-status-hints__desc">{{ getWorkOrderStatusHintText(scope.row) }}</div>
         </template>
       </el-table-column>
       <el-table-column label="处理时间" align="center" prop="rescheduleProcessedTime" width="160">
@@ -188,21 +132,6 @@
           <el-tag v-else type="info">未设置</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="下一步动作" align="center" min-width="200">
-        <template #default="scope">
-          <div class="work-order-next-action">
-            <el-button
-              link
-              :type="getWorkOrderNextAction(scope.row).type"
-              :disabled="getWorkOrderNextAction(scope.row).disabled"
-              @click="handleWorkOrderNextAction(scope.row)"
-            >
-              {{ getWorkOrderNextAction(scope.row).label }}
-            </el-button>
-            <div class="work-order-next-action__desc">{{ getWorkOrderNextAction(scope.row).description }}</div>
-          </div>
-        </template>
-      </el-table-column>
       <el-table-column label="实际开始" align="center" prop="actualStartTime" width="160">
         <template #default="scope">
           <span>{{ parseTime(scope.row.actualStartTime) }}</span>
@@ -221,20 +150,6 @@
       </el-table-column>
       <el-table-column label="优先级" align="center" prop="priority" width="80" />
       <el-table-column label="冲突原因" align="center" prop="conflictReason" min-width="160" :show-overflow-tooltip="true" />
-      <el-table-column label="操作" align="center" width="240">
-        <template #default="scope">
-          <el-button link type="primary" icon="EditPen" @click="openReportDialog(scope.row)" v-if="scope.row.scheduleStatus === 1 && scope.row.status !== 3 && scope.row.status !== 4">报工</el-button>
-          <el-button link type="danger" @click="openRepairOrder(scope.row)" v-if="scope.row.repairOrderNo">查看整修</el-button>
-          <el-button link type="danger" icon="Warning" @click="openRepairDialog(scope.row)">整修</el-button>
-          <el-button link type="primary" icon="DataAnalysis" @click="openImpactDialog(scope.row)">设变</el-button>
-          <el-button link type="warning" icon="RefreshRight" @click="openRescheduleDialog(scope.row)">重排</el-button>
-          <el-button link type="success" icon="Check" @click="openRescheduleHandleDialog(scope.row)" v-if="scope.row.rescheduleRequestStatus === 1">处理</el-button>
-          <el-button link type="info" icon="DocumentCopy" @click="openReworkDialog(scope.row)">返工</el-button>
-          <el-button link type="primary" icon="Upload" @click="openWritebackDialog(scope.row)" v-hasPermi="['production:workOrder:edit']">回写</el-button>
-          <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['production:workOrder:edit']">修改</el-button>
-          <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['production:workOrder:remove']">删除</el-button>
-        </template>
-      </el-table-column>
     </el-table>
 
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="handlePageChange" />
@@ -541,16 +456,13 @@
 </template>
 
 <script setup name="WorkOrder">
-import { computed, getCurrentInstance, reactive, ref, toRefs, watch } from 'vue'
+import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { useRoute, useRouter } from 'vue-router'
 import { analyzeWorkOrderDesignImpact, createRepairFromWorkOrder, createReworkWorkOrder, delWorkOrder, generateWorkOrder, getWorkOrder, handleRescheduleRequest, listPendingScheduleWorkOrder, listWorkOrder, listWorkOrderCandidates, markWorkOrderDesignImpact, submitRescheduleRequest, updateWorkOrder, writebackSchedule, writebackScheduleFailure } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import { parseTime } from '@/utils/ruoyi'
 
 const { proxy } = getCurrentInstance()
-const route = useRoute()
-const router = useRouter()
 const loading = ref(true)
 const candidateLoading = ref(false)
 const showSearch = ref(true)
@@ -579,6 +491,7 @@ const currentImpactOrderId = ref(undefined)
 const currentRescheduleOrderId = ref(undefined)
 const currentReworkOrderId = ref(undefined)
 const currentRescheduleHandleOrderId = ref(undefined)
+let skipInitialActivated = true
 const impactData = ref(null)
 const candidatePendingPoolTotal = ref(0)
 const candidateSelectableCount = computed(() => candidateList.value.filter((item) => item.selectable).length)
@@ -651,24 +564,9 @@ const candidateSummaryText = computed(() => {
   }
   return `对账口径：可生成零件数 = ${candidateSelectableCount.value}；预计生成工单数 = 可生成零件工序数汇总 ${candidateExpectedWorkOrderCount.value}；当前待排产池工单数 = ${candidatePendingPoolTotal.value}。`
 })
-const routePreset = computed(() => String(route.query.filterPreset || ''))
-const dashboardEntry = computed(() => String(route.query.dashboardEntry || '') === '1')
 
 const data = reactive({
-  queryParams: {
-    pageNum: 1,
-    pageSize: 10,
-    id: undefined,
-    orderNo: undefined,
-    partNo: undefined,
-    moldNo: undefined,
-    scheduleStatus: 0,
-    status: undefined,
-    abnormalStatus: undefined,
-    rescheduleRequestStatus: undefined,
-    designChangeImpactFlag: undefined,
-    repairOrderNo: undefined
-  },
+  queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, moldNo: undefined, scheduleStatus: 0, status: undefined },
   candidateQuery: { moldNo: undefined, partNo: undefined, partName: undefined },
   form: {},
   writebackForm: {},
@@ -711,197 +609,6 @@ const data = reactive({
 })
 
 const { queryParams, candidateQuery, form, writebackForm, failureForm, reportForm, repairForm, impactForm, rescheduleForm, reworkForm, rescheduleHandleForm, rules, writebackRules, failureRules, reportRules, repairRules, impactRules, rescheduleRules, reworkRules, rescheduleHandleRules } = toRefs(data)
-
-const quickFilterKey = computed(() => {
-  if (queryParams.value.scheduleStatus === 0) {
-    return 'pendingSchedule'
-  }
-  if (queryParams.value.abnormalStatus === 1) {
-    return 'abnormal'
-  }
-  if (queryParams.value.rescheduleRequestStatus === 1) {
-    return 'reschedulePending'
-  }
-  if (queryParams.value.designChangeImpactFlag === 1) {
-    return 'designChange'
-  }
-  if (queryParams.value.status === 1) {
-    return 'running'
-  }
-  return ''
-})
-
-function hasPermi(permission) {
-  return Boolean(proxy?.$auth?.hasPermi(permission))
-}
-
-const toolbarActionGroups = computed(() => {
-  const groups = [
-    {
-      key: 'schedule',
-      title: '生成与排产',
-      description: '先清理待排产池，再处理回写和冲突。',
-      actions: [
-        { key: 'generate', label: '生成工单', type: 'primary', icon: 'Plus', disabled: false, permission: 'production:workOrder:add' },
-        { key: 'writeback', label: '排产回写', type: 'warning', icon: 'Upload', disabled: single.value, permission: 'production:workOrder:edit' },
-        { key: 'failure', label: '排产失败', type: 'info', icon: 'CircleClose', disabled: single.value, permission: 'production:workOrder:edit' }
-      ]
-    },
-    {
-      key: 'execution',
-      title: '执行与报工',
-      description: '围绕现场执行推进在制工单。',
-      actions: [
-        { key: 'report', label: '现场报工', type: 'primary', icon: 'EditPen', disabled: single.value },
-        { key: 'update', label: '修改工单', type: 'success', icon: 'Edit', disabled: single.value, permission: 'production:workOrder:edit' },
-        { key: 'delete', label: '删除工单', type: 'danger', icon: 'Delete', disabled: multiple.value, permission: 'production:workOrder:remove' }
-      ]
-    },
-    {
-      key: 'abnormal',
-      title: '异常与整修',
-      description: '异常挂起后优先建立整修和返工闭环。',
-      actions: [
-        { key: 'repair', label: '发起整修', type: 'danger', icon: 'Warning', disabled: single.value, permission: 'production:workOrder:edit' },
-        { key: 'rework', label: '返工工单', type: 'info', icon: 'DocumentCopy', disabled: single.value, permission: 'production:workOrder:edit' }
-      ]
-    },
-    {
-      key: 'change',
-      title: '设变与重排',
-      description: '先确认影响，再决定重排申请或处理。',
-      actions: [
-        { key: 'impact', label: '设变影响', type: 'primary', icon: 'DataAnalysis', disabled: single.value, permission: 'production:workOrder:query' },
-        { key: 'reschedule', label: '重排申请', type: 'warning', icon: 'RefreshRight', disabled: single.value, permission: 'production:workOrder:edit' },
-        { key: 'rescheduleHandle', label: '处理重排', type: 'success', icon: 'Check', disabled: single.value, permission: 'production:workOrder:edit' }
-      ]
-    }
-  ]
-  return groups
-    .map((group) => ({
-      ...group,
-      actions: group.actions.filter((action) => !action.permission || hasPermi(action.permission))
-    }))
-    .filter((group) => group.actions.length > 0)
-})
-
-const hasRouteContext = computed(() => {
-  return dashboardEntry.value || Boolean(routePreset.value) || Boolean(route.query.orderNo) || Boolean(route.query.partNo) || Boolean(route.query.id || route.query.orderId)
-})
-
-const workOrderGuideText = computed(() => {
-  if (routePreset.value === 'pendingSchedule') {
-    return '当前从生产驾驶舱带入“待排产”视角，优先处理排产回写、冲突回写和待排产池清理。'
-  }
-  if (routePreset.value === 'abnormal') {
-    return '当前聚焦异常挂起工单，建议先确认异常原因、整修动作和返工闭环。'
-  }
-  if (routePreset.value === 'reschedulePending') {
-    return '当前聚焦待处理重排申请，请优先完成确认、回写和处理说明。'
-  }
-  if (routePreset.value === 'designChange') {
-    return '当前聚焦设变影响工单，请先确认影响说明，再决定重排、整修或返工动作。'
-  }
-  if (queryParams.value.orderNo) {
-    return `当前根据工单 ${queryParams.value.orderNo} 定位结果，可在表格中直接处理对应工单。`
-  }
-  if (queryParams.value.partNo) {
-    return `当前已按零件 ${queryParams.value.partNo} 聚焦工单，可直接跟进该零件的排产、整修和返工闭环。`
-  }
-  return '本页统一承接生产驾驶舱、工单列表和现场执行动作；先按快捷筛选定位，再进入具体整修、重排和回写操作。'
-})
-
-const activeFilterTags = computed(() => {
-  const tags = []
-  if (dashboardEntry.value) {
-    tags.push('来自生产驾驶舱')
-  }
-  if (queryParams.value.orderNo) {
-    tags.push(`工单 ${queryParams.value.orderNo}`)
-  }
-  if (queryParams.value.partNo) {
-    tags.push(`零件 ${queryParams.value.partNo}`)
-  }
-  if (queryParams.value.moldNo) {
-    tags.push(`模具 ${queryParams.value.moldNo}`)
-  }
-  if (queryParams.value.scheduleStatus === 0) {
-    tags.push('待排产')
-  } else if (queryParams.value.scheduleStatus === 1) {
-    tags.push('已排产')
-  } else if (queryParams.value.scheduleStatus === 2) {
-    tags.push('排产失败')
-  }
-  if (queryParams.value.status === 1) {
-    tags.push('进行中')
-  }
-  if (queryParams.value.abnormalStatus === 1) {
-    tags.push('异常挂起')
-  } else if (queryParams.value.abnormalStatus === 2) {
-    tags.push('返工中')
-  } else if (queryParams.value.abnormalStatus === 3) {
-    tags.push('设变影响')
-  }
-  if (queryParams.value.rescheduleRequestStatus === 1) {
-    tags.push('待处理重排')
-  } else if (queryParams.value.rescheduleRequestStatus === 2) {
-    tags.push('已处理重排')
-  }
-  if (queryParams.value.designChangeImpactFlag === 1 && !tags.includes('设变影响')) {
-    tags.push('设变影响')
-  }
-  if (!tags.length) {
-    tags.push('默认工单视图')
-  }
-  return tags
-})
-
-function parseNumberQuery(value) {
-  if (value === undefined || value === null || value === '') {
-    return undefined
-  }
-  const result = Number(value)
-  return Number.isNaN(result) ? undefined : result
-}
-
-function normalizeRouteFilters() {
-  const routeScheduleStatus = parseNumberQuery(route.query.scheduleStatus)
-  const nextQuery = {
-    pageNum: 1,
-    pageSize: queryParams.value.pageSize,
-    id: parseNumberQuery(route.query.id ?? route.query.orderId),
-    orderNo: route.query.orderNo ? String(route.query.orderNo) : undefined,
-    partNo: route.query.partNo ? String(route.query.partNo) : undefined,
-    moldNo: route.query.moldNo ? String(route.query.moldNo) : undefined,
-    scheduleStatus: routeScheduleStatus,
-    status: parseNumberQuery(route.query.status),
-    abnormalStatus: parseNumberQuery(route.query.abnormalStatus),
-    rescheduleRequestStatus: parseNumberQuery(route.query.rescheduleRequestStatus),
-    designChangeImpactFlag: parseNumberQuery(route.query.designChangeImpactFlag),
-    repairOrderNo: route.query.repairOrderNo ? String(route.query.repairOrderNo) : undefined
-  }
-
-  if (routePreset.value === 'pendingSchedule' && nextQuery.scheduleStatus === undefined) {
-    nextQuery.scheduleStatus = 0
-  }
-  if (routePreset.value === 'abnormal' && nextQuery.abnormalStatus === undefined) {
-    nextQuery.abnormalStatus = 1
-  }
-  if (routePreset.value === 'reschedulePending' && nextQuery.rescheduleRequestStatus === undefined) {
-    nextQuery.rescheduleRequestStatus = 1
-  }
-  if (routePreset.value === 'designChange' && nextQuery.designChangeImpactFlag === undefined) {
-    nextQuery.designChangeImpactFlag = 1
-  }
-  if (routePreset.value === 'running' && nextQuery.status === undefined) {
-    nextQuery.status = 1
-  }
-  if (!hasRouteContext.value && nextQuery.scheduleStatus === undefined) {
-    nextQuery.scheduleStatus = 0
-  }
-
-  Object.assign(queryParams.value, nextQuery)
-}
 
 function getList() {
   loading.value = true
@@ -966,108 +673,18 @@ function handlePageChange() {
   }
 }
 
+function applyDefaultPendingQuery() {
+  queryParams.value.pageNum = 1
+  queryParams.value.orderNo = undefined
+  queryParams.value.moldNo = undefined
+  queryParams.value.scheduleStatus = 0
+  queryParams.value.status = undefined
+}
+
 function resetQuery() {
   proxy.resetForm('queryRef')
-  queryParams.value.id = undefined
-  queryParams.value.partNo = undefined
-  queryParams.value.scheduleStatus = undefined
-  queryParams.value.status = undefined
-  queryParams.value.abnormalStatus = undefined
-  queryParams.value.rescheduleRequestStatus = undefined
-  queryParams.value.designChangeImpactFlag = undefined
-  queryParams.value.repairOrderNo = undefined
+  applyDefaultPendingQuery()
   handleQuery()
-}
-
-function applyQuickFilter(filterKey) {
-  queryParams.value.pageNum = 1
-  queryParams.value.id = undefined
-  queryParams.value.orderNo = undefined
-  queryParams.value.partNo = undefined
-  queryParams.value.scheduleStatus = undefined
-  queryParams.value.status = undefined
-  queryParams.value.abnormalStatus = undefined
-  queryParams.value.rescheduleRequestStatus = undefined
-  queryParams.value.designChangeImpactFlag = undefined
-  queryParams.value.repairOrderNo = undefined
-
-  if (filterKey === 'pendingSchedule') {
-    queryParams.value.scheduleStatus = 0
-  }
-  if (filterKey === 'abnormal') {
-    queryParams.value.abnormalStatus = 1
-  }
-  if (filterKey === 'reschedulePending') {
-    queryParams.value.rescheduleRequestStatus = 1
-  }
-  if (filterKey === 'designChange') {
-    queryParams.value.designChangeImpactFlag = 1
-  }
-  if (filterKey === 'running') {
-    queryParams.value.status = 1
-  }
-
-  handleQuery()
-}
-
-function handleToolbarAction(actionKey) {
-  if (actionKey === 'generate') {
-    openGenerateDialog()
-    return
-  }
-  if (actionKey === 'writeback') {
-    openWritebackDialog()
-    return
-  }
-  if (actionKey === 'failure') {
-    openFailureDialog()
-    return
-  }
-  if (actionKey === 'repair') {
-    openRepairDialog()
-    return
-  }
-  if (actionKey === 'impact') {
-    openImpactDialog()
-    return
-  }
-  if (actionKey === 'reschedule') {
-    openRescheduleDialog()
-    return
-  }
-  if (actionKey === 'rescheduleHandle') {
-    openRescheduleHandleDialog()
-    return
-  }
-  if (actionKey === 'rework') {
-    openReworkDialog()
-    return
-  }
-  if (actionKey === 'update') {
-    handleUpdate()
-    return
-  }
-  if (actionKey === 'delete') {
-    handleDelete()
-    return
-  }
-  if (actionKey === 'report') {
-    const selectedRow = workOrderList.value.find((item) => item.id === ids.value[0])
-    if (selectedRow && selectedRow.scheduleStatus === 1 && selectedRow.status !== 3 && selectedRow.status !== 4) {
-      openReportDialog(selectedRow)
-      return
-    }
-    ElMessage.warning('请先选择一条可报工的已排产工单')
-  }
-}
-
-function clearEntryFilters() {
-  router.replace({
-    path: route.path,
-    query: {
-      t: String(Date.now())
-    }
-  })
 }
 
 function resetCandidateQuery() {
@@ -1289,21 +906,6 @@ function openRepairDialog(row) {
   repairOpen.value = true
 }
 
-function openRepairOrder(row) {
-  if (!row?.repairOrderNo) {
-    return
-  }
-  router.push({
-    path: '/abnormal/repair',
-    query: {
-      from: 'workOrder',
-      repairNo: row.repairOrderNo,
-      openDetail: '1',
-      t: String(Date.now())
-    }
-  })
-}
-
 function openImpactDialog(row) {
   const orderId = row ? row.id : ids.value[0]
   if (!orderId) return
@@ -1357,157 +959,6 @@ function openRescheduleHandleDialog(row) {
     rescheduleHandleForm.value.planEndTime = row.planEndTime
   }
   rescheduleHandleOpen.value = true
-}
-
-function getWorkOrderStatusHintItems(row) {
-  const items = []
-  if (row.abnormalStatus === 1) {
-    items.push({ label: '异常挂起', type: 'danger' })
-  }
-  if (row.abnormalStatus === 2 || row.isReworkOrder === 1) {
-    items.push({ label: '返工中', type: 'warning' })
-  }
-  if (row.abnormalStatus === 3 || row.designChangeImpactFlag === 1) {
-    items.push({ label: '设变影响', type: 'info' })
-  }
-  if (row.rescheduleRequestStatus === 1) {
-    items.push({ label: '重排待处理', type: 'warning' })
-  }
-  if (!items.length) {
-    items.push({ label: '按计划推进', type: 'success' })
-  }
-  return items
-}
-
-function getWorkOrderStatusHintText(row) {
-  if (row.rescheduleRequestStatus === 1) {
-    return '当前已有重排申请，建议先确认新排产批次和处理说明。'
-  }
-  if (row.abnormalStatus === 1) {
-    return row.repairOrderNo ? `已关联整修单 ${row.repairOrderNo}，可直接跟进处理闭环。` : '工单处于异常挂起，建议先发起整修并锁定责任人。'
-  }
-  if (row.abnormalStatus === 2 || row.isReworkOrder === 1) {
-    return row.parentOrderNo ? `返工来源于工单 ${row.parentOrderNo}，需跟踪返工完成数量。` : '当前为返工跟进阶段，建议核对返工完工数量。'
-  }
-  if (row.abnormalStatus === 3 || row.designChangeImpactFlag === 1) {
-    return '存在设变影响，建议先确认影响说明，再决定重排或返工。'
-  }
-  if (row.scheduleStatus === 0) {
-    return '仍在待排产池，建议优先完成排产回写。'
-  }
-  if (row.status === 1) {
-    return '工单正在执行，建议按现场节奏持续报工。'
-  }
-  return '当前状态稳定，可继续按计划推进。'
-}
-
-function getWorkOrderNextAction(row) {
-  if (row.rescheduleRequestStatus === 1) {
-    return {
-      key: 'rescheduleHandle',
-      label: '处理重排',
-      description: '确认处理说明并补齐新排产信息。',
-      type: 'warning',
-      disabled: !hasPermi('production:workOrder:edit')
-    }
-  }
-  if (row.abnormalStatus === 1 && row.repairOrderNo) {
-    return {
-      key: 'viewRepair',
-      label: '查看整修单',
-      description: '整修单已创建，直接进入详情跟进。',
-      type: 'danger',
-      disabled: false
-    }
-  }
-  if (row.abnormalStatus === 1) {
-    return {
-      key: 'repair',
-      label: '发起整修',
-      description: '先建立异常处理闭环，再决定返工动作。',
-      type: 'danger',
-      disabled: !hasPermi('production:workOrder:edit')
-    }
-  }
-  if (row.abnormalStatus === 2 || row.isReworkOrder === 1) {
-    return {
-      key: 'rework',
-      label: '跟进返工',
-      description: '检查返工原因、返工数量和来源工单。',
-      type: 'warning',
-      disabled: !hasPermi('production:workOrder:edit')
-    }
-  }
-  if (row.abnormalStatus === 3 || row.designChangeImpactFlag === 1) {
-    return {
-      key: 'impact',
-      label: '确认设变影响',
-      description: '优先核对影响说明，再决定是否重排。',
-      type: 'primary',
-      disabled: !hasPermi('production:workOrder:query')
-    }
-  }
-  if (row.scheduleStatus === 0) {
-    return {
-      key: 'writeback',
-      label: '排产回写',
-      description: '补齐排产批次、版本和设备信息。',
-      type: 'primary',
-      disabled: !hasPermi('production:workOrder:edit')
-    }
-  }
-  if (row.scheduleStatus === 1 && row.status !== 3 && row.status !== 4) {
-    return {
-      key: 'report',
-      label: '现场报工',
-      description: '同步完工进度，避免列表状态滞后。',
-      type: 'success',
-      disabled: false
-    }
-  }
-  return {
-    key: 'update',
-    label: '查看并维护',
-    description: '暂无紧急动作，可按计划检查工单信息。',
-    type: 'info',
-    disabled: !hasPermi('production:workOrder:edit')
-  }
-}
-
-function handleWorkOrderNextAction(row) {
-  const action = getWorkOrderNextAction(row)
-  if (action.disabled) {
-    return
-  }
-  if (action.key === 'viewRepair') {
-    openRepairOrder(row)
-    return
-  }
-  if (action.key === 'repair') {
-    openRepairDialog(row)
-    return
-  }
-  if (action.key === 'rework') {
-    openReworkDialog(row)
-    return
-  }
-  if (action.key === 'impact') {
-    openImpactDialog(row)
-    return
-  }
-  if (action.key === 'rescheduleHandle') {
-    openRescheduleHandleDialog(row)
-    return
-  }
-  if (action.key === 'writeback') {
-    openWritebackDialog(row)
-    return
-  }
-  if (action.key === 'report') {
-    openReportDialog(row)
-    return
-  }
-  handleUpdate(row)
 }
 
 function submitWriteback() {
@@ -1655,130 +1106,31 @@ function submitRescheduleHandle() {
   })
 }
 
-watch(
-  () => route.fullPath,
-  () => {
-    normalizeRouteFilters()
-    handleQuery()
-  },
-  { immediate: true }
-)
+onMounted(() => {
+  applyDefaultPendingQuery()
+  handleQuery()
+})
+
+onActivated(() => {
+  if (skipInitialActivated) {
+    skipInitialActivated = false
+    return
+  }
+  applyDefaultPendingQuery()
+  handleQuery()
+})
 </script>
 
 <style scoped>
-.work-order-guide-card {
-  margin-bottom: 16px;
-  border: 1px solid var(--el-border-color-lighter);
+.work-order-table :deep(.el-table__header .cell) {
+  white-space: nowrap;
 }
 
-.work-order-guide-card__content {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  align-items: flex-start;
-}
-
-.work-order-guide-card__title {
-  color: var(--el-text-color-primary);
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.work-order-guide-card__desc {
-  margin-top: 6px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.work-order-guide-card__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.work-order-guide-card__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.work-order-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.work-order-toolbar__summary {
-  min-width: 0;
-}
-
-.work-order-toolbar__title {
-  color: var(--el-text-color-primary);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.work-order-toolbar__desc {
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
-.work-order-action-groups {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-}
-
-.work-order-action-group {
-  border: 1px solid var(--el-border-color-lighter);
-}
-
-.work-order-action-group__header {
-  margin-bottom: 12px;
-}
-
-.work-order-action-group__title {
-  color: var(--el-text-color-primary);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.work-order-action-group__desc {
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.work-order-action-group__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.work-order-status-hints {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-}
-
-.work-order-status-hints__desc {
-  margin-top: 8px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.work-order-next-action__desc {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.5;
+.work-order-table :deep(.el-table__body td .cell) {
+  white-space: nowrap;
+  word-break: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .candidate-summary {
@@ -1812,20 +1164,5 @@ watch(
   margin-bottom: 12px;
   color: #667085;
   font-size: 13px;
-}
-
-@media (max-width: 768px) {
-  .work-order-guide-card__content {
-    flex-direction: column;
-  }
-
-  .work-order-guide-card__actions {
-    justify-content: flex-start;
-  }
-
-  .work-order-toolbar {
-    flex-direction: column;
-    align-items: flex-start;
-  }
 }
 </style>

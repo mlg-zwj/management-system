@@ -97,7 +97,6 @@ class DeliveryQueryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     delivery_no: str | None = None
-    mold_id: int | None = None
     mold_no: str | None = None
     mold_name: str | None = None
     customer_name: str | None = None

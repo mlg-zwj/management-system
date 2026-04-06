@@ -3,6 +3,7 @@
     v-model="visible"
     :title="dialogTitle"
     width="820px"
+    class="mold-detail-dialog"
     append-to-body
     destroy-on-close
     @closed="handleClosed"
@@ -337,3 +338,16 @@ defineExpose({
   openEdit,
 })
 </script>
+
+<style scoped>
+:deep(.mold-detail-dialog .el-dialog),
+:deep(.mold-detail-dialog .el-button),
+:deep(.mold-detail-dialog .el-input__wrapper),
+:deep(.mold-detail-dialog .el-textarea__inner),
+:deep(.mold-detail-dialog .el-select__wrapper),
+:deep(.mold-detail-dialog .el-input-number),
+:deep(.mold-detail-dialog .el-input-number__decrease),
+:deep(.mold-detail-dialog .el-input-number__increase) {
+  border-radius: 15px;
+}
+</style>

@@ -1,225 +1,262 @@
 <template>
   <div class="app-container message-center" v-loading="loading">
-    <div class="message-shell">
-      <el-card class="hero-card" shadow="never">
-        <div class="hero-layout">
-          <div class="hero-main">
-            <div class="hero-eyebrow">Phase 3 / 消息处理台</div>
-            <div class="hero-title">消息中心</div>
-            <div class="hero-subtitle">统一承接审批提醒、实时待办、业务消息和系统公告，把“看到提醒”直接串到“进入业务动作”。</div>
-            <div class="hero-focus"><span class="hero-focus__label">当前聚焦</span><span class="hero-focus__text">{{ messageFocusText }}</span></div>
-            <div class="hero-actions">
-              <el-button v-if="backEntry" type="primary" plain @click="goBackToEntry">{{ backEntry.label }}</el-button>
-              <el-button type="primary" plain @click="markAllRead">全部标记已读</el-button>
-              <el-button type="primary" plain @click="refreshPage">刷新</el-button>
-            </div>
-          </div>
-          <div class="hero-summary">
-            <button v-for="card in summaryCards" :key="card.label" type="button" class="hero-summary__item" :class="{ active: card.active }" @click="applyQuickFilter(card.filter)">
-              <span class="hero-summary__label">{{ card.label }}</span>
-              <span class="hero-summary__value">{{ card.value }}</span>
-            </button>
-          </div>
-        </div>
-      </el-card>
-
-      <div class="board-grid">
-        <el-card class="console-card" shadow="never">
-          <template #header>
-            <div class="section-head">
-              <div><div class="section-head__title">聚焦控制台</div><div class="section-head__desc">先定优先级，再进入列表和业务页面。</div></div>
-              <el-button text @click="clearQuickFocus">清空聚焦</el-button>
-            </div>
-          </template>
-          <div class="console-grid">
-            <button v-for="card in consoleCards" :key="card.key" type="button" class="console-tile" :class="[card.tone, { active: card.active }]" @click="applyQuickFilter(card.filter)">
-              <span class="console-tile__badge">{{ card.badge }}</span>
-              <span class="console-tile__title">{{ card.title }}</span>
-              <span class="console-tile__desc">{{ card.description }}</span>
-              <span class="console-tile__action">{{ card.actionText }}</span>
-            </button>
-          </div>
-        </el-card>
-
-        <el-card class="queue-card" shadow="never">
-          <template #header>
-            <div class="section-head">
-              <div><div class="section-head__title">优先处理队列</div><div class="section-head__desc">自动提炼最需要先处理的消息。</div></div>
-              <span class="queue-count">Top {{ priorityQueue.length }}</span>
-            </div>
-          </template>
-          <div v-if="priorityQueue.length" class="queue-list">
-            <div v-for="item in priorityQueue" :key="`queue-${item.messageSource}-${item.messageId}`" class="queue-item">
-              <div class="queue-item__top">
-                <div class="queue-item__title">{{ item.title || '未命名消息' }}</div>
-                <el-tag :type="urgencyTagType(item)" effect="dark">{{ urgencyLabel(item) }}</el-tag>
-              </div>
-              <div class="queue-item__meta">
-                <span>{{ resolveSourceMeta(item).label }}</span>
-                <span>{{ formatTime(item.createTime) }}</span>
-                <span v-if="item.businessNo">单号 {{ item.businessNo }}</span>
-              </div>
-              <div class="queue-item__desc">{{ item.contentPreview || item.content || '暂无消息内容' }}</div>
-              <div class="queue-item__actions">
-                <el-button link type="primary" @click="handleMessageAction(item)">{{ item.actionLabel || '立即处理' }}</el-button>
-                <el-button link @click="openDetail(item)">查看详情</el-button>
-              </div>
-            </div>
-          </div>
-          <el-empty v-else description="当前没有需要优先处理的消息" :image-size="92" />
-        </el-card>
+    <section class="message-toolbar">
+      <div class="message-toolbar__main">
+        <div class="message-toolbar__title">审批消息</div>
+        <div class="message-toolbar__desc">{{ listLeadText }}</div>
       </div>
+      <div class="message-toolbar__actions">
+        <el-button v-if="backEntry" plain @click="goBackToEntry">{{ backEntry.label }}</el-button>
+        <el-button plain @click="refreshPage">刷新</el-button>
+        <el-button type="primary" plain @click="markAllRead">全部已读</el-button>
+      </div>
+    </section>
 
-      <el-card class="domain-card" shadow="never">
-        <template #header>
-          <div class="section-head">
-            <div><div class="section-head__title">来源分域</div><div class="section-head__desc">把待办、请购、采购、入库、BOM 和公告拆成可快速进入的业务区块。</div></div>
-          </div>
-        </template>
-        <div v-if="sourceGroups.length" class="domain-grid">
-          <div v-for="group in sourceGroups" :key="group.key" class="domain-panel">
-            <div class="domain-panel__head">
-              <div><div class="domain-panel__title">{{ group.label }}</div><div class="domain-panel__meta">预览 {{ group.previewCount }} 条，未读 {{ group.unreadCount }} 条</div></div>
-              <el-button text @click="applyQuickFilter(group.filterPatch)">查看同类</el-button>
-            </div>
-            <div class="domain-panel__list">
-              <div v-for="item in group.items" :key="`${group.key}-${item.messageSource}-${item.messageId}`" class="domain-panel__item">
-                <div class="domain-panel__item-main">
-                  <div class="domain-panel__item-title">{{ item.title || '未命名消息' }}</div>
-                  <div class="domain-panel__item-desc">{{ item.contentPreview || item.content || '暂无消息内容' }}</div>
-                </div>
-                <div class="domain-panel__item-side">
-                  <span class="domain-panel__item-time">{{ formatTime(item.createTime) }}</span>
-                  <el-button link type="primary" @click="handleMessageAction(item)">{{ item.actionLabel || '去处理' }}</el-button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <el-empty v-else description="暂无分域预览数据" :image-size="92" />
-      </el-card>
+    <section class="summary-strip">
+      <button
+        v-for="chip in summaryChips"
+        :key="chip.key"
+        type="button"
+        class="summary-chip"
+        :class="{ active: chip.active }"
+        @click="applyQuickFilter(chip.filter)"
+      >
+        <span class="summary-chip__label">{{ chip.label }}</span>
+        <span class="summary-chip__value">{{ chip.value }}</span>
+      </button>
+    </section>
 
-      <el-card shadow="never" class="guide-card">
-        <div class="guide-card__content">
-          <div><div class="guide-card__title">消息筛选</div><div class="guide-card__desc">按已读状态和消息类型聚焦，处理类消息支持直接跳回业务页面。</div></div>
-          <div class="guide-card__actions">
-            <el-button :type="queryParams.readStatus === 'all' && !queryParams.messageType ? 'primary' : 'default'" @click="clearQuickFocus">全部消息</el-button>
-            <el-button :type="queryParams.readStatus === 'unread' ? 'primary' : 'default'" @click="applyQuickFilter({ readStatus: 'unread', messageType: undefined })">未读优先</el-button>
-            <el-button :type="queryParams.messageType === 'approval' ? 'primary' : 'default'" @click="applyQuickFilter({ messageType: 'approval', readStatus: 'all' })">审批消息</el-button>
-            <el-button :type="queryParams.messageType === 'business' ? 'primary' : 'default'" @click="applyQuickFilter({ messageType: 'business', readStatus: 'all' })">业务提醒</el-button>
-            <el-button :type="queryParams.messageType === 'abnormal' ? 'primary' : 'default'" @click="applyQuickFilter({ messageType: 'abnormal', readStatus: 'all' })">异常通知</el-button>
-            <el-button :type="queryParams.messageType === 'announcement' ? 'primary' : 'default'" @click="applyQuickFilter({ messageType: 'announcement', readStatus: 'all' })">系统公告</el-button>
-          </div>
-        </div>
-      </el-card>
-
-      <el-form ref="queryRef" :model="queryParams" :inline="true" class="query-form">
-        <el-form-item label="标题" prop="keyword"><el-input v-model="queryParams.keyword" placeholder="请输入消息标题或关键字" clearable style="width: 220px" @keyup.enter="handleQuery" /></el-form-item>
-        <el-form-item label="类型" prop="messageType">
-          <el-select v-model="queryParams.messageType" placeholder="全部类型" clearable style="width: 160px">
-            <el-option label="审批消息" value="approval" /><el-option label="异常通知" value="abnormal" /><el-option label="业务提醒" value="business" /><el-option label="系统公告" value="announcement" /><el-option label="系统通知" value="system" />
+    <section class="log-panel">
+      <div class="filter-row">
+        <div class="filter-row__left">
+          <el-input
+            v-model="queryParams.keyword"
+            placeholder="搜索标题、单号、模块、操作人"
+            clearable
+            @keyup.enter="handleQuery"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+          <el-select v-model="queryParams.messageType" placeholder="消息类型" clearable @change="handleQuery">
+            <el-option label="审批消息" value="approval" />
+            <el-option label="业务提醒" value="business" />
+            <el-option label="异常通知" value="abnormal" />
+            <el-option label="系统公告" value="announcement" />
+            <el-option label="系统通知" value="system" />
           </el-select>
-        </el-form-item>
-        <el-form-item label="已读状态" prop="readStatus">
-          <el-select v-model="queryParams.readStatus" placeholder="全部状态" style="width: 160px"><el-option label="全部" value="all" /><el-option label="未读" value="unread" /><el-option label="已读" value="read" /></el-select>
-        </el-form-item>
-        <el-form-item><el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button><el-button icon="Refresh" @click="resetQuery">重置</el-button></el-form-item>
-      </el-form>
-
-      <div class="list-header">
-        <div><div class="list-header__title">消息列表</div><div class="list-header__desc">{{ listLeadText }}</div></div>
-        <el-tag effect="plain" type="info">当前页 {{ messageRows.length }} 条 / 总计 {{ total }} 条</el-tag>
+          <el-button type="primary" @click="handleQuery">搜索</el-button>
+          <el-button @click="resetQuery">重置</el-button>
+        </div>
+        <div class="filter-row__right">
+          <el-radio-group v-model="queryParams.readStatus" size="small" @change="handleQuery">
+            <el-radio-button
+              v-for="option in readStatusOptions"
+              :key="option.value"
+              :label="option.value"
+            >
+              {{ option.label }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
       </div>
 
-      <div class="message-list" v-if="messageRows.length">
-        <el-card v-for="item in messageRows" :key="`${item.messageSource}-${item.messageId}`" class="message-card" shadow="hover">
-          <div class="message-card__layout">
-            <div class="message-card__signal" :class="cardSignalClass(item)"></div>
-            <div class="message-card__body">
-              <div class="message-card__top">
-                <div class="message-card__title-wrap"><span v-if="!item.readFlag" class="message-dot"></span><div class="message-card__title">{{ item.title || '未命名消息' }}</div></div>
-                <el-space wrap>
-                  <el-tag :type="resolveSourceMeta(item).tagType" effect="plain">{{ resolveSourceMeta(item).label }}</el-tag>
-                  <el-tag :type="messageTypeTag(item.messageType)">{{ item.messageTypeLabel || '系统通知' }}</el-tag>
-                  <el-tag v-if="item.supportsRead === false" type="warning" effect="dark">实时待办</el-tag>
-                  <el-tag v-else-if="item.readFlag" type="info" effect="plain">已读</el-tag>
-                  <el-tag v-else type="danger">未读</el-tag>
-                </el-space>
+      <div class="log-panel__table">
+        <el-table
+          :data="messageRows"
+          border
+          stripe
+          row-key="messageKey"
+          class="message-log-table"
+          @row-dblclick="openDetail"
+        >
+          <el-table-column label="业务模块" width="108" align="center" header-align="center" show-overflow-tooltip>
+            <template #default="scope">
+              <span class="cell-ellipsis">{{ displayModuleName(scope.row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作类型" width="108" align="center" header-align="center" show-overflow-tooltip>
+            <template #default="scope">
+              <span class="cell-ellipsis">{{ displayOperationType(scope.row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作人员" width="112" align="center" header-align="center" show-overflow-tooltip>
+            <template #default="scope">
+              <span class="cell-ellipsis">{{ displayOperatorName(scope.row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="业务单号" width="210" align="center" header-align="center">
+            <template #default="scope">
+              <span>{{ scope.row.businessNo || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="消息类型" width="100" align="center">
+            <template #default="scope">
+              <el-tag size="small" :type="messageTypeTag(scope.row.messageType)" effect="plain">
+                {{ scope.row.messageTypeLabel || '系统通知' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="业务状态" width="132" align="center">
+            <template #default="scope">
+              <div class="status-cell">
+                <el-tag size="small" :type="operationStatusTag(scope.row)" effect="plain">
+                  {{ scope.row.operationStatusLabel || fallbackReadStatusLabel(scope.row) }}
+                </el-tag>
+                <el-tag
+                  v-if="scope.row.supportsRead !== false"
+                  size="small"
+                  :type="scope.row.readFlag ? 'info' : 'danger'"
+                  effect="plain"
+                >
+                  {{ scope.row.readFlag ? '已读' : '未读' }}
+                </el-tag>
               </div>
-              <div class="message-card__meta"><span>发布时间 {{ formatTime(item.createTime) }}</span><span>发布人 {{ item.createBy || '系统' }}</span><span v-if="item.businessNo">业务单号 {{ item.businessNo }}</span><span>{{ messageEntryTag }}</span></div>
-              <div class="message-card__content">{{ item.contentPreview || item.content || '暂无消息内容' }}</div>
-              <div class="message-card__footer">
-                <div class="message-card__hint">{{ item.supportsRead === false ? '这条消息来自实时待办，建议直接进入审批处理。' : resolveSourceMeta(item).hint }}</div>
-                <div class="message-card__actions">
-                  <el-button link type="primary" @click="openDetail(item)">查看详情</el-button>
-                  <el-button v-if="item.routePath" link type="primary" @click="goToSource(item)">{{ item.actionLabel || '去处理' }}</el-button>
-                  <el-button v-if="item.supportsRead !== false && !item.readFlag" link type="primary" @click="handleMarkRead(item)">标记已读</el-button>
-                </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="业务说明" min-width="180" align="center" header-align="center" show-overflow-tooltip>
+            <template #default="scope">
+              <span class="cell-ellipsis">{{ scope.row.contentPreview || scope.row.content || scope.row.title || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作时间" width="176" align="center" header-align="center">
+            <template #default="scope">
+              {{ formatTime(scope.row.createTime) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="128" align="center">
+            <template #default="scope">
+              <div class="action-cell">
+                <el-button link type="primary" class="action-link" @click="openDetail(scope.row)">
+                  详情
+                </el-button>
+                <el-button
+                  v-if="scope.row.routePath"
+                  link
+                  type="primary"
+                  class="action-link"
+                  @click="goToSource(scope.row)"
+                >
+                  查看
+                </el-button>
+                <el-button
+                  v-if="canApproveRow(scope.row)"
+                  link
+                  type="success"
+                  class="action-link"
+                  @click="handleApprove(scope.row)"
+                >
+                  审批
+                </el-button>
+                <el-button
+                  v-if="scope.row.supportsRead !== false && !scope.row.readFlag"
+                  link
+                  type="primary"
+                  class="action-link"
+                  @click="handleMarkRead(scope.row)"
+                >
+                  已读
+                </el-button>
               </div>
-            </div>
-          </div>
-        </el-card>
+            </template>
+          </el-table-column>
+        </el-table>
       </div>
-      <el-empty v-else description="暂无消息通知" />
 
-      <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+      <el-empty v-if="!messageRows.length" description="暂无审批消息" />
 
-      <el-drawer v-model="detailOpen" title="消息详情" size="50%">
-        <template v-if="detailData">
-          <div class="detail-header">
-            <div><div class="detail-title">{{ detailData.title || '-' }}</div><div class="detail-source">{{ resolveSourceMeta(detailData).label }}</div></div>
-            <el-space wrap>
-              <el-tag :type="messageTypeTag(detailData.messageType)">{{ detailData.messageTypeLabel || '系统通知' }}</el-tag>
-              <el-tag v-if="detailData.supportsRead === false" type="warning" effect="dark">实时待办</el-tag>
-              <el-tag v-else :type="detailData.readFlag ? 'info' : 'danger'" effect="plain">{{ detailData.readFlag ? '已读' : '未读' }}</el-tag>
-            </el-space>
+      <pagination
+        v-show="total > 0"
+        :total="total"
+        v-model:page="queryParams.pageNum"
+        v-model:limit="queryParams.pageSize"
+        @pagination="getList"
+      />
+    </section>
+
+    <el-dialog v-model="detailOpen" title="消息详情" width="780px" append-to-body destroy-on-close>
+      <template v-if="detailData">
+        <section class="detail-panel">
+          <div class="detail-panel__title">{{ detailData.title || '-' }}</div>
+          <div class="detail-panel__meta">
+            <span>时间 {{ formatTime(detailData.createTime) }}</span>
+            <span>模块 {{ displayModuleName(detailData) }}</span>
+            <span>操作 {{ displayOperationType(detailData) }}</span>
+            <span>人员 {{ displayOperatorName(detailData) }}</span>
+            <span v-if="detailData.businessNo">单号 {{ detailData.businessNo }}</span>
           </div>
-          <div class="detail-meta"><span>发布时间：{{ formatTime(detailData.createTime) }}</span><span>发布人：{{ detailData.createBy || '系统' }}</span><span v-if="detailData.businessNo">业务单号：{{ detailData.businessNo }}</span></div>
-          <el-divider />
-          <div class="detail-content" v-html="detailContentHtml"></div>
-          <div class="detail-actions" v-if="detailData.routePath || (detailData.supportsRead !== false && !detailData.readFlag)">
-            <el-button v-if="detailData.routePath" type="primary" @click="goToSource(detailData)">{{ detailData.actionLabel || '去处理' }}</el-button>
-            <el-button v-if="detailData.supportsRead !== false && !detailData.readFlag" @click="handleMarkRead(detailData, true)">标记已读</el-button>
+          <div class="detail-panel__tags">
+            <el-tag size="small" :type="messageTypeTag(detailData.messageType)" effect="plain">
+              {{ detailData.messageTypeLabel || '系统通知' }}
+            </el-tag>
+            <el-tag size="small" :type="operationStatusTag(detailData)" effect="plain">
+              {{ detailData.operationStatusLabel || fallbackReadStatusLabel(detailData) }}
+            </el-tag>
+            <el-tag
+              v-if="detailData.supportsRead !== false"
+              size="small"
+              :type="detailData.readFlag ? 'info' : 'danger'"
+              effect="plain"
+            >
+              {{ detailData.readFlag ? '已读' : '未读' }}
+            </el-tag>
           </div>
-        </template>
-      </el-drawer>
-    </div>
+          <div class="detail-panel__content" v-html="detailContentHtml"></div>
+          <div class="detail-panel__actions">
+            <el-button v-if="detailData.routePath" type="primary" plain @click="goToSource(detailData)">
+              查看业务单据
+            </el-button>
+            <el-button v-if="canApproveRow(detailData)" type="success" @click="handleApprove(detailData)">
+              审批
+            </el-button>
+            <el-button
+              v-if="detailData.supportsRead !== false && !detailData.readFlag"
+              @click="handleMarkRead(detailData, true)"
+            >
+              标记已读
+            </el-button>
+          </div>
+        </section>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="MessageCenter">
 import { computed, getCurrentInstance, onMounted, reactive, ref, toRefs, watch } from 'vue'
+import { Search } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { getMessageDetail, listMessage, markAllMessageRead, markMessageRead } from '@/api/system/message'
+import { approvePurchaseRequest } from '@/api/purchase/request'
+import { confirmMaterialInbound } from '@/api/material/inbound'
 import { parseTime } from '@/utils/ruoyi'
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
 const router = useRouter()
-const PREVIEW_LIMIT = 24
 
 const loading = ref(false)
 const total = ref(0)
 const messageRows = ref([])
-const boardPreviewRows = ref([])
-const unreadPreviewRows = ref([])
 const detailOpen = ref(false)
 const detailData = ref(null)
 const summaryState = reactive({ all: 0, unread: 0, approval: 0, abnormal: 0, business: 0, announcement: 0 })
+const DEFAULT_PAGE_SIZE = 20
 
 const data = reactive({
-  queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, messageType: undefined, readStatus: 'all' }
+  queryParams: { pageNum: 1, pageSize: DEFAULT_PAGE_SIZE, keyword: undefined, messageType: undefined, readStatus: 'all' }
 })
 const { queryParams } = toRefs(data)
 
+const readStatusOptions = [
+  { label: '全部', value: 'all' },
+  { label: '未读', value: 'unread' },
+  { label: '已读', value: 'read' }
+]
+
 const entrySource = computed(() => String(route.query.from || 'default'))
-const messageEntryTag = computed(() => ({
-  workbench: '来自首页工作台',
-  productionDashboard: '来自生产驾驶舱',
-  noticeAdmin: '来自公告管理',
-  repairDetail: '来自整修流程',
-  default: '统一消息入口'
-}[entrySource.value] || '统一消息入口'))
 
 const backEntry = computed(() => {
   if (entrySource.value === 'workbench') return { label: '返回首页工作台', path: '/workbench/overview' }
@@ -229,67 +266,58 @@ const backEntry = computed(() => {
   return null
 })
 
-const unreadInsight = computed(() => ({
-  todo: unreadPreviewRows.value.filter(isRealtimeTodo).length,
-  approval: unreadPreviewRows.value.filter((item) => item.messageType === 'approval').length,
-  abnormal: unreadPreviewRows.value.filter((item) => item.messageType === 'abnormal').length,
-  business: unreadPreviewRows.value.filter((item) => item.messageType === 'business').length,
-  announcement: unreadPreviewRows.value.filter((item) => item.messageType === 'announcement').length
-}))
-
-const summaryCards = computed(() => [
-  { label: '全部消息', value: summaryState.all, active: queryParams.value.readStatus === 'all' && !queryParams.value.messageType, filter: { readStatus: 'all', messageType: undefined } },
-  { label: '未读消息', value: summaryState.unread, active: queryParams.value.readStatus === 'unread', filter: { readStatus: 'unread', messageType: undefined } },
-  { label: '审批消息', value: summaryState.approval, active: queryParams.value.messageType === 'approval', filter: { readStatus: 'all', messageType: 'approval' } },
-  { label: '异常通知', value: summaryState.abnormal, active: queryParams.value.messageType === 'abnormal', filter: { readStatus: 'all', messageType: 'abnormal' } },
-  { label: '业务提醒', value: summaryState.business, active: queryParams.value.messageType === 'business', filter: { readStatus: 'all', messageType: 'business' } },
-  { label: '系统公告', value: summaryState.announcement, active: queryParams.value.messageType === 'announcement', filter: { readStatus: 'all', messageType: 'announcement' } }
+const summaryChips = computed(() => [
+  {
+    key: 'all',
+    label: '全部',
+    value: summaryState.all,
+    active: queryParams.value.readStatus === 'all' && !queryParams.value.messageType,
+    filter: { readStatus: 'all', messageType: undefined }
+  },
+  {
+    key: 'unread',
+    label: '未读',
+    value: summaryState.unread,
+    active: queryParams.value.readStatus === 'unread' && !queryParams.value.messageType,
+    filter: { readStatus: 'unread', messageType: undefined }
+  },
+  {
+    key: 'approval',
+    label: '审批',
+    value: summaryState.approval,
+    active: queryParams.value.messageType === 'approval',
+    filter: { readStatus: 'all', messageType: 'approval' }
+  },
+  {
+    key: 'business',
+    label: '业务',
+    value: summaryState.business,
+    active: queryParams.value.messageType === 'business',
+    filter: { readStatus: 'all', messageType: 'business' }
+  },
+  {
+    key: 'abnormal',
+    label: '异常',
+    value: summaryState.abnormal,
+    active: queryParams.value.messageType === 'abnormal',
+    filter: { readStatus: 'all', messageType: 'abnormal' }
+  },
+  {
+    key: 'announcement',
+    label: '公告',
+    value: summaryState.announcement,
+    active: queryParams.value.messageType === 'announcement',
+    filter: { readStatus: 'all', messageType: 'announcement' }
+  }
 ])
-
-const consoleCards = computed(() => [
-  { key: 'unread', title: '未读清理', badge: `${summaryState.unread}`, description: unreadInsight.value.todo ? `有 ${unreadInsight.value.todo} 条实时待办混在未读里。` : '快速拉出所有未读消息。', actionText: '切到未读模式', tone: 'danger', active: queryParams.value.readStatus === 'unread' && !queryParams.value.messageType, filter: { readStatus: 'unread', messageType: undefined } },
-  { key: 'approval', title: '审批处理', badge: `${summaryState.approval}`, description: unreadInsight.value.approval ? `当前预览到 ${unreadInsight.value.approval} 条未读审批。` : '聚焦审批链路统一处理。', actionText: '进入审批消息', tone: 'warning', active: queryParams.value.messageType === 'approval', filter: { readStatus: 'all', messageType: 'approval' } },
-  { key: 'business', title: '业务推进', badge: `${summaryState.business}`, description: unreadInsight.value.business ? `采购、入库和 BOM 未读 ${unreadInsight.value.business} 条。` : '适合连续推进业务动作。', actionText: '查看业务提醒', tone: 'primary', active: queryParams.value.messageType === 'business', filter: { readStatus: 'all', messageType: 'business' } },
-  { key: 'abnormal', title: '异常响应', badge: `${summaryState.abnormal}`, description: unreadInsight.value.abnormal ? `当前预览到 ${unreadInsight.value.abnormal} 条异常通知。` : '优先处理影响推进节奏的问题。', actionText: '切到异常通知', tone: 'danger', active: queryParams.value.messageType === 'abnormal', filter: { readStatus: 'all', messageType: 'abnormal' } },
-  { key: 'announcement', title: '公告速览', badge: `${summaryState.announcement}`, description: unreadInsight.value.announcement ? `当前预览到 ${unreadInsight.value.announcement} 条未读公告。` : '适合集中浏览制度和通知。', actionText: '查看系统公告', tone: 'success', active: queryParams.value.messageType === 'announcement', filter: { readStatus: 'all', messageType: 'announcement' } },
-  { key: 'all', title: '总览收件箱', badge: `${summaryState.all}`, description: '恢复完整视图，查看当前消息负载。', actionText: '回到全量消息', tone: 'info', active: queryParams.value.readStatus === 'all' && !queryParams.value.messageType, filter: { readStatus: 'all', messageType: undefined } }
-])
-
-const priorityQueue = computed(() => [...unreadPreviewRows.value].sort((left, right) => urgencyScore(right) - urgencyScore(left)).slice(0, 6))
-const sourceGroups = computed(() => {
-  const grouped = boardPreviewRows.value.reduce((accumulator, item) => {
-    const meta = resolveSourceMeta(item)
-    const current = accumulator[meta.key] || { key: meta.key, label: meta.label, filterPatch: meta.filterPatch, previewCount: 0, unreadCount: 0, weight: meta.weight || 0, items: [] }
-    current.previewCount += 1
-    if (!item.readFlag) current.unreadCount += 1
-    current.items.push(item)
-    accumulator[meta.key] = current
-    return accumulator
-  }, {})
-  return Object.values(grouped).map((group) => ({ ...group, items: group.items.sort((left, right) => urgencyScore(right) - urgencyScore(left)).slice(0, 3) }))
-    .sort((left, right) => right.unreadCount - left.unreadCount || right.previewCount - left.previewCount || right.weight - left.weight)
-    .slice(0, 6)
-})
 
 const listLeadText = computed(() => {
-  if (queryParams.value.readStatus === 'unread') return '正在查看未读消息，适合完成第一轮清理和标记。'
-  if (queryParams.value.messageType === 'approval') return '正在查看审批消息，实时待办和待审批单据会优先出现。'
-  if (queryParams.value.messageType === 'business') return '正在查看业务提醒，适合连续推进请购、采购、入库和 BOM 动作。'
-  if (queryParams.value.messageType === 'abnormal') return '正在查看异常通知，建议优先处理影响推进节奏的问题。'
-  if (queryParams.value.messageType === 'announcement') return '正在查看系统公告，适合集中浏览制度和通知变更。'
-  return '当前展示消息中心全量列表，可继续结合搜索和类型筛选定位。'
-})
-
-const messageFocusText = computed(() => {
-  if (entrySource.value === 'productionDashboard') return '当前从生产驾驶舱进入，建议先看异常通知、缺料提醒和待执行消息。'
-  if (entrySource.value === 'workbench') return '当前从首页工作台进入，建议优先清理未读审批消息和关键业务提醒。'
-  if (entrySource.value === 'repairDetail') return '当前从整修流程进入，建议优先查看整修状态变更、审批和验收相关通知。'
-  if (queryParams.value.readStatus === 'unread') return `当前聚焦未读消息，共 ${summaryState.unread} 条。`
-  if (queryParams.value.messageType === 'approval') return `当前聚焦审批消息，共 ${summaryState.approval} 条。`
-  if (queryParams.value.messageType === 'announcement') return `当前聚焦系统公告，共 ${summaryState.announcement} 条。`
-  if (queryParams.value.messageType === 'abnormal') return `当前聚焦异常通知，共 ${summaryState.abnormal} 条。`
-  if (queryParams.value.messageType === 'business') return `当前聚焦业务提醒，共 ${summaryState.business} 条。`
-  return `当前页统一承接业务提醒和系统公告，共 ${summaryState.all} 条消息。`
+  if (queryParams.value.messageType === 'approval') return `当前查看审批留痕，共 ${summaryState.approval} 条。`
+  if (queryParams.value.messageType === 'business') return `当前查看业务留痕，共 ${summaryState.business} 条。`
+  if (queryParams.value.messageType === 'abnormal') return `当前查看异常留痕，共 ${summaryState.abnormal} 条。`
+  if (queryParams.value.messageType === 'announcement') return `当前查看公告留痕，共 ${summaryState.announcement} 条。`
+  if (queryParams.value.readStatus === 'unread') return `当前查看未读消息，共 ${summaryState.unread} 条。`
+  return `统一记录各业务环节的关键动作、审批结果与回跳入口，共 ${summaryState.all} 条。`
 })
 
 const detailContentHtml = computed(() => {
@@ -299,62 +327,67 @@ const detailContentHtml = computed(() => {
   return `<p>${text.replace(/\n/g, '<br />')}</p>`
 })
 
-function formatTime(value) { return parseTime(value) || '-' }
-function isRealtimeTodo(item) { return item?.supportsRead === false || item?.messageSource === 'todo' }
-function messageTypeTag(value) { return { approval: 'warning', abnormal: 'danger', business: 'primary', announcement: 'success', system: 'info' }[value] || 'info' }
+function formatTime(value) {
+  return parseTime(value) || '-'
+}
+
+function messageTypeTag(value) {
+  return { approval: 'warning', abnormal: 'danger', business: 'primary', announcement: 'success', system: 'info' }[value] || 'info'
+}
+
+function operationStatusTag(row = {}) {
+  return {
+    pending: 'warning',
+    approved: 'success',
+    rejected: 'danger',
+    cancelled: 'info',
+    success: 'success'
+  }[row.operationStatus] || 'info'
+}
+
+function fallbackReadStatusLabel(row = {}) {
+  if (row.supportsRead === false) return '待处理'
+  return row.readFlag ? '已读' : '未读'
+}
+
+function displayModuleName(row = {}) {
+  return row.moduleName || resolveSourceMeta(row).label
+}
+
+function displayOperationType(row = {}) {
+  return row.operationTypeLabel || row.messageTypeLabel || '通知'
+}
+
+function displayOperatorName(row = {}) {
+  return row.operatorName || row.createBy || '系统'
+}
+
+function canApproveRow(row = {}) {
+  return ['approve_purchase_request', 'approve_material_inbound'].includes(row.actionCode) && !!row.businessId
+}
 
 function resolveSourceMeta(item = {}) {
-  if (item.messageSource === 'todo') return { key: 'todo', label: '实时待办', tagType: 'warning', hint: '建议直接进入审批列表完成当前节点。', filterPatch: { readStatus: 'all', messageType: 'approval' }, weight: 100 }
-  if (item.messageSource === 'purchase_request') return { key: 'purchase_request', label: '采购申请', tagType: 'warning', hint: '这类消息适合连续处理待审批请购单。', filterPatch: { readStatus: 'all', messageType: 'approval' }, weight: 90 }
-  if (item.messageSource === 'purchase_order') return { key: 'purchase_order', label: '采购订单', tagType: 'primary', hint: '建议尽快确认订单，避免影响后续到货。', filterPatch: { readStatus: 'all', messageType: 'business' }, weight: 80 }
-  if (item.messageSource === 'material_inbound') return { key: 'material_inbound', label: '入库执行', tagType: 'success', hint: '这类消息通常意味着订单已到执行入库环节。', filterPatch: { readStatus: 'all', messageType: 'business' }, weight: 85 }
-  if (item.messageSource === 'bom_pending_purchase') return { key: 'bom_pending_purchase', label: 'BOM 待采购', tagType: 'danger', hint: '建议回到 BOM 页面处理缺料和待采购项。', filterPatch: { readStatus: 'all', messageType: 'business' }, weight: 88 }
-  if (item.messageType === 'announcement') return { key: 'announcement', label: '系统公告', tagType: 'success', hint: '适合集中浏览，不一定需要立刻处理。', filterPatch: { readStatus: 'all', messageType: 'announcement' }, weight: 40 }
-  if (item.messageType === 'abnormal') return { key: 'abnormal', label: '异常通知', tagType: 'danger', hint: '建议优先处理异常和退回问题，避免阻断推进。', filterPatch: { readStatus: 'all', messageType: 'abnormal' }, weight: 92 }
-  if (item.messageType === 'approval') return { key: 'approval', label: '审批提醒', tagType: 'warning', hint: '建议尽快进入对应业务单据，完成审批动作。', filterPatch: { readStatus: 'all', messageType: 'approval' }, weight: 76 }
-  if (item.messageType === 'business') return { key: 'business', label: '业务提醒', tagType: 'primary', hint: '建议回到业务页面继续推进，不要停留在消息页。', filterPatch: { readStatus: 'all', messageType: 'business' }, weight: 70 }
-  return { key: 'system', label: '系统通知', tagType: 'info', hint: '这类消息偏通知型，可根据影响范围安排处理顺序。', filterPatch: { readStatus: 'all', messageType: undefined }, weight: 30 }
+  if (item.messageSource === 'todo') return { label: '审批待办' }
+  if (item.messageSource === 'purchase_request') return { label: '采购申请' }
+  if (item.messageType === 'announcement') return { label: '系统公告' }
+  if (item.messageType === 'abnormal') return { label: '异常处理' }
+  if (item.messageType === 'approval') return { label: '审批消息' }
+  if (item.messageType === 'business') return { label: '业务消息' }
+  return { label: '系统通知' }
 }
 
-function urgencyScore(item) {
-  let score = item?.readFlag ? 0 : 20
-  if (isRealtimeTodo(item)) score += 100
-  if (item?.messageType === 'abnormal') score += 90
-  if (item?.messageSource === 'bom_pending_purchase') score += 86
-  if (item?.messageSource === 'material_inbound') score += 80
-  if (item?.messageType === 'approval') score += 78
-  if (item?.messageSource === 'purchase_order') score += 72
-  if (item?.messageSource === 'purchase_request') score += 68
-  if (item?.messageType === 'business') score += 58
-  if (item?.messageType === 'announcement') score += 28
-  return score
+function normalizeRow(row = {}) {
+  return {
+    ...row,
+    messageKey: `${row.messageSource || 'notice'}-${row.messageId || 0}-${row.operationType || 'default'}`
+  }
 }
-
-function urgencyLabel(item) {
-  if (isRealtimeTodo(item)) return '立即处理'
-  if (item?.messageType === 'abnormal') return '异常优先'
-  if (item?.messageSource === 'bom_pending_purchase') return '缺料推进'
-  if (item?.messageSource === 'material_inbound') return '入库跟进'
-  if (item?.messageType === 'approval') return '审批待办'
-  if (item?.messageType === 'business') return '业务推进'
-  return '常规查看'
-}
-
-function urgencyTagType(item) {
-  if (isRealtimeTodo(item)) return 'warning'
-  if (item?.messageType === 'abnormal' || item?.messageSource === 'bom_pending_purchase') return 'danger'
-  if (item?.messageType === 'approval') return 'warning'
-  if (item?.messageType === 'business') return 'primary'
-  return 'info'
-}
-
-function cardSignalClass(item) { return `signal-${resolveSourceMeta(item).tagType || 'info'}` }
 
 async function getList() {
   loading.value = true
   try {
     const response = await listMessage(queryParams.value)
-    messageRows.value = response?.rows || []
+    messageRows.value = (response?.rows || []).map(normalizeRow)
     total.value = Number(response?.total || 0)
   } finally {
     loading.value = false
@@ -378,20 +411,13 @@ async function refreshSummary() {
   summaryState.announcement = Number(announcementRes?.total || 0)
 }
 
-async function refreshBoard() {
-  const [allPreviewRes, unreadPreviewResData] = await Promise.all([
-    listMessage({ pageNum: 1, pageSize: PREVIEW_LIMIT, readStatus: 'all' }),
-    listMessage({ pageNum: 1, pageSize: PREVIEW_LIMIT, readStatus: 'unread' })
-  ])
-  boardPreviewRows.value = allPreviewRes?.rows || []
-  unreadPreviewRows.value = unreadPreviewResData?.rows || []
+async function refreshPage() {
+  await Promise.all([getList(), refreshSummary()])
 }
-
-async function refreshPage() { await Promise.all([getList(), refreshSummary(), refreshBoard()]) }
 
 async function openDetail(row) {
   const response = await getMessageDetail({ messageSource: row.messageSource || 'notice', messageId: row.messageId })
-  detailData.value = response?.data || row
+  detailData.value = normalizeRow(response?.data || row)
   detailOpen.value = true
   if (detailData.value?.supportsRead !== false && !detailData.value?.readFlag) await handleMarkRead(detailData.value, true)
 }
@@ -401,7 +427,9 @@ async function handleMarkRead(row, silent = false) {
   await markMessageRead({ messageSource: row.messageSource || 'notice', messageId: row.messageId })
   row.readFlag = true
   row.readTime = new Date().toISOString()
-  if (detailData.value?.messageId === row.messageId) detailData.value = { ...detailData.value, readFlag: true, readTime: row.readTime }
+  if (detailData.value?.messageId === row.messageId) {
+    detailData.value = normalizeRow({ ...detailData.value, readFlag: true, readTime: row.readTime })
+  }
   if (!silent) proxy?.$modal?.msgSuccess?.('已标记为已读')
   await refreshPage()
 }
@@ -412,7 +440,16 @@ async function markAllRead() {
   proxy?.$modal?.msgSuccess?.('已全部标记为已读')
 }
 
-function normalizeRouteLocation(row) { return row?.routePath ? { path: row.routePath, query: row.routeQuery || undefined } : null }
+function normalizeRouteLocation(row) {
+  if (!row?.routePath) return null
+  return {
+    path: row.routePath,
+    query: {
+      ...(row.routeQuery || {}),
+      t: Date.now()
+    }
+  }
+}
 
 async function goToSource(row) {
   const location = normalizeRouteLocation(row)
@@ -422,7 +459,26 @@ async function goToSource(row) {
   await router.push(location)
 }
 
-async function handleMessageAction(row) { return row?.routePath ? goToSource(row) : openDetail(row) }
+async function handleApprove(row) {
+  if (!canApproveRow(row)) return
+  try {
+    if (row.actionCode === 'approve_purchase_request') {
+      await ElMessageBox.confirm('是否确认审批通过该采购申请？', '提示', { type: 'warning' })
+      await approvePurchaseRequest(row.businessId)
+    } else if (row.actionCode === 'approve_material_inbound') {
+      await ElMessageBox.confirm('是否确认审批通过该入库申请？', '提示', { type: 'warning' })
+      await confirmMaterialInbound(row.businessId)
+    }
+    if (row.supportsRead !== false && !row.readFlag) {
+      await handleMarkRead(row, true)
+    }
+    detailOpen.value = false
+    proxy?.$modal?.msgSuccess?.('审批成功')
+    await refreshPage()
+  } catch {
+    // 用户取消或审批失败时交由全局请求提示处理
+  }
+}
 
 function handleQuery() {
   queryParams.value.pageNum = 1
@@ -434,11 +490,8 @@ function applyQuickFilter(patch = {}) {
   refreshPage()
 }
 
-function clearQuickFocus() { applyQuickFilter({ readStatus: 'all', messageType: undefined }) }
-
 function resetQuery() {
-  proxy?.resetForm('queryRef')
-  queryParams.value = { pageNum: 1, pageSize: 10, keyword: undefined, messageType: undefined, readStatus: 'all' }
+  queryParams.value = { pageNum: 1, pageSize: DEFAULT_PAGE_SIZE, keyword: undefined, messageType: undefined, readStatus: 'all' }
   refreshPage()
 }
 
@@ -455,10 +508,14 @@ function normalizeLegacyMessageType(value) {
 function applyRouteQuery() {
   const nextQuery = { ...queryParams.value }
   if (route.query.keyword) nextQuery.keyword = String(route.query.keyword)
+  else nextQuery.keyword = undefined
   if (route.query.messageType) nextQuery.messageType = String(route.query.messageType)
   else if (route.query.noticeType) nextQuery.messageType = normalizeLegacyMessageType(String(route.query.noticeType))
+  else nextQuery.messageType = undefined
   if (route.query.readStatus) nextQuery.readStatus = String(route.query.readStatus)
   else if (route.query.status === 'unread') nextQuery.readStatus = 'unread'
+  else nextQuery.readStatus = 'all'
+  nextQuery.pageNum = 1
   queryParams.value = nextQuery
 }
 
@@ -476,7 +533,7 @@ async function handleRouteAutoOpen() {
 }
 
 watch(
-  () => `${route.query.t ?? ''}-${route.query.messageId ?? ''}-${route.query.noticeId ?? ''}-${route.query.autoOpen ?? ''}-${route.query.messageType ?? ''}-${route.query.readStatus ?? ''}-${route.query.from ?? ''}`,
+  () => `${route.query.t ?? ''}-${route.query.messageId ?? ''}-${route.query.noticeId ?? ''}-${route.query.autoOpen ?? ''}-${route.query.messageType ?? ''}-${route.query.readStatus ?? ''}-${route.query.from ?? ''}-${route.query.keyword ?? ''}`,
   async (newValue, oldValue) => {
     if (newValue === oldValue) return
     applyRouteQuery()
@@ -494,263 +551,218 @@ onMounted(async () => {
 
 <style scoped>
 .message-center {
-  --mc-ink: #0f172a;
-  --mc-subtle: #526071;
-  --mc-line: rgba(15, 23, 42, 0.08);
-  --mc-surface: rgba(255, 255, 255, 0.9);
-  --mc-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
-  min-height: calc(100vh - 84px);
-  background:
-    radial-gradient(circle at 0 0, rgba(248, 157, 66, 0.18), transparent 20%),
-    radial-gradient(circle at 100% 0, rgba(14, 116, 144, 0.18), transparent 22%),
-    linear-gradient(180deg, #f8fafc 0%, #eef3f7 48%, #f7f8fb 100%);
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-height: auto;
+  padding-bottom: 8px;
+  background: transparent;
 }
 
-.message-shell,
-.queue-list,
-.domain-panel__list,
-.message-list { display: grid; gap: 16px; }
-
-.hero-card,
-.console-card,
-.queue-card,
-.domain-card,
-.guide-card,
-.message-card {
-  border: 1px solid rgba(255, 255, 255, 0.68);
-  border-radius: 24px;
-  background: var(--mc-surface);
-  box-shadow: var(--mc-shadow);
-  backdrop-filter: blur(12px);
+.message-toolbar,
+.log-panel {
+  border: 1px solid #e5eaf3;
+  border-radius: 12px;
+  background: #fff;
 }
 
-.hero-card {
-  position: relative;
-  overflow: hidden;
-  border: none;
-  background: linear-gradient(135deg, rgba(8, 24, 41, 0.98), rgba(16, 62, 92, 0.94));
-  box-shadow: 0 24px 60px rgba(8, 24, 41, 0.18);
+.message-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 18px;
 }
 
-.hero-card::before,
-.hero-card::after {
-  content: '';
-  position: absolute;
-  border-radius: 50%;
-}
-
-.hero-card::before {
-  inset: auto -10% -45% auto;
-  width: 320px;
-  height: 320px;
-  background: radial-gradient(circle, rgba(248, 157, 66, 0.34) 0%, rgba(248, 157, 66, 0) 72%);
-}
-
-.hero-card::after {
-  inset: -20% auto auto -10%;
-  width: 280px;
-  height: 280px;
-  background: radial-gradient(circle, rgba(94, 234, 212, 0.18) 0%, rgba(94, 234, 212, 0) 74%);
-}
-
-.hero-card :deep(.el-card__body),
-.console-card :deep(.el-card__body),
-.queue-card :deep(.el-card__body),
-.domain-card :deep(.el-card__body),
-.guide-card :deep(.el-card__body) {
-  position: relative;
-  z-index: 1;
-  padding: 24px;
-}
-
-.hero-layout,
-.board-grid { display: grid; gap: 16px; }
-
-.hero-layout { grid-template-columns: minmax(0, 1.5fr) minmax(320px, 0.95fr); }
-.board-grid { grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.9fr); }
-.hero-main { display: flex; flex-direction: column; gap: 14px; }
-.hero-summary,
-.console-grid,
-.domain-grid { display: grid; gap: 12px; }
-.hero-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.console-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.domain-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-
-.hero-eyebrow,
-.hero-focus__label,
-.console-tile__badge {
-  width: fit-content;
-  border-radius: 999px;
-  font-size: 12px;
+.message-toolbar__title {
+  font-size: 22px;
   font-weight: 700;
+  color: #1f2937;
 }
 
-.hero-eyebrow {
-  padding: 6px 12px;
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.86);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.message-toolbar__desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #6b7280;
 }
 
-.hero-title {
-  color: #f8fafc;
-  font-size: 32px;
-  font-weight: 700;
-  font-family: 'Bahnschrift', 'Microsoft YaHei UI', sans-serif;
-  letter-spacing: 0.04em;
-}
-
-.hero-subtitle,
-.hero-focus__text,
-.console-tile__desc,
-.queue-item__desc,
-.domain-panel__item-desc,
-.guide-card__desc,
-.list-header__desc,
-.message-card__content,
-.message-card__hint,
-.detail-content { line-height: 1.75; }
-
-.hero-subtitle { color: rgba(226, 232, 240, 0.84); max-width: 720px; font-size: 14px; }
-.hero-focus {
+.message-toolbar__actions {
   display: flex;
   gap: 10px;
-  align-items: flex-start;
-  padding: 14px 16px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
-.hero-focus__label { padding: 4px 10px; background: rgba(248, 157, 66, 0.16); color: #ffd18f; white-space: nowrap; }
-.hero-focus__text { color: rgba(241, 245, 249, 0.92); font-size: 13px; }
-.hero-actions,
-.guide-card__actions,
-.queue-item__actions,
-.message-card__actions,
-.detail-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 
-.hero-summary__item,
-.console-tile {
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.summary-chip {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px 18px;
-  border-radius: 20px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e5eaf3;
+  border-radius: 12px;
+  background: #fff;
   cursor: pointer;
-  text-align: left;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+  transition: all 0.2s ease;
 }
 
-.hero-summary__item {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
+.summary-chip:hover,
+.summary-chip.active {
+  border-color: #b9cffc;
+  background: #f5f9ff;
 }
 
-.hero-summary__item:hover,
-.hero-summary__item.active,
-.console-tile:hover,
-.console-tile.active { transform: translateY(-2px); }
-
-.hero-summary__item:hover,
-.hero-summary__item.active { border-color: rgba(255, 209, 143, 0.5); background: rgba(255, 255, 255, 0.14); }
-.hero-summary__label { font-size: 12px; color: rgba(226, 232, 240, 0.78); }
-.hero-summary__value { font-size: 28px; font-weight: 700; color: #fff7ed; }
-
-.section-head,
-.queue-item__top,
-.domain-panel__head,
-.message-card__top,
-.message-card__footer,
-.detail-header,
-.list-header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
-
-.section-head__title,
-.guide-card__title,
-.list-header__title { color: var(--mc-ink); font-size: 18px; font-weight: 700; }
-.section-head__desc,
-.queue-count,
-.domain-panel__meta,
-.guide-card__desc,
-.list-header__desc,
-.detail-source { color: var(--mc-subtle); font-size: 13px; }
-
-.console-tile {
-  border: 1px solid var(--mc-line);
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-  color: var(--mc-ink);
+.summary-chip__label {
+  font-size: 13px;
+  color: #4b5563;
+  font-weight: 600;
 }
-.console-tile.active { box-shadow: 0 16px 30px rgba(15, 23, 42, 0.08); }
-.console-tile__badge { min-width: 46px; padding: 5px 10px; }
-.console-tile__title,
-.domain-panel__title { font-size: 16px; font-weight: 700; color: var(--mc-ink); }
-.console-tile__desc,
-.domain-panel__item-desc,
-.guide-card__desc,
-.message-card__hint { color: var(--mc-subtle); font-size: 13px; }
-.console-tile__action { color: #0f3d5c; font-size: 13px; font-weight: 600; }
-.console-tile.primary .console-tile__badge { background: rgba(37, 99, 235, 0.12); color: #1d4ed8; }
-.console-tile.warning .console-tile__badge { background: rgba(245, 158, 11, 0.14); color: #b45309; }
-.console-tile.danger .console-tile__badge { background: rgba(239, 68, 68, 0.12); color: #b42318; }
-.console-tile.success .console-tile__badge { background: rgba(16, 185, 129, 0.12); color: #047857; }
-.console-tile.info .console-tile__badge { background: rgba(100, 116, 139, 0.12); color: #475569; }
 
-.queue-item,
-.domain-panel { padding: 16px; border-radius: 20px; border: 1px solid var(--mc-line); background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%); }
-.queue-item__title,
-.message-card__title,
-.detail-title { color: var(--mc-ink); font-weight: 700; }
-.queue-item__title { font-size: 15px; line-height: 1.6; }
-.queue-item__meta,
-.message-card__meta,
-.detail-meta { display: flex; flex-wrap: wrap; gap: 12px; color: #98a2b3; font-size: 12px; }
+.summary-chip__value {
+  font-size: 20px;
+  color: #2563eb;
+  font-weight: 700;
+}
 
-.domain-panel__item {
+.log-panel {
+  padding: 14px 16px 16px;
+}
+
+.log-panel__table {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.filter-row {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed rgba(15, 23, 42, 0.08);
+  align-items: center;
+  margin-bottom: 12px;
 }
-.domain-panel__item:first-child { padding-top: 0; border-top: none; }
-.domain-panel__item-title { color: var(--mc-ink); font-size: 14px; font-weight: 600; line-height: 1.6; }
-.domain-panel__item-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; white-space: nowrap; }
-.domain-panel__item-time { color: #98a2b3; font-size: 12px; }
 
-.message-card__layout { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 16px; }
-.message-card__signal { border-radius: 999px; background: #cbd5e1; }
-.signal-warning { background: linear-gradient(180deg, #f59e0b 0%, #facc15 100%); }
-.signal-danger { background: linear-gradient(180deg, #ef4444 0%, #fb7185 100%); }
-.signal-primary { background: linear-gradient(180deg, #2563eb 0%, #38bdf8 100%); }
-.signal-success { background: linear-gradient(180deg, #10b981 0%, #34d399 100%); }
-.signal-info { background: linear-gradient(180deg, #64748b 0%, #94a3b8 100%); }
-.message-card__body { display: flex; flex-direction: column; gap: 12px; }
-.message-card__title-wrap { display: flex; align-items: center; gap: 10px; }
-.message-dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.12); }
-.message-card__title { font-size: 18px; line-height: 1.6; }
-.message-card__content,
-.detail-content { color: #344054; }
+.filter-row__left,
+.filter-row__right {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.filter-row__left {
+  flex: 1;
+}
+
+.filter-row__left :deep(.el-input),
+.filter-row__left :deep(.el-select) {
+  width: 220px;
+}
+
+.message-log-table {
+  margin-bottom: 14px;
+  min-width: 1280px;
+}
+
+.status-cell {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.action-cell {
+  display: flex;
+  justify-content: center;
+  gap: 0;
+  flex-wrap: wrap;
+  line-height: 1.2;
+}
+
+.action-link {
+  margin: 0;
+  padding: 0 2px;
+  min-height: auto;
+}
+
+.cell-ellipsis {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.detail-panel__title {
+  color: #1f2937;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.detail-panel__meta,
+.detail-panel__tags,
+.detail-panel__actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.detail-panel__meta {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.detail-panel__content {
+  padding: 14px 16px;
+  border: 1px solid #e5eaf3;
+  border-radius: 10px;
+  background: #f9fafb;
+  color: #374151;
+  line-height: 1.75;
+}
 
 @media (max-width: 1280px) {
-  .hero-layout, .board-grid { grid-template-columns: 1fr; }
-  .domain-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
-@media (max-width: 992px) {
-  .console-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .domain-grid { grid-template-columns: 1fr; }
-  .message-card__top, .message-card__footer, .detail-header { flex-direction: column; }
+@media (max-width: 960px) {
+  .message-toolbar,
+  .filter-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .message-toolbar__actions {
+    justify-content: flex-start;
+  }
 }
 
 @media (max-width: 640px) {
-  .hero-card :deep(.el-card__body),
-  .console-card :deep(.el-card__body),
-  .queue-card :deep(.el-card__body),
-  .domain-card :deep(.el-card__body),
-  .guide-card :deep(.el-card__body) { padding-left: 16px; padding-right: 16px; }
-  .hero-summary, .console-grid { grid-template-columns: 1fr; }
-  .domain-panel__item { flex-direction: column; }
-  .domain-panel__item-side { align-items: flex-start; }
+  .summary-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .filter-row__left :deep(.el-input),
+  .filter-row__left :deep(.el-select) {
+    width: 100%;
+  }
 }
 </style>

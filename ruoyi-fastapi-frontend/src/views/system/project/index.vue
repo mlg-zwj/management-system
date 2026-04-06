@@ -117,14 +117,15 @@
     </div>
 
     <el-table
+      class="project-table"
       v-loading="loading"
       :data="projectList"
       @selection-change="handleSelectionChange"
     >
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="项目编号" align="center" prop="projectNo" width="150" />
+      <el-table-column class-name="project-contract-no-column" label="合同编号" align="center" prop="contractNo" width="170" show-overflow-tooltip />
+      <el-table-column class-name="project-project-no-column" label="项目编号" align="center" prop="projectNo" width="170" show-overflow-tooltip />
       <el-table-column label="项目名称" align="center" prop="projectName" min-width="220" show-overflow-tooltip />
-      <el-table-column label="合同编号" align="center" prop="contractNo" width="150" />
       <el-table-column label="项目类型" align="center" prop="projectType" width="100">
         <template #default="scope">
           <el-tag :type="typeTag(scope.row.projectType)">{{ typeLabel(scope.row.projectType) }}</el-tag>
@@ -147,42 +148,17 @@
           <el-tag :type="statusTag(scope.row.status)">{{ statusLabel(scope.row.status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="当前异常数" align="center" min-width="110">
-        <template #default="scope">
-          <el-tag
-            :type="projectAbnormalCount(scope.row) > 0 ? 'danger' : 'info'"
-            effect="plain"
-            class="clickable-tag"
-            @click.stop="handleOpenProjectRepairSummary(scope.row, 'active')"
-          >
-            {{ projectAbnormalCount(scope.row) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="待处理数" align="center" min-width="110">
-        <template #default="scope">
-          <el-tag
-            :type="projectPendingCount(scope.row) > 0 ? 'warning' : 'success'"
-            effect="plain"
-            class="clickable-tag"
-            @click.stop="handleOpenProjectRepairSummary(scope.row, 'pending')"
-          >
-            {{ projectPendingCount(scope.row) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="开始日期" align="center" prop="startDate" width="120">
+      <el-table-column label="计划开始" align="center" prop="startDate" width="120">
         <template #default="scope">{{ dateText(scope.row.startDate) }}</template>
       </el-table-column>
       <el-table-column label="计划完成" align="center" prop="endDate" width="120">
         <template #default="scope">{{ dateText(scope.row.endDate) }}</template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="240" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click.stop="handleDetail(scope.row)" v-hasPermi="['system:project:query']"></el-button>
           </el-tooltip>
-          <el-button link type="warning" @click.stop="handleViewRepairList(scope.row)">整修单</el-button>
           <el-tooltip content="修改" placement="top">
             <el-button
               link
@@ -276,12 +252,12 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="开始日期" prop="startDate">
+            <el-form-item label="计划开始" prop="startDate">
               <el-date-picker
                 v-model="form.startDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="请选择开始日期"
+                placeholder="请选择计划开始日期"
                 style="width: 100%"
                 clearable
               />
@@ -302,12 +278,12 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="排产完成" prop="productionEndDate">
+            <el-form-item label="实际开始" prop="actualStartDate">
               <el-date-picker
-                v-model="form.productionEndDate"
+                v-model="form.actualStartDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="请选择排产完成日期"
+                placeholder="请选择实际开始日期"
                 style="width: 100%"
                 clearable
               />
@@ -410,7 +386,7 @@ import { useRouter } from 'vue-router'
 import { ArrowDown, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { addRepair as createRepairOrder, getRepairSummary } from '@/api/system/repair'
+import { addRepair as createRepairOrder } from '@/api/system/repair'
 import { addProject, delProject, exportProject, getProject, importProject, listProject, updateProject } from '@/api/system/project'
 import { addContractChange, getContractByNo } from '@/api/system/contract'
 import { parseTime } from '@/utils/ruoyi'
@@ -452,7 +428,6 @@ const title = ref('')
 const total = ref(0)
 const projectList = ref([])
 const projectOptions = ref([])
-const repairSummaryMap = ref({})
 const ids = ref([])
 const rows = ref([])
 const single = ref(true)
@@ -520,7 +495,7 @@ function newForm() {
     status: 1,
     startDate: undefined,
     endDate: undefined,
-    productionEndDate: undefined,
+    actualStartDate: undefined,
     actualEndDate: undefined,
     remark: undefined,
   }
@@ -550,38 +525,6 @@ function handleSelectionChange(selection) {
 
 function handleDetail(row) {
   router.push('/system/project-detail/index/' + row.id)
-}
-
-function handleViewRepairList(row) {
-  router.push({
-    path: '/abnormal/repair',
-    query: {
-      from: 'projectList',
-      projectId: String(row.id),
-      t: String(Date.now()),
-    },
-  })
-}
-
-function handleOpenProjectRepairSummary(row, viewType = 'active') {
-  if (!row?.id) {
-    return
-  }
-  const query = {
-    from: 'projectList',
-    projectId: String(row.id),
-    t: String(Date.now()),
-  }
-  if (viewType === 'pending') {
-    const pendingStatus = projectPendingStatus(summaryOfProject(row))
-    if (pendingStatus !== undefined) {
-      query.status = String(pendingStatus)
-    }
-  }
-  router.push({
-    path: '/abnormal/repair',
-    query,
-  })
 }
 
 function handleAdd() {
@@ -709,7 +652,7 @@ function normalize(source = {}) {
     status: num(source.status) ?? 1,
     startDate: dateOf(source.startDate ?? source.start_date),
     endDate: dateOf(source.endDate ?? source.end_date),
-    productionEndDate: dateOf(source.productionEndDate ?? source.production_end_date),
+    actualStartDate: dateOf(source.actualStartDate ?? source.actual_start_date ?? source.productionEndDate ?? source.production_end_date),
     actualEndDate: dateOf(source.actualEndDate ?? source.actual_end_date),
     remark: source.remark,
   }
@@ -748,15 +691,7 @@ async function promptToOpenRepairList(repairNo) {
         type: 'success',
       }
     )
-    await router.push({
-      path: '/abnormal/repair',
-      query: {
-        from: 'projectList',
-        repairNo,
-        openDetail: '1',
-        t: String(Date.now()),
-      },
-    })
+    await router.push({ path: '/abnormal/repair', query: { repairNo, t: Date.now() } })
   } catch {
     ElMessage.success('发起整修单成功')
   }
@@ -764,42 +699,6 @@ async function promptToOpenRepairList(repairNo) {
 
 function typeLabel(value) {
   return typeOptions.find((item) => item.value === Number(value))?.label || '-'
-}
-
-function summaryOfProject(row) {
-  return repairSummaryMap.value[String(row?.id)] || {
-    activeCount: 0,
-    pendingCount: 0,
-    pendingApprovalCount: 0,
-    processingCount: 0,
-    pendingAcceptanceCount: 0,
-  }
-}
-
-function projectAbnormalCount(row) {
-  return Number(summaryOfProject(row).activeCount || 0)
-}
-
-function projectPendingCount(row) {
-  const summary = summaryOfProject(row)
-  return Number(
-    summary.pendingCount
-      ?? (Number(summary.pendingApprovalCount || 0) + Number(summary.processingCount || 0) + Number(summary.pendingAcceptanceCount || 0))
-      ?? 0
-  )
-}
-
-function projectPendingStatus(summary) {
-  if (Number(summary.pendingApprovalCount || 0) > 0) {
-    return 2
-  }
-  if (Number(summary.processingCount || 0) > 0) {
-    return 3
-  }
-  if (Number(summary.pendingAcceptanceCount || 0) > 0) {
-    return 4
-  }
-  return undefined
 }
 
 function typeTag(value) {
@@ -832,31 +731,12 @@ async function loadProjectOptions() {
   projectOptions.value = res?.rows ?? []
 }
 
-async function loadRepairSummary(rows = []) {
-  const projectIds = rows.map((item) => Number(item.id)).filter((item) => !Number.isNaN(item) && item > 0)
-  if (!projectIds.length) {
-    repairSummaryMap.value = {}
-    return
-  }
-
-  const res = await getRepairSummary({
-    dimension: 'project',
-    ids: projectIds.join(','),
-  })
-  const summaryRows = res?.data ?? []
-  repairSummaryMap.value = summaryRows.reduce((acc, item) => {
-    acc[String(item.entityId)] = item
-    return acc
-  }, {})
-}
-
 async function getList() {
   loading.value = true
   try {
     const res = await listProject(queryParams.value)
     projectList.value = (res?.rows ?? []).map((item) => normalize(item))
     total.value = res?.total ?? 0
-    await loadRepairSummary(projectList.value)
   } finally {
     loading.value = false
   }
@@ -1007,7 +887,9 @@ onMounted(getList)
   font-size: 14px;
 }
 
-.clickable-tag {
-  cursor: pointer;
+.project-table :deep(.project-contract-no-column .cell),
+.project-table :deep(.project-project-no-column .cell) {
+  white-space: nowrap;
+  word-break: normal;
 }
 </style>
