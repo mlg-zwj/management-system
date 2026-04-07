@@ -1,0 +1,635 @@
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from exceptions.exception import ServiceException
+from module_admin.dao.material_dao import MaterialDao
+from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
+from module_admin.entity.vo.material_inbound_vo import MaterialInboundModel
+from module_admin.entity.vo.material_mobile_vo import (
+    MobileBatchOptionQueryModel,
+    MobileMaterialInboundSaveModel,
+    MobileMaterialOptionQueryModel,
+    MobileMaterialOutboundSaveModel,
+    MobileRecentRecordQueryModel,
+)
+from module_admin.service.material_inbound_service import MaterialInboundService
+
+
+class MaterialMobileService:
+    """
+    移动端物料出入库服务层
+    """
+
+    @staticmethod
+    def _normalize_limit(limit: int | None, default: int, maximum: int) -> int:
+        return max(1, min(int(limit or default), maximum))
+
+    @staticmethod
+    def _clean_text(value: str | None) -> str:
+        return (value or '').strip()
+
+    @classmethod
+    def _parse_datetime_value(cls, value: str | None) -> datetime:
+        text_value = cls._clean_text(value)
+        if not text_value:
+            return datetime.now()
+        normalized = text_value.replace('T', ' ').replace('Z', '')
+        try:
+            if len(normalized) == 10:
+                return datetime.strptime(normalized, '%Y-%m-%d')
+            return datetime.fromisoformat(normalized)
+        except ValueError as exc:
+            raise ServiceException(message='日期格式不正确') from exc
+
+    @classmethod
+    async def _ensure_outbound_tables(cls, db: AsyncSession) -> None:
+        await db.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS material_outbound (
+                    id BIGSERIAL PRIMARY KEY,
+                    outbound_no VARCHAR(50) NOT NULL UNIQUE,
+                    warehouse VARCHAR(100),
+                    total_quantity NUMERIC(10, 3) DEFAULT 0,
+                    total_amount NUMERIC(12, 2) DEFAULT 0,
+                    status SMALLINT DEFAULT 1,
+                    purpose VARCHAR(100),
+                    remark TEXT,
+                    created_by BIGINT,
+                    created_by_name VARCHAR(50),
+                    created_at TIMESTAMP DEFAULT now(),
+                    updated_by BIGINT,
+                    updated_at TIMESTAMP
+                )
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS material_outbound_detail (
+                    id BIGSERIAL PRIMARY KEY,
+                    outbound_id BIGINT NOT NULL,
+                    outbound_no VARCHAR(50),
+                    batch_id BIGINT,
+                    batch_no VARCHAR(50),
+                    material_id BIGINT,
+                    material_no VARCHAR(50),
+                    material_name VARCHAR(200),
+                    specification VARCHAR(200),
+                    unit VARCHAR(20),
+                    warehouse VARCHAR(100),
+                    available_quantity NUMERIC(10, 3),
+                    outbound_quantity NUMERIC(10, 3),
+                    unit_price NUMERIC(10, 2),
+                    total_price NUMERIC(12, 2),
+                    remark VARCHAR(500),
+                    created_at TIMESTAMP DEFAULT now(),
+                    updated_at TIMESTAMP
+                )
+                """
+            )
+        )
+        await db.execute(
+            text('CREATE INDEX IF NOT EXISTS idx_material_outbound_date ON material_outbound (created_at DESC)')
+        )
+        await db.execute(
+            text('CREATE INDEX IF NOT EXISTS idx_material_outbound_detail_outbound_id ON material_outbound_detail (outbound_id)')
+        )
+
+    @classmethod
+    async def _generate_outbound_no(cls, db: AsyncSession) -> str:
+        await cls._ensure_outbound_tables(db)
+        today = datetime.now().strftime('%Y%m%d')
+        prefix = f'OUT{today}'
+        result = await db.execute(
+            text(
+                """
+                SELECT outbound_no
+                FROM material_outbound
+                WHERE outbound_no LIKE :prefix_pattern
+                ORDER BY outbound_no DESC
+                LIMIT 1
+                """
+            ),
+            {'prefix_pattern': f'{prefix}%'},
+        )
+        last_no = result.scalar()
+        if last_no:
+            suffix = str(last_no).replace(prefix, '', 1)
+            sequence = int(suffix) + 1 if suffix.isdigit() else 1
+        else:
+            sequence = 1
+        return f'{prefix}{sequence:04d}'
+
+    @classmethod
+    async def get_material_options_services(
+        cls, db: AsyncSession, query: MobileMaterialOptionQueryModel
+    ) -> list[dict[str, Any]]:
+        limit = cls._normalize_limit(query.limit, 20, 100)
+        keyword = cls._clean_text(query.q).lower()
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        material_no AS "materialNo",
+                        material_name AS "materialName",
+                        specification,
+                        unit,
+                        unit_price AS "unitPrice",
+                        stock_quantity AS "stockQuantity",
+                        supplier_name AS "supplierName"
+                    FROM material
+                    WHERE COALESCE(is_deleted, 0) = 0
+                      AND (
+                            :keyword = ''
+                         OR LOWER(material_no) LIKE :keyword_like
+                         OR LOWER(material_name) LIKE :keyword_like
+                         OR LOWER(COALESCE(specification, '')) LIKE :keyword_like
+                      )
+                    ORDER BY stock_quantity DESC NULLS LAST, id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    'keyword': keyword,
+                    'keyword_like': f'%{keyword}%',
+                    'limit': limit,
+                },
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def get_warehouse_options_services(
+        cls, db: AsyncSession, query: MobileMaterialOptionQueryModel
+    ) -> list[dict[str, Any]]:
+        limit = cls._normalize_limit(query.limit, 20, 100)
+        keyword = cls._clean_text(query.q).lower()
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        warehouse_no AS "warehouseNo",
+                        warehouse_name AS "warehouseName",
+                        warehouse_type AS "warehouseType"
+                    FROM warehouse
+                    WHERE COALESCE(is_deleted, 0) = 0
+                      AND COALESCE(status, 1) = 1
+                      AND (
+                            :keyword = ''
+                         OR LOWER(warehouse_no) LIKE :keyword_like
+                         OR LOWER(warehouse_name) LIKE :keyword_like
+                      )
+                    ORDER BY id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    'keyword': keyword,
+                    'keyword_like': f'%{keyword}%',
+                    'limit': limit,
+                },
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def get_batch_options_services(
+        cls, db: AsyncSession, query: MobileBatchOptionQueryModel
+    ) -> list[dict[str, Any]]:
+        limit = cls._normalize_limit(query.limit, 20, 100)
+        keyword = cls._clean_text(query.q).lower()
+        warehouse = cls._clean_text(query.warehouse)
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        batch_no AS "batchNo",
+                        material_id AS "materialId",
+                        material_no AS "materialNo",
+                        material_name AS "materialName",
+                        specification,
+                        unit,
+                        remaining_quantity AS "remainingQuantity",
+                        unit_price AS "unitPrice",
+                        warehouse,
+                        inbound_no AS "inboundNo",
+                        partner_name AS "partnerName"
+                    FROM material_batch
+                    WHERE COALESCE(remaining_quantity, 0) > 0
+                      AND COALESCE(status, 'available') != 'depleted'
+                      AND (:warehouse = '' OR warehouse = :warehouse)
+                      AND (:material_id IS NULL OR material_id = :material_id)
+                      AND (
+                            :keyword = ''
+                         OR LOWER(batch_no) LIKE :keyword_like
+                         OR LOWER(COALESCE(material_no, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(material_name, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(specification, '')) LIKE :keyword_like
+                      )
+                    ORDER BY updated_at DESC NULLS LAST, id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    'warehouse': warehouse,
+                    'material_id': query.material_id,
+                    'keyword': keyword,
+                    'keyword_like': f'%{keyword}%',
+                    'limit': limit,
+                },
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def get_recent_inbound_list_services(
+        cls, db: AsyncSession, query: MobileRecentRecordQueryModel
+    ) -> list[dict[str, Any]]:
+        limit = cls._normalize_limit(query.limit, 10, 50)
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        mi.id,
+                        mi.inbound_no AS "recordNo",
+                        mi.warehouse,
+                        mi.total_quantity AS "totalQuantity",
+                        mi.total_amount AS "totalAmount",
+                        mi.status,
+                        mi.inbound_date AS "recordDate",
+                        mi.remark,
+                        COALESCE(COUNT(mid.id), 0) AS "itemCount",
+                        COALESCE(
+                            string_agg(
+                                COALESCE(mid.material_name, mid.material_no, '-')
+                                || ' x'
+                                || trim(to_char(COALESCE(mid.inbound_quantity, 0), 'FM999999990.###')),
+                                '、'
+                                ORDER BY mid.id
+                            ),
+                            ''
+                        ) AS "detailSummary"
+                    FROM material_inbound mi
+                    LEFT JOIN material_inbound_detail mid ON mid.inbound_id = mi.id
+                    WHERE COALESCE(mi.is_deleted, 0) = 0
+                    GROUP BY mi.id
+                    ORDER BY mi.inbound_date DESC NULLS LAST, mi.id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {'limit': limit},
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def save_mobile_inbound_services(
+        cls,
+        db: AsyncSession,
+        payload: MobileMaterialInboundSaveModel,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> dict[str, Any]:
+        warehouse = cls._clean_text(payload.warehouse)
+        if not warehouse:
+            raise ServiceException(message='入库仓库不能为空')
+        if not payload.detail_list:
+            raise ServiceException(message='请至少选择一条入库明细')
+
+        detail_list: list[MaterialInboundDetailModel] = []
+        supplier_name = cls._clean_text(payload.partner_name)
+        for item in payload.detail_list:
+            quantity = float(item.inbound_quantity or 0)
+            if quantity <= 0:
+                raise ServiceException(message='入库数量必须大于 0')
+            material = await MaterialDao.get_by_id(db, int(item.material_id))
+            if not material:
+                raise ServiceException(message=f'物料不存在: {item.material_id}')
+            if not supplier_name and material.supplier_name:
+                supplier_name = material.supplier_name
+            unit_price = float(item.unit_price if item.unit_price is not None else (material.unit_price or 0))
+            detail_list.append(
+                MaterialInboundDetailModel(
+                    material_id=int(material.id),
+                    material_no=material.material_no,
+                    material_name=material.material_name,
+                    specification=material.specification,
+                    unit=material.unit,
+                    order_quantity=quantity,
+                    inbound_quantity=quantity,
+                    qualified_quantity=quantity,
+                    unqualified_quantity=0,
+                    unit_price=unit_price,
+                    total_price=round(quantity * unit_price, 2),
+                    inspect_result=1,
+                    remark=cls._clean_text(item.remark) or None,
+                )
+            )
+
+        inbound_model = MaterialInboundModel(
+            inbound_type=3,
+            status=1,
+            inbound_date=cls._parse_datetime_value(payload.inbound_date),
+            warehouse=warehouse,
+            partner_name=supplier_name or None,
+            inspector_id=user_id,
+            inspector_name=cls._clean_text(user_name) or None,
+            inspect_time=datetime.now(),
+            inspect_result=1,
+            remark=cls._clean_text(payload.remark) or None,
+            created_by=user_id,
+            detail_list=detail_list,
+        )
+
+        db_material_inbound = await MaterialInboundService.add_material_inbound_services(db, inbound_model)
+        return {
+            'success': True,
+            'id': db_material_inbound.id,
+            'recordNo': inbound_model.inbound_no or db_material_inbound.inbound_no,
+        }
+
+    @classmethod
+    async def get_recent_outbound_list_services(
+        cls, db: AsyncSession, query: MobileRecentRecordQueryModel
+    ) -> list[dict[str, Any]]:
+        await cls._ensure_outbound_tables(db)
+        limit = cls._normalize_limit(query.limit, 10, 50)
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        mo.id,
+                        mo.outbound_no AS "recordNo",
+                        mo.warehouse,
+                        mo.total_quantity AS "totalQuantity",
+                        mo.total_amount AS "totalAmount",
+                        mo.status,
+                        mo.outbound_date AS "recordDate",
+                        mo.purpose,
+                        mo.remark,
+                        COALESCE(COUNT(mod.id), 0) AS "itemCount",
+                        COALESCE(
+                            string_agg(
+                                COALESCE(mod.material_name, mod.material_no, '-')
+                                || ' x'
+                                || trim(to_char(COALESCE(mod.outbound_quantity, 0), 'FM999999990.###')),
+                                '、'
+                                ORDER BY mod.id
+                            ),
+                            ''
+                        ) AS "detailSummary"
+                    FROM material_outbound mo
+                    LEFT JOIN material_outbound_detail mod ON mod.outbound_id = mo.id
+                    GROUP BY mo.id
+                    ORDER BY mo.outbound_date DESC NULLS LAST, mo.id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {'limit': limit},
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def save_mobile_outbound_services(
+        cls,
+        db: AsyncSession,
+        payload: MobileMaterialOutboundSaveModel,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> dict[str, Any]:
+        from module_admin.service.bom_service import BomService
+
+        await cls._ensure_outbound_tables(db)
+
+        warehouse = cls._clean_text(payload.warehouse)
+        if not warehouse:
+            raise ServiceException(message='出库仓库不能为空')
+        if not payload.detail_list:
+            raise ServiceException(message='请至少选择一条出库明细')
+
+        seen_batch_ids: set[int] = set()
+        outbound_lines: list[dict[str, Any]] = []
+        affected_material_ids: set[int] = set()
+        total_quantity = 0.0
+        total_amount = 0.0
+
+        for item in payload.detail_list:
+            batch_id = int(item.batch_id)
+            if batch_id in seen_batch_ids:
+                raise ServiceException(message='同一批次请只保留一条明细')
+            seen_batch_ids.add(batch_id)
+
+            quantity = float(item.outbound_quantity or 0)
+            if quantity <= 0:
+                raise ServiceException(message='出库数量必须大于 0')
+
+            batch_row = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT
+                            id,
+                            batch_no,
+                            material_id,
+                            material_no,
+                            material_name,
+                            specification,
+                            unit,
+                            remaining_quantity,
+                            unit_price,
+                            warehouse,
+                            status
+                        FROM material_batch
+                        WHERE id = :batch_id
+                        FOR UPDATE
+                        """
+                    ),
+                    {'batch_id': batch_id},
+                )
+            ).mappings().first()
+
+            if not batch_row:
+                raise ServiceException(message=f'批次不存在: {batch_id}')
+            available_quantity = float(batch_row.get('remaining_quantity') or 0)
+            if available_quantity <= 0:
+                raise ServiceException(message=f'批次库存不足: {batch_row.get("batch_no") or batch_id}')
+            if cls._clean_text(batch_row.get('warehouse')) and cls._clean_text(batch_row.get('warehouse')) != warehouse:
+                raise ServiceException(message=f'批次[{batch_row.get("batch_no")}]不在所选仓库中')
+            if quantity > available_quantity:
+                raise ServiceException(message=f'批次[{batch_row.get("batch_no")}]出库数量不能超过可用库存')
+
+            unit_price = float(batch_row.get('unit_price') or 0)
+            total_price = round(quantity * unit_price, 2)
+            outbound_lines.append(
+                {
+                    'batch_id': batch_id,
+                    'batch_no': batch_row.get('batch_no'),
+                    'material_id': batch_row.get('material_id'),
+                    'material_no': batch_row.get('material_no'),
+                    'material_name': batch_row.get('material_name'),
+                    'specification': batch_row.get('specification'),
+                    'unit': batch_row.get('unit'),
+                    'warehouse': warehouse,
+                    'available_quantity': available_quantity,
+                    'outbound_quantity': round(quantity, 3),
+                    'unit_price': unit_price,
+                    'total_price': total_price,
+                    'remark': cls._clean_text(item.remark) or None,
+                    'new_remaining_quantity': round(available_quantity - quantity, 3),
+                }
+            )
+            if batch_row.get('material_id') is not None:
+                affected_material_ids.add(int(batch_row.get('material_id')))
+            total_quantity += quantity
+            total_amount += total_price
+
+        outbound_no = await cls._generate_outbound_no(db)
+        outbound_date = cls._parse_datetime_value(payload.outbound_date)
+        header_row = (
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO material_outbound
+                        (
+                            outbound_no,
+                            warehouse,
+                            total_quantity,
+                            total_amount,
+                            status,
+                            purpose,
+                            remark,
+                            created_by,
+                            created_by_name,
+                            created_at
+                        )
+                    VALUES
+                        (
+                            :outbound_no,
+                            :warehouse,
+                            :total_quantity,
+                            :total_amount,
+                            1,
+                            :purpose,
+                            :remark,
+                            :created_by,
+                            :created_by_name,
+                            :created_at
+                        )
+                    RETURNING id
+                    """
+                ),
+                {
+                    'outbound_no': outbound_no,
+                    'warehouse': warehouse,
+                    'total_quantity': round(total_quantity, 3),
+                    'total_amount': round(total_amount, 2),
+                    'purpose': cls._clean_text(payload.purpose) or None,
+                    'remark': cls._clean_text(payload.remark) or None,
+                    'created_by': user_id,
+                    'created_by_name': cls._clean_text(user_name) or None,
+                    'created_at': outbound_date,
+                },
+            )
+        ).mappings().first()
+
+        outbound_id = header_row.get('id') if header_row else None
+        if outbound_id is None:
+            raise ServiceException(message='出库单创建失败')
+
+        for line in outbound_lines:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO material_outbound_detail
+                        (
+                            outbound_id,
+                            outbound_no,
+                            batch_id,
+                            batch_no,
+                            material_id,
+                            material_no,
+                            material_name,
+                            specification,
+                            unit,
+                            warehouse,
+                            available_quantity,
+                            outbound_quantity,
+                            unit_price,
+                            total_price,
+                            remark,
+                            created_at
+                        )
+                    VALUES
+                        (
+                            :outbound_id,
+                            :outbound_no,
+                            :batch_id,
+                            :batch_no,
+                            :material_id,
+                            :material_no,
+                            :material_name,
+                            :specification,
+                            :unit,
+                            :warehouse,
+                            :available_quantity,
+                            :outbound_quantity,
+                            :unit_price,
+                            :total_price,
+                            :remark,
+                            :created_at
+                        )
+                    """
+                ),
+                {
+                    **line,
+                    'outbound_id': outbound_id,
+                    'outbound_no': outbound_no,
+                    'created_at': outbound_date,
+                },
+            )
+            await db.execute(
+                text(
+                    """
+                    UPDATE material_batch
+                    SET remaining_quantity = :remaining_quantity,
+                        status = :status,
+                        updated_at = now()
+                    WHERE id = :batch_id
+                    """
+                ),
+                {
+                    'batch_id': line['batch_id'],
+                    'remaining_quantity': max(line['new_remaining_quantity'], 0),
+                    'status': 'depleted' if line['new_remaining_quantity'] <= 0 else 'available',
+                },
+            )
+
+        await MaterialInboundService._refresh_material_stock(db, affected_material_ids)
+        await BomService.sync_bom_and_mold_material_complete_by_material_ids(
+            db,
+            affected_material_ids,
+            updated_by=user_id,
+        )
+        await db.commit()
+
+        return {
+            'success': True,
+            'id': outbound_id,
+            'recordNo': outbound_no,
+            'totalQuantity': round(total_quantity, 3),
+            'totalAmount': round(total_amount, 2),
+        }

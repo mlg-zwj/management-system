@@ -185,7 +185,7 @@ class WorkOrderService:
                         unqualified_quantity=0,
                         status=0,
                         priority=mold.priority or 3,
-                        plan_hours=float(operation.hours) if operation.hours is not None else 0,
+                        plan_hours=float(operation.standard_time) if operation.standard_time is not None else 0,
                         required_end_time=mold.planned_end_time,
                         progress=0,
                         source_type='part_process',
