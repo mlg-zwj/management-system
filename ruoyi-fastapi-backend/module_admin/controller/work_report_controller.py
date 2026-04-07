@@ -12,6 +12,9 @@ from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import PageResponseModel, ResponseBaseModel, DynamicResponseModel
 from module_admin.entity.vo.work_report_vo import (
+    MobileWorkReportListQueryModel,
+    MobileWorkReportOrderQueryModel,
+    MobileWorkReportSaveModel,
     WorkReportModel,
     WorkReportPageQueryModel,
     DeleteWorkReportModel,
@@ -103,3 +106,55 @@ async def query_detail_work_report(
     work_report = await WorkReportService.get_work_report_detail_services(query_db, work_report_id)
     logger.info('获取报工记录详情成功')
     return ResponseUtil.success(data=work_report)
+
+
+@work_report_controller.get(
+    '/mobile/list',
+    summary='移动端报工记录列表接口',
+    description='用于 uni-app 报工页获取最近报工记录',
+)
+async def get_mobile_work_report_list(
+    request: Request,
+    query: Annotated[MobileWorkReportListQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await WorkReportService.get_mobile_work_report_list_services(query_db, query.limit)
+    logger.info('获取移动端报工记录列表成功')
+    return ResponseUtil.success(rows=rows)
+
+
+@work_report_controller.get(
+    '/mobile/orders',
+    summary='移动端报工工单候选列表接口',
+    description='用于 uni-app 报工页搜索工单引用',
+)
+async def get_mobile_work_report_orders(
+    request: Request,
+    query: Annotated[MobileWorkReportOrderQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await WorkReportService.get_mobile_work_report_order_options_services(query_db, query.q, query.limit)
+    logger.info('获取移动端报工工单候选列表成功')
+    return ResponseUtil.success(rows=rows)
+
+
+@work_report_controller.post(
+    '/mobile/save',
+    summary='移动端报工提交接口',
+    description='用于 uni-app 报工页提交开始、进度和完工报工',
+)
+async def save_mobile_work_report(
+    request: Request,
+    payload: MobileWorkReportSaveModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    try:
+        operator_name = current_user.user.nick_name or current_user.user.user_name or str(current_user.user.user_id)
+        result = await WorkReportService.save_mobile_work_report_services(query_db, payload, operator_name)
+        logger.info('移动端报工提交成功')
+        return ResponseUtil.success(msg='报工成功', dict_content=result)
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'移动端报工提交失败: {e}')
+        return ResponseUtil.error(msg=f'报工失败: {str(e)}')

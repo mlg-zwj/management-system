@@ -86,7 +86,7 @@ class ProcessDao:
     @classmethod
     async def get_process_operations(cls, db: AsyncSession, process_id: int) -> list[ProcessOperationModel]:
         query = (
-            select(ProcessOperation, Operation.operation_no, Operation.operation_name)
+            select(ProcessOperation, Operation.operation_no, Operation.name)
             .join(Operation, ProcessOperation.operation_id == Operation.id)
             .where(ProcessOperation.process_id == process_id, ProcessOperation.is_deleted == 0)
             .order_by(ProcessOperation.sequence.asc(), ProcessOperation.id.asc())
@@ -116,8 +116,8 @@ class ProcessDao:
                     process_id=process_id,
                     operation_id=operation.operation_id,
                     sequence=operation.sequence,
-                    hours=operation.hours,
-                    is_outsourceable=operation.is_outsourceable,
+                    hours=operation.standard_time,
+                    is_outsourced=operation.is_outsourced,
                     workstation=operation.workstation,
                     equipment_type_id=operation.equipment_type_id,
                     jigs_tools=operation.jigs_tools,
