@@ -117,14 +117,15 @@
     </div>
 
     <el-table
+      class="project-table"
       v-loading="loading"
       :data="projectList"
       @selection-change="handleSelectionChange"
     >
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="项目编号" align="center" prop="projectNo" width="150" />
+      <el-table-column class-name="project-contract-no-column" label="合同编号" align="center" prop="contractNo" width="170" show-overflow-tooltip />
+      <el-table-column class-name="project-project-no-column" label="项目编号" align="center" prop="projectNo" width="170" show-overflow-tooltip />
       <el-table-column label="项目名称" align="center" prop="projectName" min-width="220" show-overflow-tooltip />
-      <el-table-column label="合同编号" align="center" prop="contractNo" width="150" />
       <el-table-column label="项目类型" align="center" prop="projectType" width="100">
         <template #default="scope">
           <el-tag :type="typeTag(scope.row.projectType)">{{ typeLabel(scope.row.projectType) }}</el-tag>
@@ -147,7 +148,7 @@
           <el-tag :type="statusTag(scope.row.status)">{{ statusLabel(scope.row.status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="开始日期" align="center" prop="startDate" width="120">
+      <el-table-column label="计划开始" align="center" prop="startDate" width="120">
         <template #default="scope">{{ dateText(scope.row.startDate) }}</template>
       </el-table-column>
       <el-table-column label="计划完成" align="center" prop="endDate" width="120">
@@ -251,12 +252,12 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="开始日期" prop="startDate">
+            <el-form-item label="计划开始" prop="startDate">
               <el-date-picker
                 v-model="form.startDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="请选择开始日期"
+                placeholder="请选择计划开始日期"
                 style="width: 100%"
                 clearable
               />
@@ -277,12 +278,12 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="排产完成" prop="productionEndDate">
+            <el-form-item label="实际开始" prop="actualStartDate">
               <el-date-picker
-                v-model="form.productionEndDate"
+                v-model="form.actualStartDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="请选择排产完成日期"
+                placeholder="请选择实际开始日期"
                 style="width: 100%"
                 clearable
               />
@@ -494,7 +495,7 @@ function newForm() {
     status: 1,
     startDate: undefined,
     endDate: undefined,
-    productionEndDate: undefined,
+    actualStartDate: undefined,
     actualEndDate: undefined,
     remark: undefined,
   }
@@ -651,7 +652,7 @@ function normalize(source = {}) {
     status: num(source.status) ?? 1,
     startDate: dateOf(source.startDate ?? source.start_date),
     endDate: dateOf(source.endDate ?? source.end_date),
-    productionEndDate: dateOf(source.productionEndDate ?? source.production_end_date),
+    actualStartDate: dateOf(source.actualStartDate ?? source.actual_start_date ?? source.productionEndDate ?? source.production_end_date),
     actualEndDate: dateOf(source.actualEndDate ?? source.actual_end_date),
     remark: source.remark,
   }
@@ -884,5 +885,11 @@ onMounted(getList)
   margin-top: 12px;
   color: #606266;
   font-size: 14px;
+}
+
+.project-table :deep(.project-contract-no-column .cell),
+.project-table :deep(.project-project-no-column .cell) {
+  white-space: nowrap;
+  word-break: normal;
 }
 </style>

@@ -50,7 +50,7 @@ class AiModelDao:
                 AiModels.status == query_object.status if query_object.status else True,
                 data_scope_sql,
             )
-            .order_by(AiModels.model_sort)
+            .order_by(AiModels.model_id)
         )
         ai_model_list: PageModel | list[dict[str, Any]] = await PageUtil.paginate(
             db, query, query_object.page_num, query_object.page_size, is_page

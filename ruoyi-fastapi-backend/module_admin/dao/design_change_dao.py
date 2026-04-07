@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -21,6 +21,20 @@ class DesignChangeDao:
         """
         design_change_info = (await db.execute(select(DesignChange).where(DesignChange.id == design_change_id))).scalars().first()
         return design_change_info
+
+    @classmethod
+    async def get_design_change_by_change_no(cls, db: AsyncSession, change_no: str) -> DesignChange | None:
+        if not change_no:
+            return None
+        design_change_info = (
+            await db.execute(select(DesignChange).where(DesignChange.change_no == change_no, DesignChange.is_deleted == 0))
+        ).scalars().first()
+        return design_change_info
+
+    @classmethod
+    async def get_max_change_no(cls, db: AsyncSession, date_str: str) -> int:
+        result = await db.execute(select(func.count('*')).where(DesignChange.change_no.like(f'EC{date_str}%')))
+        return result.scalar() or 0
 
     @classmethod
     async def get_design_change_list(

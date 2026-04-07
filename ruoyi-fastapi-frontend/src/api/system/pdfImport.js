@@ -88,6 +88,21 @@ export function uploadExcel(file, onProgress) {
   })
 }
 
+// 将聊天附件中的Excel文件准备到导入目录
+export function prepareChatExcelAttachment(attachmentPath) {
+  const formData = new FormData()
+  formData.append('attachment_path', attachmentPath)
+
+  return request({
+    url: '/system/contract/pdf/excel/prepare-chat-attachment',
+    method: 'post',
+    data: formData,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
 // 预览Excel文件内容
 export function previewExcel(filename) {
   return request({

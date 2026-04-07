@@ -65,19 +65,22 @@
       <el-col :span="1.5">
         <el-button type="warning" plain icon="Promotion" @click="handleLaunchRepair()" v-hasPermi="['system:repair:add']">发起整修</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="Position" @click="handleLaunchDesignChange()" v-hasPermi="['system:designChange:add']">发起设变</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
-    <el-table v-loading="loading" :data="moldList" @selection-change="handleSelectionChange">
+    <el-table class="mold-table" v-loading="loading" :data="moldList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="项目编号" align="center" prop="projectNo" width="150" />
-      <el-table-column label="模具编号" align="center" prop="moldNo" width="150" />
-      <el-table-column label="模具名称" align="center" prop="moldName" min-width="200" :show-overflow-tooltip="true" />
-      <el-table-column label="模具类型" align="center" prop="moldType" width="120" />
-      <el-table-column label="穴数" align="center" prop="cavityNum" width="80" />
-      <el-table-column label="材质" align="center" prop="material" width="100" />
-      <el-table-column label="数量" align="center" prop="quantity" width="70" />
-      <el-table-column label="状态" align="center" prop="status" width="100">
+      <el-table-column class-name="mold-project-no-column" label="项目编号" align="center" prop="projectNo" width="168" show-overflow-tooltip />
+      <el-table-column label="模具编号" align="center" prop="moldNo" width="136" show-overflow-tooltip />
+      <el-table-column label="模具名称" align="center" prop="moldName" min-width="128" :show-overflow-tooltip="true" />
+      <el-table-column label="模具类型" align="center" prop="moldType" width="96" show-overflow-tooltip />
+      <el-table-column label="穴数" align="center" prop="cavityNum" width="68" />
+      <el-table-column label="材质" align="center" prop="material" width="88" show-overflow-tooltip />
+      <el-table-column label="数量" align="center" prop="quantity" width="60" />
+      <el-table-column label="状态" align="center" prop="status" width="88">
         <template #default="scope">
           <el-tag v-if="scope.row.status == null || scope.row.status === '' || scope.row.status === 'designing' || scope.row.status === '0' || scope.row.status === 0 || scope.row.status === '设计中'" type="primary">设计中</el-tag>
           <el-tag v-else-if="scope.row.status === 'machining' || scope.row.status === '1' || scope.row.status === 1 || scope.row.status === '加工中'" type="warning">加工中</el-tag>
@@ -86,14 +89,14 @@
           <el-tag v-else type="info">{{ scope.row.status }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="优先级" align="center" prop="priority" width="80" />
-      <el-table-column label="计划开始" align="center" prop="plannedStartTime" width="120">
+      <el-table-column label="优先级" align="center" prop="priority" width="68" />
+      <el-table-column label="计划开始" align="center" prop="plannedStartTime" width="108">
         <template #default="scope">{{ dateText(scope.row.plannedStartTime) }}</template>
       </el-table-column>
-      <el-table-column label="计划完成" align="center" prop="plannedEndTime" width="120">
+      <el-table-column label="计划完成" align="center" prop="plannedEndTime" width="108">
         <template #default="scope">{{ dateText(scope.row.plannedEndTime) }}</template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="140" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click.stop="handleDetail(scope.row)" v-hasPermi="['system:mold:query']"></el-button>
@@ -250,13 +253,13 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="实际完成" prop="actualEndTime">
-              <el-date-picker v-model="form.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
+            <el-form-item label="实际开始" prop="actualStartTime">
+              <el-date-picker v-model="form.actualStartTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="生产完成" prop="productionEndTime">
-              <el-date-picker v-model="form.productionEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
+            <el-form-item label="实际完成" prop="actualEndTime">
+              <el-date-picker v-model="form.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
             </el-form-item>
           </el-col>
         </el-row>
@@ -272,22 +275,6 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="发起整修单" v-model="launchRepairOpen" width="520px" append-to-body>
-      <el-form ref="launchRepairRef" :model="launchRepairForm" :rules="launchRepairRules" label-width="100px">
-        <el-form-item label="模具" prop="moldId">
-          <el-select v-model="launchRepairForm.moldId" placeholder="请选择模具" style="width: 100%" clearable filterable>
-            <el-option v-for="item in moldOptions" :key="item.id" :label="moldOptionLabel(item)" :value="item.id" />
-          </el-select>
-        </el-form-item>
-        <el-alert title="确定后会新增一条整修单，并可直接跳转到整修单列表查看刚创建的数据。" type="info" :closable="false" show-icon />
-      </el-form>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button type="primary" @click="submitLaunchRepair">确定</el-button>
-          <el-button @click="cancelLaunchRepair">取消</el-button>
-        </div>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -297,16 +284,13 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { addMold, delMold, getMold, listMold, updateMold } from "@/api/system/mold";
 import { listProject } from "@/api/system/project";
-import { addRepair as createRepairOrder } from "@/api/system/repair";
 import { parseTime } from "@/utils/ruoyi";
 
 const { proxy } = getCurrentInstance();
 
 const moldList = ref([]);
-const moldOptions = ref([]);
 const projectOptions = ref([]);
 const open = ref(false);
-const launchRepairOpen = ref(false);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref([]);
@@ -319,11 +303,9 @@ const router = useRouter();
 
 const queryRef = ref();
 const moldRef = ref();
-const launchRepairRef = ref();
 
 const queryParams = ref(newQuery());
 const form = ref(newForm());
-const launchRepairForm = ref(newLaunchRepairForm());
 
 const statusOptions = [
   { label: "设计中", value: "designing" },
@@ -337,10 +319,6 @@ const rules = {
   moldNo: [{ required: true, message: "模具编号不能为空", trigger: "blur" }],
   moldName: [{ required: true, message: "模具名称不能为空", trigger: "blur" }],
   status: [{ required: true, message: "状态不能为空", trigger: "change" }],
-};
-
-const launchRepairRules = {
-  moldId: [{ required: true, message: "请选择模具", trigger: "change" }],
 };
 
 const selectedProjectNo = computed(() => {
@@ -376,8 +354,8 @@ function newForm() {
     status: "designing",
     plannedStartTime: undefined,
     plannedEndTime: undefined,
+    actualStartTime: undefined,
     actualEndTime: undefined,
-    productionEndTime: undefined,
     priority: undefined,
     assemblyStatus: undefined,
     isComplete: undefined,
@@ -437,6 +415,10 @@ function handleSelectionChange(selection) {
   ids.value = selection.map((item) => item.id);
   single.value = selection.length !== 1;
   multiple.value = selection.length === 0;
+}
+
+function getSelectedMold(row) {
+  return row || rows.value[0] || moldList.value.find((item) => String(item.id) === String(ids.value[0]));
 }
 
 /** 修改按钮操作 */
@@ -541,8 +523,8 @@ function reset() {
     isOutsourced: 0,
     plannedStartTime: undefined,
     plannedEndTime: undefined,
+    actualStartTime: undefined,
     actualEndTime: undefined,
-    productionEndTime: undefined,
     priority: undefined,
     assemblyStatus: undefined,
     isComplete: undefined,
@@ -552,12 +534,6 @@ function reset() {
     outsourceSupplierName: undefined,
     outsourceId: undefined,
     description: undefined,
-  };
-}
-
-function newLaunchRepairForm() {
-  return {
-    moldId: undefined,
   };
 }
 
@@ -594,8 +570,8 @@ function normalize(src = {}) {
     status: src.status ?? "designing",
     plannedStartTime: dateOf(src.plannedStartTime ?? src.planned_start_time),
     plannedEndTime: dateOf(src.plannedEndTime ?? src.planned_end_time),
+    actualStartTime: dateOf(src.actualStartTime ?? src.actual_start_time ?? src.productionEndTime ?? src.production_end_time),
     actualEndTime: dateOf(src.actualEndTime ?? src.actual_end_time),
-    productionEndTime: dateOf(src.productionEndTime ?? src.production_end_time),
     priority: num(src.priority),
     assemblyStatus: num(src.assemblyStatus ?? src.assembly_status),
     isComplete: num(src.isComplete ?? src.is_complete),
@@ -650,23 +626,21 @@ function moldOptionLabel(item) {
   return [projectNo, moldNo, moldName].filter(Boolean).join(" / ") || `ID:${item?.id}`;
 }
 
-function generateRepairNo() {
-  const now = new Date();
-  const pad = (value, length = 2) => String(value).padStart(length, "0");
-  return `RJ${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}${pad(now.getMilliseconds(), 3)}`;
-}
-
-async function promptToOpenRepairList(repairNo) {
-  try {
-    await ElMessageBox.confirm("整修单创建成功，是否立即跳转到整修单列表查看？", "提示", {
-      confirmButtonText: "去查看",
-      cancelButtonText: "留在当前页",
-      type: "success",
-    });
-    await router.push({ path: "/abnormal/repair", query: { repairNo, t: Date.now() } });
-  } catch {
-    ElMessage.success("整修单创建成功");
+function handleLaunchDesignChange() {
+  const pickedRow = getSelectedMold();
+  if (!pickedRow?.id) {
+    ElMessage.warning("请选择一条模具数据");
+    return;
   }
+  router.push({
+    path: "/designChange/apply",
+    query: {
+      moldId: pickedRow.id,
+      moldNo: pickedRow.moldNo,
+      moldName: pickedRow.moldName,
+      changeType: 2,
+    },
+  });
 }
 
 async function loadProjectOptions() {
@@ -674,19 +648,9 @@ async function loadProjectOptions() {
   projectOptions.value = res?.rows ?? [];
 }
 
-async function loadMoldOptions() {
-  const res = await listMold({ pageNum: 1, pageSize: 1000 });
-  moldOptions.value = res?.rows ?? [];
-}
-
 function resetForm() {
   moldRef.value?.resetFields();
   form.value = newForm();
-}
-
-function resetLaunchRepairForm() {
-  launchRepairRef.value?.resetFields();
-  launchRepairForm.value = newLaunchRepairForm();
 }
 
 // function handleAdd() {
@@ -728,13 +692,30 @@ function handleProjectChange(value) {
 }
 
 async function handleLaunchRepair(row) {
-  resetLaunchRepairForm();
-  await loadMoldOptions();
-  const selectedMoldId = num(row?.id ?? ids.value[0]);
-  if (selectedMoldId) {
-    launchRepairForm.value.moldId = selectedMoldId;
+  const pickedRow = getSelectedMold(row);
+  if (!pickedRow?.id) {
+    ElMessage.warning("请选择一条模具数据");
+    return;
   }
-  launchRepairOpen.value = true;
+  const projectId = num(pickedRow.projectId ?? pickedRow.project_id);
+  if (!projectId) {
+    ElMessage.warning("当前模具未关联项目，无法发起整修");
+    return;
+  }
+  await router.push({
+    path: "/abnormal/repair",
+    query: {
+      create: "1",
+      t: Date.now(),
+      targetLevel: "2",
+      projectId: String(projectId),
+      moldId: String(pickedRow.id),
+      abnormalStage: "1",
+      abnormalDesc: "由模具管理页面发起的整修单",
+      priority: "1",
+      repairLevel: "1",
+    },
+  });
 }
 
 function handleDelete(row) {
@@ -776,36 +757,13 @@ function getProjectOptions() {
 }
 
 getProjectOptions();
-function cancelLaunchRepair() {
-  launchRepairOpen.value = false;
-  resetLaunchRepairForm();
-}
-
-function submitLaunchRepair() {
-  launchRepairRef.value?.validate(async (valid) => {
-    if (!valid) return;
-    const selectedMold = moldOptions.value.find((item) => String(item.id) === String(launchRepairForm.value.moldId));
-    if (!selectedMold?.projectId && !selectedMold?.project_id) {
-      ElMessage.warning("当前模具未关联项目，无法发起整修");
-      return;
-    }
-    const repairNo = generateRepairNo();
-    await createRepairOrder({
-      repairNo,
-      targetLevel: 2,
-      projectId: num(selectedMold.projectId ?? selectedMold.project_id),
-      moldId: launchRepairForm.value.moldId,
-      abnormalStage: 1,
-      abnormalDesc: "由模具管理页面发起的整修单",
-      priority: 1,
-      repairLevel: 1,
-      status: 1,
-      isScheduleLocked: 0,
-    });
-    cancelLaunchRepair();
-    await promptToOpenRepairList(repairNo);
-  });
-}
 
 onMounted(getList);
 </script>
+
+<style scoped>
+.mold-table :deep(.mold-project-no-column .cell) {
+  white-space: nowrap;
+  word-break: normal;
+}
+</style>

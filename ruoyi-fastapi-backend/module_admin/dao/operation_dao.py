@@ -22,6 +22,16 @@ class OperationDao:
         return operation_info
 
     @classmethod
+    async def get_operation_by_name(cls, db: AsyncSession, operation_name: str) -> Operation | None:
+        if not operation_name:
+            return None
+        return (
+            await db.execute(
+                select(Operation).where(Operation.operation_name == operation_name, Operation.is_deleted == 0)
+            )
+        ).scalars().first()
+
+    @classmethod
     async def get_operation_list(
         cls, db: AsyncSession, query_object: OperationPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

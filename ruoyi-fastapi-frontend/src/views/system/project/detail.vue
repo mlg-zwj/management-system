@@ -5,7 +5,7 @@
         <span class="text-large font-600 mr-3">项目详情 - {{ project.projectNo || '-' }}</span>
       </template>
       <template #extra>
-        <el-button type="primary" @click="handleUpdate">修改</el-button>
+        <el-button type="primary" @click="handleUpdate">编辑</el-button>
       </template>
     </el-page-header>
 
@@ -33,9 +33,9 @@
             <el-descriptions-item label="项目状态">
               <el-tag :type="statusTag(project.status)">{{ statusLabel(project.status) }}</el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="启动日期">{{ project.startDate || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="预计完成">{{ project.endDate || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="排产完成">{{ project.productionEndDate || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="计划开始">{{ project.startDate || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="计划完成">{{ project.endDate || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="实际开始">{{ project.actualStartDate || '-' }}</el-descriptions-item>
             <el-descriptions-item label="实际完成">{{ project.actualEndDate || '-' }}</el-descriptions-item>
             <el-descriptions-item :span="2" label="备注">{{ project.remark || '-' }}</el-descriptions-item>
           </el-descriptions>
@@ -55,6 +55,10 @@
                 <span class="percentage-label">总进度</span>
               </template>
             </el-progress>
+            <div class="progress-current-node">
+              <span class="progress-current-node__label">当前节点</span>
+              <span class="progress-current-node__value">{{ currentProjectNodeText }}</span>
+            </div>
           </div>
         </el-card>
       </el-col>
@@ -131,6 +135,112 @@
         刷新
       </el-button>
       <el-tabs v-model="activeTab" class="project-tabs">
+      <el-tab-pane label="项目节点" name="nodes">
+        <el-table :data="nodeList" v-loading="nodesLoading" border stripe>
+          <el-table-column align="center" label="节点名称" min-width="150" prop="nodeName" />
+          <el-table-column align="center" label="节点类型" min-width="120" prop="nodeType">
+            <template #default="scope">
+              <el-tag>{{ scope.row.nodeType }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="责任部门" min-width="130">
+            <template #default="scope">
+              {{ nodeDeptText(scope.row) }}
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="责任人" min-width="120">
+            <template #default="scope">
+              {{ nodeOwnerText(scope.row) }}
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="计划开始" min-width="110" prop="planStartDate">
+            <template #default="scope">{{ dateText(scope.row.planStartDate) }}</template>
+          </el-table-column>
+          <el-table-column align="center" label="计划完成" min-width="110" prop="planEndDate">
+            <template #default="scope">{{ dateText(scope.row.planEndDate) }}</template>
+          </el-table-column>
+          <el-table-column align="center" label="实际开始" min-width="110" prop="actualStartDate">
+            <template #default="scope">{{ dateText(scope.row.actualStartDate) }}</template>
+          </el-table-column>
+          <el-table-column align="center" label="实际完成" min-width="110" prop="actualEndDate">
+            <template #default="scope">{{ dateText(scope.row.actualEndDate) }}</template>
+          </el-table-column>
+          <el-table-column align="center" label="进度" min-width="150" prop="progress">
+            <template #default="scope">
+              <el-progress :percentage="scope.row.progress || 0" :stroke-width="10" />
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="状态" min-width="100" prop="status">
+            <template #default="scope">
+              <el-tag :type="nodeStatusTag(scope.row.status)">{{ nodeStatusLabel(scope.row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" class-name="small-padding fixed-width" label="操作" width="150">
+            <template #default="scope">
+              <el-button link icon="Edit" type="primary" @click="handleUpdateNode(scope.row)">修改</el-button>
+              <el-button link icon="Delete" type="primary" @click="handleDeleteNode(scope.row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="关联模具" name="molds">
+        <el-table :data="moldList" v-loading="moldsLoading" border stripe>
+          <el-table-column align="center" label="模具编号" prop="moldNo" width="150" />
+          <el-table-column align="center" label="模具名称" prop="moldName" show-overflow-tooltip />
+          <el-table-column align="center" label="模具类型" prop="moldType" width="120" />
+          <el-table-column align="center" label="状态" prop="status" width="120">
+            <template #default="scope">
+              <el-tag :type="projectMoldStatusTag(scope.row.status)">{{ projectMoldStatusLabel(scope.row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="计划开始" prop="plannedStartTime" width="120">
+            <template #default="scope">{{ dateText(scope.row.plannedStartTime) }}</template>
+          </el-table-column>
+          <el-table-column align="center" label="计划完成" prop="plannedEndTime" width="120">
+            <template #default="scope">{{ dateText(scope.row.plannedEndTime) }}</template>
+          </el-table-column>
+          <el-table-column align="center" fixed="right" label="操作" width="120">
+            <template #default="scope">
+              <el-tooltip content="详情" placement="top">
+                <el-button link type="primary" icon="View" @click.stop="handleMoldDetail(scope.row)"></el-button>
+              </el-tooltip>
+              <el-tooltip content="修改" placement="top">
+                <el-button link type="primary" icon="Edit" @click.stop="handleMoldUpdate(scope.row)"></el-button>
+              </el-tooltip>
+              <el-tooltip content="删除" placement="top">
+                <el-button link type="primary" icon="Delete" @click.stop="handleMoldDelete(scope.row)"></el-button>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="金额汇总" name="payment">
+        <el-table :data="moldAmountList" v-loading="moldAmountLoading" border stripe>
+          <el-table-column align="center" label="模具编号" prop="moldNo" min-width="140" />
+          <el-table-column align="center" label="单价" prop="unitPrice" min-width="120" />
+          <el-table-column align="center" label="数量" prop="quantity" min-width="100" />
+          <el-table-column align="center" label="总金额" prop="totalAmount" min-width="120" />
+          <el-table-column align="center" label="税率" min-width="100">
+            <template #default="scope">
+              {{ scope.row.taxRate ? `${scope.row.taxRate}%` : '-' }}
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="金额类型" min-width="120">
+            <template #default="scope">
+              {{ amountTypeLabel(scope.row.amountType || scope.row.amount_type) }}
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="备注" prop="remark" min-width="180" show-overflow-tooltip />
+          <el-table-column align="center" fixed="right" label="操作" width="120">
+            <template #default="scope">
+              <el-button link type="primary" icon="Edit" @click.stop="handleAmountUpdate(scope.row)">修改</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
       <el-tab-pane v-if="showOutsourcePackage" label="外部整套承接" name="outsourcePackage">
         <div v-loading="packageLoading">
           <el-table v-if="packageTableData.length" :data="packageTableData" border>
@@ -167,35 +277,111 @@
           <el-empty v-else description="暂无承接信息">
           </el-empty>
 
-          <div v-if="outsourceTrace.nodeSummary.length" class="outsource-trace">
-            <div class="outsource-trace__title">节点跟踪</div>
-            <div class="outsource-trace__nodes">
-              <div v-for="item in outsourceTrace.nodeSummary" :key="item.node" class="outsource-trace__node">
-                <div class="outsource-trace__node-label">{{ item.label }}</div>
-                <el-tag :type="traceNodeTag(item.status)">
-                  {{ traceNodeLabel(item.status) }}
-                </el-tag>
+          <section v-if="outsourceProgressCards.length" class="outsource-progress-board">
+            <div class="outsource-progress-board__header">
+              <div>
+                <div class="outsource-progress-board__eyebrow">PACKAGE FLOW</div>
+                <div class="outsource-progress-board__title">承接节点进度</div>
+              </div>
+              <div class="outsource-progress-board__summary">
+                <div class="outsource-progress-board__stat">
+                  <span class="outsource-progress-board__stat-label">当前阶段</span>
+                  <span class="outsource-progress-board__stat-value">{{ outsourceProgressSummary.currentLabel }}</span>
+                </div>
+                <div class="outsource-progress-board__stat">
+                  <span class="outsource-progress-board__stat-label">已完成</span>
+                  <span class="outsource-progress-board__stat-value">{{ outsourceProgressSummary.doneCount }}/{{ outsourceProgressSummary.totalCount }}</span>
+                </div>
+                <div class="outsource-progress-board__stat">
+                  <span class="outsource-progress-board__stat-label">推进状态</span>
+                  <span class="outsource-progress-board__stat-value">{{ outsourceProgressSummary.statusLabel }}</span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div v-if="outsourceTrace.history.length" class="outsource-trace-history">
-            <div class="outsource-trace__title">历史轨迹</div>
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in outsourceTrace.history"
-                :key="index"
-                :timestamp="datetimeText(item.time)"
-                placement="top"
+            <div class="outsource-progress-track">
+              <div
+                v-for="(item, index) in outsourceProgressCards"
+                :key="item.key"
+                class="outsource-progress-card"
+                :class="[`is-${item.status}`, { 'is-current': item.isCurrent }]"
               >
-                <div class="trace-history__title">{{ item.title }}</div>
-                <div class="trace-history__content">{{ item.content || '-' }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
+                <div class="outsource-progress-card__step">
+                  <span>{{ String(index + 1).padStart(2, '0') }}</span>
+                </div>
+                <div class="outsource-progress-card__main">
+                  <div class="outsource-progress-card__label">{{ item.label }}</div>
+                  <div class="outsource-progress-card__meta">
+                    <el-tag size="small" effect="light" :type="outsourceStepStatusTag(item.status)">
+                      {{ outsourceStepStatusLabel(item.status) }}
+                    </el-tag>
+                    <span class="outsource-progress-card__hint">{{ item.hint }}</span>
+                  </div>
+                </div>
+                <div v-if="index < outsourceProgressCards.length - 1" class="outsource-progress-card__line"></div>
+              </div>
+            </div>
+          </section>
+
         </div>
       </el-tab-pane>
 
+      <el-tab-pane v-if="showOutsourcePackage" label="延期协议" name="delayAgreements">
+        <el-table :data="delayAgreementList" v-loading="delayAgreementLoading" border stripe>
+          <el-table-column align="center" label="协议编号" min-width="150" prop="agreementNo" />
+          <el-table-column align="center" label="原交期" min-width="120">
+            <template #default="scope">{{ dateText(scope.row.originalDate) || '-' }}</template>
+          </el-table-column>
+          <el-table-column align="center" label="新交期" min-width="120">
+            <template #default="scope">{{ dateText(scope.row.newDate) || '-' }}</template>
+          </el-table-column>
+          <el-table-column align="center" label="延期天数" min-width="100" prop="delayDays" />
+          <el-table-column align="center" label="责任归属" min-width="120" prop="responsibilityType" />
+          <el-table-column align="center" label="扣款金额" min-width="120" prop="deductionAmount" />
+          <el-table-column align="center" label="状态" min-width="110">
+            <template #default="scope">
+              <el-tag :type="delayAgreementStatusTag(scope.row.status)">{{ delayAgreementStatusLabel(scope.row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="签署状态" min-width="110">
+            <template #default="scope">
+              <el-tag :type="delayAgreementSignTag(scope.row.signStatus)">{{ delayAgreementSignLabel(scope.row.signStatus) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="备注" min-width="180" prop="remark" show-overflow-tooltip />
+          <el-table-column align="center" label="操作" width="100" fixed="right">
+            <template #default="scope">
+              <el-button link type="primary" @click="handleOpenDelayAgreementDialog(scope.row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane v-if="showOutsourcePackage" label="质量协议" name="qualityAgreements">
+        <el-table :data="qualityAgreementList" v-loading="qualityAgreementLoading" border stripe>
+          <el-table-column align="center" label="协议编号" min-width="150" prop="agreementNo" />
+          <el-table-column align="center" label="事故标题" min-width="180" prop="qualityIssueTitle" show-overflow-tooltip />
+          <el-table-column align="center" label="责任归属" min-width="120" prop="responsibilityType" />
+          <el-table-column align="center" label="扣款金额" min-width="120" prop="deductionAmount" />
+          <el-table-column align="center" label="状态" min-width="110">
+            <template #default="scope">
+              <el-tag :type="qualityAgreementStatusTag(scope.row.status)">{{ qualityAgreementStatusLabel(scope.row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="签署状态" min-width="110">
+            <template #default="scope">
+              <el-tag :type="qualityAgreementSignTag(scope.row.signStatus)">{{ qualityAgreementSignLabel(scope.row.signStatus) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="依据附件" min-width="180" prop="evidenceFiles" show-overflow-tooltip />
+          <el-table-column align="center" label="备注" min-width="180" prop="remark" show-overflow-tooltip />
+          <el-table-column align="center" label="操作" width="100" fixed="right">
+            <template #default="scope">
+              <el-button link type="primary" @click="handleOpenQualityAgreementDialog(scope.row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
       <el-tab-pane v-if="showOutsourcePackage" label="设变记录" name="designChanges">
         <el-table :data="designChangeList" v-loading="designChangeLoading" border stripe>
           <el-table-column align="center" label="设变单号" min-width="140" prop="changeNo" />
@@ -266,158 +452,6 @@
           </el-table-column>
         </el-table>
       </el-tab-pane>
-
-      <el-tab-pane v-if="showOutsourcePackage" label="延期协议" name="delayAgreements">
-        <el-table :data="delayAgreementList" v-loading="delayAgreementLoading" border stripe>
-          <el-table-column align="center" label="协议编号" min-width="150" prop="agreementNo" />
-          <el-table-column align="center" label="原交期" min-width="120">
-            <template #default="scope">{{ dateText(scope.row.originalDate) || '-' }}</template>
-          </el-table-column>
-          <el-table-column align="center" label="新交期" min-width="120">
-            <template #default="scope">{{ dateText(scope.row.newDate) || '-' }}</template>
-          </el-table-column>
-          <el-table-column align="center" label="延期天数" min-width="100" prop="delayDays" />
-          <el-table-column align="center" label="责任归属" min-width="120" prop="responsibilityType" />
-          <el-table-column align="center" label="扣款金额" min-width="120" prop="deductionAmount" />
-          <el-table-column align="center" label="状态" min-width="110">
-            <template #default="scope">
-              <el-tag :type="delayAgreementStatusTag(scope.row.status)">{{ delayAgreementStatusLabel(scope.row.status) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="签署状态" min-width="110">
-            <template #default="scope">
-              <el-tag :type="delayAgreementSignTag(scope.row.signStatus)">{{ delayAgreementSignLabel(scope.row.signStatus) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="备注" min-width="180" prop="remark" show-overflow-tooltip />
-          <el-table-column align="center" label="操作" width="100" fixed="right">
-            <template #default="scope">
-              <el-button link type="primary" @click="handleOpenDelayAgreementDialog(scope.row)">编辑</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
-
-      <el-tab-pane v-if="showOutsourcePackage" label="质量协议" name="qualityAgreements">
-        <el-table :data="qualityAgreementList" v-loading="qualityAgreementLoading" border stripe>
-          <el-table-column align="center" label="协议编号" min-width="150" prop="agreementNo" />
-          <el-table-column align="center" label="事故标题" min-width="180" prop="qualityIssueTitle" show-overflow-tooltip />
-          <el-table-column align="center" label="责任归属" min-width="120" prop="responsibilityType" />
-          <el-table-column align="center" label="扣款金额" min-width="120" prop="deductionAmount" />
-          <el-table-column align="center" label="状态" min-width="110">
-            <template #default="scope">
-              <el-tag :type="qualityAgreementStatusTag(scope.row.status)">{{ qualityAgreementStatusLabel(scope.row.status) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="签署状态" min-width="110">
-            <template #default="scope">
-              <el-tag :type="qualityAgreementSignTag(scope.row.signStatus)">{{ qualityAgreementSignLabel(scope.row.signStatus) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="依据附件" min-width="180" prop="evidenceFiles" show-overflow-tooltip />
-          <el-table-column align="center" label="备注" min-width="180" prop="remark" show-overflow-tooltip />
-          <el-table-column align="center" label="操作" width="100" fixed="right">
-            <template #default="scope">
-              <el-button link type="primary" @click="handleOpenQualityAgreementDialog(scope.row)">编辑</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
-
-      <el-tab-pane label="项目节点" name="nodes">
-        <el-table :data="nodeList" v-loading="nodesLoading" border stripe>
-          <el-table-column align="center" label="节点名称" min-width="150" prop="nodeName" />
-          <el-table-column align="center" label="节点类型" min-width="120" prop="nodeType">
-            <template #default="scope">
-              <el-tag>{{ scope.row.nodeType }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="计划开始" min-width="110" prop="planStartDate">
-            <template #default="scope">{{ dateText(scope.row.planStartDate) }}</template>
-          </el-table-column>
-          <el-table-column align="center" label="计划完成" min-width="110" prop="planEndDate">
-            <template #default="scope">{{ dateText(scope.row.planEndDate) }}</template>
-          </el-table-column>
-          <el-table-column align="center" label="实际开始" min-width="110" prop="actualStartDate">
-            <template #default="scope">{{ dateText(scope.row.actualStartDate) }}</template>
-          </el-table-column>
-          <el-table-column align="center" label="实际完成" min-width="110" prop="actualEndDate">
-            <template #default="scope">{{ dateText(scope.row.actualEndDate) }}</template>
-          </el-table-column>
-          <el-table-column align="center" label="进度" min-width="150" prop="progress">
-            <template #default="scope">
-              <el-progress :percentage="scope.row.progress || 0" :stroke-width="10" />
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="状态" min-width="100" prop="status">
-            <template #default="scope">
-              <el-tag :type="nodeStatusTag(scope.row.status)">{{ nodeStatusLabel(scope.row.status) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="center" class-name="small-padding fixed-width" label="操作" width="150">
-            <template #default="scope">
-              <el-button link icon="Edit" type="primary" @click="handleUpdateNode(scope.row)">修改</el-button>
-              <el-button link icon="Delete" type="primary" @click="handleDeleteNode(scope.row)">删除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
-
-      <el-tab-pane label="关联模具" name="molds">
-        <el-table :data="moldList" v-loading="moldsLoading" border stripe>
-          <el-table-column align="center" label="模具编号" prop="moldNo" width="150" />
-          <el-table-column align="center" label="模具名称" prop="moldName" show-overflow-tooltip />
-          <el-table-column align="center" label="模具类型" prop="moldType" width="120" />
-          <el-table-column align="center" label="状态" prop="status" width="120">
-            <template #default="scope">
-              <el-tag :type="projectMoldStatusTag(scope.row.status)">{{ projectMoldStatusLabel(scope.row.status) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="计划开始" prop="plannedStartTime" width="120">
-            <template #default="scope">{{ dateText(scope.row.plannedStartTime) }}</template>
-          </el-table-column>
-          <el-table-column align="center" label="预计完成" prop="plannedEndTime" width="120">
-            <template #default="scope">{{ dateText(scope.row.plannedEndTime) }}</template>
-          </el-table-column>
-          <el-table-column align="center" fixed="right" label="操作" width="180">
-            <template #default="scope">
-              <el-tooltip content="详情" placement="top">
-                <el-button link type="primary" icon="View" @click.stop="handleMoldDetail(scope.row)"></el-button>
-              </el-tooltip>
-              <el-tooltip content="修改" placement="top">
-                <el-button link type="primary" icon="Edit" @click.stop="handleMoldUpdate(scope.row)"></el-button>
-              </el-tooltip>
-              <el-tooltip content="删除" placement="top">
-                <el-button link type="primary" icon="Delete" @click.stop="handleMoldDelete(scope.row)"></el-button>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
-      <el-tab-pane label="金额汇总" name="payment">
-        <el-table :data="moldAmountList" v-loading="moldAmountLoading" border stripe>
-          <el-table-column align="center" label="模具编号" prop="moldNo" min-width="140" />
-          <el-table-column align="center" label="单价" prop="unitPrice" min-width="120" />
-          <el-table-column align="center" label="数量" prop="quantity" min-width="100" />
-          <el-table-column align="center" label="总金额" prop="totalAmount" min-width="120" />
-          <el-table-column align="center" label="税率" min-width="100">
-            <template #default="scope">
-              {{ scope.row.taxRate ? `${scope.row.taxRate}%` : '-' }}
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="金额类型" min-width="120">
-            <template #default="scope">
-              {{ amountTypeLabel(scope.row.amountType || scope.row.amount_type) }}
-            </template>
-          </el-table-column>
-          <el-table-column align="center" label="备注" prop="remark" min-width="180" show-overflow-tooltip />
-          <el-table-column align="center" fixed="right" label="操作" width="120">
-            <template #default="scope">
-              <el-button link type="primary" icon="Edit" @click.stop="handleAmountUpdate(scope.row)">修改</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
       </el-tabs>
     </div>
 
@@ -484,24 +518,24 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="启动日期" prop="startDate">
+            <el-form-item label="计划开始" prop="startDate">
               <el-date-picker
                 v-model="projectForm.startDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="请选择启动日期"
+                placeholder="请选择计划开始日期"
                 style="width: 100%"
                 clearable
               />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="预计完成" prop="endDate">
+            <el-form-item label="计划完成" prop="endDate">
               <el-date-picker
                 v-model="projectForm.endDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="请选择预计完成日期"
+                placeholder="请选择计划完成日期"
                 style="width: 100%"
                 clearable
               />
@@ -510,12 +544,12 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="排产完成" prop="productionEndDate">
+            <el-form-item label="实际开始" prop="actualStartDate">
               <el-date-picker
-                v-model="projectForm.productionEndDate"
+                v-model="projectForm.actualStartDate"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="请选择排产完成日期"
+                placeholder="请选择实际开始日期"
                 style="width: 100%"
                 clearable
               />
@@ -648,6 +682,18 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
+            <el-form-item label="实际开始时间" prop="actualStartTime">
+              <el-date-picker
+                v-model="moldForm.actualStartTime"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="请选择实际开始时间"
+                style="width: 100%"
+                clearable
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item label="实际完成时间" prop="actualEndTime">
               <el-date-picker
                 v-model="moldForm.actualEndTime"
@@ -659,6 +705,8 @@
               />
             </el-form-item>
           </el-col>
+        </el-row>
+        <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="装配状态" prop="assemblyStatus">
               <el-select
@@ -1269,6 +1317,7 @@ const nodesLoading = ref(false)
 const packageLoading = ref(false)
 const packageSaving = ref(false)
 const designChangeLoading = ref(false)
+const designChangeLoaded = ref(false)
 const designChangeSaving = ref(false)
 const delayAgreementLoading = ref(false)
 const delayAgreementSaving = ref(false)
@@ -1282,7 +1331,7 @@ const moldAmountList = ref([])
 const nodeList = ref([])
 const projectProgress = ref({ totalNodes: 0, completedNodes: 0, progress: 0 })
 const packageRecord = ref(newPackageForm())
-const outsourceTrace = ref({ nodeSummary: [], history: [] })
+const outsourceTrace = ref({ nodeSummary: [] })
 const designChangeList = ref([])
 const delayAgreementList = ref([])
 const qualityAgreementList = ref([])
@@ -1321,7 +1370,44 @@ const showOutsourcePackage = computed(
 
 const hasPackageRecord = computed(() => Boolean(packageRecord.value.id || packageRecord.value.packageNo))
 const packageTableData = computed(() => (hasPackageRecord.value ? [packageRecord.value] : []))
+const outsourceProgressCards = computed(() => buildOutsourceProgressCards())
+const outsourceProgressSummary = computed(() => {
+  const cards = outsourceProgressCards.value
+  const doneCount = cards.filter(item => item.status === 'done').length
+  const currentCard = cards.find(item => item.isCurrent) || cards.find(item => item.status === 'in_progress')
+  return {
+    totalCount: cards.length,
+    doneCount,
+    currentLabel: currentCard?.label || packageNodeLabel(packageRecord.value.currentNode) || '未开始',
+    statusLabel: packageStatusLabel(packageRecord.value.status) || '-',
+  }
+})
+const currentProjectNode = computed(() => {
+  const rows = nodeList.value || []
+  if (!rows.length) {
+    return null
+  }
 
+  return (
+    rows.find(item => Number(item.status) === 1) ||
+    rows.find(item => Number(item.status) === 3) ||
+    rows.find(item => Number(item.status) === 0) ||
+    [...rows].reverse().find(item => Number(item.status) === 2) ||
+    rows[0]
+  )
+})
+const currentProjectNodeText = computed(() => {
+  const node = currentProjectNode.value
+  if (!node) {
+    return '未配置'
+  }
+
+  const status = nodeStatusLabel(node.status)
+  return status && status !== '-'
+    ? `${node.nodeName || '未命名节点'}（${status}）`
+    : node.nodeName || '未命名节点'
+})
+const overdueNodeCount = computed(() => (nodeList.value || []).filter(item => isProjectNodeOverdue(item)).length)
 function validateProjectOutsourceType(_rule, value, callback) {
   if (Number(projectForm.value.isOutsourcing) === 1 && !value) {
     callback(new Error('请选择委外类型'))
@@ -1404,6 +1490,15 @@ watch(
   }
 )
 
+watch(
+  activeTab,
+  value => {
+    if (value === 'designChanges' && showOutsourcePackage.value && !designChangeLoaded.value && !designChangeLoading.value) {
+      getDesignChanges()
+    }
+  }
+)
+
 function newProjectForm() {
   return {
     id: undefined,
@@ -1416,7 +1511,7 @@ function newProjectForm() {
     status: 1,
     startDate: undefined,
     endDate: undefined,
-    productionEndDate: undefined,
+    actualStartDate: undefined,
     actualEndDate: undefined,
     remark: undefined,
   }
@@ -1546,8 +1641,8 @@ function newMoldForm() {
     outsourceSupplierId: undefined,
     plannedStartTime: undefined,
     plannedEndTime: undefined,
+    actualStartTime: undefined,
     actualEndTime: undefined,
-    productionEndTime: undefined,
     description: undefined,
     remark: undefined,
   }
@@ -1584,7 +1679,7 @@ function normalizeProject(source = {}) {
     status: num(source.status) ?? 1,
     startDate: dateOf(source.startDate ?? source.start_date),
     endDate: dateOf(source.endDate ?? source.end_date),
-    productionEndDate: dateOf(source.productionEndDate ?? source.production_end_date),
+    actualStartDate: dateOf(source.actualStartDate ?? source.actual_start_date ?? source.productionEndDate ?? source.production_end_date),
     actualEndDate: dateOf(source.actualEndDate ?? source.actual_end_date),
     remark: source.remark,
   }
@@ -1614,8 +1709,8 @@ function normalizeMold(source = {}) {
     outsourceSupplierName: source.outsourceSupplierName ?? source.outsource_supplier_name,
     plannedStartTime: dateOf(source.plannedStartTime ?? source.planned_start_time),
     plannedEndTime: dateOf(source.plannedEndTime ?? source.planned_end_time),
+    actualStartTime: dateOf(source.actualStartTime ?? source.actual_start_time ?? source.productionEndTime ?? source.production_end_time),
     actualEndTime: dateOf(source.actualEndTime ?? source.actual_end_time),
-    productionEndTime: dateOf(source.productionEndTime ?? source.production_end_time),
     description: source.description,
     remark: source.remark,
   }
@@ -1789,17 +1884,19 @@ async function getProjectDetail() {
     const res = await getProject(projectId)
     project.value = normalizeProject(dataOf(res))
     if (showOutsourcePackage.value) {
-      if (activeTab.value === 'nodes') {
-        activeTab.value = 'outsourcePackage'
-      }
       await getPackageDetail()
-      await Promise.all([getDesignChanges(), getDelayAgreements(), getQualityAgreements()])
+      await Promise.all([getDelayAgreements(), getQualityAgreements()])
+      if (activeTab.value === 'designChanges') {
+        await getDesignChanges()
+      }
     } else {
       packageRecord.value = newPackageForm()
+      outsourceTrace.value = { nodeSummary: [] }
       designChangeList.value = []
+      designChangeLoaded.value = false
       delayAgreementList.value = []
       qualityAgreementList.value = []
-      if (activeTab.value === 'outsourcePackage') {
+      if (['outsourcePackage', 'designChanges', 'delayAgreements', 'qualityAgreements'].includes(activeTab.value)) {
         activeTab.value = 'nodes'
       }
     }
@@ -1909,15 +2006,14 @@ async function getProgress() {
 async function getPackageDetail() {
   if (!showOutsourcePackage.value) {
     packageRecord.value = newPackageForm()
-    outsourceTrace.value = { nodeSummary: [], history: [] }
+    outsourceTrace.value = { nodeSummary: [] }
     return
   }
   packageLoading.value = true
   try {
-    const res = await getProjectOutsourcePackage(projectId)
+    const [res, traceRes] = await Promise.all([getProjectOutsourcePackage(projectId), getProjectOutsourcePackageTrace(projectId)])
     packageRecord.value = normalizePackage(dataOf(res))
-    const traceRes = await getProjectOutsourcePackageTrace(projectId)
-    outsourceTrace.value = traceRes?.data || { nodeSummary: [], history: [] }
+    outsourceTrace.value = traceRes?.data || { nodeSummary: [] }
   } finally {
     packageLoading.value = false
   }
@@ -1926,12 +2022,14 @@ async function getPackageDetail() {
 async function getDesignChanges() {
   if (!showOutsourcePackage.value) {
     designChangeList.value = []
+    designChangeLoaded.value = false
     return
   }
   designChangeLoading.value = true
   try {
     const res = await getProjectDesignChanges(projectId)
     designChangeList.value = (res?.data ?? []).map(item => normalizeDesignChange(item))
+    designChangeLoaded.value = true
   } finally {
     designChangeLoading.value = false
   }
@@ -2187,6 +2285,133 @@ function goBack() {
   router.push('/data/project')
 }
 
+function handleOpenProjectRepairList() {
+  router.push({
+    path: '/abnormal/repair',
+    query: {
+      from: 'projectDetail',
+      projectId: String(projectId),
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenProjectMolds() {
+  activeTab.value = 'molds'
+}
+
+function handleOpenProjectNodes() {
+  activeTab.value = 'nodes'
+}
+
+function handleOpenProjectDelivery() {
+  if (moldList.value.length === 1) {
+    handleOpenMoldDelivery(moldList.value[0])
+    return
+  }
+  activeTab.value = 'molds'
+  ElMessage.info('项目下存在多个模具，请在“关联模具”中选择具体模具查看交付记录')
+}
+
+function handleOpenProjectPayment() {
+  activeTab.value = 'payment'
+}
+
+function handleOpenProjectDesignChanges() {
+  if (!showOutsourcePackage.value) {
+    ElMessage.info('当前项目不是委外打包场景，暂无设变台账入口')
+    return
+  }
+  activeTab.value = 'designChanges'
+}
+
+function handleOpenProjectDelayAgreements() {
+  if (!showOutsourcePackage.value) {
+    ElMessage.info('当前项目不是委外打包场景，暂无延期协议入口')
+    return
+  }
+  activeTab.value = 'delayAgreements'
+}
+
+function handleOpenProjectQualityAgreements() {
+  if (!showOutsourcePackage.value) {
+    ElMessage.info('当前项目不是委外打包场景，暂无质量协议入口')
+    return
+  }
+  activeTab.value = 'qualityAgreements'
+}
+
+function handleOpenMoldBom(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法打开 BOM 页面')
+    return
+  }
+  router.push({
+    path: `/system/mold-detail/index/${row.id}`,
+    query: {
+      activeTab: 'bom',
+      bomViewMode: 'detail',
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenMoldPurchase(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法打开采购跟踪')
+    return
+  }
+  router.push({
+    path: `/system/mold-detail/index/${row.id}`,
+    query: {
+      activeTab: 'bom',
+      bomViewMode: 'purchase',
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenMoldRepair(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法查看整修单')
+    return
+  }
+  router.push({
+    path: '/abnormal/repair',
+    query: {
+      from: 'projectDetail',
+      moldId: String(row.id),
+      projectId: String(projectId),
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenMoldDelivery(row) {
+  if (!row?.id) {
+    ElMessage.warning('当前模具信息缺失，无法查看交付记录')
+    return
+  }
+  router.push({
+    path: '/production/delivery',
+    query: {
+      moldId: String(row.id),
+      moldNo: row.moldNo ? String(row.moldNo) : undefined,
+      moldName: row.moldName ? String(row.moldName) : undefined,
+      t: String(Date.now()),
+    },
+  })
+}
+
+function handleOpenProjectBom() {
+  if (moldList.value.length === 1) {
+    handleOpenMoldBom(moldList.value[0])
+    return
+  }
+  activeTab.value = 'molds'
+  ElMessage.info('项目下存在多个模具，请在“关联模具”中选择具体模具进入 BOM')
+}
+
 function handleMoldDetail(row) {
   router.push(`/system/mold-detail/index/${row.id}`)
 }
@@ -2248,6 +2473,80 @@ function nodeStatusTag(value) {
   return { 0: 'info', 1: 'primary', 2: 'success', 3: 'warning', 4: 'danger' }[Number(value)] || 'info'
 }
 
+function pickNodeTextValue(row, keys = []) {
+  if (!row) {
+    return ''
+  }
+  for (const key of keys) {
+    const value = row[key]
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      return String(value).trim()
+    }
+  }
+  return ''
+}
+
+function nodeDeptText(row) {
+  const text = pickNodeTextValue(row, [
+    'responsibleDeptName',
+    'responsibleDept',
+    'departmentName',
+    'department',
+    'deptName',
+    'dept_name',
+  ])
+  if (text) {
+    return text
+  }
+  const deptId = pickNodeTextValue(row, ['departmentId', 'department_id'])
+  return deptId ? `部门ID:${deptId}` : '未分配'
+}
+
+function nodeOwnerText(row) {
+  const text = pickNodeTextValue(row, [
+    'responsibleUserName',
+    'responsibleUser',
+    'assigneeName',
+    'assignee',
+    'userName',
+    'user_name',
+  ])
+  if (text) {
+    return text
+  }
+  const userId = pickNodeTextValue(row, ['assigneeId', 'assignee_id'])
+  return userId ? `人员ID:${userId}` : '未分配'
+}
+
+function hasNodeOwner(row) {
+  return nodeDeptText(row) !== '未分配' || nodeOwnerText(row) !== '未分配'
+}
+
+function toComparableDate(value) {
+  if (!value) {
+    return null
+  }
+  const date = value instanceof Date ? new Date(value) : new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
+function isProjectNodeOverdue(row) {
+  if (!row || [2, 4].includes(Number(row.status))) {
+    return false
+  }
+  const planEndDate = toComparableDate(row.planEndDate)
+  if (!planEndDate) {
+    return false
+  }
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return planEndDate < today
+}
+
 function moldStatusLabel(value) {
   return {
     designing: '设计中',
@@ -2278,12 +2577,72 @@ function packageNodeLabel(value) {
   return packageNodeOptions.find(item => item.value === value)?.label || value || '-'
 }
 
-function traceNodeLabel(value) {
-  return { done: '已完成', in_progress: '进行中', pending: '未开始' }[value] || '-'
+function normalizeOutsourceStepStatus(value) {
+  const normalized = String(value || '').toLowerCase()
+  if (['done', 'completed', 'complete', 'finished', 'success', '2', '4', '5'].includes(normalized)) {
+    return 'done'
+  }
+  if (['in_progress', 'inprogress', 'doing', 'processing', 'active', '1', '3'].includes(normalized)) {
+    return 'in_progress'
+  }
+  return 'pending'
 }
 
-function traceNodeTag(value) {
-  return { done: 'success', in_progress: 'warning', pending: 'info' }[value] || 'info'
+function outsourceStepStatusLabel(value) {
+  return { done: '已完成', in_progress: '进行中', pending: '未开始' }[normalizeOutsourceStepStatus(value)] || '-'
+}
+
+function outsourceStepStatusTag(value) {
+  return { done: 'success', in_progress: 'primary', pending: 'info' }[normalizeOutsourceStepStatus(value)] || 'info'
+}
+
+function getFallbackOutsourceNodeSummary() {
+  const currentNode = packageRecord.value.currentNode
+  const currentIndex = packageNodeOptions.findIndex(item => item.value === currentNode)
+  const isCompleted = [4, 5].includes(Number(packageRecord.value.status))
+
+  return packageNodeOptions.map((item, index) => {
+    let status = 'pending'
+    if (isCompleted) {
+      status = 'done'
+    } else if (currentIndex >= 0) {
+      if (index < currentIndex) {
+        status = 'done'
+      } else if (index === currentIndex) {
+        status = 'in_progress'
+      }
+    } else if (index === 0 && hasPackageRecord.value) {
+      status = 'in_progress'
+    }
+
+    return {
+      key: item.value,
+      node: item.value,
+      label: item.label,
+      status,
+      isCurrent: status === 'in_progress',
+      hint: status === 'done' ? '已通过该节点' : status === 'in_progress' ? '当前重点跟进' : '等待推进',
+    }
+  })
+}
+
+function buildOutsourceProgressCards() {
+  const source = outsourceTrace.value?.nodeSummary ?? []
+  if (source.length) {
+    return source.map((item, index) => {
+      const status = normalizeOutsourceStepStatus(item?.status)
+      const label = item?.label || packageNodeLabel(item?.node)
+      return {
+        key: item?.node || `${label}-${index}`,
+        node: item?.node,
+        label,
+        status,
+        isCurrent: status === 'in_progress',
+        hint: status === 'done' ? '节点已闭环' : status === 'in_progress' ? '当前节点处理中' : '尚未进入该节点',
+      }
+    })
+  }
+  return getFallbackOutsourceNodeSummary()
 }
 
 function designChangeTypeLabel(value) {
@@ -2428,6 +2787,163 @@ onMounted(async () => {
   z-index: 1;
 }
 
+.outsource-progress-board {
+  --board-bg: linear-gradient(135deg, #f7f9fc 0%, #eef3f8 100%);
+  --board-border: rgba(28, 62, 90, 0.12);
+  --board-shadow: 0 18px 36px rgba(51, 76, 104, 0.08);
+  --ink-strong: #19324b;
+  --ink-soft: #61758a;
+  margin-top: 18px;
+  padding: 20px 22px 22px;
+  border: 1px solid var(--board-border);
+  border-radius: 18px;
+  background: var(--board-bg);
+  box-shadow: var(--board-shadow);
+}
+
+.outsource-progress-board__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.outsource-progress-board__eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: #7d91a5;
+}
+
+.outsource-progress-board__title {
+  margin-top: 6px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink-strong);
+}
+
+.outsource-progress-board__summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: min(100%, 420px);
+}
+
+.outsource-progress-board__stat {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(25, 50, 75, 0.08);
+  backdrop-filter: blur(6px);
+}
+
+.outsource-progress-board__stat-label {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.outsource-progress-board__stat-value {
+  display: block;
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-strong);
+}
+
+.outsource-progress-track {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.outsource-progress-card {
+  position: relative;
+  min-height: 128px;
+  padding: 16px 18px 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(25, 50, 75, 0.08);
+  background: rgba(255, 255, 255, 0.82);
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.outsource-progress-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 24px rgba(28, 62, 90, 0.12);
+}
+
+.outsource-progress-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: #c8d5e2;
+}
+
+.outsource-progress-card.is-done::before {
+  background: linear-gradient(180deg, #66bb6a 0%, #2e7d32 100%);
+}
+
+.outsource-progress-card.is-in_progress::before {
+  background: linear-gradient(180deg, #42a5f5 0%, #1565c0 100%);
+}
+
+.outsource-progress-card.is-current {
+  border-color: rgba(33, 150, 243, 0.32);
+  box-shadow: 0 14px 28px rgba(21, 101, 192, 0.16);
+}
+
+.outsource-progress-card__step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 42px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #edf2f7;
+  color: #496177;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.outsource-progress-card__main {
+  margin-top: 14px;
+}
+
+.outsource-progress-card__label {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-strong);
+  line-height: 1.3;
+}
+
+.outsource-progress-card__meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.outsource-progress-card__hint {
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.outsource-progress-card__line {
+  position: absolute;
+  top: 29px;
+  left: calc(100% - 6px);
+  width: 20px;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(33, 150, 243, 0.3), rgba(200, 213, 226, 0.5));
+}
+
 .el-row {
   display: flex;
   align-items: stretch;
@@ -2497,28 +3013,39 @@ onMounted(async () => {
   color: var(--el-text-color-secondary);
 }
 
-.progress-stats {
-  display: flex;
-  justify-content: center;
-  gap: 40px;
-  margin-top: 20px;
-}
-
-.stat-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.stat-label {
-  font-size: 12px;
+.progress-current-node {
+  margin-top: 16px;
   color: var(--el-text-color-secondary);
+  font-size: 13px;
+  text-align: center;
 }
 
-.stat-value {
-  font-size: 20px;
-  font-weight: 700;
-  color: #409eff;
+.progress-current-node__label {
+  margin-right: 6px;
+}
+
+.progress-current-node__value {
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+}
+
+@media (max-width: 768px) {
+  .outsource-progress-board {
+    padding: 16px;
+  }
+
+  .outsource-progress-board__summary {
+    grid-template-columns: 1fr;
+    min-width: 100%;
+  }
+
+  .outsource-progress-track {
+    grid-template-columns: 1fr;
+  }
+
+  .outsource-progress-card__line {
+    display: none;
+  }
 }
 
 </style>

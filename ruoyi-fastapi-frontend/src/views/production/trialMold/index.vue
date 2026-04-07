@@ -228,7 +228,7 @@
 import { listTrialMold, getTrialMold, addTrialMold, updateTrialMold, delTrialMold, startTrial, completeTrial } from "@/api/production/trialMold";
 import { listMold } from "@/api/system/mold";
 import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance, onMounted } from 'vue';
+import { ref, reactive, toRefs, getCurrentInstance, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
@@ -282,7 +282,7 @@ const completeRules = {
 
 function getList() {
   loading.value = true;
-  listTrialMold(queryParams.value).then(response => {
+  return listTrialMold(queryParams.value).then(response => {
     trialList.value = response.rows;
     total.value = response.total;
     loading.value = false;
@@ -444,6 +444,10 @@ function handleDelete(row) {
 }
 
 onMounted(() => {
+  if (route.query.autoOpen === '1' && route.query.trialId) {
+    autoOpenFromMessage();
+    return;
+  }
   if (route.query.moldId) {
     resetForm();
     getMoldList();
@@ -454,6 +458,41 @@ onMounted(() => {
     title.value = "新增试模记录";
   }
 });
+
+async function autoOpenFromMessage() {
+  if (route.query.autoOpen !== '1') {
+    return;
+  }
+  const trialId = Number(route.query.trialId);
+  if (!trialId) {
+    return;
+  }
+  const detailResponse = await getTrialMold(trialId);
+  const detail = detailResponse?.data || detailResponse;
+  const trialNo = detail?.trialNo ?? detail?.trial_no;
+  if (!trialNo) {
+    return;
+  }
+  queryParams.value.trialNo = trialNo;
+  queryParams.value.pageNum = 1;
+  await getList();
+  const nextQuery = { ...route.query };
+  delete nextQuery.autoOpen;
+  delete nextQuery.trialId;
+  await router.replace({
+    path: route.path,
+    query: nextQuery
+  });
+}
+
+watch(
+  () => `${route.query.t ?? ''}-${route.query.trialId ?? ''}-${route.query.autoOpen ?? ''}`,
+  async () => {
+    if (route.query.autoOpen === '1' && route.query.trialId) {
+      await autoOpenFromMessage();
+    }
+  }
+);
 
 getList();
 </script>

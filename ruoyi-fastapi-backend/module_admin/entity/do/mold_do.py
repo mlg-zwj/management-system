@@ -35,6 +35,7 @@ class Mold(Base):
     status = Column(String(20), nullable=True, comment='状态')
     planned_start_time = Column(DateTime, nullable=True, comment='计划开始时间')
     planned_end_time = Column(DateTime, nullable=True, comment='计划结束时间')
+    actual_start_time = Column(DateTime, nullable=True, comment='实际开始时间')
     actual_end_time = Column(DateTime, nullable=True, comment='实际完成时间')
     priority = Column(SmallInteger, nullable=True, comment='优先级')
     assembly_status = Column(SmallInteger, nullable=True, comment='装配状态')

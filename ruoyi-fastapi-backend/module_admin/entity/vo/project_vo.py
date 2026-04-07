@@ -23,6 +23,7 @@ class ProjectModel(BaseModel):
     status: int | None = Field(default=None, description='项目状态')
     start_date: datetime | None = Field(default=None, description='启动日期')
     end_date: datetime | None = Field(default=None, description='预计完成日期')
+    actual_start_date: datetime | None = Field(default=None, description='实际开始日期')
     production_end_date: datetime | None = Field(default=None, description='排产预计完成日期')
     actual_end_date: datetime | None = Field(default=None, description='实际完成日期')
     created_by: int | None = Field(default=None, description='创建人')

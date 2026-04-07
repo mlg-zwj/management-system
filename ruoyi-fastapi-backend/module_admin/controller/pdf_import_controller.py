@@ -7,6 +7,7 @@ PDF导入控制器 - 使用pdf_full_process_service和llm_analyzer
 import os
 import json
 import asyncio
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Optional
@@ -39,6 +40,49 @@ OUTPUT_DIR = Path(__file__).parent.parent.parent.parent / 'output'
 
 INPUT_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def resolve_excel_file_path(filename: str) -> Path | None:
+    normalized_name = Path(filename or '').name
+    if not normalized_name:
+        return None
+
+    direct_candidates = [
+        OUTPUT_DIR / normalized_name,
+        INPUT_DIR / normalized_name,
+    ]
+    for candidate in direct_candidates:
+        if candidate.exists() and candidate.is_file():
+            return candidate
+
+    fuzzy_patterns = [
+        f'*_{normalized_name}',
+        f'*{normalized_name}',
+    ]
+    for root in (OUTPUT_DIR, INPUT_DIR):
+        for pattern in fuzzy_patterns:
+            matched = sorted(root.glob(pattern), key=lambda item: item.stat().st_mtime, reverse=True)
+            if matched:
+                return matched[0]
+
+    stem = Path(normalized_name).stem
+    suffix = Path(normalized_name).suffix
+    contract_match = None
+    if '合同分析结果_' in stem:
+        contract_match = stem.split('合同分析结果_', 1)[-1]
+        contract_match = contract_match.split('_', 1)[0].strip()
+    if contract_match:
+        contract_patterns = [
+            f'*合同分析结果*{contract_match}*{suffix}',
+            f'*{contract_match}*{suffix}',
+        ]
+        for root in (OUTPUT_DIR, INPUT_DIR):
+            for pattern in contract_patterns:
+                matched = sorted(root.glob(pattern), key=lambda item: item.stat().st_mtime, reverse=True)
+                if matched:
+                    return matched[0]
+
+    return None
 
 
 @pdf_import_controller.post(
@@ -279,13 +323,13 @@ async def download_excel(
     filename: Annotated[str, PathParam(description='Excel文件名')]
 ) -> FileResponse:
     """下载Excel文件"""
-    file_path = OUTPUT_DIR / filename
-    if not file_path.exists():
+    file_path = resolve_excel_file_path(filename)
+    if not file_path:
         return ResponseUtil.error(msg='文件不存在')
     
     return FileResponse(
         path=file_path,
-        filename=filename,
+        filename=file_path.name,
         media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
@@ -305,8 +349,8 @@ async def preview_excel(
     try:
         import pandas as pd
         
-        file_path = OUTPUT_DIR / filename
-        if not file_path.exists():
+        file_path = resolve_excel_file_path(filename)
+        if not file_path:
             return ResponseUtil.error(msg='文件不存在')
         
         result = {}
@@ -365,6 +409,59 @@ async def upload_excel(
     except Exception as e:
         logger.error(f'上传Excel失败: {e}')
         return ResponseUtil.error(msg=f'上传失败: {str(e)}')
+
+
+@pdf_import_controller.post(
+    '/excel/prepare-chat-attachment',
+    summary='准备聊天附件中的Excel文件',
+    description='将 AI 聊天上传的 Excel 附件复制到导入目录，供后续预览和导入使用',
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency('system:contract:add')],
+)
+async def prepare_chat_excel_attachment(
+    request: Request,
+    attachment_path: str = Form(..., description='聊天附件本地路径'),
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()] = None,
+) -> Response:
+    try:
+        if not attachment_path:
+            return ResponseUtil.error(msg='缺少附件路径')
+
+        source_path = Path(attachment_path)
+        if not source_path.is_absolute():
+            source_path = (INPUT_DIR.parent / source_path).resolve()
+        else:
+            source_path = source_path.resolve()
+
+        try:
+            source_path.relative_to(INPUT_DIR.parent)
+        except ValueError:
+            return ResponseUtil.error(msg='附件路径不合法')
+
+        if not source_path.exists() or not source_path.is_file():
+            return ResponseUtil.error(msg='附件文件不存在')
+
+        if source_path.suffix.lower() not in {'.xlsx', '.xls'}:
+            return ResponseUtil.error(msg='仅支持 Excel 附件')
+
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        safe_filename = f'{timestamp}_{source_path.name}'
+        target_path = OUTPUT_DIR / safe_filename
+        shutil.copy2(source_path, target_path)
+
+        logger.info(f'用户 {current_user.user.user_name} 准备聊天Excel附件成功: {safe_filename}')
+        return ResponseUtil.success(
+            data={
+                'filename': safe_filename,
+                'original_filename': source_path.name,
+                'file_path': str(target_path),
+                'file_size': target_path.stat().st_size,
+            },
+            msg='准备成功',
+        )
+    except Exception as e:
+        logger.error(f'准备聊天Excel附件失败: {e}')
+        return ResponseUtil.error(msg=f'准备失败: {str(e)}')
 
 
 @pdf_import_controller.post(

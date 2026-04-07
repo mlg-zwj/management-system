@@ -29,6 +29,7 @@ class MoldModel(BaseModel):
     status: str | None = Field(default=None, description='状态')
     planned_start_time: datetime | None = Field(default=None, description='计划开始时间')
     planned_end_time: datetime | None = Field(default=None, description='计划结束时间')
+    actual_start_time: datetime | None = Field(default=None, description='实际开始时间')
     actual_end_time: datetime | None = Field(default=None, description='实际完成时间')
     priority: int | None = Field(default=None, description='优先级')
     assembly_status: int | None = Field(default=None, description='装配状态')

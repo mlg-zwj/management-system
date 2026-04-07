@@ -6,16 +6,70 @@
 
 import sys
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 # 导入PDF提取器和LLM分析器
 from module_admin.service.pdf_extractor_simple import OptimizedPDFExtractor
+from module_admin.service.contract_analysis_normalizer import ContractAnalysisNormalizer
 from module_admin.service.llm_analyzer import LLMAnalyzer
 
 # 配置
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 INPUT_DIR = PROJECT_ROOT / 'input'
 EXCEL_OUTPUT_DIR = PROJECT_ROOT / 'output'
+
+
+def _notify_progress(progress_callback: Optional[Callable[[str], None]], message: str) -> None:
+    if not progress_callback or not message:
+        return
+    try:
+        progress_callback(message)
+    except Exception:
+        # Progress updates should never break the import workflow.
+        pass
+
+
+def _resolve_common_fields(data: Dict) -> Dict:
+    common_fields = data.get('通用字段', {})
+    if isinstance(common_fields, dict) and common_fields:
+        return common_fields
+
+    field_keys = ['合同编号', '甲方名称', '乙方名称', '签约日期', '合同总金额', '增值税税率', '付款方式', '质保期', '模具产权归属']
+    resolved = {key: data.get(key, '') for key in field_keys}
+    return resolved
+
+
+def _resolve_contract_type_data(data: Dict) -> Dict:
+    contract_type_data = data.get('合同类型', {})
+    if isinstance(contract_type_data, dict) and contract_type_data:
+        return contract_type_data
+
+    contract_type_data = data.get('contract_type', {})
+    if isinstance(contract_type_data, dict) and contract_type_data:
+        customer = contract_type_data.get('customer', '')
+        business = contract_type_data.get('business', '')
+        return {'客户': customer, '业务': business}
+
+    return {}
+
+
+def _resolve_mold_rows(data: Dict, contract_type: str) -> list[Dict]:
+    if '新模' in contract_type:
+        new_mold_fields = data.get('新模开发专项字段', {})
+        if isinstance(new_mold_fields, dict) and isinstance(new_mold_fields.get('表格数据'), list):
+            return [row for row in new_mold_fields.get('表格数据', []) if isinstance(row, dict)]
+        if isinstance(data.get('表格数据'), list):
+            return [row for row in data.get('表格数据', []) if isinstance(row, dict)]
+    elif '改模' in contract_type:
+        reform_fields = data.get('改模专项字段', {})
+        if isinstance(reform_fields, dict) and isinstance(reform_fields.get('表格数据'), list):
+            return [row for row in reform_fields.get('表格数据', []) if isinstance(row, dict)]
+    elif '备模' in contract_type:
+        spare_fields = data.get('备模专项字段', {})
+        if isinstance(spare_fields, dict) and isinstance(spare_fields.get('表格数据'), list):
+            return [row for row in spare_fields.get('表格数据', []) if isinstance(row, dict)]
+
+    return []
 
 
 def ensure_dirs():
@@ -75,6 +129,7 @@ def llm_analyze(ocr_results: List[Dict], llm_base_url: str = None, llm_api_key: 
         
         print(f"  → 开始分析...")
         analyzed_results = analyzer.batch_analyze(ocr_results)
+        analyzed_results = ContractAnalysisNormalizer.normalize_analysis_results(analyzed_results)
         
         if not analyzed_results:
             print("✗ LLM分析失败：未生成结果")
@@ -117,6 +172,8 @@ def json_to_excel(analyzed_results: List[Dict], output_dir: str = None) -> Optio
     if not analyzed_results:
         print("✗ LLM分析结果为空")
         return None
+
+    analyzed_results = ContractAnalysisNormalizer.normalize_analysis_results(analyzed_results)
     
     print(f"✓ 读取LLM结果: {len(analyzed_results)} 个合同")
     
@@ -155,12 +212,12 @@ def json_to_excel(analyzed_results: List[Dict], output_dir: str = None) -> Optio
     
     for data in analyzed_results:
         # 安全获取通用字段
-        common_fields = data.get('通用字段', {})
+        common_fields = _resolve_common_fields(data)
         if not isinstance(common_fields, dict):
             common_fields = {}
         
         # 安全获取合同类型
-        contract_type_data = data.get('合同类型', {})
+        contract_type_data = _resolve_contract_type_data(data)
         if not isinstance(contract_type_data, dict):
             contract_type_data = {}
         
@@ -194,61 +251,46 @@ def json_to_excel(analyzed_results: List[Dict], output_dir: str = None) -> Optio
         # 模具明细
         contract_type = contract_type_data.get('业务', '')
         if '新模' in contract_type:
-            # 新模开发
-            new_mold_fields = data.get('新模开发专项字段', {})
-            if isinstance(new_mold_fields, dict):
-                molds = new_mold_fields.get('表格数据', [])
-                if isinstance(molds, list):
-                    for mold in molds:
-                        if isinstance(mold, dict):
-                            all_molds.append({
-                                '合同编号': common_fields.get('合同编号', ''),
-                                '序号': mold.get('序号', ''),
-                                '项目编码': mold.get('项目编码', ''),
-                                '产品型号': mold.get('产品型号', ''),
-                                '零件名称': mold.get('零件名称', ''),
-                                '零件图号': mold.get('零件图号', ''),
-                                '物料号': mold.get('物料号', ''),
-                                '客户模具编号': mold.get('客户模具编号', ''),
-                                '型腔数': mold.get('型腔数', ''),
-                                '模具材料': mold.get('模具材料', ''),
-                                '设备吨位': mold.get('设备吨位', ''),
-                                '模具寿命': mold.get('模具寿命', ''),
-                                '免费样件数量': mold.get('免费样件数量', ''),
-                                '单价': mold.get('单价', ''),
-                            })
+            molds = _resolve_mold_rows(data, contract_type)
+            for mold in molds:
+                all_molds.append({
+                    '合同编号': common_fields.get('合同编号', ''),
+                    '序号': mold.get('序号', ''),
+                    '项目编码': mold.get('项目编码', ''),
+                    '产品型号': mold.get('产品型号', ''),
+                    '零件名称': mold.get('零件名称', ''),
+                    '零件图号': mold.get('零件图号', ''),
+                    '物料号': mold.get('物料号', ''),
+                    '客户模具编号': mold.get('客户模具编号', ''),
+                    '型腔数': mold.get('型腔数', ''),
+                    '模具材料': mold.get('模具材料', ''),
+                    '设备吨位': mold.get('设备吨位', ''),
+                    '模具寿命': mold.get('模具寿命', ''),
+                    '免费样件数量': mold.get('免费样件数量', ''),
+                    '单价': mold.get('单价', ''),
+                })
         elif '改模' in contract_type:
-            # 改模
-            reform_fields = data.get('改模专项字段', {})
-            if isinstance(reform_fields, dict):
-                molds = reform_fields.get('表格数据', [])
-                if isinstance(molds, list):
-                    for mold in molds:
-                        if isinstance(mold, dict):
-                            all_molds.append({
-                                '合同编号': common_fields.get('合同编号', ''),
-                                '序号': mold.get('序号', ''),
-                                '原模具编号': mold.get('原模具编号', ''),
-                                '零件名称': mold.get('零件名称', ''),
-                                '零件图号': mold.get('零件图号', ''),
-                                '改模内容': mold.get('改模内容', ''),
-                                '改模费用': mold.get('改模费用', ''),
-                            })
+            molds = _resolve_mold_rows(data, contract_type)
+            for mold in molds:
+                all_molds.append({
+                    '合同编号': common_fields.get('合同编号', ''),
+                    '序号': mold.get('序号', ''),
+                    '原模具编号': mold.get('原模具编号', ''),
+                    '零件名称': mold.get('零件名称', ''),
+                    '零件图号': mold.get('零件图号', ''),
+                    '改模内容': mold.get('改模内容', ''),
+                    '改模费用': mold.get('改模费用', ''),
+                })
         elif '备模' in contract_type:
-            # 备模
-            spare_fields = data.get('备模专项字段', {})
-            if isinstance(spare_fields, dict):
-                molds = spare_fields.get('表格数据', [])
-                if isinstance(molds, list):
-                    for mold in molds:
-                        if isinstance(mold, dict):
-                            all_molds.append({
-                                '合同编号': common_fields.get('合同编号', ''),
-                                '序号': mold.get('序号', ''),
-                                '首模关联编号': mold.get('首模关联编号', ''),
-                                '零件名称': mold.get('零件名称', ''),
-                                '零件图号': mold.get('零件图号', ''),
-                            })
+            molds = _resolve_mold_rows(data, contract_type)
+            for mold in molds:
+                all_molds.append({
+                    '合同编号': common_fields.get('合同编号', ''),
+                    '序号': mold.get('序号', ''),
+                    '首模关联编号': mold.get('首模关联编号', ''),
+                    '零件名称': mold.get('零件名称', ''),
+                    '零件图号': mold.get('零件图号', ''),
+                })
     
     # 使用合同编号生成Excel文件
     output_file = excel_output_path / f"合同分析结果_{contract_number}.xlsx"
@@ -321,7 +363,13 @@ def json_to_excel(analyzed_results: List[Dict], output_dir: str = None) -> Optio
         return None
 
 
-def process_pdf(pdf_path: str, llm_base_url: str = None, llm_api_key: str = None, llm_model: str = None) -> Optional[str]:
+def process_pdf(
+    pdf_path: str,
+    llm_base_url: str = None,
+    llm_api_key: str = None,
+    llm_model: str = None,
+    progress_callback: Optional[Callable[[str], None]] = None,
+) -> Optional[str]:
     """
     处理PDF文件的完整流程
     
@@ -339,27 +387,35 @@ def process_pdf(pdf_path: str, llm_base_url: str = None, llm_api_key: str = None
     print("=" * 80)
     print("流程: OCR提取 → LLM分析 → Excel转换")
     print("=" * 80)
+    _notify_progress(progress_callback, f'已加载PDF文件：{Path(pdf_path).name}')
     
     # 确保目录存在
     ensure_dirs()
     
     # 执行OCR提取
+    _notify_progress(progress_callback, '正在进行OCR处理...')
     ocr_results = ocr_extract(pdf_path)
     if not ocr_results:
+        _notify_progress(progress_callback, 'OCR处理失败，无法继续导入。')
         print("\n✗ 流程终止：OCR提取失败")
         return None
     
     # 执行LLM分析
+    _notify_progress(progress_callback, 'OCR处理完成，正在进行LLM智能分析...')
     analyzed_results = llm_analyze(ocr_results, llm_base_url, llm_api_key, llm_model)
     if not analyzed_results:
+        _notify_progress(progress_callback, 'LLM智能分析失败，无法继续导入。')
         print("\n✗ 流程终止：LLM分析失败")
         return None
     
     # 执行Excel转换
+    _notify_progress(progress_callback, 'LLM智能分析完成，正在生成Excel导入文件...')
     excel_file = json_to_excel(analyzed_results)
     if not excel_file:
+        _notify_progress(progress_callback, 'Excel生成失败，无法继续导入。')
         print("\n✗ 流程终止：Excel转换失败")
         return None
+    _notify_progress(progress_callback, f'Excel导入文件已生成：{Path(excel_file).name}')
     
     # 显示结果
     print("\n" + "=" * 80)

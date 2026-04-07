@@ -16,6 +16,7 @@ from module_admin.entity.vo.trial_mold_vo import (
     TrialMoldModel,
     TrialMoldPageQueryModel,
 )
+from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.production_lifecycle_service import ProductionLifecycleService
 from module_admin.service.repair_order_service import RepairOrderService
 
@@ -32,7 +33,7 @@ class TrialMoldService:
         return await TrialMoldDao.get_trial_mold_by_id(db, trial_id)
 
     @classmethod
-    async def add_trial_mold_services(cls, db: AsyncSession, trial: TrialMoldModel, user_id: int) -> None:
+    async def add_trial_mold_services(cls, db: AsyncSession, trial: TrialMoldModel, user_id: int, user_name: str) -> None:
         trial_no = f'TM{datetime.now().strftime("%Y%m%d%H%M%S")}'
         trial_entity = TrialMold(
             trial_no=trial_no,
@@ -54,6 +55,22 @@ class TrialMoldService:
             created_by=user_id,
         )
         await TrialMoldDao.add_trial_mold_dao(db, trial_entity)
+        trace_operator = user_name or str(user_id)
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'试模记录创建-{trial_no}',
+            content=f'{trace_operator} 创建了试模记录 {trial_no}，当前状态为待试模。',
+            module_name='试模记录',
+            business_type='trial_mold',
+            business_id=int(trial_entity.id),
+            business_no=trial_no,
+            operator_name=trace_operator,
+            operation_type='create',
+            operation_type_label='创建试模',
+            operation_status='pending',
+            operation_status_label='待试模',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod
@@ -90,6 +107,21 @@ class TrialMoldService:
         }
         await TrialMoldDao.update_trial_mold_dao(db, trial_dict)
         await ProductionLifecycleService.handle_trial_started(db, trial.mold_id)
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'试模开始-{trial.trial_no}',
+            content=f'{user_name} 开始执行试模单 {trial.trial_no}，当前状态为试模中。',
+            module_name='试模记录',
+            business_type='trial_mold',
+            business_id=int(trial.id),
+            business_no=trial.trial_no,
+            operator_name=user_name,
+            operation_type='start',
+            operation_type_label='开始试模',
+            operation_status='success',
+            operation_status_label='试模中',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod
@@ -123,6 +155,41 @@ class TrialMoldService:
         if not payload.passed:
             repair_result = await cls._create_trial_failure_repair_order(
                 db, trial, payload.trial_result or payload.remark or '试模失败，需转整修处理', user_id, user_name
+            )
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'试模完成-{trial.trial_no}',
+            content=(
+                f'{user_name} 完成了试模单 {trial.trial_no}，结果为通过。'
+                if payload.passed
+                else f'{user_name} 完成了试模单 {trial.trial_no}，结果为失败。'
+            ),
+            module_name='试模记录',
+            business_type='trial_mold',
+            business_id=int(trial.id),
+            business_no=trial.trial_no,
+            operator_name=user_name,
+            operation_type='complete',
+            operation_type_label='完成试模',
+            operation_status='success' if payload.passed else 'rejected',
+            operation_status_label='试模成功' if payload.passed else '试模失败',
+            message_type='business' if payload.passed else 'abnormal',
+        )
+        if repair_result and repair_result.get('repairOrderNo'):
+            await MessageCenterService.create_business_trace(
+                db,
+                title=f'试模失败转整修-{trial.trial_no}',
+                content=f'{user_name} 将试模单 {trial.trial_no} 失败结果转为整修处理，生成整修单 {repair_result.get("repairOrderNo")}。',
+                module_name='试模记录',
+                business_type='trial_mold',
+                business_id=int(trial.id),
+                business_no=trial.trial_no,
+                operator_name=user_name,
+                operation_type='create_repair',
+                operation_type_label='转整修',
+                operation_status='rejected',
+                operation_status_label='已转整修',
+                message_type='abnormal',
             )
         await db.commit()
         return repair_result or {}
@@ -177,7 +244,7 @@ class DeliveryService:
         return await DeliveryDao.get_delivery_by_id(db, delivery_id)
 
     @classmethod
-    async def add_delivery_services(cls, db: AsyncSession, delivery: DeliveryModel, user_id: int) -> None:
+    async def add_delivery_services(cls, db: AsyncSession, delivery: DeliveryModel, user_id: int, user_name: str) -> None:
         delivery_no = f'DL{datetime.now().strftime("%Y%m%d%H%M%S")}'
         delivery_entity = Delivery(
             delivery_no=delivery_no,
@@ -199,6 +266,22 @@ class DeliveryService:
             created_by=user_id,
         )
         await DeliveryDao.add_delivery_dao(db, delivery_entity)
+        trace_operator = user_name or str(user_id)
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'交付记录创建-{delivery_no}',
+            content=f'{trace_operator} 创建了交付记录 {delivery_no}，当前状态为待交付。',
+            module_name='交付记录',
+            business_type='delivery',
+            business_id=int(delivery_entity.id),
+            business_no=delivery_no,
+            operator_name=trace_operator,
+            operation_type='create',
+            operation_type_label='创建交付',
+            operation_status='pending',
+            operation_status_label='待交付',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod
@@ -231,6 +314,21 @@ class DeliveryService:
         }
         await DeliveryDao.update_delivery_dao(db, delivery_dict)
         await ProductionLifecycleService.handle_delivery_delivered(db, delivery.mold_id)
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'交付发货-{delivery.delivery_no}',
+            content=f'{user_name} 完成了交付单 {delivery.delivery_no} 的发货操作。',
+            module_name='交付记录',
+            business_type='delivery',
+            business_id=int(delivery.id),
+            business_no=delivery.delivery_no,
+            operator_name=user_name,
+            operation_type='deliver',
+            operation_type_label='发货',
+            operation_status='success',
+            operation_status_label='已交付',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod
@@ -249,6 +347,25 @@ class DeliveryService:
         }
         await DeliveryDao.update_delivery_dao(db, delivery_dict)
         await ProductionLifecycleService.handle_delivery_received(db, delivery.mold_id, accepted=accepted)
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'交付签收-{delivery.delivery_no}',
+            content=(
+                f'交付单 {delivery.delivery_no} 已完成签收。'
+                if accepted
+                else f'交付单 {delivery.delivery_no} 验收不合格，已退回。'
+            ) + (f' 备注：{acceptance_remark}' if acceptance_remark else ''),
+            module_name='交付记录',
+            business_type='delivery',
+            business_id=int(delivery.id),
+            business_no=delivery.delivery_no,
+            operator_name='系统',
+            operation_type='receive',
+            operation_type_label='签收' if accepted else '退回',
+            operation_status='success' if accepted else 'rejected',
+            operation_status_label='已签收' if accepted else '已退回',
+            message_type='business' if accepted else 'abnormal',
+        )
         await db.commit()
 
     @classmethod

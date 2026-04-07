@@ -106,14 +106,14 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="采购订单" prop="orderId">
-              <el-select v-model="form.orderId" placeholder="请选择采购订单" style="width: 100%" clearable @change="handleOrderChange">
+              <el-select v-model="form.orderId" placeholder="请选择采购订单" style="width: 100%" clearable @change="handleOrderChange" :disabled="isReadOnly">
                 <el-option v-for="item in purchaseOrderOptions" :key="item.id" :label="item.orderNo" :value="item.id" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="供应商" prop="partnerId">
-              <el-select v-model="form.partnerId" placeholder="请选择供应商" style="width: 100%">
+              <el-select v-model="form.partnerId" placeholder="请选择供应商" style="width: 100%" :disabled="isReadOnly">
                 <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
               </el-select>
             </el-form-item>
@@ -123,7 +123,7 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="入库类型" prop="inboundType">
-              <el-select v-model="form.inboundType" placeholder="请选择" style="width: 100%">
+              <el-select v-model="form.inboundType" placeholder="请选择" style="width: 100%" :disabled="isReadOnly">
                 <el-option label="采购入库" :value="1" />
                 <el-option label="退货入库" :value="2" />
                 <el-option label="其他入库" :value="3" />
@@ -132,7 +132,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="入库仓库" prop="warehouse">
-              <el-select v-model="form.warehouse" placeholder="请选择入库仓库" style="width: 100%" clearable>
+              <el-select v-model="form.warehouse" placeholder="请选择入库仓库" style="width: 100%" clearable :disabled="isReadOnly">
                 <el-option v-for="item in warehouseOptions" :key="item.id" :label="item.warehouseName" :value="item.warehouseName" />
               </el-select>
             </el-form-item>
@@ -142,12 +142,12 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="入库日期" prop="inboundDate">
-              <el-date-picker clearable v-model="form.inboundDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" />
+              <el-date-picker clearable v-model="form.inboundDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" :disabled="isReadOnly" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="检验结果" prop="inspectResult">
-              <el-select v-model="form.inspectResult" placeholder="请选择" style="width: 100%">
+              <el-select v-model="form.inspectResult" placeholder="请选择" style="width: 100%" :disabled="isReadOnly">
                 <el-option label="待检" :value="0" />
                 <el-option label="合格" :value="1" />
                 <el-option label="不合格" :value="2" />
@@ -157,7 +157,7 @@
         </el-row>
 
         <el-form-item label="备注" prop="remark">
-          <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="请输入备注" />
+          <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="请输入备注" :disabled="isReadOnly" />
         </el-form-item>
 
         <el-form-item label="入库明细">
@@ -171,12 +171,13 @@
             <el-table-column label="剩余可入库" align="center" prop="remainingQuantity" width="120" />
             <el-table-column label="本次入库数量" align="center" prop="inboundQuantity" width="120">
               <template #default="scope">
-                <div class="editable-cell" @dblclick="startCellEdit(scope.row, 'inboundQuantity')">
+                <div class="editable-cell" :class="{ 'is-readonly': isReadOnly }" @dblclick="!isReadOnly && startCellEdit(scope.row, 'inboundQuantity')">
                   <el-input
                     v-if="scope.row._editingField === 'inboundQuantity'"
                     v-model="scope.row._inboundQuantityDraft"
                     class="editable-cell-input"
                     size="small"
+                    :disabled="isReadOnly"
                     @blur="confirmCellEdit(scope.row, 'inboundQuantity')"
                     @keyup.enter="confirmCellEdit(scope.row, 'inboundQuantity')"
                     @keyup.esc="cancelCellEdit(scope.row, 'inboundQuantity')"
@@ -201,8 +202,8 @@
 
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" @click="submitForm">确 定</el-button>
-          <el-button @click="cancel">取 消</el-button>
+          <el-button v-if="!isReadOnly" type="primary" @click="submitForm">确 定</el-button>
+          <el-button @click="cancel">{{ isReadOnly ? "关 闭" : "取 消" }}</el-button>
         </div>
       </template>
     </el-dialog>
@@ -210,9 +211,10 @@
 </template>
 
 <script setup name="MaterialInbound">
-import { ref, reactive, toRefs, getCurrentInstance, nextTick } from "vue";
+import { ref, reactive, toRefs, getCurrentInstance, nextTick, onMounted, watch, computed } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
+import { useRoute, useRouter } from "vue-router";
 import {
   listMaterialInbound,
   getMaterialInbound,
@@ -226,6 +228,8 @@ import { listPartner } from "@/api/system/partner";
 import { listWarehouse } from "@/api/master/warehouse";
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
+const router = useRouter();
 
 const inboundList = ref([]);
 const partnerOptions = ref([]);
@@ -240,6 +244,7 @@ const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
 const title = ref("");
+const dialogMode = ref("edit");
 
 const data = reactive({
   form: {},
@@ -267,6 +272,8 @@ const data = reactive({
 });
 
 const { queryParams, form, rules } = toRefs(data);
+
+const isReadOnly = computed(() => dialogMode.value === "view");
 
 function toNumber(value, precision = 3) {
   const numberValue = Number(value ?? 0);
@@ -529,15 +536,22 @@ function handleSelectionChange(selection) {
   multiple.value = !selection.length;
 }
 
+function getInboundRowStatus(row) {
+  return Number(row?.status ?? -1);
+}
+
 function handleAdd() {
   reset();
+  dialogMode.value = "edit";
   open.value = true;
   title.value = "添加物料入库";
 }
 
-async function handleUpdate(row) {
+async function openInboundDialog(row, mode = "edit") {
   reset();
   const inboundId = row.id || ids.value;
+  const currentStatus = getInboundRowStatus(row);
+  dialogMode.value = mode === "view" ? "view" : currentStatus === 0 ? "edit" : "view";
   const response = await getMaterialInbound(inboundId);
   form.value = normalizeInboundForm(response.data || response);
   if (form.value.orderId && !purchaseOrderOptions.value.find(item => item.id === form.value.orderId)) {
@@ -557,10 +571,41 @@ async function handleUpdate(row) {
     calculateTotal();
   }
   open.value = true;
-  title.value = "修改物料入库";
+  title.value = dialogMode.value === "view" ? "查看物料入库" : "修改物料入库";
+}
+
+async function handleUpdate(row) {
+  const currentRow = row || inboundList.value.find(item => item.id === ids.value[0]);
+  const inboundId = currentRow?.id || ids.value[0];
+  if (!inboundId) {
+    ElMessage.warning("请选择入库单");
+    return;
+  }
+  await openInboundDialog(currentRow || { id: inboundId }, "edit");
+}
+
+async function handleRouteAutoOpen() {
+  if (route.query.autoOpen !== "1") {
+    return;
+  }
+  const inboundId = Number(route.query.inboundId);
+  if (!inboundId) {
+    return;
+  }
+  await openInboundDialog({ id: inboundId }, "view");
+  const nextQuery = { ...route.query };
+  delete nextQuery.inboundId;
+  delete nextQuery.autoOpen;
+  await router.replace({
+    path: route.path,
+    query: nextQuery
+  });
 }
 
 async function submitForm() {
+  if (isReadOnly.value) {
+    return;
+  }
   finalizeAllDetailEdits();
   try {
     await proxy.$refs.inboundRef.validate();
@@ -618,6 +663,7 @@ async function submitForm() {
 }
 
 function reset() {
+  dialogMode.value = "edit";
   form.value = {
     id: undefined,
     orderId: undefined,
@@ -674,10 +720,21 @@ function cancel() {
   reset();
 }
 
-getPartnerOptions();
-getPurchaseOrderOptions();
-getWarehouseOptions();
-getList();
+onMounted(async () => {
+  await Promise.all([getPartnerOptions(), getPurchaseOrderOptions(), getWarehouseOptions()]);
+  await getList();
+  await handleRouteAutoOpen();
+});
+
+watch(
+  () => `${route.query.t ?? ""}-${route.query.inboundId ?? ""}-${route.query.autoOpen ?? ""}`,
+  async (newValue, oldValue) => {
+    if (newValue === oldValue) {
+      return;
+    }
+    await handleRouteAutoOpen();
+  }
+);
 </script>
 
 <style scoped>
@@ -688,6 +745,10 @@ getList();
   align-items: center;
   justify-content: center;
   cursor: text;
+}
+
+.editable-cell.is-readonly {
+  cursor: default;
 }
 
 .editable-cell-text {

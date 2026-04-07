@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncGenerator
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -34,8 +35,12 @@ from module_ai.entity.vo.ai_chat_vo import (
 )
 from module_ai.entity.vo.ai_model_vo import AiModelModel
 from module_ai.entity.vo.ai_skill_vo import AiSkillModel
-from module_ai.service.ai_skill_runtime_service import AiSkillRuntimeService
 from module_ai.service.ai_skill_service import AiSkillService
+from module_ai.service.entity_runtime.entity_action_runtime_service import EntityActionRuntimeService
+from module_ai.service.workflow_runtime.contract_data_skill import ContractDataSkillService
+from module_ai.service.workflow_runtime.contract_import_skill import ContractImportWorkflowSkillService
+from module_ai.service.workflow_runtime.contract_import_skill.actions import build_import_result_action
+from module_ai.service.workflow_runtime.contract_import_skill.executor import ContractImportExecutor
 from utils.common_util import CamelCaseUtil, SnakeCaseUtil
 from utils.langgraph_util import LangGraphUtil
 from utils.upload_util import UploadUtil
@@ -148,6 +153,64 @@ class AiChatService:
                 }
             )
         return records
+
+    @classmethod
+    def _build_attachment_summary_context(cls, attachment_paths: list[Path]) -> str:
+        records = cls._build_attachment_records(attachment_paths)
+        if not records:
+            return ''
+        lines = [
+            f'附件{index}: {item["name"]} ({item["type_label"]}, {item["size_label"]})'
+            for index, item in enumerate(records, start=1)
+        ]
+        return '以下是用户本轮上传的附件信息，请结合附件类型判断后续流程：\n\n' + '\n'.join(lines)
+
+    @classmethod
+    def _should_auto_execute_contract_import(
+        cls,
+        skill: AiSkillModel | None,
+        attachment_paths: list[Path],
+    ) -> bool:
+        if not ContractImportWorkflowSkillService.supports_skill(skill):
+            return False
+        return any(item.suffix.lower() in {'.pdf', '.xlsx', '.xls'} for item in attachment_paths)
+
+    @classmethod
+    def _format_contract_import_progress(cls, message: str) -> str:
+        text = str(message or '').strip()
+        if not text:
+            return ''
+        return f'{text}\n\n'
+
+    @classmethod
+    async def _execute_contract_import_workflow(
+        cls,
+        query_db: AsyncSession,
+        attachment_paths: list[Path],
+        user_id: int,
+        current_user_name: str,
+        progress_callback: Callable[[str], None] | None = None,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        result = await ContractImportExecutor.import_from_attachments(
+            query_db=query_db,
+            attachment_paths=attachment_paths,
+            current_user_id=user_id,
+            current_user_name=current_user_name,
+            progress_callback=progress_callback,
+        )
+        contract_no = str(result.get('contractNo') or '-')
+        contract_id = result.get('contractId')
+        attachment_type = 'PDF' if result.get('attachmentType') == 'pdf' else 'Excel'
+        content = (
+            f'已完成合同{attachment_type}导入。\n\n'
+            f'合同编号：{contract_no}\n'
+            f'项目数量：{result.get("projectCount", 0)}\n'
+            f'模具数量：{result.get("moldCount", 0)}\n'
+            f'零件数量：{result.get("partCount", 0)}\n\n'
+            '你可以点击下方按钮打开合同管理查看导入结果。'
+        )
+        ui_actions = [build_import_result_action(contract_no=contract_no, contract_id=contract_id)]
+        return content, ui_actions
 
     @classmethod
     def _read_text_file(cls, file_path: Path) -> str:
@@ -351,32 +414,85 @@ class AiChatService:
         cls, query_db: AsyncSession, chat_req: AiChatRequestModel
     ) -> tuple[AiSkillModel | None, str]:
         message = (chat_req.message or '').strip()
-        explicit_skill_code = chat_req.skill_code
         requested_skill_code = (chat_req.skill_code or '').strip()
         effective_message = chat_req.message
 
-        if not requested_skill_code and message.startswith('/db'):
-            requested_skill_code = 'db_assistant'
+        if requested_skill_code:
+            skill = await cls._load_enabled_skill(query_db, requested_skill_code, strict=True)
+            return skill, effective_message
+
+        if message.startswith('/db'):
+            requested_skill_code = EntityActionRuntimeService.SUPPORTED_SKILL_CODE
             effective_message = message[3:].strip() or '请根据我的数据库需求执行操作'
+            skill = await cls._load_enabled_skill(query_db, requested_skill_code, strict=True)
+            return skill, effective_message
 
-        # Frontend clearable selector sends empty string to explicitly disable skill.
-        if explicit_skill_code is not None and not requested_skill_code:
-            return None, effective_message
-
-        # Reuse the last skill in the same session when the current turn doesn't specify one.
-        if not requested_skill_code and chat_req.session_id:
-            session = await AiChatRuntimeDao.get_session_by_id(query_db, chat_req.session_id)
-            if session and isinstance(session.session_state, dict):
-                requested_skill_code = (session.session_state.get('skill_code') or '').strip()
-
-        if not requested_skill_code:
-            return None, effective_message
-
-        skill = await AiSkillService.ai_skill_detail_by_code_services(query_db, requested_skill_code)
-        if not skill.skill_id or skill.status != '0':
-            raise ServiceException(message=f'技能[{requested_skill_code}]不存在或未启用')
-
+        skill = await cls._auto_route_skill(query_db, effective_message, chat_req.attachment_paths or [])
         return skill, effective_message
+
+    @classmethod
+    async def _load_enabled_skill(
+        cls, query_db: AsyncSession, skill_code: str, strict: bool = False
+    ) -> AiSkillModel | None:
+        if not skill_code:
+            return None
+        skill = await AiSkillService.ai_skill_detail_by_code_services(query_db, skill_code)
+        if skill.skill_id and skill.status == '0':
+            return skill
+        if strict:
+            raise ServiceException(message=f'技能[{skill_code}]不存在或未启用')
+        return None
+
+    @classmethod
+    async def _auto_route_skill(
+        cls, query_db: AsyncSession, user_message: str | None, attachment_paths: list[str] | None
+    ) -> AiSkillModel | None:
+        if ContractImportWorkflowSkillService.should_route(user_message, attachment_paths):
+            skill = await cls._load_enabled_skill(
+                query_db,
+                ContractImportWorkflowSkillService.SUPPORTED_SKILL_CODE,
+                strict=False,
+            )
+            if skill:
+                return skill
+
+        if ContractDataSkillService.should_route(user_message, attachment_paths):
+            skill = await cls._load_enabled_skill(
+                query_db,
+                ContractDataSkillService.SUPPORTED_SKILL_CODE,
+                strict=False,
+            )
+            if skill:
+                return skill
+
+        db_skill = await cls._load_enabled_skill(
+            query_db,
+            EntityActionRuntimeService.SUPPORTED_SKILL_CODE,
+            strict=False,
+        )
+        if not db_skill:
+            return None
+
+        allowed_tables = set(EntityActionRuntimeService.parse_allowed_tables(db_skill.allowed_tables))
+        message = (user_message or '').strip()
+        if not message or not allowed_tables:
+            return None
+
+        if not any(
+            (
+                cls._looks_like_query_intent(message),
+                cls._looks_like_create_intent(message),
+                cls._looks_like_update_intent(message),
+                cls._looks_like_delete_intent(message),
+            )
+        ):
+            return None
+
+        table_name = cls._match_entity_table(message, allowed_tables)
+        if not table_name:
+            return None
+
+        return db_skill
 
     @classmethod
     async def _get_history_messages(
@@ -600,22 +716,33 @@ class AiChatService:
 
     @classmethod
     async def _build_fallback_ui_actions(
-        cls, query_db: AsyncSession, skill: AiSkillModel | None, session_id: str | None, user_message: str
+        cls,
+        query_db: AsyncSession,
+        skill: AiSkillModel | None,
+        session_id: str | None,
+        user_message: str,
+        attachment_paths: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        if not skill or skill.skill_code != 'db_assistant':
+        if ContractImportWorkflowSkillService.supports_skill(skill):
+            return ContractImportWorkflowSkillService.build_fallback_ui_actions(user_message, attachment_paths)
+
+        if ContractDataSkillService.supports_skill(skill):
+            return ContractDataSkillService.build_fallback_ui_actions(user_message, attachment_paths)
+
+        if not cls._supports_entity_runtime_skill(skill):
             return []
 
         message = (user_message or '').strip()
         if not message:
             return []
 
-        allowed_tables = set(AiSkillRuntimeService.parse_allowed_tables(skill.allowed_tables))
+        allowed_tables = set(EntityActionRuntimeService.parse_allowed_tables(skill.allowed_tables))
         if not allowed_tables:
             return []
 
         table_name = cls._match_entity_table(message, allowed_tables)
         if table_name and cls._looks_like_create_intent(message):
-            return [AiSkillRuntimeService.build_create_action(table_name, {})]
+            return [EntityActionRuntimeService.build_create_action(table_name, {})]
 
         delete_action = await cls._build_delete_followup_action(
             query_db, skill, session_id, message, allowed_tables
@@ -627,13 +754,13 @@ class AiChatService:
             return []
 
         limit = cls._extract_query_limit(message)
-        return [AiSkillRuntimeService.build_query_action(table_name, [], {}, limit, None)]
+        return [EntityActionRuntimeService.build_query_action(table_name, [], {}, limit, None)]
 
     @classmethod
     def _enhance_ui_actions(
         cls, skill: AiSkillModel | None, user_message: str, ui_actions: list[dict[str, Any]] | None
     ) -> list[dict[str, Any]]:
-        if not skill or skill.skill_code != 'db_assistant' or not ui_actions:
+        if not cls._supports_entity_runtime_skill(skill) or not ui_actions:
             return ui_actions or []
 
         message = (user_message or '').strip()
@@ -657,7 +784,7 @@ class AiChatService:
                 continue
             if item.get('type') != 'entity_query_result' and item.get('actionKind') != 'query':
                 continue
-            update_action = AiSkillRuntimeService.build_update_action_from_query_action(item)
+            update_action = EntityActionRuntimeService.build_update_action_from_query_action(item)
             if update_action:
                 return [update_action, *ui_actions]
 
@@ -685,9 +812,19 @@ class AiChatService:
         return any(token in message for token in update_tokens)
 
     @classmethod
+    def _supports_entity_runtime_skill(cls, skill: AiSkillModel | None) -> bool:
+        return bool(
+            skill
+            and (
+                skill.skill_code == EntityActionRuntimeService.SUPPORTED_SKILL_CODE
+                or ContractDataSkillService.supports_skill(skill)
+            )
+        )
+
+    @classmethod
     def _match_entity_table(cls, message: str, allowed_tables: set[str]) -> str | None:
         for table_name in allowed_tables:
-            entity_meta = AiSkillRuntimeService._ENTITY_META.get(table_name, {})
+            entity_meta = EntityActionRuntimeService.find_entity_meta(table_name) or {}
             entity_title = str(entity_meta.get('entity_title') or '')
             if entity_title and entity_title in message:
                 return table_name
@@ -709,7 +846,7 @@ class AiChatService:
             return ''
 
         explicit_match = re.search(
-            r'(?:项目编号|项目ID|project_no|projectNo|project_id|projectId|id)\s*[：:]\s*([A-Za-z0-9_-]+)',
+            r'(?:合同编号|合同ID|contract_no|contractNo|contract_id|contractId|id)\s*[：:]\s*([A-Za-z0-9_-]+)',
             text,
             re.IGNORECASE,
         )
@@ -724,13 +861,13 @@ class AiChatService:
 
     @classmethod
     def _resolve_delete_filter_key(cls, table_name: str, message: str, identifier: str) -> str:
-        entity_meta = AiSkillRuntimeService._ENTITY_META.get(table_name, {})
+        entity_meta = EntityActionRuntimeService.find_entity_meta(table_name) or {}
         primary_key = entity_meta.get('primary_key') or 'id'
         identifier_columns = entity_meta.get('identifier_columns', [])
         normalized_message = (message or '').lower()
-        if any(token in normalized_message for token in ('project_no', 'projectno', '项目编号')):
+        if any(token in normalized_message for token in ('contract_no', 'contractno', '合同编号')):
             return identifier_columns[0] if identifier_columns else primary_key
-        if any(token in normalized_message for token in ('project_id', 'projectid', '项目id', ' id', 'id：', 'id:')):
+        if any(token in normalized_message for token in ('contract_id', 'contractid', '合同id', ' id', 'id：', 'id:')):
             return primary_key
         if identifier.isdigit():
             return primary_key
@@ -768,10 +905,10 @@ class AiChatService:
             return None
 
         filter_key = cls._resolve_delete_filter_key(table_name, user_message, identifier)
-        filters = AiSkillRuntimeService._validate_payload_dict({filter_key: identifier}, 'filters', table_name)
-        matched_count = await AiSkillRuntimeService._count_rows(query_db, table_name, filters)
-        preview_rows = await AiSkillRuntimeService._preview_rows(query_db, table_name, filters)
-        return AiSkillRuntimeService.build_delete_action(table_name, filters, matched_count, preview_rows)
+        filters = EntityActionRuntimeService.validate_payload_dict({filter_key: identifier}, 'filters', table_name)
+        matched_count = await EntityActionRuntimeService.count_rows(query_db, table_name, filters)
+        preview_rows = await EntityActionRuntimeService.preview_rows(query_db, table_name, filters)
+        return EntityActionRuntimeService.build_delete_action(table_name, filters, matched_count, preview_rows)
 
     @classmethod
     async def _persist_completion(
@@ -822,7 +959,7 @@ class AiChatService:
 
     @classmethod
     async def chat_services(
-        cls, query_db: AsyncSession, chat_req: AiChatRequestModel, user_id: int
+        cls, query_db: AsyncSession, chat_req: AiChatRequestModel, user_id: int, user_name: str = 'AI助手'
     ) -> AsyncGenerator[str, None]:
         ai_model = await AiModelDao.get_ai_model_detail_by_id(query_db, chat_req.model_id)
         if not ai_model:
@@ -844,7 +981,12 @@ class AiChatService:
         attachment_context = (
             await asyncio.to_thread(cls._build_attachment_context, attachment_paths) if attachment_paths else ''
         )
-        effective_conversation_message = cls._merge_user_message_with_attachments(effective_message, attachment_context)
+        conversation_attachment_context = attachment_context
+        if attachment_paths and ContractImportWorkflowSkillService.supports_skill(selected_skill):
+            conversation_attachment_context = cls._build_attachment_summary_context(attachment_paths)
+        effective_conversation_message = cls._merge_user_message_with_attachments(
+            effective_message, conversation_attachment_context
+        )
         session_title = cls._build_session_title(
             effective_message or (f'Attachment: {attachment_records[0]["name"]}' if attachment_records else '')
         )
@@ -882,28 +1024,6 @@ class AiChatService:
         )
         await query_db.commit()
 
-        chat_model = LangGraphUtil.build_chat_model(model_config, temperature)
-        skill_prompt = None
-        tools: list[Any] = []
-        if selected_skill:
-            tools = AiSkillRuntimeService.build_tools(query_db, selected_skill)
-            if not tools:
-                raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
-            skill_prompt = AiSkillRuntimeService.build_skill_prompt(selected_skill)
-
-        graph = (
-            LangGraphUtil.build_tool_agent_graph(chat_model, tools)
-            if tools
-            else LangGraphUtil.build_single_agent_graph(chat_model)
-        )
-        local_image_paths = cls._convert_images_to_local_paths(chat_req.images)
-        conversation_messages = LangGraphUtil.build_conversation_messages(
-            system_prompt=cls._merge_system_prompt(user_config.system_prompt, skill_prompt),
-            history_messages=history_messages,
-            user_message=effective_conversation_message,
-            images=local_image_paths,
-        )
-
         full_response = ''
         full_reasoning = ''
         final_metrics: dict[str, Any] | None = None
@@ -919,6 +1039,82 @@ class AiChatService:
         try:
             yield json.dumps({'session_id': session_id, 'type': 'meta'}) + '\n'
             yield json.dumps({'run_id': run_id, 'type': 'run_info'}) + '\n'
+
+            if cls._should_auto_execute_contract_import(selected_skill, attachment_paths):
+                progress_queue: asyncio.Queue[str] = asyncio.Queue()
+                event_loop = asyncio.get_running_loop()
+
+                def on_progress(message: str) -> None:
+                    formatted_message = cls._format_contract_import_progress(message)
+                    if not formatted_message:
+                        return
+                    event_loop.call_soon_threadsafe(progress_queue.put_nowait, formatted_message)
+
+                workflow_task = asyncio.create_task(
+                    cls._execute_contract_import_workflow(
+                        query_db=query_db,
+                        attachment_paths=attachment_paths,
+                        user_id=user_id,
+                        current_user_name=user_name,
+                        progress_callback=on_progress,
+                    )
+                )
+
+                while not workflow_task.done() or not progress_queue.empty():
+                    try:
+                        progress_message = await asyncio.wait_for(progress_queue.get(), timeout=0.2)
+                    except asyncio.TimeoutError:
+                        continue
+                    full_reasoning += progress_message
+                    yield json.dumps({'content': progress_message, 'type': 'reasoning'}) + '\n'
+
+                workflow_response, ui_actions = await workflow_task
+                full_response += workflow_response
+                if workflow_response:
+                    yield json.dumps({'content': workflow_response, 'type': 'content'}) + '\n'
+                if ui_actions:
+                    yield json.dumps({'uiActions': ui_actions, 'type': 'ui_actions'}) + '\n'
+                duration = time.perf_counter() - started_at
+                final_metrics = {'duration': duration}
+                yield json.dumps({'metrics': final_metrics, 'type': 'metrics'}) + '\n'
+                return
+
+            chat_model = LangGraphUtil.build_chat_model(
+                model_config,
+                temperature,
+                reasoning=is_reasoning if (model_config.provider or '') == 'Ollama' else None,
+            )
+            skill_prompt = None
+            tools: list[Any] = []
+            if selected_skill:
+                if EntityActionRuntimeService.SUPPORTED_SKILL_CODE == selected_skill.skill_code:
+                    tools = EntityActionRuntimeService.build_tools(query_db, selected_skill)
+                    if not tools:
+                        raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
+                    skill_prompt = EntityActionRuntimeService.build_skill_prompt(selected_skill)
+                elif ContractDataSkillService.supports_skill(selected_skill):
+                    tools = ContractDataSkillService.build_tools(query_db, selected_skill)
+                    if not tools:
+                        raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
+                    skill_prompt = ContractDataSkillService.build_skill_prompt(selected_skill)
+                elif ContractImportWorkflowSkillService.supports_skill(selected_skill):
+                    tools = ContractImportWorkflowSkillService.build_tools(selected_skill)
+                    skill_prompt = ContractImportWorkflowSkillService.build_skill_prompt(selected_skill)
+                else:
+                    raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
+
+            graph = (
+                LangGraphUtil.build_tool_agent_graph(chat_model, tools)
+                if tools
+                else LangGraphUtil.build_single_agent_graph(chat_model)
+            )
+            local_image_paths = cls._convert_images_to_local_paths(chat_req.images)
+            conversation_messages = LangGraphUtil.build_conversation_messages(
+                system_prompt=cls._merge_system_prompt(user_config.system_prompt, skill_prompt),
+                history_messages=history_messages,
+                user_message=effective_conversation_message,
+                images=local_image_paths,
+            )
 
             async for event in graph.astream_events({'messages': conversation_messages}, version='v2'):
                 if cancel_event.is_set():
@@ -968,7 +1164,11 @@ class AiChatService:
             ui_actions = cls._enhance_ui_actions(selected_skill, effective_message, ui_actions)
             if not ui_actions:
                 ui_actions = await cls._build_fallback_ui_actions(
-                    query_db, selected_skill, session_id, effective_message
+                    query_db,
+                    selected_skill,
+                    session_id,
+                    effective_message,
+                    [str(item) for item in attachment_paths],
                 )
             ui_actions = cls._enhance_ui_actions(selected_skill, effective_message, ui_actions)
             if ui_actions:
@@ -1005,7 +1205,7 @@ class AiChatService:
                 model_config=model_config,
                 run_id=run_id,
                 full_response=full_response,
-                full_reasoning=full_reasoning if is_reasoning else '',
+                full_reasoning=full_reasoning,
                 metrics=final_metrics,
                 duration=duration,
                 is_reasoning=is_reasoning,

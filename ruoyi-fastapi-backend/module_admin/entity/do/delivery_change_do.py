@@ -1,13 +1,13 @@
 from datetime import datetime, date
 
-from sqlalchemy import BigInteger, Column, DateTime, Date, Integer, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Column, DateTime, Date, Integer, Numeric, SmallInteger, String, Text
 
 from config.database import Base
 
 
 class DeliveryChange(Base):
     __tablename__ = 'delivery_change'
-    __table_args__ = {'comment': '交期变更单表'}
+    __table_args__ = {'comment': '变更管理表'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='主键')
     change_no = Column(String(50), nullable=False, unique=True, comment='变更单号')
@@ -21,11 +21,34 @@ class DeliveryChange(Base):
     mold_id = Column(BigInteger, nullable=True, comment='模具ID')
     mold_no = Column(String(50), nullable=True, comment='模具编号')
     mold_name = Column(String(200), nullable=True, comment='模具名称')
+    change_category = Column(String(20), nullable=True, comment='变更归属')
     change_type = Column(String(20), nullable=False, comment='变更类型')
-    original_date = Column(Date, nullable=False, comment='原交期')
-    new_date = Column(Date, nullable=False, comment='新交期')
+    target_type = Column(String(20), nullable=True, comment='对象类型')
+    target_id = Column(BigInteger, nullable=True, comment='对象ID')
+    target_no = Column(String(50), nullable=True, comment='对象编号')
+    target_name = Column(String(200), nullable=True, comment='对象名称')
+    source_type = Column(String(50), nullable=True, comment='来源类型')
+    source_id = Column(BigInteger, nullable=True, comment='来源单据ID')
+    source_no = Column(String(50), nullable=True, comment='来源单据号')
+    impact_scope = Column(String(500), nullable=True, comment='影响环节')
+    impact_level = Column(String(20), nullable=True, comment='影响等级')
+    impact_desc = Column(Text, nullable=True, comment='影响说明')
+    evaluation_status = Column(String(20), nullable=True, default='pending', comment='评估状态')
+    before_content = Column(Text, nullable=True, comment='变更前内容')
+    after_content = Column(Text, nullable=True, comment='变更后内容')
+    change_reason = Column(Text, nullable=True, comment='变更原因')
+    change_amount = Column(Numeric(14, 2), nullable=True, comment='变更金额')
+    change_date = Column(Date, nullable=True, comment='变更日期')
+    responsible_dept_id = Column(BigInteger, nullable=True, comment='责任部门ID')
+    responsible_dept_name = Column(String(100), nullable=True, comment='责任部门名称')
+    responsible_user_id = Column(BigInteger, nullable=True, comment='责任人ID')
+    responsible_user_name = Column(String(100), nullable=True, comment='责任人名称')
+    sync_status = Column(String(20), nullable=True, default='pending', comment='同步状态')
+    remark = Column(Text, nullable=True, comment='备注')
+    original_date = Column(Date, nullable=True, comment='原交期')
+    new_date = Column(Date, nullable=True, comment='新交期')
     change_days = Column(Integer, nullable=True, comment='变更天数')
-    reason = Column(Text, nullable=False, comment='变更原因')
+    reason = Column(Text, nullable=True, comment='变更原因')
     impact_assessment = Column(Text, nullable=True, comment='影响评估')
     status = Column(String(20), nullable=True, default='pending', comment='状态')
     approved_by = Column(BigInteger, nullable=True, comment='审批人')

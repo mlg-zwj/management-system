@@ -1,4 +1,5 @@
 from datetime import datetime, date
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -19,7 +20,30 @@ class DeliveryChangeModel(BaseModel):
     mold_id: int | None = Field(default=None, description='模具ID')
     mold_no: str | None = Field(default=None, description='模具编号')
     mold_name: str | None = Field(default=None, description='模具名称')
+    change_category: str | None = Field(default=None, description='变更归属')
     change_type: str | None = Field(default=None, description='变更类型')
+    target_type: str | None = Field(default=None, description='对象类型')
+    target_id: int | None = Field(default=None, description='对象ID')
+    target_no: str | None = Field(default=None, description='对象编号')
+    target_name: str | None = Field(default=None, description='对象名称')
+    source_type: str | None = Field(default=None, description='来源类型')
+    source_id: int | None = Field(default=None, description='来源单据ID')
+    source_no: str | None = Field(default=None, description='来源单据号')
+    impact_scope: str | None = Field(default=None, description='影响环节')
+    impact_level: str | None = Field(default=None, description='影响等级')
+    impact_desc: str | None = Field(default=None, description='影响说明')
+    evaluation_status: str | None = Field(default='pending', description='评估状态')
+    before_content: str | None = Field(default=None, description='变更前内容')
+    after_content: str | None = Field(default=None, description='变更后内容')
+    change_reason: str | None = Field(default=None, description='变更原因')
+    change_amount: Decimal | None = Field(default=None, description='变更金额')
+    change_date: date | None = Field(default=None, description='变更日期')
+    responsible_dept_id: int | None = Field(default=None, description='责任部门ID')
+    responsible_dept_name: str | None = Field(default=None, description='责任部门名称')
+    responsible_user_id: int | None = Field(default=None, description='责任人ID')
+    responsible_user_name: str | None = Field(default=None, description='责任人名称')
+    sync_status: str | None = Field(default='pending', description='同步状态')
+    remark: str | None = Field(default=None, description='备注')
     original_date: date | None = Field(default=None, description='原交期')
     new_date: date | None = Field(default=None, description='新交期')
     change_days: int | None = Field(default=None, description='变更天数')
@@ -36,6 +60,7 @@ class DeliveryChangeModel(BaseModel):
 
 
 class DeliveryChangeQueryModel(DeliveryChangeModel):
+    status: str | None = Field(default=None, description='状态')
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
 

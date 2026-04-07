@@ -64,7 +64,11 @@ async def add_material_inbound(
 ) -> Response:
     add_material_inbound.created_by = current_user.user.user_id
     add_material_inbound.created_at = datetime.now()
-    await MaterialInboundService.add_material_inbound_services(query_db, add_material_inbound)
+    await MaterialInboundService.add_material_inbound_services(
+        query_db,
+        add_material_inbound,
+        current_user.user.nick_name or getattr(current_user.user, 'user_name', None) or str(current_user.user.user_id),
+    )
     logger.info('Create material inbound successfully')
     return ResponseUtil.success(msg='新增成功')
 

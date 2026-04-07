@@ -23,6 +23,7 @@ class Project(Base):
     status = Column(SmallInteger, nullable=False, comment='项目状态：1-待启动，2-进行中，3-暂停，4-终止，5-完成')
     start_date = Column(DateTime, nullable=True, comment='启动日期')
     end_date = Column(DateTime, nullable=True, comment='预计完成日期')
+    actual_start_date = Column(DateTime, nullable=True, comment='实际开始日期')
     production_end_date = Column(DateTime, nullable=True, comment='排产预计完成日期')
     actual_end_date = Column(DateTime, nullable=True, comment='实际完成日期')
     created_by = Column(BigInteger, nullable=False, comment='创建人')

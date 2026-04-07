@@ -65,13 +65,13 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="handleQuery" />
     </el-row>
 
-    <el-table v-loading="loading" :data="workOrderList" @selection-change="handleSelectionChange">
+    <el-table class="work-order-table" v-loading="loading" :data="workOrderList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="工单号" align="center" prop="orderNo" width="150" />
-      <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
+      <el-table-column label="模具编号" align="center" prop="moldNo" width="160" show-overflow-tooltip />
       <el-table-column label="零件编号" align="center" prop="partNo" width="120" />
       <el-table-column label="零件名称" align="center" prop="partName" width="120" />
-      <el-table-column label="工艺" align="center" prop="processName" width="120" />
+      <el-table-column label="工艺" align="center" prop="processName" width="120" show-overflow-tooltip />
       <el-table-column label="工序" align="center" prop="operationName" width="120" />
       <el-table-column label="顺序" align="center" prop="operationSequence" width="70" />
       <el-table-column label="排产状态" align="center" prop="scheduleStatus" width="100">
@@ -150,22 +150,9 @@
       </el-table-column>
       <el-table-column label="优先级" align="center" prop="priority" width="80" />
       <el-table-column label="冲突原因" align="center" prop="conflictReason" min-width="160" :show-overflow-tooltip="true" />
-      <el-table-column label="操作" align="center" width="240">
-        <template #default="scope">
-          <el-button link type="primary" icon="EditPen" @click="openReportDialog(scope.row)" v-if="scope.row.scheduleStatus === 1 && scope.row.status !== 3 && scope.row.status !== 4">报工</el-button>
-          <el-button link type="danger" icon="Warning" @click="openRepairDialog(scope.row)">整修</el-button>
-          <el-button link type="primary" icon="DataAnalysis" @click="openImpactDialog(scope.row)">设变</el-button>
-          <el-button link type="warning" icon="RefreshRight" @click="openRescheduleDialog(scope.row)">重排</el-button>
-          <el-button link type="success" icon="Check" @click="openRescheduleHandleDialog(scope.row)" v-if="scope.row.rescheduleRequestStatus === 1">处理</el-button>
-          <el-button link type="info" icon="DocumentCopy" @click="openReworkDialog(scope.row)">返工</el-button>
-          <el-button link type="primary" icon="Upload" @click="openWritebackDialog(scope.row)" v-hasPermi="['production:workOrder:edit']">回写</el-button>
-          <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['production:workOrder:edit']">修改</el-button>
-          <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['production:workOrder:remove']">删除</el-button>
-        </template>
-      </el-table-column>
     </el-table>
 
-    <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+    <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="handlePageChange" />
 
     <el-dialog title="生成待排产工单（按零件 BOM 齐套）" v-model="generateOpen" width="1080px" append-to-body>
       <el-form :model="candidateQuery" ref="candidateQueryRef" :inline="true">
@@ -469,7 +456,7 @@
 </template>
 
 <script setup name="WorkOrder">
-import { computed, getCurrentInstance, reactive, ref, toRefs } from 'vue'
+import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { analyzeWorkOrderDesignImpact, createRepairFromWorkOrder, createReworkWorkOrder, delWorkOrder, generateWorkOrder, getWorkOrder, handleRescheduleRequest, listPendingScheduleWorkOrder, listWorkOrder, listWorkOrderCandidates, markWorkOrderDesignImpact, submitRescheduleRequest, updateWorkOrder, writebackSchedule, writebackScheduleFailure } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
@@ -504,6 +491,7 @@ const currentImpactOrderId = ref(undefined)
 const currentRescheduleOrderId = ref(undefined)
 const currentReworkOrderId = ref(undefined)
 const currentRescheduleHandleOrderId = ref(undefined)
+let skipInitialActivated = true
 const impactData = ref(null)
 const candidatePendingPoolTotal = ref(0)
 const candidateSelectableCount = computed(() => candidateList.value.filter((item) => item.selectable).length)
@@ -578,7 +566,7 @@ const candidateSummaryText = computed(() => {
 })
 
 const data = reactive({
-  queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, moldNo: undefined, scheduleStatus: 0 },
+  queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, moldNo: undefined, scheduleStatus: 0, status: undefined },
   candidateQuery: { moldNo: undefined, partNo: undefined, partName: undefined },
   form: {},
   writebackForm: {},
@@ -677,9 +665,25 @@ function handleQuery() {
   }
 }
 
+function handlePageChange() {
+  if (queryParams.value.scheduleStatus === 0) {
+    getPendingList()
+  } else {
+    getList()
+  }
+}
+
+function applyDefaultPendingQuery() {
+  queryParams.value.pageNum = 1
+  queryParams.value.orderNo = undefined
+  queryParams.value.moldNo = undefined
+  queryParams.value.scheduleStatus = 0
+  queryParams.value.status = undefined
+}
+
 function resetQuery() {
   proxy.resetForm('queryRef')
-  queryParams.value.scheduleStatus = undefined
+  applyDefaultPendingQuery()
   handleQuery()
 }
 
@@ -1102,10 +1106,33 @@ function submitRescheduleHandle() {
   })
 }
 
-handleQuery()
+onMounted(() => {
+  applyDefaultPendingQuery()
+  handleQuery()
+})
+
+onActivated(() => {
+  if (skipInitialActivated) {
+    skipInitialActivated = false
+    return
+  }
+  applyDefaultPendingQuery()
+  handleQuery()
+})
 </script>
 
 <style scoped>
+.work-order-table :deep(.el-table__header .cell) {
+  white-space: nowrap;
+}
+
+.work-order-table :deep(.el-table__body td .cell) {
+  white-space: nowrap;
+  word-break: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .candidate-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
