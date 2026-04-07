@@ -120,8 +120,8 @@
       <div v-show="currentStep === 0">
         <el-form :model="moldQueryParams" ref="moldQueryRef" :inline="true" class="mb10">
           <el-form-item label="模具编号" prop="moldNo">
-            <el-input v-model="moldQueryParams.moldNo" placeholder="请输入模具编号" clearable style="width: 150px" @keyup.enter="getMoldList" />
-          </el-form-item>
+              <el-input v-model="moldQueryParams.moldNo" placeholder="请输入模具编号" clearable style="width: 150px" @keyup.enter="getMoldList" />
+            </el-form-item>
           <el-form-item label="模具名称" prop="moldName">
             <el-input v-model="moldQueryParams.moldName" placeholder="请输入模具名称" clearable style="width: 150px" @keyup.enter="getMoldList" />
           </el-form-item>
@@ -132,7 +132,7 @@
         <el-table v-loading="moldLoading" :data="moldList" highlight-current-row @current-change="handleMoldSelect" height="350px">
           <el-table-column label="选择" width="60" align="center">
             <template #default="scope">
-              <el-radio :label="scope.row.id" v-model="selectedMoldId">&nbsp;</el-radio>
+              <el-radio :label="scope.row.id" v-model="selectedMoldId" :disabled="isReadOnly">&nbsp;</el-radio>
             </template>
           </el-table-column>
           <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
@@ -200,29 +200,29 @@
           <el-row :gutter="20">
             <el-col :span="12">
               <el-form-item label="申请标题" prop="title">
-                <el-input v-model="form.title" placeholder="请输入申请标题" />
+                <el-input v-model="form.title" placeholder="请输入申请标题" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="申请部门" prop="department">
-                <el-input v-model="form.department" placeholder="请输入申请部门" />
+                <el-input v-model="form.department" placeholder="请输入申请部门" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
           </el-row>
           <el-row :gutter="20">
             <el-col :span="12">
               <el-form-item label="期望到货日期" prop="expectedDate">
-                <el-date-picker clearable v-model="form.expectedDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" />
+                <el-date-picker clearable v-model="form.expectedDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="预估金额" prop="totalAmount">
-                <el-input-number v-model="form.totalAmount" :precision="2" :min="0" style="width: 100%" />
+                <el-input-number v-model="form.totalAmount" :precision="2" :min="0" style="width: 100%" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
           </el-row>
           <el-form-item label="备注" prop="remark">
-            <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" />
+            <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" :disabled="isReadOnly" />
           </el-form-item>
           <el-form-item label="采购明细">
             <el-table :data="selectedBomList" size="small" max-height="200px">
@@ -236,7 +236,7 @@
               </el-table-column>
               <el-table-column label="采购数量" align="center" prop="purchaseQuantity" width="100">
                 <template #default="scope">
-                  <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :precision="2" size="small" style="width: 90px" />
+                  <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :precision="2" size="small" style="width: 90px" :disabled="isReadOnly" />
                 </template>
               </el-table-column>
               <el-table-column label="单位" align="center" prop="unit" width="60" />
@@ -247,10 +247,10 @@
 
       <template #footer>
         <div class="dialog-footer">
-          <el-button v-if="currentStep > 0" @click="prevStep">上一步</el-button>
-          <el-button v-if="currentStep < 2" type="primary" @click="nextStep" :disabled="!canNextStep">下一步</el-button>
-          <el-button v-if="currentStep === 2" type="primary" @click="submitForm" :loading="submitting">提 交</el-button>
-          <el-button @click="cancel">取 消</el-button>
+          <el-button v-if="!isReadOnly && currentStep > 0" @click="prevStep">上一步</el-button>
+          <el-button v-if="!isReadOnly && currentStep < 2" type="primary" @click="nextStep" :disabled="!canNextStep">下一步</el-button>
+          <el-button v-if="!isReadOnly && currentStep === 2" type="primary" @click="submitForm" :loading="submitting">提 交</el-button>
+          <el-button @click="cancel">{{ isReadOnly ? '关 闭' : '取 消' }}</el-button>
         </div>
       </template>
     </el-dialog>
@@ -295,6 +295,7 @@ const title = ref("");
 const currentStep = ref(0);
 const submitting = ref(false);
 const isEdit = ref(false);
+const dialogMode = ref("edit");
 
 const moldList = ref([]);
 const moldLoading = ref(false);
@@ -333,6 +334,8 @@ const { queryParams, form, rules, moldQueryParams } = toRefs(data);
 const shortageCount = computed(() => {
   return bomList.value.filter(item => item.shortageQuantity > 0).length;
 });
+
+const isReadOnly = computed(() => dialogMode.value === "view");
 
 const canNextStep = computed(() => {
   if (currentStep.value === 0) {
@@ -379,6 +382,23 @@ function buildSelectedBomMap() {
   );
 }
 
+function normalizeExpectedDate(value) {
+  if (!value) {
+    return undefined;
+  }
+  if (typeof value === "string") {
+    return value.slice(0, 10);
+  }
+  return parseTime(value, "{y}-{m}-{d}") || undefined;
+}
+
+function normalizeRequestFormPayload(source = {}) {
+  return {
+    ...source,
+    expectedDate: normalizeExpectedDate(source.expectedDate ?? source.expected_date)
+  };
+}
+
 function mergeBomRowWithSelected(row, selectedMap) {
   const existing = selectedMap.get(row.id) || {};
   return {
@@ -421,6 +441,9 @@ async function loadBomData() {
 }
 
 function checkBomSelectable(row) {
+  if (isReadOnly.value) {
+    return false;
+  }
   return row.shortageQuantity > 0 && row.isPurchased !== 1;
 }
 
@@ -473,6 +496,7 @@ function getSelectedRequestRows(row) {
 function handleAdd() {
   reset();
   isEdit.value = false;
+  dialogMode.value = "edit";
   currentStep.value = 0;
   selectedMoldId.value = null;
   selectedMold.value = null;
@@ -521,10 +545,13 @@ async function loadRequestDetails(requestId) {
   await loadBomData();
 }
 
-async function handleUpdate(row) {
+async function openRequestDialog(row, mode = "edit") {
   reset();
   const requestId = row?.id || ids.value[0];
-  isEdit.value = true;
+  const selectedRow = findSelectedRequestRow(row, requestId);
+  const currentStatus = getRequestRowStatus(selectedRow);
+  dialogMode.value = mode === "view" || currentStatus !== 0 ? "view" : "edit";
+  isEdit.value = dialogMode.value === "edit";
   selectedMoldId.value = null;
   selectedMold.value = null;
   bomList.value = [];
@@ -533,17 +560,33 @@ async function handleUpdate(row) {
   try {
     await getMoldList();
     const response = await getPurchaseRequest(requestId);
+    const payload = response.data || {};
     form.value = {
       ...form.value,
-      ...(response.data || {})
+      ...normalizeRequestFormPayload(payload)
     };
     await loadRequestDetails(requestId);
     currentStep.value = 2;
     open.value = true;
-    title.value = "修改采购申请";
+    title.value = dialogMode.value === "view" ? "查看采购申请" : "修改采购申请";
   } catch (error) {
     console.error('加载采购申请失败:', error);
   }
+}
+
+async function handleUpdate(row) {
+  const requestId = row?.id || ids.value[0];
+  if (!requestId) {
+    ElMessage.warning("请选择一条采购申请");
+    return;
+  }
+  const selectedRow = findSelectedRequestRow(row, requestId);
+  const currentStatus = getRequestRowStatus(selectedRow);
+  if (currentStatus !== 0) {
+    await openRequestDialog(selectedRow || { id: requestId }, "view");
+    return;
+  }
+  await openRequestDialog(selectedRow || { id: requestId }, "edit");
 }
 
 async function handleRouteAutoOpen() {
@@ -554,7 +597,7 @@ async function handleRouteAutoOpen() {
   if (!requestId) {
     return
   }
-  await handleUpdate({ id: requestId })
+  await openRequestDialog({ id: requestId }, "view")
   const nextQuery = { ...route.query }
   delete nextQuery.requestId
   delete nextQuery.autoOpen
@@ -604,6 +647,9 @@ async function createRequestDetails(requestId) {
 }
 
 async function submitForm() {
+  if (isReadOnly.value) {
+    return;
+  }
   const valid = await proxy.$refs["requestRef"].validate().catch(() => false);
   if (!valid) {
     return;
@@ -640,6 +686,7 @@ async function submitForm() {
 
 function reset() {
   isEdit.value = false;
+  dialogMode.value = "edit";
   form.value = {
     id: undefined,
     requestType: 1,

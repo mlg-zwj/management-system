@@ -3753,11 +3753,34 @@ CREATE TABLE "public"."delivery_change" (
   "mold_id" int8,
   "mold_no" varchar(50) COLLATE "pg_catalog"."default",
   "mold_name" varchar(200) COLLATE "pg_catalog"."default",
+  "change_category" varchar(20) COLLATE "pg_catalog"."default",
   "change_type" varchar(20) COLLATE "pg_catalog"."default" NOT NULL,
-  "original_date" date NOT NULL,
-  "new_date" date NOT NULL,
+  "target_type" varchar(20) COLLATE "pg_catalog"."default",
+  "target_id" int8,
+  "target_no" varchar(50) COLLATE "pg_catalog"."default",
+  "target_name" varchar(200) COLLATE "pg_catalog"."default",
+  "source_type" varchar(50) COLLATE "pg_catalog"."default",
+  "source_id" int8,
+  "source_no" varchar(50) COLLATE "pg_catalog"."default",
+  "impact_scope" varchar(500) COLLATE "pg_catalog"."default",
+  "impact_level" varchar(20) COLLATE "pg_catalog"."default",
+  "impact_desc" text COLLATE "pg_catalog"."default",
+  "evaluation_status" varchar(20) COLLATE "pg_catalog"."default" DEFAULT 'pending'::character varying,
+  "before_content" text COLLATE "pg_catalog"."default",
+  "after_content" text COLLATE "pg_catalog"."default",
+  "change_reason" text COLLATE "pg_catalog"."default",
+  "change_amount" numeric(14,2),
+  "change_date" date,
+  "responsible_dept_id" int8,
+  "responsible_dept_name" varchar(100) COLLATE "pg_catalog"."default",
+  "responsible_user_id" int8,
+  "responsible_user_name" varchar(100) COLLATE "pg_catalog"."default",
+  "sync_status" varchar(20) COLLATE "pg_catalog"."default" DEFAULT 'pending'::character varying,
+  "remark" text COLLATE "pg_catalog"."default",
+  "original_date" date,
+  "new_date" date,
   "change_days" int4,
-  "reason" text COLLATE "pg_catalog"."default" NOT NULL,
+  "reason" text COLLATE "pg_catalog"."default",
   "impact_assessment" text COLLATE "pg_catalog"."default",
   "status" varchar(20) COLLATE "pg_catalog"."default",
   "approved_by" int8,
@@ -6687,6 +6710,7 @@ CREATE TABLE "public"."project" (
   "status" int2 NOT NULL DEFAULT 1,
   "start_date" timestamp(0),
   "end_date" timestamp(0),
+  "actual_start_date" timestamp(0),
   "production_end_date" timestamp(0),
   "actual_end_date" timestamp(0),
   "created_by" int8 NOT NULL,
@@ -6708,6 +6732,7 @@ COMMENT ON COLUMN "public"."project"."outsource_type" IS '委外类型：normal-
 COMMENT ON COLUMN "public"."project"."status" IS '项目状态：1-待启动，2-进行中，3-暂停，4-终止，5-完成';
 COMMENT ON COLUMN "public"."project"."start_date" IS '启动日期';
 COMMENT ON COLUMN "public"."project"."end_date" IS '预计完成日期';
+COMMENT ON COLUMN "public"."project"."actual_start_date" IS '实际开始日期';
 COMMENT ON COLUMN "public"."project"."production_end_date" IS '排产预计完成日期';
 COMMENT ON COLUMN "public"."project"."actual_end_date" IS '实际完成日期';
 COMMENT ON COLUMN "public"."project"."created_by" IS '创建人ID';
@@ -8319,12 +8344,12 @@ INSERT INTO "public"."sys_menu" VALUES (3031, '工序查询', 3030, 1, '#', '', 
 INSERT INTO "public"."sys_menu" VALUES (3032, '工序新增', 3030, 2, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:operation:add', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
 INSERT INTO "public"."sys_menu" VALUES (3033, '工序修改', 3030, 3, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:operation:edit', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
 INSERT INTO "public"."sys_menu" VALUES (3034, '工序删除', 3030, 4, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:operation:remove', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
-INSERT INTO "public"."sys_menu" VALUES (3050, '交期变更', 5, 5, 'deliveryChange', 'system/deliveryChange/index', '', '', 1, 0, 'C', '0', '0', 'system:deliveryChange:list', 'date', 'admin', '2026-03-23 10:31:35', '', NULL, '交期变更菜单');
-INSERT INTO "public"."sys_menu" VALUES (3051, '交期变更查询', 3050, 1, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:query', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
-INSERT INTO "public"."sys_menu" VALUES (3052, '交期变更新增', 3050, 2, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:add', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
-INSERT INTO "public"."sys_menu" VALUES (3053, '交期变更修改', 3050, 3, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:edit', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
-INSERT INTO "public"."sys_menu" VALUES (3054, '交期变更删除', 3050, 4, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:remove', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
-INSERT INTO "public"."sys_menu" VALUES (3055, '交期变更审批', 3050, 5, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:approve', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (3050, '变更管理', 5, 5, 'deliveryChange', 'system/deliveryChange/index', '', '', 1, 0, 'C', '0', '0', 'system:deliveryChange:list', 'date', 'admin', '2026-03-23 10:31:35', '', NULL, '变更管理菜单');
+INSERT INTO "public"."sys_menu" VALUES (3051, '变更管理查询', 3050, 1, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:query', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (3052, '变更管理新增', 3050, 2, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:add', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (3053, '变更管理修改', 3050, 3, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:edit', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (3054, '变更管理删除', 3050, 4, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:remove', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
+INSERT INTO "public"."sys_menu" VALUES (3055, '变更管理审批', 3050, 5, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:deliveryChange:approve', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
 INSERT INTO "public"."sys_menu" VALUES (3060, '物料管理', 7, 1, 'material', 'master/material/index', '', '', 1, 0, 'C', '0', '0', 'system:material:list', 'shopping', 'admin', '2026-03-23 10:31:35', '', NULL, '物料管理菜单');
 INSERT INTO "public"."sys_menu" VALUES (3061, '物料查询', 3060, 1, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:material:query', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');
 INSERT INTO "public"."sys_menu" VALUES (3062, '物料新增', 3060, 2, '#', '', '', '', 1, 0, 'F', '0', '0', 'system:material:add', '#', 'admin', '2026-03-23 10:31:35', '', NULL, '');

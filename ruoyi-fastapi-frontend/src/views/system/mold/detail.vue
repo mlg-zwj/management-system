@@ -1,11 +1,10 @@
-<template>
-  <div class="app-container" v-loading="loading">
+﻿<template>
+  <div class="app-container mold-detail-page" v-loading="loading">
     <el-page-header class="page-header" @back="goBack">
       <template #content>
         <span class="page-title">模具详情 - {{ mold.moldNo || '-' }}</span>
       </template>
       <template #extra>
-        <el-button type="warning" @click="handleDesignChange">申请设计变更</el-button>
         <el-button type="primary" @click="handleEdit">编辑</el-button>
       </template>
     </el-page-header>
@@ -69,11 +68,11 @@
               <el-descriptions-item label="计划完成">
                 <span>{{ formatDate(mold.plannedEndTime) }}</span>
               </el-descriptions-item>
+              <el-descriptions-item label="实际开始">
+                <span>{{ formatDate(mold.actualStartTime) }}</span>
+              </el-descriptions-item>
               <el-descriptions-item label="实际完成">
                 <span>{{ formatDate(mold.actualEndTime) }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="生产完成">
-                <span>{{ formatDate(mold.productionEndTime) }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="装配状态">
                 <el-tag :type="assemblyStatusTagType">{{ assemblyStatusLabel }}</el-tag>
@@ -123,321 +122,83 @@
             </div>
           </div>
         </el-card>
-        <el-card class="mb20 readiness-card" shadow="hover">
-          <template #header>
-            <div class="card-header">
-              <span>齐套状态</span>
-            </div>
-          </template>
-          <div class="readiness-group">
-            <div class="readiness-item">
-              <div class="readiness-title-row">
-                <span class="readiness-title">物料齐套</span>
-                <el-tag :type="materialCompleteTag">{{ materialCompleteLabel }}</el-tag>
-              </div>
-              <div class="readiness-meta">
-                <span>最近检查：{{ latestMaterialCheckTime }}</span>
-                <span>齐套率：{{ latestMaterialCheckRate }}%</span>
-              </div>
-              <div class="readiness-actions">
-                <el-button type="primary" size="small" :loading="materialCheckLoading" @click="handleExecuteMaterialCheck">执行检查</el-button>
-                <el-button type="success" size="small" @click="handleGenerateMaterialPurchaseRequest">一键生成采购申请</el-button>
-                <el-button size="small" @click="handleOpenMaterialCheckHistory">查看记录</el-button>
-              </div>
-            </div>
-            <div class="readiness-item">
-              <div class="readiness-title-row">
-                <span class="readiness-title">零件齐套</span>
-                <el-tag :type="partCompleteTag">{{ partCompleteLabel }}</el-tag>
-              </div>
-              <div class="readiness-meta">
-                <span>最近检查：{{ latestPartCheckTime }}</span>
-                <span>完成率：{{ latestPartCheckRate }}%</span>
-              </div>
-              <div class="readiness-actions">
-                <el-button type="primary" size="small" :loading="partCheckLoading" @click="handleExecutePartCheck">执行检查</el-button>
-                <el-button size="small" @click="handleOpenPartCheckHistory">查看记录</el-button>
-              </div>
-            </div>
-          </div>
-        </el-card>
       </el-col>
     </el-row>
 
-    <div class="tabs-section">
-      <el-tabs v-model="activeTab" class="project-tabs" @tab-change="handleTabChange">
-        <el-tab-pane label="关联零件" name="parts">
-          <el-table v-if="activeTab === 'parts'" :data="partList" border stripe>
-            <el-table-column align="center" label="零件编号" min-width="140" prop="partNo" />
-            <el-table-column align="center" label="零件名称" min-width="180" prop="partName" show-overflow-tooltip />
-            <el-table-column align="center" label="分类" min-width="120" prop="category" />
-            <el-table-column align="center" label="材料" min-width="120" prop="material" />
-            <el-table-column align="center" label="数量" min-width="90" prop="quantity" />
-            <el-table-column align="center" label="完成数量" min-width="100" prop="completedQuantity" />
-            <el-table-column align="center" label="图号" min-width="140" prop="drawingNo" />
-            <el-table-column align="center" label="状态" min-width="110">
-              <template #default="scope">
-                <el-tag :type="partStatusTag(scope.row.status)">{{ partStatusLabel(scope.row.status) }}</el-tag>
-              </template>
-            </el-table-column>
+    <MoldStructureWorkspace
+      :mold="mold"
+      :part-list="partList"
+      :bom-list="bomList"
+      :amount-list="amountTableData"
+      :display-project-label="displayProjectLabel"
+      :display-project-no="displayProjectNo"
+      :status-label="statusLabel"
+      :status-tag-type="statusTagType"
+      :assembly-status-label="assemblyStatusLabel"
+      :assembly-status-tag-type="assemblyStatusTagType"
+      :outsource-label="outsourceLabel"
+      :outsource-tag-type="outsourceTagType"
+      :completion-progress="completionProgress"
+      :material-complete-label="materialCompleteLabel"
+      :material-complete-tag="materialCompleteTag"
+      :part-complete-label="partCompleteLabel"
+      :part-complete-tag="partCompleteTag"
+      :latest-material-check-time="latestMaterialCheckTime"
+      :latest-material-check-rate="latestMaterialCheckRate"
+      :latest-part-check-time="latestPartCheckTime"
+      :latest-part-check-rate="latestPartCheckRate"
+      :mold-risk-summary="moldRiskSummary"
+      :mold-stage-guide="moldStageGuide"
+      :mold-alert-list="moldAlertList"
+      @mold-edit="handleEdit"
+      @mold-design-change="handleDesignChange"
+      @mold-material-check="handleExecuteMaterialCheck"
+      @mold-part-check="handleExecutePartCheck"
+      @mold-material-history="handleOpenMaterialCheckHistory"
+      @mold-part-history="handleOpenPartCheckHistory"
+      @mold-view-purchase="handleViewPurchaseProgress"
+      @mold-view-allocation="handleViewInboundAllocation"
+      @mold-amount-add="handleAddAmount"
+      @mold-amount-detail="handleAmountDetail"
+      @mold-amount-edit="handleAmountEdit"
+      @mold-amount-delete="handleAmountDelete"
+      @part-add="handleAddPart"
+      @part-detail="handlePartDetail"
+      @part-edit="handlePartEdit"
+      @part-delete="handlePartDelete"
+      @bom-add="handleAddBom"
+      @bom-detail="handleBomDetail"
+      @bom-edit="handleBomEdit"
+      @bom-generate-purchase="handleGeneratePurchaseRequest"
+    />
+
+    <div class="tabs-section mb20">
+      <el-button class="tabs-add-amount" link type="primary" :icon="Plus" @click="handleAddAmount">
+        新增金额
+      </el-button>
+      <el-button class="tabs-refresh" link type="primary" :icon="RefreshRight" @click="getAmountDetail">
+        刷新
+      </el-button>
+      <el-tabs class="project-tabs" model-value="amount">
+        <el-tab-pane label="金额明细" name="amount">
+          <el-table :data="amountTableData" v-loading="amountLoading" border stripe>
+            <el-table-column align="center" label="模具编号" prop="moldNo" min-width="140" />
+            <el-table-column align="center" label="单价" prop="unitPrice" min-width="120" />
+            <el-table-column align="center" label="数量" prop="quantity" min-width="100" />
+            <el-table-column align="center" label="总金额" prop="totalAmount" min-width="120" />
+            <el-table-column align="center" label="税率" prop="taxRateText" min-width="100" />
+            <el-table-column align="center" label="金额类型" prop="amountTypeLabel" min-width="120" />
+            <el-table-column align="center" label="备注" prop="remark" min-width="180" show-overflow-tooltip />
             <el-table-column align="center" fixed="right" label="操作" width="180">
               <template #default="scope">
-                <el-tooltip content="详情" placement="top">
-                  <el-button link type="primary" icon="View" @click.stop="handlePartDetail(scope.row)"></el-button>
-                </el-tooltip>
-                <el-tooltip content="修改" placement="top">
-                  <el-button link type="primary" icon="Edit" @click.stop="handlePartEdit(scope.row)"></el-button>
-                </el-tooltip>
-                <el-tooltip content="删除" placement="top">
-                  <el-button link type="primary" icon="Delete" @click.stop="handlePartDelete(scope.row)"></el-button>
-                </el-tooltip>
+                <el-button link type="primary" @click.stop="handleAmountDetail(scope.row)">详情</el-button>
+                <el-button link type="primary" @click.stop="handleAmountEdit(scope.row)">修改</el-button>
+                <el-button link type="danger" @click.stop="handleAmountDelete(scope.row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
-          <el-empty v-if="!partList.length" description="暂无零件数据" />
-        </el-tab-pane>
-
-        <el-tab-pane label="BOM清单" name="bom">
-          <div class="bom-summary" v-if="activeTab === 'bom'">
-            <el-card shadow="hover" class="mb10">
-              <div class="summary-content">
-                <div class="summary-item">
-                  <span class="summary-label">物料种类数</span>
-                  <span class="summary-value">{{ bomSummaryCount }}</span>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">缺料物料数</span>
-                  <span class="summary-value text-danger">{{ shortageMaterialCount }}</span>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">缺料比例</span>
-                  <span class="summary-value">{{ shortageMaterialRate }}%</span>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">总缺料数量</span>
-                  <span class="summary-value text-danger">{{ totalShortageQuantity }}</span>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">已请购物料数</span>
-                  <span class="summary-value">{{ purchasedMaterialCount }}</span>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">已满足率</span>
-                  <span class="summary-value">{{ materialSatisfiedRate }}</span>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">预计齐套日期</span>
-                  <span class="summary-value">{{ formatDate(estimatedMaterialCompleteDate) }}</span>
-                </div>
-              </div>
-            </el-card>
-            <div class="bom-view-switch">
-              <el-radio-group v-model="bomViewMode" size="small">
-                <el-radio-button label="summary">汇总视图</el-radio-button>
-                <el-radio-button label="detail">明细视图</el-radio-button>
-              </el-radio-group>
-            </div>
-            <div class="bom-quick-actions mb10">
-              <el-button type="primary" size="small" @click="handleGeneratePurchaseRequest">一键生成采购申请</el-button>
-              <el-button size="small" @click="handleViewPurchaseProgress">查看采购进度</el-button>
-              <el-button size="small" @click="handleViewInboundAllocation">查看入库分配</el-button>
-              <el-button size="small" :loading="materialCheckLoading" @click="handleExecuteMaterialCheck">重新执行齐套检查</el-button>
-            </div>
-            <el-row :gutter="16" class="bom-insight-row">
-              <el-col :xs="24" :lg="10">
-                <el-card shadow="hover" class="mb10">
-                  <template #header>
-                    <div class="card-header">
-                      <span>异常提示</span>
-                      <el-tag :type="moldAlertList.length ? 'danger' : 'success'">{{ moldAlertList.length }} 项</el-tag>
-                    </div>
-                  </template>
-                  <div v-if="moldAlertList.length" class="alert-list">
-                    <div v-for="alert in moldAlertList" :key="alert.key" class="alert-item" :class="alert.type">
-                      <div class="alert-title-row">
-                        <span class="alert-title">{{ alert.title }}</span>
-                        <el-tag size="small" :type="alert.tagType">{{ alert.level }}</el-tag>
-                      </div>
-                      <div class="alert-description">{{ alert.description }}</div>
-                    </div>
-                  </div>
-                  <el-empty v-else description="当前暂无异常提示" />
-                </el-card>
-              </el-col>
-              <el-col :xs="24" :lg="14">
-                <el-card shadow="hover" class="mb10">
-                  <template #header>
-                    <div class="card-header">
-                      <span>采购进度</span>
-                      <el-button link type="primary" @click="handleViewPurchaseProgress">查看全部</el-button>
-                    </div>
-                  </template>
-                  <div class="progress-kpis">
-                    <div class="progress-kpi">
-                      <span class="progress-kpi-label">已请购</span>
-                      <strong class="progress-kpi-value">{{ purchaseProgressStats.requested }}</strong>
-                    </div>
-                    <div class="progress-kpi">
-                      <span class="progress-kpi-label">已下单</span>
-                      <strong class="progress-kpi-value">{{ purchaseProgressStats.ordered }}</strong>
-                    </div>
-                    <div class="progress-kpi">
-                      <span class="progress-kpi-label">部分到货</span>
-                      <strong class="progress-kpi-value">{{ purchaseProgressStats.inbound }}</strong>
-                    </div>
-                    <div class="progress-kpi">
-                      <span class="progress-kpi-label">已满足</span>
-                      <strong class="progress-kpi-value">{{ purchaseProgressStats.satisfied }}</strong>
-                    </div>
-                  </div>
-                  <el-table :data="purchaseProgressPreview" size="small" border>
-                    <el-table-column align="center" label="物料" min-width="150" prop="materialName" show-overflow-tooltip />
-                    <el-table-column align="center" label="缺料" width="80" prop="shortageQuantity" />
-                    <el-table-column align="center" label="请购" width="80" prop="requestedQuantity" />
-                    <el-table-column align="center" label="下单" width="80" prop="orderedQuantity" />
-                    <el-table-column align="center" label="到货" width="80" prop="inboundQuantity" />
-                    <el-table-column align="center" label="状态" min-width="110">
-                      <template #default="scope">
-                        <el-tag :type="purchaseStatusTag(scope.row.purchaseStatus)">{{ scope.row.purchaseStatus || '-' }}</el-tag>
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                </el-card>
-              </el-col>
-            </el-row>
-            <el-card shadow="hover" class="mb10">
-              <template #header>
-                <div class="card-header">
-                  <span>最近入库记录</span>
-                  <el-button link type="primary" @click="handleFocusRecentInbound">刷新当前区块</el-button>
-                </div>
-              </template>
-              <el-table :data="recentInboundPreview" size="small" border>
-                <el-table-column align="center" label="入库单号" width="150" prop="inboundNo" />
-                <el-table-column align="center" label="入库日期" width="120">
-                  <template #default="scope">{{ formatDate(scope.row.inboundDate) }}</template>
-                </el-table-column>
-                <el-table-column align="center" label="物料" min-width="160" prop="materialName" show-overflow-tooltip />
-                <el-table-column align="center" label="批号" min-width="140" prop="batchNo" show-overflow-tooltip />
-                <el-table-column align="center" label="入库量" width="100" prop="inboundQuantity" />
-                <el-table-column align="center" label="合格量" width="100" prop="qualifiedQuantity" />
-                <el-table-column align="center" label="已分配" width="100" prop="allocatedQuantity" />
-                <el-table-column align="center" label="仓库" min-width="120" prop="warehouse" show-overflow-tooltip />
-              </el-table>
-            </el-card>
-          </div>
-          <el-table v-if="activeTab === 'bom' && bomViewMode === 'summary'" :data="bomSummaryList" border stripe>
-            <el-table-column align="center" label="物料编号" min-width="120" prop="materialNo" />
-            <el-table-column align="center" label="物料名称" min-width="180" prop="materialName" show-overflow-tooltip />
-            <el-table-column align="center" label="规格型号" min-width="180" prop="specification" show-overflow-tooltip />
-            <el-table-column align="center" label="条目数" min-width="80" prop="bomCount" />
-            <el-table-column align="center" label="总需求数量" min-width="100" prop="totalQuantity" />
-            <el-table-column align="center" label="单位" min-width="80" prop="unit" />
-            <el-table-column align="center" label="库存数量" min-width="100" prop="stockQuantity" />
-            <el-table-column align="center" label="缺料数量" min-width="100">
-              <template #default="scope">
-                <span :style="{ color: scope.row.shortageQuantity > 0 ? 'red' : 'green' }">
-                  {{ scope.row.shortageQuantity }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column align="center" label="采购状态" min-width="110">
-              <template #default="scope">
-                <el-tag :type="purchaseStatusTag(scope.row.purchaseStatus)">
-                  {{ scope.row.purchaseStatus || '待采购' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column align="center" label="预计到货" min-width="120">
-              <template #default="scope">{{ formatDate(scope.row.expectedDate) }}</template>
-            </el-table-column>
-          </el-table>
-          <el-table v-if="activeTab === 'bom' && bomViewMode === 'detail'" :data="bomList" border stripe>
-            <el-table-column align="center" label="物料名称" min-width="180" prop="materialName" show-overflow-tooltip />
-            <el-table-column align="center" label="规格型号" min-width="180" prop="specification" show-overflow-tooltip />
-            <el-table-column align="center" label="需求数量" min-width="90" prop="quantity" />
-            <el-table-column align="center" label="单位" min-width="80" prop="unit" />
-            <el-table-column align="center" label="库存数量" min-width="100" prop="stockQuantity" />
-            <el-table-column align="center" label="缺料数量" min-width="100">
-              <template #default="scope">
-                <span :style="{ color: scope.row.shortageQuantity > 0 ? 'red' : 'green' }">
-                  {{ scope.row.shortageQuantity }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column align="center" label="采购状态" min-width="110">
-              <template #default="scope">
-                <el-tag :type="purchaseStatusTag(scope.row.purchaseStatus || (scope.row.isPurchased === 1 ? '已请购' : '待采购'))">
-                  {{ scope.row.purchaseStatus || (scope.row.isPurchased === 1 ? '已请购' : '待采购') }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column align="center" label="预计到货" min-width="120">
-              <template #default="scope">{{ formatDate(scope.row.expectedDate) }}</template>
-            </el-table-column>
-            <el-table-column align="center" fixed="right" label="操作" width="180">
-              <template #default="scope">
-                <el-tooltip content="详情" placement="top">
-                  <el-button link type="primary" icon="View" @click.stop="handleBomDetail(scope.row)"></el-button>
-                </el-tooltip>
-                <el-tooltip content="修改" placement="top">
-                  <el-button link type="primary" icon="Edit" @click.stop="handleBomEdit(scope.row)"></el-button>
-                </el-tooltip>
-                <el-tooltip content="删除" placement="top">
-                  <el-button link type="primary" icon="Delete" @click.stop="handleBomDelete(scope.row)"></el-button>
-                </el-tooltip>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-
-        <el-tab-pane label="金额信息" name="amount">
-          <div v-if="activeTab === 'amount'" v-loading="amountLoading">
-            <el-table :data="amountTableData" border stripe>
-              <el-table-column align="center" label="单价" min-width="120" prop="unitPrice" />
-              <el-table-column align="center" label="数量" min-width="100" prop="quantity" />
-              <el-table-column align="center" label="总金额" min-width="120" prop="totalAmount" />
-              <el-table-column align="center" label="税率" min-width="100" prop="taxRateText" />
-              <el-table-column align="center" label="税额" min-width="120" prop="taxAmount" />
-              <el-table-column align="center" label="未税金额" min-width="120" prop="pretaxAmount" />
-              <el-table-column align="center" label="金额类型" min-width="120" prop="amountTypeLabel" />
-              <el-table-column align="center" label="备注" min-width="180" prop="remark" show-overflow-tooltip />
-              <el-table-column align="center" fixed="right" label="操作" width="180">
-                <template #default="scope">
-                  <el-tooltip content="详情" placement="top">
-                    <el-button link type="primary" icon="View" @click.stop="handleAmountDetail(scope.row)"></el-button>
-                  </el-tooltip>
-                  <el-tooltip content="修改" placement="top">
-                    <el-button link type="primary" icon="Edit" @click.stop="handleAmountEdit(scope.row)"></el-button>
-                  </el-tooltip>
-                  <el-tooltip content="删除" placement="top">
-                    <el-button link type="primary" icon="Delete" @click.stop="handleAmountDelete(scope.row)"></el-button>
-                  </el-tooltip>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
         </el-tab-pane>
       </el-tabs>
-      <div class="tabs-actions">
-        <el-button v-if="activeTab === 'amount'" class="tabs-action" link type="primary" :icon="Plus" @click="handleAddAmount">
-          新增信息
-        </el-button>
-        <el-button v-if="activeTab === 'parts'" class="tabs-action" link type="primary" :icon="Plus" @click="handleAddPart">
-          新增零件
-        </el-button>
-        <div v-if="activeTab === 'bom'" class="bom-buttons">
-          <el-button class="tabs-action" link type="primary" @click="handleGeneratePurchaseRequest">
-            生成采购申请
-          </el-button>
-          <el-button class="tabs-action" link type="primary" :icon="Plus" @click="handleAddBom">
-            新增物料
-          </el-button>
-        </div>
-        <el-button class="tabs-action" link type="primary" :icon="RefreshRight" @click="handleRefreshCurrentTab">
-          刷新
-        </el-button>
-      </div>
     </div>
 
     <PartDrawer
@@ -448,7 +209,7 @@
       @success="handlePartDrawerSuccess"
     />
 
-    <el-dialog v-model="bomDialogVisible" :title="bomDialogTitle" width="800px" append-to-body>
+    <el-dialog v-model="bomDialogVisible" :title="bomDialogTitle" width="800px" append-to-body class="mold-detail-dialog">
       <el-form ref="bomFormRef" :model="bomForm" :rules="bomRules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
@@ -544,7 +305,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="修改模具" v-model="editDialogVisible" width="820px" append-to-body>
+    <el-dialog title="修改模具" v-model="editDialogVisible" width="820px" append-to-body class="mold-detail-dialog">
       <el-form ref="editFormRef" :model="editForm" :rules="editRules" label-width="110px">
         <el-row :gutter="20">
           <el-col :span="12">
@@ -678,13 +439,13 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="实际完成" prop="actualEndTime">
-              <el-date-picker v-model="editForm.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
+            <el-form-item label="实际开始" prop="actualStartTime">
+              <el-date-picker v-model="editForm.actualStartTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="生产完成" prop="productionEndTime">
-              <el-date-picker v-model="editForm.productionEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
+            <el-form-item label="实际完成" prop="actualEndTime">
+              <el-date-picker v-model="editForm.actualEndTime" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" clearable />
             </el-form-item>
           </el-col>
         </el-row>
@@ -704,44 +465,44 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="amountDialogVisible" :title="amountDialogTitle" width="800px" append-to-body>
+    <el-dialog v-model="amountDialogVisible" :title="amountDialogTitle" width="800px" append-to-body class="mold-detail-dialog">
       <el-form ref="amountFormRef" :model="amountForm" label-width="120px">
         <el-row :gutter="20">
           <el-col :xs="24" :md="8">
             <el-form-item label="单价">
-              <el-input-number v-model="amountForm.unitPrice" :min="0" :precision="2" style="width: 100%" />
+              <el-input-number v-model="amountForm.unitPrice" :min="0" :precision="2" style="width: 100%" :disabled="amountDialogReadonly" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :md="8">
             <el-form-item label="数量">
-              <el-input-number v-model="amountForm.quantity" :min="1" style="width: 100%" />
+              <el-input-number v-model="amountForm.quantity" :min="1" style="width: 100%" :disabled="amountDialogReadonly" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :md="8">
             <el-form-item label="总金额">
-              <el-input-number v-model="amountForm.totalAmount" :min="0" :precision="2" style="width: 100%" />
+              <el-input-number v-model="amountForm.totalAmount" :min="0" :precision="2" style="width: 100%" :disabled="amountDialogReadonly" />
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :xs="24" :md="8">
             <el-form-item label="税率">
-              <el-input-number v-model="amountForm.taxRate" :min="0" :max="100" :precision="2" style="width: 100%" />
+              <el-input-number v-model="amountForm.taxRate" :min="0" :max="100" :precision="2" style="width: 100%" :disabled="amountDialogReadonly" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :md="8">
             <el-form-item label="税额">
-              <el-input-number v-model="amountForm.taxAmount" :min="0" :precision="2" style="width: 100%" />
+              <el-input-number v-model="amountForm.taxAmount" :min="0" :precision="2" style="width: 100%" :disabled="amountDialogReadonly" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :md="8">
             <el-form-item label="未税金额">
-              <el-input-number v-model="amountForm.pretaxAmount" :min="0" :precision="2" style="width: 100%" />
+              <el-input-number v-model="amountForm.pretaxAmount" :min="0" :precision="2" style="width: 100%" :disabled="amountDialogReadonly" />
             </el-form-item>
           </el-col>
         </el-row>
         <el-form-item label="金额类型">
-          <el-select v-model="amountForm.amountType" style="width: 100%">
+          <el-select v-model="amountForm.amountType" style="width: 100%" :disabled="amountDialogReadonly">
             <el-option label="新模" value="new_mold" />
             <el-option label="改模" value="modify_mold" />
             <el-option label="修模" value="repair_mold" />
@@ -749,34 +510,18 @@
           </el-select>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="amountForm.remark" />
+          <el-input v-model="amountForm.remark" :disabled="amountDialogReadonly" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="amountDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="amountSubmitting" @click="submitAmountForm">确定</el-button>
+        <el-button @click="amountDialogVisible = false">{{ amountDialogReadonly ? '关闭' : '取消' }}</el-button>
+        <el-button v-if="!amountDialogReadonly" type="primary" :loading="amountSubmitting" @click="submitAmountForm">确定</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <style scoped>
-.bom-buttons {
-  display: inline-flex;
-  gap: 10px;
-  margin-right: 10px;
-}
-
-.bom-summary {
-  margin-bottom: 15px;
-}
-
-.bom-view-switch {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 10px;
-}
-
 .summary-content {
   display: flex;
   gap: 30px;
@@ -835,7 +580,7 @@
 
 .alert-item {
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   border: 1px solid var(--el-border-color-light);
   background: var(--el-fill-color-blank);
 }
@@ -879,7 +624,7 @@
 
 .progress-kpi {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   background: var(--el-fill-color-light);
 }
 
@@ -909,7 +654,7 @@
 <script setup name="MoldDetail">
 import { Plus, RefreshRight, View, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listBom, addBom, updateBom, delBom, getBom, getBomMoldSummaryReport, getBomPurchaseProgressReport } from '@/api/system/bom'
 import { listMaterial } from '@/api/master/material'
@@ -922,6 +667,7 @@ import { listMaterialCheckRecord, executeMaterialCheck } from '@/api/warehouse/m
 import { listPartCheckRecord, executePartCheck } from '@/api/production/partCheck'
 import { parseTime } from '@/utils/ruoyi'
 import PartDrawer from './components/PartDrawer.vue'
+import MoldStructureWorkspace from './components/MoldStructureWorkspace.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -931,6 +677,8 @@ const amountLoading = ref(false)
 const amountSaving = ref(false)
 const activeTab = ref('parts')
 const bomViewMode = ref('summary')
+const bomBusinessView = ref('all')
+const bomMaterialFilter = ref('')
 
 const mold = ref({})
 const moldAmountList = ref([])
@@ -956,6 +704,7 @@ const bomForm = ref(newBomForm())
 
 const amountDialogVisible = ref(false)
 const amountDialogTitle = ref('新增金额')
+const amountDialogMode = ref('create')
 const amountSubmitting = ref(false)
 const amountFormRef = ref()
 
@@ -993,6 +742,13 @@ const latestPartCheckTime = computed(() => formatCheckRecordTime(latestPartCheck
 const latestMaterialCheckRate = computed(() => Number(latestMaterialCheckRecord.value?.completeRate ?? 0))
 const latestPartCheckRate = computed(() => Number(latestPartCheckRecord.value?.completeRate ?? 0))
 const showOutsourceFields = computed(() => Number(mold.value?.isOutsourced) === 1)
+const amountDialogReadonly = computed(() => amountDialogMode.value === 'detail')
+const moldPriorityText = computed(() => {
+  if (mold.value?.priority === undefined || mold.value?.priority === null || mold.value?.priority === '') {
+    return '未设置'
+  }
+  return `P${mold.value.priority}`
+})
 
 // BOM 缺料统计
 const bomSummaryCount = computed(() => bomSummaryList.value.length)
@@ -1132,11 +888,239 @@ const moldAlertList = computed(() => {
   return alerts
 })
 
+const isMoldOverdue = computed(() => {
+  if (mold.value?.status === 'completed') {
+    return false
+  }
+  const plannedEndTime = toComparableDate(mold.value?.plannedEndTime)
+  if (!plannedEndTime) {
+    return false
+  }
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return plannedEndTime < today
+})
+
+const moldRiskSummary = computed(() => {
+  if (Number(mold.value?.assemblyStatus) === 3) {
+    return {
+      tagType: 'danger',
+      label: '异常',
+      shortText: '装配异常',
+      description: '当前装配状态异常，建议优先进入整修单确认责任、处理进度和恢复时间。',
+    }
+  }
+
+  if (isMoldOverdue.value) {
+    return {
+      tagType: 'danger',
+      label: '逾期',
+      shortText: '计划已超期',
+      description: `计划完成时间 ${formatDate(mold.value?.plannedEndTime)} 已超期，当前仍需继续推进 ${statusLabel.value} 阶段。`,
+    }
+  }
+
+  if (shortageMaterialCount.value > 0) {
+    return {
+      tagType: 'warning',
+      label: '缺料',
+      shortText: `${shortageMaterialCount.value} 种缺料`,
+      description: `当前还有 ${shortageMaterialCount.value} 种物料未齐套，建议优先处理待采购、采购中和待分配物料。`,
+    }
+  }
+
+  if (Number(mold.value?.partComplete) !== 1) {
+    return {
+      tagType: 'warning',
+      label: '未齐套',
+      shortText: '零件未齐套',
+      description: '零件齐套尚未完成，建议尽快查看零件列表或齐套检查结果，避免影响后续装配。',
+    }
+  }
+
+  if (moldAlertList.value.length > 0) {
+    return {
+      tagType: 'warning',
+      label: '待关注',
+      shortText: moldAlertList.value[0].title,
+      description: moldAlertList.value[0].description,
+    }
+  }
+
+  return {
+    tagType: 'success',
+    label: '正常',
+    shortText: '当前可推进',
+    description: '当前未发现明显阻塞项，可以按当前阶段继续推进并保持数据闭环。',
+  }
+})
+
+const moldStageGuide = computed(() => {
+  if (Number(mold.value?.assemblyStatus) === 3) {
+    return {
+      title: '装配异常处理阶段',
+      description: '当前重点不是继续看明细，而是尽快确认异常责任、审批动作和恢复计划。',
+      owner: '装配 / 工艺 / 项目负责人',
+      nextStep: '优先进入整修单确认异常节点、责任人和处理结论。',
+      primaryActionLabel: '查看整修单',
+      primaryActionKey: 'repair',
+      secondaryActionLabel: '查看关联零件',
+      secondaryActionKey: 'parts',
+    }
+  }
+
+  if (shortageMaterialCount.value > 0 || Number(mold.value?.materialComplete) !== 1) {
+    return {
+      title: '物料齐套推进阶段',
+      description: '当前模具仍存在缺料或采购闭环未完成，用户最需要的是直接进入采购跟踪处理。',
+      owner: '采购 / 仓储',
+      nextStep: '先处理待采购、采购中和待分配物料，再回到模具推进装配。',
+      primaryActionLabel: '进入采购跟踪',
+      primaryActionKey: 'purchase',
+      secondaryActionLabel: '查看入库分配',
+      secondaryActionKey: 'allocation',
+    }
+  }
+
+  if (Number(mold.value?.partComplete) !== 1) {
+    return {
+      title: '零件齐套推进阶段',
+      description: '物料准备基本完成，但零件尚未闭环，当前应重点查看加工和齐套检查结果。',
+      owner: '生产 / 加工',
+      nextStep: '跟进未完成零件并确认是否影响装配计划。',
+      primaryActionLabel: '查看零件齐套',
+      primaryActionKey: 'partCheck',
+      secondaryActionLabel: '查看关联零件',
+      secondaryActionKey: 'parts',
+    }
+  }
+
+  if (mold.value?.status === 'designing') {
+    return {
+      title: '设计与 BOM 冻结阶段',
+      description: '当前重点是确认图纸版本、BOM 明细和后续采购需求，避免设计输出不清晰。',
+      owner: '设计 / 项目',
+      nextStep: '进入 BOM 明细核对物料结构，确认后再推进采购。',
+      primaryActionLabel: '查看 BOM 明细',
+      primaryActionKey: 'bomDetail',
+      secondaryActionLabel: '查看采购跟踪',
+      secondaryActionKey: 'purchase',
+    }
+  }
+
+  if (mold.value?.status === 'machining') {
+    return {
+      title: '加工推进阶段',
+      description: '当前应关注零件加工完成率和是否存在影响装配的阻塞项。',
+      owner: '生产 / 工艺',
+      nextStep: '进入关联零件查看未完成项，再结合齐套检查安排后续装配。',
+      primaryActionLabel: '查看关联零件',
+      primaryActionKey: 'parts',
+      secondaryActionLabel: '查看零件齐套',
+      secondaryActionKey: 'partCheck',
+    }
+  }
+
+  if (mold.value?.status === 'assembling') {
+    return {
+      title: '装配试模阶段',
+      description: '当前已经进入装配阶段，重点是关注装配状态、异常反馈和交付时间。',
+      owner: '装配 / 试模',
+      nextStep: '持续跟进装配结果，若出现异常及时转整修处理。',
+      primaryActionLabel: '查看关联零件',
+      primaryActionKey: 'parts',
+      secondaryActionLabel: '查看整修单',
+      secondaryActionKey: 'repair',
+    }
+  }
+
+  if (mold.value?.status === 'completed') {
+    return {
+      title: '完工收尾阶段',
+      description: '模具已完成，当前重点是确认入库、资料归档和交付闭环是否一致。',
+      owner: '项目 / 仓储',
+      nextStep: '查看最近入库和采购闭环，确保资料状态与现场一致。',
+      primaryActionLabel: '查看采购跟踪',
+      primaryActionKey: 'purchase',
+      secondaryActionLabel: '查看入库分配',
+      secondaryActionKey: 'allocation',
+    }
+  }
+
+  return {
+    title: '模具推进阶段',
+    description: '当前可以从业务区块直接进入下一步动作，避免在多个二级页面之间来回寻找入口。',
+    owner: '项目负责人',
+    nextStep: '优先根据当前状态进入 BOM、零件或整修处理页面。',
+    primaryActionLabel: '查看 BOM 汇总',
+    primaryActionKey: 'bomSummary',
+    secondaryActionLabel: '查看关联零件',
+    secondaryActionKey: 'parts',
+  }
+})
+
 const recentInboundPreview = computed(() => {
   return recentInboundList.value.slice(0, 8).map((item) => ({
     ...item,
     allocatedQuantity: bomAllocationMap.value.get(String(item.bomId)) ?? 0,
   }))
+})
+
+function resolveBomBusinessState(row = {}) {
+  const shortageQuantity = Number(row.shortageQuantity || 0)
+  const allocatedQuantity = Number(row.allocatedQuantity || 0)
+  const inboundQuantity = Number(row.inboundQuantity || 0)
+  const purchaseStatus = row.purchaseStatus || (Number(row.isPurchased) === 1 ? '已请购' : '待采购')
+
+  if (shortageQuantity <= 0) {
+    return 'satisfied'
+  }
+  if (inboundQuantity > 0 && allocatedQuantity <= 0) {
+    return 'pendingAllocation'
+  }
+  if (['已请购', '已下单', '部分到货'].includes(purchaseStatus)) {
+    return 'purchasing'
+  }
+  return 'pendingPurchase'
+}
+
+const bomBusinessCards = computed(() => {
+  const rows = bomList.value || []
+  const countBy = (key) => rows.filter((item) => resolveBomBusinessState(item) === key).length
+  return [
+    { key: 'all', label: '全部物料', count: rows.length, type: '' },
+    { key: 'pendingPurchase', label: '待采购', count: countBy('pendingPurchase'), type: 'danger' },
+    { key: 'purchasing', label: '采购中', count: countBy('purchasing'), type: 'warning' },
+    { key: 'pendingAllocation', label: '待分配', count: countBy('pendingAllocation'), type: 'primary' },
+    { key: 'satisfied', label: '已满足', count: countBy('satisfied'), type: 'success' },
+  ]
+})
+
+function matchesBomBusinessView(row = {}) {
+  if (bomBusinessView.value === 'all') {
+    return true
+  }
+  return resolveBomBusinessState(row) === bomBusinessView.value
+}
+
+const filteredBomSummaryList = computed(() => {
+  const rows = bomBusinessView.value === 'all'
+    ? bomSummaryList.value
+    : bomSummaryList.value.filter((item) => matchesBomBusinessView(item))
+  return rows.filter((item) => matchesBomMaterialFilter(item))
+})
+
+const filteredBomList = computed(() => {
+  const rows = bomBusinessView.value === 'all'
+    ? bomList.value
+    : bomList.value.filter((item) => matchesBomBusinessView(item))
+  return rows.filter((item) => matchesBomMaterialFilter(item))
+})
+
+const filteredPurchaseProgressList = computed(() => {
+  return mergedPurchaseProgressList.value
+    .filter((item) => matchesBomBusinessView(item))
+    .filter((item) => matchesBomMaterialFilter(item))
 })
 const showAssemblyStatus = computed(() => {
   const status = mold.value?.status
@@ -1180,6 +1164,7 @@ const displayProjectNo = computed(() => {
 const amountTableData = computed(() => 
   moldAmountList.value.map(item => ({
     id: item.id,
+    moldNo: item?.moldNo || mold.value?.moldNo || '-',
     unitPrice: item?.unitPrice ?? '-',
     quantity: item?.quantity ?? '-',
     totalAmount: item?.totalAmount ?? '-',
@@ -1257,8 +1242,8 @@ function newEditForm() {
     status: 'designing',
     plannedStartTime: undefined,
     plannedEndTime: undefined,
+    actualStartTime: undefined,
     actualEndTime: undefined,
-    productionEndTime: undefined,
     priority: undefined,
     assemblyStatus: undefined,
     isComplete: undefined,
@@ -1300,8 +1285,8 @@ function normalize(src = {}) {
     status: src.status ?? 'designing',
     plannedStartTime: dateOf(src.plannedStartTime ?? src.planned_start_time),
     plannedEndTime: dateOf(src.plannedEndTime ?? src.planned_end_time),
+    actualStartTime: dateOf(src.actualStartTime ?? src.actual_start_time ?? src.productionEndTime ?? src.production_end_time),
     actualEndTime: dateOf(src.actualEndTime ?? src.actual_end_time),
-    productionEndTime: dateOf(src.productionEndTime ?? src.production_end_time),
     priority: num(src.priority),
     assemblyStatus: num(src.assemblyStatus ?? src.assembly_status),
     isComplete: num(src.isComplete ?? src.is_complete),
@@ -1428,7 +1413,7 @@ function handleOpenPartCheckHistory() {
 
 function handleViewPurchaseProgress() {
   router.push({
-    path: '/system/bom',
+    name: 'Bom',
     query: {
       moldId: String(mold.value?.id ?? ''),
       activeTab: 'purchaseProgress',
@@ -1448,7 +1433,6 @@ function handleViewInboundAllocation() {
 }
 
 function handleFocusRecentInbound() {
-  activeTab.value = 'bom'
   getRelatedData()
 }
 
@@ -1596,37 +1580,22 @@ async function getAmountDetail() {
 
 
 function handleAddAmount() {
-  amountForm.value = {
-    ...newAmountForm(),
-    moldId: mold.value?.id,
-    moldNo: mold.value?.moldNo,
-    projectId: mold.value?.projectId,
-  }
+  amountDialogMode.value = 'create'
+  amountForm.value = buildAmountForm()
   amountDialogTitle.value = '新增金额'
   amountDialogVisible.value = true
 }
 
 function handleAmountDetail(row) {
-  ElMessage.info('金额详情功能待完善')
+  amountDialogMode.value = 'detail'
+  amountForm.value = buildAmountForm(row)
+  amountDialogTitle.value = '金额详情'
+  amountDialogVisible.value = true
 }
 
 function handleAmountEdit(row) {
-  const amountData = moldAmountList.value.find(item => item.id === row.id)
-  amountForm.value = {
-    ...newAmountForm(),
-    id: amountData?.id,
-    moldId: mold.value?.id,
-    moldNo: mold.value?.moldNo,
-    projectId: mold.value?.projectId,
-    unitPrice: amountData?.unitPrice ?? 0,
-    quantity: amountData?.quantity ?? 1,
-    totalAmount: amountData?.totalAmount ?? 0,
-    taxRate: amountData?.taxRate ?? 13,
-    taxAmount: amountData?.taxAmount ?? 0,
-    pretaxAmount: amountData?.pretaxAmount ?? 0,
-    amountType: amountData?.amountType ?? 'new_mold',
-    remark: amountData?.remark ?? '',
-  }
+  amountDialogMode.value = 'edit'
+  amountForm.value = buildAmountForm(row)
   amountDialogTitle.value = '修改金额'
   amountDialogVisible.value = true
 }
@@ -1642,6 +1611,10 @@ async function handleAmountDelete(row) {
 }
 
 async function submitAmountForm() {
+  if (amountDialogReadonly.value) {
+    amountDialogVisible.value = false
+    return
+  }
   amountSubmitting.value = true
   try {
     const payload = {
@@ -1657,6 +1630,28 @@ async function submitAmountForm() {
     await getAmountDetail()
   } finally {
     amountSubmitting.value = false
+  }
+}
+
+function buildAmountForm(row) {
+  const amountData = row?.id
+    ? moldAmountList.value.find((item) => String(item.id) === String(row.id))
+    : null
+
+  return {
+    ...newAmountForm(),
+    id: amountData?.id,
+    moldId: mold.value?.id,
+    moldNo: mold.value?.moldNo,
+    projectId: mold.value?.projectId,
+    unitPrice: amountData?.unitPrice ?? 0,
+    quantity: amountData?.quantity ?? 1,
+    totalAmount: amountData?.totalAmount ?? 0,
+    taxRate: amountData?.taxRate ?? 13,
+    taxAmount: amountData?.taxAmount ?? 0,
+    pretaxAmount: amountData?.pretaxAmount ?? 0,
+    amountType: amountData?.amountType ?? 'new_mold',
+    remark: amountData?.remark ?? '',
   }
 }
 
@@ -1759,11 +1754,21 @@ async function handlePartDrawerSuccess() {
   await getRelatedData()
 }
 
-async function handleAddBom() {
+async function handleAddBom(context = {}) {
   await loadMaterialOptions()
   bomForm.value = newBomForm()
   bomForm.value.moldId = mold.value?.id
-  bomDialogTitle.value = '新增BOM'
+  const partId = context?.partId ?? context?.part?.id
+  if (partId !== undefined && partId !== null && partId !== '') {
+    bomForm.value.partId = Number(partId)
+  } else {
+    bomForm.value.partId = undefined
+  }
+  bomDialogTitle.value = context?.isPublic
+    ? '新增公共物料'
+    : partId
+      ? '新增零件物料'
+      : '新增BOM'
   bomDialogVisible.value = true
 }
 
@@ -1783,7 +1788,47 @@ async function handlePartDelete(row) {
 }
 
 function handleBomDetail(row) {
-  ElMessage.info('BOM详情功能待完善')
+  router.push({
+    name: 'Bom',
+    query: {
+      moldId: String(mold.value?.id ?? ''),
+      materialNo: row?.materialNo || row?.material_no || undefined,
+      activeTab: 'detail',
+      t: String(Date.now())
+    }
+  })
+}
+
+function handleBomNextStep(row) {
+  const state = resolveBomBusinessState(row)
+  if (state === 'pendingPurchase') {
+    handleBomDetail(row)
+    return
+  }
+  if (state === 'purchasing') {
+    router.push({
+      name: 'Bom',
+      query: {
+        moldId: String(mold.value?.id ?? ''),
+        materialNo: row?.materialNo || row?.material_no || undefined,
+        activeTab: 'purchaseProgress',
+        t: String(Date.now())
+      }
+    })
+    return
+  }
+  if (state === 'pendingAllocation') {
+    router.push({
+      path: '/warehouse/inboundAllocation',
+      query: {
+        moldNo: mold.value?.moldNo ?? '',
+        materialNo: row?.materialNo || row?.material_no || undefined,
+        t: String(Date.now())
+      }
+    })
+    return
+  }
+  handleBomDetail(row)
 }
 
 function purchaseStatusTag(status) {
@@ -1797,6 +1842,38 @@ function purchaseStatusTag(status) {
       库存充足: 'success'
     }[status] || 'info'
   )
+}
+
+function matchesBomMaterialFilter(row = {}) {
+  if (!bomMaterialFilter.value) {
+    return true
+  }
+  const keyword = String(bomMaterialFilter.value).trim().toLowerCase()
+  const materialNo = String(row.materialNo || '').toLowerCase()
+  const materialName = String(row.materialName || '').toLowerCase()
+  return materialNo.includes(keyword) || materialName.includes(keyword)
+}
+
+function applyRouteState(query = route.query) {
+  const nextActiveTab = ['parts', 'bom', 'amount'].includes(query?.activeTab) ? query.activeTab : activeTab.value
+  const nextBomViewMode = ['summary', 'detail', 'purchase'].includes(query?.bomViewMode)
+    ? query.bomViewMode
+    : bomViewMode.value
+  const nextBomBusinessView = ['all', 'pendingPurchase', 'purchasing', 'pendingAllocation', 'satisfied'].includes(query?.bomBusinessView)
+    ? query.bomBusinessView
+    : bomBusinessView.value
+
+  activeTab.value = nextActiveTab
+  bomViewMode.value = nextBomViewMode
+  bomBusinessView.value = nextBomBusinessView
+  bomMaterialFilter.value = typeof query?.materialNo === 'string' ? query.materialNo : ''
+}
+
+function clearBomMaterialFilter() {
+  bomMaterialFilter.value = ''
+  const nextQuery = { ...route.query }
+  delete nextQuery.materialNo
+  router.replace({ path: route.path, query: nextQuery })
 }
 
 async function handleBomEdit(row) {
@@ -1848,25 +1925,6 @@ function handleDesignChange() {
       changeType: 2,
     },
   })
-}
-
-async function handleRefreshCurrentTab() {
-  if (activeTab.value === 'amount') {
-    await getAmountDetail()
-    return
-  }
-
-  if (activeTab.value === 'parts' || activeTab.value === 'bom') {
-    await getRelatedData()
-    return
-  }
-
-  await getDetail()
-}
-
-async function handleTabChange(name) {
-  activeTab.value = String(name)
-  await handleRefreshCurrentTab()
 }
 
 function goBack() {
@@ -1956,6 +2014,18 @@ function partStatusTag(value) {
   )
 }
 
+function toComparableDate(value) {
+  if (!value) {
+    return null
+  }
+  const date = value instanceof Date ? new Date(value) : new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
 function formatDate(value) {
   if (!value) {
     return '-'
@@ -1990,11 +2060,52 @@ function formatCheckRecordTime(record) {
 onMounted(() => {
   getDetail()
 })
+
+watch(
+  () => route.query,
+  (query) => {
+    applyRouteState(query)
+  },
+  { immediate: true }
+)
 </script>
 
 <style scoped>
+.app-container.mold-detail-page {
+  --mold-detail-radius: 15px;
+}
+
 .page-header {
   margin-bottom: 20px;
+}
+
+.mold-detail-page :deep(.el-card),
+.mold-detail-page :deep(.el-button),
+.mold-detail-page :deep(.el-input__wrapper),
+.mold-detail-page :deep(.el-textarea__inner),
+.mold-detail-page :deep(.el-select__wrapper),
+.mold-detail-page :deep(.el-input-number),
+.mold-detail-page :deep(.el-input-number__decrease),
+.mold-detail-page :deep(.el-input-number__increase) {
+  border-radius: var(--mold-detail-radius);
+}
+
+:deep(.mold-detail-dialog .el-dialog) {
+  border-radius: var(--mold-detail-radius, 15px);
+}
+
+:deep(.mold-detail-dialog .el-button),
+:deep(.mold-detail-dialog .el-input__wrapper),
+:deep(.mold-detail-dialog .el-textarea__inner),
+:deep(.mold-detail-dialog .el-select__wrapper),
+:deep(.mold-detail-dialog .el-input-number),
+:deep(.mold-detail-dialog .el-input-number__decrease),
+:deep(.mold-detail-dialog .el-input-number__increase) {
+  border-radius: var(--mold-detail-radius, 15px);
+}
+
+.page-header :deep(.el-button) {
+  border-radius: 0 !important;
 }
 
 .page-title {
@@ -2006,25 +2117,26 @@ onMounted(() => {
   position: relative;
 }
 
-.tabs-actions {
+.tabs-add-amount {
   position: absolute;
-  top: 0;
-  right: 0;
+  top: 6px;
+  right: 80px;
   z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
   height: 40px;
   padding: 0 4px;
 }
 
-.tabs-action {
+.tabs-refresh {
+  position: absolute;
+  top: 6px;
+  right: 0;
+  z-index: 2;
   height: 40px;
   padding: 0 4px;
 }
 
 .project-tabs :deep(.el-tabs__header) {
-  padding-right: 360px;
+  padding-right: 220px;
 }
 
 .project-tabs :deep(.el-tabs__nav-wrap::after) {
@@ -2088,7 +2200,7 @@ onMounted(() => {
 .readiness-item {
   padding: 14px;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 10px;
+  border-radius: var(--mold-detail-radius);
   background: var(--el-fill-color-blank);
 }
 
@@ -2118,6 +2230,84 @@ onMounted(() => {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.mold-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mold-guide__headline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mold-guide__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.mold-guide__desc {
+  line-height: 1.6;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.mold-guide__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.mold-guide__item {
+  padding: 10px 12px;
+  border-radius: var(--mold-detail-radius);
+  background: var(--el-fill-color-light);
+}
+
+.mold-guide__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.mold-guide__value {
+  display: block;
+  color: var(--el-text-color-primary);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.mold-guide__risk {
+  padding: 12px 14px;
+  border-radius: var(--mold-detail-radius);
+  line-height: 1.6;
+  font-size: 13px;
+}
+
+.mold-guide__risk.is-danger {
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger-dark-2);
+}
+
+.mold-guide__risk.is-warning {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+}
+
+.mold-guide__risk.is-success {
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success-dark-2);
+}
+
+.mold-guide__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .mb20 {
@@ -2199,3 +2389,4 @@ onMounted(() => {
   width: 120px !important;
 }
 </style>
+

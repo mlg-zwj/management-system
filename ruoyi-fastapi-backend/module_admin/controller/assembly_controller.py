@@ -62,7 +62,7 @@ async def add_system_assembly(
 ) -> Response:
     add_assembly.created_by = current_user.user.user_id
     add_assembly.created_at = datetime.now()
-    await AssemblyService.add_assembly_services(query_db, add_assembly)
+    await AssemblyService.add_assembly_services(query_db, add_assembly, current_user.user.nick_name)
     logger.info('新增组装成功')
     return ResponseUtil.success(msg='新增成功')
 
@@ -140,7 +140,7 @@ async def start_system_assembly(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
-    await AssemblyService.start_assembly_services(query_db, assembly_id, action_model)
+    await AssemblyService.start_assembly_services(query_db, assembly_id, action_model, current_user.user.nick_name)
     logger.info('å¼€å§‹ç»„è£…æˆåŠŸ')
     return ResponseUtil.success(msg='æ“ä½œæˆåŠŸ')
 
@@ -160,7 +160,7 @@ async def complete_system_assembly(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
-    await AssemblyService.complete_assembly_services(query_db, assembly_id, action_model)
+    await AssemblyService.complete_assembly_services(query_db, assembly_id, action_model, current_user.user.nick_name)
     logger.info('å®Œæˆç»„è£…æˆåŠŸ')
     return ResponseUtil.success(msg='æ“ä½œæˆåŠŸ')
 
@@ -180,6 +180,6 @@ async def cancel_system_assembly(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
-    await AssemblyService.cancel_assembly_services(query_db, assembly_id, action_model)
+    await AssemblyService.cancel_assembly_services(query_db, assembly_id, action_model, current_user.user.nick_name)
     logger.info('ä¸­æ–­ç»„è£…æˆåŠŸ')
     return ResponseUtil.success(msg='æ“ä½œæˆåŠŸ')

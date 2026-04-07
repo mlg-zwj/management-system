@@ -140,7 +140,7 @@
         <el-button v-if="currentStep > 0" @click="prevStep">上一步</el-button>
         <el-button v-if="currentStep === 0" :disabled="!selectedFile" type="primary" @click="startProcess">开始处理</el-button>
         <el-button v-if="currentStep === 1" :disabled="!processComplete" type="primary" @click="nextStep">下一步</el-button>
-        <el-button v-if="currentStep === 2" type="primary" @click="handleExcelImport">确认导入</el-button>
+        <el-button v-if="currentStep === 2" type="primary" :loading="importLoading" @click="handleExcelImport">确认导入</el-button>
         <el-button @click="handleClose">取消</el-button>
       </div>
     </template>
@@ -155,6 +155,14 @@ import { uploadPdf, listPdfFiles, processPdf, previewExcel, deletePdfFile, impor
 
 const props = defineProps({
   modelValue: {
+    type: Boolean,
+    default: false
+  },
+  attachment: {
+    type: Object,
+    default: null
+  },
+  autoStart: {
     type: Boolean,
     default: false
   }
@@ -183,6 +191,7 @@ const stepStatus = ref({
 const errorMessage = ref('')
 const excelFilename = ref('')
 const previewData = ref({})
+const importLoading = ref(false)
 
 const contractColumns = [
   { prop: '合同编号', label: '合同编号' },
@@ -223,10 +232,11 @@ const processComplete = computed(() => {
          stepStatus.value.excel === 'success'
 })
 
-watch(visible, (val) => {
+watch(visible, async (val) => {
   if (val) {
-    loadUploadedFiles()
     resetState()
+    await loadUploadedFiles()
+    await initializeAttachmentWorkflow()
   }
 })
 
@@ -238,6 +248,7 @@ function resetState() {
   errorMessage.value = ''
   excelFilename.value = ''
   previewData.value = {}
+  importLoading.value = false
 }
 
 async function loadUploadedFiles() {
@@ -246,6 +257,35 @@ async function loadUploadedFiles() {
     uploadedFiles.value = res.data || []
   } catch (e) {
     console.error('加载文件列表失败', e)
+  }
+}
+
+function normalizeAttachmentFilename() {
+  const attachmentPath = props.attachment?.localPath || props.attachment?.relativePath || ''
+  if (!attachmentPath) {
+    return ''
+  }
+  const normalizedPath = String(attachmentPath).replace(/\\/g, '/')
+  return normalizedPath.split('/').pop() || ''
+}
+
+async function initializeAttachmentWorkflow() {
+  const attachmentFilename = normalizeAttachmentFilename()
+  if (!attachmentFilename || !attachmentFilename.toLowerCase().endsWith('.pdf')) {
+    return
+  }
+
+  const matchedFile = uploadedFiles.value.find((item) => item.filename === attachmentFilename)
+  selectedFile.value = matchedFile || {
+    filename: attachmentFilename,
+    original_filename: props.attachment?.name || attachmentFilename,
+    file_size: props.attachment?.fileSize || 0,
+    upload_time: new Date().toLocaleString(),
+    isLocal: true
+  }
+
+  if (props.autoStart) {
+    await startProcess()
   }
 }
 
@@ -392,11 +432,15 @@ function handleClose() {
 }
 
 async function handleExcelImport() {
+  if (importLoading.value) {
+    return
+  }
   if (!excelFilename.value) {
     ElMessage.warning('没有可导入的Excel文件')
     return
   }
 
+  importLoading.value = true
   try {
     const res = await importExcelData(excelFilename.value, {
       pdfFilename: selectedFile.value?.filename,
@@ -406,10 +450,12 @@ async function handleExcelImport() {
     ElMessage.success(
       `导入成功：合同 ${result.contractNo || '-'}，项目 ${result.projectCount || 0} 条，模具 ${result.moldCount || 0} 条，零件 ${result.partCount || 0} 条`
     )
-    emit('success')
+    emit('success', result)
     handleClose()
   } catch (e) {
     ElMessage.error('导入失败: ' + (e.message || '未知错误'))
+  } finally {
+    importLoading.value = false
   }
 }
 

@@ -12,6 +12,7 @@ from module_admin.entity.vo.purchase_request_vo import (
     PurchaseRequestPageQueryModel,
     DeletePurchaseRequestModel,
 )
+from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 
 
@@ -35,6 +36,23 @@ class PurchaseRequestService:
             purchase_request.status = 0
         db_purchase_request = await PurchaseRequestDao.add_purchase_request_dao(db, purchase_request)
         purchase_request_id = db_purchase_request.id
+        operator_name = purchase_request.applicant_name or str(purchase_request.created_by or '系统')
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'采购申请发起-{db_purchase_request.request_no}',
+            content=f'{operator_name} 发起了采购申请 {db_purchase_request.request_no}，当前状态为待审批。',
+            module_name='采购申请',
+            business_type='purchase_request',
+            business_id=int(purchase_request_id),
+            business_no=db_purchase_request.request_no,
+            operator_name=operator_name,
+            operation_type='submit',
+            operation_type_label='发起申请',
+            operation_status='pending',
+            operation_status_label='待审批',
+            message_type='approval',
+            action_code='approve_purchase_request',
+        )
         await db.commit()
         return purchase_request_id
 
@@ -102,10 +120,28 @@ class PurchaseRequestService:
             'approval_time': datetime.now()
         }
         await PurchaseRequestDao.edit_purchase_request_dao(db, update_dict)
+        operator_name = approval_name or str(approval_id)
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'采购申请审批通过-{purchase_request.request_no}',
+            content=f'{operator_name} 审批通过了采购申请 {purchase_request.request_no}。',
+            module_name='采购申请',
+            business_type='purchase_request',
+            business_id=int(purchase_request_id),
+            business_no=purchase_request.request_no,
+            operator_name=operator_name,
+            operation_type='approve',
+            operation_type_label='审批通过',
+            operation_status='approved',
+            operation_status_label='已审批',
+            message_type='approval',
+        )
         await db.commit()
 
     @classmethod
-    async def cancel_purchase_request_services(cls, db: AsyncSession, purchase_request_id: int) -> None:
+    async def cancel_purchase_request_services(
+        cls, db: AsyncSession, purchase_request_id: int, operator_name: str | None = None
+    ) -> None:
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, purchase_request_id)
         if not purchase_request:
             raise ValueError('采购申请不存在')
@@ -119,6 +155,22 @@ class PurchaseRequestService:
         detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, purchase_request_id)
         bom_ids = {int(detail.bom_id) for detail in detail_list if detail.bom_id is not None}
         await PurchaseRequestDetailService._sync_bom_purchase_state(db, bom_ids)
+        trace_operator = operator_name or purchase_request.applicant_name or str(purchase_request.created_by or '系统')
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'采购申请已取消-{purchase_request.request_no}',
+            content=f'{trace_operator} 取消了采购申请 {purchase_request.request_no}。',
+            module_name='采购申请',
+            business_type='purchase_request',
+            business_id=int(purchase_request_id),
+            business_no=purchase_request.request_no,
+            operator_name=trace_operator,
+            operation_type='cancel',
+            operation_type_label='取消申请',
+            operation_status='cancelled',
+            operation_status_label='已取消',
+            message_type='business',
+        )
         await db.commit()
 
     @classmethod

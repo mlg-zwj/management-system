@@ -61,6 +61,10 @@ async def add_purchase_request(
 ) -> Response:
     add_purchase_request.created_by = current_user.user.user_id
     add_purchase_request.created_at = datetime.now()
+    add_purchase_request.applicant_id = current_user.user.user_id
+    add_purchase_request.applicant_name = (
+        current_user.user.nick_name or getattr(current_user.user, 'user_name', None) or str(current_user.user.user_id)
+    )
     purchase_request_id = await PurchaseRequestService.add_purchase_request_services(query_db, add_purchase_request)
     logger.info('新增采购申请成功')
     return ResponseUtil.success(data={'id': purchase_request_id})
@@ -159,6 +163,10 @@ async def cancel_purchase_request(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
-    await PurchaseRequestService.cancel_purchase_request_services(query_db, purchase_request_id)
+    await PurchaseRequestService.cancel_purchase_request_services(
+        query_db,
+        purchase_request_id,
+        current_user.user.nick_name or getattr(current_user.user, 'user_name', None) or str(current_user.user.user_id),
+    )
     logger.info('取消采购申请成功')
     return ResponseUtil.success(msg='取消成功')

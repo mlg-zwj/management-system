@@ -98,9 +98,13 @@
       :data="modelList"
       @selection-change="handleSelectionChange"
     >
-      <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="模型ID" align="center" prop="modelId" />
-      <el-table-column label="模型编码" align="center" prop="modelCode" />
+      <el-table-column type="selection" width="46" align="center" />
+      <el-table-column label="模型ID" align="center" prop="modelId" width="86" />
+      <el-table-column label="模型名称" align="center" min-width="220">
+        <template #default="scope">
+          <span class="model-name-text">{{ scope.row.modelName || scope.row.modelCode || "-" }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="提供商" align="center" prop="provider">
         <template #default="scope">
           <dict-tag :options="ai_provider_type" :value="scope.row.provider" />
@@ -471,3 +475,13 @@ function handleDelete(row) {
 
 getList();
 </script>
+
+<style scoped>
+.model-name-text {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+</style>

@@ -1,5 +1,5 @@
 <template>
-  <div class="app-container">
+  <div class="app-container" v-loading="autoOpening">
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch" label-width="88px">
       <el-form-item label="整修单号" prop="repairNo">
         <el-input
@@ -293,7 +293,7 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailOpen" title="整修单流程详情" size="70%">
+    <el-drawer v-model="detailOpen" title="整修单流程详情" size="70%" append-to-body destroy-on-close>
       <template v-if="detailOrder.id">
         <div class="mb12">
           <el-space wrap>
@@ -531,29 +531,12 @@
       </div>
     </el-dialog>
 
-    <!-- 通知组件 -->
-    <div class="notification-container" v-if="notifications.length > 0">
-      <div 
-        v-for="notification in notifications" 
-        :key="notification.id"
-        class="notification-item"
-      >
-        <div class="notification-header">
-          <div class="notification-title">{{ notification.title }}</div>
-          <div class="notification-close" @click.stop="removeNotification(notification.id)">
-            ×
-          </div>
-        </div>
-        <div class="notification-content" @click="handleNotificationClick(notification)">{{ notification.content }}</div>
-        <div class="notification-time">{{ notification.time }}</div>
-      </div>
-    </div>
   </div>
 </template>
 
 <script setup name="Repair">
 import { getCurrentInstance, onMounted, ref, watch, computed } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import FileUpload from "@/components/FileUpload";
 import {
@@ -580,7 +563,6 @@ import { listPart } from "@/api/system/part";
 import { listDept } from "@/api/system/dept";
 import { listUser } from "@/api/system/user";
 import { parseTime } from "@/utils/ruoyi";
-import useUserStore from "@/store/modules/user";
 
 const targetLevelOptions = [
   { label: "项目级", value: 1 },
@@ -639,6 +621,7 @@ const queryRef = ref();
 const repairRef = ref();
 const submitFormRef = ref();
 const loading = ref(false);
+const autoOpening = ref(false);
 const showSearch = ref(true);
 const single = ref(true);
 const multiple = ref(true);
@@ -677,17 +660,11 @@ const attachmentPreviewSheets = ref({});
 const attachmentPreviewText = ref("");
 const attachmentPreviewUrl = ref("");
 const attachmentPreviewTruncated = ref(false);
+const skipNextRouteSync = ref(false);
 const attachmentPreviewActiveSheet = ref("");
 const currentAttachmentPreviewSheet = computed(
   () => attachmentPreviewSheets.value?.[attachmentPreviewActiveSheet.value] || { columns: [], data: [], total: 0, truncated: false }
 );
-
-// 获取用户信息
-const userStore = useUserStore();
-
-// 通知相关
-const notifications = ref([]);
-let notificationId = 0;
 
 function parseAttachmentList(value) {
   if (!value) {
@@ -1020,6 +997,7 @@ function downloadAttachment(attachment) {
 }
 
 const route = useRoute();
+const router = useRouter();
 const { proxy } = getCurrentInstance();
 const queryParams = ref(newQuery());
 const form = ref(newForm());
@@ -1730,6 +1708,32 @@ async function handleDetail(row) {
   activeTab.value = "plan";
 }
 
+async function handleRouteAutoOpen() {
+  if (String(route.query.autoOpen) !== "1") {
+    return;
+  }
+  autoOpening.value = true;
+  const repairNo = route.query.repairNo ? String(route.query.repairNo) : "";
+  if (!repairNo) {
+    autoOpening.value = false;
+    return;
+  }
+  const matchedRow = repairList.value.find((item) => String(item.repairNo || "") === repairNo);
+  if (!matchedRow) {
+    autoOpening.value = false;
+    return;
+  }
+  try {
+    await handleDetail(matchedRow);
+    const nextQuery = { ...route.query };
+    delete nextQuery.autoOpen;
+    skipNextRouteSync.value = true;
+    await router.replace({ path: route.path, query: nextQuery });
+  } finally {
+    autoOpening.value = false;
+  }
+}
+
 async function refreshDetail() {
   if (!detailOrder.value?.id) {
     return;
@@ -1816,27 +1820,7 @@ async function submitRepairApproval() {
     attachments: attachments
   });
   ElMessage.success("已提交审批");
-  
-  // 添加提交审批的通知
-  addNotification(
-    "提交审批成功",
-    `您已成功提交了整修单 ${detailOrder.value.repairNo} 的审批`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 检查用户角色，如果是超级管理员，添加待审批通知
-  const isAdmin = userStore.roles.includes('admin') || userStore.roles.includes('ROLE_ADMIN');
-  if (isAdmin) {
-    // 模拟为超级管理员生成待审批通知
-    setTimeout(() => {
-      addNotification(
-        "待审批通知",
-        `${userStore.name}提交了一条整修单 ${detailOrder.value.repairNo}，需要您审批`,
-        { repairOrderId: detailOrder.value.id }
-      );
-    }, 1000);
-  }
-  
+
   submitDialogVisible.value = false;
   await refreshDetail();
   await getList();
@@ -1849,29 +1833,7 @@ async function handleApproveAction(passed) {
   }
   await approveRepair(detailOrder.value.id, { passed, comment });
   ElMessage.success("审批处理成功");
-  
-  // 添加审批结果的通知
-  addNotification(
-    passed ? "审批通过" : "审批驳回",
-    `您已${passed ? "通过" : "驳回"}了整修单 ${detailOrder.value.repairNo} 的审批`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 添加给责任人的通知
-  if (passed) {
-    addNotification(
-      "审批通过通知",
-      `您的整修单 ${detailOrder.value.repairNo} 已通过审批`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  } else {
-    addNotification(
-      "审批退回通知",
-      `您的整修单 ${detailOrder.value.repairNo} 审批被退回，请查看并修改`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  }
-  
+
   await refreshDetail();
   await getList();
 }
@@ -1892,14 +1854,7 @@ async function handleSubmitPlan() {
     scheduleImpactLevel: 1,
   });
   ElMessage.success("方案提报成功");
-  
-  // 添加方案提报的通知
-  addNotification(
-    "方案提报成功",
-    `您已成功提报了整修单 ${detailOrder.value.repairNo} 的整改方案`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
+
   await refreshDetail();
   await getList();
 }
@@ -1911,14 +1866,7 @@ async function handlePlanReviewAction(passed) {
   }
   await reviewRepairPlan(detailOrder.value.id, { passed, comment });
   ElMessage.success("方案评审成功");
-  
-  // 添加方案评审的通知
-  addNotification(
-    passed ? "方案通过" : "方案退回",
-    `您已${passed ? "通过" : "退回"}了整修单 ${detailOrder.value.repairNo} 的整改方案`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
+
   await refreshDetail();
   await getList();
 }
@@ -1957,12 +1905,6 @@ async function submitProgress() {
   });
   ElMessage.success("进展上报成功");
 
-  addNotification(
-    "进展上报成功",
-    `您已成功上报了整修单 ${detailOrder.value.repairNo} 的进展`,
-    { repairOrderId: detailOrder.value.id }
-  );
-
   progressDialogVisible.value = false;
   await refreshDetail();
 }
@@ -1974,21 +1916,7 @@ async function handleSubmitAcceptanceAction() {
   }
   await submitRepairAcceptance(detailOrder.value.id, { comment });
   ElMessage.success("已提交验收");
-  
-  // 添加提交验收的通知
-  addNotification(
-    "提交验收成功",
-    `您已成功提交了整修单 ${detailOrder.value.repairNo} 的验收申请`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 添加待验收通知
-  addNotification(
-    "待验收通知",
-    `有一条整修单 ${detailOrder.value.repairNo} 需要您验收`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
+
   await refreshDetail();
   await getList();
 }
@@ -2004,29 +1932,7 @@ async function handleAcceptanceReviewAction(passed) {
     comment,
   });
   ElMessage.success("验收处理成功");
-  
-  // 添加验收评审的通知
-  addNotification(
-    passed ? "验收通过" : "验收退回",
-    `您已${passed ? "通过" : "退回"}了整修单 ${detailOrder.value.repairNo} 的验收`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
-  // 添加给提交人的通知
-  if (!passed) {
-    addNotification(
-      "验收退回通知",
-      `您的整修单 ${detailOrder.value.repairNo} 验收被退回，请查看并修改`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  } else {
-    addNotification(
-      "验收通过通知",
-      `您的整修单 ${detailOrder.value.repairNo} 已通过验收`,
-      { repairOrderId: detailOrder.value.id }
-    );
-  }
-  
+
   await refreshDetail();
   await getList();
 }
@@ -2038,14 +1944,7 @@ async function handleCompleteAction() {
   }
   await completeRepair(detailOrder.value.id, { comment });
   ElMessage.success("整修单已完成");
-  
-  // 添加闭环完成的通知
-  addNotification(
-    "闭环完成",
-    `您已成功完成了整修单 ${detailOrder.value.repairNo} 的闭环`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
+
   await refreshDetail();
   await getList();
 }
@@ -2057,60 +1956,9 @@ async function handleCloseAction() {
   }
   await closeRepair(detailOrder.value.id, { reason });
   ElMessage.success("整修单已关闭");
-  
-  // 添加关闭整修单的通知
-  addNotification(
-    "整修单已关闭",
-    `您已成功关闭了整修单 ${detailOrder.value.repairNo}`,
-    { repairOrderId: detailOrder.value.id }
-  );
-  
+
   await refreshDetail();
   await getList();
-}
-
-// 通知相关函数
-function addNotification(title, content, data) {
-  const id = notificationId++;
-  notifications.value.push({
-    id,
-    title,
-    content,
-    time: new Date().toLocaleString(),
-    data
-  });
-  
-  // 限制最多显示2条通知
-  if (notifications.value.length > 2) {
-    // 移除最旧的通知
-    notifications.value.shift();
-  }
-  
-  // 30秒后自动移除通知
-  setTimeout(() => {
-    notifications.value = notifications.value.filter(n => n.id !== id);
-  }, 30000);
-}
-
-function handleNotificationClick(notification) {
-  // 点击通知后跳转到整修单流程详情
-  if (notification.data && notification.data.repairOrderId) {
-    handleDetail({ id: notification.data.repairOrderId });
-  }
-  // 移除点击的通知
-  removeNotification(notification.id);
-}
-
-function removeNotification(id) {
-  // 手动移除通知
-  notifications.value = notifications.value.filter(n => n.id !== id);
-}
-
-// 接收通知（实际项目中应该从后端获取）
-function simulateNotifications() {
-  // 实际项目中，应该通过WebSocket或定时轮询从后端获取通知
-  // 这里不再模拟生成通知，只保留实际流程中的通知
-  // 当有实际的审批、验收等操作时，会通过addNotification函数添加通知
 }
 
 function applyRouteQuery() {
@@ -2121,22 +1969,51 @@ function applyRouteQuery() {
   };
 }
 
+async function applyRouteDraft() {
+  if (String(route.query.create) !== "1") {
+    return;
+  }
+  resetForm();
+  form.value = mergeDefined(newForm(), {
+    targetLevel: num(route.query.targetLevel) ?? 2,
+    projectId: num(route.query.projectId),
+    moldId: num(route.query.moldId),
+    partId: num(route.query.partId),
+    abnormalStage: num(route.query.abnormalStage) ?? 1,
+    abnormalDesc: route.query.abnormalDesc ? String(route.query.abnormalDesc) : "由页面快捷发起的整修单",
+    priority: num(route.query.priority) ?? 1,
+    repairLevel: num(route.query.repairLevel) ?? 1,
+  });
+  handleTargetLevelChange(form.value.targetLevel);
+  await ensureContext(form.value.projectId, form.value.moldId, form.value.responsibleDeptId);
+  open.value = true;
+  title.value = "新增整修单";
+}
+
 watch(
-  () => route.query.t ?? route.query.repairNo,
-  (newValue, oldValue) => {
+  () => `${route.query.t ?? ""}-${route.query.repairNo ?? ""}-${route.query.create ?? ""}-${route.query.autoOpen ?? ""}`,
+  async (newValue, oldValue) => {
     // 只有当值真正变化时才执行，避免组件加载时立即执行
     if (newValue !== oldValue) {
+      if (skipNextRouteSync.value) {
+        skipNextRouteSync.value = false;
+        return;
+      }
+      autoOpening.value = String(route.query.autoOpen) === "1";
       applyRouteQuery();
-      getList();
+      await getList();
+      await handleRouteAutoOpen();
+      await applyRouteDraft();
     }
   }
 );
 
-onMounted(() => {
-  // 无论是否有路由参数，都加载整修单列表数据
-  getList();
-  // 模拟接收通知
-  simulateNotifications();
+onMounted(async () => {
+  autoOpening.value = String(route.query.autoOpen) === "1";
+  applyRouteQuery();
+  await getList();
+  await handleRouteAutoOpen();
+  await applyRouteDraft();
 });
 </script>
 
@@ -2333,75 +2210,6 @@ onMounted(() => {
   .repair-flow-step__line {
     width: 24px;
   }
-}
-
-/* 通知组件样式 */
-.notification-container {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  z-index: 9999;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 300px;
-}
-
-.notification-item {
-  background: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  padding: 12px;
-  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
-  transition: all 0.3s ease;
-}
-
-.notification-item:hover {
-  box-shadow: 0 4px 16px 0 rgba(0, 0, 0, 0.15);
-  transform: translateY(-2px);
-}
-
-.notification-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 4px;
-}
-
-.notification-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
-}
-
-.notification-close {
-  font-size: 16px;
-  color: #909399;
-  cursor: pointer;
-  padding: 0 4px;
-  line-height: 1;
-}
-
-.notification-close:hover {
-  color: #606266;
-}
-
-.notification-content {
-  font-size: 13px;
-  color: #606266;
-  margin-bottom: 8px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.notification-content:hover {
-  color: #409eff;
-}
-
-.notification-time {
-  font-size: 12px;
-  color: #909399;
-  text-align: right;
 }
 
 .repair-attachment-preview-image {

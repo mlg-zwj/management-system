@@ -40,62 +40,26 @@
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
-        <el-button icon="Refresh" @click="resetQuery">重置</el-button>
+        <el-button type="primary" @click="handleQuery">搜索</el-button>
+        <el-button @click="resetQuery">重置</el-button>
       </el-form-item>
     </el-form>
-
-    <el-row :gutter="10" class="mb8">
-      <el-col :span="1.5">
-        <el-button
-          type="primary"
-          plain
-          icon="Plus"
-          @click="handleAdd"
-          v-hasPermi="['ai:skill:add']"
-        >
-          新增
-        </el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button
-          type="success"
-          plain
-          icon="Edit"
-          :disabled="single"
-          @click="handleUpdate"
-          v-hasPermi="['ai:skill:edit']"
-        >
-          修改
-        </el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button
-          type="danger"
-          plain
-          icon="Delete"
-          :disabled="multiple"
-          @click="handleDelete"
-          v-hasPermi="['ai:skill:remove']"
-        >
-          删除
-        </el-button>
-      </el-col>
-      <right-toolbar
-        v-model:showSearch="showSearch"
-        @queryTable="getList"
-      />
-    </el-row>
 
     <el-table
       v-loading="loading"
       :data="skillList"
-      @selection-change="handleSelectionChange"
     >
-      <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="技能ID" align="center" prop="skillId" width="90" />
+      <el-table-column label="技能ID" align="center" width="90">
+        <template #default="scope">
+          <span>{{ scope.$index + 1 }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="技能名称" align="center" prop="skillName" min-width="140" />
-      <el-table-column label="技能编码" align="center" prop="skillCode" min-width="160" />
+      <el-table-column label="技能编码" align="center" min-width="220">
+        <template #default="scope">
+          <span class="code-text">{{ scope.row.skillCode || "-" }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="技能类型" align="center" prop="skillType" width="120" />
       <el-table-column label="内置" align="center" prop="builtinFlag" width="90">
         <template #default="scope">
@@ -112,37 +76,14 @@
           <dict-tag :options="sys_normal_disable" :value="scope.row.status" />
         </template>
       </el-table-column>
-      <el-table-column label="允许表" align="center" min-width="260">
+      <el-table-column label="技能说明" align="center" min-width="360">
         <template #default="scope">
-          <span class="ellipsis-text">{{ scope.row.allowedTables || "-" }}</span>
+          <span class="multiline-text">{{ scope.row.description || "-" }}</span>
         </template>
       </el-table-column>
       <el-table-column label="更新时间" align="center" prop="updateTime" width="180">
         <template #default="scope">
           <span>{{ formatDateTime(scope.row.updateTime) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" align="center" width="180" class-name="small-padding fixed-width">
-        <template #default="scope">
-          <el-button
-            link
-            type="primary"
-            icon="Edit"
-            @click="handleUpdate(scope.row)"
-            v-hasPermi="['ai:skill:edit']"
-          >
-            修改
-          </el-button>
-          <el-button
-            link
-            type="primary"
-            icon="Delete"
-            :disabled="scope.row.builtinFlag === 'Y'"
-            @click="handleDelete(scope.row)"
-            v-hasPermi="['ai:skill:remove']"
-          >
-            删除
-          </el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -409,11 +350,18 @@ getList();
 </script>
 
 <style scoped>
-.ellipsis-text {
+.multiline-text {
   display: inline-block;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.6;
+  white-space: normal;
+  word-break: break-all;
+}
+
+.code-text {
+  display: inline-block;
   white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 </style>

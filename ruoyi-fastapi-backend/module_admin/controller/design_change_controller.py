@@ -156,7 +156,7 @@ async def submit_design_change(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
-    await DesignChangeService.submit_design_change_services(query_db, design_change_id)
+    await DesignChangeService.submit_design_change_services(query_db, design_change_id, current_user.user.nick_name)
     logger.info('提交设变申请成功')
     return ResponseUtil.success(msg='提交成功')
 
@@ -175,7 +175,9 @@ async def review_design_change(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
-    await DesignChangeService.review_design_change_services(query_db, review, current_user.user.user_id)
+    await DesignChangeService.review_design_change_services(
+        query_db, review, current_user.user.user_id, current_user.user.nick_name
+    )
     logger.info('评审设变申请成功')
     return ResponseUtil.success(msg='评审成功')
 

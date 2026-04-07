@@ -416,8 +416,8 @@
 </template>
 
 <script setup name="Contract">
-import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, UploadFilled } from '@element-plus/icons-vue'
 import FileUpload from '@/components/FileUpload'
@@ -433,16 +433,20 @@ import {
 import { importExcelData, previewExcel, uploadExcel } from '@/api/system/pdfImport'
 import {
   canPreviewAttachment,
+  downloadAttachmentWithAuth,
   extractFileName,
+  fetchAttachmentObjectUrl,
   isImageAttachment,
   isPdfAttachment,
   openAttachment,
   parseAttachmentList,
+  revokeAttachmentObjectUrl,
   resolveAttachmentUrl,
 } from '@/utils/contractAttachment'
 import { parseTime } from '@/utils/ruoyi'
 import PdfImportDialog from './components/PdfImportDialog.vue'
 
+const route = useRoute()
 const router = useRouter()
 
 const typeOptions = [
@@ -643,6 +647,7 @@ function resetForm() {
 }
 
 function resetAttachmentPreview() {
+  revokeAttachmentObjectUrl(attachmentPreviewUrl.value)
   attachmentPreviewType.value = ''
   attachmentPreviewTitle.value = '附件预览'
   attachmentPreviewSheets.value = {}
@@ -660,14 +665,18 @@ async function openAttachmentPreview(attachment) {
   }
   if (isImageAttachment(attachment) || isPdfAttachment(attachment)) {
     resetAttachmentPreview()
-    attachmentPreviewTitle.value = attachment?.name || extractFileName(resource) || '文件预览'
-    attachmentPreviewType.value = isImageAttachment(attachment) ? 'image' : 'pdf'
-    attachmentPreviewUrl.value = resolveAttachmentUrl(resource)
-    attachmentPreviewVisible.value = Boolean(attachmentPreviewUrl.value)
-    if (!attachmentPreviewVisible.value) {
-      return openAttachment(attachment)
+    try {
+      attachmentPreviewTitle.value = attachment?.name || extractFileName(resource) || '文件预览'
+      attachmentPreviewType.value = isImageAttachment(attachment) ? 'image' : 'pdf'
+      attachmentPreviewUrl.value = await fetchAttachmentObjectUrl(resource)
+      attachmentPreviewVisible.value = Boolean(attachmentPreviewUrl.value)
+      if (!attachmentPreviewVisible.value) {
+        return await openAttachment(attachment)
+      }
+      return true
+    } catch (_error) {
+      return await openAttachment(attachment)
     }
-    return true
   }
 
   attachmentPreviewLoading.value = true
@@ -689,7 +698,7 @@ async function openAttachmentPreview(attachment) {
 
     const previewResult = dataOf(await previewContractAttachment(resource))
     if (!previewResult?.type || previewResult.type === 'direct') {
-      return openAttachment({
+      return await openAttachment({
         ...attachment,
         url: previewResult?.url || resource,
       })
@@ -707,7 +716,7 @@ async function openAttachmentPreview(attachment) {
     return true
   } catch (error) {
     ElMessage.warning(error?.message || '附件预览失败，已为你切换到直接打开')
-    return openAttachment(attachment)
+    return await openAttachment(attachment)
   } finally {
     attachmentPreviewLoading.value = false
   }
@@ -728,7 +737,7 @@ async function previewAttachment(attachment) {
     await openAttachmentPreview(attachment)
     return
   }
-  if (!openAttachment(attachment)) {
+  if (!(await openAttachment(attachment))) {
     const fallbackUrl = resolveAttachmentUrl(attachment?.url)
     if (!fallbackUrl) {
       ElMessage.warning('该附件类型暂不支持预览')
@@ -738,18 +747,14 @@ async function previewAttachment(attachment) {
   }
 }
 
-function downloadAttachment(attachment) {
-  const url = resolveAttachmentUrl(attachment?.url)
-  if (!url) {
-    ElMessage.warning('附件链接无效')
-    return
+async function downloadAttachment(attachment) {
+  try {
+    if (!(await downloadAttachmentWithAuth(attachment))) {
+      ElMessage.warning('附件链接无效')
+    }
+  } catch (error) {
+    ElMessage.warning(error?.message || '附件下载失败')
   }
-  const link = document.createElement('a')
-  link.href = url
-  link.download = attachment?.name || 'attachment'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
 }
 
 async function handleDetail(row) {
@@ -834,6 +839,44 @@ function openExcelImportDialog() {
   excelImportVisible.value = true
 }
 
+async function clearAiWorkflowQuery() {
+  const nextQuery = { ...route.query }
+  delete nextQuery.workflow
+  delete nextQuery.exportScope
+  delete nextQuery.t
+  await router.replace({ query: nextQuery })
+}
+
+async function handleAiWorkflowQuery() {
+  const workflow = route.query.workflow ? String(route.query.workflow) : ''
+  if (!workflow) {
+    return
+  }
+  if (workflow === 'contractPdfImport') {
+    handlePdfImport()
+    await clearAiWorkflowQuery()
+    return
+  }
+  if (workflow === 'contractExcelImport') {
+    openExcelImportDialog()
+    await clearAiWorkflowQuery()
+    return
+  }
+  if (workflow === 'contractExport') {
+    const exportScope = route.query.exportScope ? String(route.query.exportScope) : 'all'
+    const resolvedScope = ['page', 'selected', 'all'].includes(exportScope) ? exportScope : 'all'
+    await handleExportCommand(resolvedScope)
+    await clearAiWorkflowQuery()
+  }
+}
+
+function applyRouteQueryFilters() {
+  const contractNo = route.query.contractNo ? String(route.query.contractNo) : ''
+  if (contractNo) {
+    queryParams.value.contractNo = contractNo
+  }
+}
+
 function resetExcelImport() {
   excelImportLoading.value = false
   excelRawFile.value = null
@@ -898,7 +941,25 @@ async function handleExportCommand(command) {
   await exportContract(params, exportFilename(command))
 }
 
-onMounted(getList)
+onMounted(async () => {
+  applyRouteQueryFilters()
+  await getList()
+  const editId = route.query.editId ? String(route.query.editId) : undefined
+  if (editId) {
+    await handleUpdate({ id: editId })
+  }
+  await handleAiWorkflowQuery()
+})
+
+watch(
+  () => [route.query.workflow, route.query.exportScope, route.query.t],
+  async ([workflow]) => {
+    if (!workflow) {
+      return
+    }
+    await handleAiWorkflowQuery()
+  }
+)
 </script>
 
 <style scoped>

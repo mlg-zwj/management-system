@@ -4,6 +4,9 @@
       <template #content>
         <span class="text-large font-600 mr-3">合同详情 - {{ contract.contractNo || '-' }}</span>
       </template>
+      <template #extra>
+        <el-button type="primary" @click="handleEdit">编辑</el-button>
+      </template>
     </el-page-header>
 
     <el-row :gutter="20" class="summary-row">
@@ -87,7 +90,17 @@
         @click="handleAddChange"
         v-if="activeTab === 'changes'"
       >
-        新增变更
+        新增合同变更记录
+      </el-button>
+      <el-button
+        class="tabs-launch-change"
+        link
+        type="primary"
+        :icon="Plus"
+        @click="handleLaunchChange"
+        v-if="activeTab === 'changes'"
+      >
+        发起变更
       </el-button>
       <el-button
         class="tabs-refresh"
@@ -117,10 +130,10 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column align="center" label="启动日期" min-width="120">
+          <el-table-column align="center" label="实际开始" min-width="120">
             <template #default="scope">{{ dateText(scope.row.startDate) || '-' }}</template>
           </el-table-column>
-          <el-table-column align="center" label="预计完成" min-width="120">
+          <el-table-column align="center" label="计划完成" min-width="120">
             <template #default="scope">{{ dateText(scope.row.endDate) || '-' }}</template>
           </el-table-column>
           <el-table-column align="center" label="操作" width="180" fixed="right">
@@ -139,7 +152,7 @@
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="变更记录" name="changes">
+      <el-tab-pane label="合同变更记录" name="changes">
         <el-table :data="changeList" v-loading="changeLoading" border stripe>
           <el-table-column align="center" label="变更类型" min-width="120">
             <template #default="scope">
@@ -350,6 +363,107 @@
           <el-empty description="当前附件类型暂不支持站内预览" />
         </template>
       </div>
+    </el-dialog>
+
+    <el-dialog
+      title="编辑合同"
+      v-model="contractEditVisible"
+      width="760px"
+      append-to-body
+      @closed="resetContractEditForm"
+    >
+      <el-form ref="contractEditRef" :model="contractEditForm" :rules="contractRules" label-width="100px">
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="合同编号" prop="contractNo">
+              <el-input v-model="contractEditForm.contractNo" placeholder="请输入合同编号" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="合同名称" prop="contractName">
+              <el-input v-model="contractEditForm.contractName" placeholder="请输入合同名称" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="供应商ID" prop="supplierId">
+              <el-input-number v-model="contractEditForm.supplierId" :min="1" :precision="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="供应商名称" prop="supplierName">
+              <el-input v-model="contractEditForm.supplierName" placeholder="请输入供应商名称" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="合同类型" prop="contractType">
+              <el-select v-model="contractEditForm.contractType" placeholder="请选择合同类型" style="width: 100%">
+                <el-option
+                  v-for="item in typeOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="状态" prop="status">
+              <el-select v-model="contractEditForm.status" placeholder="请选择状态" style="width: 100%">
+                <el-option
+                  v-for="item in statusOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="合同金额" prop="contractAmount">
+              <el-input-number
+                v-model="contractEditForm.contractAmount"
+                :precision="2"
+                :step="0.01"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="签署日期" prop="signDate">
+              <el-date-picker
+                v-model="contractEditForm.signDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="请选择签署日期"
+                style="width: 100%"
+                clearable
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="附件" prop="fileUrl">
+          <FileUpload
+            v-model="contractEditForm.fileUrl"
+            :limit="8"
+            :file-type="['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'pdf', 'jpg', 'jpeg', 'png', 'gif', 'bmp']"
+          />
+        </el-form-item>
+        <el-form-item label="备注" prop="remark">
+          <el-input v-model="contractEditForm.remark" type="textarea" :rows="3" placeholder="请输入备注" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitContractEditForm">确 定</el-button>
+          <el-button @click="contractEditVisible = false">取 消</el-button>
+        </div>
+      </template>
     </el-dialog>
 
     <el-dialog :title="projectDialogTitle" v-model="projectAddVisible" width="720px" append-to-body>
@@ -644,17 +758,20 @@ import { useRoute, useRouter } from 'vue-router'
 import { RefreshRight, Plus, View, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import FileUpload from '@/components/FileUpload'
-import { getContract, getContractByNo, listContractChange, previewContractAttachment, addContractChange, updateContractChange, delContractChange, getContractChange, listPaymentPlan, addPaymentPlan, updatePaymentPlan, delPaymentPlan, listPaymentRecord, addPaymentRecord, updatePaymentRecord, delPaymentRecord } from '@/api/system/contract'
+import { getContract, getContractByNo, updateContract, listContractChange, previewContractAttachment, addContractChange, updateContractChange, delContractChange, getContractChange, listPaymentPlan, addPaymentPlan, updatePaymentPlan, delPaymentPlan, listPaymentRecord, addPaymentRecord, updatePaymentRecord, delPaymentRecord } from '@/api/system/contract'
 import { previewExcel } from '@/api/system/pdfImport'
 import { addProject, listProject, updateProject, delProject, getProject } from '@/api/system/project'
 import { getProjectProgress } from '@/api/system/projectNode'
 import {
   canPreviewAttachment,
+  downloadAttachmentWithAuth,
   extractFileName,
+  fetchAttachmentObjectUrl,
   isImageAttachment,
   isPdfAttachment,
   openAttachment,
   parseAttachmentList,
+  revokeAttachmentObjectUrl,
   resolveAttachmentUrl,
 } from '@/utils/contractAttachment'
 import { parseTime } from '@/utils/ruoyi'
@@ -712,6 +829,9 @@ const projectDialogTitle = ref('添加项目')
 const changeAddVisible = ref(false)
 const changeAddRef = ref()
 const changeForm = ref(newChangeForm())
+const contractEditVisible = ref(false)
+const contractEditRef = ref()
+const contractEditForm = ref(newContractForm())
 const paymentPlanVisible = ref(false)
 const paymentPlanRef = ref()
 const paymentPlanDialogTitle = ref('新增付款计划')
@@ -724,7 +844,33 @@ const paymentRecordDialogTitle = ref('新增付款记录')
 const paymentRecordList = ref([])
 const paymentRecordLoading = ref(false)
 const paymentRecordForm = ref(newPaymentRecordForm())
-const changeDialogTitle = ref('新增变更')
+const changeDialogTitle = ref('新增合同变更记录')
+
+const contractRules = {
+  contractNo: [{ required: true, message: '请输入合同编号', trigger: 'blur' }],
+  contractName: [{ required: true, message: '请输入合同名称', trigger: 'blur' }],
+  supplierId: [{ required: true, message: '请输入供应商ID', trigger: 'blur' }],
+  supplierName: [{ required: true, message: '请输入供应商名称', trigger: 'blur' }],
+  contractType: [{ required: true, message: '请选择合同类型', trigger: 'change' }],
+  signDate: [{ required: true, message: '请选择签署日期', trigger: 'change' }],
+  status: [{ required: true, message: '请选择状态', trigger: 'change' }],
+}
+
+function newContractForm() {
+  return {
+    id: undefined,
+    contractNo: undefined,
+    contractName: undefined,
+    supplierId: undefined,
+    supplierName: undefined,
+    contractType: 1,
+    contractAmount: undefined,
+    signDate: undefined,
+    status: 1,
+    fileUrl: undefined,
+    remark: undefined,
+  }
+}
 
 function newChangeForm() {
   return {
@@ -966,19 +1112,35 @@ function handleAddChange() {
   changeForm.value.contractId = route.params.contractId
   changeForm.value.contractNo = contract.value.contractNo
   changeForm.value.changeAmount = contract.value.contractAmount
-  changeDialogTitle.value = '新增变更'
+  changeDialogTitle.value = '新增合同变更记录'
   changeAddVisible.value = true
+}
+
+function handleLaunchChange() {
+  if (!contract.value?.id) return
+  router.push({
+    path: '/system/deliveryChange',
+    query: {
+      launch: '1',
+      targetType: 'contract',
+      targetId: String(contract.value.id),
+      targetNo: contract.value.contractNo || '',
+      targetName: contract.value.contractName || contract.value.contractNo || '',
+      changeCategory: 'contract',
+      t: String(Date.now()),
+    },
+  })
 }
 
 function handleChangeUpdate(row) {
   resetChangeForm()
-  changeDialogTitle.value = '修改变更'
+  changeDialogTitle.value = '修改合同变更记录'
   changeForm.value = { ...row }
   changeAddVisible.value = true
 }
 
 function handleChangeDelete(row) {
-  ElMessageBox.confirm(`是否确认删除变更记录？`, '系统提示', { type: 'warning' })
+  ElMessageBox.confirm(`是否确认删除合同变更记录？`, '系统提示', { type: 'warning' })
     .then(() => delContractChange(row.id))
     .then(() => {
       ElMessage.success('删除成功')
@@ -1164,6 +1326,7 @@ function cancelPaymentRecord() {
   resetPaymentRecordForm()
 }
 
+const CONTRACT_DETAIL_TABS = ['projects', 'changes', 'payment']
 const activeTab = ref('projects')
 const loading = ref(false)
 const projectLoading = ref(false)
@@ -1193,17 +1356,7 @@ const contractAttachments = computed(() => parseAttachmentList(contract.value.fi
 
 function newContract() {
   return {
-    id: undefined,
-    contractNo: undefined,
-    contractName: undefined,
-    supplierId: undefined,
-    supplierName: undefined,
-    contractType: undefined,
-    contractAmount: undefined,
-    signDate: undefined,
-    status: undefined,
-    fileUrl: undefined,
-    remark: undefined,
+    ...newContractForm(),
     createdByName: undefined,
     createdAt: undefined,
     updatedAt: undefined,
@@ -1227,20 +1380,26 @@ function dateOf(value) {
 
 function normalizeContract(source = {}) {
   return {
+    ...normalizeContractForm(source),
+    createdByName: source.createdByName ?? source.created_by_name,
+    createdAt: source.createdAt ?? source.created_at,
+    updatedAt: source.updatedAt ?? source.updated_at,
+  }
+}
+
+function normalizeContractForm(source = {}) {
+  return {
     id: num(source.id),
     contractNo: source.contractNo ?? source.contract_no,
     contractName: source.contractName ?? source.contract_name,
     supplierId: num(source.supplierId ?? source.supplier_id),
     supplierName: source.supplierName ?? source.supplier_name,
-    contractType: num(source.contractType ?? source.contract_type),
+    contractType: num(source.contractType ?? source.contract_type) ?? 1,
     contractAmount: source.contractAmount ?? source.contract_amount,
     signDate: dateOf(source.signDate ?? source.sign_date),
-    status: num(source.status),
+    status: num(source.status) ?? 1,
     fileUrl: source.fileUrl ?? source.file_url,
     remark: source.remark,
-    createdByName: source.createdByName ?? source.created_by_name,
-    createdAt: source.createdAt ?? source.created_at,
-    updatedAt: source.updatedAt ?? source.updated_at,
   }
 }
 
@@ -1288,6 +1447,15 @@ function dateTimeText(value) {
   return value ? parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') : ''
 }
 
+function normalizeDetailTab(tabValue) {
+  const normalized = String(tabValue || '').trim()
+  return CONTRACT_DETAIL_TABS.includes(normalized) ? normalized : 'projects'
+}
+
+function syncActiveTabFromRoute() {
+  activeTab.value = normalizeDetailTab(route.query.tab)
+}
+
 function attachmentCount(value) {
   return parseAttachmentList(value).length
 }
@@ -1325,6 +1493,7 @@ function viewAttachments(fileUrl) {
 }
 
 function resetAttachmentPreview() {
+  revokeAttachmentObjectUrl(attachmentPreviewUrl.value)
   attachmentPreviewType.value = ''
   attachmentPreviewTitle.value = '附件预览'
   attachmentPreviewSheets.value = {}
@@ -1342,14 +1511,18 @@ async function openAttachmentPreview(attachment) {
   }
   if (isImageAttachment(attachment) || isPdfAttachment(attachment)) {
     resetAttachmentPreview()
-    attachmentPreviewTitle.value = attachment?.name || extractFileName(resource) || '文件预览'
-    attachmentPreviewType.value = isImageAttachment(attachment) ? 'image' : 'pdf'
-    attachmentPreviewUrl.value = resolveAttachmentUrl(resource)
-    attachmentPreviewVisible.value = Boolean(attachmentPreviewUrl.value)
-    if (!attachmentPreviewVisible.value) {
-      return openAttachment(attachment)
+    try {
+      attachmentPreviewTitle.value = attachment?.name || extractFileName(resource) || '文件预览'
+      attachmentPreviewType.value = isImageAttachment(attachment) ? 'image' : 'pdf'
+      attachmentPreviewUrl.value = await fetchAttachmentObjectUrl(resource)
+      attachmentPreviewVisible.value = Boolean(attachmentPreviewUrl.value)
+      if (!attachmentPreviewVisible.value) {
+        return await openAttachment(attachment)
+      }
+      return true
+    } catch (_error) {
+      return await openAttachment(attachment)
     }
-    return true
   }
 
   attachmentPreviewLoading.value = true
@@ -1371,7 +1544,7 @@ async function openAttachmentPreview(attachment) {
 
     const previewResult = dataOf(await previewContractAttachment(resource))
     if (!previewResult?.type || previewResult.type === 'direct') {
-      return openAttachment({
+      return await openAttachment({
         ...attachment,
         url: previewResult?.url || resource,
       })
@@ -1389,7 +1562,7 @@ async function openAttachmentPreview(attachment) {
     return true
   } catch (error) {
     ElMessage.warning(error?.message || '附件预览失败，已为你切换到直接打开')
-    return openAttachment(attachment)
+    return await openAttachment(attachment)
   } finally {
     attachmentPreviewLoading.value = false
   }
@@ -1400,7 +1573,7 @@ async function previewAttachment(attachment) {
     await openAttachmentPreview(attachment)
     return
   }
-  if (!openAttachment(attachment)) {
+  if (!(await openAttachment(attachment))) {
     const fallbackUrl = resolveAttachmentUrl(attachment?.url)
     if (!fallbackUrl) {
       ElMessage.warning('该附件类型暂不支持预览')
@@ -1410,18 +1583,14 @@ async function previewAttachment(attachment) {
   }
 }
 
-function downloadAttachment(attachment) {
-  const url = resolveAttachmentUrl(attachment?.url)
-  if (!url) {
-    ElMessage.warning('附件链接无效')
-    return
+async function downloadAttachment(attachment) {
+  try {
+    if (!(await downloadAttachmentWithAuth(attachment))) {
+      ElMessage.warning('附件链接无效')
+    }
+  } catch (error) {
+    ElMessage.warning(error?.message || '附件下载失败')
   }
-  const link = document.createElement('a')
-  link.href = url
-  link.download = attachment?.name || 'attachment'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
 }
 
 async function getContractProgress() {
@@ -1524,6 +1693,11 @@ function openProjectDetail(row) {
   router.push('/system/project-detail/index/' + row.id)
 }
 
+function resetContractEditForm() {
+  contractEditRef.value?.resetFields?.()
+  contractEditForm.value = newContractForm()
+}
+
 function handleRefreshCurrentTab() {
   if (activeTab.value === 'changes') {
     getChangeRecords()
@@ -1542,19 +1716,53 @@ function goBack() {
     router.back()
     return
   }
-  router.push('/system/contract')
+  router.push('/data/contract')
 }
 
-onMounted(getDetail)
-onActivated(getDetail)
+function handleEdit() {
+  if (!contract.value?.id) return
+  contractEditForm.value = {
+    ...newContractForm(),
+    ...normalizeContractForm(contract.value),
+  }
+  contractEditVisible.value = true
+}
+
+function submitContractEditForm() {
+  contractEditRef.value?.validate(async (valid) => {
+    if (!valid) return
+    await updateContract(contractEditForm.value)
+    ElMessage.success('修改成功')
+    contractEditVisible.value = false
+    await getDetail()
+  })
+}
+
+onMounted(() => {
+  syncActiveTabFromRoute()
+  getDetail()
+})
+onActivated(() => {
+  syncActiveTabFromRoute()
+  getDetail()
+})
 
 watch(
   () => route.params.contractId,
   (contractId, previousContractId) => {
     if (contractId && contractId !== previousContractId) {
+      syncActiveTabFromRoute()
       getDetail()
     }
   }
+)
+
+watch(
+  () => route.query.tab,
+  () => {
+    syncActiveTabFromRoute()
+  },
+  { immediate: true }
 )
 </script>
 
@@ -1659,6 +1867,15 @@ watch(
 .tabs-add-change {
   position: absolute;
   top: 0;
+  right: 164px;
+  z-index: 2;
+  height: 40px;
+  padding: 0 4px;
+}
+
+.tabs-launch-change {
+  position: absolute;
+  top: 0;
   right: 80px;
   z-index: 2;
   height: 40px;
@@ -1675,7 +1892,7 @@ watch(
 }
 
 .contract-tabs :deep(.el-tabs__header) {
-  padding-right: 220px;
+  padding-right: 320px;
 }
 
 .contract-tabs :deep(.el-tabs__nav-wrap::after) {

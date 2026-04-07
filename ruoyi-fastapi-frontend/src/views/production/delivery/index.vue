@@ -235,12 +235,13 @@
 import { listDelivery, getDelivery, addDelivery, updateDelivery, delDelivery, deliver, receive } from "@/api/production/trialMold";
 import { listMold } from "@/api/system/mold";
 import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance, onMounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, reactive, toRefs, getCurrentInstance, onMounted, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
+const router = useRouter();
 
 const deliveryList = ref([]);
 const moldOptions = ref([]);
@@ -290,7 +291,7 @@ const receiveRules = {
 
 function getList() {
   loading.value = true;
-  listDelivery(queryParams.value).then(response => {
+  return listDelivery(queryParams.value).then(response => {
     deliveryList.value = response.rows;
     total.value = response.total;
     loading.value = false;
@@ -435,6 +436,10 @@ function handleDelete(row) {
 }
 
 onMounted(() => {
+  if (route.query.autoOpen === '1' && route.query.deliveryId) {
+    autoOpenFromMessage();
+    return;
+  }
   if (route.query.moldId) {
     resetForm();
     getMoldList();
@@ -445,6 +450,41 @@ onMounted(() => {
     title.value = "新增交付记录";
   }
 });
+
+async function autoOpenFromMessage() {
+  if (route.query.autoOpen !== '1') {
+    return;
+  }
+  const deliveryId = Number(route.query.deliveryId);
+  if (!deliveryId) {
+    return;
+  }
+  const detailResponse = await getDelivery(deliveryId);
+  const detail = detailResponse?.data || detailResponse;
+  const deliveryNo = detail?.deliveryNo ?? detail?.delivery_no;
+  if (!deliveryNo) {
+    return;
+  }
+  queryParams.value.deliveryNo = deliveryNo;
+  queryParams.value.pageNum = 1;
+  await getList();
+  const nextQuery = { ...route.query };
+  delete nextQuery.autoOpen;
+  delete nextQuery.deliveryId;
+  await router.replace({
+    path: route.path,
+    query: nextQuery
+  });
+}
+
+watch(
+  () => `${route.query.t ?? ''}-${route.query.deliveryId ?? ''}-${route.query.autoOpen ?? ''}`,
+  async () => {
+    if (route.query.autoOpen === '1' && route.query.deliveryId) {
+      await autoOpenFromMessage();
+    }
+  }
+);
 
 getList();
 </script>

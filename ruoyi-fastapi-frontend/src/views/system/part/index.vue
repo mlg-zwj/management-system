@@ -59,6 +59,9 @@
       <el-col :span="1.5">
         <el-button type="warning" plain icon="Promotion" @click="handleLaunchRepair()" v-hasPermi="['system:repair:add']">发起整修</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="Position" @click="handleLaunchDesignChange()" v-hasPermi="['system:designChange:add']">发起设变</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
@@ -272,12 +275,12 @@
           >
             <div class="el-upload__text">将 Excel 文件拖到这里，或 <em>点击选择文件</em></div>
             <template #tip>
-              <div class="el-upload__tip">仅支持报价单 Excel（.xlsx / .xls），导入字段为：零件名称、编号、材质、长宽厚、数量、重量。</div>
+              <div class="el-upload__tip">仅支持报价单 Excel（.xlsx / .xls），导入字段为：零件名称、编号、材质、长宽厚、数量、重量，以及各工序报价金额列。</div>
             </template>
           </el-upload>
           <div v-if="importFileName" class="import-tip">当前文件：{{ importFileName }}</div>
         </el-form-item>
-        <el-alert title="本次导入仅生成零件基础资料，不会在导入时自动绑定物料库；材质会先作为零件属性保存。" type="info" :closable="false" show-icon />
+        <el-alert title="导入时会同步尝试按工序价格/小时自动换算工艺工时，并为零件生成或更新报价导入工艺。" type="info" :closable="false" show-icon />
       </el-form>
       <template #footer>
         <div class="dialog-footer">
@@ -286,46 +289,25 @@
         </div>
       </template>
     </el-dialog>
-
-    <el-dialog title="发起整修单" v-model="launchRepairOpen" width="520px" append-to-body>
-      <el-form ref="launchRepairRef" :model="launchRepairForm" :rules="launchRepairRules" label-width="100px">
-        <el-form-item label="零件" prop="partId">
-          <el-select v-model="launchRepairForm.partId" placeholder="请选择零件" style="width: 100%" clearable filterable>
-            <el-option v-for="item in partOptions" :key="item.id" :label="partOptionLabel(item)" :value="item.id" />
-          </el-select>
-        </el-form-item>
-        <el-alert title="确定后会新增一条整修单，并可直接跳转到整修单列表查看刚创建的数据。" type="info" :closable="false" show-icon />
-      </el-form>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button type="primary" @click="submitLaunchRepair">确定</el-button>
-          <el-button @click="cancelLaunchRepair">取消</el-button>
-        </div>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup name="Part">
 import { computed, onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { addPart, delPart, getPart, importPart, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
-import { addRepair as createRepairOrder } from "@/api/system/repair";
 import { listProcess } from "@/api/system/process";
 
 const queryRef = ref();
 const partRef = ref();
 const importRef = ref();
 const partUploadRef = ref();
-const launchRepairRef = ref();
 const partList = ref([]);
-const partOptions = ref([]);
 const moldOptions = ref([]);
 const processOptions = ref([]);
 const open = ref(false);
-const launchRepairOpen = ref(false);
 const importOpen = ref(false);
 const loading = ref(false);
 const importLoading = ref(false);
@@ -336,12 +318,12 @@ const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
 const title = ref("");
+const route = useRoute();
 const router = useRouter();
 
 const queryParams = ref(newQuery());
 const form = ref(newForm());
 const importForm = ref(newImportForm());
-const launchRepairForm = ref(newLaunchRepairForm());
 const importRawFile = ref(null);
 const importFileName = ref("");
 const importFileList = ref([]);
@@ -350,10 +332,6 @@ const rules = {
   moldId: [{ required: true, message: "请选择关联模具", trigger: "change" }],
   partNo: [{ required: true, message: "零件编号不能为空", trigger: "blur" }],
   partName: [{ required: true, message: "零件名称不能为空", trigger: "blur" }],
-};
-
-const launchRepairRules = {
-  partId: [{ required: true, message: "请选择零件", trigger: "change" }],
 };
 
 const importRules = {
@@ -398,12 +376,6 @@ function newForm() {
     height: undefined,
     quantity: 1,
     status: 'pending',
-  };
-}
-
-function newLaunchRepairForm() {
-  return {
-    partId: undefined,
   };
 }
 
@@ -465,32 +437,6 @@ function moldOptionLabel(item) {
   return [projectNo, moldNo, moldName].filter(Boolean).join(" / ") || `ID:${item?.id}`;
 }
 
-function partOptionLabel(item) {
-  const moldNo = item?.moldNo ?? item?.mold_no;
-  const partNo = item?.partNo ?? item?.part_no;
-  const partName = item?.partName ?? item?.part_name;
-  return [moldNo, partNo, partName].filter(Boolean).join(" / ") || `ID:${item?.id}`;
-}
-
-function generateRepairNo() {
-  const now = new Date();
-  const pad = (value, length = 2) => String(value).padStart(length, "0");
-  return `RJ${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}${pad(now.getMilliseconds(), 3)}`;
-}
-
-async function promptToOpenRepairList(repairNo) {
-  try {
-    await ElMessageBox.confirm("整修单创建成功，是否立即跳转到整修单列表查看？", "提示", {
-      confirmButtonText: "去查看",
-      cancelButtonText: "留在当前页",
-      type: "success",
-    });
-    await router.push({ path: "/abnormal/repair", query: { repairNo, t: Date.now() } });
-  } catch {
-    ElMessage.success("整修单创建成功");
-  }
-}
-
 async function loadMoldOptions() {
   const res = await listMold({ pageNum: 1, pageSize: 1000 });
   moldOptions.value = res?.rows ?? [];
@@ -510,11 +456,6 @@ function handleProcessChange(value) {
     form.value.processId = undefined;
     form.value.processName = undefined;
   }
-}
-
-async function loadPartOptions() {
-  const res = await listPart({ pageNum: 1, pageSize: 1000 });
-  partOptions.value = res?.rows ?? [];
 }
 
 async function getList() {
@@ -546,14 +487,13 @@ function handleSelectionChange(selection) {
   multiple.value = selection.length === 0;
 }
 
+function getSelectedPart(row) {
+  return row || rows.value[0] || partList.value.find((item) => String(item.id) === String(ids.value[0]));
+}
+
 function resetForm() {
   partRef.value?.resetFields();
   form.value = newForm();
-}
-
-function resetLaunchRepairForm() {
-  launchRepairRef.value?.resetFields();
-  launchRepairForm.value = newLaunchRepairForm();
 }
 
 function resetImportForm() {
@@ -584,13 +524,55 @@ function handleMoldChange(value) {
 }
 
 async function handleLaunchRepair(row) {
-  resetLaunchRepairForm();
-  await loadPartOptions();
-  const selectedPartId = num(row?.id ?? ids.value[0]);
-  if (selectedPartId) {
-    launchRepairForm.value.partId = selectedPartId;
+  const selectedPart = getSelectedPart(row);
+  if (!selectedPart?.id) {
+    ElMessage.warning("请选择一条零件数据");
+    return;
   }
-  launchRepairOpen.value = true;
+  if (!selectedPart?.moldId && !selectedPart?.mold_id) {
+    ElMessage.warning("当前零件未关联模具，无法发起整修");
+    return;
+  }
+  const moldId = num(selectedPart.moldId ?? selectedPart.mold_id);
+  const moldDetail = dataOf(await getMold(moldId));
+  const projectId = num(moldDetail.projectId ?? moldDetail.project_id);
+  if (!projectId) {
+    ElMessage.warning("当前零件关联的模具未绑定项目，无法发起整修");
+    return;
+  }
+  await router.push({
+    path: "/abnormal/repair",
+    query: {
+      create: "1",
+      t: Date.now(),
+      targetLevel: "3",
+      projectId: String(projectId),
+      moldId: String(moldId),
+      partId: String(selectedPart.id),
+      abnormalStage: "1",
+      abnormalDesc: "由零件管理页面发起的整修单",
+      priority: "1",
+      repairLevel: "1",
+    },
+  });
+}
+
+function handleLaunchDesignChange(row) {
+  const selectedPart = getSelectedPart(row);
+  if (!selectedPart?.id) {
+    ElMessage.warning("请选择一条零件数据");
+    return;
+  }
+  router.push({
+    path: "/designChange/apply",
+    query: {
+      partId: selectedPart.id,
+      partNo: selectedPart.partNo,
+      partName: selectedPart.partName,
+      moldId: selectedPart.moldId,
+      changeType: 1,
+    },
+  });
 }
 
 async function handleUpdate(row) {
@@ -669,11 +651,6 @@ function handleDetail(row) {
   router.push({ path: '/system/part-detail/index/' + row.id });
 }
 
-function cancelLaunchRepair() {
-  launchRepairOpen.value = false;
-  resetLaunchRepairForm();
-}
-
 function handleImportFileChange(uploadFile, uploadFiles) {
   importRawFile.value = uploadFile.raw || uploadFile;
   importFileName.value = uploadFile.name;
@@ -699,7 +676,7 @@ function submitImport() {
     try {
       const res = await importPart(importRawFile.value, importForm.value.moldId);
       const result = res?.data || {};
-      ElMessage.success(`导入成功：共 ${result.totalCount || 0} 条，新增 ${result.createCount || 0} 条，更新 ${result.updateCount || 0} 条`);
+      ElMessage.success(`导入成功：共 ${result.totalCount || 0} 条，新增 ${result.createCount || 0} 条，更新 ${result.updateCount || 0} 条，同步工艺 ${result.processSyncCount || 0} 条`);
       importOpen.value = false;
       resetImportForm();
       getList();
@@ -711,39 +688,11 @@ function submitImport() {
   });
 }
 
-function submitLaunchRepair() {
-  launchRepairRef.value?.validate(async (valid) => {
-    if (!valid) return;
-    const selectedPart = partOptions.value.find((item) => String(item.id) === String(launchRepairForm.value.partId));
-    if (!selectedPart?.moldId && !selectedPart?.mold_id) {
-      ElMessage.warning("当前零件未关联模具，无法发起整修");
-      return;
-    }
-    const moldId = num(selectedPart.moldId ?? selectedPart.mold_id);
-    const moldDetail = dataOf(await getMold(moldId));
-    const projectId = num(moldDetail.projectId ?? moldDetail.project_id);
-    if (!projectId) {
-      ElMessage.warning("当前零件关联的模具未绑定项目，无法发起整修");
-      return;
-    }
-    const repairNo = generateRepairNo();
-    await createRepairOrder({
-      repairNo,
-      targetLevel: 3,
-      projectId,
-      moldId,
-      partId: launchRepairForm.value.partId,
-      abnormalStage: 1,
-      abnormalDesc: "由零件管理页面发起的整修单",
-      priority: 1,
-      repairLevel: 1,
-      status: 1,
-      isScheduleLocked: 0,
-    });
-    cancelLaunchRepair();
-    await promptToOpenRepairList(repairNo);
-  });
-}
-
-onMounted(getList);
+onMounted(async () => {
+  await getList();
+  const editId = route.query.editId ? String(route.query.editId) : undefined;
+  if (editId) {
+    await handleUpdate({ id: editId });
+  }
+});
 </script>

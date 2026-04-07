@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -47,6 +48,73 @@ class _FakeExecuteResult:
 
 
 class ContractExcelImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_expand_mold_rows_splits_combined_customer_mold_no(self):
+        mold_rows = [
+            {
+                '项目编码': 'IMJ6370020008D2512000002-016',
+                '零件名称': '冲压梁',
+                '客户模具编号': 'BXBJ2515175A01/BXBJ2515175B01/BXBJ2515175C01',
+            }
+        ]
+
+        expanded = ContractExcelImportService._expand_mold_rows(mold_rows)
+
+        self.assertEqual(len(expanded), 3)
+        self.assertEqual(
+            [row['客户模具编号'] for row in expanded],
+            ['BXBJ2515175A01', 'BXBJ2515175B01', 'BXBJ2515175C01'],
+        )
+
+    def test_build_mold_no_generates_stable_fallback_when_customer_mold_no_missing(self):
+        row = {
+            '序号': '1',
+            '零件图号': 'N2030001260',
+            '物料号': '2030001260',
+            '零件名称': '冲压后盖板',
+            '客户模具编号': '未找到',
+        }
+        project = SimpleNamespace(project_no='IMJ6370020008D2512000002-016')
+
+        mold_no = ContractExcelImportService._build_mold_no(row=row, project=project, row_index=2)
+        mold_no_second = ContractExcelImportService._build_mold_no(row=row, project=project, row_index=2)
+
+        self.assertEqual(mold_no, mold_no_second)
+        self.assertTrue(mold_no.startswith('AUTO-IMJ6370020008D2512000002-016-1-'))
+        self.assertLessEqual(len(mold_no), 50)
+
+    def test_build_part_no_skips_placeholder_customer_mold_no(self):
+        row = {
+            '零件名称': '冲压后盖板',
+            '零件图号': 'N2030001260',
+            '物料号': '2030001260',
+            '客户模具编号': '未找到',
+        }
+        mold = SimpleNamespace(id=201, mold_no='AUTO-IMJ6370020008D2512000002-016-1-N20300-df05a5c0')
+
+        part_no = ContractExcelImportService._build_part_no(
+            row=row,
+            mold=mold,
+            row_index=2,
+            part_no_strategy='客户模具编号',
+        )
+
+        self.assertEqual(part_no, '2030001260')
+
+    def test_extract_mold_material_moves_long_requirement_text_to_description(self):
+        description_payload = {}
+        row = {
+            '模具材料': '1、拉伸凸凹模、压料板使用Toolox33/Cr12MOV；\n2、标准件使用盘起、米思米等品牌；\n3、垫板需要热处理不低于HRC42°；'
+        }
+
+        material = ContractExcelImportService._extract_mold_material(row=row, description_payload=description_payload)
+
+        self.assertIsNone(material)
+        self.assertIn('模具材料原文', description_payload)
+
+    def test_parse_cavity_num_supports_matrix_value(self):
+        self.assertEqual(ContractExcelImportService._parse_cavity_num('1*1'), 1)
+        self.assertEqual(ContractExcelImportService._parse_cavity_num('2×3'), 6)
+
     def test_get_part_no_strategy_prefers_customer_mold_no_when_other_fields_repeat(self):
         mold_df = pd.DataFrame(
             [
@@ -143,4 +211,40 @@ class ContractExcelImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(existing_part.part_no, 'BXBJ2511506E01')
         self.assertEqual(existing_part.mold_id, 105)
         db.add.assert_not_called()
+        db.flush.assert_awaited_once()
+
+    async def test_upsert_mold_preserves_long_material_in_description_only(self):
+        row = {
+            '项目编码': 'IMJ6370020008D2512000002-016',
+            '产品型号': '美式27寸洗衣机项目',
+            '客户模具编号': 'BXBJ2515175A01',
+            '零件名称': '冲压梁',
+            '零件图号': 'N2030000876',
+            '型腔数': '1*1',
+            '模具材料': '1、拉伸凸凹模、压料板使用Toolox33/Cr12MOV；\n2、标准件使用盘起、米思米等品牌；\n3、垫板需要热处理不低于HRC42°；',
+            '设备吨位': '250吨冲床/200吨冲床',
+            '模具寿命': '50万次',
+            '免费样件数量': '200',
+            '单价': '',
+        }
+        project = SimpleNamespace(id=920994, project_no='IMJ6370020008D2512000002-016')
+        db = SimpleNamespace(
+            execute=AsyncMock(side_effect=[_FakeExecuteResult(first_value=None)]),
+            flush=AsyncMock(),
+            add=MagicMock(),
+        )
+
+        mold = await ContractExcelImportService._upsert_mold(
+            db=db,
+            row=row,
+            project=project,
+            current_user_id=1,
+            row_index=1,
+        )
+
+        self.assertIsNone(mold.material)
+        self.assertEqual(mold.cavity_num, 1)
+        description = json.loads(mold.description)
+        self.assertIn('模具材料原文', description)
+        db.add.assert_called_once()
         db.flush.assert_awaited_once()

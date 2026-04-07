@@ -82,7 +82,9 @@ async def add_trial_mold(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    await TrialMoldService.add_trial_mold_services(query_db, trial, current_user.user.user_id)
+    await TrialMoldService.add_trial_mold_services(
+        query_db, trial, current_user.user.user_id, current_user.user.nick_name
+    )
     logger.info('新增试模记录成功')
     return ResponseUtil.success(msg='新增成功')
 
@@ -215,7 +217,9 @@ async def add_delivery(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    await DeliveryService.add_delivery_services(query_db, delivery, current_user.user.user_id)
+    await DeliveryService.add_delivery_services(
+        query_db, delivery, current_user.user.user_id, current_user.user.nick_name
+    )
     logger.info('新增交付记录成功')
     return ResponseUtil.success(msg='新增成功')
 

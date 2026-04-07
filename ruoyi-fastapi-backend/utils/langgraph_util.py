@@ -46,7 +46,9 @@ class LangGraphUtil:
     }
 
     @classmethod
-    def build_chat_model(cls, model_config: AiModelModel, temperature: float | None) -> 'BaseChatModel':
+    def build_chat_model(
+        cls, model_config: AiModelModel, temperature: float | None, reasoning: bool | str | None = None
+    ) -> 'BaseChatModel':
         provider = model_config.provider or 'OpenAI'
         api_key = CryptoUtil.decrypt(model_config.api_key) if model_config.api_key else None
         max_tokens = model_config.max_tokens
@@ -109,6 +111,7 @@ class LangGraphUtil:
                 'model': model_code,
                 'temperature': temperature,
                 'base_url': base_url,
+                'reasoning': reasoning,
             }
             return ChatOllama(**{k: v for k, v in kwargs.items() if v is not None})
 

@@ -5,17 +5,56 @@
         <el-icon :class="{ 'is-expanded': isReasoningExpanded }"
           ><ArrowRight
         /></el-icon>
-        <span>深度思考过程</span>
-        <span class="reasoning-status" v-if="!isThinkingComplete"
-          >思考中...</span
-        >
+        <span>{{ isThinkingComplete ? "已完成思考" : "思考中" }}</span>
       </div>
-      <div v-show="isReasoningExpanded" class="reasoning-content">
-        <MarkdownRender :content="reasoningContent" :is-dark="isDark" />
+      <div v-if="isReasoningExpanded" class="reasoning-content">
+        <div v-if="useReasoningSteps" class="reasoning-steps">
+          <div
+            v-for="(step, index) in reasoningSteps"
+            :key="`reasoning-step-${index}`"
+            class="reasoning-step"
+          >
+            <div class="reasoning-step-marker">
+              <span class="reasoning-step-dot"></span>
+            </div>
+            <div class="reasoning-step-body">
+              <MarkdownRender
+                :content="step"
+                :is-dark="isDark"
+                :max-live-nodes="0"
+                :final="!loading"
+                :batch-rendering="false"
+                :defer-nodes-until-visible="false"
+                :viewport-priority="false"
+                :typewriter="false"
+              />
+            </div>
+          </div>
+        </div>
+        <MarkdownRender
+          v-else
+          :content="normalizedReasoningContent"
+          :is-dark="isDark"
+          :max-live-nodes="0"
+          :final="!loading"
+          :batch-rendering="false"
+          :defer-nodes-until-visible="false"
+          :viewport-priority="false"
+          :typewriter="false"
+        />
       </div>
     </div>
-    <div class="ai-message-content">
-      <MarkdownRender :content="content" :is-dark="isDark" />
+    <div v-if="normalizedContent" class="ai-message-content">
+      <MarkdownRender
+        :content="normalizedContent"
+        :is-dark="isDark"
+        :max-live-nodes="0"
+        :final="!loading"
+        :batch-rendering="false"
+        :defer-nodes-until-visible="false"
+        :viewport-priority="false"
+        :typewriter="false"
+      />
     </div>
     <div v-if="uiActions.length" class="ai-message-actions">
       <div
@@ -76,7 +115,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { MarkdownRender } from "markstream-vue";
 import { useDark } from "@vueuse/core";
 import { enableKatex, enableMermaid } from "markstream-vue";
@@ -115,6 +154,43 @@ const isThinkingComplete = computed(() => {
   return !!props.content;
 });
 
+const normalizedReasoningContent = computed(() =>
+  normalizeMarkdownBoundary(props.reasoningContent, {
+    trimLeadingBlankLines: true,
+    trimTrailingBlankLines: true,
+  }),
+);
+
+const reasoningSteps = computed(() =>
+  splitReasoningSteps(normalizedReasoningContent.value),
+);
+
+const useReasoningSteps = computed(() => {
+  if (!normalizedReasoningContent.value) {
+    return false;
+  }
+  if (looksLikeStructuredMarkdown(normalizedReasoningContent.value)) {
+    return false;
+  }
+  return reasoningSteps.value.length > 1;
+});
+
+const normalizedContent = computed(() =>
+  normalizeMarkdownBoundary(props.content, {
+    trimLeadingBlankLines: true,
+    trimTrailingBlankLines: true,
+  }),
+);
+
+watch(
+  () => [props.reasoningContent, isThinkingComplete.value],
+  ([reasoningContent, thinkingComplete]) => {
+    if (!reasoningContent) return;
+    isReasoningExpanded.value = !thinkingComplete;
+  },
+  { immediate: true },
+);
+
 function toggleReasoning() {
   isReasoningExpanded.value = !isReasoningExpanded.value;
 }
@@ -122,18 +198,222 @@ function toggleReasoning() {
 function emitAction(action, mode) {
   emit("action", { action, mode });
 }
+
+function normalizeMarkdownBoundary(
+  value,
+  { trimLeadingBlankLines = false, trimTrailingBlankLines = false } = {},
+) {
+  if (!value) return "";
+  let normalized = String(value).replace(/\r\n/g, "\n");
+  if (trimLeadingBlankLines) {
+    normalized = normalized.replace(/^(?:[ \t]*\n)+/, "");
+  }
+  if (trimTrailingBlankLines) {
+    normalized = normalized.replace(/(?:\n[ \t]*)+$/, "");
+  }
+  return normalized;
+}
+
+function looksLikeStructuredMarkdown(value) {
+  const text = String(value || "").trim();
+  if (!text) return false;
+  return /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|\|.+\|)/m.test(text);
+}
+
+function splitReasoningSteps(value) {
+  const text = String(value || "").trim();
+  if (!text) return [];
+
+  const paragraphBlocks = text
+    .split(/\n{2,}/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  if (paragraphBlocks.length > 1) {
+    return paragraphBlocks;
+  }
+
+  const sentences = text
+    .replace(/\n+/g, " ")
+    .split(/(?<=[。！？；])/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  if (sentences.length <= 1) {
+    return [text];
+  }
+
+  const cueWords = [
+    "首先",
+    "第一",
+    "其次",
+    "然后",
+    "接下来",
+    "接着",
+    "同时",
+    "另外",
+    "此外",
+    "再者",
+    "需要注意的是",
+    "最后",
+    "综上",
+    "总体来说",
+  ];
+
+  const result = [];
+  let current = "";
+
+  for (const sentence of sentences) {
+    const shouldBreak =
+      current &&
+      (cueWords.some((word) => sentence.startsWith(word)) || current.length >= 72);
+
+    if (shouldBreak) {
+      result.push(current.trim());
+      current = sentence;
+      continue;
+    }
+
+    current = current ? `${current} ${sentence}` : sentence;
+  }
+
+  if (current) {
+    result.push(current.trim());
+  }
+
+  return result.filter(Boolean);
+}
 </script>
 
 <style lang="scss">
+@mixin compact-markdown($paragraph-gap, $list-gap) {
+  .markstream-vue,
+  .markdown-renderer {
+    display: block;
+    min-height: 0 !important;
+    font-size: inherit;
+    line-height: inherit;
+    content-visibility: visible !important;
+    contain: content !important;
+    contain-intrinsic-size: 0 0 !important;
+  }
+
+  .node-slot,
+  .node-content {
+    width: 100%;
+    min-height: 0 !important;
+  }
+
+  .node-spacer,
+  .node-space,
+  .node-placeholder {
+    height: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: none !important;
+    overflow: hidden !important;
+  }
+
+  .paragraph-node {
+    margin: 0 0 $paragraph-gap !important;
+  }
+
+  .paragraph-node:first-child,
+  .heading-node:first-child,
+  .blockquote:first-child,
+  .list-node:first-child {
+    margin-top: 0 !important;
+  }
+
+  .paragraph-node:last-child,
+  .heading-node:last-child,
+  .blockquote:last-child,
+  .list-node:last-child,
+  .hr-node:last-child {
+    margin-bottom: 0 !important;
+  }
+
+  .list-node {
+    margin: 0 0 $list-gap !important;
+    padding-left: 18px !important;
+  }
+
+  .list-item {
+    margin: 0 !important;
+  }
+
+  .heading-node {
+    margin: 8px 0 4px !important;
+  }
+
+  .heading-1,
+  .heading-2,
+  .heading-3,
+  .heading-4,
+  .heading-5,
+  .heading-6 {
+    margin-top: 8px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .blockquote {
+    margin: 6px 0 !important;
+    padding-left: 10px;
+  }
+
+  .hr-node {
+    margin: 8px 0 !important;
+  }
+
+  .table-node-wrapper {
+    margin: 6px 0 !important;
+  }
+
+  .table-node {
+    margin: 0 !important;
+    border-collapse: collapse !important;
+    border: 1px solid var(--el-border-color) !important;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .table-node th,
+  .table-node td {
+    padding: 8px 12px !important;
+    line-height: 1.6 !important;
+    vertical-align: top;
+    border: 1px solid var(--el-border-color-light) !important;
+  }
+
+  .table-node th {
+    background: var(--el-fill-color-light);
+    font-weight: 600;
+  }
+
+  p,
+  ul,
+  ol,
+  li {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+}
+
 .ai-message-container {
   width: 100%;
 
   .ai-message-content {
     font-size: 14px;
-    line-height: 1.6;
+    line-height: 1.8;
     color: var(--el-text-color-primary);
     overflow-wrap: break-word;
     word-break: break-word;
+    @include compact-markdown(6px, 5px);
+  }
+
+  .reasoning-section + .ai-message-content {
+    margin-top: 10px;
   }
 
   .ai-message-actions {
@@ -164,58 +444,101 @@ function emitAction(action, mode) {
   }
 }
 
-.reasoning-section {
-  margin-bottom: 15px;
-  border-left: 2px solid var(--el-border-color);
-  padding-left: 10px;
-
-  .reasoning-header {
+  .reasoning-section {
+    margin-bottom: 0;
+    padding: 0;
     display: flex;
-    align-items: center;
-    cursor: pointer;
-    color: var(--el-text-color-secondary);
-    font-size: 13px;
-    user-select: none;
-    margin-bottom: 5px;
+    flex-direction: column;
+    gap: 4px;
 
-    .el-icon {
-      margin-right: 4px;
-      transition: transform 0.3s;
-      &.is-expanded {
-        transform: rotate(90deg);
+    .reasoning-header {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      color: var(--el-text-color-secondary);
+      font-size: 14px;
+      line-height: 1.3;
+      font-weight: 500;
+      user-select: none;
+      margin-bottom: 0;
+
+      .el-icon {
+        font-size: 13px;
+        transition: transform 0.2s ease;
+        &.is-expanded {
+          transform: rotate(90deg);
+        }
       }
     }
 
-    .reasoning-status {
-      margin-left: 10px;
-      font-size: 12px;
-      color: #e6a23c;
-      animation: blink 1.5s infinite;
+    .reasoning-content {
+      font-size: 13px;
+      color: var(--el-text-color-regular);
+      line-height: 1.6;
+      padding: 0;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      overflow-wrap: break-word;
+      word-break: break-word;
+      @include compact-markdown(3px, 3px);
+
+      .reasoning-steps {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .reasoning-step {
+        display: grid;
+        grid-template-columns: 14px minmax(0, 1fr);
+        gap: 10px;
+        align-items: flex-start;
+      }
+
+      .reasoning-step-marker {
+        position: relative;
+        display: flex;
+        justify-content: center;
+        min-height: 100%;
+
+        &::before {
+          content: "";
+          position: absolute;
+          top: 11px;
+          bottom: -10px;
+          width: 1.5px;
+          background: color-mix(
+            in srgb,
+            var(--el-text-color-secondary) 24%,
+            transparent
+          );
+        }
+      }
+
+      .reasoning-step:last-child .reasoning-step-marker::before {
+        display: none;
+      }
+
+      .reasoning-step-dot {
+        position: relative;
+        z-index: 1;
+        width: 6px;
+        height: 6px;
+        margin-top: 7px;
+        border-radius: 50%;
+        background: var(--el-text-color-secondary);
+      }
+
+      .reasoning-step-body {
+        min-width: 0;
+        line-height: 1.7;
+        color: var(--el-text-color-regular);
+        @include compact-markdown(4px, 4px);
+      }
     }
   }
-
-  .reasoning-content {
-    font-size: 13px;
-    color: var(--el-text-color-regular);
-    padding: 8px;
-    background-color: var(--el-fill-color-light);
-    border-radius: 4px;
-    overflow-wrap: break-word;
-    word-break: break-word;
-  }
-}
-
-@keyframes blink {
-  0% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-  100% {
-    opacity: 1;
-  }
-}
 
 .typing-indicator {
   display: flex;

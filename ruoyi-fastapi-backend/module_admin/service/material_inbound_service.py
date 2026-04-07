@@ -20,6 +20,7 @@ from module_admin.entity.vo.material_inbound_vo import (
     DeleteMaterialInboundModel,
 )
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
+from module_admin.service.message_center_service import MessageCenterService
 
 
 class MaterialInboundService:
@@ -293,7 +294,9 @@ class MaterialInboundService:
         return material_inbound
 
     @classmethod
-    async def add_material_inbound_services(cls, db: AsyncSession, material_inbound: MaterialInboundModel) -> MaterialInbound:
+    async def add_material_inbound_services(
+        cls, db: AsyncSession, material_inbound: MaterialInboundModel, operator_name: str | None = None
+    ) -> MaterialInbound:
         from module_admin.service.bom_service import BomService
 
         if not material_inbound.inbound_no:
@@ -331,6 +334,23 @@ class MaterialInboundService:
             updated_by=material_inbound.created_by,
         )
         await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
+        trace_operator_name = operator_name or str(material_inbound.created_by or '系统')
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'入库申请发起-{db_material_inbound.inbound_no}',
+            content=f'{trace_operator_name} 发起了入库申请 {db_material_inbound.inbound_no}，当前状态为待审批。',
+            module_name='入库申请',
+            business_type='material_inbound',
+            business_id=int(db_material_inbound.id),
+            business_no=db_material_inbound.inbound_no,
+            operator_name=trace_operator_name,
+            operation_type='submit',
+            operation_type_label='发起申请',
+            operation_status='pending',
+            operation_status_label='待审批',
+            message_type='approval',
+            action_code='approve_material_inbound',
+        )
         await db.commit()
         return db_material_inbound
 
@@ -456,4 +476,20 @@ class MaterialInboundService:
             update_dict['inspector_name'] = user_name
 
         await MaterialInboundDao.edit_material_inbound_dao(db, update_dict)
+        operator_name = user_name or str(user_id or '系统')
+        await MessageCenterService.create_business_trace(
+            db,
+            title=f'入库申请审批通过-{material_inbound.inbound_no}',
+            content=f'{operator_name} 审批通过了入库申请 {material_inbound.inbound_no}，已确认入库。',
+            module_name='入库申请',
+            business_type='material_inbound',
+            business_id=int(material_inbound_id),
+            business_no=material_inbound.inbound_no,
+            operator_name=operator_name,
+            operation_type='approve',
+            operation_type_label='审批通过',
+            operation_status='approved',
+            operation_status_label='已入库',
+            message_type='approval',
+        )
         await db.commit()
