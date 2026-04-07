@@ -706,11 +706,17 @@ function reset() {
 }
 
 function handleDelete(row) {
-  const requestIds = row.id || ids.value;
+  const requestIds = row?.id ?? ids.value;
+  const normalizedIds = Array.isArray(requestIds) ? requestIds.filter(item => item !== undefined && item !== null) : [requestIds];
+  if (!normalizedIds.length) {
+    ElMessage.warning("请选择需要删除的采购申请");
+    return;
+  }
+  const requestIdText = normalizedIds.join(",");
   ElMessageBox.confirm('是否确认删除采购申请编号为"' + requestIds + '"的数据项？', '提示', {
     type: 'warning'
   }).then(function() {
-    return delPurchaseRequest(requestIds);
+    return delPurchaseRequest(requestIdText);
   }).then(() => {
     getList();
     ElMessage.success("删除成功");

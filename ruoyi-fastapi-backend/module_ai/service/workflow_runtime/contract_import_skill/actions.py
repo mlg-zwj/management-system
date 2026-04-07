@@ -92,7 +92,7 @@ def _build_contract_export_action() -> dict:
         'routePath': '/data/contract',
         'routeQuery': {'fromAi': '1', 'workflow': 'contractExport', 'exportScope': 'all'},
         'openPageLabel': '导出合同Excel',
-        'summaryText': '将在合同管理页自动开始导出当前条件下的合同 Excel 文件；如需更换范围，可在页面内改用按页或选中导出。',
+        'summaryText': '请选择导出范围，系统会直接在当前聊天页触发合同 Excel 导出。',
     }
 
 

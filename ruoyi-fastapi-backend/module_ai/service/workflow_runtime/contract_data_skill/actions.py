@@ -194,6 +194,60 @@ def build_query_result_action(
     }
 
 
+def build_contract_query_prompt_action(
+    title: str = '合同数据查询',
+    summary_text: str = '请先选择查询字段，再输入对应的查询值，确认后即可查看合同结果。',
+) -> dict[str, Any]:
+    supported_fields = []
+    for column in _CONTRACT_COLUMNS:
+        prop = column.get('prop')
+        if prop not in {'contractNo', 'contractName', 'supplierName', 'status'}:
+            continue
+        supported_fields.append(
+            {
+                'prop': prop,
+                'label': column.get('label') or prop,
+                'component': 'select' if prop == 'status' else 'input',
+                'required': True,
+                'options': _to_jsonable(column.get('options') or []),
+                'placeholder': (
+                    f"请选择{column.get('label') or prop}"
+                    if prop == 'status'
+                    else f"请输入{column.get('label') or prop}"
+                ),
+            }
+        )
+
+    return {
+        'id': 'contract_domain_query_prompt',
+        'type': 'contract_domain_query_prompt',
+        'actionKind': 'query',
+        'title': title,
+        'entityTitle': '合同',
+        'routeTitle': '合同管理',
+        'routePath': '/data/contract',
+        'routeQuery': _to_jsonable({'fromAi': '1'}),
+        'openDialogLabel': '弹窗查看结果',
+        'tableName': 'contract',
+        'summaryText': summary_text,
+        'tableColumns': _to_jsonable(_CONTRACT_COLUMNS),
+        'queryFields': supported_fields,
+        'fetchConfig': _to_jsonable(
+            {
+                'url': '/system/contract/list',
+                'method': 'get',
+                'params': {
+                    'pageNum': 1,
+                    'pageSize': 10,
+                },
+                'rowsPath': 'rows',
+                'totalPath': 'total',
+            }
+        ),
+        'previewRows': [],
+    }
+
+
 def contract_columns() -> list[dict[str, Any]]:
     return _CONTRACT_COLUMNS
 

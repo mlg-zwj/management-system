@@ -163,6 +163,32 @@ class ChatMessageModel(BaseModel):
     reasoning_content: str | None = Field(default=None, description='reasoning content')
     stop_after_tool_call: bool | None = Field(default=None, description='stop after tool call')
     ui_actions: list[dict] | None = Field(default=None, description='ui actions')
+    interaction: dict | None = Field(default=None, description='interaction payload')
+
+
+class AiChatInteractionCompleteRequestModel(BaseModel):
+    """
+    Persisted interaction completion payload.
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel)
+
+    source_message_id: str | None = Field(default=None, description='source message id')
+    source_run_id: str | None = Field(default=None, description='source run id')
+    interaction: dict = Field(description='updated interaction payload')
+    assistant_content: str = Field(description='assistant message content')
+    assistant_ui_actions: list[dict] | None = Field(default=None, description='assistant ui actions')
+
+
+class AiChatInteractionCompleteResultModel(BaseModel):
+    """
+    Persisted interaction completion result.
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel)
+
+    source_message: ChatMessageModel = Field(description='updated source message')
+    appended_message: ChatMessageModel = Field(description='appended assistant message')
 
 
 class AiChatSessionModel(AiChatSessionBaseModel):
