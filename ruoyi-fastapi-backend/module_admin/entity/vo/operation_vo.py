@@ -11,9 +11,9 @@ class OperationModel(BaseModel):
 
     id: int | None = Field(default=None, description='主键')
     operation_no: str | None = Field(default=None, description='工序编号')
-    operation_name: str | None = Field(default=None, description='工序名称')
-    hours: Decimal | None = Field(default=None, description='工时(小时)')
-    is_outsourceable: int | None = Field(default=0, description='是否可委外（0-否，1-是）')
+    name: str | None = Field(default=None, validation_alias='name', description='工序名称')
+    standard_time: Decimal | None = Field(default=None, description='标准工时(小时)')
+    is_outsourced: int | None = Field(default=0, description='是否委外（0-否，1-是）')
     workstation: str | None = Field(default=None, description='工作中心/工位')
     equipment_code: str | None = Field(default=None, description='设备编码')
     quality_std: str | None = Field(default=None, description='质量标准')
