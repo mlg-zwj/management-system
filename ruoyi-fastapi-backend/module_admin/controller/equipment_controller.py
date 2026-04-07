@@ -55,7 +55,7 @@ async def list_equipment(
 )
 async def get_equipment(
     request: Request,
-    equipment_id: Annotated[int, Path(description='设备ID')],
+    equipment_id: Annotated[str, Path(description='设备ID')],
     db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     detail_result = await EquipmentService.get_equipment_detail_services(db, equipment_id)

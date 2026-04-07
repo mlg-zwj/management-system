@@ -1,19 +1,30 @@
 import request from '@/utils/request'
 import { download } from '@/utils/request'
 
+function sanitizeQuery(query) {
+  const next = {}
+  Object.keys(query || {}).forEach((key) => {
+    const value = query[key]
+    if (value !== undefined && value !== null && value !== '') {
+      next[key] = value
+    }
+  })
+  return next
+}
+
 // 查询设备列表
 export function listEquipment(query) {
   return request({
     url: '/system/equipment/list',
     method: 'get',
-    params: query
+    params: sanitizeQuery(query)
   })
 }
 
-// 查询设备详细
+// 查询设备详情
 export function getEquipment(id) {
   return request({
-    url: '/system/equipment/' + id,
+    url: '/system/equipment/' + encodeURIComponent(id),
     method: 'get'
   })
 }
@@ -39,12 +50,12 @@ export function updateEquipment(data) {
 // 删除设备
 export function delEquipment(id) {
   return request({
-    url: '/system/equipment/' + id,
+    url: '/system/equipment/' + encodeURIComponent(id),
     method: 'delete'
   })
 }
 
-// 导入主资源Excel
+// 导入设备 Excel
 export function importEquipment(file) {
   const formData = new FormData()
   formData.append('file', file)
@@ -59,7 +70,7 @@ export function importEquipment(file) {
   })
 }
 
-// 导出主资源Excel
+// 导出设备 Excel
 export function exportEquipment(query, filename) {
   return download('/system/equipment/export', query, filename || '设备列表.xlsx')
 }
@@ -81,7 +92,7 @@ export function updateEquipmentOperations(equipmentId, data) {
   })
 }
 
-// 获取设备的不可用时段列表
+// 获取设备不可用时段列表
 export function getEquipmentUnavailable(equipmentId) {
   return request({
     url: '/system/equipment/' + equipmentId + '/unavailable',

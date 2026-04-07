@@ -49,9 +49,20 @@
       </div>
       <div class="toolbar-right">
         <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
-        <el-button type="success" icon="Upload" @click="openImportDialog" v-hasPermi="['system:equipment:add']">导入</el-button>
+        <el-button
+          v-if="!resourceBacked"
+          type="success"
+          icon="Upload"
+          @click="openImportDialog"
+          v-hasPermi="['system:equipment:add']"
+        >
+          导入
+        </el-button>
         <el-dropdown @command="handleExportCommand" v-hasPermi="['system:equipment:list']">
-          <el-button type="warning" icon="Download">导出<el-icon class="el-icon--right"><arrow-down /></el-icon></el-button>
+          <el-button type="warning" icon="Download">
+            导出
+            <el-icon class="el-icon--right"><arrow-down /></el-icon>
+          </el-button>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="page">导出当前页</el-dropdown-item>
@@ -80,6 +91,7 @@
           <el-tag v-if="scope.row.status === 1" type="success">正常</el-tag>
           <el-tag v-else-if="scope.row.status === 2" type="warning">维护中</el-tag>
           <el-tag v-else-if="scope.row.status === 3" type="danger">停用</el-tag>
+          <el-tag v-else>-</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="启用年月" align="center" prop="commissionYearMonth" width="120" />
@@ -88,7 +100,14 @@
       <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="200">
         <template #default="scope">
           <el-tooltip content="工序管理" placement="top">
-            <el-button link type="primary" icon="Operation" @click.stop="handleManageOperations(scope.row)" v-hasPermi="['system:equipment:edit']" />
+            <el-button
+              v-if="!resourceBacked"
+              link
+              type="primary"
+              icon="Operation"
+              @click.stop="handleManageOperations(scope.row)"
+              v-hasPermi="['system:equipment:edit']"
+            />
           </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:equipment:edit']" />
@@ -177,7 +196,7 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="启用年月" prop="commissionYearMonth">
-              <el-input v-model="form.commissionYearMonth" placeholder="如: 2024-01" />
+              <el-input v-model="form.commissionYearMonth" placeholder="如：2024-01" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -188,6 +207,38 @@
         </el-row>
         <el-form-item label="可加工范围" prop="machiningRange">
           <el-input v-model="form.machiningRange" type="textarea" :rows="2" placeholder="请输入可加工范围" />
+        </el-form-item>
+        <el-form-item label="可加工工序" prop="supportedProcessTypes">
+          <div class="process-selector">
+            <div v-if="form.supportedProcessTypes.length" class="process-tag-list">
+              <el-tag
+                v-for="processType in form.supportedProcessTypes"
+                :key="processType"
+                closable
+                class="process-tag"
+                @close="handleRemoveSupportedProcess(processType)"
+              >
+                {{ getProcessLabel(processType) }}
+              </el-tag>
+            </div>
+            <div v-else class="process-empty">暂未关联工序</div>
+            <el-select
+              v-model="selectedProcessToAdd"
+              filterable
+              clearable
+              placeholder="请选择可加工工序"
+              style="width: 100%"
+              no-data-text="无可添加的工序"
+              @change="handleAddSupportedProcess"
+            >
+              <el-option
+                v-for="item in availableProcessOptions"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
+          </div>
         </el-form-item>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="请输入备注" />
@@ -201,7 +252,6 @@
       </template>
     </el-dialog>
 
-    <!-- 导入对话框 -->
     <el-dialog title="导入主资源" v-model="importOpen" width="500px" append-to-body>
       <el-form label-width="100px">
         <el-form-item label="选择文件">
@@ -229,7 +279,6 @@
       </template>
     </el-dialog>
 
-    <!-- 工序管理对话框 -->
     <el-dialog title="工序管理" v-model="opOpen" width="900px" append-to-body>
       <el-row :gutter="10" class="mb8">
         <el-col :span="1.5">
@@ -272,7 +321,6 @@
       </template>
     </el-dialog>
 
-    <!-- 选择工序对话框 -->
     <el-dialog title="选择工序" v-model="selectOpOpen" width="600px" append-to-body>
       <el-table :data="allOperations" @row-click="confirmSelectOperation" highlight-current-row>
         <el-table-column label="工序编号" prop="operationNo" />
@@ -283,22 +331,24 @@
 </template>
 
 <script setup name="Equipment">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowDown } from '@element-plus/icons-vue';
-import { 
-  addEquipment, 
-  delEquipment, 
-  getEquipment, 
-  listEquipment, 
-  updateEquipment, 
-  getEquipmentOperations, 
+import { ArrowDown } from "@element-plus/icons-vue";
+import {
+  addEquipment,
+  delEquipment,
+  getEquipment,
+  listEquipment,
+  updateEquipment,
+  getEquipmentOperations,
   updateEquipmentOperations,
   importEquipment,
-  exportEquipment
+  exportEquipment,
 } from "@/api/system/equipment";
 import { listOperation } from "@/api/system/operation";
+import { listSkill } from "@/api/master/skill";
 
+const resourceBacked = true;
 const queryRef = ref();
 const equipmentRef = ref();
 const equipmentList = ref([]);
@@ -321,9 +371,16 @@ const currentEquipmentId = ref(null);
 const importOpen = ref(false);
 const uploadRef = ref();
 const importFile = ref(null);
+const processOptions = ref([]);
+const selectedProcessToAdd = ref(undefined);
 
 const queryParams = ref(newQuery());
 const form = ref(newForm());
+
+const availableProcessOptions = computed(() => {
+  const selected = new Set(form.value.supportedProcessTypes || []);
+  return processOptions.value.filter((item) => !selected.has(item.value));
+});
 
 const rules = {
   equipmentCode: [{ required: true, message: "设备编号不能为空", trigger: "blur" }],
@@ -358,6 +415,7 @@ function newForm() {
     commissionYearMonth: undefined,
     machiningAccuracy: undefined,
     machiningRange: undefined,
+    supportedProcessTypes: [],
     remark: undefined,
   };
 }
@@ -372,9 +430,14 @@ function num(value) {
   return Number.isNaN(next) ? undefined : next;
 }
 
+function normalizeId(value) {
+  if (value === undefined || value === null || value === "") return undefined;
+  return String(value);
+}
+
 function normalize(src = {}) {
   return {
-    id: num(src.id),
+    id: normalizeId(src.id ?? src.name ?? src.equipmentCode ?? src.equipment_code),
     equipmentCode: src.equipmentCode ?? src.equipment_code,
     category: src.category,
     equipmentName: src.equipmentName ?? src.equipment_name,
@@ -388,8 +451,34 @@ function normalize(src = {}) {
     commissionYearMonth: src.commissionYearMonth ?? src.commission_year_month,
     machiningAccuracy: src.machiningAccuracy ?? src.machining_accuracy,
     machiningRange: src.machiningRange ?? src.machining_range,
+    supportedProcessTypes: normalizeProcessTypes(src.supportedProcessTypes ?? src.supported_process_types),
     remark: src.remark,
   };
+}
+
+function normalizeProcessTypes(value) {
+  if (Array.isArray(value)) {
+    return [...new Set(
+      value
+        .map((item) => {
+          if (item && typeof item === "object") {
+            return item.value ?? item.operationNo ?? item.operation_no ?? item.name ?? item.label;
+          }
+          return item;
+        })
+        .map((item) => String(item ?? "").trim())
+        .filter(Boolean)
+    )];
+  }
+  if (typeof value === "string") {
+    return [...new Set(
+      value
+        .split(/[,\uff0c\u3001]/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )];
+  }
+  return [];
 }
 
 function mergeDefined(base, extra) {
@@ -406,11 +495,54 @@ async function getList() {
   loading.value = true;
   try {
     const res = await listEquipment(queryParams.value);
-    equipmentList.value = res?.rows ?? [];
+    equipmentList.value = (res?.rows ?? []).map((item) => normalize(item));
     total.value = res?.total ?? 0;
   } finally {
     loading.value = false;
   }
+}
+
+async function loadProcessOptions() {
+  const res = await listSkill({ pageNum: 1, pageSize: 1000 });
+  const seen = new Set();
+  processOptions.value = (res?.rows ?? [])
+    .map((item) => {
+      const value = item.name ?? item.skillName ?? item.skill_name;
+      const label = item.name ?? item.skillName ?? item.skill_name ?? value;
+      return {
+        value: String(value ?? "").trim(),
+        label: String(label ?? "").trim(),
+      };
+    })
+    .filter((item) => {
+      if (!item.value || seen.has(item.value)) {
+        return false;
+      }
+      seen.add(item.value);
+      return true;
+    });
+}
+
+function getProcessLabel(processType) {
+  return processOptions.value.find((item) => item.value === processType)?.label || processType;
+}
+
+function handleAddSupportedProcess(value) {
+  if (!value) return;
+  if (!Array.isArray(form.value.supportedProcessTypes)) {
+    form.value.supportedProcessTypes = [];
+  }
+  if (form.value.supportedProcessTypes.includes(value)) {
+    selectedProcessToAdd.value = undefined;
+    ElMessage.warning("该工序已关联");
+    return;
+  }
+  form.value.supportedProcessTypes = [...form.value.supportedProcessTypes, value];
+  selectedProcessToAdd.value = undefined;
+}
+
+function handleRemoveSupportedProcess(value) {
+  form.value.supportedProcessTypes = (form.value.supportedProcessTypes || []).filter((item) => item !== value);
 }
 
 function handleQuery() {
@@ -434,6 +566,7 @@ function handleSelectionChange(selection) {
 function resetForm() {
   equipmentRef.value?.resetFields();
   form.value = newForm();
+  selectedProcessToAdd.value = undefined;
 }
 
 function handleAdd() {
@@ -487,7 +620,7 @@ function handleDelete(row) {
     ElMessage.warning("请选择需要删除的主资源数据");
     return;
   }
-  ElMessageBox.confirm(`是否确认删除设备编号为"${label}"的数据项？`, "提示", {
+  ElMessageBox.confirm(`是否确认删除设备编号为“${label}”的数据项？`, "提示", {
     type: "warning",
   })
     .then(() => delEquipment(value))
@@ -504,6 +637,10 @@ function cancel() {
 }
 
 async function handleManageOperations(row) {
+  if (resourceBacked) {
+    ElMessage.warning("resource 表模式下暂未接入旧版工序关联");
+    return;
+  }
   currentEquipmentId.value = row.id;
   const res = await getEquipmentOperations(row.id);
   equipmentOpList.value = res?.data ?? [];
@@ -517,7 +654,7 @@ async function handleAddOperation() {
 }
 
 function confirmSelectOperation(row) {
-  const exists = equipmentOpList.value.some(item => item.operationId === row.id);
+  const exists = equipmentOpList.value.some((item) => item.operationId === row.id);
   if (exists) {
     ElMessage.warning("该工序已存在");
     return;
@@ -530,7 +667,7 @@ function confirmSelectOperation(row) {
     setupTime: 0,
     efficiency: 1.0,
     isSupported: 1,
-    notes: ""
+    notes: "",
   });
   selectOpOpen.value = false;
 }
@@ -549,72 +686,84 @@ function openImportDialog() {
   importOpen.value = true;
 }
 
-function handleImportCommand(command) {
-  if (command === 'import') {
-    importOpen.value = true;
-  } else if (command === 'template') {
-    handleDownloadTemplate();
-  }
-}
-
 function handleFileChange(file) {
   importFile.value = file.raw;
 }
 
 function handleFileExceed() {
-  ElMessage.warning('只能上传一个文件');
+  ElMessage.warning("只能上传一个文件");
 }
 
 async function submitImport() {
   try {
     await importEquipment(importFile.value);
-    ElMessage.success('导入成功');
+    ElMessage.success("导入成功");
     importOpen.value = false;
     importFile.value = null;
     uploadRef.value?.clearFiles();
     getList();
   } catch (error) {
-    ElMessage.error(error.message || '导入失败');
+    ElMessage.error(error.message || "导入失败");
   }
 }
 
-async function handleDownloadTemplate() {
-  const headers = ['设备编号', '类别', '设备名称', '产能', '品牌', '系统软件', '机台行程', '设备型号', '使用部门', '状态', '启用年月', '加工精度', '可加工范围', '备注'];
-  const sampleData = [
-    ['E001', '数控车床', 'CNC-01', '100件/天', 'Fanuc', 'G代码', 'X:1000 Y:500', 'Series 16i', '生产部', '正常', '2020-01', '±0.01mm', 'φ200×500mm', '测试数据'],
+function handleDownloadTemplate() {
+  const headers = [
+    "设备编号",
+    "类别",
+    "设备名称",
+    "产能",
+    "品牌",
+    "系统软件",
+    "机台行程",
+    "设备型号",
+    "使用部门",
+    "状态",
+    "启用年月",
+    "加工精度",
+    "可加工范围",
+    "备注",
   ];
-  const blob = new Blob([headers.join(',') + '\n' + sampleData.map(row => row.join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const link = document.createElement('a');
+  const sampleData = [
+    ["E001", "数控车床", "CNC-01", "100件/天", "Fanuc", "G代码", "X:1000 Y:500", "Series 16i", "生产部", "正常", "2020-01", "±0.01mm", "φ200×500mm", "测试数据"],
+  ];
+  const blob = new Blob(
+    [headers.join(",") + "\n" + sampleData.map((row) => row.join(",")).join("\n")],
+    { type: "text/csv;charset=utf-8;" }
+  );
+  const link = document.createElement("a");
   const url = URL.createObjectURL(blob);
-  link.setAttribute('href', url);
-  link.setAttribute('download', '设备导入模板.csv');
-  link.style.visibility = 'hidden';
+  link.setAttribute("href", url);
+  link.setAttribute("download", "设备导入模板.csv");
+  link.style.visibility = "hidden";
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
 }
 
 async function handleExportCommand(command) {
-  if (command === 'selected' && !ids.value.length) {
-    ElMessage.warning('请先勾选需要导出的主资源数据');
+  if (command === "selected" && !ids.value.length) {
+    ElMessage.warning("请先勾选需要导出的主资源数据");
     return;
   }
   const params = { ...queryParams.value, exportScope: command };
-  if (command === 'selected') {
-    params.ids = ids.value.join(',');
+  if (command === "selected") {
+    params.ids = ids.value.join(",");
   }
   await exportEquipment(params, exportFilename(command));
 }
 
 function exportFilename(command) {
-  const prefix = '主资源数据';
-  const suffix = new Date().toLocaleDateString('zh-CN').replace(/\//g, '-');
-  const scopeMap = { page: '当前页', selected: '选中', all: '全部' };
-  const scope = scopeMap[command] || '全部';
+  const prefix = "主资源数据";
+  const suffix = new Date().toLocaleDateString("zh-CN").replace(/\//g, "-");
+  const scopeMap = { page: "当前页", selected: "选中", all: "全部" };
+  const scope = scopeMap[command] || "全部";
   return `${prefix}_${scope}_${suffix}.xlsx`;
 }
 
-onMounted(getList);
+onMounted(async () => {
+  await Promise.all([getList(), loadProcessOptions()]);
+});
 </script>
 
 <style scoped>
@@ -631,5 +780,29 @@ onMounted(getList);
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.process-selector {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.process-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.process-tag {
+  max-width: 100%;
+}
+
+.process-empty {
+  min-height: 32px;
+  line-height: 32px;
+  color: var(--el-text-color-placeholder);
 }
 </style>
