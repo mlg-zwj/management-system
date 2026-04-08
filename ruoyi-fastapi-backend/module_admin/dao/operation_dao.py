@@ -42,6 +42,12 @@ class OperationDao:
             select(Operation)
             .where(
                 Operation.operation_no.like(f'%{query_object.operation_no}%') if query_object.operation_no else True,
+                Operation.operation_name.like(f'%{query_object.operation_name}%')
+                if query_object.operation_name
+                else True,
+                Operation.equipment_code.like(f'%{query_object.equipment_code}%')
+                if query_object.equipment_code
+                else True,
                 Operation.is_deleted == 0,
             )
             .order_by(Operation.id.desc())

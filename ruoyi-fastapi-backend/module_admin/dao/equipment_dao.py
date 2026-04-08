@@ -107,7 +107,7 @@ class EquipmentDao:
     @classmethod
     async def get_operation_process_options(cls, db: AsyncSession) -> list[dict[str, str]]:
         query = (
-            select(Operation.operation_no, Operation.name)
+            select(Operation.operation_no, Operation.operation_name)
             .where(Operation.is_deleted == 0, Operation.operation_no.isnot(None))
             .order_by(Operation.id.asc())
         )

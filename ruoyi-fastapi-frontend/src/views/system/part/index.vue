@@ -68,7 +68,7 @@
     <el-table v-loading="loading" :data="partList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="模具编号" align="center" prop="moldNo" width="150" />
-      <el-table-column label="零件编号" align="center" prop="partNo" width="150" />
+      <el-table-column label="零件编号" align="center" prop="partNo" min-width="180" class-name="part-no-column" />
       <el-table-column label="零件名称" align="center" prop="partName" min-width="180" :show-overflow-tooltip="true" />
       <el-table-column label="类别" align="center" prop="category" width="110" />
       <el-table-column label="材质" align="center" prop="material" width="110" />
@@ -696,3 +696,10 @@ onMounted(async () => {
   }
 });
 </script>
+
+<style scoped>
+.part-no-column :deep(.cell) {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+</style>

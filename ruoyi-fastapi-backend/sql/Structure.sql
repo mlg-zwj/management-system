@@ -1,7 +1,7 @@
 /*
  Navicat Premium Dump SQL
 
- Source Server         : localhost_5432
+ Source Server         : 123
  Source Server Type    : PostgreSQL
  Source Server Version : 180003 (180003)
  Source Host           : localhost:5432
@@ -12,7 +12,7 @@
  Target Server Version : 180003 (180003)
  File Encoding         : 65001
 
- Date: 07/04/2026 17:11:46
+ Date: 08/04/2026 00:37:07
 */
 
 
@@ -926,6 +926,17 @@ CREATE SEQUENCE "public"."repair_order_review_id_seq4"
 INCREMENT 1
 MINVALUE  1
 MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
+-- Sequence structure for resourceskill_id_seq
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."resourceskill_id_seq";
+CREATE SEQUENCE "public"."resourceskill_id_seq" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 2147483647
 START 1
 CACHE 1;
 
@@ -4167,6 +4178,135 @@ CACHE 1
 COMMENT ON TABLE "public"."repair_order_review" IS 'Repair order review table';
 
 -- ----------------------------
+-- Table structure for resource
+-- ----------------------------
+DROP TABLE IF EXISTS "public"."resource";
+CREATE TABLE "public"."resource" (
+  "name" varchar COLLATE "pg_catalog"."default" NOT NULL,
+  "description" varchar COLLATE "pg_catalog"."default",
+  "category" varchar COLLATE "pg_catalog"."default",
+  "subcategory" varchar COLLATE "pg_catalog"."default",
+  "type" varchar COLLATE "pg_catalog"."default",
+  "constrained" bool,
+  "maximum" numeric(20,8),
+  "cost" numeric(20,8),
+  "setup" varchar COLLATE "pg_catalog"."default",
+  "location_id" varchar COLLATE "pg_catalog"."default",
+  "available_id" varchar COLLATE "pg_catalog"."default",
+  "efficiency" numeric(20,8),
+  "efficiency_calendar_id" varchar COLLATE "pg_catalog"."default",
+  "maximum_calendar_id" varchar COLLATE "pg_catalog"."default",
+  "owner_id" varchar COLLATE "pg_catalog"."default",
+  "setupmatrix_id" varchar COLLATE "pg_catalog"."default",
+  "lft" int4,
+  "rght" int4,
+  "lvl" int4,
+  "source" varchar COLLATE "pg_catalog"."default",
+  "lastmodified" timestamptz(6) NOT NULL,
+  "machine_precision" varchar COLLATE "pg_catalog"."default",
+  "machine_status" varchar COLLATE "pg_catalog"."default",
+  "machine_type" varchar COLLATE "pg_catalog"."default",
+  "maintenance_date" date,
+  "rated_capacity_hours" numeric(15,6),
+  "workshop" varchar COLLATE "pg_catalog"."default",
+  "overloadcount" int4,
+  "capacity" int4,
+  "min_run_time" int4,
+  "max_start_stop" int4,
+  "hourly_rate" numeric(10,2),
+  "brand" varchar(100) COLLATE "pg_catalog"."default",
+  "machine_stroke" varchar(100) COLLATE "pg_catalog"."default",
+  "equipment_model" varchar(100) COLLATE "pg_catalog"."default",
+  "commission_date" varchar(50) COLLATE "pg_catalog"."default",
+  "machining_precision" numeric,
+  "system_software" varchar(100) COLLATE "pg_catalog"."default",
+  "part_size_range" varchar(255) COLLATE "pg_catalog"."default",
+  "remark" text COLLATE "pg_catalog"."default",
+  "capacity_text" varchar(100) COLLATE "pg_catalog"."default"
+)
+;
+COMMENT ON COLUMN "public"."resource"."name" IS '资源编码';
+COMMENT ON COLUMN "public"."resource"."description" IS '资源描述';
+COMMENT ON COLUMN "public"."resource"."category" IS '资源分类';
+COMMENT ON COLUMN "public"."resource"."subcategory" IS '资源子分类';
+COMMENT ON COLUMN "public"."resource"."type" IS '资源类型';
+COMMENT ON COLUMN "public"."resource"."constrained" IS '是否受限';
+COMMENT ON COLUMN "public"."resource"."maximum" IS '最大值';
+COMMENT ON COLUMN "public"."resource"."cost" IS '成本';
+COMMENT ON COLUMN "public"."resource"."setup" IS '准备规则';
+COMMENT ON COLUMN "public"."resource"."location_id" IS '位置';
+COMMENT ON COLUMN "public"."resource"."available_id" IS '可用日历';
+COMMENT ON COLUMN "public"."resource"."efficiency" IS '效率';
+COMMENT ON COLUMN "public"."resource"."efficiency_calendar_id" IS '效率日历';
+COMMENT ON COLUMN "public"."resource"."maximum_calendar_id" IS '最大值日历';
+COMMENT ON COLUMN "public"."resource"."owner_id" IS '父资源';
+COMMENT ON COLUMN "public"."resource"."setupmatrix_id" IS '切换矩阵';
+COMMENT ON COLUMN "public"."resource"."lft" IS '树左值';
+COMMENT ON COLUMN "public"."resource"."rght" IS '树右值';
+COMMENT ON COLUMN "public"."resource"."lvl" IS '树层级';
+COMMENT ON COLUMN "public"."resource"."source" IS '来源';
+COMMENT ON COLUMN "public"."resource"."lastmodified" IS '最后修改时间';
+COMMENT ON COLUMN "public"."resource"."machine_precision" IS '机床精度';
+COMMENT ON COLUMN "public"."resource"."machine_status" IS '机床状态';
+COMMENT ON COLUMN "public"."resource"."machine_type" IS '机床类型';
+COMMENT ON COLUMN "public"."resource"."maintenance_date" IS '维保日期';
+COMMENT ON COLUMN "public"."resource"."rated_capacity_hours" IS '额定工时';
+COMMENT ON COLUMN "public"."resource"."workshop" IS '车间';
+COMMENT ON COLUMN "public"."resource"."overloadcount" IS '超载次数';
+COMMENT ON COLUMN "public"."resource"."capacity" IS '容量';
+COMMENT ON COLUMN "public"."resource"."min_run_time" IS '最小运行时间';
+COMMENT ON COLUMN "public"."resource"."max_start_stop" IS '最大启停次数';
+COMMENT ON COLUMN "public"."resource"."hourly_rate" IS '小时费率';
+COMMENT ON COLUMN "public"."resource"."brand" IS '品牌';
+COMMENT ON COLUMN "public"."resource"."machine_stroke" IS '行程';
+COMMENT ON COLUMN "public"."resource"."equipment_model" IS '设备型号';
+COMMENT ON COLUMN "public"."resource"."commission_date" IS '启用日期';
+COMMENT ON COLUMN "public"."resource"."machining_precision" IS '加工精度';
+COMMENT ON COLUMN "public"."resource"."system_software" IS '系统软件';
+COMMENT ON COLUMN "public"."resource"."part_size_range" IS '加工范围';
+COMMENT ON COLUMN "public"."resource"."remark" IS '备注';
+COMMENT ON COLUMN "public"."resource"."capacity_text" IS '产能文本';
+COMMENT ON TABLE "public"."resource" IS '资源表';
+
+-- ----------------------------
+-- Table structure for resourceskill
+-- ----------------------------
+DROP TABLE IF EXISTS "public"."resourceskill";
+CREATE TABLE "public"."resourceskill" (
+  "id" int4 NOT NULL DEFAULT nextval('resourceskill_id_seq'::regclass),
+  "resource_id" varchar COLLATE "pg_catalog"."default" NOT NULL,
+  "skill_id" varchar COLLATE "pg_catalog"."default" NOT NULL,
+  "priority" int4,
+  "effective_start" timestamptz(6),
+  "effective_end" timestamptz(6),
+  "source" varchar COLLATE "pg_catalog"."default",
+  "lastmodified" timestamptz(6) NOT NULL
+)
+;
+COMMENT ON COLUMN "public"."resourceskill"."id" IS 'id';
+COMMENT ON COLUMN "public"."resourceskill"."resource_id" IS 'resource id';
+COMMENT ON COLUMN "public"."resourceskill"."skill_id" IS 'skill id';
+COMMENT ON COLUMN "public"."resourceskill"."priority" IS 'priority';
+COMMENT ON COLUMN "public"."resourceskill"."effective_start" IS 'effective start';
+COMMENT ON COLUMN "public"."resourceskill"."effective_end" IS 'effective end';
+COMMENT ON COLUMN "public"."resourceskill"."source" IS 'source';
+COMMENT ON COLUMN "public"."resourceskill"."lastmodified" IS 'last modified';
+
+-- ----------------------------
+-- Table structure for skill
+-- ----------------------------
+DROP TABLE IF EXISTS "public"."skill";
+CREATE TABLE "public"."skill" (
+  "name" varchar COLLATE "pg_catalog"."default" NOT NULL,
+  "source" varchar COLLATE "pg_catalog"."default",
+  "lastmodified" timestamptz(6) NOT NULL
+)
+;
+COMMENT ON COLUMN "public"."skill"."name" IS 'skill code';
+COMMENT ON COLUMN "public"."skill"."source" IS 'source';
+COMMENT ON COLUMN "public"."skill"."lastmodified" IS 'last modified';
+
+-- ----------------------------
 -- Table structure for sys_config
 -- ----------------------------
 DROP TABLE IF EXISTS "public"."sys_config";
@@ -5339,14 +5479,14 @@ SELECT setval('"public"."ai_chat_config_chat_config_id_seq"', 1, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."ai_chat_message_message_pk_seq"
 OWNED BY "public"."ai_chat_message"."message_pk";
-SELECT setval('"public"."ai_chat_message_message_pk_seq"', 251, true);
+SELECT setval('"public"."ai_chat_message_message_pk_seq"', 121, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."ai_models_model_id_seq"
 OWNED BY "public"."ai_models"."model_id";
-SELECT setval('"public"."ai_models_model_id_seq"', 3, true);
+SELECT setval('"public"."ai_models_model_id_seq"', 2, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5360,7 +5500,7 @@ SELECT setval('"public"."ai_skills_skill_id_seq"', 1, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."assembly_id_seq"
 OWNED BY "public"."assembly"."id";
-SELECT setval('"public"."assembly_id_seq"', 2, true);
+SELECT setval('"public"."assembly_id_seq"', 4, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5374,21 +5514,21 @@ SELECT setval('"public"."auxiliary_resource_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."bom_id_seq"
 OWNED BY "public"."bom"."id";
-SELECT setval('"public"."bom_id_seq"', 921210, true);
+SELECT setval('"public"."bom_id_seq"', 921206, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."contract_change_id_seq"
 OWNED BY "public"."contract_change"."id";
-SELECT setval('"public"."contract_change_id_seq"', 32, true);
+SELECT setval('"public"."contract_change_id_seq"', 31, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."contract_id_seq"
 OWNED BY "public"."contract"."id";
-SELECT setval('"public"."contract_id_seq"', 920838, true);
+SELECT setval('"public"."contract_id_seq"', 920801, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5414,7 +5554,7 @@ SELECT setval('"public"."delivery_change_id_seq"', 2, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."delivery_id_seq"
 OWNED BY "public"."delivery"."id";
-SELECT setval('"public"."delivery_id_seq"', 2, true);
+SELECT setval('"public"."delivery_id_seq"', 3, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5442,7 +5582,7 @@ SELECT setval('"public"."design_change_execution_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."design_change_id_seq"
 OWNED BY "public"."design_change"."id";
-SELECT setval('"public"."design_change_id_seq"', 11, true);
+SELECT setval('"public"."design_change_id_seq"', 5, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5505,14 +5645,14 @@ SELECT setval('"public"."inbound_allocation_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."material_batch_id_seq"
 OWNED BY "public"."material_batch"."id";
-SELECT setval('"public"."material_batch_id_seq"', 920463, true);
+SELECT setval('"public"."material_batch_id_seq"', 920458, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_check_detail_id_seq"
 OWNED BY "public"."material_check_detail"."id";
-SELECT setval('"public"."material_check_detail_id_seq"', 65, true);
+SELECT setval('"public"."material_check_detail_id_seq"', 63, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5540,7 +5680,7 @@ SELECT setval('"public"."material_inbound_detail_id_seq"', 21, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."material_inbound_id_seq"
 OWNED BY "public"."material_inbound"."id";
-SELECT setval('"public"."material_inbound_id_seq"', 13, true);
+SELECT setval('"public"."material_inbound_id_seq"', 12, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5575,14 +5715,14 @@ SELECT setval('"public"."mold_amount_id_seq"', 8, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."mold_id_seq"
 OWNED BY "public"."mold"."id";
-SELECT setval('"public"."mold_id_seq"', 921480, true);
+SELECT setval('"public"."mold_id_seq"', 921002, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."operation_id_seq"
 OWNED BY "public"."operation"."id";
-SELECT setval('"public"."operation_id_seq"', 920507, true);
+SELECT setval('"public"."operation_id_seq"', 920503, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5603,7 +5743,7 @@ SELECT setval('"public"."outsource_order_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."outsource_package_order_id_seq"
 OWNED BY "public"."outsource_package_order"."id";
-SELECT setval('"public"."outsource_package_order_id_seq"', 69, true);
+SELECT setval('"public"."outsource_package_order_id_seq"', 66, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5617,21 +5757,21 @@ SELECT setval('"public"."outsource_tracking_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."part_check_detail_id_seq"
 OWNED BY "public"."part_check_detail"."id";
-SELECT setval('"public"."part_check_detail_id_seq"', 33, true);
+SELECT setval('"public"."part_check_detail_id_seq"', 39, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."part_check_record_id_seq"
 OWNED BY "public"."part_check_record"."id";
-SELECT setval('"public"."part_check_record_id_seq"', 32, true);
+SELECT setval('"public"."part_check_record_id_seq"', 36, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."part_id_seq"
 OWNED BY "public"."part"."id";
-SELECT setval('"public"."part_id_seq"', 921614, true);
+SELECT setval('"public"."part_id_seq"', 921104, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5652,7 +5792,7 @@ SELECT setval('"public"."payment_record_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."process_id_seq"
 OWNED BY "public"."process"."id";
-SELECT setval('"public"."process_id_seq"', 920673, true);
+SELECT setval('"public"."process_id_seq"', 920602, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5680,7 +5820,7 @@ SELECT setval('"public"."production_schedule_id_seq"', 1, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."project_id_seq"
 OWNED BY "public"."project"."id";
-SELECT setval('"public"."project_id_seq"', 921037, true);
+SELECT setval('"public"."project_id_seq"', 920901, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5701,14 +5841,14 @@ SELECT setval('"public"."purchase_order_detail_id_seq"', 26, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_order_id_seq"
 OWNED BY "public"."purchase_order"."id";
-SELECT setval('"public"."purchase_order_id_seq"', 13, true);
+SELECT setval('"public"."purchase_order_id_seq"', 12, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_request_detail_id_seq"
 OWNED BY "public"."purchase_request_detail"."id";
-SELECT setval('"public"."purchase_request_detail_id_seq"', 34, true);
+SELECT setval('"public"."purchase_request_detail_id_seq"', 38, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5757,7 +5897,7 @@ SELECT setval('"public"."repair_order_acceptance_id_seq3"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."repair_order_acceptance_id_seq4"
 OWNED BY "public"."repair_order_acceptance"."id";
-SELECT setval('"public"."repair_order_acceptance_id_seq4"', 1, true);
+SELECT setval('"public"."repair_order_acceptance_id_seq4"', 1, false);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5792,14 +5932,14 @@ SELECT setval('"public"."repair_order_action_log_id_seq3"', 9, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."repair_order_action_log_id_seq4"
 OWNED BY "public"."repair_order_action_log"."id";
-SELECT setval('"public"."repair_order_action_log_id_seq4"', 17, true);
+SELECT setval('"public"."repair_order_action_log_id_seq4"', 13, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."repair_order_id_seq"
 OWNED BY "public"."repair_order"."id";
-SELECT setval('"public"."repair_order_id_seq"', 45, true);
+SELECT setval('"public"."repair_order_id_seq"', 42, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5904,7 +6044,14 @@ SELECT setval('"public"."repair_order_review_id_seq3"', 2, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."repair_order_review_id_seq4"
 OWNED BY "public"."repair_order_review"."id";
-SELECT setval('"public"."repair_order_review_id_seq4"', 4, true);
+SELECT setval('"public"."repair_order_review_id_seq4"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
+ALTER SEQUENCE "public"."resourceskill_id_seq"
+OWNED BY "public"."resourceskill"."id";
+SELECT setval('"public"."resourceskill_id_seq"', 1, false);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5953,7 +6100,7 @@ SELECT setval('"public"."sys_job_log_job_log_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_logininfor_info_id_seq"
 OWNED BY "public"."sys_logininfor"."info_id";
-SELECT setval('"public"."sys_logininfor_info_id_seq"', 270, true);
+SELECT setval('"public"."sys_logininfor_info_id_seq"', 245, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5981,21 +6128,21 @@ SELECT setval('"public"."sys_mold_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_notice_notice_id_seq"
 OWNED BY "public"."sys_notice"."notice_id";
-SELECT setval('"public"."sys_notice_notice_id_seq"', 42, true);
+SELECT setval('"public"."sys_notice_notice_id_seq"', 44, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_notice_read_id_seq"
 OWNED BY "public"."sys_notice_read"."id";
-SELECT setval('"public"."sys_notice_read_id_seq"', 42, true);
+SELECT setval('"public"."sys_notice_read_id_seq"', 21, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_oper_log_oper_id_seq"
 OWNED BY "public"."sys_oper_log"."oper_id";
-SELECT setval('"public"."sys_oper_log_oper_id_seq"', 1267, true);
+SELECT setval('"public"."sys_oper_log_oper_id_seq"', 1257, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -6023,7 +6170,7 @@ SELECT setval('"public"."sys_user_user_id_seq"', 920107, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."trial_mold_id_seq"
 OWNED BY "public"."trial_mold"."id";
-SELECT setval('"public"."trial_mold_id_seq"', 3, true);
+SELECT setval('"public"."trial_mold_id_seq"', 4, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -6065,21 +6212,21 @@ SELECT setval('"public"."wf_process_instance_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."wf_todo_task_id_seq"
 OWNED BY "public"."wf_todo_task"."id";
-SELECT setval('"public"."wf_todo_task_id_seq"', 2, true);
+SELECT setval('"public"."wf_todo_task_id_seq"', 1, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."work_order_id_seq"
 OWNED BY "public"."work_order"."id";
-SELECT setval('"public"."work_order_id_seq"', 10, true);
+SELECT setval('"public"."work_order_id_seq"', 25, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."work_report_id_seq"
 OWNED BY "public"."work_report"."id";
-SELECT setval('"public"."work_report_id_seq"', 1, true);
+SELECT setval('"public"."work_report_id_seq"', 19, true);
 
 -- ----------------------------
 -- Uniques structure for table ai_chat_config
@@ -6879,6 +7026,21 @@ CREATE INDEX "idx_repair_order_review_order_id" ON "public"."repair_order_review
 -- Primary Key structure for table repair_order_review
 -- ----------------------------
 ALTER TABLE "public"."repair_order_review" ADD CONSTRAINT "repair_order_review_pkey" PRIMARY KEY ("id");
+
+-- ----------------------------
+-- Primary Key structure for table resource
+-- ----------------------------
+ALTER TABLE "public"."resource" ADD CONSTRAINT "resource_pkey" PRIMARY KEY ("name");
+
+-- ----------------------------
+-- Primary Key structure for table resourceskill
+-- ----------------------------
+ALTER TABLE "public"."resourceskill" ADD CONSTRAINT "resourceskill_pkey" PRIMARY KEY ("id");
+
+-- ----------------------------
+-- Primary Key structure for table skill
+-- ----------------------------
+ALTER TABLE "public"."skill" ADD CONSTRAINT "skill_pkey" PRIMARY KEY ("name");
 
 -- ----------------------------
 -- Primary Key structure for table sys_config

@@ -328,7 +328,7 @@ async def submit_reschedule_request(
     '/reschedule/handle',
     summary='处理工单重排申请接口',
     description='用于将工单重排申请标记为已处理',
-    response_model=ResponseBaseModel,
+    response_model=ResultModel,
     dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
 )
 @Log(title='工单管理', business_type=BusinessType.UPDATE)
@@ -338,11 +338,11 @@ async def handle_reschedule_request(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
-    await WorkOrderService.handle_reschedule_request_services(
+    result = await WorkOrderService.handle_reschedule_request_services(
         query_db, handle_model, current_user.user.user_id
     )
     logger.info('工单重排申请处理成功')
-    return ResponseUtil.success(msg='重排申请已处理')
+    return ResponseUtil.success(msg='重排申请已处理', data=result)
 
 
 @work_order_controller.get(

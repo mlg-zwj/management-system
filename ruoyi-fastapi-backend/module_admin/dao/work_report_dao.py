@@ -22,6 +22,22 @@ class WorkReportDao:
         return work_report_info
 
     @classmethod
+    async def get_work_report_list_by_ids(cls, db: AsyncSession, work_report_ids: list[int]) -> list[WorkReport]:
+        if not work_report_ids:
+            return []
+        result = await db.execute(
+            select(WorkReport).where(WorkReport.id.in_(work_report_ids)).order_by(WorkReport.id.asc())
+        )
+        return list(result.scalars().all())
+
+    @classmethod
+    async def get_work_report_list_by_order_id(cls, db: AsyncSession, order_id: int) -> list[WorkReport]:
+        result = await db.execute(
+            select(WorkReport).where(WorkReport.order_id == order_id).order_by(WorkReport.id.asc())
+        )
+        return list(result.scalars().all())
+
+    @classmethod
     async def get_work_report_list(
         cls, db: AsyncSession, query_object: WorkReportPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
