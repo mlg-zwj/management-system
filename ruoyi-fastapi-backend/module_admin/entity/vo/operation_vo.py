@@ -1,19 +1,24 @@
 from datetime import datetime
 from decimal import Decimal
+
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+
 
 class OperationModel(BaseModel):
     """
     工序主数据表对应pydantic模型
     """
+
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='主键')
     operation_no: str | None = Field(default=None, description='工序编号')
-    name: str | None = Field(default=None, validation_alias='name', description='工序名称')
-    standard_time: Decimal | None = Field(default=None, description='标准工时(小时)')
-    is_outsourced: int | None = Field(default=0, description='是否委外（0-否，1-是）')
+    operation_name: str | None = Field(default=None, description='工序名称')
+    process_id: str | None = Field(default=None, description='工艺编号')
+    hours: Decimal | None = Field(default=None, description='工时(小时)')
+    price_per_hour: Decimal | None = Field(default=None, description='单价/小时')
+    is_outsourceable: int | None = Field(default=0, description='是否可委外（0-否，1-是）')
     workstation: str | None = Field(default=None, description='工作中心/工位')
     equipment_code: str | None = Field(default=None, description='设备编码')
     quality_std: str | None = Field(default=None, description='质量标准')
@@ -22,23 +27,29 @@ class OperationModel(BaseModel):
     updated_at: datetime | None = Field(default=None, description='更新时间')
     is_deleted: int | None = Field(default=0, description='软删除标记')
 
+
 class OperationQueryModel(OperationModel):
     """
     工序管理不分页查询模型
     """
+
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
+
 
 class OperationPageQueryModel(OperationQueryModel):
     """
     工序管理分页查询模型
     """
+
     page_num: int = Field(default=1, description='当前页码')
     page_size: int = Field(default=10, description='每页记录数')
+
 
 class DeleteOperationModel(BaseModel):
     """
     删除工序模型
     """
+
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
     ids: str = Field(description='需要删除的工序ID列表')

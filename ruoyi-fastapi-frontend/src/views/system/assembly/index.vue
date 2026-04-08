@@ -171,6 +171,10 @@ const data = reactive({
 
 const { queryParams, form, rules } = toRefs(data)
 
+function isMoldReadyForAssembly(mold) {
+  return Number(mold?.partComplete ?? mold?.part_complete ?? 0) === 1
+}
+
 function getList() {
   loading.value = true
   return listAssembly(queryParams.value).then((response) => {
@@ -182,9 +186,10 @@ function getList() {
   })
 }
 
-function getMoldList() {
+function getMoldList(selectedMoldId) {
   listMold({ pageNum: 1, pageSize: 1000 }).then((response) => {
-    moldOptions.value = response.rows || []
+    const rows = response.rows || []
+    moldOptions.value = rows.filter((item) => isMoldReadyForAssembly(item) || Number(item.id) === Number(selectedMoldId))
   })
 }
 
@@ -229,10 +234,10 @@ function handleAdd() {
 
 function handleUpdate(row) {
   reset()
-  getMoldList()
   const assemblyId = row?.id || ids.value[0]
   getAssembly(assemblyId).then((response) => {
     form.value = response.data || response
+    getMoldList(form.value.moldId)
     open.value = true
     title.value = '修改组装'
   })
@@ -252,6 +257,11 @@ function handleMoldChange(moldId) {
 function submitForm() {
   proxy.$refs.assemblyRef.validate((valid) => {
     if (!valid) return
+    const selectedMold = moldOptions.value.find((item) => Number(item.id) === Number(form.value.moldId))
+    if (!selectedMold || !isMoldReadyForAssembly(selectedMold)) {
+      ElMessage.warning('只有零件齐套检查完成并确认齐套的模具才能进行组装')
+      return
+    }
     const request = form.value.id ? updateAssembly(form.value) : addAssembly(form.value)
     request.then(() => {
       ElMessage.success(form.value.id ? '修改成功' : '新增成功')
