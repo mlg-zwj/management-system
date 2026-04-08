@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -51,12 +52,29 @@ class WorkOrderService:
 
     @classmethod
     async def add_work_order_services(cls, db: AsyncSession, work_order: WorkOrderModel) -> None:
+        await cls._validate_work_order_quantities(
+            db,
+            part_id=work_order.part_id,
+            plan_quantity=work_order.plan_quantity,
+            completed_quantity=work_order.completed_quantity,
+        )
         await WorkOrderDao.add_work_order_dao(db, work_order)
         await db.commit()
 
     @classmethod
     async def edit_work_order_services(cls, db: AsyncSession, work_order: WorkOrderModel) -> None:
+        db_work_order = await WorkOrderDao.get_work_order_by_id(db, int(work_order.id or 0))
+        if not db_work_order or db_work_order.is_deleted == 1:
+            raise ServiceException(message='工单不存在')
+
         work_order_dict = work_order.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+        if any(field in work_order_dict for field in ['part_id', 'plan_quantity', 'completed_quantity']):
+            await cls._validate_work_order_quantities(
+                db,
+                part_id=work_order_dict.get('part_id', db_work_order.part_id),
+                plan_quantity=work_order_dict.get('plan_quantity', db_work_order.plan_quantity),
+                completed_quantity=work_order_dict.get('completed_quantity', db_work_order.completed_quantity),
+            )
         await WorkOrderDao.edit_work_order_dao(db, work_order_dict)
         await db.commit()
 
@@ -64,7 +82,15 @@ class WorkOrderService:
     async def delete_work_order_services(cls, db: AsyncSession, delete_work_order: DeleteWorkOrderModel) -> None:
         work_order_id_list = delete_work_order.ids.split(',') if delete_work_order.ids else []
         if work_order_id_list:
-            await WorkOrderDao.delete_work_order_dao(db, [int(work_order_id) for work_order_id in work_order_id_list])
+            order_ids = [int(work_order_id) for work_order_id in work_order_id_list]
+            work_orders = await WorkOrderDao.get_work_order_list_by_ids(db, order_ids)
+            await WorkOrderDao.delete_work_order_dao(db, order_ids)
+            if work_orders:
+                from module_admin.service.work_report_service import WorkReportService
+
+                for work_order in work_orders:
+                    await WorkReportService._refresh_part_and_mold_status(db, work_order.part_id, work_order.mold_id)
+                    await WorkReportService._refresh_parent_work_order_by_rework(db, work_order)
             await db.commit()
 
     @classmethod
@@ -83,7 +109,7 @@ class WorkOrderService:
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(
             db, [item.get('partId') for item in candidate_rows if item.get('partId')]
         )
-        open_part_ids = {item.part_id for item in open_orders}
+        open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
             selectable, block_code, block_reason = resolve_candidate_block(
@@ -91,6 +117,7 @@ class WorkOrderService:
                 shortage_item_count=int(item.get('shortageItemCount') or 0),
                 process_id=item.get('processId'),
                 operation_count=int(item.get('operationCount') or 0),
+                remaining_quantity=int(item.get('remainingQuantity') or 0),
                 part_id=item.get('partId'),
                 open_part_ids=open_part_ids,
             )
@@ -124,7 +151,7 @@ class WorkOrderService:
         )
 
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
-        open_part_ids = {item.part_id for item in open_orders}
+        open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
         if open_part_ids:
             duplicated_parts = [part.part_name or part.part_no or str(part.id) for part in part_list if part.id in open_part_ids]
             raise ServiceException(message=f'以下零件已存在未关闭工单：{",".join(duplicated_parts)}')
@@ -159,42 +186,41 @@ class WorkOrderService:
             process_operations = await ProcessDao.get_process_operations(db, process_id)
             if not process_operations:
                 raise ServiceException(message=f'零件[{part.part_name or part.part_no}]的工艺没有配置工序')
+            remaining_quantity = max(int(part.quantity or 0) - int(part.completed_quantity or 0), 0)
+            if remaining_quantity <= 0:
+                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]已完成，不能重复生成工单')
+            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
 
             generated_part_count += 1
-            for operation in process_operations:
-                current_seq += 1
-                order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
-                work_order_models.append(
-                    WorkOrderModel(
-                        order_no=order_no,
-                        mold_id=mold.id,
-                        mold_no=mold.mold_no,
-                        mold_name=mold.mold_name,
-                        part_id=part.id,
-                        part_no=part.part_no,
-                        part_name=part.part_name,
-                        process_id=process_id,
-                        process_name=part.process_name,
-                        operation_id=operation.operation_id,
-                        operation_no=operation.operation_no,
-                        operation_name=operation.operation_name,
-                        operation_sequence=operation.sequence,
-                        plan_quantity=part.quantity or mold.quantity or 1,
-                        completed_quantity=0,
-                        qualified_quantity=0,
-                        unqualified_quantity=0,
-                        status=0,
-                        priority=mold.priority or 3,
-                        plan_hours=float(operation.standard_time) if operation.standard_time is not None else 0,
-                        required_end_time=mold.planned_end_time,
-                        progress=0,
-                        source_type='part_process',
-                        schedule_status=0,
-                        bom_version=bom_summary.get('bom_version'),
-                        created_by=operator_id,
-                        created_at=datetime.now(),
-                    )
+            current_seq += 1
+            order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
+            work_order_models.append(
+                WorkOrderModel(
+                    order_no=order_no,
+                    mold_id=mold.id,
+                    mold_no=mold.mold_no,
+                    mold_name=mold.mold_name,
+                    part_id=part.id,
+                    part_no=part.part_no,
+                    part_name=part.part_name,
+                    process_id=process_id,
+                    process_name=part.process_name,
+                    plan_quantity=remaining_quantity or mold.quantity or 1,
+                    completed_quantity=0,
+                    qualified_quantity=0,
+                    unqualified_quantity=0,
+                    status=0,
+                    priority=mold.priority or 3,
+                    plan_hours=total_plan_hours,
+                    required_end_time=mold.planned_end_time,
+                    progress=0,
+                    source_type='part_process',
+                    schedule_status=0,
+                    bom_version=bom_summary.get('bom_version'),
+                    created_by=operator_id,
+                    created_at=datetime.now(),
                 )
+            )
 
         if not work_order_models:
             raise ServiceException(message='没有生成任何工单，请检查零件工艺配置')
@@ -310,6 +336,12 @@ class WorkOrderService:
         current_seq = await WorkOrderDao.count_today_work_orders(db, date_prefix)
         order_no = f'WO{date_prefix}{str(current_seq + 1).zfill(4)}'
         plan_quantity = rework_model.plan_quantity or source_order.plan_quantity or 1
+        await cls._validate_work_order_quantities(
+            db,
+            part_id=source_order.part_id,
+            plan_quantity=plan_quantity,
+            completed_quantity=0,
+        )
 
         rework_order = WorkOrderModel(
             order_no=order_no,
@@ -349,13 +381,41 @@ class WorkOrderService:
             {
                 'id': source_order.id,
                 'abnormal_status': 2,
-                'status': 2 if source_order.status != 3 else source_order.status,
+                'status': 2,
                 'rework_order_count': int(source_order.rework_order_count or 0) + 1,
                 'updated_by': operator_id,
             },
         )
         await db.commit()
         return {'reworkOrderId': db_rework_order.id, 'reworkOrderNo': db_rework_order.order_no}
+
+    @classmethod
+    async def _validate_work_order_quantities(
+        cls,
+        db: AsyncSession,
+        part_id: int | None,
+        plan_quantity: float | int | Decimal | None,
+        completed_quantity: float | int | Decimal | None,
+    ) -> None:
+        normalized_plan_quantity = Decimal(str(plan_quantity or 0))
+        normalized_completed_quantity = Decimal(str(completed_quantity or 0))
+        if normalized_plan_quantity < 0:
+            raise ServiceException(message='计划数量不能小于0')
+        if normalized_completed_quantity < 0:
+            raise ServiceException(message='完成数量不能小于0')
+        if normalized_completed_quantity > normalized_plan_quantity:
+            raise ServiceException(message='完成数量不能大于计划数量')
+
+        if not part_id:
+            return
+
+        part_info = await PartDao.get_part_by_id(db, int(part_id))
+        if not part_info or part_info.is_deleted == 1 or part_info.quantity is None:
+            return
+
+        part_quantity = Decimal(str(part_info.quantity or 0))
+        if normalized_plan_quantity > part_quantity:
+            raise ServiceException(message=f'计划数量不能大于零件数量（{part_info.quantity}）')
 
     @classmethod
     async def submit_reschedule_request_services(
@@ -387,35 +447,72 @@ class WorkOrderService:
     @classmethod
     async def handle_reschedule_request_services(
         cls, db: AsyncSession, handle_model: WorkOrderRescheduleHandleModel, operator_id: int | None = None
-    ) -> None:
+    ) -> dict:
         work_order = await WorkOrderDao.get_work_order_by_id(db, handle_model.order_id)
         if not work_order or work_order.is_deleted == 1:
             raise ServiceException(message='工单不存在')
+        source_order_id = work_order.id
+        source_order_no = work_order.order_no
+        plan_quantity = Decimal(str(work_order.plan_quantity or 0))
+        completed_quantity = Decimal(str(work_order.completed_quantity or 0))
+        remaining_quantity = plan_quantity - completed_quantity
+        if remaining_quantity <= 0:
+            raise ServiceException(message='当前工单已无剩余数量，不能重排')
 
-        update_data = {
-            'id': work_order.id,
-            'reschedule_request_status': 2,
-            'reschedule_processed_time': datetime.now(),
-            'reschedule_processed_note': handle_model.processed_note,
-            'schedule_status': 1 if handle_model.schedule_no or handle_model.schedule_batch_no else work_order.schedule_status,
-            'schedule_id': handle_model.schedule_id,
-            'schedule_no': handle_model.schedule_no,
-            'schedule_batch_no': handle_model.schedule_batch_no,
-            'schedule_version': handle_model.schedule_version,
-            'equipment_id': handle_model.equipment_id,
-            'equipment_no': handle_model.equipment_no,
-            'equipment_name': handle_model.equipment_name,
-            'worker_id': handle_model.worker_id,
-            'worker_name': handle_model.worker_name,
-            'plan_start_time': handle_model.plan_start_time,
-            'plan_end_time': handle_model.plan_end_time,
-            'conflict_flag': 0,
-            'conflict_reason': None,
-            'schedule_feedback_time': datetime.now() if handle_model.schedule_no or handle_model.schedule_batch_no else work_order.schedule_feedback_time,
-            'updated_by': operator_id,
-        }
-        await WorkOrderDao.edit_work_order_dao(db, update_data)
+        related_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, int(work_order.part_id))
+        processed_time = datetime.now()
+        for related_order in related_orders:
+            if int(related_order.status or 0) in [3, 4]:
+                continue
+            await WorkOrderDao.edit_work_order_dao(
+                db,
+                {
+                    'id': related_order.id,
+                    'reschedule_request_status': 2,
+                    'reschedule_processed_time': processed_time,
+                    'reschedule_processed_note': handle_model.processed_note,
+                    'status': 2,
+                    'updated_by': operator_id,
+                },
+            )
         await db.commit()
+        return {
+            'sourceOrderId': source_order_id,
+            'sourceOrderNo': source_order_no,
+            'remainingQuantity': float(remaining_quantity),
+        }
+
+    @classmethod
+    def _is_ignored_open_work_order(cls, work_order: WorkOrder) -> bool:
+        has_remaining_quantity = Decimal(str(work_order.plan_quantity or 0)) > Decimal(str(work_order.completed_quantity or 0))
+        is_paused_for_reschedule = (
+            int(work_order.status or 0) == 2
+            and int(work_order.reschedule_request_status or 0) == 2
+            and has_remaining_quantity
+        )
+        is_paused_for_repair = (
+            int(work_order.status or 0) == 2
+            and int(work_order.abnormal_status or 0) == 1
+            and getattr(work_order, 'repair_order_id', None) is not None
+            and has_remaining_quantity
+        )
+        is_closed_for_schedule_failure = (
+            int(work_order.status or 0) == 2
+            and int(work_order.schedule_status or 0) == 2
+            and has_remaining_quantity
+        )
+        is_closed_for_rework = (
+            int(work_order.status or 0) == 2
+            and int(work_order.abnormal_status or 0) == 2
+            and int(work_order.rework_order_count or 0) > 0
+            and has_remaining_quantity
+        )
+        return (
+            is_paused_for_reschedule
+            or is_paused_for_repair
+            or is_closed_for_schedule_failure
+            or is_closed_for_rework
+        )
 
     @classmethod
     async def _create_system_notice(

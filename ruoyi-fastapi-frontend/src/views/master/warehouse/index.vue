@@ -54,7 +54,7 @@
 
     <el-table v-loading="loading" :data="warehouseList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="仓库编号" align="center" prop="warehouseNo" width="120" />
+      <el-table-column label="仓库编号" align="center" prop="warehouseNo" min-width="150" class-name="warehouse-no-column" />
       <el-table-column label="仓库名称" align="center" prop="warehouseName" min-width="150" :show-overflow-tooltip="true" />
       <el-table-column label="仓库类型" align="center" prop="warehouseType" width="120">
         <template #default="scope">
@@ -363,3 +363,10 @@ function cancel() {
 
 onMounted(getList);
 </script>
+
+<style scoped>
+.warehouse-no-column :deep(.cell) {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+</style>

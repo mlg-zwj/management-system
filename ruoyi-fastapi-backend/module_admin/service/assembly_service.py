@@ -31,6 +31,7 @@ class AssemblyService:
     @classmethod
     async def add_assembly_services(cls, db: AsyncSession, assembly: AssemblyModel, operator_name: str) -> None:
         mold = await cls._get_valid_mold(db, int(assembly.mold_id or 0))
+        cls._ensure_mold_part_complete(mold)
         existed_active = await AssemblyDao.get_active_assembly_by_mold_id(db, int(mold.id))
         if existed_active:
             raise ServiceException(message=f'模具[{mold.mold_no}]已存在未完成组装单')
@@ -69,6 +70,7 @@ class AssemblyService:
         if not existed or int(existed.is_deleted or 0) == 1:
             raise ServiceException(message='组装记录不存在')
         mold = await cls._get_valid_mold(db, int(assembly.mold_id or existed.mold_id or 0))
+        cls._ensure_mold_part_complete(mold)
         assembly_dict = assembly.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         assembly_dict['mold_no'] = mold.mold_no
         assembly_dict['mold_name'] = mold.mold_name
@@ -97,6 +99,8 @@ class AssemblyService:
         assembly = await cls._get_required_assembly(db, assembly_id)
         if int(assembly.status or 0) != 0:
             raise ServiceException(message='当前组装单不允许开始')
+        mold = await cls._get_valid_mold(db, int(assembly.mold_id or 0))
+        cls._ensure_mold_part_complete(mold)
         await AssemblyDao.edit_assembly_dao(
             db,
             {
@@ -212,6 +216,11 @@ class AssemblyService:
         if not mold or int(mold.is_deleted or 0) == 1:
             raise ServiceException(message='关联模具不存在')
         return mold
+
+    @classmethod
+    def _ensure_mold_part_complete(cls, mold) -> None:
+        if int(getattr(mold, 'part_complete', 0) or 0) != 1:
+            raise ServiceException(message=f'模具[{mold.mold_no}]尚未完成零件齐套检查确认，不能进行组装')
 
     @classmethod
     async def _get_required_assembly(cls, db: AsyncSession, assembly_id: int) -> Assembly:

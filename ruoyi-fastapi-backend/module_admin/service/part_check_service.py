@@ -31,10 +31,37 @@ class PartCheckService:
     async def check_part_complete_services(cls, db: AsyncSession, mold_id: int, checker_id: int, checker_name: str) -> PartCheckRecord:
         from module_admin.dao.part_dao import PartDao
         from module_admin.dao.mold_dao import MoldDao
-        from module_admin.entity.vo.part_vo import PartPageQueryModel
+        from module_admin.dao.work_order_dao import WorkOrderDao
 
-        part_query = PartPageQueryModel(mold_id=mold_id, page_num=1, page_size=1000)
-        part_list = await PartDao.get_part_list(db, part_query, is_page=False)
+        part_list = await PartDao.get_part_list_by_mold_id(db, mold_id)
+        work_order_list = await WorkOrderDao.get_work_order_list_by_mold_id(db, mold_id)
+        work_order_map = {}
+        for work_order in work_order_list:
+            part_id = getattr(work_order, 'part_id', None)
+            if part_id is None:
+                continue
+            work_order_map.setdefault(int(part_id), []).append(work_order)
+
+        def read_value(row, camel_key: str, snake_key: str | None = None, default=None):
+            if isinstance(row, dict):
+                if camel_key in row:
+                    return row.get(camel_key, default)
+                if snake_key and snake_key in row:
+                    return row.get(snake_key, default)
+                return default
+            if hasattr(row, camel_key):
+                return getattr(row, camel_key, default)
+            if snake_key and hasattr(row, snake_key):
+                return getattr(row, snake_key, default)
+            return default
+
+        def to_int(value, default=None):
+            if value in [None, '']:
+                return default
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return default
 
         check_no = f'PC{datetime.now().strftime("%Y%m%d%H%M%S")}'
         mold = await MoldDao.get_mold_by_id(db, mold_id)
@@ -62,15 +89,26 @@ class PartCheckService:
         details = []
 
         for part in part_list if isinstance(part_list, list) else []:
-            part_id = getattr(part, 'id', None)
-            part_no = getattr(part, 'part_no', None)
-            part_name = getattr(part, 'part_name', None)
-            process_id = getattr(part, 'process_id', None)
-            process_name = getattr(part, 'process_name', None)
-            total_ops = int(getattr(part, 'quantity', 0) or 0)
-            completed_ops = int(getattr(part, 'completed_quantity', 0) or 0)
-            progress = int((completed_ops / total_ops) * 100) if total_ops > 0 else 0
-            is_complete = 1 if progress >= 100 else 0
+            part_id = read_value(part, 'id')
+            part_no = read_value(part, 'partNo', 'part_no')
+            part_name = read_value(part, 'partName', 'part_name')
+            process_id = to_int(read_value(part, 'processId', 'process_id'))
+            process_name = read_value(part, 'processName', 'process_name')
+            part_status = read_value(part, 'status')
+            completed_quantity = int(read_value(part, 'completedQuantity', 'completed_quantity', 0) or 0)
+            part_work_orders = work_order_map.get(int(part_id), []) if part_id is not None else []
+            total_ops = len(part_work_orders)
+            completed_ops = len([item for item in part_work_orders if int(getattr(item, 'status', 0) or 0) == 3])
+
+            if total_ops <= 0:
+                total_ops = int(read_value(part, 'quantity', None, 0) or 0)
+                completed_ops = min(completed_quantity, total_ops) if total_ops > 0 else completed_quantity
+
+            is_complete = 1 if part_status == 'completed' or (total_ops > 0 and completed_ops >= total_ops) else 0
+            if is_complete == 1 and total_ops > 0:
+                completed_ops = total_ops
+
+            progress = int((completed_ops / total_ops) * 100) if total_ops > 0 else (100 if is_complete == 1 else 0)
 
             detail = PartCheckDetail(
                 record_id=saved_record.id,

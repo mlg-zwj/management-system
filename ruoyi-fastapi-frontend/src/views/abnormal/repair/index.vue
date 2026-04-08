@@ -1025,6 +1025,8 @@ function newForm() {
   return {
     id: undefined,
     repairNo: undefined,
+    sourceType: undefined,
+    sourceId: undefined,
     targetLevel: 1,
     projectId: undefined,
     moldId: undefined,
@@ -1172,6 +1174,8 @@ function normalizeOrder(source = {}) {
   return {
     id: num(source.id),
     repairNo: source.repairNo ?? source.repair_no,
+    sourceType: source.sourceType ?? source.source_type,
+    sourceId: num(source.sourceId ?? source.source_id),
     targetLevel: targetLevel ?? (partId ? 3 : moldId ? 2 : projectId ? 1 : undefined),
     projectId,
     moldId,
@@ -1643,6 +1647,8 @@ function buildSubmitPayload() {
   return {
     id: form.value.id,
     repairNo: form.value.repairNo,
+    sourceType: form.value.sourceType,
+    sourceId: num(form.value.sourceId),
     targetLevel: num(form.value.targetLevel),
     projectId: num(form.value.projectId),
     moldId: num(form.value.moldId),
@@ -1975,6 +1981,8 @@ async function applyRouteDraft() {
   }
   resetForm();
   form.value = mergeDefined(newForm(), {
+    sourceType: route.query.sourceType ? String(route.query.sourceType) : undefined,
+    sourceId: num(route.query.sourceId),
     targetLevel: num(route.query.targetLevel) ?? 2,
     projectId: num(route.query.projectId),
     moldId: num(route.query.moldId),

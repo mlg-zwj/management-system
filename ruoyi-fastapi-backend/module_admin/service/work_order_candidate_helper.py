@@ -21,6 +21,7 @@ def resolve_candidate_block(
     shortage_item_count: int,
     process_id: int | str | None,
     operation_count: int,
+    remaining_quantity: int | float | None = None,
     part_id: int | None,
     open_part_ids: set[int | None] | None = None,
     ignore_open_work_order: bool = False,
@@ -33,6 +34,8 @@ def resolve_candidate_block(
         return False, 'missing_process', '未配置工艺'
     if operation_count <= 0:
         return False, 'missing_operation', '工艺未配置工序'
+    if remaining_quantity is not None and float(remaining_quantity) <= 0:
+        return False, 'part_completed', '零件已完成'
     if not ignore_open_work_order and open_part_ids and part_id in open_part_ids:
         return False, 'open_work_order', '已有未关闭工单'
     return True, None, None

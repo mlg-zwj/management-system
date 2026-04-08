@@ -215,11 +215,11 @@ class ProductionScheduleDetailService:
         if not selected_operation:
             raise ServiceException(message='所选工序不属于当前零件工艺，请重新选择')
 
-        hours = model.standard_time
+        hours = model.hours
         if hours is None:
             hours = (
-                selected_operation.standard_time
-                if selected_operation.standard_time is not None
+                selected_operation.hours
+                if selected_operation.hours is not None
                 else getattr(existed_detail, 'hours', None)
             )
         if hours is None:

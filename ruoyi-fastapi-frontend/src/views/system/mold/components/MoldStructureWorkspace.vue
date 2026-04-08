@@ -1584,19 +1584,21 @@ function nextStepTagType(row = {}) {
 }
 
 .node-card--mold {
-  background: linear-gradient(135deg, #204d8f, #3e7bd6);
-  color: #fff;
+  background: linear-gradient(180deg, rgba(232, 241, 255, 0.98), rgba(214, 230, 255, 0.96));
+  color: #10233b;
+  border-color: rgba(76, 132, 255, 0.45);
+  box-shadow: 0 10px 24px rgba(76, 132, 255, 0.16);
 }
 
 .node-card--mold .node-card__title {
-  color: #fff;
+  color: #17345f;
 }
 
 .node-card--mold .node-card__meta,
 .node-card--mold .node-card__name,
 .node-card--mold .node-card__eyebrow,
 .node-card--mold .node-card__compact-text {
-  color: rgba(255, 255, 255, 0.84);
+  color: #41556c;
 }
 
 .node-card__compact {
@@ -1633,12 +1635,12 @@ function nextStepTagType(row = {}) {
 
 .node-card--part.is-warning {
   border-color: rgba(234, 179, 8, 0.55);
-  background: linear-gradient(180deg, rgba(255, 250, 235, 0.96), rgba(255, 255, 255, 0.94));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.95));
 }
 
 .node-card--part.is-success {
   border-color: rgba(34, 197, 94, 0.48);
-  background: linear-gradient(180deg, rgba(240, 253, 244, 0.96), rgba(255, 255, 255, 0.94));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.95));
 }
 
 .node-card--material.is-danger {
@@ -1753,9 +1755,6 @@ function nextStepTagType(row = {}) {
 
 .node-card--mold .node-card__compact-pill,
 .node-card--mold .node-card__status {
-  background: rgba(255, 255, 255, 0.96);
-  color: #2563eb;
-  border: 1px solid rgba(255, 255, 255, 0.72);
   font-weight: 500;
 }
 
