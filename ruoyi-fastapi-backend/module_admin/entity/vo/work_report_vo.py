@@ -39,34 +39,5 @@ class WorkReportPageQueryModel(WorkReportQueryModel):
 
 class DeleteWorkReportModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
     ids: str = Field(description='需要删除的ID列表')
-
-
-class MobileWorkReportListQueryModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-    limit: int = Field(default=50, description='返回记录条数')
-
-
-class MobileWorkReportOrderQueryModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-    q: str | None = Field(default=None, description='工单搜索关键字')
-    limit: int = Field(default=12, description='返回工单条数')
-
-
-class MobileWorkReportSaveModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-    report_type: str = Field(default='complete', description='报工类型：start/progress/complete')
-    order_ref: str = Field(description='工单引用号')
-    resource: str | None = Field(default=None, description='设备/资源')
-    operator: str | None = Field(default=None, description='操作人员')
-    actual_hours: float | None = Field(default=None, description='实际工时')
-    setup_hours: float | None = Field(default=None, description='准备工时')
-    progress: int | None = Field(default=100, description='完成进度')
-    quality_result: str | None = Field(default=None, description='质量结果')
-    part_margin_actual: float | None = Field(default=None, description='实际余量')
-    material_hardness_actual: float | None = Field(default=None, description='实际硬度')
-    estimated_completion: str | None = Field(default=None, description='预计完成时间')
-    remark: str | None = Field(default=None, description='备注')
