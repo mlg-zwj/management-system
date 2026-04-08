@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>物料入库提醒书签</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 32px;
+      font-family: "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #f8fbff 0%, #eef4ff 100%);
+      color: #0f172a;
+    }
+
+    .card {
+      max-width: 860px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dbe7ff;
+      border-radius: 24px;
+      box-shadow: 0 22px 60px rgba(37, 99, 235, 0.12);
+      padding: 32px;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    h1 {
+      margin: 16px 0 12px;
+      font-size: 34px;
+      line-height: 1.2;
+    }
+
+    p {
+      line-height: 1.8;
+      color: #334155;
+    }
+
+    .bookmark {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin: 18px 0 20px;
+      padding: 16px 24px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: #ffffff;
+      text-decoration: none;
+      font-size: 18px;
+      font-weight: 700;
+      box-shadow: 0 14px 30px rgba(37, 99, 235, 0.25);
+    }
+
+    .panel {
+      margin-top: 20px;
+      padding: 18px 20px;
+      border-radius: 18px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+    }
+
+    .panel strong {
+      color: #0f172a;
+    }
+
+    code {
+      padding: 2px 8px;
+      border-radius: 8px;
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+
+    ol {
+      margin: 12px 0 0;
+      padding-left: 22px;
+      line-height: 1.9;
+      color: #334155;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="eyebrow">MATERIAL INBOUND</span>
+    <h1>物料入库提醒一键注入书签</h1>
+    <p>把下面这个蓝色按钮直接拖到浏览器书签栏，以后在 <code>http://localhost/warehouse/inbound</code> 页面点一下它，就会自动注入提醒监听，不用再进控制台手输。</p>
+
+    <a
+      class="bookmark"
+      href="javascript:(()=>{const hosts=['http://localhost:8765','http://127.0.0.1:8765'];const load=(idx)=>{if(idx>=hosts.length){alert('物料入库监听脚本未启动，或 8765 端口不可访问');return;}const base=hosts[idx];const url=base+'/inject.js?t='+Date.now();const old=document.getElementById('__material_inbound_popup_loader__');if(old)old.remove();const s=document.createElement('script');s.id='__material_inbound_popup_loader__';s.src=url;s.onload=()=>console.log('[material_inbound] inject.js loaded from',base);s.onerror=()=>{s.remove();fetch(url,{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.text();}).then(code=>{const inline=document.createElement('script');inline.text=code;document.head.appendChild(inline);inline.remove();console.log('[material_inbound] inject.js fallback executed from',base);}).catch(()=>load(idx+1));};document.head.appendChild(s);};load(0);})();"
+    >物料入库提醒注入器</a>
+
+    <div class="panel">
+      <strong>怎么用</strong>
+      <ol>
+        <li>先启动根目录监听脚本：<code>python .\material_inbound_listener.py --server-host localhost</code></li>
+        <li>打开物料入库页面：<code>http://localhost/warehouse/inbound</code></li>
+        <li>点击书签栏里的“物料入库提醒注入器”</li>
+        <li>后续这个页面就会自动接收新发生的 <code>material_inbound</code> 变更提醒</li>
+      </ol>
+    </div>
+
+    <div class="panel">
+      <strong>说明</strong>
+      <p>这个书签只负责把当前页面连到本地临时监听服务，所以仍然不需要改现有前后端代码。提醒弹窗支持手动关闭，不关的话 5 秒后自动关闭。</p>
+    </div>
+  </div>
+</body>
+</html>

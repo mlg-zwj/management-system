@@ -266,9 +266,10 @@
 </template>
 
 <script setup name="MaterialInbound">
-import { ref, reactive, toRefs, getCurrentInstance, nextTick, onMounted, watch, computed } from "vue";
+import { ref, reactive, toRefs, getCurrentInstance, nextTick, onMounted, onBeforeUnmount, watch, computed } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
+import { getToken } from "@/utils/auth";
 import { useRoute, useRouter } from "vue-router";
 import {
   listMaterialInbound,
@@ -302,6 +303,15 @@ const multiple = ref(true);
 const total = ref(0);
 const title = ref("");
 const dialogMode = ref("edit");
+
+let materialInboundSocket = null;
+let materialInboundReconnectTimer = null;
+let materialInboundPopupChain = Promise.resolve();
+let shouldReconnectMaterialInbound = true;
+let reconnectAttempt = 0;
+let materialInboundConnectTimeoutTimer = null;
+
+const realtimeDialogClass = "material-inbound-realtime-popup";
 
 const data = reactive({
   form: {},
@@ -639,6 +649,233 @@ async function getList() {
   }
 }
 
+function escapePopupHtml(value) {
+  return String(value ?? "-")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function resolveRealtimeMessage(payload = {}) {
+  if (payload.message) {
+    return payload.message;
+  }
+  const actionLabel = payload.actionLabel || "变更";
+  const inboundNo = payload?.row?.inboundNo || "-";
+  return `入库单 ${inboundNo} 已发生${actionLabel}，请刷新当前列表。`;
+}
+
+function resolveMiddleWarehouseHint(payload = {}) {
+  const action = payload.action || "";
+  if (action === "confirmed") {
+    return "中间库箱提醒：这条入库单已确认入库，刷新后请继续关注后续流转。";
+  }
+  if (action === "deleted") {
+    return "中间库箱提醒：这条入库单已删除，刷新后请确认对应跟踪是否仍需处理。";
+  }
+  return "中间库箱提醒：刷新后请留意对应物料的中间库箱处理状态。";
+}
+
+function buildRealtimePopupHtml(payload = {}) {
+  const row = payload.row || {};
+  const metaList = [
+    ["入库单号", row.inboundNo],
+    ["采购单号", row.orderNo],
+    ["供应商", row.partnerName],
+    ["状态", row.statusLabel],
+    ["仓库", row.warehouse],
+    ["变更时间", payload.changedAt || row.changedAt]
+  ];
+  const metaHtml = metaList
+    .map(([label, value]) => {
+      return `
+        <div class="material-inbound-realtime-popup__meta-item">
+          <span class="material-inbound-realtime-popup__meta-label">${escapePopupHtml(label)}</span>
+          <strong class="material-inbound-realtime-popup__meta-value">${escapePopupHtml(value)}</strong>
+        </div>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="material-inbound-realtime-popup__content">
+      <p class="material-inbound-realtime-popup__message">${escapePopupHtml(resolveRealtimeMessage(payload))}</p>
+      <div class="material-inbound-realtime-popup__meta">${metaHtml}</div>
+      <p class="material-inbound-realtime-popup__hint">${escapePopupHtml(resolveMiddleWarehouseHint(payload))}</p>
+    </div>
+  `;
+}
+
+async function showRealtimePopup(payload = {}) {
+  const popupTitle = payload.title || "有一条物料入库提醒";
+  await ElMessageBox.alert(buildRealtimePopupHtml(payload), popupTitle, {
+    dangerouslyUseHTMLString: true,
+    confirmButtonText: "刷新列表",
+    customClass: realtimeDialogClass,
+    closeOnClickModal: true,
+    closeOnPressEscape: true
+  }).catch(() => {});
+  await getList();
+}
+
+function queueRealtimePopup(payload = {}) {
+  materialInboundPopupChain = materialInboundPopupChain
+    .catch(() => {})
+    .then(() => showRealtimePopup(payload));
+}
+
+function buildMaterialInboundWsCandidates() {
+  const token = getToken();
+  if (!token) {
+    console.warn("material inbound ws skipped: token not found");
+    return [];
+  }
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const origin = `${protocol}//${window.location.host}`;
+  const baseApi = String(import.meta.env.VITE_APP_BASE_API || "").replace(/\/$/, "");
+  const tokenQuery = `token=${encodeURIComponent(token)}`;
+  const candidates = [];
+  const pushCandidate = (url) => {
+    if (url && !candidates.includes(url)) {
+      candidates.push(url);
+    }
+  };
+
+  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+    pushCandidate(`${protocol}//127.0.0.1:9099/material/inbound/ws?${tokenQuery}`);
+    pushCandidate(`${protocol}//127.0.0.1:9099/dev-api/material/inbound/ws?${tokenQuery}`);
+  }
+
+  pushCandidate(`${origin}${baseApi}/material/inbound/ws?${tokenQuery}`);
+  if (baseApi === "/dev-api") {
+    pushCandidate(`${origin}/material/inbound/ws?${tokenQuery}`);
+  }
+
+  console.log("material inbound ws candidates:", candidates);
+  return candidates;
+}
+
+function clearMaterialInboundReconnectTimer() {
+  if (materialInboundReconnectTimer) {
+    window.clearTimeout(materialInboundReconnectTimer);
+    materialInboundReconnectTimer = null;
+  }
+}
+
+function clearMaterialInboundConnectTimeout() {
+  if (materialInboundConnectTimeoutTimer) {
+    window.clearTimeout(materialInboundConnectTimeoutTimer);
+    materialInboundConnectTimeoutTimer = null;
+  }
+}
+
+function scheduleMaterialInboundReconnect() {
+  if (!shouldReconnectMaterialInbound) {
+    return;
+  }
+  clearMaterialInboundReconnectTimer();
+  const delay = Math.min(2000 + reconnectAttempt * 1000, 10000);
+  materialInboundReconnectTimer = window.setTimeout(() => {
+    connectMaterialInboundSocket();
+  }, delay);
+  reconnectAttempt += 1;
+}
+
+function closeMaterialInboundSocket() {
+  clearMaterialInboundConnectTimeout();
+  if (materialInboundSocket) {
+    materialInboundSocket.close();
+    materialInboundSocket = null;
+  }
+}
+
+function handleMaterialInboundSocketMessage(event) {
+  try {
+    const payload = JSON.parse(event.data || "{}");
+    console.log("material inbound ws message:", payload);
+    if (payload.event === "connected") {
+      reconnectAttempt = 0;
+      return;
+    }
+    if (payload.event !== "material_inbound_changed") {
+      return;
+    }
+    queueRealtimePopup(payload.data || {});
+  } catch (error) {
+    console.error("material inbound websocket parse failed:", error);
+  }
+}
+
+function connectMaterialInboundSocket(candidateIndex = 0) {
+  const candidates = buildMaterialInboundWsCandidates();
+  if (!candidates.length) {
+    console.warn("material inbound ws aborted: no candidates");
+    return;
+  }
+
+  const wsUrl = candidates[candidateIndex];
+  if (!wsUrl) {
+    console.warn("material inbound ws candidate missing, scheduling reconnect");
+    scheduleMaterialInboundReconnect();
+    return;
+  }
+
+  clearMaterialInboundReconnectTimer();
+  closeMaterialInboundSocket();
+
+  console.log("material inbound ws connecting:", wsUrl);
+  const socket = new WebSocket(wsUrl);
+  materialInboundSocket = socket;
+  materialInboundConnectTimeoutTimer = window.setTimeout(() => {
+    if (materialInboundSocket !== socket) {
+      return;
+    }
+    console.warn("material inbound ws connect timeout:", wsUrl);
+    socket.close();
+  }, 3000);
+
+  socket.onopen = () => {
+    if (materialInboundSocket !== socket) {
+      return;
+    }
+    clearMaterialInboundConnectTimeout();
+    console.log("material inbound ws connected:", wsUrl);
+    reconnectAttempt = 0;
+  };
+
+  socket.onmessage = (event) => {
+    if (materialInboundSocket !== socket) {
+      return;
+    }
+    handleMaterialInboundSocketMessage(event);
+  };
+
+  socket.onerror = () => {
+    if (materialInboundSocket === socket) {
+      clearMaterialInboundConnectTimeout();
+      console.error("material inbound ws error:", wsUrl);
+      socket.close();
+    }
+  };
+
+  socket.onclose = () => {
+    if (materialInboundSocket !== socket) {
+      return;
+    }
+    clearMaterialInboundConnectTimeout();
+    console.warn("material inbound ws closed:", wsUrl);
+    materialInboundSocket = null;
+    if (candidateIndex + 1 < candidates.length) {
+      console.log("material inbound ws fallback to next candidate");
+      connectMaterialInboundSocket(candidateIndex + 1);
+      return;
+    }
+    scheduleMaterialInboundReconnect();
+  };
+}
+
 async function getPartnerOptions() {
   const response = await listPartner({ pageSize: 1000 });
   partnerOptions.value = response.rows || [];
@@ -938,6 +1175,14 @@ onMounted(async () => {
   await Promise.all([getPartnerOptions(), getMaterialOptions(), getPurchaseOrderOptions(), getWarehouseOptions()]);
   await getList();
   await handleRouteAutoOpen();
+  console.log("material inbound page mounted, starting websocket");
+  connectMaterialInboundSocket();
+});
+
+onBeforeUnmount(() => {
+  shouldReconnectMaterialInbound = false;
+  clearMaterialInboundReconnectTimer();
+  closeMaterialInboundSocket();
 });
 
 watch(
@@ -1015,5 +1260,81 @@ watch(
 
 .editable-cell-text-left {
   text-align: left;
+}
+
+:deep(.material-inbound-realtime-popup) {
+  width: min(640px, calc(100vw - 32px));
+  border-radius: 18px;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__header) {
+  padding: 20px 20px 8px;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__content) {
+  padding: 0 20px 8px;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__message) {
+  width: 100%;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__btns) {
+  padding: 0 20px 20px;
+}
+
+:deep(.material-inbound-realtime-popup__content) {
+  display: grid;
+  gap: 14px;
+}
+
+:deep(.material-inbound-realtime-popup__message) {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #1f2937;
+}
+
+:deep(.material-inbound-realtime-popup__meta) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+:deep(.material-inbound-realtime-popup__meta-item) {
+  padding: 10px 12px;
+  border: 1px solid #e5eaf3;
+  border-radius: 12px;
+  background: #f8fbff;
+}
+
+:deep(.material-inbound-realtime-popup__meta-label) {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+:deep(.material-inbound-realtime-popup__meta-value) {
+  display: block;
+  font-size: 14px;
+  color: #111827;
+  word-break: break-all;
+}
+
+:deep(.material-inbound-realtime-popup__hint) {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+@media (max-width: 640px) {
+  :deep(.material-inbound-realtime-popup__meta) {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
