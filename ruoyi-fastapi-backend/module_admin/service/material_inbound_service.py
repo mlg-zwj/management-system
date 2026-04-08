@@ -335,13 +335,14 @@ class MaterialInboundService:
         )
         await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
         trace_operator_name = operator_name or str(material_inbound.created_by or '系统')
+        created_inbound_id = int(db_material_inbound.id)
         await MessageCenterService.create_business_trace(
             db,
             title=f'入库申请发起-{db_material_inbound.inbound_no}',
             content=f'{trace_operator_name} 发起了入库申请 {db_material_inbound.inbound_no}，当前状态为待审批。',
             module_name='入库申请',
             business_type='material_inbound',
-            business_id=int(db_material_inbound.id),
+            business_id=created_inbound_id,
             business_no=db_material_inbound.inbound_no,
             operator_name=trace_operator_name,
             operation_type='submit',

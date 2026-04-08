@@ -22,6 +22,8 @@ class AppSettings(BaseSettings):
     app_version: str = '1.0.0'
     app_reload: bool = True
     app_workers: int = 1
+    app_cors_allow_origins: str = ''
+    app_cors_allow_origin_regex: str = r'^https?://(localhost|127\.0\.0\.1)(:\d+)?$'
     app_ip_location_query: bool = True
     app_same_time_login: bool = True
     app_demo_mode: bool = False
