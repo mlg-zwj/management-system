@@ -27,6 +27,7 @@ from utils.common_util import SnakeCaseUtil
 from .actions import (
     build_contract_detail_action,
     build_contract_management_action,
+    build_contract_query_prompt_action,
     build_contract_tab_query_action,
     build_query_result_action,
     change_columns,
@@ -370,6 +371,27 @@ class ContractDomainToolService:
         return [build_contract_management_action()]
 
     @classmethod
+    def build_fallback_ui_actions(cls, user_message: str) -> list[dict[str, Any]]:
+        message = str(user_message or '').strip()
+        if any(token in message for token in ('新增', '创建', '录入', '新建')):
+            return [EntityActionRuntimeService.build_create_action('contract', {})]
+        if (
+            any(token in message for token in ('查询', '查看', '搜索', '检索'))
+            and '合同' in message
+            and not any(token in message for token in ('全部', '所有', '全量'))
+            and not any(token in message for token in ('编号', '名称', '供应商', '状态', 'ID', 'id', ':', '：'))
+        ):
+            return [build_contract_query_prompt_action()]
+        if any(token in message for token in ('项目', '模具', '零件', '变更', '付款', '进度')):
+            return [
+                build_contract_management_action(
+                    title='合同数据导航',
+                    summary_text='已为你定位到合同管理页面，可继续查看项目、模具、零件、变更记录、付款计划或综合进度。',
+                )
+            ]
+        return [build_contract_management_action()]
+
+    @classmethod
     async def _resolve_contract(
         cls, query_db: AsyncSession, contract_id: int | str | None = None, contract_no: str | None = None
     ) -> Contract:
@@ -575,6 +597,22 @@ class ContractDomainToolService:
             lines.append(f"{index}. 合同编号 {row.get('contract_no') or '-'}，合同名称 {row.get('contract_name') or '-'}，供应商 {row.get('supplier_name') or '-'}，状态 {cls._contract_status_text(row.get('status'))}。")
         if len(rows) > 5:
             lines.append(f'其余 {len(rows) - 5} 条可通过结果面板继续查看。')
+        return '\n'.join(lines)
+
+    @classmethod
+    def _summarize_contract_rows(cls, rows: list[dict[str, Any]], filters: dict[str, Any]) -> str:
+        if not rows:
+            return f"未查询到符合条件的合同数据，筛选条件：{filters or '未提供'}。"
+
+        lines = [f"共找到 {len(rows)} 条合同记录。"]
+        for index, row in enumerate(rows, start=1):
+            lines.append(
+                f"{index}. 合同编号 {row.get('contract_no') or '-'}，"
+                f"合同名称 {row.get('contract_name') or '-'}，"
+                f"供应商 {row.get('supplier_name') or '-'}，"
+                f"状态 {cls._contract_status_text(row.get('status'))}。"
+            )
+        lines.append("以上为本次返回的全部合同结果，弹窗内也会同步展示全部数据，并支持按字段继续筛选。")
         return '\n'.join(lines)
 
     @classmethod

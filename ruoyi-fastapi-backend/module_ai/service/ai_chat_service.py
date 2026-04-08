@@ -24,6 +24,8 @@ from module_ai.entity.vo.ai_chat_vo import (
     AgentDataModel,
     AiChatAttachmentUploadModel,
     AiChatConfigModel,
+    AiChatInteractionCompleteRequestModel,
+    AiChatInteractionCompleteResultModel,
     AiChatRequestModel,
     AiChatSessionBaseModel,
     AiChatSessionModel,
@@ -37,6 +39,7 @@ from module_ai.entity.vo.ai_model_vo import AiModelModel
 from module_ai.entity.vo.ai_skill_vo import AiSkillModel
 from module_ai.service.ai_skill_service import AiSkillService
 from module_ai.service.entity_runtime.entity_action_runtime_service import EntityActionRuntimeService
+from module_ai.service.interaction_runtime import InteractionBuilder
 from module_ai.service.workflow_runtime.contract_data_skill import ContractDataSkillService
 from module_ai.service.workflow_runtime.contract_import_skill import ContractImportWorkflowSkillService
 from module_ai.service.workflow_runtime.contract_import_skill.actions import build_import_result_action
@@ -723,6 +726,15 @@ class AiChatService:
         user_message: str,
         attachment_paths: list[str] | None = None,
     ) -> list[dict[str, Any]]:
+        message = (user_message or '').strip()
+        if not message:
+            return []
+
+        if cls._supports_entity_runtime_skill(skill) and cls._looks_like_update_intent(message):
+            update_action = await cls._build_update_followup_action(query_db, skill, session_id, message)
+            if update_action:
+                return [update_action]
+
         if ContractImportWorkflowSkillService.supports_skill(skill):
             return ContractImportWorkflowSkillService.build_fallback_ui_actions(user_message, attachment_paths)
 
@@ -730,10 +742,6 @@ class AiChatService:
             return ContractDataSkillService.build_fallback_ui_actions(user_message, attachment_paths)
 
         if not cls._supports_entity_runtime_skill(skill):
-            return []
-
-        message = (user_message or '').strip()
-        if not message:
             return []
 
         allowed_tables = set(EntityActionRuntimeService.parse_allowed_tables(skill.allowed_tables))
@@ -837,6 +845,17 @@ class AiChatService:
         matched = re.search(r'前\s*(\d+)\s*条', message)
         if matched:
             return max(1, min(int(matched.group(1)), 100))
+        if any(token in message for token in ('å…¨éƒ¨', 'æ‰€æœ‰', 'å…¨é‡')):
+            return 100
+        return 10
+
+    @classmethod
+    def _extract_query_limit(cls, message: str) -> int:
+        matched = re.search(r'前\s*(\d+)\s*条', message)
+        if matched:
+            return max(1, min(int(matched.group(1)), 100))
+        if any(token in message for token in ('全部', '所有', '全量')):
+            return 100
         return 10
 
     @classmethod
@@ -911,6 +930,68 @@ class AiChatService:
         return EntityActionRuntimeService.build_delete_action(table_name, filters, matched_count, preview_rows)
 
     @classmethod
+    async def _build_update_followup_action(
+        cls,
+        query_db: AsyncSession,
+        skill: AiSkillModel | None,
+        session_id: str | None,
+        user_message: str,
+    ) -> dict[str, Any] | None:
+        if not session_id or not skill or not cls._supports_entity_runtime_skill(skill):
+            return None
+
+        allowed_tables = set(EntityActionRuntimeService.parse_allowed_tables(skill.allowed_tables))
+        if not allowed_tables:
+            return None
+
+        messages = await AiChatRuntimeDao.list_messages_by_session_id(query_db, session_id)
+        if not messages:
+            return None
+
+        for message in reversed(messages[-8:]):
+            metrics = getattr(message, 'metrics', None)
+            if not isinstance(metrics, dict):
+                continue
+
+            raw_ui_actions = cls._read_metric_list(metrics, 'ui_actions', 'uiActions')
+            if not isinstance(raw_ui_actions, list):
+                continue
+
+            for item in raw_ui_actions:
+                if not isinstance(item, dict):
+                    continue
+                table_name = str(item.get('table_name') or item.get('tableName') or '').strip()
+                if not table_name or table_name not in allowed_tables:
+                    continue
+                if item.get('action_kind') not in (None, 'query') and item.get('actionKind') not in (None, 'query'):
+                    continue
+                update_action = EntityActionRuntimeService.build_update_action_from_query_action(item)
+                if update_action:
+                    return update_action
+
+        return None
+
+    @classmethod
+    def _read_metric_list(cls, metrics: dict[str, Any] | None, *keys: str) -> list[dict[str, Any]] | None:
+        if not isinstance(metrics, dict):
+            return None
+        for key in keys:
+            value = metrics.get(key)
+            if isinstance(value, list):
+                return value
+        return None
+
+    @classmethod
+    def _read_metric_object(cls, metrics: dict[str, Any] | None, *keys: str) -> dict[str, Any] | None:
+        if not isinstance(metrics, dict):
+            return None
+        for key in keys:
+            value = metrics.get(key)
+            if isinstance(value, dict):
+                return value
+        return None
+
+    @classmethod
     async def _persist_completion(
         cls,
         query_db: AsyncSession,
@@ -927,10 +1008,13 @@ class AiChatService:
         error: str | None = None,
         skill: AiSkillModel | None = None,
         ui_actions: list[dict[str, Any]] | None = None,
+        interaction: dict[str, Any] | None = None,
     ) -> None:
         persisted_metrics = dict(metrics or {})
         if ui_actions:
             persisted_metrics['uiActions'] = ui_actions
+        if interaction:
+            persisted_metrics['interaction'] = interaction
 
         if full_response or full_reasoning:
             await cls._add_message(
@@ -1032,6 +1116,7 @@ class AiChatService:
         status = 'completed'
         started_at = time.perf_counter()
         ui_actions: list[dict[str, Any]] = []
+        interaction: dict[str, Any] | None = None
         tagged_reasoning_buffer = ''
         inside_tagged_reasoning = False
         query_db.info['ai_ui_actions'] = []
@@ -1171,6 +1256,9 @@ class AiChatService:
                     [str(item) for item in attachment_paths],
                 )
             ui_actions = cls._enhance_ui_actions(selected_skill, effective_message, ui_actions)
+            interaction = InteractionBuilder.build_from_ui_actions(ui_actions)
+            if interaction:
+                yield json.dumps({'interaction': interaction, 'type': 'interaction'}) + '\n'
             if ui_actions:
                 yield json.dumps({'uiActions': ui_actions, 'type': 'ui_actions'}) + '\n'
 
@@ -1191,6 +1279,8 @@ class AiChatService:
             metrics_payload = {**(final_metrics or {}), 'duration': duration}
             if ui_actions:
                 metrics_payload['uiActions'] = ui_actions
+            if interaction:
+                metrics_payload['interaction'] = interaction
             yield json.dumps({'metrics': metrics_payload, 'type': 'metrics'}) + '\n'
         except Exception as exc:
             status = 'failed'
@@ -1213,6 +1303,7 @@ class AiChatService:
                 error=error_message,
                 skill=selected_skill,
                 ui_actions=ui_actions,
+                interaction=interaction,
             )
             cls._RUN_CANCEL_EVENTS.pop(run_id, None)
 
@@ -1341,13 +1432,17 @@ class AiChatService:
         for item in messages:
             metrics_model = None
             ui_actions = None
+            interaction = None
             attachments = None
             if item.metrics:
                 metrics_model = MessageMetrics(**CamelCaseUtil.transform_result(item.metrics))
-                raw_ui_actions = item.metrics.get('ui_actions') if isinstance(item.metrics, dict) else None
+                raw_ui_actions = cls._read_metric_list(item.metrics, 'ui_actions', 'uiActions')
                 if raw_ui_actions:
                     ui_actions = CamelCaseUtil.transform_result(raw_ui_actions)
-                raw_attachments = item.metrics.get('attachments') if isinstance(item.metrics, dict) else None
+                raw_interaction = cls._read_metric_object(item.metrics, 'interaction')
+                if raw_interaction:
+                    interaction = CamelCaseUtil.transform_result(raw_interaction)
+                raw_attachments = cls._read_metric_list(item.metrics, 'attachments')
                 if raw_attachments:
                     attachments = CamelCaseUtil.transform_result(raw_attachments)
 
@@ -1365,6 +1460,7 @@ class AiChatService:
                     fromHistory=item.from_history,
                     stopAfterToolCall=item.stop_after_tool_call,
                     uiActions=ui_actions,
+                    interaction=interaction,
                 )
             )
 
@@ -1393,6 +1489,105 @@ class AiChatService:
                 agentId=session.agent_id,
             ),
             messages=chat_messages,
+        )
+
+    @classmethod
+    def _build_chat_message_model(cls, item: AiChatMessage) -> ChatMessageModel:
+        metrics_model = None
+        ui_actions = None
+        interaction = None
+        attachments = None
+        if item.metrics:
+            metrics_model = MessageMetrics(**CamelCaseUtil.transform_result(item.metrics))
+            raw_ui_actions = cls._read_metric_list(item.metrics, 'ui_actions', 'uiActions')
+            if raw_ui_actions:
+                ui_actions = CamelCaseUtil.transform_result(raw_ui_actions)
+            raw_interaction = cls._read_metric_object(item.metrics, 'interaction')
+            if raw_interaction:
+                interaction = CamelCaseUtil.transform_result(raw_interaction)
+            raw_attachments = cls._read_metric_list(item.metrics, 'attachments')
+            if raw_attachments:
+                attachments = CamelCaseUtil.transform_result(raw_attachments)
+
+        return ChatMessageModel(
+            id=item.message_id,
+            runId=item.run_id,
+            role=item.role,
+            content=item.content,
+            images=item.images,
+            attachments=attachments,
+            metrics=metrics_model,
+            createdAt=item.created_at,
+            reasoningContent=item.reasoning_content,
+            fromHistory=item.from_history,
+            stopAfterToolCall=item.stop_after_tool_call,
+            uiActions=ui_actions,
+            interaction=interaction,
+        )
+
+    @classmethod
+    async def complete_chat_interaction_services(
+        cls,
+        query_db: AsyncSession,
+        session_id: str,
+        interaction_req: AiChatInteractionCompleteRequestModel,
+    ) -> AiChatInteractionCompleteResultModel:
+        session = await AiChatRuntimeDao.get_session_by_id(query_db, session_id)
+        if not session:
+            raise ServiceException(message='Session not found')
+
+        source_message = None
+        if interaction_req.source_message_id:
+            source_message = await AiChatRuntimeDao.get_message_by_id(query_db, interaction_req.source_message_id)
+
+        if not source_message and interaction_req.source_run_id:
+            turn_messages = await AiChatRuntimeDao.list_messages_by_run_id(
+                query_db, session_id, interaction_req.source_run_id
+            )
+            assistant_messages = [item for item in turn_messages if item.role == 'assistant']
+            source_message = assistant_messages[-1] if assistant_messages else None
+
+        if not source_message or source_message.session_id != session_id:
+            raise ServiceException(message='Source message not found')
+
+        metrics_payload = dict(source_message.metrics or {})
+        metrics_payload['interaction'] = SnakeCaseUtil.transform_result(interaction_req.interaction)
+        await AiChatRuntimeDao.update_message(
+            query_db,
+            source_message.message_pk,
+            {'metrics': metrics_payload},
+        )
+
+        message_count = await AiChatRuntimeDao.get_message_count_by_session_id(query_db, session_id)
+        appended_message = await AiChatRuntimeDao.add_message(
+            query_db,
+            AiChatMessage(
+                message_id=str(uuid.uuid4()),
+                session_id=session_id,
+                user_id=session.user_id,
+                run_id=source_message.run_id,
+                role='assistant',
+                content=interaction_req.assistant_content,
+                images=None,
+                reasoning_content=None,
+                metrics=SnakeCaseUtil.transform_result(
+                    {'uiActions': interaction_req.assistant_ui_actions or []}
+                ),
+                model_id=session.model_id,
+                model_code=session.model_code,
+                provider=session.provider,
+                created_at=datetime.now(),
+                sequence_no=message_count + 1,
+            ),
+        )
+        await AiChatRuntimeDao.update_session(query_db, session_id, {'updated_at': datetime.now()})
+        await query_db.commit()
+        await query_db.refresh(source_message)
+        await query_db.refresh(appended_message)
+
+        return AiChatInteractionCompleteResultModel(
+            sourceMessage=cls._build_chat_message_model(source_message),
+            appendedMessage=cls._build_chat_message_model(appended_message),
         )
 
     @classmethod

@@ -32,6 +32,14 @@ export function delChatMessage(sessionId, messageId) {
   });
 }
 
+export function completeChatInteraction(sessionId, data) {
+  return request({
+    url: "/ai/chat/session/" + sessionId + "/interaction/complete",
+    method: "post",
+    data,
+  });
+}
+
 export function getUserChatConfig() {
   return request({
     url: "/ai/chat/config",

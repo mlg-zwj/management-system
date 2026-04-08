@@ -14,6 +14,8 @@ from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_ai.entity.vo.ai_chat_vo import (
     AiChatAttachmentUploadModel,
     AiChatConfigModel,
+    AiChatInteractionCompleteRequestModel,
+    AiChatInteractionCompleteResultModel,
     AiChatRequestModel,
     AiChatSessionBaseModel,
     AiChatSessionModel,
@@ -98,6 +100,26 @@ async def save_user_chat_config(
     result = await AiChatService.save_ai_chat_config_services(query_db, user_id, ai_chat_config)
     logger.info(result.message)
     return ResponseUtil.success(msg=result.message)
+
+
+@ai_chat_controller.post(
+    '/session/{session_id}/interaction/complete',
+    summary='持久化交互完成状态',
+    description='将已完成的交互状态和后续结果消息写入会话历史',
+    response_model=DataResponseModel[AiChatInteractionCompleteResultModel],
+)
+async def complete_chat_interaction(
+    request: Request,
+    session_id: Annotated[str, Path(description='会话 ID')],
+    interaction_req: AiChatInteractionCompleteRequestModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await AiChatService.complete_chat_interaction_services(
+        query_db,
+        session_id,
+        interaction_req,
+    )
+    return ResponseUtil.success(data=result)
 
 
 @ai_chat_controller.get(

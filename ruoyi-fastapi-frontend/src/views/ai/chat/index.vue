@@ -2,52 +2,101 @@
   <div :class="{ 'is-dark-mode': isDarkMode }" class="app-container chat-container">
     <el-container ref="chatLayoutRef" class="chat-layout">
       <!-- 侧边栏：会话历史 -->
-      <div class="session-sidebar-shell" :style="{ width: `${sidebarWidth}px` }">
+      <div
+        :class="['session-sidebar-shell', { 'is-collapsed': sidebarCollapsed }]"
+        :style="sidebarShellStyle"
+      >
         <el-aside class="session-sidebar">
           <div class="sidebar-header">
-            <el-button
-              type="primary"
-              class="new-chat-btn"
-              icon="Plus"
-              @click="clearChat"
-              >新建对话</el-button
-            >
+            <div class="sidebar-brand-row">
+              <button
+                type="button"
+                class="sidebar-brand"
+                :class="{ 'is-collapsed': sidebarCollapsed }"
+                @click="sidebarCollapsed && toggleSidebarCollapse()"
+              >
+                <span class="sidebar-brand-mark">AI</span>
+                <div v-if="!sidebarCollapsed" class="sidebar-brand-copy">
+                  <div class="sidebar-brand-title">Ai Chat</div>
+                  <div class="sidebar-brand-subtitle">智能会话工作台</div>
+                </div>
+              </button>
+              <button
+                v-if="!sidebarCollapsed"
+                type="button"
+                class="sidebar-toggle-btn"
+                @click="toggleSidebarCollapse"
+                title="折叠侧边栏"
+              >
+                <el-icon><Fold /></el-icon>
+              </button>
+            </div>
+            <div class="sidebar-control-bar" :class="{ 'is-collapsed': sidebarCollapsed }">
+              <button
+                v-if="sidebarCollapsed"
+                type="button"
+                class="sidebar-control-btn is-ghost"
+                title="展开侧边栏"
+                @click="toggleSidebarCollapse"
+              >
+                <el-icon><Expand /></el-icon>
+              </button>
+              <button
+                type="button"
+                class="sidebar-control-btn is-primary"
+                title="开启新对话"
+                @click="clearChat"
+              >
+                <el-icon><Plus /></el-icon>
+                <span v-if="!sidebarCollapsed">开启新对话</span>
+              </button>
+            </div>
           </div>
           <div class="session-list" v-loading="sessionLoading">
-            <div
-              v-for="session in sessionList"
-              :key="session.sessionId"
-              :class="[
-                'session-item',
-                currentSessionId === session.sessionId ? 'active' : '',
-              ]"
-              @click="loadSession(session.sessionId)"
-            >
-              <div class="session-icon">
-                <el-icon><ChatDotRound /></el-icon>
-              </div>
-              <div class="session-info">
-                <div class="session-title">
-                  {{ session.sessionTitle || "新对话" }}
+            <template v-if="!sidebarCollapsed">
+              <div
+                v-for="group in sessionGroups"
+                :key="group.label"
+                class="session-group"
+              >
+                <div class="session-group-label">{{ group.label }}</div>
+                <div
+                  v-for="session in group.items"
+                  :key="session.sessionId"
+                  :class="[
+                    'session-item',
+                    currentSessionId === session.sessionId ? 'active' : '',
+                  ]"
+                  @click="loadSession(session.sessionId)"
+                >
+                  <div class="session-info">
+                    <div class="session-title">
+                      {{ session.sessionTitle || "新对话" }}
+                    </div>
+                  </div>
+                  <el-button
+                    class="delete-btn"
+                    type="danger"
+                    link
+                    icon="Delete"
+                    @click.stop="handleDeleteSession(session.sessionId)"
+                  ></el-button>
                 </div>
               </div>
-              <el-button
-                class="delete-btn"
-                type="danger"
-                link
-                icon="Delete"
-                @click.stop="handleDeleteSession(session.sessionId)"
-              ></el-button>
-            </div>
+            </template>
             <div
-              v-if="sessionList.length === 0 && !sessionLoading"
+              v-if="!sessionList.length && !sessionLoading && !sidebarCollapsed"
               class="empty-session"
             >
               暂无历史对话
             </div>
           </div>
         </el-aside>
-        <div class="sidebar-resizer" @mousedown="startSidebarResize"></div>
+        <div
+          v-if="!sidebarCollapsed"
+          class="sidebar-resizer"
+          @mousedown="startSidebarResize"
+        ></div>
       </div>
 
       <!-- 主区域：对话窗口 -->
@@ -126,9 +175,9 @@
                 <el-avatar
                   v-else-if="msg.role === 'assistant'"
                   :size="40"
-                  class="avatar-ai avatar-ai-text"
+                  class="avatar-ai avatar-ai-icon"
                 >
-                  AI
+                  <svg-icon icon-class="ai-chat" class-name="message-ai-avatar-icon" />
                 </el-avatar>
                 <el-avatar
                   v-else
@@ -187,8 +236,10 @@
                     :content="msg.content"
                     :reasoning-content="msg.reasoningContent"
                     :loading="loading && index === messageList.length - 1"
-                    :ui-actions="getMessageUiActions(msg, index)"
+                    :interaction="getMessageInteraction(msg)"
+                    :ui-actions="getDisplayUiActions(msg)"
                     @action="(payload) => handleMessageAction(payload, index)"
+                    @interaction="(payload) => handleInteractionTrigger(payload, index)"
                   />
                 </div>
                 <div class="message-footer">
@@ -216,6 +267,26 @@
                         @click="handleDeleteMessage(msg)"
                       ></el-button>
                     </el-tooltip>
+                    <div v-if="msg.role === 'assistant'" class="model-info">
+                      <el-tag
+                        size="small"
+                        type="info"
+                        effect="plain"
+                        v-if="currentSessionAgentData?.model"
+                      >
+                        {{ currentSessionAgentData.model.provider }} /
+                        {{ currentSessionAgentData.model.id }}
+                      </el-tag>
+                      <el-tag
+                        size="small"
+                        type="info"
+                        effect="plain"
+                        v-else-if="currentModelInfo"
+                      >
+                        {{ currentModelInfo.provider }} /
+                        {{ currentModelInfo.modelCode }}
+                      </el-tag>
+                    </div>
                     <div
                       v-if="
                         userConfig.metricsDefaultVisible == '0' &&
@@ -259,26 +330,6 @@
                         >推理 {{ msg.metrics.reasoningTokens }} tokens</span
                       >
                     </div>
-                  </div>
-                  <div v-if="msg.role === 'assistant'" class="model-info">
-                    <el-tag
-                      size="small"
-                      type="info"
-                      effect="plain"
-                      v-if="currentSessionAgentData?.model"
-                    >
-                      {{ currentSessionAgentData.model.provider }} /
-                      {{ currentSessionAgentData.model.id }}
-                    </el-tag>
-                    <el-tag
-                      size="small"
-                      type="info"
-                      effect="plain"
-                      v-else-if="currentModelInfo"
-                    >
-                      {{ currentModelInfo.provider }} /
-                      {{ currentModelInfo.modelCode }}
-                    </el-tag>
                   </div>
                 </div>
               </div>
@@ -543,16 +594,80 @@
     </el-dialog>
     <el-dialog
       v-model="entityResultDialogVisible"
-      :title="entityResultDialogTitle"
       width="920px"
+      class="entity-result-dialog"
+      :show-close="false"
       append-to-body
     >
       <div class="project-result-dialog">
+        <div class="entity-result-dialog__header">
+          <span>{{ entityResultDialogTitle }}</span>
+          <el-button
+            link
+            class="entity-result-dialog__close"
+            @click="entityResultDialogVisible = false"
+          >
+            x
+          </el-button>
+        </div>
         <div v-if="entityResultSummary" class="project-result-summary">
           {{ entityResultSummary }}
         </div>
-        <div v-if="isContractEntityResult" class="contract-result-workspace">
-          <div class="contract-result-list">
+        <div v-if="isContractEntityResult" class="contract-result-dialog-body">
+          <div
+            v-if="contractResultRowsNormalized.length > 1"
+            class="contract-result-filter-bar"
+          >
+            <span class="contract-result-filter-bar__label">字段筛选</span>
+            <el-select
+              v-model="contractResultFilterField"
+              class="contract-result-filter-bar__field"
+              placeholder="选择字段"
+              @change="handleContractResultFilterFieldChange"
+            >
+              <el-option
+                v-for="field in contractResultFilterFieldOptions"
+                :key="field.value"
+                :label="field.label"
+                :value="field.value"
+              />
+            </el-select>
+            <el-select
+              v-if="contractResultFilterFieldMeta?.options?.length"
+              v-model="contractResultFilterValue"
+              class="contract-result-filter-bar__value"
+              :placeholder="`请选择${contractResultFilterFieldMeta?.label || '筛选值'}`"
+              clearable
+            >
+              <el-option
+                v-for="option in contractResultFilterFieldMeta?.options || []"
+                :key="`${contractResultFilterFieldMeta?.value}-${option.value}`"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+            <el-input
+              v-else
+              v-model="contractResultFilterValue"
+              class="contract-result-filter-bar__value"
+              :placeholder="`请输入${contractResultFilterFieldMeta?.label || '筛选值'}`"
+              clearable
+              @keyup.enter="applyContractResultFilter"
+            />
+            <el-button type="primary" :loading="entityResultLoading" @click="applyContractResultFilter">
+              筛选查看
+            </el-button>
+            <el-button text :disabled="entityResultLoading" @click="resetContractResultFilter">
+              查看全部
+            </el-button>
+          </div>
+          <div
+            :class="[
+              'contract-result-workspace',
+              { 'is-single': contractResultRowsNormalized.length <= 1 },
+            ]"
+          >
+          <div v-if="contractResultRowsNormalized.length > 1" class="contract-result-list">
             <div
               v-for="item in contractResultRowsNormalized"
               :key="item.key"
@@ -566,10 +681,6 @@
                 </el-tag>
               </div>
               <div class="contract-result-card__name">{{ item.contractName || "未命名合同" }}</div>
-              <div class="contract-result-card__meta">
-                <span>{{ item.supplierName || "未填写供应商" }}</span>
-                <span>{{ formatMoney(item.contractAmount) }}</span>
-              </div>
             </div>
           </div>
 
@@ -587,7 +698,7 @@
                 class="contract-preview-alert"
               />
               <div class="contract-preview-hero">
-                <div>
+                <div class="contract-preview-hero__main">
                   <div class="contract-preview-hero__eyebrow">CONTRACT PREVIEW</div>
                   <div class="contract-preview-hero__title">
                     {{ contractPreviewDetail.contractNo || selectedContractResult.contractNo || "-" }}
@@ -596,9 +707,18 @@
                     {{ contractPreviewDetail.contractName || selectedContractResult.contractName || "未命名合同" }}
                   </div>
                 </div>
-                <el-tag size="large" effect="dark" :type="contractStatusTag(contractPreviewDetail.status)">
-                  {{ contractStatusLabel(contractPreviewDetail.status) }}
-                </el-tag>
+                <div class="contract-preview-hero__side">
+                  <el-tag size="large" effect="dark" :type="contractStatusTag(contractPreviewDetail.status)">
+                    {{ contractStatusLabel(contractPreviewDetail.status) }}
+                  </el-tag>
+                </div>
+                <div class="contract-preview-hero__meta">
+                  <span class="contract-preview-hero__meta-item is-supplier">
+                    <span class="contract-preview-hero__meta-value">
+                      {{ contractPreviewDetail.supplierName || selectedContractResult.supplierName || "-" }}
+                    </span>
+                  </span>
+                </div>
               </div>
 
               <div class="contract-preview-stats">
@@ -631,6 +751,21 @@
                     <el-descriptions-item label="签署日期">{{ formatDate(contractPreviewDetail.signDate) }}</el-descriptions-item>
                     <el-descriptions-item label="创建时间">{{ formatDateTime(contractPreviewDetail.createdAt) }}</el-descriptions-item>
                     <el-descriptions-item label="更新时间">{{ formatDateTime(contractPreviewDetail.updatedAt) }}</el-descriptions-item>
+                    <el-descriptions-item label="附件" :span="2">
+                      <div v-if="contractPreviewAttachments.length" class="contract-preview-attachments">
+                        <button
+                          v-for="(attachment, index) in contractPreviewAttachments"
+                          :key="`${attachment.url || attachment.name || 'attachment'}-${index}`"
+                          type="button"
+                          class="contract-preview-attachment"
+                          @click="openContractPreviewAttachment(attachment)"
+                        >
+                          <el-icon><Paperclip /></el-icon>
+                          <span>{{ attachment.name || "未命名附件" }}</span>
+                        </button>
+                      </div>
+                      <span v-else>-</span>
+                    </el-descriptions-item>
                     <el-descriptions-item label="备注" :span="2">{{ contractPreviewDetail.remark || "-" }}</el-descriptions-item>
                   </el-descriptions>
                 </el-tab-pane>
@@ -693,6 +828,7 @@
               </el-tabs>
             </template>
           </div>
+          </div>
         </div>
         <el-table
           v-else
@@ -727,14 +863,6 @@
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="entityResultDialogVisible = false">关闭</el-button>
-          <el-button
-            v-if="entityResultAction?.actionKind === 'delete' && entityResultAction?.directSubmitLabel"
-            type="danger"
-            @click="handleEntityResultPrimaryAction"
-          >
-            {{ entityResultAction?.directSubmitLabel }}
-          </el-button>
           <el-button
             v-if="entityResultAction?.routePath"
             type="primary"
@@ -742,6 +870,14 @@
           >
             {{ entityResultAction?.openPageLabel || "打开管理页" }}
           </el-button>
+          <el-button
+            v-if="entityResultAction?.actionKind === 'delete' && entityResultAction?.directSubmitLabel"
+            type="danger"
+            @click="handleEntityResultPrimaryAction"
+          >
+            {{ entityResultAction?.directSubmitLabel }}
+          </el-button>
+          <el-button @click="entityResultDialogVisible = false">关闭</el-button>
         </span>
       </template>
     </el-dialog>
@@ -866,6 +1002,7 @@ import {
   delChatSession,
   delChatMessage,
   getChatSession,
+  completeChatInteraction,
   getUserChatConfig,
   saveUserChatConfig,
   cancelChatRun,
@@ -875,11 +1012,13 @@ import request from "@/utils/request";
 import {
   getContract,
   getContractByNo,
+  exportContract,
   listContractChange,
   listPaymentPlan,
   listPaymentRecord,
 } from "@/api/system/contract";
 import { listProject } from "@/api/system/project";
+import { openAttachment, parseAttachmentList } from "@/utils/contractAttachment";
 import { parseTime } from "@/utils/ruoyi";
 import useTagsViewStore from "@/store/modules/tagsView";
 import useUserStore from "@/store/modules/user";
@@ -893,6 +1032,9 @@ import {
   Paperclip,
   Document,
   FolderOpened,
+  Fold,
+  Expand,
+  Plus,
 } from "@element-plus/icons-vue";
 import { v4 as uuidv4 } from "uuid";
 import { useDark, useResizeObserver } from "@vueuse/core";
@@ -906,9 +1048,11 @@ const isDarkMode = useDark();
 const tagsViewStore = useTagsViewStore();
 const userStore = useUserStore();
 const SIDEBAR_WIDTH_STORAGE_KEY = "ai-chat-sidebar-width";
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "ai-chat-sidebar-collapsed";
 const MODEL_ID_STORAGE_KEY = "ai-chat-current-model-id";
 const SIDEBAR_MIN_WIDTH = 190;
 const SIDEBAR_MAX_WIDTH = 340;
+const SIDEBAR_DEFAULT_WIDTH = 262;
 
 function clampSidebarWidth(width) {
   return Math.min(Math.max(width, SIDEBAR_MIN_WIDTH), SIDEBAR_MAX_WIDTH);
@@ -918,7 +1062,11 @@ function getInitialSidebarWidth() {
   const savedWidth = Number(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
   return Number.isFinite(savedWidth) && savedWidth > 0
     ? clampSidebarWidth(savedWidth)
-    : 236;
+    : SIDEBAR_DEFAULT_WIDTH;
+}
+
+function getInitialSidebarCollapsed() {
+  return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "1";
 }
 
 const modelOptions = ref([]);
@@ -950,7 +1098,10 @@ const entityResultSummary = ref("");
 const entityResultRows = ref([]);
 const entityResultColumns = ref([]);
 const entityResultAction = ref(null);
+const entityResultBaseAction = ref(null);
 const entityResultLoading = ref(false);
+const contractResultFilterField = ref("");
+const contractResultFilterValue = ref("");
 const contractPreviewLoading = ref(false);
 const contractPreviewError = ref("");
 const contractPreviewSelectionKey = ref("");
@@ -972,6 +1123,7 @@ const contractPdfImportDialogVisible = ref(false);
 const contractExcelImportDialogVisible = ref(false);
 const contractWorkflowAttachment = ref(null);
 const sidebarWidth = ref(getInitialSidebarWidth());
+const sidebarCollapsed = ref(getInitialSidebarCollapsed());
 let scrollTimeout = null;
 let isResizingSidebar = false;
 const router = useRouter();
@@ -1054,6 +1206,15 @@ const contractResultRowsNormalized = computed(() =>
   entityResultRows.value.map((row) => normalizeContractResultRow(row)).filter((item) => item.key),
 );
 const isContractEntityResult = computed(() => isContractEntityAction(entityResultAction.value));
+const contractResultFilterFieldOptions = computed(() =>
+  buildContractResultFilterFieldOptions(entityResultBaseAction.value || entityResultAction.value),
+);
+const contractResultFilterFieldMeta = computed(
+  () =>
+    contractResultFilterFieldOptions.value.find(
+      (item) => item.value === contractResultFilterField.value,
+    ) || null,
+);
 const selectedContractResult = computed(() => {
   if (!isContractEntityResult.value) {
     return null;
@@ -1078,6 +1239,7 @@ const contractPreviewStats = computed(() => {
     paidAmount: paymentRecords.reduce((sum, item) => sum + Number(item?.paymentAmount || 0), 0),
   };
 });
+const contractPreviewAttachments = computed(() => parseAttachmentList(contractPreviewDetail.value.fileUrl));
 
 function supportsImageInput(model) {
   if (!model) return false;
@@ -1123,6 +1285,13 @@ const currentSessionTitle = computed(() => {
       ?.sessionTitle || "新对话"
   );
 });
+const resolvedSidebarWidth = computed(() =>
+  sidebarCollapsed.value ? 0 : sidebarWidth.value,
+);
+const sidebarShellStyle = computed(() => ({
+  width: `${resolvedSidebarWidth.value}px`,
+}));
+const sessionGroups = computed(() => buildSessionGroups(sessionList.value));
 
 function loadUserConfig() {
   getUserChatConfig().then((res) => {
@@ -1181,6 +1350,39 @@ function formatTime(timeStr) {
   }
 }
 
+function formatSessionGroupLabel(dateLike) {
+  const date = new Date(dateLike);
+  if (Number.isNaN(date.getTime())) {
+    return "更早";
+  }
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffDays = diffMs / (1000 * 60 * 60 * 24);
+  if (diffDays <= 30) {
+    return "";
+  }
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+
+function buildSessionGroups(list = []) {
+  const groups = [];
+  const groupMap = new Map();
+
+  list.forEach((session) => {
+    const label = formatSessionGroupLabel(session.updatedAt || session.createdAt);
+    if (!groupMap.has(label)) {
+      const group = { label, items: [] };
+      groupMap.set(label, group);
+      groups.push(group);
+    }
+    groupMap.get(label).items.push(session);
+  });
+
+  return groups;
+}
+
 function newContractPreview() {
   return {
     id: undefined,
@@ -1194,6 +1396,7 @@ function newContractPreview() {
     status: undefined,
     createdAt: "",
     updatedAt: "",
+    fileUrl: "",
     remark: "",
   };
 }
@@ -1236,8 +1439,212 @@ function normalizeContractResultRow(row = {}) {
     contractAmount: row.contractAmount ?? row.contract_amount,
     signDate: row.signDate ?? row.sign_date,
     status: row.status,
+    fileUrl: row.fileUrl ?? row.file_url ?? "",
     remark: row.remark ?? "",
   };
+}
+
+function buildContractResultFilterFieldOptions(action) {
+  const columns = Array.isArray(action?.tableColumns) ? action.tableColumns : [];
+  const supportedProps = new Set(["contractNo", "contractName", "supplierName", "status"]);
+  return columns
+    .filter((column) => supportedProps.has(column?.prop))
+    .map((column) => ({
+      value: column.prop,
+      label: column.label || column.prop,
+      options: Array.isArray(column.options) ? column.options.map((item) => cloneEntityValue(item)) : [],
+    }));
+}
+
+function resetContractResultFilterState(action = entityResultBaseAction.value || entityResultAction.value) {
+  const fields = buildContractResultFilterFieldOptions(action);
+  contractResultFilterField.value = fields[0]?.value || "";
+  contractResultFilterValue.value = "";
+}
+
+function handleContractResultFilterFieldChange() {
+  contractResultFilterValue.value = "";
+}
+
+function buildContractResultFilterParams(baseParams = {}, field, rawValue) {
+  const nextParams = {
+    ...cloneEntityValue(baseParams || {}),
+    pageNum: 1,
+    pageSize: 10,
+  };
+  ["contractNo", "contractName", "supplierName", "status"].forEach((key) => {
+    delete nextParams[key];
+  });
+  if (field && rawValue !== undefined && rawValue !== null && rawValue !== "") {
+    nextParams[field] = rawValue;
+  }
+  return nextParams;
+}
+
+function resolveContractQueryInteractionField(interaction, option) {
+  const fields = Array.isArray(interaction?.queryFields) ? interaction.queryFields : [];
+  const overrideField = option?.actionOverrides?.selectedQueryField;
+  if (overrideField?.prop) {
+    return cloneEntityValue(overrideField);
+  }
+  const selectedValue = option?.value;
+  return cloneEntityValue(fields.find((item) => item?.prop === selectedValue) || null);
+}
+
+function getContractQueryFieldDisplayValue(field, rawValue) {
+  if (rawValue === undefined || rawValue === null || rawValue === "") {
+    return "";
+  }
+  const option = Array.isArray(field?.options)
+    ? field.options.find((item) => String(item?.value) === String(rawValue))
+    : null;
+  return option?.label || String(rawValue);
+}
+
+function buildContractQueryValueInteraction(interaction, option) {
+  const field = resolveContractQueryInteractionField(interaction, option);
+  if (!field?.prop) {
+    return null;
+  }
+  const fieldLabel = field.label || field.prop;
+  return {
+    type: "form",
+    title: `按${fieldLabel}查询合同`,
+    message: `请输入${fieldLabel}并确认，系统会自动展示合同查询结果。`,
+    riskLevel: "low",
+    schema: [
+      {
+        ...cloneEntityValue(field),
+        required: true,
+      },
+    ],
+    values: {
+      [field.prop]: "",
+    },
+    submitLabel: "确认查询",
+    submitActionMode: "contract-query-submit",
+    submitSourceActionId: option?.sourceActionId || interaction?.querySourceActionId,
+    selectedQueryField: cloneEntityValue(field),
+  };
+}
+
+function buildContractQueryCompletedInteraction(field, rawValue) {
+  const fieldLabel = field?.label || field?.prop || "查询字段";
+  return {
+    type: "preview",
+    title: "已确认查询条件",
+    message: `已按${fieldLabel}生成查询条件，结果已为你准备好。`,
+    riskLevel: "low",
+    schema: [
+      {
+        prop: field?.prop || "value",
+        label: fieldLabel,
+      },
+    ],
+    draftData: {
+      [field?.prop || "value"]: getContractQueryFieldDisplayValue(field, rawValue),
+    },
+    summaryFields: [field?.prop || "value"],
+    options: [],
+  };
+}
+
+function buildContractPromptQueryAction(sourceAction, field, rawValue) {
+  if (!sourceAction?.fetchConfig?.url || !field?.prop) {
+    return null;
+  }
+  const params = buildContractResultFilterParams(
+    sourceAction.fetchConfig?.params,
+    field.prop,
+    rawValue,
+  );
+  return {
+    ...cloneEntityValue(sourceAction),
+    type: "contract_domain_query_result",
+    actionKind: "query",
+    title: "合同管理查询结果",
+    summaryText: `已按${field.label || field.prop}“${getContractQueryFieldDisplayValue(field, rawValue)}”筛选合同数据，可在弹窗查看结果。`,
+    previewRows: [],
+    fetchConfig: {
+      ...(cloneEntityValue(sourceAction.fetchConfig) || {}),
+      params,
+    },
+    routeQuery: {
+      ...(cloneEntityValue(sourceAction.routeQuery) || {}),
+      ...params,
+    },
+    openDialogLabel: sourceAction?.openDialogLabel || "弹窗查看结果",
+    openPageLabel: undefined,
+  };
+}
+
+function appendContractQueryResultMessage(action, field, rawValue) {
+  const fieldLabel = field?.label || field?.prop || "条件";
+  const displayValue = getContractQueryFieldDisplayValue(field, rawValue);
+  messageList.value.push({
+    role: "assistant",
+    content: `已按${fieldLabel}“${displayValue}”为你查询合同数据，下面可直接弹窗查看结果。`,
+    reasoningContent: "",
+    uiActions: [cloneEntityValue(action)],
+    interaction: null,
+  });
+}
+
+async function persistContractQueryInteractionCompletion(messageIndex, interaction, action, assistantContent) {
+  if (!currentSessionId.value) {
+    return null;
+  }
+  const sourceMessage = messageList.value[messageIndex];
+  const payload = {
+    sourceMessageId: sourceMessage?.id,
+    sourceRunId: sourceMessage?.runId,
+    interaction,
+    assistantContent:
+      assistantContent || action?.summaryText || "已确认查询条件，结果已为你准备好。",
+    assistantUiActions: [cloneEntityValue(action)],
+  };
+  const res = await completeChatInteraction(currentSessionId.value, payload);
+  return res?.data || null;
+}
+
+async function applyContractResultFilter() {
+  const baseAction = cloneEntityValue(entityResultBaseAction.value || entityResultAction.value);
+  const fieldMeta = contractResultFilterFieldMeta.value;
+  const filterField = contractResultFilterField.value;
+  const filterValue = contractResultFilterValue.value;
+  if (!baseAction?.fetchConfig?.url || !filterField || !fieldMeta) {
+    proxy.$modal.msgWarning("当前结果暂不支持字段筛选");
+    return;
+  }
+  if (filterValue === undefined || filterValue === null || filterValue === "") {
+    proxy.$modal.msgWarning(`请选择或输入${fieldMeta.label}`);
+    return;
+  }
+
+  baseAction.fetchConfig = {
+    ...(baseAction.fetchConfig || {}),
+    params: buildContractResultFilterParams(baseAction.fetchConfig?.params, filterField, filterValue),
+  };
+  baseAction.routeQuery = {
+    ...(cloneEntityValue(baseAction.routeQuery) || {}),
+    ...baseAction.fetchConfig.params,
+  };
+  baseAction.previewRows = [];
+  baseAction.summaryText = `已按${fieldMeta.label}筛选合同数据，正在为你加载结果。`;
+  await openEntityResultDialog(baseAction, {
+    preserveBaseAction: true,
+    preserveFilter: true,
+  });
+}
+
+async function resetContractResultFilter() {
+  if (!entityResultBaseAction.value) {
+    return;
+  }
+  await openEntityResultDialog(cloneEntityValue(entityResultBaseAction.value), {
+    preserveBaseAction: true,
+    preserveFilter: false,
+  });
 }
 
 function normalizeContractPreview(source = {}) {
@@ -1254,8 +1661,19 @@ function normalizeContractPreview(source = {}) {
     status: source.status,
     createdAt: source.createdAt ?? source.created_at ?? "",
     updatedAt: source.updatedAt ?? source.updated_at ?? "",
+    fileUrl: source.fileUrl ?? source.file_url ?? "",
     remark: source.remark ?? "",
   };
+}
+
+async function openContractPreviewAttachment(attachment) {
+  try {
+    if (!(await openAttachment(attachment))) {
+      proxy.$modal.msgWarning("附件打开失败");
+    }
+  } catch (error) {
+    proxy.$modal.msgWarning(error?.message || "附件打开失败");
+  }
 }
 
 function contractTypeLabel(value) {
@@ -1306,6 +1724,19 @@ function getMessageUiActions(msg) {
       openPageLabel: undefined,
     };
   });
+}
+
+function getMessageInteraction(msg) {
+  return msg?.interaction || msg?.metrics?.interaction || null;
+}
+
+function getDisplayUiActions(msg) {
+  return getMessageInteraction(msg) ? [] : getMessageUiActions(msg);
+}
+
+function buildContractExportFilename(scope) {
+  const scopeText = { page: "按页", selected: "选中", all: "全部" }[scope] || "全部";
+  return `合同列表_${scopeText}_${Date.now()}.xlsx`;
 }
 
 function cloneEntityValue(value) {
@@ -1555,6 +1986,13 @@ watch(sidebarWidth, (newWidth) => {
   );
 });
 
+watch(sidebarCollapsed, (collapsed) => {
+  localStorage.setItem(
+    SIDEBAR_COLLAPSED_STORAGE_KEY,
+    collapsed ? "1" : "0",
+  );
+});
+
 /* function legacyGetSessions() {
   sessionLoading.value = true;
   listChatSession().then((res) => {
@@ -1595,6 +2033,7 @@ function applyPrompt(prompt) {
 }
 
 function startSidebarResize() {
+  if (sidebarCollapsed.value) return;
   isResizingSidebar = true;
   document.body.classList.add("chat-resizing");
 }
@@ -1605,13 +2044,22 @@ function stopSidebarResize() {
 }
 
 function handleSidebarResize(event) {
-  if (!isResizingSidebar) return;
+  if (!isResizingSidebar || sidebarCollapsed.value) return;
   const container = chatLayoutRef.value?.$el ?? chatLayoutRef.value;
   if (!container) return;
 
   const rect = container.getBoundingClientRect();
   const nextWidth = event.clientX - rect.left;
   sidebarWidth.value = clampSidebarWidth(nextWidth);
+}
+
+function toggleSidebarCollapse() {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  if (!sidebarCollapsed.value) {
+    sidebarWidth.value = clampSidebarWidth(sidebarWidth.value || SIDEBAR_DEFAULT_WIDTH);
+  } else {
+    stopSidebarResize();
+  }
 }
 
 /* function legacyHandleDeleteSessionInitial(sessionId) {
@@ -1862,12 +2310,17 @@ async function sendRequest(text, images, attachmentPaths = []) {
             }
           } else if (data.type === "run_info") {
             currentRunId.value = data.run_id;
+          } else if (data.type === "interaction") {
+            messageList.value[aiMsgIndex].interaction = data.interaction || null;
           } else if (data.type === "metrics") {
             messageList.value[aiMsgIndex].metrics = data.metrics;
             if (data.metrics?.uiActions || data.metrics?.ui_actions) {
               messageList.value[aiMsgIndex].uiActions =
                 data.metrics.uiActions || data.metrics.ui_actions || [];
               await maybeAutoOpenWorkflowAction(aiMsgIndex);
+            }
+            if (data.metrics?.interaction) {
+              messageList.value[aiMsgIndex].interaction = data.metrics.interaction;
             }
           } else if (data.type === "ui_actions") {
             messageList.value[aiMsgIndex].uiActions = data.uiActions || [];
@@ -1951,6 +2404,135 @@ async function handleMessageAction(payload, messageIndex) {
   }
 }
 
+function resolveInteractionSourceAction(messageIndex, option = {}) {
+  const message = messageList.value[messageIndex];
+  const actions = getMessageUiActions(message);
+  const sourceActionId = option?.sourceActionId;
+  const sourceAction = sourceActionId
+    ? actions.find((item) => item?.id === sourceActionId)
+    : actions[0];
+  if (!sourceAction) {
+    return null;
+  }
+  if (!option?.actionOverrides) {
+    return sourceAction;
+  }
+  return {
+    ...sourceAction,
+    ...cloneEntityValue(option.actionOverrides || {}),
+    routeQuery: {
+      ...(sourceAction?.routeQuery || {}),
+      ...cloneEntityValue(option?.actionOverrides?.routeQuery || {}),
+    },
+    submitConfig: option?.actionOverrides?.submitConfig
+      ? {
+          ...(sourceAction?.submitConfig || {}),
+          ...cloneEntityValue(option.actionOverrides.submitConfig),
+        }
+      : sourceAction?.submitConfig,
+  };
+}
+
+async function handleInteractionTrigger(payload, messageIndex) {
+  const { interaction, option, values } = payload || {};
+  if (!interaction || !option) {
+    return;
+  }
+
+  const actionMode = option?.actionMode || interaction?.submitActionMode;
+  if (actionMode === "contract-query-field-select") {
+    const nextInteraction = buildContractQueryValueInteraction(interaction, option);
+    if (!nextInteraction) {
+      proxy.$modal.msgWarning("当前查询字段暂不支持自动输入");
+      return;
+    }
+    messageList.value[messageIndex].interaction = nextInteraction;
+    return;
+  }
+
+  if (actionMode === "contract-query-submit") {
+    const field = cloneEntityValue(interaction?.selectedQueryField || {});
+    const rawValue = field?.prop ? values?.[field.prop] : undefined;
+    if (!field?.prop || rawValue === undefined || rawValue === null || rawValue === "") {
+      proxy.$modal.msgWarning(`请输入${field?.label || "查询值"}`);
+      return;
+    }
+    const sourceAction = resolveInteractionSourceAction(messageIndex, {
+      sourceActionId: interaction?.submitSourceActionId || option?.sourceActionId,
+    });
+    if (!sourceAction) {
+      proxy.$modal.msgWarning("当前没有可执行的合同查询配置");
+      return;
+    }
+    const queryAction = buildContractPromptQueryAction(sourceAction, field, rawValue);
+    if (!queryAction) {
+      proxy.$modal.msgWarning("合同查询动作生成失败，请稍后重试");
+      return;
+    }
+    const completedInteraction = buildContractQueryCompletedInteraction(field, rawValue);
+    messageList.value[messageIndex].interaction = completedInteraction;
+    const pendingMessageIndex = messageList.value.length;
+    appendContractQueryResultMessage(queryAction, field, rawValue);
+    const persistedAssistantContent = `已按${field.label || field.prop}“${getContractQueryFieldDisplayValue(field, rawValue)}”为你查询合同数据，下面可直接弹窗查看结果。`;
+    try {
+      const persisted = await persistContractQueryInteractionCompletion(
+        messageIndex,
+        completedInteraction,
+        queryAction,
+        persistedAssistantContent,
+      );
+      if (persisted?.sourceMessage) {
+        messageList.value[messageIndex] = {
+          ...messageList.value[messageIndex],
+          ...persisted.sourceMessage,
+        };
+      }
+      if (persisted?.appendedMessage) {
+        messageList.value[pendingMessageIndex] = {
+          ...messageList.value[pendingMessageIndex],
+          ...persisted.appendedMessage,
+        };
+      }
+    } catch (error) {
+      proxy.$modal.msgWarning("查询结果已展示，但历史状态保存失败，刷新后可能需要重新筛选一次");
+    }
+    await openEntityResultDialog(queryAction);
+    return;
+  }
+
+  if (actionMode === "dismiss") {
+    proxy.$modal.msgSuccess("已取消本次导出");
+    return;
+  }
+
+  if (actionMode === "contract-export") {
+    const exportPayload = cloneEntityValue(option?.actionOverrides?.exportPayload || {});
+    const exportScope = exportPayload.exportScope || option?.value || "all";
+    await exportContract(exportPayload, buildContractExportFilename(exportScope));
+    proxy.$modal.msgSuccess("导出任务已开始，请留意浏览器下载");
+    return;
+  }
+
+  const sourceAction = resolveInteractionSourceAction(messageIndex, option);
+  if (!sourceAction) {
+    proxy.$modal.msgWarning("当前交互没有可执行的动作配置");
+    return;
+  }
+
+  if (interaction?.type === "form" && actionMode === "direct-submit") {
+    await handleDirectEntitySubmit(sourceAction, values || {});
+    return;
+  }
+
+  await handleMessageAction(
+    {
+      action: sourceAction,
+      mode: actionMode,
+    },
+    messageIndex,
+  );
+}
+
 async function submitEntityAction(action, payload) {
   const submitConfig = action?.submitConfig || {};
   const method = (submitConfig.method || "post").toLowerCase();
@@ -1991,8 +2573,8 @@ function resolveActionVerb(actionKind) {
   return "新增";
 }
 
-async function handleDirectEntitySubmit(action) {
-  const payload = buildEntitySubmitPayload(action, action?.draftData || {});
+async function handleDirectEntitySubmit(action, source = action?.draftData || {}) {
+  const payload = buildEntitySubmitPayload(action, source);
   const entityTitle = action?.entityTitle || "数据";
   const actionVerb = resolveActionVerb(action?.actionKind);
   const summary = buildEntityRecordTitle(action, payload);
@@ -2166,11 +2748,12 @@ async function handleEntityResultPrimaryAction() {
   await openEntityManager(entityResultAction.value);
 }
 
-async function loadEntityResultRows(action) {
+async function loadEntityResultRows(action, options = {}) {
   const fetchConfig = action?.fetchConfig;
   if (!fetchConfig?.url) {
     return { rows: [], total: 0 };
   }
+  const { fetchAll = false } = options;
 
   const method = (fetchConfig.method || "get").toLowerCase();
   const requestConfig = {
@@ -2183,12 +2766,31 @@ async function loadEntityResultRows(action) {
     requestConfig.data = fetchConfig.data || {};
   }
 
-  const response = await request(requestConfig);
   const rowsPath = fetchConfig.rowsPath || "rows";
   const totalPath = fetchConfig.totalPath || "total";
+  const response = await request(requestConfig);
+  let rows = Array.isArray(response?.[rowsPath]) ? response[rowsPath] : [];
+  let total = response?.[totalPath] ?? rows.length;
+
+  if (fetchAll && method === "get" && total > rows.length) {
+    const pageNum = Number(requestConfig.params?.pageNum || 1);
+    const pageSize = Number(requestConfig.params?.pageSize || 0);
+    if (pageNum === 1 && pageSize > 0) {
+      const fullResponse = await request({
+        ...requestConfig,
+        params: {
+          ...requestConfig.params,
+          pageSize: total,
+        },
+      });
+      rows = Array.isArray(fullResponse?.[rowsPath]) ? fullResponse[rowsPath] : rows;
+      total = fullResponse?.[totalPath] ?? total;
+    }
+  }
+
   return {
-    rows: response?.[rowsPath] || [],
-    total: response?.[totalPath] ?? 0,
+    rows,
+    total,
   };
 }
 
@@ -2267,7 +2869,14 @@ async function ensureContractPreviewLoaded() {
   await loadContractPreview(target);
 }
 
-async function openEntityResultDialog(action) {
+async function openEntityResultDialog(action, options = {}) {
+  const { preserveBaseAction = false, preserveFilter = false } = options;
+  if (!preserveBaseAction) {
+    entityResultBaseAction.value = cloneEntityValue(action);
+  }
+  if (!preserveFilter) {
+    resetContractResultFilterState(action);
+  }
   entityResultAction.value = action;
   entityResultDialogTitle.value = action?.title || "AI 查询结果";
   entityResultColumns.value = Array.isArray(action?.tableColumns)
@@ -2284,13 +2893,21 @@ async function openEntityResultDialog(action) {
   resetContractPreviewState();
 
   entityResultLoading.value = false;
-  if (!entityResultRows.value.length && action?.fetchConfig?.url) {
+  const shouldFetchDialogRows =
+    Boolean(action?.fetchConfig?.url) &&
+    (isContractEntityAction(action) || !entityResultRows.value.length);
+  if (shouldFetchDialogRows) {
     entityResultLoading.value = true;
     try {
-      const res = await loadEntityResultRows(action);
-      entityResultRows.value = Array.isArray(res.rows)
+      const res = await loadEntityResultRows(action, {
+        fetchAll: isContractEntityAction(action),
+      });
+      const fetchedRows = Array.isArray(res.rows)
         ? res.rows.map((row) => cloneEntityValue(row))
         : [];
+      if (fetchedRows.length || !entityResultRows.value.length) {
+        entityResultRows.value = fetchedRows;
+      }
       const total = res.total ?? entityResultRows.value.length;
       if (action?.actionKind === "delete") {
         entityResultAction.value = {
@@ -2302,9 +2919,19 @@ async function openEntityResultDialog(action) {
               : null,
         };
       }
-      entityResultSummary.value = `${action?.entityTitle || "数据"}管理列表当前匹配 ${total} 条记录，弹窗内展示 ${entityResultRows.value.length} 条。`;
+      if (isContractEntityAction(action)) {
+        const filterLabel = contractResultFilterFieldMeta.value?.label;
+        const filterValue = contractResultFilterValue.value;
+        const filterSummary =
+          filterLabel && filterValue !== undefined && filterValue !== null && filterValue !== ""
+            ? `当前已按${filterLabel}“${filterValue}”筛选，`
+            : "";
+        entityResultSummary.value = `${filterSummary}${action?.entityTitle || "合同"}管理列表当前匹配 ${total} 条记录，弹窗内展示 ${entityResultRows.value.length} 条。可在弹窗顶部继续按合同编号、合同名称、供应商名称或状态筛选。`;
+      } else {
+        entityResultSummary.value = `${action?.entityTitle || "数据"}管理列表当前匹配 ${total} 条记录，弹窗内展示 ${entityResultRows.value.length} 条。`;
+      }
     } catch (error) {
-      entityResultSummary.value = `${action?.entityTitle || "数据"}结果加载失败，请尝试打开管理页面查看。`;
+      entityResultSummary.value = `${action?.entityTitle || "数据"}结果加载失败，请稍后重试。`;
     } finally {
       entityResultLoading.value = false;
     }
@@ -2660,10 +3287,12 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 .chat-container {
   --chat-page-bg-start: #ffffff;
-  --chat-page-bg-end: #fbfcff;
-  --chat-sidebar-bg: rgba(248, 249, 252, 0.92);
-  --chat-sidebar-hover: rgba(64, 158, 255, 0.08);
-  --chat-sidebar-active: rgba(64, 158, 255, 0.12);
+  --chat-page-bg-end: #ffffff;
+  --chat-sidebar-bg: transparent;
+  --chat-sidebar-border: rgba(119, 144, 167, 0.18);
+  --chat-sidebar-hover: rgba(70, 120, 255, 0.08);
+  --chat-sidebar-active: rgba(70, 120, 255, 0.14);
+  --chat-sidebar-pill: rgba(255, 255, 255, 0.76);
   --chat-header-border: rgba(15, 23, 42, 0.06);
   --chat-title-color: #111827;
   --chat-muted-color: #94a3b8;
@@ -2676,7 +3305,22 @@ onBeforeUnmount(() => {
   --chat-shadow-pop: 0 10px 24px rgba(15, 23, 42, 0.08);
   --chat-input-shadow: 0 14px 34px rgba(37, 99, 235, 0.08);
   --chat-input-shadow-focus: 0 16px 40px rgba(37, 99, 235, 0.12);
-  height: calc(100vh - 84px);
+  --chat-brand-title: #2a4ea6;
+  --chat-brand-subtitle: #8090a4;
+  --chat-control-text: #5a6e87;
+  --chat-control-active: #3556b8;
+  --chat-control-soft-bg: rgba(255, 255, 255, 0.92);
+  --chat-control-soft-hover: rgba(88, 117, 187, 0.08);
+  --chat-primary-btn-bg: linear-gradient(135deg, #eff4ff 0%, #e6f0ff 100%);
+  --chat-primary-btn-border: rgba(122, 148, 204, 0.1);
+  --chat-floating-bg: rgba(255, 255, 255, 0.92);
+  --chat-floating-border: rgba(125, 144, 166, 0.22);
+  --chat-session-item-bg: rgba(255, 255, 255, 0.72);
+  --chat-session-separator: rgba(136, 156, 182, 0.18);
+  height: calc(100vh - 64px);
+  height: calc(100dvh - 64px);
+  min-height: calc(100vh - 64px);
+  min-height: calc(100dvh - 64px);
   padding: 0;
   background: linear-gradient(
     180deg,
@@ -2687,23 +3331,37 @@ onBeforeUnmount(() => {
 }
 
 .chat-container.is-dark-mode {
-  --chat-page-bg-start: #111315;
-  --chat-page-bg-end: #16181d;
-  --chat-sidebar-bg: rgba(28, 31, 36, 0.94);
-  --chat-sidebar-hover: rgba(64, 158, 255, 0.14);
-  --chat-sidebar-active: rgba(64, 158, 255, 0.2);
+  --chat-page-bg-start: #10141c;
+  --chat-page-bg-end: #161b24;
+  --chat-sidebar-bg: transparent;
+  --chat-sidebar-border: rgba(255, 255, 255, 0.08);
+  --chat-sidebar-hover: rgba(124, 157, 255, 0.12);
+  --chat-sidebar-active: rgba(124, 157, 255, 0.18);
+  --chat-sidebar-pill: rgba(24, 29, 38, 0.92);
   --chat-header-border: rgba(255, 255, 255, 0.08);
-  --chat-title-color: var(--el-text-color-primary);
-  --chat-muted-color: #8b95a7;
-  --chat-desc-color: var(--el-text-color-regular);
-  --chat-surface-bg: rgba(29, 30, 31, 0.94);
-  --chat-surface-strong: rgba(29, 30, 31, 0.98);
-  --chat-surface-soft: rgba(37, 40, 46, 0.96);
-  --chat-chip-text: var(--el-text-color-primary);
+  --chat-title-color: #f3f6fb;
+  --chat-muted-color: #8f9cb3;
+  --chat-desc-color: #b2bfd5;
+  --chat-surface-bg: rgba(31, 37, 49, 0.92);
+  --chat-surface-strong: rgba(24, 29, 38, 0.96);
+  --chat-surface-soft: rgba(36, 43, 56, 0.96);
+  --chat-chip-text: #f3f6fb;
   --chat-shadow-soft: 0 1px 0 rgba(255, 255, 255, 0.03);
-  --chat-shadow-pop: 0 10px 24px rgba(0, 0, 0, 0.24);
-  --chat-input-shadow: 0 14px 34px rgba(0, 0, 0, 0.22);
-  --chat-input-shadow-focus: 0 16px 40px rgba(0, 0, 0, 0.3);
+  --chat-shadow-pop: 0 10px 24px rgba(0, 0, 0, 0.3);
+  --chat-input-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
+  --chat-input-shadow-focus: 0 16px 40px rgba(0, 0, 0, 0.34);
+  --chat-brand-title: #dce6ff;
+  --chat-brand-subtitle: #8ea0c2;
+  --chat-control-text: #bcc8dd;
+  --chat-control-active: #a9beff;
+  --chat-control-soft-bg: rgba(255, 255, 255, 0.04);
+  --chat-control-soft-hover: rgba(124, 157, 255, 0.14);
+  --chat-primary-btn-bg: linear-gradient(135deg, rgba(83, 110, 182, 0.3) 0%, rgba(72, 98, 166, 0.24) 100%);
+  --chat-primary-btn-border: rgba(151, 177, 255, 0.14);
+  --chat-floating-bg: rgba(24, 29, 38, 0.94);
+  --chat-floating-border: rgba(255, 255, 255, 0.1);
+  --chat-session-item-bg: rgba(255, 255, 255, 0.04);
+  --chat-session-separator: rgba(255, 255, 255, 0.08);
 }
 
 .chat-layout {
@@ -2713,41 +3371,88 @@ onBeforeUnmount(() => {
 }
 
 .project-result-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: min(680px, calc(100vh - 220px));
+
   .project-result-summary {
-    margin-bottom: 14px;
-    padding: 12px 14px;
+    padding: 8px 14px;
     border-radius: 12px;
     background: var(--chat-surface-soft);
     color: var(--chat-desc-color);
     font-size: 13px;
-    line-height: 1.7;
+    line-height: 1.5;
+  }
+
+  .contract-result-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .contract-result-filter-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: rgba(248, 250, 252, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+  }
+
+  .contract-result-filter-bar__label {
+    flex: 0 0 auto;
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+  }
+
+  .contract-result-filter-bar__field {
+    width: 160px;
+  }
+
+  .contract-result-filter-bar__value {
+    width: min(320px, 100%);
   }
 
   .contract-result-workspace {
     display: grid;
-    grid-template-columns: 260px minmax(0, 1fr);
-    gap: 16px;
-    min-height: 520px;
+    grid-template-columns: 232px minmax(0, 1fr);
+    gap: 8px;
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+
+    &.is-single {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .contract-result-list {
-    padding: 8px;
-    border-radius: 18px;
+    padding: 6px;
+    border-radius: 16px;
     background: linear-gradient(180deg, rgba(245, 247, 250, 0.92) 0%, rgba(236, 242, 248, 0.88) 100%);
     border: 1px solid rgba(30, 64, 96, 0.08);
+    height: 100%;
+    min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
 
   .contract-result-card {
-    padding: 14px;
-    border-radius: 16px;
+    padding: 8px 10px;
+    border-radius: 14px;
     background: rgba(255, 255, 255, 0.9);
     border: 1px solid transparent;
     cursor: pointer;
     transition: all 0.2s ease;
 
     & + .contract-result-card {
-      margin-top: 10px;
+      margin-top: 6px;
     }
 
     &:hover {
@@ -2766,35 +3471,34 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
   }
 
   .contract-result-card__no {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
+    line-height: 1.25;
     color: var(--el-text-color-primary);
     word-break: break-all;
   }
 
   .contract-result-card__name {
-    margin-top: 10px;
-    font-size: 13px;
-    color: var(--el-text-color-primary);
-    line-height: 1.5;
-  }
-
-  .contract-result-card__meta {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    margin-top: 10px;
-    color: var(--el-text-color-secondary);
+    margin-top: 4px;
     font-size: 12px;
+    color: var(--el-text-color-primary);
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 
   .contract-preview-panel {
     min-width: 0;
-    padding: 6px 2px 2px;
+    height: 100%;
+    min-height: 0;
+    padding: 2px 0 0;
+    overflow: auto;
   }
 
   .contract-preview-alert {
@@ -2802,16 +3506,30 @@ onBeforeUnmount(() => {
   }
 
   .contract-preview-hero {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 20px 22px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "main side"
+      "meta side";
+    align-items: start;
+    gap: 10px;
+    padding: 14px 16px;
     border-radius: 20px;
     background:
       radial-gradient(circle at top left, rgba(64, 158, 255, 0.16), transparent 44%),
       linear-gradient(135deg, #f7fbff 0%, #edf5ff 100%);
     border: 1px solid rgba(64, 158, 255, 0.18);
+  }
+
+  .contract-preview-hero__main {
+    grid-area: main;
+    min-width: 0;
+  }
+
+  .contract-preview-hero__side {
+    grid-area: side;
+    display: flex;
+    justify-content: flex-end;
   }
 
   .contract-preview-hero__eyebrow {
@@ -2821,25 +3539,53 @@ onBeforeUnmount(() => {
   }
 
   .contract-preview-hero__title {
-    margin-top: 8px;
+    margin-top: 4px;
     font-size: 24px;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.15;
     color: #18324c;
   }
 
   .contract-preview-hero__subtitle {
-    margin-top: 8px;
+    margin-top: 4px;
     font-size: 14px;
     color: #5f7287;
-    line-height: 1.6;
+    line-height: 1.35;
+  }
+
+  .contract-preview-hero__meta {
+    grid-area: meta;
+    display: block;
+    align-items: center;
+    margin-top: 2px;
+    width: 100%;
+  }
+
+  .contract-preview-hero__meta-item {
+    display: block;
+    min-width: 0;
+  }
+
+  .contract-preview-hero__meta-item.is-supplier {
+    text-align: left;
+  }
+
+  .contract-preview-hero__meta-value {
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #274261;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .contract-preview-stats {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
-    margin-top: 16px;
+    margin-top: 10px;
   }
 
   .contract-preview-stat {
@@ -2864,12 +3610,95 @@ onBeforeUnmount(() => {
   }
 
   .contract-preview-tabs {
-    margin-top: 16px;
+    margin-top: 8px;
+
+    :deep(.el-tabs__content) {
+      min-height: 0;
+    }
+
+    :deep(.el-table) {
+      font-size: 12px;
+    }
+
+    :deep(.el-table th.el-table__cell),
+    :deep(.el-table td.el-table__cell) {
+      padding: 7px 0;
+    }
+
+    :deep(.el-table .cell) {
+      line-height: 1.35;
+    }
   }
 
   .contract-preview-descriptions {
+    :deep(.el-descriptions__body) {
+      overflow: hidden;
+      border-radius: 18px;
+      background: var(--chat-surface-strong);
+      border: 1px solid rgba(120, 139, 165, 0.18);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    :deep(.el-descriptions__table) {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+
+    :deep(.el-descriptions__cell) {
+      padding: 0 !important;
+      border-color: rgba(120, 139, 165, 0.16) !important;
+    }
+
     :deep(.el-descriptions__label) {
       width: 112px;
+      padding: 12px 14px !important;
+      background: rgba(109, 142, 199, 0.08) !important;
+      color: var(--chat-desc-color) !important;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    :deep(.el-descriptions__content) {
+      padding: 12px 16px !important;
+      background: var(--chat-surface-strong) !important;
+      color: var(--chat-title-color) !important;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+  }
+
+  .contract-preview-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .contract-preview-attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--el-color-primary);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: color 0.2s ease, opacity 0.2s ease;
+
+    span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    &:hover {
+      color: var(--el-color-primary-dark-2);
     }
   }
 
@@ -2901,12 +3730,81 @@ onBeforeUnmount(() => {
   height: 100%;
   min-width: 0;
   overflow: visible;
+  transition: width 0.28s ease;
+
+  &.is-collapsed {
+    flex-basis: 0;
+
+    .session-sidebar {
+      position: absolute;
+      left: 18px;
+      top: 14px;
+      width: auto;
+      height: auto;
+      padding: 0;
+      background: transparent;
+      border-right: none;
+      overflow: visible;
+      z-index: 30;
+    }
+
+    .sidebar-header {
+      position: static;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 0;
+    }
+
+    .sidebar-brand-row {
+      justify-content: flex-start;
+      gap: 0;
+    }
+
+    .sidebar-brand {
+      width: auto;
+      justify-content: center;
+    }
+
+    .sidebar-control-bar {
+      margin-top: 0;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--chat-floating-bg);
+      border: 1px solid var(--chat-floating-border);
+      box-shadow: 0 10px 22px rgba(113, 133, 160, 0.14);
+      gap: 4px;
+    }
+
+    .sidebar-control-btn {
+      height: 32px;
+      min-width: 32px;
+      padding: 0 10px;
+    }
+
+    .sidebar-control-btn.is-ghost {
+      background: rgba(88, 117, 187, 0.06);
+    }
+
+    .sidebar-control-btn.is-primary {
+      width: 32px;
+      padding: 0;
+      justify-content: center;
+      box-shadow: none;
+    }
+
+    .session-list {
+      display: none;
+    }
+  }
 }
 
 .session-sidebar {
   width: 100%;
   height: 100%;
+  padding: 18px 14px;
   background: var(--chat-sidebar-bg);
+  border-right: none;
   display: block;
   box-shadow: none;
   z-index: 10;
@@ -2929,74 +3827,192 @@ onBeforeUnmount(() => {
     position: sticky;
     top: 0;
     z-index: 2;
-    padding: 14px 0 10px 4px;
-    border-bottom: none;
-    background: var(--chat-sidebar-bg);
+    padding-bottom: 14px;
+    background: transparent;
+  }
 
-    .new-chat-btn {
+  .sidebar-brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .sidebar-brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #5f88ff 0%, #7ab0ff 100%);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    box-shadow: 0 10px 20px rgba(95, 136, 255, 0.2);
+    flex: 0 0 auto;
+  }
+
+  .sidebar-brand-copy {
+    min-width: 0;
+  }
+
+  .sidebar-brand-title {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--chat-brand-title);
+    letter-spacing: 0.01em;
+  }
+
+  .sidebar-brand-subtitle {
+    margin-top: 1px;
+    font-size: 10px;
+    color: var(--chat-brand-subtitle);
+  }
+
+  .sidebar-toggle-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 12px;
+    border: 1px solid rgba(125, 144, 166, 0.24);
+    background: var(--chat-control-soft-bg);
+    color: var(--chat-control-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+      transform 0.2s ease,
+      background-color 0.2s ease,
+      color 0.2s ease,
+      box-shadow 0.2s ease;
+
+    &:hover {
+      transform: translateY(-1px);
+      background: var(--chat-surface-strong);
+      color: var(--chat-control-active);
+      box-shadow: 0 10px 24px rgba(78, 104, 166, 0.12);
+    }
+  }
+
+  .sidebar-control-bar {
+    display: flex;
+    align-items: center;
+    margin-top: 10px;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    gap: 0;
+
+    &.is-collapsed {
+      flex-direction: row;
+    }
+  }
+
+  .sidebar-control-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    min-width: 38px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: var(--chat-control-text);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 0.2s ease,
+      color 0.2s ease,
+      transform 0.2s ease;
+
+    &:hover {
+      transform: translateY(-1px);
+      background: var(--chat-control-soft-hover);
+      color: var(--chat-control-active);
+    }
+
+    &.is-ghost {
+      color: var(--chat-control-text);
+    }
+
+    &.is-primary {
       width: 100%;
-      border-radius: 14px;
-      height: 36px;
-      font-size: 13px;
-      font-weight: 500;
+      justify-content: center;
+      background: var(--chat-primary-btn-bg);
+      color: var(--chat-control-active);
+      box-shadow: inset 0 0 0 1px var(--chat-primary-btn-border);
     }
   }
 
   .session-list {
-    padding: 8px 0 16px 0;
+    margin-top: 8px;
+    padding: 10px 0 14px;
+    border-top: 1px solid var(--chat-session-separator);
+
+    .session-group + .session-group {
+      margin-top: 18px;
+    }
+
+    .session-group-label {
+      padding: 0 12px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--chat-brand-subtitle);
+    }
 
     .session-item {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 12px 40px 12px 16px;
-      margin-bottom: 4px;
+      gap: 8px;
+      padding: 10px 38px 10px 14px;
+      margin-bottom: 5px;
       width: 100%;
       box-sizing: border-box;
-      background-color: transparent;
-      border-radius: 12px;
+      background: var(--chat-session-item-bg);
+      border-radius: 14px;
       cursor: pointer;
-      transition: all 0.2s;
+      transition:
+        transform 0.2s ease,
+        background-color 0.2s ease,
+        box-shadow 0.2s ease;
       position: relative;
-      border: none;
+      border: 1px solid transparent;
 
       &:hover {
+        transform: translateY(-1px);
         background-color: var(--chat-sidebar-hover);
+        box-shadow: 0 14px 24px rgba(129, 146, 173, 0.12);
       }
 
       &.active {
         background-color: var(--chat-sidebar-active);
-
-        .session-icon {
-          color: var(--el-color-primary);
-        }
+        border-color: rgba(79, 118, 219, 0.18);
+        box-shadow: 0 16px 28px rgba(79, 118, 219, 0.14);
 
         .session-title {
-          color: var(--el-color-primary);
+          color: var(--chat-control-active);
         }
-      }
-
-      .chat-container.is-dark-mode & {
-        &.active {
-          // 深色模式下使用更深一点的背景，避免文字看不清
-          background-color: var(--el-color-primary-light-8);
-          border-color: var(--el-color-primary-light-6);
-
-          .session-icon {
-            color: var(--el-color-primary);
-          }
-
-          .session-title {
-            color: var(--el-color-primary);
-          }
-        }
-      }
-
-      .session-icon {
-        color: var(--el-text-color-secondary);
-        display: flex;
-        align-items: center;
-        font-size: 16px;
       }
 
       .session-info {
@@ -3004,8 +4020,8 @@ onBeforeUnmount(() => {
         overflow: hidden;
 
         .session-title {
-          font-size: 14px;
-          line-height: 1.4;
+          font-size: 13px;
+          line-height: 1.35;
           color: var(--el-text-color-primary);
           overflow: hidden;
           text-overflow: ellipsis;
@@ -3056,14 +4072,14 @@ onBeforeUnmount(() => {
     bottom: 0;
     left: 0;
     width: 1px;
-    background-color: var(--el-border-color);
+    background-color: transparent;
     transition:
       background-color 0.2s ease,
       box-shadow 0.2s ease;
   }
 
   &:hover::before {
-    background-color: var(--el-color-primary-light-5);
+    background-color: #8ba8ff;
     box-shadow: 0 0 0 1px rgba(64, 158, 255, 0.16);
   }
 
@@ -3085,7 +4101,7 @@ onBeforeUnmount(() => {
   .chat-header {
     height: 58px;
     background: transparent;
-    border-bottom: 1px solid var(--chat-header-border);
+    border-bottom: none;
     display: flex;
     justify-content: center;
     align-items: center;
@@ -3145,12 +4161,12 @@ onBeforeUnmount(() => {
   .chat-history {
     flex: 1;
     overflow-y: auto;
-    padding: 0 28px 8px;
+    padding: 0 20px 2px;
 
     .chat-content {
       min-height: 100%;
       width: 100%;
-      max-width: 1560px;
+      max-width: 1760px;
       margin: 0 auto;
       padding-top: 12px;
       padding-bottom: 12px;
@@ -3229,7 +4245,7 @@ onBeforeUnmount(() => {
 
     .message-row {
       display: flex;
-      width: min(100%, 1320px);
+      width: min(100%, 1520px);
       margin-bottom: 24px;
       margin-left: auto;
       margin-right: auto;
@@ -3254,14 +4270,20 @@ onBeforeUnmount(() => {
         }
 
         .avatar-ai {
-          background-color: var(--el-color-success);
+          background: linear-gradient(135deg, #5f88ff 0%, #7ab0ff 100%);
+          box-shadow: 0 10px 20px rgba(95, 136, 255, 0.2);
         }
 
-        .avatar-ai-text {
+        .avatar-ai-icon {
           color: #fff;
-          font-size: 13px;
-          font-weight: 700;
-          letter-spacing: 0.08em;
+        }
+
+        .avatar-ai-icon :deep(.message-ai-avatar-icon) {
+          width: 20px;
+          height: 20px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
         }
       }
 
@@ -3312,18 +4334,36 @@ onBeforeUnmount(() => {
           .footer-actions {
             display: flex;
             align-items: center;
-            gap: 10px;
+            flex-wrap: wrap;
+            column-gap: 12px;
+            row-gap: 6px;
+
+            > * {
+              display: inline-flex;
+              align-items: center;
+              margin: 0;
+            }
+
+            :deep(.el-button) {
+              margin: 0;
+              padding: 0 2px;
+            }
           }
 
           .model-info {
-            margin-left: auto;
+            display: inline-flex;
+            align-items: center;
+
+            :deep(.el-tag) {
+              margin: 0;
+            }
           }
         }
       }
 
       &.message-user {
         flex-direction: row-reverse;
-        padding-left: clamp(28px, 4vw, 72px);
+        padding-left: clamp(20px, 3vw, 42px);
 
         .message-avatar {
           margin-left: 12px;
@@ -3446,7 +4486,7 @@ onBeforeUnmount(() => {
       }
 
       &.message-ai {
-        padding-right: clamp(28px, 4vw, 72px);
+        padding-right: clamp(20px, 3vw, 42px);
 
         .message-content-wrapper {
           align-items: stretch;
@@ -3466,7 +4506,7 @@ onBeforeUnmount(() => {
 
   .chat-input-area {
     background: transparent;
-    padding: 12px 28px 18px;
+    padding: 8px 20px 8px;
     border-top: none;
 
     .input-wrapper {
@@ -3691,6 +4731,15 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
+.chat-image-input {
+  position: fixed;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 .chat-config-dialog {
   :deep(.el-dialog__body) {
     padding-top: 10px;
@@ -3707,6 +4756,48 @@ onBeforeUnmount(() => {
   }
 }
 
+:global(.entity-result-dialog .el-dialog) {
+  width: min(920px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+
+:global(.entity-result-dialog .el-dialog__header) {
+  display: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+}
+
+.entity-result-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--el-text-color-primary);
+}
+
+.entity-result-dialog__close {
+  flex: 0 0 auto;
+  min-height: auto;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--el-text-color-secondary);
+}
+
+:global(.entity-result-dialog .el-dialog__body) {
+  padding: 0 8px 8px !important;
+  overflow: hidden;
+}
+
+:global(.entity-result-dialog .el-dialog__footer) {
+  padding-top: 4px !important;
+}
+
 :global(body.chat-resizing) {
   user-select: none;
   cursor: col-resize;
@@ -3714,8 +4805,26 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1200px) {
   .project-result-dialog {
+    height: auto;
+
+    .contract-result-filter-bar__field,
+    .contract-result-filter-bar__value {
+      width: 100%;
+    }
+
     .contract-result-workspace {
       grid-template-columns: 1fr;
+      height: auto;
+    }
+
+    .contract-result-list {
+      height: auto;
+      max-height: 220px;
+    }
+
+    .contract-preview-panel {
+      height: auto;
+      overflow: visible;
     }
 
     .contract-preview-stats,
@@ -3746,7 +4855,7 @@ onBeforeUnmount(() => {
     }
 
     .chat-history {
-      padding: 0 18px 6px;
+      padding: 0 18px 2px;
 
       .message-row {
         width: 100%;
@@ -3762,7 +4871,7 @@ onBeforeUnmount(() => {
     }
 
     .chat-input-area {
-      padding: 10px 16px 16px;
+      padding: 8px 16px 8px;
 
       .input-wrapper {
         max-width: 100%;
@@ -3773,8 +4882,16 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
   .project-result-dialog {
+    .contract-result-filter-bar {
+      align-items: stretch;
+    }
+
     .contract-preview-hero {
-      flex-direction: column;
+      grid-template-columns: 1fr;
+      grid-template-areas:
+        "main"
+        "side"
+        "meta";
     }
 
     .contract-preview-stats,
