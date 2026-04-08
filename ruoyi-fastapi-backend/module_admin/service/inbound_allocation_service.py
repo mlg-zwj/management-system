@@ -29,8 +29,6 @@ class InboundAllocationService:
             bom = await BomDao.get_bom_by_id(db, int(allocation.bom_id))
             if not bom:
                 continue
-            quantity = Decimal(str(allocation.allocated_quantity or 0))
-            bom.allocated_quantity = max(Decimal('0'), Decimal(str(bom.allocated_quantity or 0)) - quantity)
             bom.updated_at = datetime.now()
             if user_id is not None:
                 bom.updated_by = user_id
@@ -106,7 +104,6 @@ class InboundAllocationService:
             if not bom:
                 continue
 
-            bom.allocated_quantity = Decimal(str(bom.allocated_quantity or 0)) + quantity
             bom.updated_at = datetime.now()
             bom.updated_by = user_id
             if bom.id is not None:

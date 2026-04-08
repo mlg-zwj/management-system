@@ -5,53 +5,54 @@ from pydantic.alias_generators import to_camel
 class MobileMaterialOptionQueryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    q: str | None = Field(default=None, description='搜索关键字')
-    limit: int = Field(default=20, description='返回条数')
+    q: str | None = Field(default=None, description='search keyword')
+    limit: int = Field(default=20, description='result limit')
 
 
 class MobileBatchOptionQueryModel(MobileMaterialOptionQueryModel):
-    warehouse: str | None = Field(default=None, description='仓库名称')
-    material_id: int | None = Field(default=None, description='物料ID')
+    warehouse: str | None = Field(default=None, description='warehouse name')
+    material_id: int | None = Field(default=None, description='material id')
 
 
 class MobileRecentRecordQueryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    limit: int = Field(default=10, description='最近单据条数')
+    limit: int = Field(default=10, description='recent record limit')
 
 
 class MobileMaterialInboundDetailSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    material_id: int = Field(description='物料ID')
-    inbound_quantity: float = Field(description='入库数量')
-    unit_price: float | None = Field(default=None, description='单价')
-    remark: str | None = Field(default=None, description='备注')
+    material_id: int = Field(description='material id')
+    inbound_quantity: float = Field(description='inbound quantity')
+    unit_price: float | None = Field(default=None, description='unit price')
+    remark: str | None = Field(default=None, description='remark')
 
 
 class MobileMaterialInboundSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    warehouse: str = Field(description='入库仓库')
-    inbound_date: str | None = Field(default=None, description='入库日期')
-    partner_name: str | None = Field(default=None, description='供应商名称')
-    remark: str | None = Field(default=None, description='备注')
-    detail_list: list[MobileMaterialInboundDetailSaveModel] = Field(default_factory=list, description='入库明细')
+    warehouse: str = Field(description='inbound warehouse')
+    inbound_date: str | None = Field(default=None, description='inbound date')
+    partner_id: int | None = Field(default=None, description='partner id')
+    partner_name: str | None = Field(default=None, description='partner name')
+    remark: str | None = Field(default=None, description='remark')
+    detail_list: list[MobileMaterialInboundDetailSaveModel] = Field(default_factory=list, description='inbound details')
 
 
 class MobileMaterialOutboundDetailSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    batch_id: int = Field(description='批次ID')
-    outbound_quantity: float = Field(description='出库数量')
-    remark: str | None = Field(default=None, description='备注')
+    batch_id: int = Field(description='batch id')
+    outbound_quantity: float = Field(description='outbound quantity')
+    remark: str | None = Field(default=None, description='remark')
 
 
 class MobileMaterialOutboundSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    warehouse: str = Field(description='出库仓库')
-    outbound_date: str | None = Field(default=None, description='出库日期')
-    purpose: str | None = Field(default=None, description='出库用途')
-    remark: str | None = Field(default=None, description='备注')
-    detail_list: list[MobileMaterialOutboundDetailSaveModel] = Field(default_factory=list, description='出库明细')
+    warehouse: str = Field(description='outbound warehouse')
+    outbound_date: str | None = Field(default=None, description='outbound date')
+    purpose: str | None = Field(default=None, description='outbound purpose')
+    remark: str | None = Field(default=None, description='remark')
+    detail_list: list[MobileMaterialOutboundDetailSaveModel] = Field(default_factory=list, description='outbound details')
