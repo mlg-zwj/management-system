@@ -1,7 +1,7 @@
 /*
  Navicat Premium Dump SQL
 
- Source Server         : 123
+ Source Server         : localhost_5432
  Source Server Type    : PostgreSQL
  Source Server Version : 180003 (180003)
  Source Host           : localhost:5432
@@ -12,7 +12,7 @@
  Target Server Version : 180003 (180003)
  File Encoding         : 65001
 
- Date: 08/04/2026 00:36:46
+ Date: 08/04/2026 13:05:53
 */
 
 
@@ -699,6 +699,17 @@ START 1
 CACHE 1;
 
 -- ----------------------------
+-- Sequence structure for repair_order_acceptance_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_acceptance_id_seq5";
+CREATE SEQUENCE "public"."repair_order_acceptance_id_seq5" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
 -- Sequence structure for repair_order_action_log_id_seq
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_action_log_id_seq";
@@ -747,6 +758,17 @@ CACHE 1;
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_action_log_id_seq4";
 CREATE SEQUENCE "public"."repair_order_action_log_id_seq4" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
+-- Sequence structure for repair_order_action_log_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_action_log_id_seq5";
+CREATE SEQUENCE "public"."repair_order_action_log_id_seq5" 
 INCREMENT 1
 MINVALUE  1
 MAXVALUE 9223372036854775807
@@ -820,6 +842,17 @@ START 1
 CACHE 1;
 
 -- ----------------------------
+-- Sequence structure for repair_order_plan_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_plan_id_seq5";
+CREATE SEQUENCE "public"."repair_order_plan_id_seq5" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
 -- Sequence structure for repair_order_progress_id_seq
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_progress_id_seq";
@@ -875,6 +908,17 @@ START 1
 CACHE 1;
 
 -- ----------------------------
+-- Sequence structure for repair_order_progress_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_progress_id_seq5";
+CREATE SEQUENCE "public"."repair_order_progress_id_seq5" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
 -- Sequence structure for repair_order_review_id_seq
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_review_id_seq";
@@ -923,6 +967,17 @@ CACHE 1;
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_review_id_seq4";
 CREATE SEQUENCE "public"."repair_order_review_id_seq4" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
+-- Sequence structure for repair_order_review_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_review_id_seq5";
+CREATE SEQUENCE "public"."repair_order_review_id_seq5" 
 INCREMENT 1
 MINVALUE  1
 MAXVALUE 9223372036854775807
@@ -1606,12 +1661,16 @@ COMMENT ON COLUMN "public"."bom"."allocated_quantity" IS '已分配数量';
 -- ----------------------------
 -- Records of bom
 -- ----------------------------
-INSERT INTO "public"."bom" VALUES (921201, 'BOM-UT-202604-001', 921001, 921101, 920401, '718H钢材', '300x400x80', 50.000, 'KG', 120.000, 0.000, 0, NULL, NULL, '左门板前模仁钢材', '2026-04-02 10:15:00', '2026-04-02 10:15:00', 0, 920104, 920104, 0.000);
-INSERT INTO "public"."bom" VALUES (921203, 'BOM-UT-202604-003', 921001, 921102, 920403, '内六角螺丝M8', 'M8x20', 20.000, 'PCS', 500.000, 0.000, 0, NULL, NULL, '左门板动模仁紧固件', '2026-04-02 10:15:00', '2026-04-02 10:15:00', 0, 920104, 920104, 0.000);
-INSERT INTO "public"."bom" VALUES (921205, 'BOM-UT-202604-005', 921002, 921103, 920401, '718H钢材', '300x400x80', 30.000, 'KG', 120.000, 0.000, 0, NULL, NULL, '右门板滑块A钢材齐套', '2026-04-02 10:15:00', '2026-04-07 20:31:21.982225', 0, 920104, 1, 0.000);
-INSERT INTO "public"."bom" VALUES (921206, 'BOM-UT-202604-006', 921002, 921104, 920403, '内六角螺丝M8', 'M8x20', 30.000, 'PCS', 500.000, 0.000, 0, NULL, NULL, '右门板滑块B紧固件齐套', '2026-04-02 10:15:00', '2026-04-07 20:31:21.982225', 0, 920104, 1, 0.000);
-INSERT INTO "public"."bom" VALUES (921202, 'BOM-UT-202604-002', 921001, 921101, 920402, '导柱D20', 'D20x150', 4.000, 'PCS', 4.000, 0.000, 0, NULL, NULL, '左门板前模仁导柱缺2支', '2026-04-02 10:15:00', '2026-04-07 21:40:25.287461', 0, 920104, 1, 0.000);
-INSERT INTO "public"."bom" VALUES (921204, 'BOM-UT-202604-004', 921001, 921102, 920404, '纯铜电极料', 'Cu-Block', 5.000, 'KG', 5.000, 0.000, 0, NULL, NULL, '左门板动模仁电极料缺2KG', '2026-04-02 10:15:00', '2026-04-07 21:40:25.287461', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921207, 'BOM-M260040-P3-001', 921003, 921105, 920405, '718H预硬钢', '300x200x80', 8.000, 'KG', 25.000, 0.000, 0, NULL, NULL, '????????', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921208, 'BOM-M260040-P3-002', 921003, 921106, 920405, '718H预硬钢', '300x200x80', 7.000, 'KG', 25.000, 0.000, 0, NULL, NULL, '?????????', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921209, 'BOM-M260040-P3-003', 921003, 921107, 920406, '电极铜料', 'Cu-Block', 3.000, 'KG', 2.000, 1.000, 0, NULL, NULL, '?????????2??1KG', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921210, 'BOM-M260040-P3-004', 921003, 921108, 920405, '718H预硬钢', '300x200x80', 4.000, 'KG', 25.000, 0.000, 0, NULL, NULL, '????????', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921211, 'BOM-M260040-P3-005', 921003, 921109, 920407, 'SKD11模块料', '200x120x60', 5.000, 'KG', 4.000, 1.000, 0, NULL, NULL, '????????4??1KG', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921212, 'BOM-M260040-P3-006', 921003, 921110, 920405, '718H预硬钢', '300x200x80', 20.000, 'KG', 25.000, 14.000, 0, NULL, NULL, '?????????', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921214, 'BOM-M260040-P3-008', 921003, 921112, 920407, 'SKD11模块料', '200x120x60', 4.000, 'KG', 4.000, 4.000, 0, NULL, NULL, '??027??????', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921215, 'BOM-M260040-P3-009', 921003, 921113, 920407, 'SKD11模块料', '200x120x60', 3.000, 'KG', 4.000, 3.000, 0, NULL, NULL, '??038??????', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921216, 'BOM-M260040-P3-010', 921003, 921114, 920406, '电极铜料', 'Cu-Block', 2.000, 'KG', 2.000, 2.000, 0, NULL, NULL, '??????????', '2026-04-02 10:18:00', '2026-04-08 10:53:57.724727', 0, 920104, 1, 0.000);
+INSERT INTO "public"."bom" VALUES (921213, 'BOM-M260040-P3-007', 921003, 921111, 920408, '内六角螺丝M8', 'M8x20', 12.000, 'PCS', 12.000, 0.000, 0, NULL, NULL, '????????????', '2026-04-02 10:18:00', '2026-04-08 10:51:39.347559', 0, 920104, 1, 0.000);
 
 -- ----------------------------
 -- Table structure for contract
@@ -1667,7 +1726,7 @@ COMMENT ON TABLE "public"."contract" IS '合同主表';
 -- ----------------------------
 -- Records of contract
 -- ----------------------------
-INSERT INTO "public"."contract" VALUES (920801, 'HT-UT-202604-001', 'UT冰箱门板模具项目合同', 1, 920201, 'UT华东家电客户', 480000.00, '2026-04-01 10:00:00', 2, 1, '2026-04-01 10:00:00', '2026-04-25 00:00:00', '2026-05-15 00:00:00', 1, NULL, 920101, '测试业务员', '2026-04-01 10:00:00', '2026-04-02 09:50:00', 'UT-202604 全流程测试合同', 0);
+INSERT INTO "public"."contract" VALUES (920801, 'H260040', 'UT冰箱门板模具项目合同', 1, 920201, 'UT华东家电客户', 480000.00, '2026-04-01 00:00:00', 2, 1, '2026-04-01 10:00:00', '2026-04-25 00:00:00', '2026-05-15 00:00:00', 1, NULL, 920101, '测试业务员', '2026-04-01 10:00:00', '2026-04-08 10:35:02', 'UT-202604 全流程测试合同', 0);
 
 -- ----------------------------
 -- Table structure for contract_change
@@ -1934,8 +1993,8 @@ CREATE TABLE "public"."delivery_change" (
 -- ----------------------------
 -- Records of delivery_change
 -- ----------------------------
-INSERT INTO "public"."delivery_change" VALUES (1, 'DC202604040001', NULL, NULL, 920901, 'PRJ-UT-202604-001', 'UT冰箱门板试制项目', NULL, NULL, NULL, NULL, NULL, 'amount', NULL, NULL, NULL, '123', NULL, 'draft', NULL, NULL, NULL, 1, '2026-04-04 20:22:12.560172', '2026-04-07 20:00:59.690337', 1, 'project', 'project', 920901, 'PRJ-UT-202604-001', 'UT冰箱门板试制项目', NULL, NULL, NULL, 'purchase,bom', NULL, NULL, 'pending', NULL, NULL, '123', 23.00, '2026-04-04', NULL, NULL, NULL, NULL, 'pending', NULL);
 INSERT INTO "public"."delivery_change" VALUES (2, 'DC202604040002', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 921001, 'M-UT-202604-01', 'UT冰箱左门板模具', 'other', NULL, NULL, NULL, '2131', NULL, 'draft', NULL, NULL, NULL, 1, '2026-04-04 20:24:07.663215', '2026-04-07 20:00:59.690337', 1, 'mold', 'mold', 921001, 'M-UT-202604-01', 'UT冰箱左门板模具', NULL, NULL, NULL, 'assembly,machining', NULL, NULL, 'pending', NULL, NULL, '2131', NULL, NULL, NULL, NULL, NULL, NULL, 'pending', NULL);
+INSERT INTO "public"."delivery_change" VALUES (1, 'DC202604040001', NULL, NULL, 920901, 'M260040', 'UT冰箱门板试制项目', NULL, NULL, NULL, NULL, NULL, 'amount', NULL, NULL, NULL, '123', NULL, 'draft', NULL, NULL, NULL, 1, '2026-04-04 20:22:12.560172', '2026-04-07 20:00:59.690337', 1, 'project', 'project', 920901, 'PRJ-UT-202604-001', 'UT冰箱门板试制项目', NULL, NULL, NULL, 'purchase,bom', NULL, NULL, 'pending', NULL, NULL, '123', 23.00, '2026-04-04', NULL, NULL, NULL, NULL, 'pending', NULL);
 
 -- ----------------------------
 -- Table structure for design_change
@@ -2318,10 +2377,6 @@ COMMENT ON COLUMN "public"."equipment_operation"."updated_by" IS '更新者';
 -- ----------------------------
 -- Records of equipment_operation
 -- ----------------------------
-INSERT INTO "public"."equipment_operation" VALUES (920711, 920701, 920501, 1, 360, 1, 20, 1, '粗加工支持', '2026-04-02 09:42:00', '2026-04-02 09:42:00', 0, 920103, 920103);
-INSERT INTO "public"."equipment_operation" VALUES (920712, 920701, 920502, 1, 240, 1, 15, 1, '精加工支持', '2026-04-02 09:42:00', '2026-04-02 09:42:00', 0, 920103, 920103);
-INSERT INTO "public"."equipment_operation" VALUES (920713, 920702, 920503, 1, 180, 1, 10, 1, 'EDM支持', '2026-04-02 09:42:00', '2026-04-02 09:42:00', 0, 920103, 920103);
-INSERT INTO "public"."equipment_operation" VALUES (920714, 920702, 920501, 0, 0, 1, 0, 0, '不支持粗加工，仅用于映射完整性测试', '2026-04-02 09:42:00', '2026-04-02 09:42:00', 0, 920103, 920103);
 
 -- ----------------------------
 -- Table structure for equipment_time_window
@@ -2604,10 +2659,10 @@ COMMENT ON TABLE "public"."material" IS '物料主数据表';
 -- ----------------------------
 -- Records of material
 -- ----------------------------
-INSERT INTO "public"."material" VALUES (920401, 'MAT-UT-718H', '718H钢材', '钢材', '300x400x80', 'KG', 32.50, 120.000, 20.000, 920202, 'UT精密钢材供应商', '主钢材', 920102, '2026-04-02 09:20:00', '2026-04-02 09:20:00', 0);
-INSERT INTO "public"."material" VALUES (920403, 'MAT-UT-M8', '内六角螺丝M8', '标准件', 'M8x20', 'PCS', 0.80, 500.000, 100.000, 920202, 'UT精密钢材供应商', '螺丝', 920102, '2026-04-02 09:20:00', '2026-04-02 09:20:00', 0);
-INSERT INTO "public"."material" VALUES (920402, 'MAT-UT-D20', '导柱D20', '标准件', 'D20x150', 'PCS', 18.00, 4.000, 4.000, 920202, 'UT精密钢材供应商', '导柱', 920102, '2026-04-02 09:20:00', '2026-04-07 21:40:25', 0);
-INSERT INTO "public"."material" VALUES (920404, 'MAT-UT-CU', '纯铜电极料', '铜材', 'Cu-Block', 'KG', 78.00, 5.000, 5.000, 920202, 'UT精密钢材供应商', '铜料', 920102, '2026-04-02 09:20:00', '2026-04-07 21:40:25', 0);
+INSERT INTO "public"."material" VALUES (920408, 'MAT-M260040-M8', '内六角螺丝M8', '标准件', 'M8x20', 'PCS', 0.85, 12.000, 3.000, 920202, 'UT精密钢材供应商', 'M260040.P3 紧固件', 920102, '2026-04-02 09:21:00', '2026-04-08 10:19:45', 0);
+INSERT INTO "public"."material" VALUES (920405, 'MAT-M260040-718H', '718H预硬钢', '钢材', '300x200x80', 'KG', 36.00, 25.000, 5.000, 920202, 'UT精密钢材供应商', 'M260040.P3 模具钢备料', 920102, '2026-04-02 09:21:00', '2026-04-08 10:53:58', 0);
+INSERT INTO "public"."material" VALUES (920406, 'MAT-M260040-CU', '电极铜料', '铜材', 'Cu-Block', 'KG', 82.00, 2.000, 1.000, 920202, 'UT精密钢材供应商', 'M260040.P3 电极铜料', 920102, '2026-04-02 09:21:00', '2026-04-08 10:53:58', 0);
+INSERT INTO "public"."material" VALUES (920407, 'MAT-M260040-SKD11', 'SKD11模块料', '钢材', '200x120x60', 'KG', 41.50, 4.000, 1.000, 920202, 'UT精密钢材供应商', 'M260040.P3 耐磨件备料', 920102, '2026-04-02 09:21:00', '2026-04-08 10:53:58', 0);
 
 -- ----------------------------
 -- Table structure for material_batch
@@ -2667,12 +2722,10 @@ COMMENT ON TABLE "public"."material_batch" IS '物料批次表';
 -- ----------------------------
 -- Records of material_batch
 -- ----------------------------
-INSERT INTO "public"."material_batch" VALUES (920451, 'OPEN-UT-718H-01', 920401, 'MAT-UT-718H', '718H钢材', '300x400x80', 'KG', 120.000, 120.000, 32.50, 920202, 'UT精密钢材供应商', 'OPEN-718H-01', NULL, NULL, '2026-03-20 00:00:00', NULL, 'UT原材料仓', 'A-01', 'available', '期初库存', '2026-04-02 09:22:00', '2026-04-02 09:22:00');
-INSERT INTO "public"."material_batch" VALUES (920452, 'OPEN-UT-D20-01', 920402, 'MAT-UT-D20', '导柱D20', 'D20x150', 'PCS', 2.000, 2.000, 18.00, 920202, 'UT精密钢材供应商', 'OPEN-D20-01', NULL, NULL, '2026-03-20 00:00:00', NULL, 'UT原材料仓', 'B-01', 'available', '期初库存', '2026-04-02 09:22:00', '2026-04-02 09:22:00');
-INSERT INTO "public"."material_batch" VALUES (920453, 'OPEN-UT-M8-01', 920403, 'MAT-UT-M8', '内六角螺丝M8', 'M8x20', 'PCS', 500.000, 500.000, 0.80, 920202, 'UT精密钢材供应商', 'OPEN-M8-01', NULL, NULL, '2026-03-20 00:00:00', NULL, 'UT原材料仓', 'C-01', 'available', '期初库存', '2026-04-02 09:22:00', '2026-04-02 09:22:00');
-INSERT INTO "public"."material_batch" VALUES (920454, 'OPEN-UT-CU-01', 920404, 'MAT-UT-CU', '纯铜电极料', 'Cu-Block', 'KG', 3.000, 3.000, 78.00, 920202, 'UT精密钢材供应商', 'OPEN-CU-01', NULL, NULL, '2026-03-20 00:00:00', NULL, 'UT原材料仓', 'D-01', 'available', '期初库存', '2026-04-02 09:22:00', '2026-04-02 09:22:00');
-INSERT INTO "public"."material_batch" VALUES (920457, 'IN202604070001-001', 920404, 'MAT-UT-CU', '纯铜电极料', 'Cu-Block', 'KG', 2.000, 2.000, 0.00, 920203, 'UT外协加工厂', NULL, 12, 'IN202604070001', NULL, NULL, 'UT原材料仓', NULL, 'available', NULL, '2026-04-07 21:40:25', NULL);
-INSERT INTO "public"."material_batch" VALUES (920458, 'IN202604070001-002', 920402, 'MAT-UT-D20', '导柱D20', 'D20x150', 'PCS', 2.000, 2.000, 0.00, 920203, 'UT外协加工厂', NULL, 12, 'IN202604070001', NULL, NULL, 'UT原材料仓', NULL, 'available', NULL, '2026-04-07 21:40:25', NULL);
+INSERT INTO "public"."material_batch" VALUES (920455, 'OPEN-M260040-718H-01', 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 25.000, 25.000, 36.00, 920202, 'UT精密钢材供应商', 'M260040-718H-01', NULL, NULL, '2026-03-25 00:00:00', NULL, 'UT原材料仓', 'E-01', 'available', 'M260040.P3 钢材批次', '2026-04-02 09:23:00', '2026-04-08 10:19:45');
+INSERT INTO "public"."material_batch" VALUES (920456, 'OPEN-M260040-CU-01', 920406, 'MAT-M260040-CU', '电极铜料', 'Cu-Block', 'KG', 2.000, 2.000, 82.00, 920202, 'UT精密钢材供应商', 'M260040-CU-01', NULL, NULL, '2026-03-25 00:00:00', NULL, 'UT原材料仓', 'E-02', 'available', 'M260040.P3 铜料批次', '2026-04-02 09:23:00', '2026-04-08 10:19:45');
+INSERT INTO "public"."material_batch" VALUES (920457, 'OPEN-M260040-SKD11-01', 920407, 'MAT-M260040-SKD11', 'SKD11模块料', '200x120x60', 'KG', 4.000, 4.000, 41.50, 920202, 'UT精密钢材供应商', 'M260040-SKD11-01', NULL, NULL, '2026-03-25 00:00:00', NULL, 'UT原材料仓', 'E-03', 'available', 'M260040.P3 耐磨件材料批次', '2026-04-02 09:23:00', '2026-04-08 10:19:45');
+INSERT INTO "public"."material_batch" VALUES (920458, 'OPEN-M260040-M8-01', 920408, 'MAT-M260040-M8', '内六角螺丝M8', 'M8x20', 'PCS', 12.000, 12.000, 0.85, 920202, 'UT精密钢材供应商', 'M260040-M8-01', NULL, NULL, '2026-03-25 00:00:00', NULL, 'UT原材料仓', 'E-04', 'available', 'M260040.P3 紧固件批次', '2026-04-02 09:23:00', '2026-04-08 10:19:45');
 
 -- ----------------------------
 -- Table structure for material_check_detail
@@ -2722,8 +2775,26 @@ COMMENT ON TABLE "public"."material_check_detail" IS '物料齐套检查明细�
 -- ----------------------------
 -- Records of material_check_detail
 -- ----------------------------
-INSERT INTO "public"."material_check_detail" VALUES (62, 50, 'MC20260407203122', 921206, 920403, 'MAT-UT-M8', '内六角螺丝M8', 'M8x20', 'PCS', 30.000, 500.000, 0.000, 1, 921104, 'UT右门板滑块B', NULL, '2026-04-07 20:31:22', NULL);
-INSERT INTO "public"."material_check_detail" VALUES (63, 50, 'MC20260407203122', 921205, 920401, 'MAT-UT-718H', '718H钢材', '300x400x80', 'KG', 30.000, 120.000, 0.000, 1, 921103, 'UT右门板滑块A', NULL, '2026-04-07 20:31:22', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (64, 51, 'MC20260408105123', 921216, 920406, 'MAT-M260040-CU', '电极铜料', 'Cu-Block', 'KG', 2.000, 2.000, 2.000, 0, 921114, '型腔', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (65, 51, 'MC20260408105123', 921215, 920407, 'MAT-M260040-SKD11', 'SKD11模块料', '200x120x60', 'KG', 3.000, 4.000, 3.000, 0, 921113, '斜楔', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (66, 51, 'MC20260408105123', 921214, 920407, 'MAT-M260040-SKD11', 'SKD11模块料', '200x120x60', 'KG', 4.000, 4.000, 4.000, 0, 921112, '斜楔', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (67, 51, 'MC20260408105123', 921213, 920408, 'MAT-M260040-M8', '内六角螺丝M8', 'M8x20', 'PCS', 12.000, 12.000, 0.000, 1, 921111, '斜导柱', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (68, 51, 'MC20260408105123', 921212, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 20.000, 25.000, 14.000, 0, 921110, '脱料板', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (69, 51, 'MC20260408105123', 921211, 920407, 'MAT-M260040-SKD11', 'SKD11模块料', '200x120x60', 'KG', 5.000, 4.000, 1.000, 0, 921109, '凸模', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (70, 51, 'MC20260408105123', 921210, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 4.000, 25.000, 0.000, 1, 921108, '嵌件', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (71, 51, 'MC20260408105123', 921209, 920406, 'MAT-M260040-CU', '电极铜料', 'Cu-Block', 'KG', 3.000, 2.000, 1.000, 0, 921107, '冲头', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (72, 51, 'MC20260408105123', 921208, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 7.000, 25.000, 0.000, 1, 921106, '成型块', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (73, 51, 'MC20260408105123', 921207, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 8.000, 25.000, 0.000, 1, 921105, '凹模', NULL, '2026-04-08 10:51:24', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (74, 52, 'MC20260408105139', 921216, 920406, 'MAT-M260040-CU', '电极铜料', 'Cu-Block', 'KG', 2.000, 2.000, 2.000, 0, 921114, '型腔', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (75, 52, 'MC20260408105139', 921215, 920407, 'MAT-M260040-SKD11', 'SKD11模块料', '200x120x60', 'KG', 3.000, 4.000, 3.000, 0, 921113, '斜楔', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (76, 52, 'MC20260408105139', 921214, 920407, 'MAT-M260040-SKD11', 'SKD11模块料', '200x120x60', 'KG', 4.000, 4.000, 4.000, 0, 921112, '斜楔', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (77, 52, 'MC20260408105139', 921213, 920408, 'MAT-M260040-M8', '内六角螺丝M8', 'M8x20', 'PCS', 12.000, 12.000, 0.000, 1, 921111, '斜导柱', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (78, 52, 'MC20260408105139', 921212, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 20.000, 25.000, 14.000, 0, 921110, '脱料板', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (79, 52, 'MC20260408105139', 921211, 920407, 'MAT-M260040-SKD11', 'SKD11模块料', '200x120x60', 'KG', 5.000, 4.000, 1.000, 0, 921109, '凸模', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (80, 52, 'MC20260408105139', 921210, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 4.000, 25.000, 0.000, 1, 921108, '嵌件', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (81, 52, 'MC20260408105139', 921209, 920406, 'MAT-M260040-CU', '电极铜料', 'Cu-Block', 'KG', 3.000, 2.000, 1.000, 0, 921107, '冲头', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (82, 52, 'MC20260408105139', 921208, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 7.000, 25.000, 0.000, 1, 921106, '成型块', NULL, '2026-04-08 10:51:40', NULL);
+INSERT INTO "public"."material_check_detail" VALUES (83, 52, 'MC20260408105139', 921207, 920405, 'MAT-M260040-718H', '718H预硬钢', '300x200x80', 'KG', 8.000, 25.000, 0.000, 1, 921105, '凹模', NULL, '2026-04-08 10:51:40', NULL);
 
 -- ----------------------------
 -- Table structure for material_check_record
@@ -2783,7 +2854,8 @@ COMMENT ON TABLE "public"."material_check_record" IS '物料齐套检查记录�
 -- ----------------------------
 -- Records of material_check_record
 -- ----------------------------
-INSERT INTO "public"."material_check_record" VALUES (50, 'MC20260407203122', 921002, 'M-UT-202604-02', 'UT冰箱右门板模具', NULL, NULL, NULL, 2, 2, 0, 100.00, 1, 1, 1, '超级管理员', '2026-04-07 20:31:22', NULL, '2026-04-07 20:31:22', '2026-04-07 20:31:22', 0, 1, NULL);
+INSERT INTO "public"."material_check_record" VALUES (51, 'MC20260408105123', 921003, 'M260040.P3', 'M260040.P3零件模具', NULL, NULL, NULL, 10, 4, 6, 40.00, 1, 0, 1, '超级管理员', '2026-04-08 10:51:24', NULL, '2026-04-08 10:51:24', '2026-04-08 10:51:24', 0, 1, NULL);
+INSERT INTO "public"."material_check_record" VALUES (52, 'MC20260408105139', 921003, 'M260040.P3', 'M260040.P3零件模具', NULL, NULL, NULL, 10, 4, 6, 40.00, 1, 0, 1, '超级管理员', '2026-04-08 10:51:40', NULL, '2026-04-08 10:51:40', '2026-04-08 10:51:40', 0, 1, NULL);
 
 -- ----------------------------
 -- Table structure for material_inbound
@@ -2841,7 +2913,6 @@ COMMENT ON TABLE "public"."material_inbound" IS '物料入库单表';
 -- ----------------------------
 -- Records of material_inbound
 -- ----------------------------
-INSERT INTO "public"."material_inbound" VALUES (12, 'IN202604070001', 12, 'PO20260407213956', 920203, 'UT外协加工厂', 1, 4.000, 0.00, 1, '2026-04-07 21:40:19', 'UT原材料仓', 1, '超级管理员', '2026-04-07 21:40:27', 1, NULL, '2026-04-07 21:40:19', '2026-04-07 21:40:27', 0, 1, 1);
 
 -- ----------------------------
 -- Table structure for material_inbound_detail
@@ -2909,8 +2980,6 @@ COMMENT ON TABLE "public"."material_inbound_detail" IS '物料入库明细表';
 -- ----------------------------
 -- Records of material_inbound_detail
 -- ----------------------------
-INSERT INTO "public"."material_inbound_detail" VALUES (20, 12, 'IN202604070001', 25, 35, 920404, 'MAT-UT-CU', '纯铜电极料', 'Cu-Block', 'KG', 2.000, 2.000, NULL, NULL, 0.00, 0.00, 'IN202604070001-001', 921001, 'M-UT-202604-01', 921102, 'UT左门板动模仁', NULL, NULL, NULL, NULL, '2026-04-07 21:40:25', NULL);
-INSERT INTO "public"."material_inbound_detail" VALUES (21, 12, 'IN202604070001', 26, 36, 920402, 'MAT-UT-D20', '导柱D20', 'D20x150', 'PCS', 2.000, 2.000, NULL, NULL, 0.00, 0.00, 'IN202604070001-002', 921001, 'M-UT-202604-01', 921101, 'UT左门板前模仁', NULL, NULL, NULL, NULL, '2026-04-07 21:40:25', NULL);
 
 -- ----------------------------
 -- Table structure for md_equipment_type
@@ -3110,8 +3179,7 @@ COMMENT ON TABLE "public"."mold" IS '模具表';
 -- ----------------------------
 -- Records of mold
 -- ----------------------------
-INSERT INTO "public"."mold" VALUES (921001, 'M-UT-202604-01', 'UT冰箱左门板模具', 920901, '注塑模', 1, '718H', 580.00, '1200x800x650', 'DWG-UT-L-01', 'A', 1, 0, 1, 0, '2026-04-07 21:40:19', NULL, 'machining', '2026-04-06 09:00:00', '2026-04-28 18:00:00', NULL, NULL, 3, 3, 0, 0, NULL, NULL, NULL, NULL, '主线模具，先缺料后采购', '2026-04-02 10:05:00', '2026-04-08 00:29:58', 0, 920104, 1, 'PRJ-UT-202604-001', 0, 0, NULL, NULL, NULL);
-INSERT INTO "public"."mold" VALUES (921002, 'M-UT-202604-02', 'UT冰箱右门板模具', 920901, '注塑模', 1, '718H', 560.00, '1180x780x640', 'DWG-UT-R-01', 'A', 1, 0, 1, 0, '2026-04-02 10:00:00', NULL, 'designing', '2026-04-06 09:00:00', '2026-04-30 18:00:00', '2026-04-07 21:22:57', NULL, 2, 2, 1, 0, NULL, NULL, NULL, NULL, '异常分支模具，直接可排产', '2026-04-02 10:05:00', '2026-04-07 22:51:35', 0, 920104, 1, 'PRJ-UT-202604-001', 2, 1, '2026-04-07 21:22:43.737374', '11', NULL);
+INSERT INTO "public"."mold" VALUES (921003, 'M260040.P3', 'M260040.P3零件模具', 920901, '注塑模', 1, '718H', 420.00, '900x650x520', 'DWG-M260040-P3-01', 'A', 1, 0, 0, 0, NULL, NULL, 'designing', '2026-04-08 09:00:00', '2026-04-10 18:00:00', NULL, NULL, 1, 0, 0, 0, NULL, NULL, NULL, NULL, '在现有项目下补充 M260040.P3 零件与工序样例数据', '2026-04-02 10:12:00', '2026-04-08 12:09:38', 0, 920104, 1, 'M260040', 0, 0, NULL, NULL, NULL);
 
 -- ----------------------------
 -- Table structure for mold_amount
@@ -3202,9 +3270,10 @@ COMMENT ON TABLE "public"."operation" IS '工序表';
 -- ----------------------------
 -- Records of operation
 -- ----------------------------
-INSERT INTO "public"."operation" VALUES (920501, 'OP-UT-001', '粗加工', NULL, 6.00, 0, 'CNC工位', 'EQ-UT-CNC-01', '尺寸留量控制', 'UT测试用粗加工工序', '2026-04-02 09:30:00', '2026-04-02 09:30:00', 0, NULL);
-INSERT INTO "public"."operation" VALUES (920502, 'OP-UT-002', '精加工', NULL, 4.00, 0, 'CNC精修工位', 'EQ-UT-CNC-01', '终尺寸控制', 'UT测试用精加工工序', '2026-04-02 09:30:00', '2026-04-02 09:30:00', 0, NULL);
-INSERT INTO "public"."operation" VALUES (920503, 'OP-UT-003', 'EDM放电', NULL, 3.00, 0, 'EDM工位', 'EQ-UT-EDM-01', '放电面纹控制', 'UT测试用放电工序', '2026-04-02 09:30:00', '2026-04-02 09:30:00', 0, NULL);
+INSERT INTO "public"."operation" VALUES (920504, 'OP-UT-004', 'CNC开粗', NULL, 4.00, 0, 'CNC工位', 'EQ-UT-CNC-01', '粗加工余量控制', 'UT P3 零件 CNC 开粗', '2026-04-02 09:31:00', '2026-04-02 09:31:00', 0, NULL);
+INSERT INTO "public"."operation" VALUES (920505, 'OP-UT-005', 'CNC精铣', NULL, 6.00, 0, 'CNC精修工位', 'EQ-UT-CNC-01', '精加工尺寸控制', 'UT P3 零件 CNC 精铣', '2026-04-02 09:31:00', '2026-04-02 09:31:00', 0, NULL);
+INSERT INTO "public"."operation" VALUES (920506, 'OP-UT-006', '大水磨', NULL, 3.00, 0, '大水磨工位', NULL, '磨削平面精度控制', 'UT P3 零件大水磨', '2026-04-02 09:31:00', '2026-04-02 09:31:00', 0, NULL);
+INSERT INTO "public"."operation" VALUES (920507, 'OP-UT-007', '小磨床', NULL, 2.00, 0, '小磨床工位', NULL, '小磨床精修控制', 'UT P3 零件小磨床', '2026-04-02 09:31:00', '2026-04-02 09:31:00', 0, NULL);
 
 -- ----------------------------
 -- Table structure for operation_price_rule
@@ -3489,10 +3558,16 @@ COMMENT ON TABLE "public"."part" IS '零件表';
 -- ----------------------------
 -- Records of part
 -- ----------------------------
-INSERT INTO "public"."part" VALUES (921102, 'PART-UT-202604-02', 'UT左门板动模仁', 921001, '920601', 'UT镶件标准工艺', '模仁', '718H', 39.00, '280x210x75', 'P-DWG-UT-L-02', 'A', 'HRC48', '氮化', '2026-04-02 10:10:00', '2026-04-08 00:29:58', 280.00, 210.00, 75.00, 5, 3, 'machining', 0, 920104, 1, 'M-UT-202604-01');
-INSERT INTO "public"."part" VALUES (921103, 'PART-UT-202604-03', 'UT右门板滑块A', 921002, '920602', 'UT滑块标准工艺', '滑块', '718H', 18.00, '180x80x60', 'P-DWG-UT-R-01', 'A', 'HRC50', '抛光', '2026-04-02 10:10:00', '2026-04-07 22:51:34', 180.00, 80.00, 60.00, 1, 0, 'pending', 0, 920104, 920104, 'M-UT-202604-02');
-INSERT INTO "public"."part" VALUES (921104, 'PART-UT-202604-04', 'UT右门板滑块B', 921002, '920602', 'UT滑块标准工艺', '滑块', '718H', 16.50, '170x78x55', 'P-DWG-UT-R-02', 'A', 'HRC50', '抛光', '2026-04-02 10:10:00', '2026-04-07 22:51:34', 170.00, 78.00, 55.00, 1, 0, 'pending', 0, 920104, 920104, 'M-UT-202604-02');
-INSERT INTO "public"."part" VALUES (921101, 'PART-UT-202604-01', 'UT左门板前模仁', 921001, '920601', 'UT镶件标准工艺', '模仁', '718H', 42.50, '300x220x80', 'P-DWG-UT-L-01', 'A', 'HRC48', '氮化', '2026-04-02 10:10:00', '2026-04-07 22:51:35', 300.00, 220.00, 80.00, 2, 0, 'pending', 0, 920104, 1, 'M-UT-202604-01');
+INSERT INTO "public"."part" VALUES (921105, 'M260040.P3-凹模-053', '凹模', 921003, '920603', 'M260040.P3-凹模-053工艺', '成型件', '718H', 18.00, '144x81x30', 'P-DWG-M260040-P3-01', 'A', 'HRC56', NULL, '2026-04-02 10:15:00', '2026-04-02 10:15:00', 144.00, 81.00, 30.00, 1, 0, 'pending', 0, 920104, 920104, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921106, 'M260040.P3-成型块-042', '成型块', 921003, '920604', 'M260040.P3-成型块-042工艺', '成型件', '718H', 22.00, '107x62x75', 'P-DWG-M260040-P3-02', 'A', 'HRC51', NULL, '2026-04-02 10:15:00', '2026-04-02 10:15:00', 107.00, 62.00, 75.00, 1, 0, 'pending', 0, 920104, 920104, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921112, 'M260040.P3-斜楔-027', '斜楔', 921003, '920610', 'M260040.P3-斜楔-027工艺', '滑动件', '718H', 14.00, '113x100x72', 'P-DWG-M260040-P3-08', 'A', 'HRC49', NULL, '2026-04-02 10:15:00', '2026-04-02 10:15:00', 113.00, 100.00, 72.00, 1, 0, 'pending', 0, 920104, 920104, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921108, 'M260040.P3-嵌件-016', '嵌件', 921003, '920606', 'M260040.P3-嵌件-016工艺', '镶件', '718H', 8.00, '27x31x45', 'P-DWG-M260040-P3-04', 'A', 'HRC57', NULL, '2026-04-02 10:15:00', '2026-04-08 13:02:43', 27.00, 31.00, 45.00, 6, 0, 'pending', 0, 920104, 1, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921107, 'M260040.P3-冲头-031', '冲头', 921003, '920605', 'M260040.P3-冲头-031工艺', '成型件', '718H', 19.00, '105x101x24', 'P-DWG-M260040-P3-03', 'A', 'HRC60', NULL, '2026-04-02 10:15:00', '2026-04-08 13:02:48', 105.00, 101.00, 24.00, 2, 0, 'pending', 0, 920104, 1, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921114, 'M260040.P3-型腔-005', '型腔', 921003, '920612', 'M260040.P3-型腔-005工艺', '成型件', '718H', 16.00, '187x122x41', 'P-DWG-M260040-P3-10', 'A', 'HRC55', NULL, '2026-04-02 10:15:00', '2026-04-08 13:02:22', 187.00, 122.00, 41.00, 3, 0, 'pending', 0, 920104, 1, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921113, 'M260040.P3-斜楔-038', '斜楔', 921003, '920611', 'M260040.P3-斜楔-038工艺', '滑动件', '718H', 14.50, '122x106x32', 'P-DWG-M260040-P3-09', 'A', 'HRC51', NULL, '2026-04-02 10:15:00', '2026-04-08 13:02:26', 122.00, 106.00, 32.00, 5, 0, 'pending', 0, 920104, 1, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921111, 'M260040.P3-斜导柱-056', '斜导柱', 921003, '920609', 'M260040.P3-斜导柱-056工艺', '滑动件', '718H', 15.00, '124x93x56', 'P-DWG-M260040-P3-07', 'A', 'HRC51', NULL, '2026-04-02 10:15:00', '2026-04-08 13:02:32', 124.00, 93.00, 56.00, 5, 0, 'pending', 0, 920104, 1, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921110, 'M260040.P3-脱料板-068', '脱料板', 921003, '920608', 'M260040.P3-脱料板-068工艺', '模板', '718H', 48.00, '369x287x139', 'P-DWG-M260040-P3-06', 'A', 'HRC44', NULL, '2026-04-02 10:15:00', '2026-04-08 13:02:35', 369.00, 287.00, 139.00, 3, 0, 'pending', 0, 920104, 1, 'M260040.P3');
+INSERT INTO "public"."part" VALUES (921109, 'M260040.P3-凸模-055', '凸模', 921003, '920607', 'M260040.P3-凸模-055工艺', '成型件', '718H', 17.00, '81x123x51', 'P-DWG-M260040-P3-05', 'A', 'HRC55', NULL, '2026-04-02 10:15:00', '2026-04-08 13:02:40', 81.00, 123.00, 51.00, 10, 0, 'pending', 0, 920104, 1, 'M260040.P3');
 
 -- ----------------------------
 -- Table structure for part_check_detail
@@ -3715,8 +3790,16 @@ COMMENT ON TABLE "public"."process" IS '工艺表';
 -- ----------------------------
 -- Records of process
 -- ----------------------------
-INSERT INTO "public"."process" VALUES (920601, 'PR-UT-001', 'UT镶件标准工艺', 1, 'V1.0', 10.00, '粗加工 -> 精加工', '2026-04-02 09:35:00', '2026-04-02 09:35:00', 0);
-INSERT INTO "public"."process" VALUES (920602, 'PR-UT-002', 'UT滑块标准工艺', 1, 'V1.0', 8.00, '粗加工 -> EDM放电', '2026-04-02 09:35:00', '2026-04-02 09:35:00', 0);
+INSERT INTO "public"."process" VALUES (920603, 'PR-M260040-P3-001', 'M260040.P3-凹模-053工艺', 0, 'V1.0', 4.00, 'CNC开粗 -> CNC精铣 -> 大水磨 -> 小磨床', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920604, 'PR-M260040-P3-002', 'M260040.P3-成型块-042工艺', 0, 'V1.0', 19.20, '小磨床 -> 大水磨 -> CNC精铣 -> CNC开粗', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920605, 'PR-M260040-P3-003', 'M260040.P3-冲头-031工艺', 0, 'V1.0', 21.60, '小磨床 -> 大水磨 -> CNC开粗 -> CNC精铣', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920606, 'PR-M260040-P3-004', 'M260040.P3-嵌件-016工艺', 0, 'V1.0', 14.50, '小磨床 -> CNC开粗 -> 大水磨 -> CNC精铣', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920607, 'PR-M260040-P3-005', 'M260040.P3-凸模-055工艺', 0, 'V1.0', 13.30, '小磨床 -> 大水磨 -> CNC精铣 -> CNC开粗', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920608, 'PR-M260040-P3-006', 'M260040.P3-脱料板-068工艺', 0, 'V1.0', 16.50, '小磨床 -> 大水磨 -> CNC开粗 -> CNC精铣', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920609, 'PR-M260040-P3-007', 'M260040.P3-斜导柱-056工艺', 0, 'V1.0', 23.80, '小磨床 -> 大水磨 -> CNC精铣 -> CNC开粗', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920610, 'PR-M260040-P3-008', 'M260040.P3-斜楔-027工艺', 0, 'V1.0', 16.50, '小磨床 -> 大水磨 -> CNC精铣 -> CNC开粗', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920611, 'PR-M260040-P3-009', 'M260040.P3-斜楔-038工艺', 0, 'V1.0', 16.50, '小磨床 -> CNC开粗 -> 大水磨 -> CNC精铣', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
+INSERT INTO "public"."process" VALUES (920612, 'PR-M260040-P3-010', 'M260040.P3-型腔-005工艺', 0, 'V1.0', 9.20, '小磨床 -> CNC开粗 -> 大水磨 -> CNC精铣', '2026-04-02 09:37:00', '2026-04-02 09:37:00', 0);
 
 -- ----------------------------
 -- Table structure for process_operation
@@ -3743,108 +3826,46 @@ CREATE TABLE "public"."process_operation" (
 -- ----------------------------
 -- Records of process_operation
 -- ----------------------------
-INSERT INTO "public"."process_operation" VALUES (920615, 920603, 920506, 1, 3.05, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920616, 920603, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920617, 920604, 920506, 1, 3.05, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920618, 920604, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920619, 920605, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920620, 920606, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920621, 920607, 920507, 1, 3.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920622, 920608, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920623, 920609, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920624, 920610, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920625, 920611, 920504, 1, 4.12, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920626, 920611, 920507, 2, 0.79, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920627, 920612, 920505, 1, 2.70, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：中丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920628, 920612, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920629, 920613, 920505, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：中丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920630, 920613, 920507, 2, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920631, 920614, 920504, 1, 1.02, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920632, 920614, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920633, 920615, 920504, 1, 6.58, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920634, 920615, 920507, 2, 0.97, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920635, 920616, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920636, 920617, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920637, 920618, 920506, 1, 2.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920638, 920618, 920507, 2, 1.60, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920639, 920619, 920506, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920640, 920619, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920641, 920620, 920506, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920642, 920620, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920643, 920621, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920644, 920622, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920645, 920623, 920504, 1, 0.97, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920646, 920623, 920507, 2, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920647, 920624, 920507, 1, 2.98, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920648, 920625, 920507, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920649, 920626, 920507, 1, 3.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920650, 920627, 920507, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920651, 920628, 920507, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920652, 920629, 920506, 1, 1.43, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920653, 920629, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920654, 920630, 920507, 1, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920655, 920631, 920507, 1, 2.40, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920656, 920632, 920506, 1, 24.51, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920657, 920632, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920658, 920633, 920506, 1, 24.51, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920659, 920633, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920660, 920634, 920507, 1, 3.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920661, 920635, 920506, 1, 2.53, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920662, 920635, 920507, 2, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920663, 920636, 920507, 1, 2.36, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920670, 920640, 920506, 1, 3.05, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920671, 920640, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920672, 920641, 920506, 1, 3.05, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920673, 920641, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920674, 920642, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920675, 920643, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920676, 920644, 920507, 1, 3.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920677, 920645, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920678, 920646, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920679, 920647, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920680, 920648, 920504, 1, 4.12, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920681, 920648, 920507, 2, 0.79, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920682, 920649, 920505, 1, 2.70, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：中丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920683, 920649, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920684, 920650, 920505, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：中丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920685, 920650, 920507, 2, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920686, 920651, 920504, 1, 1.02, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920687, 920651, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920688, 920652, 920504, 1, 6.58, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920689, 920652, 920507, 2, 0.97, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920690, 920653, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920691, 920654, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920692, 920655, 920506, 1, 2.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920693, 920655, 920507, 2, 1.60, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920694, 920656, 920506, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920695, 920656, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920696, 920657, 920506, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920697, 920657, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920698, 920658, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920699, 920659, 920507, 1, 1.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920700, 920660, 920504, 1, 0.97, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920701, 920660, 920507, 2, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920702, 920661, 920507, 1, 2.98, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920703, 920662, 920507, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920704, 920663, 920507, 1, 3.00, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920705, 920664, 920507, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920706, 920665, 920507, 1, 1.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920707, 920666, 920506, 1, 1.43, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920708, 920666, 920507, 2, 0.80, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920709, 920667, 920507, 1, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920710, 920668, 920507, 1, 2.40, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920711, 920669, 920506, 1, 24.51, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920712, 920669, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920713, 920670, 920506, 1, 24.51, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920714, 920670, 920507, 2, 1.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920715, 920671, 920507, 1, 3.20, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920716, 920672, 920506, 1, 2.53, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：快丝金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920717, 920672, 920507, 2, 0.50, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920718, 920673, 920507, 1, 2.36, 0, NULL, NULL, NULL, NULL, '报价单导入自动换算：磨床金额 ÷ 工序价格/小时', NULL, NULL, 0);
-INSERT INTO "public"."process_operation" VALUES (920611, 920601, 920501, 1, 6.00, 0, 'CNC工位', NULL, '平口钳', '尺寸留量控制', '镶件工艺第一道', '2026-04-02 09:36:00', '2026-04-02 09:36:00', 0);
-INSERT INTO "public"."process_operation" VALUES (920612, 920601, 920502, 2, 4.00, 0, 'CNC精修工位', NULL, '精密治具', '终尺寸控制', '镶件工艺第二道', '2026-04-02 09:36:00', '2026-04-02 09:36:00', 0);
-INSERT INTO "public"."process_operation" VALUES (920613, 920602, 920501, 1, 5.00, 0, 'CNC工位', NULL, '平口钳', '预留放电余量', '滑块工艺第一道', '2026-04-02 09:36:00', '2026-04-02 09:36:00', 0);
-INSERT INTO "public"."process_operation" VALUES (920614, 920602, 920503, 2, 3.00, 0, 'EDM工位', NULL, '铜公夹具', '放电面纹控制', '滑块工艺第二道', '2026-04-02 09:36:00', '2026-04-02 09:36:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920615, 920603, 920504, 1, 1.00, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 凹模 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920616, 920603, 920505, 2, 1.00, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 凹模 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920617, 920603, 920506, 3, 1.00, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 凹模 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920618, 920603, 920507, 4, 1.00, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 凹模 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920619, 920604, 920507, 1, 2.00, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 成型块 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920620, 920604, 920506, 2, 1.50, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 成型块 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920621, 920604, 920505, 3, 11.10, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 成型块 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920622, 920604, 920504, 4, 4.60, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 成型块 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920623, 920605, 920507, 1, 1.80, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 冲头 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920624, 920605, 920506, 2, 3.20, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 冲头 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920625, 920605, 920504, 3, 4.90, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 冲头 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920626, 920605, 920505, 4, 11.70, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 冲头 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920627, 920606, 920507, 1, 0.90, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 嵌件 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920628, 920606, 920504, 2, 4.60, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 嵌件 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920629, 920606, 920506, 3, 2.30, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 嵌件 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920630, 920606, 920505, 4, 6.70, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 嵌件 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920631, 920607, 920507, 1, 2.50, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 凸模 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920632, 920607, 920506, 2, 3.30, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 凸模 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920633, 920607, 920505, 3, 5.10, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 凸模 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920634, 920607, 920504, 4, 2.40, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 凸模 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920635, 920608, 920507, 1, 0.80, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 脱料板 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920636, 920608, 920506, 2, 3.20, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 脱料板 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920637, 920608, 920504, 3, 5.10, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 脱料板 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920638, 920608, 920505, 4, 7.40, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 脱料板 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920639, 920609, 920507, 1, 2.20, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 斜导柱 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920640, 920609, 920506, 2, 3.20, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 斜导柱 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920641, 920609, 920505, 3, 11.20, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 斜导柱 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920642, 920609, 920504, 4, 7.20, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 斜导柱 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920643, 920610, 920507, 1, 2.80, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 斜楔027 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920644, 920610, 920506, 2, 2.60, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 斜楔027 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920645, 920610, 920505, 3, 8.60, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 斜楔027 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920646, 920610, 920504, 4, 2.50, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 斜楔027 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920647, 920611, 920507, 1, 2.80, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 斜楔038 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920648, 920611, 920504, 2, 5.10, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 斜楔038 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920649, 920611, 920506, 3, 2.70, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 斜楔038 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920650, 920611, 920505, 4, 5.90, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 斜楔038 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920651, 920612, 920507, 1, 1.20, 0, '小磨床工位', NULL, NULL, NULL, 'UT P3 型腔 小磨床', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920652, 920612, 920504, 2, 1.00, 0, 'CNC工位', NULL, NULL, NULL, 'UT P3 型腔 CNC开粗', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920653, 920612, 920506, 3, 2.40, 0, '大水磨工位', NULL, NULL, NULL, 'UT P3 型腔 大水磨', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
+INSERT INTO "public"."process_operation" VALUES (920654, 920612, 920505, 4, 4.60, 0, 'CNC精修工位', NULL, NULL, NULL, 'UT P3 型腔 CNC精铣', '2026-04-02 09:38:00', '2026-04-02 09:38:00', 0);
 
 -- ----------------------------
 -- Table structure for production_schedule
@@ -4006,7 +4027,7 @@ COMMENT ON TABLE "public"."project" IS '项目主表';
 -- ----------------------------
 -- Records of project
 -- ----------------------------
-INSERT INTO "public"."project" VALUES (920901, 'PRJ-UT-202604-001', 'UT冰箱门板试制项目', 1, 920801, 'HT-UT-202604-001', 0, NULL, 2, '2026-04-02 08:30:00', '2026-05-15 18:00:00', NULL, NULL, 920101, '2026-04-02 08:30:00', 920101, '2026-04-07 21:28:59', '一主一异常两条测试线', 0, NULL);
+INSERT INTO "public"."project" VALUES (920901, 'M260040', '冰箱门板试制项目', 1, 920801, 'H260040', 0, NULL, 2, '2026-04-02 00:00:00', '2026-05-15 00:00:00', NULL, NULL, 920101, '2026-04-02 08:30:00', 1, '2026-04-08 10:04:52', '一主一异常两条测试线', 0, NULL);
 
 -- ----------------------------
 -- Table structure for project_node
@@ -4061,11 +4082,11 @@ COMMENT ON TABLE "public"."project_node" IS '项目流程节点表';
 -- Records of project_node
 -- ----------------------------
 INSERT INTO "public"."project_node" VALUES (920911, 920901, 'DESIGN', '设计', '设计', 920004, 920104, '2026-04-02 08:30:00', '2026-04-04 18:00:00', '2026-04-02 08:30:00', '2026-04-03 18:00:00', 2, 100, 1, '已完成基础设计', '2026-04-02 09:56:00', '2026-04-02 09:56:00', 0, 920104, 920104);
-INSERT INTO "public"."project_node" VALUES (920912, 920901, 'PURCHASE', '采购', '采购', 920002, 920102, '2026-04-04 09:00:00', '2026-04-10 18:00:00', '2026-04-04 09:00:00', NULL, 1, 30, 2, 'M-UT-202604-01 存在缺料待采购', '2026-04-02 09:56:00', '2026-04-02 09:56:00', 0, 920102, 920102);
 INSERT INTO "public"."project_node" VALUES (920913, 920901, 'MACHINING', '加工', '加工', 920003, 920103, '2026-04-06 09:00:00', '2026-04-20 18:00:00', NULL, NULL, 0, 0, 3, '待排产/待工单', '2026-04-02 09:56:00', '2026-04-02 09:56:00', 0, 920103, 920103);
 INSERT INTO "public"."project_node" VALUES (920914, 920901, 'ASSEMBLY', '组装', '组装', 920005, 920105, '2026-04-18 09:00:00', '2026-04-25 18:00:00', NULL, NULL, 0, 0, 4, '待零件齐套后进入', '2026-04-02 09:56:00', '2026-04-02 09:56:00', 0, 920105, 920105);
 INSERT INTO "public"."project_node" VALUES (920915, 920901, 'TRIAL', '试模', '试模', 920006, 920106, '2026-04-22 09:00:00', '2026-05-05 18:00:00', NULL, NULL, 0, 0, 5, '待组装完成后进入', '2026-04-02 09:56:00', '2026-04-02 09:56:00', 0, 920106, 920106);
 INSERT INTO "public"."project_node" VALUES (920916, 920901, 'DELIVERY', '交付', '交付', 920007, 920107, '2026-05-06 09:00:00', '2026-05-15 18:00:00', NULL, NULL, 0, 0, 6, '待试模通过后进入', '2026-04-02 09:56:00', '2026-04-02 09:56:00', 0, 920107, 920107);
+INSERT INTO "public"."project_node" VALUES (920912, 920901, 'PURCHASE', '采购', '采购', 920002, 920102, '2026-04-04 09:00:00', '2026-04-10 18:00:00', '2026-04-04 09:00:00', NULL, 1, 30, 2, 'M260040.P3 ???????', '2026-04-02 09:56:00', '2026-04-08 10:30:56', 0, 920102, 920102);
 
 -- ----------------------------
 -- Table structure for purchase_order
@@ -4123,7 +4144,6 @@ COMMENT ON TABLE "public"."purchase_order" IS '采购订单表';
 -- ----------------------------
 -- Records of purchase_order
 -- ----------------------------
-INSERT INTO "public"."purchase_order" VALUES (12, 'PO20260407213956', 86, 'PR20260407213929', 920203, 'UT外协加工厂', '周外协', '13900000003', 0.00, 3, '2026-04-07 21:40:08', NULL, 0, 0.00, 1, '超级管理员', NULL, '2026-04-07 21:40:05', '2026-04-07 21:40:25', 0, 1, 1);
 
 -- ----------------------------
 -- Table structure for purchase_order_detail
@@ -4185,8 +4205,6 @@ COMMENT ON TABLE "public"."purchase_order_detail" IS '采购订单明细表';
 -- ----------------------------
 -- Records of purchase_order_detail
 -- ----------------------------
-INSERT INTO "public"."purchase_order_detail" VALUES (25, 12, 'PO20260407213956', 37, 35, 920404, 'MAT-UT-CU', '纯铜电极料', 'Cu-Block', 'KG', 2.000, 0.00, 0.00, 921001, 'M-UT-202604-01', 921102, 'UT左门板动模仁', 2.000, 2, NULL, '2026-04-07 21:40:05', '2026-04-07 21:40:25', 0, NULL);
-INSERT INTO "public"."purchase_order_detail" VALUES (26, 12, 'PO20260407213956', 38, 36, 920402, 'MAT-UT-D20', '导柱D20', 'D20x150', 'PCS', 2.000, 0.00, 0.00, 921001, 'M-UT-202604-01', 921101, 'UT左门板前模仁', 2.000, 2, NULL, '2026-04-07 21:40:05', '2026-04-07 21:40:25', 0, NULL);
 
 -- ----------------------------
 -- Table structure for purchase_request
@@ -4238,7 +4256,6 @@ COMMENT ON TABLE "public"."purchase_request" IS '采购申请单表';
 -- ----------------------------
 -- Records of purchase_request
 -- ----------------------------
-INSERT INTO "public"."purchase_request" VALUES (86, 'PR20260407213929', 1, '模具M-UT-202604-01采购申请', 0.00, 3, 1, '超级管理员', NULL, '2026-04-08 00:00:00', 1, '超级管理员', '2026-04-07 21:39:55', '由模具M-UT-202604-01的BOM清单自动生成', '2026-04-07 21:39:29', '2026-04-07 21:40:19', 0, 1, 1);
 
 -- ----------------------------
 -- Table structure for purchase_request_detail
@@ -4304,8 +4321,6 @@ COMMENT ON TABLE "public"."purchase_request_detail" IS '采购申请明细表';
 -- ----------------------------
 -- Records of purchase_request_detail
 -- ----------------------------
-INSERT INTO "public"."purchase_request_detail" VALUES (37, 86, 'PR20260407213929', 35, 920404, NULL, '纯铜电极料', 'Cu-Block', 'KG', 2.000, NULL, NULL, 921001, 'M-UT-202604-01', 921102, 'UT左门板动模仁', 2.000, 2.000, 4, NULL, '2026-04-07 21:39:49', '2026-04-07 21:40:25', 1, NULL, 0, NULL);
-INSERT INTO "public"."purchase_request_detail" VALUES (38, 86, 'PR20260407213929', 36, 920402, NULL, '导柱D20', 'D20x150', 'PCS', 2.000, NULL, NULL, 921001, 'M-UT-202604-01', 921101, 'UT左门板前模仁', 2.000, 2.000, 4, NULL, '2026-04-07 21:39:49', '2026-04-07 21:40:25', 1, NULL, 0, NULL);
 
 -- ----------------------------
 -- Table structure for quality_agreement
@@ -5291,6 +5306,16 @@ INSERT INTO "public"."sys_logininfor" VALUES (242, 'admin', '', '未知', 'Edge 
 INSERT INTO "public"."sys_logininfor" VALUES (243, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-05 22:07:49');
 INSERT INTO "public"."sys_logininfor" VALUES (244, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-05 22:27:19');
 INSERT INTO "public"."sys_logininfor" VALUES (245, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-07 20:00:11');
+INSERT INTO "public"."sys_logininfor" VALUES (246, 'admin', '', '未知', 'Chrome 147', 'Windows 10', '0', '登录成功', '2026-04-08 09:57:06');
+INSERT INTO "public"."sys_logininfor" VALUES (247, 'admin', '', '未知', 'Chrome 90', 'Windows 8', '0', '登录成功', '2026-04-08 10:01:35');
+INSERT INTO "public"."sys_logininfor" VALUES (248, '123', '', '未知', 'Chrome 147', 'Windows 10', '1', '用户不存在', '2026-04-08 10:02:13');
+INSERT INTO "public"."sys_logininfor" VALUES (249, '123', '', '未知', 'Chrome 147', 'Windows 10', '1', '用户不存在', '2026-04-08 10:02:15');
+INSERT INTO "public"."sys_logininfor" VALUES (250, 'admin', '', '未知', 'Chrome 147', 'Windows 10', '0', '登录成功', '2026-04-08 10:02:26');
+INSERT INTO "public"."sys_logininfor" VALUES (251, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-08 10:40:14');
+INSERT INTO "public"."sys_logininfor" VALUES (252, 'admin', '', '未知', 'Chrome 146', 'Windows 10', '0', '登录成功', '2026-04-08 10:57:18');
+INSERT INTO "public"."sys_logininfor" VALUES (253, 'admin', '', '未知', 'Chrome 147', 'Windows 10', '0', '登录成功', '2026-04-08 11:16:46');
+INSERT INTO "public"."sys_logininfor" VALUES (254, 'admin', '', '未知', 'Chrome 147', 'Windows 10', '0', '登录成功', '2026-04-08 11:23:52');
+INSERT INTO "public"."sys_logininfor" VALUES (255, 'admin', '', '未知', 'Edge 146', 'Windows 10', '0', '登录成功', '2026-04-08 12:09:27');
 
 -- ----------------------------
 -- Table structure for sys_menu
@@ -5767,6 +5792,10 @@ INSERT INTO "public"."sys_notice" VALUES (41, '工单重排申请-WO202604070002
 INSERT INTO "public"."sys_notice" VALUES (42, '工单重排申请-WO202604070001', '1', E'\\345\\267\\245\\345\\215\\225 WO202604070001 \\345\\267\\262\\346\\217\\220\\344\\272\\244\\351\\207\\215\\346\\216\\222\\347\\224\\263\\350\\257\\267\\357\\274\\214\\345\\216\\237\\345\\233\\240\\357\\274\\23211', '0', '1', '2026-04-07 23:59:26', '1', '2026-04-07 23:59:26', '通知排产组处理');
 INSERT INTO "public"."sys_notice" VALUES (43, '工单重排申请-WO202604070001', '1', E'\\345\\267\\245\\345\\215\\225 WO202604070001 \\345\\267\\262\\346\\217\\220\\344\\272\\244\\351\\207\\215\\346\\216\\222\\347\\224\\263\\350\\257\\267\\357\\274\\214\\345\\216\\237\\345\\233\\240\\357\\274\\232123', '0', '1', '2026-04-08 00:10:37', '1', '2026-04-08 00:10:37', '通知排产组处理');
 INSERT INTO "public"."sys_notice" VALUES (44, '工单重排申请-WO202604080001', '1', E'\\345\\267\\245\\345\\215\\225 WO202604080001 \\345\\267\\262\\346\\217\\220\\344\\272\\244\\351\\207\\215\\346\\216\\222\\347\\224\\263\\350\\257\\267\\357\\274\\214\\345\\216\\237\\345\\233\\240\\357\\274\\232123', '0', '1', '2026-04-08 00:29:12', '1', '2026-04-08 00:29:12', '通知排产组处理');
+INSERT INTO "public"."sys_notice" VALUES (45, '采购申请发起-PR20260408105144', '1', E'\\350\\266\\205\\347\\272\\247\\347\\256\\241\\347\\220\\206\\345\\221\\230 \\345\\217\\221\\350\\265\\267\\344\\272\\206\\351\\207\\207\\350\\264\\255\\347\\224\\263\\350\\257\\267 PR20260408105144\\357\\274\\214\\345\\275\\223\\345\\211\\215\\347\\212\\266\\346\\200\\201\\344\\270\\272\\345\\276\\205\\345\\256\\241\\346\\211\\271\\343\\200\\202', '0', '超级管理员', '2026-04-08 10:51:45', '超级管理员', '2026-04-08 10:51:45', '[MSG_META]{"sc":"business_trace","m":"采购申请","bt":"purchase_request","bi":87,"bn":"PR20260408105144","a":"超级管理员","op":"submit","ol":"发起申请","st":"pending","sl":"待审批","mt":"approval","ac":"approve_purchase_request"}');
+INSERT INTO "public"."sys_notice" VALUES (46, '采购申请审批通过-PR20260408105144', '1', E'\\350\\266\\205\\347\\272\\247\\347\\256\\241\\347\\220\\206\\345\\221\\230 \\345\\256\\241\\346\\211\\271\\351\\200\\232\\350\\277\\207\\344\\272\\206\\351\\207\\207\\350\\264\\255\\347\\224\\263\\350\\257\\267 PR20260408105144\\343\\200\\202', '0', '超级管理员', '2026-04-08 10:51:59', '超级管理员', '2026-04-08 10:51:59', '[MSG_META]{"sc":"business_trace","m":"采购申请","bt":"purchase_request","bi":87,"bn":"PR20260408105144","a":"超级管理员","op":"approve","ol":"审批通过","st":"approved","sl":"已审批","mt":"approval"}');
+INSERT INTO "public"."sys_notice" VALUES (47, '入库申请发起-IN202604080001', '1', E'\\350\\266\\205\\347\\272\\247\\347\\256\\241\\347\\220\\206\\345\\221\\230 \\345\\217\\221\\350\\265\\267\\344\\272\\206\\345\\205\\245\\345\\272\\223\\347\\224\\263\\350\\257\\267 IN202604080001\\357\\274\\214\\345\\275\\223\\345\\211\\215\\347\\212\\266\\346\\200\\201\\344\\270\\272\\345\\276\\205\\345\\256\\241\\346\\211\\271\\343\\200\\202', '0', '超级管理员', '2026-04-08 10:52:41', '超级管理员', '2026-04-08 10:52:41', '[MSG_META]{"sc":"business_trace","m":"入库申请","bt":"material_inbound","bi":13,"bn":"IN202604080001","a":"超级管理员","op":"submit","ol":"发起申请","st":"pending","sl":"待审批","mt":"approval","ac":"approve_material_inbound"}');
+INSERT INTO "public"."sys_notice" VALUES (48, '入库申请审批通过-IN202604080001', '1', E'\\350\\266\\205\\347\\272\\247\\347\\256\\241\\347\\220\\206\\345\\221\\230 \\345\\256\\241\\346\\211\\271\\351\\200\\232\\350\\277\\207\\344\\272\\206\\345\\205\\245\\345\\272\\223\\347\\224\\263\\350\\257\\267 IN202604080001\\357\\274\\214\\345\\267\\262\\347\\241\\256\\350\\256\\244\\345\\205\\245\\345\\272\\223\\343\\200\\202', '0', '超级管理员', '2026-04-08 10:52:49', '超级管理员', '2026-04-08 10:52:49', '[MSG_META]{"sc":"business_trace","m":"入库申请","bt":"material_inbound","bi":13,"bn":"IN202604080001","a":"超级管理员","op":"approve","ol":"审批通过","st":"approved","sl":"已入库","mt":"approval"}');
 
 -- ----------------------------
 -- Table structure for sys_notice_read
@@ -6757,6 +6786,7 @@ INSERT INTO "public"."sys_oper_log" VALUES (167, '物料齐套检查', 3, 'modul
     "record_ids": "1"
   }
 }', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-25T16:53:01.672383"}', 0, '', '2026-03-25 16:53:02', 16);
+INSERT INTO "public"."sys_oper_log" VALUES (1283, 'Purchase Order', 1, 'module_admin.controller.purchase_order_controller.add_purchase_order()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/order', '', '未知', '请求参数过长', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:52:07.188337"}', 0, '', '2026-04-08 10:52:07', 165);
 INSERT INTO "public"."sys_oper_log" VALUES (168, 'BOM管理', 2, 'module_admin.controller.bom_controller.edit_system_bom()', 'PUT', 1, 'admin', '研发部门', '/dev-api/system/bom', '', '未知', '{
   "json_body": {
     "code": 200,
@@ -8807,6 +8837,11 @@ INSERT INTO "public"."sys_oper_log" VALUES (368, '合同变更', 3, 'module_admi
     "change_id": "19"
   }
 }', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-03-28T13:10:43.963313"}', 0, '', '2026-03-28 13:10:44', 8);
+INSERT INTO "public"."sys_oper_log" VALUES (1179, '交付记录', 2, 'module_admin.controller.trial_mold_controller.deliver()', 'PUT', 1, 'admin', '生产2部', '/dev-api/delivery/3/deliver', '', '未知', '{
+  "path_params": {
+    "delivery_id": "3"
+  }
+}', '{"code": 200, "msg": "操作成功", "success": true, "time": "2026-04-07T21:22:53.930843"}', 0, '', '2026-04-07 21:22:54', 31);
 INSERT INTO "public"."sys_oper_log" VALUES (1128, '试模记录', 3, 'module_admin.controller.trial_mold_controller.delete_trial_mold()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/trialMold/3,2,1', '', '未知', '{
   "path_params": {
     "trial_ids": "3,2,1"
@@ -8903,11 +8938,6 @@ INSERT INTO "public"."sys_oper_log" VALUES (383, '合同变更', 1, 'module_admi
     "changeReason": "项目变更"
   }
 }', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-03-28T13:14:20.645031"}', 0, '', '2026-03-28 13:14:21', 6);
-INSERT INTO "public"."sys_oper_log" VALUES (1179, '交付记录', 2, 'module_admin.controller.trial_mold_controller.deliver()', 'PUT', 1, 'admin', '生产2部', '/dev-api/delivery/3/deliver', '', '未知', '{
-  "path_params": {
-    "delivery_id": "3"
-  }
-}', '{"code": 200, "msg": "操作成功", "success": true, "time": "2026-04-07T21:22:53.930843"}', 0, '', '2026-04-07 21:22:54', 31);
 INSERT INTO "public"."sys_oper_log" VALUES (370, '项目管理', 2, 'module_admin.controller.project_controller.edit_system_project()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/project', '', '未知', '{
   "json_body": {
     "projectNo": "IMJ6330010009D2507000019-001",
@@ -19069,6 +19099,24 @@ INSERT INTO "public"."sys_oper_log" VALUES (1207, 'Material Inbound', 1, 'module
     ]
   }
 }', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-07T21:40:19.166058"}', 0, '', '2026-04-07 21:40:19', 203);
+INSERT INTO "public"."sys_oper_log" VALUES (1221, '工单管理', 2, 'module_admin.controller.work_order_controller.handle_reschedule_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/production/workOrder/reschedule/handle', '', '未知', '{
+  "json_body": {
+    "orderId": 18,
+    "processedNote": "1",
+    "scheduleNo": "1",
+    "scheduleBatchNo": "1"
+  }
+}', '{"code": 500, "msg": "greenlet_spawn has not been called; can''t call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s)", "success": false, "time": "2026-04-07T23:17:57.352336"}', 1, 'greenlet_spawn has not been called; can''t call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s)', '2026-04-07 23:17:57', 84);
+INSERT INTO "public"."sys_oper_log" VALUES (1222, '工单管理', 3, 'module_admin.controller.work_order_controller.delete_work_order()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workOrder/19', '', '未知', '{
+  "path_params": {
+    "work_order_ids": "19"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-07T23:29:28.827326"}', 0, '', '2026-04-07 23:29:29', 679);
+INSERT INTO "public"."sys_oper_log" VALUES (1223, '工单报工', 3, 'module_admin.controller.work_report_controller.delete_work_report()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workReport/15', '', '未知', '{
+  "path_params": {
+    "work_report_ids": "15"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-07T23:33:13.706658"}', 0, '', '2026-04-07 23:33:14', 639);
 INSERT INTO "public"."sys_oper_log" VALUES (1208, 'Material Inbound', 2, 'module_admin.controller.material_inbound_controller.edit_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '{
   "json_body": {
     "id": 12,
@@ -19245,24 +19293,6 @@ INSERT INTO "public"."sys_oper_log" VALUES (1220, '工单管理', 2, 'module_adm
     "requestReason": "11"
   }
 }', '{"code": 200, "msg": "重排申请已提交", "success": true, "time": "2026-04-07T23:17:36.103568"}', 0, '', '2026-04-07 23:17:36', 610);
-INSERT INTO "public"."sys_oper_log" VALUES (1221, '工单管理', 2, 'module_admin.controller.work_order_controller.handle_reschedule_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/production/workOrder/reschedule/handle', '', '未知', '{
-  "json_body": {
-    "orderId": 18,
-    "processedNote": "1",
-    "scheduleNo": "1",
-    "scheduleBatchNo": "1"
-  }
-}', '{"code": 500, "msg": "greenlet_spawn has not been called; can''t call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s)", "success": false, "time": "2026-04-07T23:17:57.352336"}', 1, 'greenlet_spawn has not been called; can''t call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s)', '2026-04-07 23:17:57', 84);
-INSERT INTO "public"."sys_oper_log" VALUES (1222, '工单管理', 3, 'module_admin.controller.work_order_controller.delete_work_order()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workOrder/19', '', '未知', '{
-  "path_params": {
-    "work_order_ids": "19"
-  }
-}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-07T23:29:28.827326"}', 0, '', '2026-04-07 23:29:29', 679);
-INSERT INTO "public"."sys_oper_log" VALUES (1223, '工单报工', 3, 'module_admin.controller.work_report_controller.delete_work_report()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workReport/15', '', '未知', '{
-  "path_params": {
-    "work_report_ids": "15"
-  }
-}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-07T23:33:13.706658"}', 0, '', '2026-04-07 23:33:14', 639);
 INSERT INTO "public"."sys_oper_log" VALUES (1224, '工单管理', 3, 'module_admin.controller.work_order_controller.delete_work_order()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workOrder/18,17', '', '未知', '{
   "path_params": {
     "work_order_ids": "18,17"
@@ -19449,6 +19479,11 @@ INSERT INTO "public"."sys_oper_log" VALUES (1233, '工单管理', 2, 'module_adm
     ]
   }
 }', '{"code": 200, "msg": "回写成功", "data": {"writebackCount": 1}, "success": true, "time": "2026-04-07T23:58:16.837265"}', 0, '', '2026-04-07 23:58:17', 17);
+INSERT INTO "public"."sys_oper_log" VALUES (1263, 'Material Inbound', 3, 'module_admin.controller.material_inbound_controller.delete_material_inbound()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/inbound/12', '', '未知', '{
+  "path_params": {
+    "material_inbound_ids": "12"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:49:44.410719"}', 0, '', '2026-04-08 10:49:44', 139);
 INSERT INTO "public"."sys_oper_log" VALUES (1234, '工单报工', 1, 'module_admin.controller.work_report_controller.add_work_report()', 'POST', 1, 'admin', '生产2部', '/dev-api/production/workReport', '', '未知', '{
   "json_body": {
     "orderId": 22,
@@ -19658,6 +19693,528 @@ INSERT INTO "public"."sys_oper_log" VALUES (1257, '整修单管理', 1, 'module_
     "responsibleDeptId": 100
   }
 }', '{"code": 200, "msg": "新增成功", "data": {"id": 42, "repairNo": "RP20260408003203789"}, "success": true, "time": "2026-04-08T00:32:03.829578"}', 0, '', '2026-04-08 00:32:04', 40);
+INSERT INTO "public"."sys_oper_log" VALUES (1258, '项目管理', 2, 'module_admin.controller.project_controller.edit_system_project()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/project', '', '未知', '{
+  "json_body": {
+    "id": 920901,
+    "projectNo": "M20260040",
+    "projectName": "UT冰箱门板试制项目",
+    "projectType": 1,
+    "contractNo": "HT20260040",
+    "isOutsourcing": 0,
+    "status": 2,
+    "startDate": "2026-04-02",
+    "endDate": "2026-05-15",
+    "remark": "一主一异常两条测试线"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T09:40:17.354819"}', 0, '', '2026-04-08 09:40:17', 17);
+INSERT INTO "public"."sys_oper_log" VALUES (1259, '工单管理', 3, 'module_admin.controller.work_order_controller.delete_work_order()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workOrder/24,25', '', '未知', '{
+  "path_params": {
+    "work_order_ids": "24,25"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:01:58.623839"}', 0, '', '2026-04-08 10:01:59', 65);
+INSERT INTO "public"."sys_oper_log" VALUES (1260, '模具管理', 3, 'module_admin.controller.mold_controller.delete_system_mold()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/system/mold/921002,921001', '', '未知', '{
+  "path_params": {
+    "mold_ids": "921002,921001"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:02:14.609771"}', 0, '', '2026-04-08 10:02:15', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (1261, '项目管理', 2, 'module_admin.controller.project_controller.edit_system_project()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/project', '', '未知', '{
+  "json_body": {
+    "id": 920901,
+    "projectNo": "M260040",
+    "projectName": "冰箱门板试制项目",
+    "projectType": 1,
+    "contractNo": "H260040",
+    "isOutsourcing": 0,
+    "status": 2,
+    "startDate": "2026-04-02",
+    "endDate": "2026-05-15",
+    "remark": "一主一异常两条测试线"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T10:04:51.751053"}', 0, '', '2026-04-08 10:04:52', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (1262, '合同管理', 2, 'module_admin.controller.contract_controller.edit_system_contract()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/contract', '', '未知', '{
+  "json_body": {
+    "id": 920801,
+    "contractNo": "H260040",
+    "contractName": "UT冰箱门板模具项目合同",
+    "supplierId": 920201,
+    "supplierName": "UT华东家电客户",
+    "contractType": 1,
+    "contractAmount": 480000,
+    "signDate": "2026-04-01",
+    "status": 1,
+    "remark": "UT-202604 全流程测试合同"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T10:35:02.476698"}', 0, '', '2026-04-08 10:35:02', 12);
+INSERT INTO "public"."sys_oper_log" VALUES (1264, '物料齐套检查', 3, 'module_admin.controller.material_check_controller.delete_record()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/check/50', '', '未知', '{
+  "path_params": {
+    "record_ids": "50"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:50:00.122106"}', 0, '', '2026-04-08 10:50:00', 13);
+INSERT INTO "public"."sys_oper_log" VALUES (1265, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/921003', '', '未知', '{
+  "path_params": {
+    "mold_id": "921003"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 51, "check_no": "MC20260408105123"}, "success": true, "time": "2026-04-08T10:51:23.676009"}', 0, '', '2026-04-08 10:51:24', 95);
+INSERT INTO "public"."sys_oper_log" VALUES (1267, '采购申请', 1, 'module_admin.controller.purchase_request_controller.add_purchase_request()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "requestNo": "PR20260408105144",
+    "requestType": 1,
+    "title": "模具M260040.P3采购申请",
+    "expectedDate": "2026-04-08",
+    "remark": "由模具M260040.P3的BOM清单自动生成"
+  }
+}', '{"code": 200, "msg": "操作成功", "data": {"id": 87}, "success": true, "time": "2026-04-08T10:51:44.876791"}', 0, '', '2026-04-08 10:51:45', 12);
+INSERT INTO "public"."sys_oper_log" VALUES (1274, '采购申请', 2, 'module_admin.controller.purchase_request_controller.edit_purchase_request()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/request', '', '未知', '{
+  "json_body": {
+    "id": 87,
+    "requestType": 1,
+    "title": "模具M260040.P3采购申请",
+    "department": null,
+    "expectedDate": "2026-04-08",
+    "totalAmount": 0,
+    "remark": "由模具M260040.P3的BOM清单自动生成",
+    "approval_time": null,
+    "status": 0,
+    "applicant_id": 1,
+    "created_at": "2026-04-08T10:51:45",
+    "applicant_name": "超级管理员",
+    "updated_at": null,
+    "is_deleted": 0,
+    "request_no": "PR20260408105144",
+    "expected_date": "2026-04-08T00:00:00",
+    "created_by": 1,
+    "request_type": 1,
+    "approval_id": null,
+    "updated_by": null,
+    "total_amount": 0,
+    "approval_name": null
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T10:51:49.574557"}', 0, '', '2026-04-08 10:51:50', 12);
+INSERT INTO "public"."sys_oper_log" VALUES (1284, 'Purchase Order', 2, 'module_admin.controller.purchase_order_controller.confirm_purchase_order()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/order/13/confirm', '', '未知', '{
+  "path_params": {
+    "purchase_order_id": "13"
+  }
+}', '{"code": 200, "msg": "确认成功", "success": true, "time": "2026-04-08T10:52:10.152687"}', 0, '', '2026-04-08 10:52:10', 16);
+INSERT INTO "public"."sys_oper_log" VALUES (1287, 'Material Inbound', 2, 'module_admin.controller.material_inbound_controller.confirm_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound/13/confirm', '', '未知', '{
+  "path_params": {
+    "material_inbound_id": "13"
+  }
+}', '{"code": 200, "msg": "确认成功", "success": true, "time": "2026-04-08T10:52:48.629453"}', 0, '', '2026-04-08 10:52:49', 15);
+INSERT INTO "public"."sys_oper_log" VALUES (1288, 'Material Inbound', 3, 'module_admin.controller.material_inbound_controller.delete_material_inbound()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/material/inbound/13', '', '未知', '{
+  "path_params": {
+    "material_inbound_ids": "13"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:53:57.887725"}', 0, '', '2026-04-08 10:53:58', 203);
+INSERT INTO "public"."sys_oper_log" VALUES (1292, '工单管理', 1, 'module_admin.controller.work_order_controller.generate_work_order()', 'POST', 1, 'admin', '生产2部', '/dev-api/production/workOrder/generate', '', '未知', '{
+  "json_body": {
+    "partIds": [
+      921111
+    ]
+  }
+}', '{"code": 200, "msg": "生成成功", "data": {"generatedPartCount": 1, "generatedWorkOrderCount": 1}, "success": true, "time": "2026-04-08T11:18:19.871627"}', 0, '', '2026-04-08 11:18:20', 89);
+INSERT INTO "public"."sys_oper_log" VALUES (1266, '物料齐套检查', 1, 'module_admin.controller.material_check_controller.execute_check()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/check/execute/921003', '', '未知', '{
+  "path_params": {
+    "mold_id": "921003"
+  }
+}', '{"code": 200, "msg": "检查完成", "data": {"record_id": 52, "check_no": "MC20260408105139"}, "success": true, "time": "2026-04-08T10:51:39.669653"}', 0, '', '2026-04-08 10:51:39', 340);
+INSERT INTO "public"."sys_oper_log" VALUES (1268, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 921216,
+    "materialId": 920406,
+    "materialName": "电极铜料",
+    "specification": "Cu-Block",
+    "unit": "KG",
+    "quantity": 2,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921114,
+    "partName": "型腔"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:45.240097"}', 0, '', '2026-04-08 10:51:45', 154);
+INSERT INTO "public"."sys_oper_log" VALUES (1269, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 921214,
+    "materialId": 920407,
+    "materialName": "SKD11模块料",
+    "specification": "200x120x60",
+    "unit": "KG",
+    "quantity": 4,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921112,
+    "partName": "斜楔"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:45.263095"}', 0, '', '2026-04-08 10:51:45', 152);
+INSERT INTO "public"."sys_oper_log" VALUES (1270, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 921209,
+    "materialId": 920406,
+    "materialName": "电极铜料",
+    "specification": "Cu-Block",
+    "unit": "KG",
+    "quantity": 1,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921107,
+    "partName": "冲头"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:45.273095"}', 0, '', '2026-04-08 10:51:45', 146);
+INSERT INTO "public"."sys_oper_log" VALUES (1271, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 921212,
+    "materialId": 920405,
+    "materialName": "718H预硬钢",
+    "specification": "300x200x80",
+    "unit": "KG",
+    "quantity": 14,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921110,
+    "partName": "脱料板"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:45.283097"}', 0, '', '2026-04-08 10:51:45', 164);
+INSERT INTO "public"."sys_oper_log" VALUES (1272, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 921211,
+    "materialId": 920407,
+    "materialName": "SKD11模块料",
+    "specification": "200x120x60",
+    "unit": "KG",
+    "quantity": 1,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921109,
+    "partName": "凸模"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:45.293097"}', 0, '', '2026-04-08 10:51:45', 164);
+INSERT INTO "public"."sys_oper_log" VALUES (1273, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 921215,
+    "materialId": 920407,
+    "materialName": "SKD11模块料",
+    "specification": "200x120x60",
+    "unit": "KG",
+    "quantity": 3,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921113,
+    "partName": "斜楔"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:45.299100"}', 0, '', '2026-04-08 10:51:45', 176);
+INSERT INTO "public"."sys_oper_log" VALUES (1275, '采购申请详情', 3, 'module_admin.controller.purchase_request_detail_controller.delete_purchase_request_detail()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail/39,40,41,42,43,44', '', '未知', '{
+  "path_params": {
+    "purchase_request_detail_ids": "39,40,41,42,43,44"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:51:49.717557"}', 0, '', '2026-04-08 10:51:50', 90);
+INSERT INTO "public"."sys_oper_log" VALUES (1276, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 42,
+    "materialId": 920405,
+    "materialNo": null,
+    "materialName": "718H预硬钢",
+    "specification": "300x200x80",
+    "unit": "KG",
+    "quantity": 14,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921110,
+    "partName": "脱料板"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:50.004557"}', 0, '', '2026-04-08 10:51:50', 43);
+INSERT INTO "public"."sys_oper_log" VALUES (1277, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 40,
+    "materialId": 920407,
+    "materialNo": null,
+    "materialName": "SKD11模块料",
+    "specification": "200x120x60",
+    "unit": "KG",
+    "quantity": 4,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921112,
+    "partName": "斜楔"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:50.007556"}', 0, '', '2026-04-08 10:51:50', 40);
+INSERT INTO "public"."sys_oper_log" VALUES (1278, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 39,
+    "materialId": 920406,
+    "materialNo": null,
+    "materialName": "电极铜料",
+    "specification": "Cu-Block",
+    "unit": "KG",
+    "quantity": 2,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921114,
+    "partName": "型腔"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:50.010559"}', 0, '', '2026-04-08 10:51:50', 46);
+INSERT INTO "public"."sys_oper_log" VALUES (1279, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 44,
+    "materialId": 920407,
+    "materialNo": null,
+    "materialName": "SKD11模块料",
+    "specification": "200x120x60",
+    "unit": "KG",
+    "quantity": 3,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921113,
+    "partName": "斜楔"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:50.011557"}', 0, '', '2026-04-08 10:51:50', 35);
+INSERT INTO "public"."sys_oper_log" VALUES (1280, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 43,
+    "materialId": 920407,
+    "materialNo": null,
+    "materialName": "SKD11模块料",
+    "specification": "200x120x60",
+    "unit": "KG",
+    "quantity": 1,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921109,
+    "partName": "凸模"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:50.011557"}', 0, '', '2026-04-08 10:51:50', 41);
+INSERT INTO "public"."sys_oper_log" VALUES (1281, '采购申请详情', 1, 'module_admin.controller.purchase_request_detail_controller.add_purchase_request_detail()', 'POST', 1, 'admin', '生产2部', '/dev-api/purchase/request/detail', '', '未知', '{
+  "json_body": {
+    "requestId": 87,
+    "bomId": 41,
+    "materialId": 920406,
+    "materialNo": null,
+    "materialName": "电极铜料",
+    "specification": "Cu-Block",
+    "unit": "KG",
+    "quantity": 1,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partId": 921107,
+    "partName": "冲头"
+  }
+}', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:51:50.021558"}', 0, '', '2026-04-08 10:51:50', 48);
+INSERT INTO "public"."sys_oper_log" VALUES (1282, '采购申请', 2, 'module_admin.controller.purchase_request_controller.approve_purchase_request()', 'PUT', 1, 'admin', '生产2部', '/dev-api/purchase/request/approve/87', '', '未知', '{
+  "path_params": {
+    "purchase_request_id": "87"
+  }
+}', '{"code": 200, "msg": "审批成功", "success": true, "time": "2026-04-08T10:51:58.964488"}', 0, '', '2026-04-08 10:51:59', 12);
+INSERT INTO "public"."sys_oper_log" VALUES (1285, 'Material Inbound', 1, 'module_admin.controller.material_inbound_controller.add_material_inbound()', 'POST', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '请求参数过长', '{"code": 200, "msg": "新增成功", "success": true, "time": "2026-04-08T10:52:41.220828"}', 0, '', '2026-04-08 10:52:41', 302);
+INSERT INTO "public"."sys_oper_log" VALUES (1286, 'Material Inbound', 2, 'module_admin.controller.material_inbound_controller.edit_material_inbound()', 'PUT', 1, 'admin', '生产2部', '/dev-api/material/inbound', '', '未知', '请求参数过长', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T10:52:46.478884"}', 0, '', '2026-04-08 10:52:46', 274);
+INSERT INTO "public"."sys_oper_log" VALUES (1289, '采购申请', 3, 'module_admin.controller.purchase_request_controller.delete_purchase_request()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/purchase/request/87,86', '', '未知', '{
+  "path_params": {
+    "purchase_request_ids": "87,86"
+  }
+}', '{"code": 500, "msg": "采购申请明细已生成采购订单，无法删除或重建", "success": false, "time": "2026-04-08T10:55:30.978680"}', 1, '采购申请明细已生成采购订单，无法删除或重建', '2026-04-08 10:55:31', 28);
+INSERT INTO "public"."sys_oper_log" VALUES (1290, 'Purchase Order', 3, 'module_admin.controller.purchase_order_controller.delete_purchase_order()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/purchase/order/13,12', '', '未知', '{
+  "path_params": {
+    "purchase_order_ids": "13,12"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:55:37.014825"}', 0, '', '2026-04-08 10:55:37', 140);
+INSERT INTO "public"."sys_oper_log" VALUES (1291, '采购申请', 3, 'module_admin.controller.purchase_request_controller.delete_purchase_request()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/purchase/request/87,86', '', '未知', '{
+  "path_params": {
+    "purchase_request_ids": "87,86"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T10:55:41.698550"}', 0, '', '2026-04-08 10:55:42', 35);
+INSERT INTO "public"."sys_oper_log" VALUES (1293, '工单管理', 3, 'module_admin.controller.work_order_controller.delete_work_order()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workOrder/26', '', '未知', '{
+  "path_params": {
+    "work_order_ids": "26"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T11:25:08.681477"}', 0, '', '2026-04-08 11:25:09', 46);
+INSERT INTO "public"."sys_oper_log" VALUES (1294, '工单管理', 1, 'module_admin.controller.work_order_controller.generate_work_order()', 'POST', 1, 'admin', '生产2部', '/dev-api/production/workOrder/generate', '', '未知', '{
+  "json_body": {
+    "partIds": [
+      921111
+    ]
+  }
+}', '{"code": 200, "msg": "生成成功", "data": {"generatedPartCount": 1, "generatedWorkOrderCount": 1}, "success": true, "time": "2026-04-08T11:28:24.029063"}', 0, '', '2026-04-08 11:28:24', 44);
+INSERT INTO "public"."sys_oper_log" VALUES (1295, '工单管理', 3, 'module_admin.controller.work_order_controller.delete_work_order()', 'DELETE', 1, 'admin', '生产2部', '/dev-api/production/workOrder/27', '', '未知', '{
+  "path_params": {
+    "work_order_ids": "27"
+  }
+}', '{"code": 200, "msg": "删除成功", "success": true, "time": "2026-04-08T12:09:37.761142"}', 0, '', '2026-04-08 12:09:38', 36);
+INSERT INTO "public"."sys_oper_log" VALUES (1296, '工单管理', 1, 'module_admin.controller.work_order_controller.generate_work_order()', 'POST', 1, 'admin', '生产2部', '/dev-api/production/workOrder/generate', '', '未知', '{
+  "json_body": {
+    "partIds": [
+      921108
+    ]
+  }
+}', '{"code": 200, "msg": "生成成功", "data": {"generatedPartCount": 1, "generatedWorkOrderCount": 1}, "success": true, "time": "2026-04-08T12:12:33.944352"}', 0, '', '2026-04-08 12:12:34', 44);
+INSERT INTO "public"."sys_oper_log" VALUES (1297, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 921114,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partNo": "M260040.P3-型腔-005",
+    "partName": "型腔",
+    "processId": "920612",
+    "processName": "M260040.P3-型腔-005工艺",
+    "category": "成型件",
+    "material": "718H",
+    "weight": 16,
+    "dimension": "187x122x41",
+    "drawingNo": "P-DWG-M260040-P3-10",
+    "drawingVersion": "A",
+    "hardness": "HRC55",
+    "length": 187,
+    "width": 122,
+    "height": 41,
+    "quantity": 3,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T13:02:21.993658"}', 0, '', '2026-04-08 13:02:22', 368);
+INSERT INTO "public"."sys_oper_log" VALUES (1298, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 921113,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partNo": "M260040.P3-斜楔-038",
+    "partName": "斜楔",
+    "processId": "920611",
+    "processName": "M260040.P3-斜楔-038工艺",
+    "category": "滑动件",
+    "material": "718H",
+    "weight": 14.5,
+    "dimension": "122x106x32",
+    "drawingNo": "P-DWG-M260040-P3-09",
+    "drawingVersion": "A",
+    "hardness": "HRC51",
+    "length": 122,
+    "width": 106,
+    "height": 32,
+    "quantity": 5,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T13:02:25.621970"}', 0, '', '2026-04-08 13:02:26', 17);
+INSERT INTO "public"."sys_oper_log" VALUES (1299, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 921111,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partNo": "M260040.P3-斜导柱-056",
+    "partName": "斜导柱",
+    "processId": "920609",
+    "processName": "M260040.P3-斜导柱-056工艺",
+    "category": "滑动件",
+    "material": "718H",
+    "weight": 15,
+    "dimension": "124x93x56",
+    "drawingNo": "P-DWG-M260040-P3-07",
+    "drawingVersion": "A",
+    "hardness": "HRC51",
+    "length": 124,
+    "width": 93,
+    "height": 56,
+    "quantity": 5,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T13:02:31.728211"}', 0, '', '2026-04-08 13:02:32', 12);
+INSERT INTO "public"."sys_oper_log" VALUES (1300, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 921110,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partNo": "M260040.P3-脱料板-068",
+    "partName": "脱料板",
+    "processId": "920608",
+    "processName": "M260040.P3-脱料板-068工艺",
+    "category": "模板",
+    "material": "718H",
+    "weight": 48,
+    "dimension": "369x287x139",
+    "drawingNo": "P-DWG-M260040-P3-06",
+    "drawingVersion": "A",
+    "hardness": "HRC44",
+    "length": 369,
+    "width": 287,
+    "height": 139,
+    "quantity": 3,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T13:02:34.885685"}', 0, '', '2026-04-08 13:02:35', 8);
+INSERT INTO "public"."sys_oper_log" VALUES (1301, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 921109,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partNo": "M260040.P3-凸模-055",
+    "partName": "凸模",
+    "processId": "920607",
+    "processName": "M260040.P3-凸模-055工艺",
+    "category": "成型件",
+    "material": "718H",
+    "weight": 17,
+    "dimension": "81x123x51",
+    "drawingNo": "P-DWG-M260040-P3-05",
+    "drawingVersion": "A",
+    "hardness": "HRC55",
+    "length": 81,
+    "width": 123,
+    "height": 51,
+    "quantity": 10,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T13:02:39.884318"}', 0, '', '2026-04-08 13:02:40', 5);
+INSERT INTO "public"."sys_oper_log" VALUES (1302, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 921108,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partNo": "M260040.P3-嵌件-016",
+    "partName": "嵌件",
+    "processId": "920606",
+    "processName": "M260040.P3-嵌件-016工艺",
+    "category": "镶件",
+    "material": "718H",
+    "weight": 8,
+    "dimension": "27x31x45",
+    "drawingNo": "P-DWG-M260040-P3-04",
+    "drawingVersion": "A",
+    "hardness": "HRC57",
+    "length": 27,
+    "width": 31,
+    "height": 45,
+    "quantity": 6,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T13:02:43.417069"}', 0, '', '2026-04-08 13:02:43', 12);
+INSERT INTO "public"."sys_oper_log" VALUES (1303, '零件管理', 2, 'module_admin.controller.part_controller.edit_system_part()', 'PUT', 1, 'admin', '生产2部', '/dev-api/system/part', '', '未知', '{
+  "json_body": {
+    "id": 921107,
+    "moldId": 921003,
+    "moldNo": "M260040.P3",
+    "partNo": "M260040.P3-冲头-031",
+    "partName": "冲头",
+    "processId": "920605",
+    "processName": "M260040.P3-冲头-031工艺",
+    "category": "成型件",
+    "material": "718H",
+    "weight": 19,
+    "dimension": "105x101x24",
+    "drawingNo": "P-DWG-M260040-P3-03",
+    "drawingVersion": "A",
+    "hardness": "HRC60",
+    "length": 105,
+    "width": 101,
+    "height": 24,
+    "quantity": 2,
+    "status": "pending"
+  }
+}', '{"code": 200, "msg": "修改成功", "success": true, "time": "2026-04-08T13:02:47.556987"}', 0, '', '2026-04-08 13:02:48', 6);
 
 -- ----------------------------
 -- Table structure for sys_post
@@ -20091,7 +20648,6 @@ INSERT INTO "public"."sys_user" VALUES (10, 104, 'repair_init_01', '整修发起
 INSERT INTO "public"."sys_user" VALUES (11, 104, 'repair_approver_01', '整修审批测试', '00', 'repair_approver_01@qdfactory.com', '15800000011', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 16:55:59', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-审批人');
 INSERT INTO "public"."sys_user" VALUES (12, 101, 'repair_handler_01', '整修改改测试', '00', 'repair_handler_01@qdfactory.com', '15800000012', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 16:57:05', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-整改人');
 INSERT INTO "public"."sys_user" VALUES (13, 105, 'repair_accept_01', '整修验收测试', '00', 'repair_accept_01@qdfactory.com', '15800000013', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-03-26 17:36:22', '2026-03-26 15:29:12', 'admin', '2026-03-26 15:29:12', '', NULL, '整修单测试账号-验收人');
-INSERT INTO "public"."sys_user" VALUES (1, 103, 'admin', '超级管理员', '00', 'niangao@163.com', '15888888888', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-04-07 20:00:11', '2026-03-23 10:31:18', 'admin', '2026-03-23 10:31:18', '', NULL, '管理员');
 INSERT INTO "public"."sys_user" VALUES (920101, 920001, 'ut_sales', '测试业务员', '00', 'ut_sales@example.com', '13800010001', '0', '', '', '0', '0', '', NULL, NULL, 'codex', '2026-04-02 09:05:00', '', NULL, 'UT-202604');
 INSERT INTO "public"."sys_user" VALUES (920102, 920002, 'ut_purchase', '测试采购员', '00', 'ut_purchase@example.com', '13800010002', '0', '', '', '0', '0', '', NULL, NULL, 'codex', '2026-04-02 09:05:00', '', NULL, 'UT-202604');
 INSERT INTO "public"."sys_user" VALUES (920103, 920003, 'ut_prod', '测试生产员', '00', 'ut_prod@example.com', '13800010003', '0', '', '', '0', '0', '', NULL, NULL, 'codex', '2026-04-02 09:05:00', '', NULL, 'UT-202604');
@@ -20099,6 +20655,7 @@ INSERT INTO "public"."sys_user" VALUES (920104, 920004, 'ut_design', '测试设�
 INSERT INTO "public"."sys_user" VALUES (920105, 920005, 'ut_assembly', '测试组装员', '00', 'ut_assembly@example.com', '13800010005', '0', '', '', '0', '0', '', NULL, NULL, 'codex', '2026-04-02 09:05:00', '', NULL, 'UT-202604');
 INSERT INTO "public"."sys_user" VALUES (920106, 920006, 'ut_trial', '测试试模员', '00', 'ut_trial@example.com', '13800010006', '0', '', '', '0', '0', '', NULL, NULL, 'codex', '2026-04-02 09:05:00', '', NULL, 'UT-202604');
 INSERT INTO "public"."sys_user" VALUES (920107, 920007, 'ut_qa', '测试质检员', '00', 'ut_qa@example.com', '13800010007', '0', '', '', '0', '0', '', NULL, NULL, 'codex', '2026-04-02 09:05:00', '', NULL, 'UT-202604');
+INSERT INTO "public"."sys_user" VALUES (1, 103, 'admin', '超级管理员', '00', 'niangao@163.com', '15888888888', '1', '', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0', '127.0.0.1', '2026-04-08 12:09:27', '2026-03-23 10:31:18', 'admin', '2026-03-23 10:31:18', '', NULL, '管理员');
 
 -- ----------------------------
 -- Table structure for sys_user_post
@@ -20602,8 +21159,7 @@ COMMENT ON TABLE "public"."work_order" IS '工单表';
 -- ----------------------------
 -- Records of work_order
 -- ----------------------------
-INSERT INTO "public"."work_order" VALUES (24, 'WO202604080001', NULL, '1', 921001, 'M-UT-202604-01', 'UT冰箱左门板模具', 921102, 'PART-UT-202604-02', 'UT左门板动模仁', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 5.000, 3.000, 3.000, 0.000, 2, NULL, NULL, NULL, '2026-04-08 00:29:58', NULL, 10.00, 0.00, 60, NULL, '2026-04-08 00:29:06', '2026-04-08 00:30:22', 0, 1, 1, 920601, 'UT镶件标准工艺', NULL, '2026-04-28 18:00:00', 'part_process', 1, 'BOM-UT-202604-004', '0', NULL, 0, NULL, '2026-04-08 00:29:47.999546', 0, NULL, NULL, 0, NULL, 0, NULL, NULL, 2, '123', '2026-04-08 00:29:12.284724', '2026-04-08 00:30:21.901592', NULL, 0, 0.000, 0.000, 0.000);
-INSERT INTO "public"."work_order" VALUES (25, 'WO202604080002', NULL, NULL, 921001, 'M-UT-202604-01', 'UT冰箱左门板模具', 921102, 'PART-UT-202604-02', 'UT左门板动模仁', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 2.000, 0.000, 0.000, 0.000, 0, 3, NULL, NULL, NULL, NULL, 10.00, NULL, 0, NULL, '2026-04-08 00:30:38', NULL, 0, 1, NULL, 920601, 'UT镶件标准工艺', NULL, '2026-04-28 18:00:00', 'part_process', 0, 'BOM-UT-202604-004', NULL, NULL, 0, NULL, NULL, 0, NULL, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, 0.000, 0.000, 0.000);
+INSERT INTO "public"."work_order" VALUES (28, 'WO202604080001', NULL, NULL, 921003, 'M260040.P3', 'M260040.P3零件模具', 921108, 'M260040.P3-嵌件-016', '嵌件', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1.000, 0.000, 0.000, 0.000, 0, 1, NULL, NULL, NULL, NULL, 14.50, NULL, 0, NULL, '2026-04-08 12:12:34', NULL, 0, 1, NULL, 920606, 'M260040.P3-嵌件-016工艺', NULL, '2026-04-10 18:00:00', 'part_process', 0, 'BOM-M260040-P3-004', NULL, NULL, 0, NULL, NULL, 0, NULL, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, 0.000, 0.000, 0.000);
 
 -- ----------------------------
 -- Table structure for work_report
@@ -20674,6 +21230,28 @@ BEGIN
         STATUS = FALSE;
     END IF;
     RETURN STATUS;
+END;
+$BODY$
+  LANGUAGE plpgsql VOLATILE
+  COST 100;
+
+-- ----------------------------
+-- Function structure for notify_work_order_generated
+-- ----------------------------
+DROP FUNCTION IF EXISTS "public"."notify_work_order_generated"();
+CREATE FUNCTION "public"."notify_work_order_generated"()
+  RETURNS "pg_catalog"."trigger" AS $BODY$
+BEGIN
+    IF COALESCE(NEW.is_deleted, 0) = 0 THEN
+        PERFORM pg_notify(
+            'work_order_generated',
+            json_build_object(
+                'id', NEW.id,
+                'order_no', NEW.order_no
+            )::text
+        );
+    END IF;
+    RETURN NEW;
 END;
 $BODY$
   LANGUAGE plpgsql VOLATILE
@@ -20801,7 +21379,7 @@ SELECT setval('"public"."auxiliary_resource_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."bom_id_seq"
 OWNED BY "public"."bom"."id";
-SELECT setval('"public"."bom_id_seq"', 921206, true);
+SELECT setval('"public"."bom_id_seq"', 921216, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -20890,7 +21468,7 @@ SELECT setval('"public"."equipment_id_seq"', 920702, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."equipment_operation_id_seq"
 OWNED BY "public"."equipment_operation"."id";
-SELECT setval('"public"."equipment_operation_id_seq"', 920714, true);
+SELECT setval('"public"."equipment_operation_id_seq"', 1, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -20932,42 +21510,42 @@ SELECT setval('"public"."inbound_allocation_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."material_batch_id_seq"
 OWNED BY "public"."material_batch"."id";
-SELECT setval('"public"."material_batch_id_seq"', 920458, true);
+SELECT setval('"public"."material_batch_id_seq"', 920470, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_check_detail_id_seq"
 OWNED BY "public"."material_check_detail"."id";
-SELECT setval('"public"."material_check_detail_id_seq"', 63, true);
+SELECT setval('"public"."material_check_detail_id_seq"', 83, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_check_record_id_seq"
 OWNED BY "public"."material_check_record"."id";
-SELECT setval('"public"."material_check_record_id_seq"', 50, true);
+SELECT setval('"public"."material_check_record_id_seq"', 52, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_id_seq"
 OWNED BY "public"."material"."id";
-SELECT setval('"public"."material_id_seq"', 920404, true);
+SELECT setval('"public"."material_id_seq"', 920408, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_inbound_detail_id_seq"
 OWNED BY "public"."material_inbound_detail"."id";
-SELECT setval('"public"."material_inbound_detail_id_seq"', 21, true);
+SELECT setval('"public"."material_inbound_detail_id_seq"', 33, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_inbound_id_seq"
 OWNED BY "public"."material_inbound"."id";
-SELECT setval('"public"."material_inbound_id_seq"', 12, true);
+SELECT setval('"public"."material_inbound_id_seq"', 13, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21002,14 +21580,14 @@ SELECT setval('"public"."mold_amount_id_seq"', 8, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."mold_id_seq"
 OWNED BY "public"."mold"."id";
-SELECT setval('"public"."mold_id_seq"', 921002, true);
+SELECT setval('"public"."mold_id_seq"', 921003, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."operation_id_seq"
 OWNED BY "public"."operation"."id";
-SELECT setval('"public"."operation_id_seq"', 920503, true);
+SELECT setval('"public"."operation_id_seq"', 920507, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21058,7 +21636,7 @@ SELECT setval('"public"."part_check_record_id_seq"', 36, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."part_id_seq"
 OWNED BY "public"."part"."id";
-SELECT setval('"public"."part_id_seq"', 921104, true);
+SELECT setval('"public"."part_id_seq"', 921114, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21079,7 +21657,7 @@ SELECT setval('"public"."payment_record_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."process_id_seq"
 OWNED BY "public"."process"."id";
-SELECT setval('"public"."process_id_seq"', 920602, true);
+SELECT setval('"public"."process_id_seq"', 920612, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21121,28 +21699,28 @@ SELECT setval('"public"."project_node_id_seq"', 920916, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_order_detail_id_seq"
 OWNED BY "public"."purchase_order_detail"."id";
-SELECT setval('"public"."purchase_order_detail_id_seq"', 26, true);
+SELECT setval('"public"."purchase_order_detail_id_seq"', 32, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_order_id_seq"
 OWNED BY "public"."purchase_order"."id";
-SELECT setval('"public"."purchase_order_id_seq"', 12, true);
+SELECT setval('"public"."purchase_order_id_seq"', 13, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_request_detail_id_seq"
 OWNED BY "public"."purchase_request_detail"."id";
-SELECT setval('"public"."purchase_request_detail_id_seq"', 38, true);
+SELECT setval('"public"."purchase_request_detail_id_seq"', 50, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_request_id_seq"
 OWNED BY "public"."purchase_request"."id";
-SELECT setval('"public"."purchase_request_id_seq"', 86, true);
+SELECT setval('"public"."purchase_request_id_seq"', 87, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21189,6 +21767,13 @@ SELECT setval('"public"."repair_order_acceptance_id_seq4"', 1, false);
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
+ALTER SEQUENCE "public"."repair_order_acceptance_id_seq5"
+OWNED BY "public"."repair_order_acceptance"."id";
+SELECT setval('"public"."repair_order_acceptance_id_seq5"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
 ALTER SEQUENCE "public"."repair_order_action_log_id_seq"
 OWNED BY "public"."repair_order_action_log"."id";
 SELECT setval('"public"."repair_order_action_log_id_seq"', 52, true);
@@ -21220,6 +21805,13 @@ SELECT setval('"public"."repair_order_action_log_id_seq3"', 9, true);
 ALTER SEQUENCE "public"."repair_order_action_log_id_seq4"
 OWNED BY "public"."repair_order_action_log"."id";
 SELECT setval('"public"."repair_order_action_log_id_seq4"', 13, true);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
+ALTER SEQUENCE "public"."repair_order_action_log_id_seq5"
+OWNED BY "public"."repair_order_action_log"."id";
+SELECT setval('"public"."repair_order_action_log_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21266,6 +21858,13 @@ SELECT setval('"public"."repair_order_plan_id_seq4"', 1, false);
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
+ALTER SEQUENCE "public"."repair_order_plan_id_seq5"
+OWNED BY "public"."repair_order_plan"."id";
+SELECT setval('"public"."repair_order_plan_id_seq5"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
 ALTER SEQUENCE "public"."repair_order_progress_id_seq"
 OWNED BY "public"."repair_order_progress"."id";
 SELECT setval('"public"."repair_order_progress_id_seq"', 1, true);
@@ -21301,6 +21900,13 @@ SELECT setval('"public"."repair_order_progress_id_seq4"', 1, false);
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
+ALTER SEQUENCE "public"."repair_order_progress_id_seq5"
+OWNED BY "public"."repair_order_progress"."id";
+SELECT setval('"public"."repair_order_progress_id_seq5"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
 ALTER SEQUENCE "public"."repair_order_review_id_seq"
 OWNED BY "public"."repair_order_review"."id";
 SELECT setval('"public"."repair_order_review_id_seq"', 8, true);
@@ -21332,6 +21938,13 @@ SELECT setval('"public"."repair_order_review_id_seq3"', 2, true);
 ALTER SEQUENCE "public"."repair_order_review_id_seq4"
 OWNED BY "public"."repair_order_review"."id";
 SELECT setval('"public"."repair_order_review_id_seq4"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
+ALTER SEQUENCE "public"."repair_order_review_id_seq5"
+OWNED BY "public"."repair_order_review"."id";
+SELECT setval('"public"."repair_order_review_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21387,7 +22000,7 @@ SELECT setval('"public"."sys_job_log_job_log_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_logininfor_info_id_seq"
 OWNED BY "public"."sys_logininfor"."info_id";
-SELECT setval('"public"."sys_logininfor_info_id_seq"', 245, true);
+SELECT setval('"public"."sys_logininfor_info_id_seq"', 255, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21415,7 +22028,7 @@ SELECT setval('"public"."sys_mold_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_notice_notice_id_seq"
 OWNED BY "public"."sys_notice"."notice_id";
-SELECT setval('"public"."sys_notice_notice_id_seq"', 44, true);
+SELECT setval('"public"."sys_notice_notice_id_seq"', 48, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21429,7 +22042,7 @@ SELECT setval('"public"."sys_notice_read_id_seq"', 21, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_oper_log_oper_id_seq"
 OWNED BY "public"."sys_oper_log"."oper_id";
-SELECT setval('"public"."sys_oper_log_oper_id_seq"', 1257, true);
+SELECT setval('"public"."sys_oper_log_oper_id_seq"', 1303, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -21506,7 +22119,7 @@ SELECT setval('"public"."wf_todo_task_id_seq"', 1, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."work_order_id_seq"
 OWNED BY "public"."work_order"."id";
-SELECT setval('"public"."work_order_id_seq"', 25, true);
+SELECT setval('"public"."work_order_id_seq"', 28, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -22257,7 +22870,7 @@ ALTER TABLE "public"."repair_order" ADD CONSTRAINT "repair_order_pkey" PRIMARY K
 -- ----------------------------
 -- Auto increment value for repair_order_acceptance
 -- ----------------------------
-SELECT setval('"public"."repair_order_acceptance_id_seq4"', 1, false);
+SELECT setval('"public"."repair_order_acceptance_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Indexes structure for table repair_order_acceptance
@@ -22274,7 +22887,7 @@ ALTER TABLE "public"."repair_order_acceptance" ADD CONSTRAINT "repair_order_acce
 -- ----------------------------
 -- Auto increment value for repair_order_action_log
 -- ----------------------------
-SELECT setval('"public"."repair_order_action_log_id_seq4"', 13, true);
+SELECT setval('"public"."repair_order_action_log_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Indexes structure for table repair_order_action_log
@@ -22291,7 +22904,7 @@ ALTER TABLE "public"."repair_order_action_log" ADD CONSTRAINT "repair_order_acti
 -- ----------------------------
 -- Auto increment value for repair_order_plan
 -- ----------------------------
-SELECT setval('"public"."repair_order_plan_id_seq4"', 1, false);
+SELECT setval('"public"."repair_order_plan_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Indexes structure for table repair_order_plan
@@ -22308,7 +22921,7 @@ ALTER TABLE "public"."repair_order_plan" ADD CONSTRAINT "repair_order_plan_pkey"
 -- ----------------------------
 -- Auto increment value for repair_order_progress
 -- ----------------------------
-SELECT setval('"public"."repair_order_progress_id_seq4"', 1, false);
+SELECT setval('"public"."repair_order_progress_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Indexes structure for table repair_order_progress
@@ -22325,7 +22938,7 @@ ALTER TABLE "public"."repair_order_progress" ADD CONSTRAINT "repair_order_progre
 -- ----------------------------
 -- Auto increment value for repair_order_review
 -- ----------------------------
-SELECT setval('"public"."repair_order_review_id_seq4"', 1, false);
+SELECT setval('"public"."repair_order_review_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Indexes structure for table repair_order_review
@@ -22670,6 +23283,13 @@ CREATE INDEX "idx_work_order_status" ON "public"."work_order" USING btree (
 CREATE INDEX "idx_work_order_worker_id" ON "public"."work_order" USING btree (
   "worker_id" "pg_catalog"."int8_ops" ASC NULLS LAST
 );
+
+-- ----------------------------
+-- Triggers structure for table work_order
+-- ----------------------------
+CREATE TRIGGER "trg_notify_work_order_generated" AFTER INSERT ON "public"."work_order"
+FOR EACH ROW
+EXECUTE PROCEDURE "public"."notify_work_order_generated"();
 
 -- ----------------------------
 -- Uniques structure for table work_order
