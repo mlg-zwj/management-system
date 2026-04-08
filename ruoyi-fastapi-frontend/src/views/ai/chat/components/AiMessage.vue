@@ -56,6 +56,11 @@
         :typewriter="false"
       />
     </div>
+    <InteractionCard
+      v-if="interaction && Object.keys(interaction).length"
+      :interaction="interaction"
+      @trigger="emitInteraction"
+    />
     <div v-if="uiActions.length" class="ai-message-actions">
       <div
         v-for="(action, index) in uiActions"
@@ -119,6 +124,7 @@ import { computed, ref, watch } from "vue";
 import { MarkdownRender } from "markstream-vue";
 import { useDark } from "@vueuse/core";
 import { enableKatex, enableMermaid } from "markstream-vue";
+import InteractionCard from "./InteractionCard.vue";
 import "markstream-vue/index.css";
 import "katex/dist/katex.min.css";
 
@@ -144,9 +150,13 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  interaction: {
+    type: Object,
+    default: () => null,
+  },
 });
 
-const emit = defineEmits(["action"]);
+const emit = defineEmits(["action", "interaction"]);
 
 const isReasoningExpanded = ref(true);
 
@@ -197,6 +207,10 @@ function toggleReasoning() {
 
 function emitAction(action, mode) {
   emit("action", { action, mode });
+}
+
+function emitInteraction(payload) {
+  emit("interaction", payload);
 }
 
 function normalizeMarkdownBoundary(
@@ -423,23 +437,56 @@ function splitReasoningSteps(value) {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      width: min(100%, 42vw);
+      max-width: 560px;
       gap: 12px;
-      padding: 12px 14px;
-      background: var(--el-fill-color-light);
-      border: 1px solid var(--el-border-color-light);
-      border-radius: 12px;
+      padding: 10px 12px;
+      background: var(--chat-surface-strong, #ffffff);
+      border: 1px solid var(--chat-header-border, rgba(148, 163, 184, 0.2));
+      border-radius: 14px;
+      box-sizing: border-box;
+      box-shadow: var(--chat-shadow-soft, 0 1px 0 rgba(15, 23, 42, 0.03));
     }
 
     .action-title {
-      font-size: 13px;
-      color: var(--el-text-color-regular);
+      font-size: 12px;
+      color: var(--chat-desc-color, var(--el-text-color-regular));
     }
 
     .action-buttons {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
+
+      :deep(.el-button) {
+        min-height: 30px;
+        padding: 0 12px;
+        border-radius: 999px;
+        font-weight: 600;
+      }
+
+      :deep(.el-button--success.is-plain) {
+        color: #3f8f49;
+        background: rgba(236, 253, 240, 0.92);
+        border-color: rgba(134, 239, 172, 0.95);
+        box-shadow: 0 4px 12px rgba(34, 197, 94, 0.1);
+      }
+
+      :deep(.el-button--success.is-plain:hover),
+      :deep(.el-button--success.is-plain:focus) {
+        color: #2f7a3b;
+        background: rgba(220, 252, 231, 0.98);
+        border-color: rgba(74, 222, 128, 0.95);
+      }
+    }
+  }
+
+  @media (max-width: 960px) {
+    .ai-message-actions {
+      .action-card {
+        width: 100%;
+      }
     }
   }
 }
