@@ -1,7 +1,7 @@
 /*
  Navicat Premium Dump SQL
 
- Source Server         : 123
+ Source Server         : localhost_5432
  Source Server Type    : PostgreSQL
  Source Server Version : 180003 (180003)
  Source Host           : localhost:5432
@@ -12,7 +12,7 @@
  Target Server Version : 180003 (180003)
  File Encoding         : 65001
 
- Date: 08/04/2026 00:37:07
+ Date: 08/04/2026 13:06:14
 */
 
 
@@ -699,6 +699,17 @@ START 1
 CACHE 1;
 
 -- ----------------------------
+-- Sequence structure for repair_order_acceptance_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_acceptance_id_seq5";
+CREATE SEQUENCE "public"."repair_order_acceptance_id_seq5" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
 -- Sequence structure for repair_order_action_log_id_seq
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_action_log_id_seq";
@@ -747,6 +758,17 @@ CACHE 1;
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_action_log_id_seq4";
 CREATE SEQUENCE "public"."repair_order_action_log_id_seq4" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
+-- Sequence structure for repair_order_action_log_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_action_log_id_seq5";
+CREATE SEQUENCE "public"."repair_order_action_log_id_seq5" 
 INCREMENT 1
 MINVALUE  1
 MAXVALUE 9223372036854775807
@@ -820,6 +842,17 @@ START 1
 CACHE 1;
 
 -- ----------------------------
+-- Sequence structure for repair_order_plan_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_plan_id_seq5";
+CREATE SEQUENCE "public"."repair_order_plan_id_seq5" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
 -- Sequence structure for repair_order_progress_id_seq
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_progress_id_seq";
@@ -875,6 +908,17 @@ START 1
 CACHE 1;
 
 -- ----------------------------
+-- Sequence structure for repair_order_progress_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_progress_id_seq5";
+CREATE SEQUENCE "public"."repair_order_progress_id_seq5" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
 -- Sequence structure for repair_order_review_id_seq
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_review_id_seq";
@@ -923,6 +967,17 @@ CACHE 1;
 -- ----------------------------
 DROP SEQUENCE IF EXISTS "public"."repair_order_review_id_seq4";
 CREATE SEQUENCE "public"."repair_order_review_id_seq4" 
+INCREMENT 1
+MINVALUE  1
+MAXVALUE 9223372036854775807
+START 1
+CACHE 1;
+
+-- ----------------------------
+-- Sequence structure for repair_order_review_id_seq5
+-- ----------------------------
+DROP SEQUENCE IF EXISTS "public"."repair_order_review_id_seq5";
+CREATE SEQUENCE "public"."repair_order_review_id_seq5" 
 INCREMENT 1
 MINVALUE  1
 MAXVALUE 9223372036854775807
@@ -5393,6 +5448,28 @@ $BODY$
   COST 100;
 
 -- ----------------------------
+-- Function structure for notify_work_order_generated
+-- ----------------------------
+DROP FUNCTION IF EXISTS "public"."notify_work_order_generated"();
+CREATE FUNCTION "public"."notify_work_order_generated"()
+  RETURNS "pg_catalog"."trigger" AS $BODY$
+BEGIN
+    IF COALESCE(NEW.is_deleted, 0) = 0 THEN
+        PERFORM pg_notify(
+            'work_order_generated',
+            json_build_object(
+                'id', NEW.id,
+                'order_no', NEW.order_no
+            )::text
+        );
+    END IF;
+    RETURN NEW;
+END;
+$BODY$
+  LANGUAGE plpgsql VOLATILE
+  COST 100;
+
+-- ----------------------------
 -- Function structure for substring_index
 -- ----------------------------
 DROP FUNCTION IF EXISTS "public"."substring_index"(varchar, varchar, int4);
@@ -5514,7 +5591,7 @@ SELECT setval('"public"."auxiliary_resource_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."bom_id_seq"
 OWNED BY "public"."bom"."id";
-SELECT setval('"public"."bom_id_seq"', 921206, true);
+SELECT setval('"public"."bom_id_seq"', 921216, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5603,7 +5680,7 @@ SELECT setval('"public"."equipment_id_seq"', 920702, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."equipment_operation_id_seq"
 OWNED BY "public"."equipment_operation"."id";
-SELECT setval('"public"."equipment_operation_id_seq"', 920714, true);
+SELECT setval('"public"."equipment_operation_id_seq"', 1, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5645,42 +5722,42 @@ SELECT setval('"public"."inbound_allocation_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."material_batch_id_seq"
 OWNED BY "public"."material_batch"."id";
-SELECT setval('"public"."material_batch_id_seq"', 920458, true);
+SELECT setval('"public"."material_batch_id_seq"', 920470, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_check_detail_id_seq"
 OWNED BY "public"."material_check_detail"."id";
-SELECT setval('"public"."material_check_detail_id_seq"', 63, true);
+SELECT setval('"public"."material_check_detail_id_seq"', 83, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_check_record_id_seq"
 OWNED BY "public"."material_check_record"."id";
-SELECT setval('"public"."material_check_record_id_seq"', 50, true);
+SELECT setval('"public"."material_check_record_id_seq"', 52, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_id_seq"
 OWNED BY "public"."material"."id";
-SELECT setval('"public"."material_id_seq"', 920404, true);
+SELECT setval('"public"."material_id_seq"', 920408, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_inbound_detail_id_seq"
 OWNED BY "public"."material_inbound_detail"."id";
-SELECT setval('"public"."material_inbound_detail_id_seq"', 21, true);
+SELECT setval('"public"."material_inbound_detail_id_seq"', 33, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."material_inbound_id_seq"
 OWNED BY "public"."material_inbound"."id";
-SELECT setval('"public"."material_inbound_id_seq"', 12, true);
+SELECT setval('"public"."material_inbound_id_seq"', 13, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5715,14 +5792,14 @@ SELECT setval('"public"."mold_amount_id_seq"', 8, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."mold_id_seq"
 OWNED BY "public"."mold"."id";
-SELECT setval('"public"."mold_id_seq"', 921002, true);
+SELECT setval('"public"."mold_id_seq"', 921003, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."operation_id_seq"
 OWNED BY "public"."operation"."id";
-SELECT setval('"public"."operation_id_seq"', 920503, true);
+SELECT setval('"public"."operation_id_seq"', 920507, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5771,7 +5848,7 @@ SELECT setval('"public"."part_check_record_id_seq"', 36, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."part_id_seq"
 OWNED BY "public"."part"."id";
-SELECT setval('"public"."part_id_seq"', 921104, true);
+SELECT setval('"public"."part_id_seq"', 921114, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5792,7 +5869,7 @@ SELECT setval('"public"."payment_record_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."process_id_seq"
 OWNED BY "public"."process"."id";
-SELECT setval('"public"."process_id_seq"', 920602, true);
+SELECT setval('"public"."process_id_seq"', 920612, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5834,28 +5911,28 @@ SELECT setval('"public"."project_node_id_seq"', 920916, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_order_detail_id_seq"
 OWNED BY "public"."purchase_order_detail"."id";
-SELECT setval('"public"."purchase_order_detail_id_seq"', 26, true);
+SELECT setval('"public"."purchase_order_detail_id_seq"', 32, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_order_id_seq"
 OWNED BY "public"."purchase_order"."id";
-SELECT setval('"public"."purchase_order_id_seq"', 12, true);
+SELECT setval('"public"."purchase_order_id_seq"', 13, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_request_detail_id_seq"
 OWNED BY "public"."purchase_request_detail"."id";
-SELECT setval('"public"."purchase_request_detail_id_seq"', 38, true);
+SELECT setval('"public"."purchase_request_detail_id_seq"', 50, true);
 
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
 ALTER SEQUENCE "public"."purchase_request_id_seq"
 OWNED BY "public"."purchase_request"."id";
-SELECT setval('"public"."purchase_request_id_seq"', 86, true);
+SELECT setval('"public"."purchase_request_id_seq"', 87, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5902,6 +5979,13 @@ SELECT setval('"public"."repair_order_acceptance_id_seq4"', 1, false);
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
+ALTER SEQUENCE "public"."repair_order_acceptance_id_seq5"
+OWNED BY "public"."repair_order_acceptance"."id";
+SELECT setval('"public"."repair_order_acceptance_id_seq5"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
 ALTER SEQUENCE "public"."repair_order_action_log_id_seq"
 OWNED BY "public"."repair_order_action_log"."id";
 SELECT setval('"public"."repair_order_action_log_id_seq"', 52, true);
@@ -5933,6 +6017,13 @@ SELECT setval('"public"."repair_order_action_log_id_seq3"', 9, true);
 ALTER SEQUENCE "public"."repair_order_action_log_id_seq4"
 OWNED BY "public"."repair_order_action_log"."id";
 SELECT setval('"public"."repair_order_action_log_id_seq4"', 13, true);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
+ALTER SEQUENCE "public"."repair_order_action_log_id_seq5"
+OWNED BY "public"."repair_order_action_log"."id";
+SELECT setval('"public"."repair_order_action_log_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -5979,6 +6070,13 @@ SELECT setval('"public"."repair_order_plan_id_seq4"', 1, false);
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
+ALTER SEQUENCE "public"."repair_order_plan_id_seq5"
+OWNED BY "public"."repair_order_plan"."id";
+SELECT setval('"public"."repair_order_plan_id_seq5"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
 ALTER SEQUENCE "public"."repair_order_progress_id_seq"
 OWNED BY "public"."repair_order_progress"."id";
 SELECT setval('"public"."repair_order_progress_id_seq"', 1, true);
@@ -6014,6 +6112,13 @@ SELECT setval('"public"."repair_order_progress_id_seq4"', 1, false);
 -- ----------------------------
 -- Alter sequences owned by
 -- ----------------------------
+ALTER SEQUENCE "public"."repair_order_progress_id_seq5"
+OWNED BY "public"."repair_order_progress"."id";
+SELECT setval('"public"."repair_order_progress_id_seq5"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
 ALTER SEQUENCE "public"."repair_order_review_id_seq"
 OWNED BY "public"."repair_order_review"."id";
 SELECT setval('"public"."repair_order_review_id_seq"', 8, true);
@@ -6045,6 +6150,13 @@ SELECT setval('"public"."repair_order_review_id_seq3"', 2, true);
 ALTER SEQUENCE "public"."repair_order_review_id_seq4"
 OWNED BY "public"."repair_order_review"."id";
 SELECT setval('"public"."repair_order_review_id_seq4"', 1, false);
+
+-- ----------------------------
+-- Alter sequences owned by
+-- ----------------------------
+ALTER SEQUENCE "public"."repair_order_review_id_seq5"
+OWNED BY "public"."repair_order_review"."id";
+SELECT setval('"public"."repair_order_review_id_seq5"', 1, false);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -6100,7 +6212,7 @@ SELECT setval('"public"."sys_job_log_job_log_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_logininfor_info_id_seq"
 OWNED BY "public"."sys_logininfor"."info_id";
-SELECT setval('"public"."sys_logininfor_info_id_seq"', 245, true);
+SELECT setval('"public"."sys_logininfor_info_id_seq"', 255, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -6128,7 +6240,7 @@ SELECT setval('"public"."sys_mold_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_notice_notice_id_seq"
 OWNED BY "public"."sys_notice"."notice_id";
-SELECT setval('"public"."sys_notice_notice_id_seq"', 44, true);
+SELECT setval('"public"."sys_notice_notice_id_seq"', 48, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -6142,7 +6254,7 @@ SELECT setval('"public"."sys_notice_read_id_seq"', 21, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_oper_log_oper_id_seq"
 OWNED BY "public"."sys_oper_log"."oper_id";
-SELECT setval('"public"."sys_oper_log_oper_id_seq"', 1257, true);
+SELECT setval('"public"."sys_oper_log_oper_id_seq"', 1303, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -6219,7 +6331,7 @@ SELECT setval('"public"."wf_todo_task_id_seq"', 1, true);
 -- ----------------------------
 ALTER SEQUENCE "public"."work_order_id_seq"
 OWNED BY "public"."work_order"."id";
-SELECT setval('"public"."work_order_id_seq"', 25, true);
+SELECT setval('"public"."work_order_id_seq"', 28, true);
 
 -- ----------------------------
 -- Alter sequences owned by
@@ -7358,6 +7470,13 @@ CREATE INDEX "idx_work_order_status" ON "public"."work_order" USING btree (
 CREATE INDEX "idx_work_order_worker_id" ON "public"."work_order" USING btree (
   "worker_id" "pg_catalog"."int8_ops" ASC NULLS LAST
 );
+
+-- ----------------------------
+-- Triggers structure for table work_order
+-- ----------------------------
+CREATE TRIGGER "trg_notify_work_order_generated" AFTER INSERT ON "public"."work_order"
+FOR EACH ROW
+EXECUTE PROCEDURE "public"."notify_work_order_generated"();
 
 -- ----------------------------
 -- Uniques structure for table work_order

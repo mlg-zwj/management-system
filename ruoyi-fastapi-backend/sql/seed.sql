@@ -47,43 +47,22 @@ INSERT INTO warehouse (id,warehouse_no,warehouse_name,warehouse_type,location,ma
 (920301,'WH-UT-RAW-01','UT原材料仓',1,'一楼东侧原材料区',920102,'测试采购员','13800010002',1,'UT仓库','2026-04-02 09:15:00','2026-04-02 09:15:00',0,920102,920102);
 
 INSERT INTO material (id,material_no,material_name,category,specification,unit,unit_price,stock_quantity,safety_stock,supplier_id,supplier_name,remark,created_by,created_at,updated_at,is_deleted) VALUES
-(920401,'MAT-UT-718H','718H钢材','钢材','300x400x80','KG',32.50,120.000,20.000,920202,'UT精密钢材供应商','主钢材',920102,'2026-04-02 09:20:00','2026-04-02 09:20:00',0),
-(920402,'MAT-UT-D20','导柱D20','标准件','D20x150','PCS',18.00,2.000,4.000,920202,'UT精密钢材供应商','导柱',920102,'2026-04-02 09:20:00','2026-04-02 09:20:00',0),
-(920403,'MAT-UT-M8','内六角螺丝M8','标准件','M8x20','PCS',0.80,500.000,100.000,920202,'UT精密钢材供应商','螺丝',920102,'2026-04-02 09:20:00','2026-04-02 09:20:00',0),
-(920404,'MAT-UT-CU','纯铜电极料','铜材','Cu-Block','KG',78.00,3.000,5.000,920202,'UT精密钢材供应商','铜料',920102,'2026-04-02 09:20:00','2026-04-02 09:20:00',0);
-
-INSERT INTO material (id,material_no,material_name,category,specification,unit,unit_price,stock_quantity,safety_stock,supplier_id,supplier_name,remark,created_by,created_at,updated_at,is_deleted) VALUES
-(920405,'MAT-M260040-718H','718H预硬钢','钢材','300x200x80','KG',36.00,260.000,40.000,920202,'UT精密钢材供应商','M260040.P3 模具钢备料',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0),
-(920406,'MAT-M260040-CU','电极铜料','铜材','Cu-Block','KG',82.00,18.000,5.000,920202,'UT精密钢材供应商','M260040.P3 电极铜料',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0),
-(920407,'MAT-M260040-SKD11','SKD11模块料','钢材','200x120x60','KG',41.50,95.000,20.000,920202,'UT精密钢材供应商','M260040.P3 耐磨件备料',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0),
-(920408,'MAT-M260040-M8','内六角螺丝M8','标准件','M8x20','PCS',0.85,1200.000,200.000,920202,'UT精密钢材供应商','M260040.P3 紧固件',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0);
+(920405,'MAT-M260040-718H','718H预硬钢','钢材','300x200x80','KG',36.00,25.000,5.000,920202,'UT精密钢材供应商','M260040.P3 模具钢备料',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0),
+(920406,'MAT-M260040-CU','电极铜料','铜材','Cu-Block','KG',82.00,2.000,1.000,920202,'UT精密钢材供应商','M260040.P3 电极铜料',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0),
+(920407,'MAT-M260040-SKD11','SKD11模块料','钢材','200x120x60','KG',41.50,4.000,1.000,920202,'UT精密钢材供应商','M260040.P3 耐磨件备料',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0),
+(920408,'MAT-M260040-M8','内六角螺丝M8','标准件','M8x20','PCS',0.85,12.000,3.000,920202,'UT精密钢材供应商','M260040.P3 紧固件',920102,'2026-04-02 09:21:00','2026-04-02 09:21:00',0);
 
 INSERT INTO material_batch (id,batch_no,material_id,material_no,material_name,specification,unit,quantity,remaining_quantity,unit_price,partner_id,partner_name,supplier_batch_no,inbound_id,inbound_no,production_date,expiry_date,warehouse,location,status,remark,created_at,updated_at) VALUES
-(920451,'OPEN-UT-718H-01',920401,'MAT-UT-718H','718H钢材','300x400x80','KG',120.000,120.000,32.50,920202,'UT精密钢材供应商','OPEN-718H-01',NULL,NULL,'2026-03-20 00:00:00',NULL,'UT原材料仓','A-01','available','期初库存','2026-04-02 09:22:00','2026-04-02 09:22:00'),
-(920452,'OPEN-UT-D20-01',920402,'MAT-UT-D20','导柱D20','D20x150','PCS',2.000,2.000,18.00,920202,'UT精密钢材供应商','OPEN-D20-01',NULL,NULL,'2026-03-20 00:00:00',NULL,'UT原材料仓','B-01','available','期初库存','2026-04-02 09:22:00','2026-04-02 09:22:00'),
-(920453,'OPEN-UT-M8-01',920403,'MAT-UT-M8','内六角螺丝M8','M8x20','PCS',500.000,500.000,0.80,920202,'UT精密钢材供应商','OPEN-M8-01',NULL,NULL,'2026-03-20 00:00:00',NULL,'UT原材料仓','C-01','available','期初库存','2026-04-02 09:22:00','2026-04-02 09:22:00'),
-(920454,'OPEN-UT-CU-01',920404,'MAT-UT-CU','纯铜电极料','Cu-Block','KG',3.000,3.000,78.00,920202,'UT精密钢材供应商','OPEN-CU-01',NULL,NULL,'2026-03-20 00:00:00',NULL,'UT原材料仓','D-01','available','期初库存','2026-04-02 09:22:00','2026-04-02 09:22:00');
-
-INSERT INTO operation (id,operation_no,operation_name,hours,is_outsourceable,workstation,equipment_code,quality_std,description,created_at,updated_at,is_deleted) VALUES
-(920501,'OP-UT-001','粗加工',6.00,0,'CNC工位','EQ-UT-CNC-01','尺寸留量控制','UT测试用粗加工工序','2026-04-02 09:30:00','2026-04-02 09:30:00',0),
-(920502,'OP-UT-002','精加工',4.00,0,'CNC精修工位','EQ-UT-CNC-01','终尺寸控制','UT测试用精加工工序','2026-04-02 09:30:00','2026-04-02 09:30:00',0),
-(920503,'OP-UT-003','EDM放电',3.00,0,'EDM工位','EQ-UT-EDM-01','放电面纹控制','UT测试用放电工序','2026-04-02 09:30:00','2026-04-02 09:30:00',0);
-
-INSERT INTO material_batch (id,batch_no,material_id,material_no,material_name,specification,unit,quantity,remaining_quantity,unit_price,partner_id,partner_name,supplier_batch_no,inbound_id,inbound_no,production_date,expiry_date,warehouse,location,status,remark,created_at,updated_at) VALUES
-(920455,'OPEN-M260040-718H-01',920405,'MAT-M260040-718H','718H预硬钢','300x200x80','KG',260.000,260.000,36.00,920202,'UT精密钢材供应商','M260040-718H-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-01','available','M260040.P3 钢材批次','2026-04-02 09:23:00','2026-04-02 09:23:00'),
-(920456,'OPEN-M260040-CU-01',920406,'MAT-M260040-CU','电极铜料','Cu-Block','KG',18.000,18.000,82.00,920202,'UT精密钢材供应商','M260040-CU-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-02','available','M260040.P3 铜料批次','2026-04-02 09:23:00','2026-04-02 09:23:00'),
-(920457,'OPEN-M260040-SKD11-01',920407,'MAT-M260040-SKD11','SKD11模块料','200x120x60','KG',95.000,95.000,41.50,920202,'UT精密钢材供应商','M260040-SKD11-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-03','available','M260040.P3 耐磨件材料批次','2026-04-02 09:23:00','2026-04-02 09:23:00'),
-(920458,'OPEN-M260040-M8-01',920408,'MAT-M260040-M8','内六角螺丝M8','M8x20','PCS',1200.000,1200.000,0.85,920202,'UT精密钢材供应商','M260040-M8-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-04','available','M260040.P3 紧固件批次','2026-04-02 09:23:00','2026-04-02 09:23:00');
+(920455,'OPEN-M260040-718H-01',920405,'MAT-M260040-718H','718H预硬钢','300x200x80','KG',25.000,25.000,36.00,920202,'UT精密钢材供应商','M260040-718H-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-01','available','M260040.P3 钢材批次','2026-04-02 09:23:00','2026-04-02 09:23:00'),
+(920456,'OPEN-M260040-CU-01',920406,'MAT-M260040-CU','电极铜料','Cu-Block','KG',2.000,2.000,82.00,920202,'UT精密钢材供应商','M260040-CU-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-02','available','M260040.P3 铜料批次','2026-04-02 09:23:00','2026-04-02 09:23:00'),
+(920457,'OPEN-M260040-SKD11-01',920407,'MAT-M260040-SKD11','SKD11模块料','200x120x60','KG',4.000,4.000,41.50,920202,'UT精密钢材供应商','M260040-SKD11-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-03','available','M260040.P3 耐磨件材料批次','2026-04-02 09:23:00','2026-04-02 09:23:00'),
+(920458,'OPEN-M260040-M8-01',920408,'MAT-M260040-M8','内六角螺丝M8','M8x20','PCS',12.000,12.000,0.85,920202,'UT精密钢材供应商','M260040-M8-01',NULL,NULL,'2026-03-25 00:00:00',NULL,'UT原材料仓','E-04','available','M260040.P3 紧固件批次','2026-04-02 09:23:00','2026-04-02 09:23:00');
 
 INSERT INTO operation (id,operation_no,operation_name,hours,is_outsourceable,workstation,equipment_code,quality_std,description,created_at,updated_at,is_deleted) VALUES
 (920504,'OP-UT-004','CNC开粗',4.00,0,'CNC工位','EQ-UT-CNC-01','粗加工余量控制','UT P3 零件 CNC 开粗','2026-04-02 09:31:00','2026-04-02 09:31:00',0),
 (920505,'OP-UT-005','CNC精铣',6.00,0,'CNC精修工位','EQ-UT-CNC-01','精加工尺寸控制','UT P3 零件 CNC 精铣','2026-04-02 09:31:00','2026-04-02 09:31:00',0),
 (920506,'OP-UT-006','大水磨',3.00,0,'大水磨工位',NULL,'磨削平面精度控制','UT P3 零件大水磨','2026-04-02 09:31:00','2026-04-02 09:31:00',0),
 (920507,'OP-UT-007','小磨床',2.00,0,'小磨床工位',NULL,'小磨床精修控制','UT P3 零件小磨床','2026-04-02 09:31:00','2026-04-02 09:31:00',0);
-
-INSERT INTO process (id,process_no,process_name,is_standard,version,total_hours,description,created_at,updated_at,is_deleted) VALUES
-(920601,'PR-UT-001','UT镶件标准工艺',1,'V1.0',10.00,'粗加工 -> 精加工','2026-04-02 09:35:00','2026-04-02 09:35:00',0),
-(920602,'PR-UT-002','UT滑块标准工艺',1,'V1.0',8.00,'粗加工 -> EDM放电','2026-04-02 09:35:00','2026-04-02 09:35:00',0);
 
 INSERT INTO process (id,process_no,process_name,is_standard,version,total_hours,description,created_at,updated_at,is_deleted) VALUES
 (920603,'PR-M260040-P3-001','M260040.P3-凹模-053工艺',0,'V1.0',4.00,'CNC开粗 -> CNC精铣 -> 大水磨 -> 小磨床','2026-04-02 09:37:00','2026-04-02 09:37:00',0),
@@ -96,12 +75,6 @@ INSERT INTO process (id,process_no,process_name,is_standard,version,total_hours,
 (920610,'PR-M260040-P3-008','M260040.P3-斜楔-027工艺',0,'V1.0',16.50,'小磨床 -> 大水磨 -> CNC精铣 -> CNC开粗','2026-04-02 09:37:00','2026-04-02 09:37:00',0),
 (920611,'PR-M260040-P3-009','M260040.P3-斜楔-038工艺',0,'V1.0',16.50,'小磨床 -> CNC开粗 -> 大水磨 -> CNC精铣','2026-04-02 09:37:00','2026-04-02 09:37:00',0),
 (920612,'PR-M260040-P3-010','M260040.P3-型腔-005工艺',0,'V1.0',9.20,'小磨床 -> CNC开粗 -> 大水磨 -> CNC精铣','2026-04-02 09:37:00','2026-04-02 09:37:00',0);
-
-INSERT INTO process_operation (id,process_id,operation_id,sequence,hours,is_outsourceable,workstation,equipment_type_id,jigs_tools,quality_std,description,created_at,updated_at,is_deleted) VALUES
-(920611,920601,920501,1,6.00,0,'CNC工位',NULL,'平口钳','尺寸留量控制','镶件工艺第一道','2026-04-02 09:36:00','2026-04-02 09:36:00',0),
-(920612,920601,920502,2,4.00,0,'CNC精修工位',NULL,'精密治具','终尺寸控制','镶件工艺第二道','2026-04-02 09:36:00','2026-04-02 09:36:00',0),
-(920613,920602,920501,1,5.00,0,'CNC工位',NULL,'平口钳','预留放电余量','滑块工艺第一道','2026-04-02 09:36:00','2026-04-02 09:36:00',0),
-(920614,920602,920503,2,3.00,0,'EDM工位',NULL,'铜公夹具','放电面纹控制','滑块工艺第二道','2026-04-02 09:36:00','2026-04-02 09:36:00',0);
 
 INSERT INTO process_operation (id,process_id,operation_id,sequence,hours,is_outsourceable,workstation,equipment_type_id,jigs_tools,quality_std,description,created_at,updated_at,is_deleted) VALUES
 (920615,920603,920504,1,1.00,0,'CNC工位',NULL,NULL,NULL,'UT P3 凹模 CNC开粗','2026-04-02 09:38:00','2026-04-02 09:38:00',0),
@@ -149,12 +122,6 @@ INSERT INTO equipment (id,equipment_code,equipment_name,resource_group,capacity,
 (920701,'EQ-UT-CNC-01','UT立式加工中心','UT-CNC','1机1件','10h/日',1,920103,'2026-04-02 09:40:00','2026-04-02 09:40:00','主加工设备',0,920103,'加工中心','Fanuc','Fanuc 31i','800x500x500','VMC-850','UT-生产部','2024-01','0.01mm','镶件/滑块'),
 (920702,'EQ-UT-EDM-01','UT镜面放电机','UT-EDM','1机1件','8h/日',1,920103,'2026-04-02 09:40:00','2026-04-02 09:40:00','放电设备',0,920103,'放电机','Sodick','LN2W','400x300x250','AD30L','UT-生产部','2024-06','0.005mm','放电加工');
 
-INSERT INTO equipment_operation (id,equipment_id,operation_id,is_supported,processing_time,efficiency,setup_time,max_batch_size,notes,created_at,updated_at,is_deleted,created_by,updated_by) VALUES
-(920711,920701,920501,1,360,1.00,20,1,'粗加工支持','2026-04-02 09:42:00','2026-04-02 09:42:00',0,920103,920103),
-(920712,920701,920502,1,240,1.00,15,1,'精加工支持','2026-04-02 09:42:00','2026-04-02 09:42:00',0,920103,920103),
-(920713,920702,920503,1,180,1.00,10,1,'EDM支持','2026-04-02 09:42:00','2026-04-02 09:42:00',0,920103,920103),
-(920714,920702,920501,0,0,1.00,0,0,'不支持粗加工，仅用于映射完整性测试','2026-04-02 09:42:00','2026-04-02 09:42:00',0,920103,920103);
-
 INSERT INTO contract (id,contract_no,contract_name,contract_type,supplier_id,supplier_name,contract_amount,sign_date,priority,delivery_method,effective_date,earliest_delivery_date,latest_delivery_date,status,file_url,created_by,created_by_name,created_at,updated_at,remark,is_deleted) VALUES
 (920801,'HT-UT-202604-001','UT冰箱门板模具项目合同',1,920201,'UT华东家电客户',480000.00,'2026-04-01 10:00:00',2,1,'2026-04-01 10:00:00','2026-04-25 00:00:00','2026-05-15 00:00:00',1,NULL,920101,'测试业务员','2026-04-01 10:00:00','2026-04-02 09:50:00','UT-202604 全流程测试合同',0);
 
@@ -163,24 +130,14 @@ INSERT INTO project (id,project_no,project_name,project_type,contract_id,contrac
 
 INSERT INTO project_node (id,project_id,node_code,node_name,node_type,department_id,assignee_id,plan_start_date,plan_end_date,actual_start_date,actual_end_date,status,progress,sort_order,remark,created_at,updated_at,is_deleted,created_by,updated_by) VALUES
 (920911,920901,'DESIGN','设计','设计',920004,920104,'2026-04-02 08:30:00','2026-04-04 18:00:00','2026-04-02 08:30:00','2026-04-03 18:00:00',2,100,1,'已完成基础设计','2026-04-02 09:56:00','2026-04-02 09:56:00',0,920104,920104),
-(920912,920901,'PURCHASE','采购','采购',920002,920102,'2026-04-04 09:00:00','2026-04-10 18:00:00','2026-04-04 09:00:00',NULL,1,30,2,'M-UT-202604-01 存在缺料待采购','2026-04-02 09:56:00','2026-04-02 09:56:00',0,920102,920102),
+(920912,920901,'PURCHASE','采购','采购',920002,920102,'2026-04-04 09:00:00','2026-04-10 18:00:00','2026-04-04 09:00:00',NULL,1,30,2,'M260040.P3 存在缺料待采购','2026-04-02 09:56:00','2026-04-02 09:56:00',0,920102,920102),
 (920913,920901,'MACHINING','加工','加工',920003,920103,'2026-04-06 09:00:00','2026-04-20 18:00:00',NULL,NULL,0,0,3,'待排产/待工单','2026-04-02 09:56:00','2026-04-02 09:56:00',0,920103,920103),
 (920914,920901,'ASSEMBLY','组装','组装',920005,920105,'2026-04-18 09:00:00','2026-04-25 18:00:00',NULL,NULL,0,0,4,'待零件齐套后进入','2026-04-02 09:56:00','2026-04-02 09:56:00',0,920105,920105),
 (920915,920901,'TRIAL','试模','试模',920006,920106,'2026-04-22 09:00:00','2026-05-05 18:00:00',NULL,NULL,0,0,5,'待组装完成后进入','2026-04-02 09:56:00','2026-04-02 09:56:00',0,920106,920106),
 (920916,920901,'DELIVERY','交付','交付',920007,920107,'2026-05-06 09:00:00','2026-05-15 18:00:00',NULL,NULL,0,0,6,'待试模通过后进入','2026-04-02 09:56:00','2026-04-02 09:56:00',0,920107,920107);
 
 INSERT INTO mold (id,mold_no,mold_name,project_id,mold_type,cavity_num,material,weight,dimension,drawing_no,drawing_version,quantity,completed_quantity,material_complete,part_complete,material_complete_date,part_complete_date,status,planned_start_time,planned_end_time,actual_end_time,production_end_time,priority,assembly_status,is_complete,is_outsourced,outsource_status,outsource_supplier_id,outsource_supplier_name,outsource_id,description,created_at,updated_at,is_deleted,created_by,updated_by,project_no,trial_status,trial_count,trial_date,trial_result) VALUES
-(921001,'M-UT-202604-01','UT冰箱左门板模具',920901,'注塑模',1,'718H',580.00,'1200x800x650','DWG-UT-L-01','A',1,0,0,0,NULL,NULL,'designing','2026-04-06 09:00:00','2026-04-28 18:00:00',NULL,NULL,3,0,0,0,NULL,NULL,NULL,NULL,'主线模具，先缺料后采购','2026-04-02 10:05:00','2026-04-02 10:05:00',0,920104,920104,'M260040',0,0,NULL,NULL),
-(921002,'M-UT-202604-02','UT冰箱右门板模具',920901,'注塑模',1,'718H',560.00,'1180x780x640','DWG-UT-R-01','A',1,0,1,0,'2026-04-02 10:00:00',NULL,'machining','2026-04-06 09:00:00','2026-04-30 18:00:00',NULL,NULL,2,0,1,0,NULL,NULL,NULL,NULL,'异常分支模具，直接可排产','2026-04-02 10:05:00','2026-04-02 10:05:00',0,920104,920104,'M260040',0,0,NULL,NULL);
-
-INSERT INTO mold (id,mold_no,mold_name,project_id,mold_type,cavity_num,material,weight,dimension,drawing_no,drawing_version,quantity,completed_quantity,material_complete,part_complete,material_complete_date,part_complete_date,status,planned_start_time,planned_end_time,actual_end_time,production_end_time,priority,assembly_status,is_complete,is_outsourced,outsource_status,outsource_supplier_id,outsource_supplier_name,outsource_id,description,created_at,updated_at,is_deleted,created_by,updated_by,project_no,trial_status,trial_count,trial_date,trial_result) VALUES
 (921003,'M260040.P3','M260040.P3零件模具',920901,'注塑模',1,'718H',420.00,'900x650x520','DWG-M260040-P3-01','A',1,0,1,0,'2026-04-07 18:00:00',NULL,'machining','2026-04-08 09:00:00','2026-04-10 18:00:00',NULL,NULL,1,0,0,0,NULL,NULL,NULL,NULL,'在现有项目下补充 M260040.P3 零件与工序样例数据','2026-04-02 10:12:00','2026-04-02 10:12:00',0,920104,920104,'M260040',0,0,NULL,NULL);
-
-INSERT INTO part (id,part_no,part_name,mold_id,process_id,process_name,category,material,weight,dimension,drawing_no,drawing_version,hardness,surface_treatment,created_at,updated_at,length,width,height,quantity,completed_quantity,status,is_deleted,created_by,updated_by,mold_no) VALUES
-(921101,'PART-UT-202604-01','UT左门板前模仁',921001,'920601','UT镶件标准工艺','模仁','718H',42.50,'300x220x80','P-DWG-UT-L-01','A','HRC48','氮化','2026-04-02 10:10:00','2026-04-02 10:10:00',300.00,220.00,80.00,1,0,'pending',0,920104,920104,'M-UT-202604-01'),
-(921102,'PART-UT-202604-02','UT左门板动模仁',921001,'920601','UT镶件标准工艺','模仁','718H',39.00,'280x210x75','P-DWG-UT-L-02','A','HRC48','氮化','2026-04-02 10:10:00','2026-04-02 10:10:00',280.00,210.00,75.00,1,0,'pending',0,920104,920104,'M-UT-202604-01'),
-(921103,'PART-UT-202604-03','UT右门板滑块A',921002,'920602','UT滑块标准工艺','滑块','718H',18.00,'180x80x60','P-DWG-UT-R-01','A','HRC50','抛光','2026-04-02 10:10:00','2026-04-02 10:10:00',180.00,80.00,60.00,1,0,'pending',0,920104,920104,'M-UT-202604-02'),
-(921104,'PART-UT-202604-04','UT右门板滑块B',921002,'920602','UT滑块标准工艺','滑块','718H',16.50,'170x78x55','P-DWG-UT-R-02','A','HRC50','抛光','2026-04-02 10:10:00','2026-04-02 10:10:00',170.00,78.00,55.00,1,0,'pending',0,920104,920104,'M-UT-202604-02');
 
 INSERT INTO part (id,part_no,part_name,mold_id,process_id,process_name,category,material,weight,dimension,drawing_no,drawing_version,hardness,surface_treatment,created_at,updated_at,length,width,height,quantity,completed_quantity,status,is_deleted,created_by,updated_by,mold_no) VALUES
 (921105,'M260040.P3-凹模-053','凹模',921003,'920603','M260040.P3-凹模-053工艺','成型件','718H',18.00,'144x81x30','P-DWG-M260040-P3-01','A','HRC56',NULL,'2026-04-02 10:15:00','2026-04-02 10:15:00',144.00,81.00,30.00,1,0,'pending',0,920104,920104,'M260040.P3'),
@@ -195,24 +152,16 @@ INSERT INTO part (id,part_no,part_name,mold_id,process_id,process_name,category,
 (921114,'M260040.P3-型腔-005','型腔',921003,'920612','M260040.P3-型腔-005工艺','成型件','718H',16.00,'187x122x41','P-DWG-M260040-P3-10','A','HRC55',NULL,'2026-04-02 10:15:00','2026-04-02 10:15:00',187.00,122.00,41.00,1,0,'pending',0,920104,920104,'M260040.P3');
 
 INSERT INTO bom (id,bom_no,mold_id,part_id,material_id,material_name,specification,quantity,unit,stock_quantity,shortage_quantity,is_purchased,purchase_id,expected_date,remark,created_at,updated_at,is_deleted,created_by,updated_by,allocated_quantity) VALUES
-(921201,'BOM-UT-202604-001',921001,921101,920401,'718H钢材','300x400x80',50.000,'KG',120.000,0.000,0,NULL,NULL,'左门板前模仁钢材','2026-04-02 10:15:00','2026-04-02 10:15:00',0,920104,920104,0),
-(921202,'BOM-UT-202604-002',921001,921101,920402,'导柱D20','D20x150',4.000,'PCS',2.000,2.000,0,NULL,NULL,'左门板前模仁导柱缺2支','2026-04-02 10:15:00','2026-04-02 10:15:00',0,920104,920104,0),
-(921203,'BOM-UT-202604-003',921001,921102,920403,'内六角螺丝M8','M8x20',20.000,'PCS',500.000,0.000,0,NULL,NULL,'左门板动模仁紧固件','2026-04-02 10:15:00','2026-04-02 10:15:00',0,920104,920104,0),
-(921204,'BOM-UT-202604-004',921001,921102,920404,'纯铜电极料','Cu-Block',5.000,'KG',3.000,2.000,0,NULL,NULL,'左门板动模仁电极料缺2KG','2026-04-02 10:15:00','2026-04-02 10:15:00',0,920104,920104,0),
-(921205,'BOM-UT-202604-005',921002,921103,920401,'718H钢材','300x400x80',30.000,'KG',120.000,0.000,0,NULL,NULL,'右门板滑块A钢材齐套','2026-04-02 10:15:00','2026-04-02 10:15:00',0,920104,920104,0),
-(921206,'BOM-UT-202604-006',921002,921104,920403,'内六角螺丝M8','M8x20',30.000,'PCS',500.000,0.000,0,NULL,NULL,'右门板滑块B紧固件齐套','2026-04-02 10:15:00','2026-04-02 10:15:00',0,920104,920104,0);
-
-INSERT INTO bom (id,bom_no,mold_id,part_id,material_id,material_name,specification,quantity,unit,stock_quantity,shortage_quantity,is_purchased,purchase_id,expected_date,remark,created_at,updated_at,is_deleted,created_by,updated_by,allocated_quantity) VALUES
-(921207,'BOM-M260040-P3-001',921003,921105,920405,'718H预硬钢','300x200x80',8.000,'KG',12.000,0.000,0,NULL,NULL,'凹模主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921208,'BOM-M260040-P3-002',921003,921106,920405,'718H预硬钢','300x200x80',7.000,'KG',10.000,0.000,0,NULL,NULL,'成型块主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921209,'BOM-M260040-P3-003',921003,921107,920406,'电极铜料','Cu-Block',3.000,'KG',2.000,1.000,0,NULL,NULL,'冲头电极铜料，缺1KG','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921210,'BOM-M260040-P3-004',921003,921108,920405,'718H预硬钢','300x200x80',4.000,'KG',6.000,0.000,0,NULL,NULL,'嵌件主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921211,'BOM-M260040-P3-005',921003,921109,920407,'SKD11模块料','200x120x60',5.000,'KG',4.000,1.000,0,NULL,NULL,'凸模耐磨料，缺1KG','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921207,'BOM-M260040-P3-001',921003,921105,920405,'718H预硬钢','300x200x80',8.000,'KG',25.000,0.000,0,NULL,NULL,'凹模主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921208,'BOM-M260040-P3-002',921003,921106,920405,'718H预硬钢','300x200x80',7.000,'KG',25.000,0.000,0,NULL,NULL,'成型块主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921209,'BOM-M260040-P3-003',921003,921107,920406,'电极铜料','Cu-Block',3.000,'KG',2.000,1.000,0,NULL,NULL,'冲头电极铜料，库存2，缺1KG','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921210,'BOM-M260040-P3-004',921003,921108,920405,'718H预硬钢','300x200x80',4.000,'KG',25.000,0.000,0,NULL,NULL,'嵌件主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921211,'BOM-M260040-P3-005',921003,921109,920407,'SKD11模块料','200x120x60',5.000,'KG',4.000,1.000,0,NULL,NULL,'凸模耐磨料，库存4，缺1KG','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
 (921212,'BOM-M260040-P3-006',921003,921110,920405,'718H预硬钢','300x200x80',20.000,'KG',25.000,0.000,0,NULL,NULL,'脱料板主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921213,'BOM-M260040-P3-007',921003,921111,920408,'内六角螺丝M8','M8x20',12.000,'PCS',40.000,0.000,0,NULL,NULL,'斜导柱装配紧固件，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921214,'BOM-M260040-P3-008',921003,921112,920407,'SKD11模块料','200x120x60',4.000,'KG',6.000,0.000,0,NULL,NULL,'斜楔027主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921215,'BOM-M260040-P3-009',921003,921113,920407,'SKD11模块料','200x120x60',5.000,'KG',5.000,0.000,0,NULL,NULL,'斜楔038主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
-(921216,'BOM-M260040-P3-010',921003,921114,920406,'电极铜料','Cu-Block',2.000,'KG',3.000,0.000,0,NULL,NULL,'型腔电极铜料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0);
+(921213,'BOM-M260040-P3-007',921003,921111,920408,'内六角螺丝M8','M8x20',12.000,'PCS',12.000,0.000,0,NULL,NULL,'斜导柱装配紧固件，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921214,'BOM-M260040-P3-008',921003,921112,920407,'SKD11模块料','200x120x60',4.000,'KG',4.000,0.000,0,NULL,NULL,'斜楔027主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921215,'BOM-M260040-P3-009',921003,921113,920407,'SKD11模块料','200x120x60',3.000,'KG',4.000,0.000,0,NULL,NULL,'斜楔038主料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0),
+(921216,'BOM-M260040-P3-010',921003,921114,920406,'电极铜料','Cu-Block',2.000,'KG',2.000,0.000,0,NULL,NULL,'型腔电极铜料，无缺料','2026-04-02 10:18:00','2026-04-02 10:18:00',0,920104,920104,0);
 
 SELECT setval('sys_dept_dept_id_seq', GREATEST(COALESCE((SELECT MAX(dept_id) FROM sys_dept), 1), 1), true);
 SELECT setval('sys_user_user_id_seq', GREATEST(COALESCE((SELECT MAX(user_id) FROM sys_user), 1), 1), true);

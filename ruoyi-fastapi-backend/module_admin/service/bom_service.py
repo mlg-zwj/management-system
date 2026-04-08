@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -11,7 +11,6 @@ from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.entity.do.material_do import Material
-from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel, DeleteBomModel
 
 
@@ -41,55 +40,7 @@ class BomService:
             return set()
 
         material_ids = {int(bom.material_id) for bom in bom_list if bom.material_id is not None}
-        material_stock_map: dict[int, Decimal] = {}
-        if material_ids:
-            material_rows = (
-                await db.execute(select(Material.id, Material.stock_quantity).where(Material.id.in_(material_ids)))
-            ).all()
-            material_stock_map = {
-                int(material_id): cls._to_decimal(stock_quantity)
-                for material_id, stock_quantity in material_rows
-                if material_id is not None
-            }
-
-        inbound_rows = (
-            await db.execute(
-                select(
-                    MaterialInboundDetail.bom_id,
-                    func.coalesce(
-                        func.sum(func.coalesce(MaterialInboundDetail.qualified_quantity, MaterialInboundDetail.inbound_quantity, 0)),
-                        0,
-                    ),
-                )
-                .where(MaterialInboundDetail.bom_id.in_(valid_bom_ids))
-                .group_by(MaterialInboundDetail.bom_id)
-            )
-        ).all()
-        inbound_quantity_map = {
-            int(bom_id): cls._to_decimal(quantity)
-            for bom_id, quantity in inbound_rows
-            if bom_id is not None
-        }
-
-        affected_mold_ids: set[int] = set()
-        now = datetime.now()
-        for bom in bom_list:
-            material_id = int(bom.material_id) if bom.material_id is not None else None
-            stock_quantity = material_stock_map.get(material_id, Decimal('0')) if material_id is not None else Decimal('0')
-            inbound_quantity = inbound_quantity_map.get(int(bom.id), Decimal('0')) if bom.id is not None else Decimal('0')
-            allocated_quantity = cls._to_decimal(bom.allocated_quantity)
-            fulfilled_quantity = max(stock_quantity, inbound_quantity, allocated_quantity)
-            shortage_quantity = max(Decimal('0'), cls._to_decimal(bom.quantity) - fulfilled_quantity)
-
-            bom.stock_quantity = stock_quantity
-            bom.shortage_quantity = shortage_quantity
-            bom.updated_at = now
-            if updated_by is not None:
-                bom.updated_by = updated_by
-            if bom.mold_id is not None:
-                affected_mold_ids.add(int(bom.mold_id))
-
-        return affected_mold_ids
+        return await cls.sync_bom_shortage_by_material_ids(db, material_ids, updated_by=updated_by)
 
     @classmethod
     async def sync_bom_shortage_by_material_ids(
@@ -99,11 +50,46 @@ class BomService:
         if not valid_material_ids:
             return set()
         bom_list = await BomDao.get_boms_by_material_ids(db, list(valid_material_ids))
-        return await cls.sync_bom_shortage_by_bom_ids(
-            db,
-            {int(bom.id) for bom in bom_list if bom.id is not None},
-            updated_by=updated_by,
-        )
+        if not bom_list:
+            return set()
+
+        material_rows = (
+            await db.execute(select(Material.id, Material.stock_quantity).where(Material.id.in_(valid_material_ids)))
+        ).all()
+        material_stock_map = {
+            int(material_id): cls._to_decimal(stock_quantity)
+            for material_id, stock_quantity in material_rows
+            if material_id is not None
+        }
+
+        bom_groups: dict[int, list] = {}
+        for bom in bom_list:
+            if bom.material_id is None:
+                continue
+            bom_groups.setdefault(int(bom.material_id), []).append(bom)
+
+        affected_mold_ids: set[int] = set()
+        now = datetime.now()
+
+        for material_id, material_boms in bom_groups.items():
+            stock_quantity = material_stock_map.get(material_id, Decimal('0'))
+            cumulative_quantity = Decimal('0')
+
+            for bom in sorted(material_boms, key=lambda item: int(item.id or 0)):
+                quantity = cls._to_decimal(bom.quantity)
+                shortage_before = max(Decimal('0'), cumulative_quantity - stock_quantity)
+                cumulative_quantity += quantity
+                shortage_after = max(Decimal('0'), cumulative_quantity - stock_quantity)
+
+                bom.stock_quantity = stock_quantity
+                bom.shortage_quantity = shortage_after - shortage_before
+                bom.updated_at = now
+                if updated_by is not None:
+                    bom.updated_by = updated_by
+                if bom.mold_id is not None:
+                    affected_mold_ids.add(int(bom.mold_id))
+
+        return affected_mold_ids
 
     @classmethod
     async def sync_mold_material_complete_by_mold_ids(
@@ -246,9 +232,9 @@ class BomService:
         """
         await cls._validate_and_prepare_bom(db, bom)
         db_bom = await BomDao.add_bom_dao(db, bom)
-        await cls.sync_bom_and_mold_material_complete_by_bom_ids(
+        await cls.sync_bom_and_mold_material_complete_by_material_ids(
             db,
-            {int(db_bom.id)} if db_bom.id is not None else set(),
+            {int(db_bom.material_id)} if db_bom.material_id is not None else set(),
             updated_by=bom.created_by,
         )
         await db.commit()
@@ -264,9 +250,14 @@ class BomService:
         await cls._validate_and_prepare_bom(db, bom, exclude_id=bom.id)
         bom_dict = bom.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         await BomDao.edit_bom_dao(db, bom_dict)
-        affected_mold_ids = await cls.sync_bom_shortage_by_bom_ids(
+        affected_material_ids: set[int] = set()
+        if original_bom and original_bom.material_id is not None:
+            affected_material_ids.add(int(original_bom.material_id))
+        if bom.material_id is not None:
+            affected_material_ids.add(int(bom.material_id))
+        affected_mold_ids = await cls.sync_bom_shortage_by_material_ids(
             db,
-            {int(bom.id)} if bom.id is not None else set(),
+            affected_material_ids,
             updated_by=bom.updated_by,
         )
         if original_bom and original_bom.mold_id is not None:
@@ -287,8 +278,10 @@ class BomService:
             if await BomDao.has_related_records(db, bom_ids):
                 raise ServiceException(message='当前 BOM 已被采购、入库或分配流程引用，无法删除')
             bom_list = await BomDao.get_boms_by_ids(db, bom_ids)
+            affected_material_ids = {int(bom.material_id) for bom in bom_list if bom.material_id is not None}
             affected_mold_ids = {int(bom.mold_id) for bom in bom_list if bom.mold_id is not None}
             await BomDao.delete_bom_dao(db, bom_ids)
+            affected_mold_ids.update(await cls.sync_bom_shortage_by_material_ids(db, affected_material_ids))
             await cls.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids)
             await db.commit()
 

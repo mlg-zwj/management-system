@@ -358,4 +358,20 @@ onMounted(getList);
 .text-danger {
   color: #f56c6c;
 }
+
+.app-container :deep(.el-table__header colgroup col:nth-child(2)),
+.app-container :deep(.el-table__body colgroup col:nth-child(2)) {
+  width: 240px !important;
+}
+
+.app-container :deep(.el-table__header-wrapper tr th:nth-child(2)),
+.app-container :deep(.el-table__body-wrapper tr td:nth-child(2)) {
+  width: 240px !important;
+  min-width: 240px !important;
+}
+
+.app-container :deep(.el-table__body-wrapper tr td:nth-child(2) .cell) {
+  white-space: nowrap;
+  word-break: keep-all;
+}
 </style>

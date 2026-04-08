@@ -49,8 +49,17 @@ class BomDao:
         return func.greatest(0, func.coalesce(quantity_expr, 0) - func.coalesce(stock_quantity_expr, 0))
 
     @classmethod
-    def _shortage_quantity_expr(cls, quantity_expr, stock_quantity_expr):
-        return func.coalesce(Bom.shortage_quantity, cls._base_shortage_quantity_expr(quantity_expr, stock_quantity_expr))
+    def _cumulative_quantity_expr(cls):
+        return func.sum(func.coalesce(Bom.quantity, 0)).over(partition_by=Bom.material_id, order_by=Bom.id.asc())
+
+    @classmethod
+    def _shortage_quantity_expr(cls, stock_quantity_expr):
+        current_quantity_expr = func.coalesce(Bom.quantity, 0)
+        cumulative_quantity_expr = cls._cumulative_quantity_expr()
+        previous_cumulative_quantity_expr = cumulative_quantity_expr - current_quantity_expr
+        cumulative_shortage_expr = cls._base_shortage_quantity_expr(cumulative_quantity_expr, stock_quantity_expr)
+        previous_shortage_expr = cls._base_shortage_quantity_expr(previous_cumulative_quantity_expr, stock_quantity_expr)
+        return cumulative_shortage_expr - previous_shortage_expr
 
     @classmethod
     def _purchase_request_subquery(cls):
@@ -117,7 +126,7 @@ class BomDao:
         unit_expr = cls._unit_expr()
         stock_quantity_expr = cls._stock_quantity_expr()
         allocated_quantity_expr = cls._allocated_quantity_expr()
-        shortage_quantity_expr = cls._shortage_quantity_expr(Bom.quantity, stock_quantity_expr)
+        shortage_quantity_expr = cls._shortage_quantity_expr(stock_quantity_expr)
 
         query = (
             select(
@@ -338,7 +347,7 @@ class BomDao:
         stock_quantity_expr = cls._stock_quantity_expr()
         allocated_quantity_expr = cls._allocated_quantity_expr()
         quantity_sum_expr = func.coalesce(func.sum(Bom.quantity), 0)
-        shortage_quantity_expr = func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0)
+        shortage_quantity_expr = cls._base_shortage_quantity_expr(quantity_sum_expr, stock_quantity_expr)
 
         query = (
             select(
@@ -386,7 +395,7 @@ class BomDao:
         stock_quantity_expr = cls._stock_quantity_expr()
         allocated_quantity_expr = cls._allocated_quantity_expr()
         quantity_sum_expr = func.coalesce(func.sum(Bom.quantity), 0)
-        shortage_quantity_expr = func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0)
+        shortage_quantity_expr = cls._base_shortage_quantity_expr(quantity_sum_expr, stock_quantity_expr)
 
         query = (
             select(
@@ -431,7 +440,7 @@ class BomDao:
         specification_expr = cls._specification_expr()
         unit_expr = cls._unit_expr()
         stock_quantity_expr = cls._stock_quantity_expr()
-        shortage_quantity_expr = cls._shortage_quantity_expr(Bom.quantity, stock_quantity_expr)
+        shortage_quantity_expr = cls._shortage_quantity_expr(stock_quantity_expr)
         allocated_quantity_expr = cls._allocated_quantity_expr()
 
         query = (
