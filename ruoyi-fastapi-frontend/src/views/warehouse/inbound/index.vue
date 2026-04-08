@@ -106,7 +106,7 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="采购订单" prop="orderId">
-              <el-select v-model="form.orderId" placeholder="请选择采购订单" style="width: 100%" clearable @change="handleOrderChange" :disabled="isReadOnly">
+              <el-select v-model="form.orderId" placeholder="请选择采购订单" style="width: 100%" clearable @change="handleOrderChange" :disabled="isReadOnly || isOtherInboundType">
                 <el-option v-for="item in purchaseOrderOptions" :key="item.id" :label="item.orderNo" :value="item.id" />
               </el-select>
             </el-form-item>
@@ -161,7 +161,39 @@
         </el-form-item>
 
         <el-form-item label="入库明细">
+          <div class="inbound-detail-header">
+            <div class="inbound-detail-hint">{{ isOtherInboundType ? "其他入库不关联采购订单/BOM，请直接手工填写入库明细。" : "支持从采购订单自动带出，也支持手工新增不关联采购订单的物料明细。" }}</div>
+            <el-button v-if="!isReadOnly" type="primary" link icon="Plus" @click="addDetail">添加明细</el-button>
+          </div>
           <el-table :data="detailList" border style="width: 100%" max-height="400">
+            <el-table-column type="index" label="序号" align="center" width="60" />
+            <el-table-column label="来源" align="center" width="90">
+              <template #default="scope">
+                <el-tag v-if="isOrderLinkedDetail(scope.row)" type="primary" size="small">采购订单</el-tag>
+                <el-tag v-else type="info" size="small">手工新增</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="物料选择" align="center" width="220">
+              <template #default="scope">
+                <el-select
+                  v-if="!isReadOnly && !isOrderLinkedDetail(scope.row)"
+                  v-model="scope.row.materialId"
+                  placeholder="请选择物料"
+                  style="width: 100%"
+                  clearable
+                  filterable
+                  @change="handleMaterialChange(scope.row, scope.row.materialId)"
+                >
+                  <el-option
+                    v-for="item in materialOptions"
+                    :key="item.id"
+                    :label="`${item.materialNo || '-'} / ${item.materialName || '-'}`"
+                    :value="item.id"
+                  />
+                </el-select>
+                <span v-else>{{ scope.row.materialName || scope.row.materialNo || "-" }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
             <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
             <el-table-column label="规格型号" align="center" prop="specification" width="140" />
@@ -196,6 +228,29 @@
                 <span>{{ scope.row.totalPrice || 0 }}</span>
               </template>
             </el-table-column>
+            <el-table-column label="备注" align="center" min-width="140">
+              <template #default="scope">
+                <div class="editable-cell editable-cell-remark" :class="{ 'is-readonly': isReadOnly }" @dblclick="!isReadOnly && startCellEdit(scope.row, 'remark')">
+                  <el-input
+                    v-if="scope.row._editingField === 'remark'"
+                    v-model="scope.row._remarkDraft"
+                    class="editable-cell-input"
+                    size="small"
+                    :disabled="isReadOnly"
+                    @blur="confirmCellEdit(scope.row, 'remark')"
+                    @keyup.enter="confirmCellEdit(scope.row, 'remark')"
+                    @keyup.esc="cancelCellEdit(scope.row, 'remark')"
+                  />
+                  <span v-else class="editable-cell-text editable-cell-text-left">{{ scope.row.remark || "-" }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isReadOnly" label="操作" align="center" width="80">
+              <template #default="scope">
+                <el-button v-if="!isOrderLinkedDetail(scope.row)" type="danger" link icon="Delete" @click="removeDetail(scope.row)" />
+                <span v-else>-</span>
+              </template>
+            </el-table-column>
           </el-table>
         </el-form-item>
       </el-form>
@@ -225,6 +280,7 @@ import {
 } from "@/api/material/inbound";
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
 import { listPartner } from "@/api/system/partner";
+import { listMaterial } from "@/api/master/material";
 import { listWarehouse } from "@/api/master/warehouse";
 
 const { proxy } = getCurrentInstance();
@@ -233,6 +289,7 @@ const router = useRouter();
 
 const inboundList = ref([]);
 const partnerOptions = ref([]);
+const materialOptions = ref([]);
 const purchaseOrderOptions = ref([]);
 const warehouseOptions = ref([]);
 const detailList = ref([]);
@@ -274,6 +331,32 @@ const data = reactive({
 const { queryParams, form, rules } = toRefs(data);
 
 const isReadOnly = computed(() => dialogMode.value === "view");
+const isOtherInboundType = computed(() => Number(form.value?.inboundType) === 3);
+delete data.rules.orderId;
+
+function createDefaultDetail() {
+  return withDetailUiState({
+    id: undefined,
+    orderDetailId: undefined,
+    bomId: undefined,
+    materialId: undefined,
+    materialNo: undefined,
+    materialName: undefined,
+    specification: undefined,
+    unit: undefined,
+    moldId: undefined,
+    moldNo: undefined,
+    partId: undefined,
+    partName: undefined,
+    orderQuantity: undefined,
+    receivedQuantity: undefined,
+    remainingQuantity: undefined,
+    inboundQuantity: 0,
+    unitPrice: 0,
+    totalPrice: 0,
+    remark: undefined
+  });
+}
 
 function toNumber(value, precision = 3) {
   const numberValue = Number(value ?? 0);
@@ -287,8 +370,20 @@ function withDetailUiState(detail = {}) {
   return {
     ...detail,
     _editingField: undefined,
-    _inboundQuantityDraft: detail.inboundQuantity ?? detail.inbound_quantity ?? 0
+    _inboundQuantityDraft: detail.inboundQuantity ?? detail.inbound_quantity ?? 0,
+    _unitPriceDraft: detail.unitPrice ?? detail.unit_price ?? 0,
+    _remarkDraft: detail.remark ?? ""
   };
+}
+
+function getDraftKey(field) {
+  if (field === "inboundQuantity") {
+    return "_inboundQuantityDraft";
+  }
+  if (field === "unitPrice") {
+    return "_unitPriceDraft";
+  }
+  return "_remarkDraft";
 }
 
 function formatCellNumber(value, precision = 2) {
@@ -299,6 +394,24 @@ function formatCellNumber(value, precision = 2) {
   return numberValue.toFixed(precision).replace(/\.?0+$/, "") || "0";
 }
 
+function parseCellNumber(value, precision = 2) {
+  const numberValue = Number(String(value ?? "").trim());
+  if (Number.isNaN(numberValue) || numberValue < 0) {
+    return 0;
+  }
+  return Number(numberValue.toFixed(precision));
+}
+
+function isOrderLinkedDetail(detail = {}) {
+  return detail.orderDetailId !== undefined && detail.orderDetailId !== null && detail.orderDetailId !== "";
+}
+
+function keepManualDetails(details = []) {
+  return details
+    .filter(item => !isOrderLinkedDetail(item))
+    .map(item => normalizeInboundDetail(item));
+}
+
 function normalizePurchaseOrder(source = {}) {
   return {
     id: source.id,
@@ -306,6 +419,17 @@ function normalizePurchaseOrder(source = {}) {
     partnerId: source.partnerId ?? source.partner_id,
     partnerName: source.partnerName ?? source.partner_name,
     status: source.status
+  };
+}
+
+function normalizeMaterial(source = {}) {
+  return {
+    id: source.id,
+    materialNo: source.materialNo ?? source.material_no,
+    materialName: source.materialName ?? source.material_name,
+    specification: source.specification,
+    unit: source.unit,
+    unitPrice: source.unitPrice ?? source.unit_price ?? 0
   };
 }
 
@@ -389,7 +513,7 @@ function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
 
 function calculateRowTotal(row) {
   const maxQuantity = Number(row.remainingQuantity ?? row.orderQuantity ?? 0);
-  if (Number(row.inboundQuantity || 0) > maxQuantity) {
+  if (isOrderLinkedDetail(row) && Number(row.inboundQuantity || 0) > maxQuantity) {
     row.inboundQuantity = maxQuantity;
     ElMessage.warning(`物料${row.materialName || row.materialNo}的入库数量不能超过剩余可入库数量`);
   }
@@ -416,7 +540,7 @@ function startCellEdit(row, field) {
     return;
   }
   row._editingField = field;
-  row._inboundQuantityDraft = row.inboundQuantity ?? 0;
+  row[getDraftKey(field)] = row[field] ?? (field === "remark" ? "" : 0);
   nextTick(() => {
     const input = document.querySelector(".material-inbound-dialog .editable-cell-input input");
     input?.focus();
@@ -429,11 +553,18 @@ function confirmCellEdit(row, field) {
     return;
   }
   if (field === "inboundQuantity") {
-    row.inboundQuantity = toNumber(row._inboundQuantityDraft, 3);
+    row.inboundQuantity = parseCellNumber(row._inboundQuantityDraft, 3);
     row._inboundQuantityDraft = row.inboundQuantity;
-    row._editingField = undefined;
     calculateRowTotal(row);
+  } else if (field === "unitPrice") {
+    row.unitPrice = parseCellNumber(row._unitPriceDraft, 2);
+    row._unitPriceDraft = row.unitPrice;
+    calculateRowTotal(row);
+  } else if (field === "remark") {
+    row.remark = row._remarkDraft?.trim() || undefined;
+    row._remarkDraft = row.remark ?? "";
   }
+  row._editingField = undefined;
 }
 
 function cancelCellEdit(row, field) {
@@ -442,21 +573,42 @@ function cancelCellEdit(row, field) {
   }
   if (field === "inboundQuantity") {
     row._inboundQuantityDraft = row.inboundQuantity ?? 0;
+  } else if (field === "unitPrice") {
+    row._unitPriceDraft = row.unitPrice ?? 0;
+  } else if (field === "remark") {
+    row._remarkDraft = row.remark ?? "";
   }
   row._editingField = undefined;
 }
 
 function finalizeAllDetailEdits() {
   detailList.value.forEach(row => {
-    if (row?._editingField === "inboundQuantity") {
-      confirmCellEdit(row, "inboundQuantity");
+    if (row?._editingField) {
+      confirmCellEdit(row, row._editingField);
     }
   });
 }
 
+function syncOtherInboundMode(showMessage = false) {
+  if (!isOtherInboundType.value) {
+    return;
+  }
+  const hasOrderRelation = Boolean(form.value.orderId) || detailList.value.some(item => isOrderLinkedDetail(item));
+  form.value.orderId = undefined;
+  form.value.orderNo = undefined;
+  if (hasOrderRelation) {
+    detailList.value = keepManualDetails(detailList.value);
+    calculateTotal();
+    if (showMessage) {
+      ElMessage.info("其他入库不关联采购订单/BOM，请手工填写入库明细");
+    }
+  }
+}
+
 async function loadOrderDetailList(orderId, currentDetails = []) {
+  const manualDetails = keepManualDetails(currentDetails);
   if (!orderId) {
-    detailList.value = [];
+    detailList.value = manualDetails;
     calculateTotal();
     return;
   }
@@ -469,7 +621,7 @@ async function loadOrderDetailList(orderId, currentDetails = []) {
   const mappedDetails = (response.data || [])
     .map(item => normalizePurchaseOrderDetail(item, currentDetailMap.get(item.id)))
     .filter(item => item.remainingQuantity > 0 || item.inboundQuantity > 0);
-  detailList.value = mappedDetails;
+  detailList.value = [...mappedDetails, ...manualDetails];
   calculateTotal();
   if (!mappedDetails.length) {
     ElMessage.warning("该采购订单暂无可入库明细");
@@ -492,6 +644,11 @@ async function getPartnerOptions() {
   partnerOptions.value = response.rows || [];
 }
 
+async function getMaterialOptions() {
+  const response = await listMaterial({ pageSize: 1000 });
+  materialOptions.value = (response.rows || []).map(item => normalizeMaterial(item));
+}
+
 async function getPurchaseOrderOptions() {
   const response = await listPurchaseOrder({ pageSize: 1000 });
   purchaseOrderOptions.value = (response.rows || [])
@@ -504,20 +661,67 @@ async function getWarehouseOptions() {
   warehouseOptions.value = response.rows || [];
 }
 
+function addDetail() {
+  detailList.value.push(createDefaultDetail());
+}
+
+function removeDetail(row) {
+  const index = detailList.value.findIndex(item => item === row);
+  if (index < 0) {
+    return;
+  }
+  detailList.value.splice(index, 1);
+  calculateTotal();
+}
+
+function handleMaterialChange(row, materialId) {
+  const material = materialOptions.value.find(item => item.id === materialId);
+  if (!row || isOrderLinkedDetail(row)) {
+    return;
+  }
+  if (!material) {
+    Object.assign(row, withDetailUiState({
+      ...row,
+      materialId: undefined,
+      materialNo: undefined,
+      materialName: undefined,
+      specification: undefined,
+      unit: undefined,
+      unitPrice: 0,
+      totalPrice: 0
+    }));
+    calculateTotal();
+    return;
+  }
+  Object.assign(row, withDetailUiState({
+    ...row,
+    materialId: material.id,
+    materialNo: material.materialNo,
+    materialName: material.materialName,
+    specification: material.specification,
+    unit: material.unit,
+    unitPrice: toNumber(material.unitPrice, 2),
+    totalPrice: toNumber((row.inboundQuantity || 0) * (material.unitPrice || 0), 2)
+  }));
+  calculateRowTotal(row);
+}
+
 async function handleOrderChange(orderId) {
+  if (isOtherInboundType.value) {
+    syncOtherInboundMode();
+    return;
+  }
+  const currentDetails = [...detailList.value];
   const order = purchaseOrderOptions.value.find(item => item.id === orderId);
   if (!order) {
     form.value.orderNo = undefined;
-    form.value.partnerId = undefined;
-    form.value.partnerName = undefined;
-    detailList.value = [];
-    calculateTotal();
+    await loadOrderDetailList(undefined, currentDetails);
     return;
   }
   form.value.orderNo = order.orderNo;
   form.value.partnerId = order.partnerId;
   form.value.partnerName = order.partnerName;
-  await loadOrderDetailList(orderId);
+  await loadOrderDetailList(orderId, currentDetails);
 }
 
 function handleQuery() {
@@ -570,6 +774,7 @@ async function openInboundDialog(row, mode = "edit") {
     detailList.value = existingDetailList;
     calculateTotal();
   }
+  syncOtherInboundMode();
   open.value = true;
   title.value = dialogMode.value === "view" ? "查看物料入库" : "修改物料入库";
 }
@@ -614,36 +819,45 @@ async function submitForm() {
   }
 
   if (!detailList.value.length) {
-    ElMessage.warning("请先选择采购订单并带出入库明细");
+    ElMessage.warning("请至少添加一条入库明细");
     return;
   }
+
   const validDetails = detailList.value.filter(item => Number(item.inboundQuantity || 0) > 0);
   if (!validDetails.length) {
     ElMessage.warning("请至少填写一条大于0的入库数量");
     return;
   }
-  const invalidDetail = validDetails.find(item => Number(item.inboundQuantity || 0) > Number(item.remainingQuantity || item.orderQuantity || 0));
+  const detailWithoutMaterial = validDetails.find(item => !item.materialId);
+  if (detailWithoutMaterial) {
+    ElMessage.warning("请先为入库明细选择物料");
+    return;
+  }
+  const invalidDetail = validDetails.find(item => isOrderLinkedDetail(item) && Number(item.inboundQuantity || 0) > Number(item.remainingQuantity || item.orderQuantity || 0));
   if (invalidDetail) {
     ElMessage.warning(`物料${invalidDetail.materialName || invalidDetail.materialNo}的入库数量超过剩余可入库数量`);
     return;
   }
 
+  const submittingAsOtherInbound = Number(form.value.inboundType) === 3;
   const payload = {
     ...form.value,
+    orderId: submittingAsOtherInbound ? undefined : form.value.orderId,
+    orderNo: submittingAsOtherInbound ? undefined : form.value.orderNo,
     detailList: validDetails.map(item => ({
       id: item.id,
-      orderDetailId: item.orderDetailId,
-      bomId: item.bomId,
+      orderDetailId: submittingAsOtherInbound ? undefined : item.orderDetailId,
+      bomId: submittingAsOtherInbound ? undefined : item.bomId,
       materialId: item.materialId,
       materialNo: item.materialNo,
       materialName: item.materialName,
       specification: item.specification,
       unit: item.unit,
-      orderQuantity: item.orderQuantity,
-      moldId: item.moldId,
-      moldNo: item.moldNo,
-      partId: item.partId,
-      partName: item.partName,
+      orderQuantity: submittingAsOtherInbound ? undefined : item.orderQuantity,
+      moldId: submittingAsOtherInbound ? undefined : item.moldId,
+      moldNo: submittingAsOtherInbound ? undefined : item.moldNo,
+      partId: submittingAsOtherInbound ? undefined : item.partId,
+      partName: submittingAsOtherInbound ? undefined : item.partName,
       inboundQuantity: item.inboundQuantity,
       unitPrice: item.unitPrice,
       totalPrice: item.totalPrice,
@@ -721,10 +935,19 @@ function cancel() {
 }
 
 onMounted(async () => {
-  await Promise.all([getPartnerOptions(), getPurchaseOrderOptions(), getWarehouseOptions()]);
+  await Promise.all([getPartnerOptions(), getMaterialOptions(), getPurchaseOrderOptions(), getWarehouseOptions()]);
   await getList();
   await handleRouteAutoOpen();
 });
+
+watch(
+  () => form.value?.inboundType,
+  (newValue, oldValue) => {
+    if (Number(newValue) === 3) {
+      syncOtherInboundMode(oldValue !== undefined && oldValue !== null && Number(oldValue) !== 3);
+    }
+  }
+);
 
 watch(
   () => `${route.query.t ?? ""}-${route.query.inboundId ?? ""}-${route.query.autoOpen ?? ""}`,
@@ -738,6 +961,19 @@ watch(
 </script>
 
 <style scoped>
+.inbound-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.inbound-detail-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
 .editable-cell {
   min-height: 30px;
   padding: 0 4px;
@@ -771,5 +1007,13 @@ watch(
 
 .editable-cell-input :deep(.el-input__inner) {
   text-align: center;
+}
+
+.editable-cell-remark {
+  justify-content: flex-start;
+}
+
+.editable-cell-text-left {
+  text-align: left;
 }
 </style>

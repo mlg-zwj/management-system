@@ -257,6 +257,7 @@ class BomDao:
                     'part_name',
                     'material_no',
                     'shortage_quantity',
+                    'allocated_quantity',
                 },
                 exclude_none=True,
             )
@@ -276,6 +277,7 @@ class BomDao:
             'part_name',
             'material_no',
             'shortage_quantity',
+            'allocated_quantity',
         }
         filtered_bom = {k: v for k, v in bom.items() if k not in exclude_keys}
         await db.execute(update(Bom).where(Bom.id == bom.get('id')).values(**filtered_bom))

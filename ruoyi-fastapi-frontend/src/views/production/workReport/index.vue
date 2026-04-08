@@ -26,7 +26,16 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['production:workReport:remove']">删除</el-button>
+        <el-button
+          type="danger"
+          plain
+          icon="Delete"
+          :disabled="multiple"
+          @click="handleDelete"
+          v-hasPermi="['production:workReport:remove']"
+        >
+          删除
+        </el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
@@ -67,7 +76,13 @@
       <el-table-column label="操作" align="center" width="100" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="删除" placement="top">
-            <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['production:workReport:remove']"></el-button>
+            <el-button
+              link
+              type="primary"
+              icon="Delete"
+              @click="handleDelete(scope.row)"
+              v-hasPermi="['production:workReport:remove']"
+            ></el-button>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -84,19 +99,19 @@
 </template>
 
 <script setup name="WorkReport">
-import { listWorkReport, delWorkReport } from "@/api/production/workReport";
-import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { listWorkReport, delWorkReport } from '@/api/production/workReport'
+import { parseTime } from '@/utils/ruoyi'
+import { ref, reactive, toRefs, getCurrentInstance } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
-const { proxy } = getCurrentInstance();
+const { proxy } = getCurrentInstance()
 
-const workReportList = ref([]);
-const loading = ref(true);
-const showSearch = ref(true);
-const ids = ref([]);
-const multiple = ref(true);
-const total = ref(0);
+const workReportList = ref([])
+const loading = ref(true)
+const showSearch = ref(true)
+const ids = ref([])
+const multiple = ref(true)
+const total = ref(0)
 
 const data = reactive({
   queryParams: {
@@ -105,47 +120,52 @@ const data = reactive({
     orderNo: undefined,
     reportType: undefined
   }
-});
+})
 
-const { queryParams } = toRefs(data);
+const { queryParams } = toRefs(data)
 
 function getList() {
-  loading.value = true;
-  listWorkReport(queryParams.value).then(response => {
-    workReportList.value = response.rows;
-    total.value = response.total;
-    loading.value = false;
-  }).catch(() => {
-    loading.value = false;
-  });
+  loading.value = true
+  listWorkReport(queryParams.value)
+    .then((response) => {
+      workReportList.value = response.rows
+      total.value = response.total
+      loading.value = false
+    })
+    .catch(() => {
+      loading.value = false
+    })
 }
 
 function handleQuery() {
-  queryParams.value.pageNum = 1;
-  getList();
+  queryParams.value.pageNum = 1
+  getList()
 }
 
 function resetQuery() {
-  proxy.resetForm("queryRef");
-  handleQuery();
+  proxy.resetForm('queryRef')
+  handleQuery()
 }
 
 function handleSelectionChange(selection) {
-  ids.value = selection.map(item => item.id);
-  multiple.value = !selection.length;
+  ids.value = selection.map((item) => item.id)
+  multiple.value = !selection.length
 }
 
 function handleDelete(row) {
-  const workReportIds = row.id || ids.value;
+  const workReportIds = row.id || ids.value
   ElMessageBox.confirm('是否确认删除报工记录编号为"' + workReportIds + '"的数据项？', '提示', {
     type: 'warning'
-  }).then(function() {
-    return delWorkReport(workReportIds);
-  }).then(() => {
-    getList();
-    ElMessage.success("删除成功");
-  }).catch(() => {});
+  })
+    .then(function () {
+      return delWorkReport(workReportIds)
+    })
+    .then(() => {
+      getList()
+      ElMessage.success('删除成功')
+    })
+    .catch(() => {})
 }
 
-getList();
+getList()
 </script>

@@ -60,10 +60,28 @@ class MaterialMobileService:
                     remark TEXT,
                     created_by BIGINT,
                     created_by_name VARCHAR(50),
+                    outbound_date TIMESTAMP,
                     created_at TIMESTAMP DEFAULT now(),
                     updated_by BIGINT,
                     updated_at TIMESTAMP
                 )
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                ALTER TABLE material_outbound
+                ADD COLUMN IF NOT EXISTS outbound_date TIMESTAMP
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                UPDATE material_outbound
+                SET outbound_date = created_at
+                WHERE outbound_date IS NULL
                 """
             )
         )
@@ -94,7 +112,7 @@ class MaterialMobileService:
             )
         )
         await db.execute(
-            text('CREATE INDEX IF NOT EXISTS idx_material_outbound_date ON material_outbound (created_at DESC)')
+            text('CREATE INDEX IF NOT EXISTS idx_material_outbound_date ON material_outbound (outbound_date DESC)')
         )
         await db.execute(
             text('CREATE INDEX IF NOT EXISTS idx_material_outbound_detail_outbound_id ON material_outbound_detail (outbound_id)')
@@ -187,6 +205,44 @@ class MaterialMobileService:
                             :keyword = ''
                          OR LOWER(warehouse_no) LIKE :keyword_like
                          OR LOWER(warehouse_name) LIKE :keyword_like
+                      )
+                    ORDER BY id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    'keyword': keyword,
+                    'keyword_like': f'%{keyword}%',
+                    'limit': limit,
+                },
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def get_partner_options_services(
+        cls, db: AsyncSession, query: MobileMaterialOptionQueryModel
+    ) -> list[dict[str, Any]]:
+        limit = cls._normalize_limit(query.limit, 20, 100)
+        keyword = cls._clean_text(query.q).lower()
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        partner_code AS "partnerCode",
+                        partner_name AS "partnerName",
+                        contact_name AS "contactName",
+                        contact_phone AS "contactPhone"
+                    FROM partner
+                    WHERE COALESCE(is_deleted, 0) = 0
+                      AND COALESCE(status, 'active') = 'active'
+                      AND (
+                            :keyword = ''
+                         OR LOWER(partner_code) LIKE :keyword_like
+                         OR LOWER(partner_name) LIKE :keyword_like
+                         OR LOWER(COALESCE(contact_name, '')) LIKE :keyword_like
                       )
                     ORDER BY id DESC
                     LIMIT :limit
@@ -329,35 +385,33 @@ class MaterialMobileService:
                     unit=material.unit,
                     order_quantity=quantity,
                     inbound_quantity=quantity,
-                    qualified_quantity=quantity,
+                    qualified_quantity=0,
                     unqualified_quantity=0,
                     unit_price=unit_price,
                     total_price=round(quantity * unit_price, 2),
-                    inspect_result=1,
+                    inspect_result=0,
                     remark=cls._clean_text(item.remark) or None,
                 )
             )
 
         inbound_model = MaterialInboundModel(
             inbound_type=3,
-            status=1,
+            status=0,
             inbound_date=cls._parse_datetime_value(payload.inbound_date),
             warehouse=warehouse,
+            partner_id=payload.partner_id,
             partner_name=supplier_name or None,
-            inspector_id=user_id,
-            inspector_name=cls._clean_text(user_name) or None,
-            inspect_time=datetime.now(),
-            inspect_result=1,
+            inspect_result=0,
             remark=cls._clean_text(payload.remark) or None,
             created_by=user_id,
             detail_list=detail_list,
         )
 
-        db_material_inbound = await MaterialInboundService.add_material_inbound_services(db, inbound_model)
+        await MaterialInboundService.add_material_inbound_services(db, inbound_model)
         return {
             'success': True,
-            'id': db_material_inbound.id,
-            'recordNo': inbound_model.inbound_no or db_material_inbound.inbound_no,
+            'id': inbound_model.id,
+            'recordNo': inbound_model.inbound_no,
         }
 
     @classmethod
@@ -377,7 +431,7 @@ class MaterialMobileService:
                         mo.total_quantity AS "totalQuantity",
                         mo.total_amount AS "totalAmount",
                         mo.status,
-                        mo.outbound_date AS "recordDate",
+                        COALESCE(mo.outbound_date, mo.created_at) AS "recordDate",
                         mo.purpose,
                         mo.remark,
                         COALESCE(COUNT(mod.id), 0) AS "itemCount",
@@ -394,7 +448,7 @@ class MaterialMobileService:
                     FROM material_outbound mo
                     LEFT JOIN material_outbound_detail mod ON mod.outbound_id = mo.id
                     GROUP BY mo.id
-                    ORDER BY mo.outbound_date DESC NULLS LAST, mo.id DESC
+                    ORDER BY COALESCE(mo.outbound_date, mo.created_at) DESC NULLS LAST, mo.id DESC
                     LIMIT :limit
                     """
                 ),
@@ -514,6 +568,7 @@ class MaterialMobileService:
                             remark,
                             created_by,
                             created_by_name,
+                            outbound_date,
                             created_at
                         )
                     VALUES
@@ -527,6 +582,7 @@ class MaterialMobileService:
                             :remark,
                             :created_by,
                             :created_by_name,
+                            :outbound_date,
                             :created_at
                         )
                     RETURNING id
@@ -541,6 +597,7 @@ class MaterialMobileService:
                     'remark': cls._clean_text(payload.remark) or None,
                     'created_by': user_id,
                     'created_by_name': cls._clean_text(user_name) or None,
+                    'outbound_date': outbound_date,
                     'created_at': outbound_date,
                 },
             )

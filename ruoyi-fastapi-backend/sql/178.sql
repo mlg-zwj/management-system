@@ -16990,7 +16990,11 @@ SELECT setval('"public"."sys_menu_menu_id_seq"', 1, false);
 -- ----------------------------
 ALTER SEQUENCE "public"."sys_notice_notice_id_seq"
 OWNED BY "public"."sys_notice"."notice_id";
-SELECT setval('"public"."sys_notice_notice_id_seq"', 1, false);
+SELECT setval(
+  '"public"."sys_notice_notice_id_seq"',
+  COALESCE((SELECT MAX(notice_id) FROM "public"."sys_notice"), 1),
+  CASE WHEN EXISTS (SELECT 1 FROM "public"."sys_notice") THEN true ELSE false END
+);
 
 -- ----------------------------
 -- Alter sequences owned by
