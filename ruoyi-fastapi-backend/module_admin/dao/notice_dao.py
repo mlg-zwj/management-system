@@ -96,7 +96,7 @@ class NoticeDao:
         :param notice: 通知公告对象
         :return:
         """
-        db_notice = SysNotice(**notice.model_dump())
+        db_notice = SysNotice(**notice.model_dump(exclude={'notice_id'}, exclude_none=True))
         db.add(db_notice)
         await db.flush()
 

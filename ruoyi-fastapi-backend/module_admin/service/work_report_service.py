@@ -1,6 +1,5 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,12 +10,7 @@ from module_admin.dao.part_dao import PartDao
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.dao.work_report_dao import WorkReportDao
 from module_admin.entity.do.work_report_do import WorkReport
-from module_admin.entity.vo.work_report_vo import (
-    MobileWorkReportSaveModel,
-    WorkReportModel,
-    WorkReportPageQueryModel,
-    DeleteWorkReportModel,
-)
+from module_admin.entity.vo.work_report_vo import DeleteWorkReportModel, WorkReportModel, WorkReportPageQueryModel
 
 
 class WorkReportService:
@@ -89,10 +83,12 @@ class WorkReportService:
 
         if report_type == 1:
             work_report.start_time = now
-            update_data.update({
-                'status': 1,
-                'actual_start_time': work_order.actual_start_time or now,
-            })
+            update_data.update(
+                {
+                    'status': 1,
+                    'actual_start_time': work_order.actual_start_time or now,
+                }
+            )
         elif report_type == 2:
             new_completed_quantity = current_completed + report_quantity
             if new_completed_quantity > plan_quantity:
@@ -161,48 +157,6 @@ class WorkReportService:
     async def get_work_report_detail_services(cls, db: AsyncSession, work_report_id: int) -> WorkReport | None:
         work_report = await WorkReportDao.get_work_report_by_id(db, work_report_id)
         return work_report
-
-    @classmethod
-    async def get_mobile_work_report_list_services(cls, db: AsyncSession, limit: int = 50) -> list[dict[str, Any]]:
-        normalized_limit = max(1, min(int(limit or 50), 200))
-        return await WorkReportDao.get_mobile_work_report_list(db, normalized_limit)
-
-    @classmethod
-    async def get_mobile_work_report_order_options_services(
-        cls, db: AsyncSession, query_text: str | None = None, limit: int = 12
-    ) -> list[dict[str, Any]]:
-        normalized_limit = max(1, min(int(limit or 12), 100))
-        return await WorkReportDao.get_mobile_work_report_order_options(db, query_text, normalized_limit)
-
-    @classmethod
-    async def save_mobile_work_report_services(
-        cls, db: AsyncSession, payload: MobileWorkReportSaveModel, operator_name: str
-    ) -> dict[str, Any]:
-        order_ref = (payload.order_ref or '').strip()
-        if not order_ref:
-            raise ServiceException(message='工单不能为空')
-
-        report_type = (payload.report_type or 'complete').strip().lower()
-        if report_type not in ['start', 'progress', 'complete']:
-            raise ServiceException(message='不支持的报工类型')
-
-        save_payload = {
-            'report_type': report_type,
-            'order_ref': order_ref,
-            'resource': (payload.resource or '').strip(),
-            'operator': (payload.operator or operator_name or '').strip(),
-            'actual_hours': payload.actual_hours,
-            'setup_hours': payload.setup_hours,
-            'progress': payload.progress if payload.progress is not None else (100 if report_type == 'complete' else 0),
-            'quality_result': (payload.quality_result or '').strip(),
-            'part_margin_actual': payload.part_margin_actual,
-            'material_hardness_actual': payload.material_hardness_actual,
-            'estimated_completion': (payload.estimated_completion or '').strip() or None,
-            'remark': (payload.remark or '').strip(),
-        }
-        result = await WorkReportDao.add_mobile_work_report_dao(db, save_payload)
-        await db.commit()
-        return result
 
     @classmethod
     async def _refresh_part_and_mold_status(cls, db: AsyncSession, part_id: int | None, mold_id: int | None) -> None:
@@ -275,17 +229,21 @@ class WorkReportService:
 
         update_data = {'id': mold.id}
         if completed_parts == total_parts and total_parts > 0:
-            update_data.update({
-                'part_complete': 1,
-                'part_complete_date': datetime.now(),
-                'status': 'assembling',
-            })
+            update_data.update(
+                {
+                    'part_complete': 1,
+                    'part_complete_date': datetime.now(),
+                    'status': 'assembling',
+                }
+            )
         elif machining_parts > 0:
-            update_data.update({
-                'part_complete': 0,
-                'part_complete_date': None,
-                'status': 'machining',
-            })
+            update_data.update(
+                {
+                    'part_complete': 0,
+                    'part_complete_date': None,
+                    'status': 'machining',
+                }
+            )
         else:
             update_data.update({
                 'part_complete': 0,
@@ -379,7 +337,8 @@ class WorkReportService:
 
         sibling_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, int(work_order.part_id))
         rework_orders = [
-            item for item in sibling_orders
+            item
+            for item in sibling_orders
             if int(item.is_rework_order or 0) == 1 and int(item.parent_order_id or 0) == int(parent_order.id)
         ]
         if not rework_orders:

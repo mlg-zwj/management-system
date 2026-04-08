@@ -9,6 +9,7 @@ class WorkReport(Base):
     """
     工单报工记录表
     """
+
     __tablename__ = 'work_report'
     __table_args__ = {'comment': '工单报工记录表'}
 

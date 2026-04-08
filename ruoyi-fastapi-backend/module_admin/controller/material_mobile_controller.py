@@ -21,14 +21,14 @@ from utils.response_util import ResponseUtil
 material_mobile_controller = APIRouterPro(
     prefix='/material/mobile',
     order_num=24,
-    tags=['仓储管理-移动端物料出入库'],
+    tags=['warehouse-mobile-material-io'],
     dependencies=[PreAuthDependency()],
 )
 
 
 @material_mobile_controller.get(
     '/materials',
-    summary='移动端物料候选列表接口',
+    summary='移动端物料选项列表接口',
     description='用于 uni-app 物料出入库页面搜索物料',
 )
 async def get_mobile_material_options(
@@ -37,13 +37,13 @@ async def get_mobile_material_options(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     rows = await MaterialMobileService.get_material_options_services(query_db, query)
-    logger.info('获取移动端物料候选列表成功')
+    logger.info('获取移动端物料选项列表成功')
     return ResponseUtil.success(rows=rows)
 
 
 @material_mobile_controller.get(
     '/warehouses',
-    summary='移动端仓库候选列表接口',
+    summary='移动端仓库选项列表接口',
     description='用于 uni-app 物料出入库页面选择仓库',
 )
 async def get_mobile_warehouse_options(
@@ -52,13 +52,28 @@ async def get_mobile_warehouse_options(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     rows = await MaterialMobileService.get_warehouse_options_services(query_db, query)
-    logger.info('获取移动端仓库候选列表成功')
+    logger.info('获取移动端仓库选项列表成功')
+    return ResponseUtil.success(rows=rows)
+
+
+@material_mobile_controller.get(
+    '/partners',
+    summary='移动端供应商选项列表接口',
+    description='用于 uni-app 物料入库页面选择供应商',
+)
+async def get_mobile_partner_options(
+    request: Request,
+    query: Annotated[MobileMaterialOptionQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await MaterialMobileService.get_partner_options_services(query_db, query)
+    logger.info('获取移动端供应商选项列表成功')
     return ResponseUtil.success(rows=rows)
 
 
 @material_mobile_controller.get(
     '/batches',
-    summary='移动端出库批次候选列表接口',
+    summary='移动端出库批次选项列表接口',
     description='用于 uni-app 出库页面搜索可用批次',
 )
 async def get_mobile_batch_options(
@@ -67,7 +82,7 @@ async def get_mobile_batch_options(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     rows = await MaterialMobileService.get_batch_options_services(query_db, query)
-    logger.info('获取移动端出库批次候选列表成功')
+    logger.info('获取移动端出库批次选项列表成功')
     return ResponseUtil.success(rows=rows)
 
 
