@@ -597,7 +597,14 @@ async function handleRouteAutoOpen() {
   if (!requestId) {
     return
   }
-  await openRequestDialog({ id: requestId }, "view")
+  try {
+    const detailResponse = await getPurchaseRequest(requestId)
+    const detail = detailResponse?.data || detailResponse || {}
+    const mode = Number(detail?.status ?? -1) === 0 ? "edit" : "view"
+    await openRequestDialog({ id: requestId, status: detail?.status }, mode)
+  } catch (error) {
+    console.error('自动打开采购申请失败:', error)
+  }
   const nextQuery = { ...route.query }
   delete nextQuery.requestId
   delete nextQuery.autoOpen

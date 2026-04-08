@@ -32,6 +32,15 @@ class WorkOrderDao:
         return work_order_info
 
     @classmethod
+    async def get_work_order_by_order_no(cls, db: AsyncSession, order_no: str) -> WorkOrder | None:
+        if not order_no:
+            return None
+        work_order_info = (
+            await db.execute(select(WorkOrder).where(WorkOrder.order_no == order_no, WorkOrder.is_deleted == 0))
+        ).scalars().first()
+        return work_order_info
+
+    @classmethod
     async def get_work_order_list_by_ids(cls, db: AsyncSession, work_order_ids: list[int]) -> list[WorkOrder]:
         if not work_order_ids:
             return []
@@ -44,8 +53,10 @@ class WorkOrderDao:
     async def get_work_order_list(
         cls, db: AsyncSession, query_object: WorkOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
+        work_order_columns = [getattr(WorkOrder, column.name) for column in WorkOrder.__table__.columns]
         query = (
-            select(WorkOrder)
+            select(*work_order_columns, Part.quantity.label('part_quantity'))
+            .outerjoin(Part, Part.id == WorkOrder.part_id)
             .where(
                 WorkOrder.order_no.like(f'%{query_object.order_no}%') if query_object.order_no else True,
                 WorkOrder.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
@@ -188,13 +199,20 @@ class WorkOrderDao:
             .group_by(Part.id)
             .subquery()
         )
+        remaining_quantity_expr = case(
+            (func.coalesce(Part.quantity, 0) - func.coalesce(Part.completed_quantity, 0) > 0,
+             func.coalesce(Part.quantity, 0) - func.coalesce(Part.completed_quantity, 0)),
+            else_=0,
+        )
 
         query = (
             select(
                 Part.id.label('part_id'),
                 Part.part_no,
                 Part.part_name,
-                Part.quantity.label('part_quantity'),
+                remaining_quantity_expr.label('part_quantity'),
+                func.coalesce(Part.completed_quantity, 0).label('completed_quantity'),
+                remaining_quantity_expr.label('remaining_quantity'),
                 process_id_expr.label('process_id'),
                 Part.process_name,
                 Mold.id.label('mold_id'),
@@ -342,6 +360,7 @@ class WorkOrderDao:
                 'schedule_batch_no': item.schedule_batch_no,
                 'schedule_version': item.schedule_version,
                 'remark': item.remark,
+                'status': 2,
                 'schedule_status': 2,
                 'conflict_flag': 1,
                 'conflict_reason': item.conflict_reason,

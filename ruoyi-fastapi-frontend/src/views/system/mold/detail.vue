@@ -117,7 +117,7 @@
               </div>
               <div class="stat-item">
                 <span class="stat-label">完成数</span>
-                <span class="stat-value">{{ mold.completedQuantity ?? 0 }}</span>
+                <span class="stat-value">{{ displayedCompletedQuantity }}</span>
               </div>
             </div>
           </div>
@@ -654,7 +654,7 @@
 <script setup name="MoldDetail">
 import { Plus, RefreshRight, View, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listBom, addBom, updateBom, delBom, getBom, getBomMoldSummaryReport, getBomPurchaseProgressReport } from '@/api/system/bom'
 import { listMaterial } from '@/api/master/material'
@@ -665,6 +665,7 @@ import { listProject } from '@/api/system/project'
 import { addPurchaseRequest, addPurchaseRequestDetail } from '@/api/purchase/request'
 import { listMaterialCheckRecord, executeMaterialCheck } from '@/api/warehouse/materialCheck'
 import { listPartCheckRecord, executePartCheck } from '@/api/production/partCheck'
+import { listWorkOrder } from '@/api/production/workOrder'
 import { parseTime } from '@/utils/ruoyi'
 import PartDrawer from './components/PartDrawer.vue'
 import MoldStructureWorkspace from './components/MoldStructureWorkspace.vue'
@@ -684,6 +685,7 @@ const mold = ref({})
 const moldAmountList = ref([])
 const amountForm = ref(newAmountForm())
 const partList = ref([])
+const workOrderCount = ref(0)
 const bomList = ref([])
 const bomSummaryList = ref([])
 const purchaseProgressList = ref([])
@@ -727,10 +729,31 @@ const editRules = {
   status: [{ required: true, message: '状态不能为空', trigger: 'change' }],
 }
 
-const statusLabel = computed(() => moldStatusLabel(mold.value?.status))
-const statusTagType = computed(() => moldStatusTag(mold.value?.status))
-const assemblyStatusLabel = computed(() => moldAssemblyStatusLabel(mold.value?.assemblyStatus))
-const assemblyStatusTagType = computed(() => moldAssemblyStatusTag(mold.value?.assemblyStatus))
+const displayedMoldStatus = computed(() => {
+  const rawStatus = mold.value?.status
+  if (rawStatus === 'completed' || Number(mold.value?.isComplete ?? 0) === 1) {
+    return 'completed'
+  }
+  if (rawStatus === 'assembling') {
+    return 'assembling'
+  }
+  return workOrderCount.value > 0 ? 'machining' : 'designing'
+})
+const statusLabel = computed(() => moldStatusLabel(displayedMoldStatus.value))
+const statusTagType = computed(() => moldStatusTag(displayedMoldStatus.value))
+const effectiveAssemblyStatus = computed(() => {
+  const status = displayedMoldStatus.value
+  if (status === 'assembling' || status === 'completed') {
+    return Number(mold.value?.assemblyStatus)
+  }
+  return undefined
+})
+const assemblyStatusLabel = computed(() => {
+  return effectiveAssemblyStatus.value === undefined ? '待装配' : moldAssemblyStatusLabel(effectiveAssemblyStatus.value)
+})
+const assemblyStatusTagType = computed(() => {
+  return effectiveAssemblyStatus.value === undefined ? 'info' : moldAssemblyStatusTag(effectiveAssemblyStatus.value)
+})
 const outsourceLabel = computed(() => (Number(mold.value?.isOutsourced) === 1 ? '外协' : '自制'))
 const outsourceTagType = computed(() => (Number(mold.value?.isOutsourced) === 1 ? 'danger' : 'success'))
 const materialCompleteLabel = computed(() => booleanStatusLabel(mold.value?.materialComplete))
@@ -889,7 +912,7 @@ const moldAlertList = computed(() => {
 })
 
 const isMoldOverdue = computed(() => {
-  if (mold.value?.status === 'completed') {
+  if (displayedMoldStatus.value === 'completed') {
     return false
   }
   const plannedEndTime = toComparableDate(mold.value?.plannedEndTime)
@@ -995,7 +1018,7 @@ const moldStageGuide = computed(() => {
     }
   }
 
-  if (mold.value?.status === 'designing') {
+  if (displayedMoldStatus.value === 'designing') {
     return {
       title: '设计与 BOM 冻结阶段',
       description: '当前重点是确认图纸版本、BOM 明细和后续采购需求，避免设计输出不清晰。',
@@ -1008,7 +1031,7 @@ const moldStageGuide = computed(() => {
     }
   }
 
-  if (mold.value?.status === 'machining') {
+  if (displayedMoldStatus.value === 'machining') {
     return {
       title: '加工推进阶段',
       description: '当前应关注零件加工完成率和是否存在影响装配的阻塞项。',
@@ -1021,7 +1044,7 @@ const moldStageGuide = computed(() => {
     }
   }
 
-  if (mold.value?.status === 'assembling') {
+  if (displayedMoldStatus.value === 'assembling') {
     return {
       title: '装配试模阶段',
       description: '当前已经进入装配阶段，重点是关注装配状态、异常反馈和交付时间。',
@@ -1034,7 +1057,7 @@ const moldStageGuide = computed(() => {
     }
   }
 
-  if (mold.value?.status === 'completed') {
+  if (displayedMoldStatus.value === 'completed') {
     return {
       title: '完工收尾阶段',
       description: '模具已完成，当前重点是确认入库、资料归档和交付闭环是否一致。',
@@ -1123,26 +1146,43 @@ const filteredPurchaseProgressList = computed(() => {
     .filter((item) => matchesBomMaterialFilter(item))
 })
 const showAssemblyStatus = computed(() => {
-  const status = mold.value?.status
-  const assemblyStatus = Number(mold.value?.assemblyStatus)
-  return status === 'assembling' || [0, 1, 2, 3].includes(assemblyStatus)
+  return effectiveAssemblyStatus.value !== undefined
+})
+
+const displayedCompletedQuantity = computed(() => {
+  const quantity = Number(mold.value?.quantity ?? 0)
+  const completedQuantity = Number(mold.value?.completedQuantity ?? 0)
+  if (displayedMoldStatus.value === 'completed' || Number(mold.value?.isComplete ?? 0) === 1) {
+    return quantity > 0 ? quantity : Math.max(completedQuantity, 1)
+  }
+  return completedQuantity
 })
 
 const completionProgress = computed(() => {
-  const quantity = Number(mold.value?.quantity ?? 0)
-  const completedQuantity = Number(mold.value?.completedQuantity ?? 0)
+  const status = displayedMoldStatus.value
+  const assemblyStatus = Number(mold.value?.assemblyStatus)
+  const isComplete = Number(mold.value?.isComplete ?? 0) === 1
+  if (status === 'completed' || isComplete) {
+    return 100
+  }
 
-  if (quantity > 0) {
-    return Math.max(0, Math.min(100, Math.round((completedQuantity / quantity) * 100)))
+  if (status === 'assembling') {
+    return (
+      {
+        0: 80,
+        1: 88,
+        2: 95,
+        3: 72,
+      }[assemblyStatus] || 80
+    )
   }
 
   return (
     {
       designing: 20,
       machining: 55,
-      assembling: 80,
       completed: 100,
-    }[mold.value?.status] || 0
+    }[status] || 0
   )
 })
 
@@ -1494,12 +1534,13 @@ async function submitEditForm() {
 
 async function getRelatedData() {
   const moldId = mold.value?.id || route.params.moldId
-  const [partResponse, bomResponse, bomSummaryResponse, purchaseProgressResponse, recentInboundResponse] = await Promise.allSettled([
+  const [partResponse, bomResponse, bomSummaryResponse, purchaseProgressResponse, recentInboundResponse, workOrderResponse] = await Promise.allSettled([
     listPart({ moldId }),
     listBom({ moldId }),
     getBomMoldSummaryReport({ moldId }),
     getBomPurchaseProgressReport({ moldId }),
-    loadRecentInboundRecords(moldId)
+    loadRecentInboundRecords(moldId),
+    listWorkOrder({ pageNum: 1, pageSize: 1, moldId }),
   ])
 
   partList.value = partResponse.status === 'fulfilled' ? rowsOf(partResponse.value) : []
@@ -1507,6 +1548,10 @@ async function getRelatedData() {
   bomSummaryList.value = bomSummaryResponse.status === 'fulfilled' ? dataOf(bomSummaryResponse.value) : []
   purchaseProgressList.value = purchaseProgressResponse.status === 'fulfilled' ? dataOf(purchaseProgressResponse.value) : []
   recentInboundList.value = recentInboundResponse.status === 'fulfilled' ? recentInboundResponse.value : []
+  workOrderCount.value =
+    workOrderResponse.status === 'fulfilled'
+      ? Number(workOrderResponse.value?.total ?? rowsOf(workOrderResponse.value).length ?? 0)
+      : 0
 }
 
 async function loadRecentInboundRecords(moldId) {
@@ -2057,7 +2102,17 @@ function formatCheckRecordTime(record) {
   )
 }
 
+let skipInitialActivated = true
+
 onMounted(() => {
+  getDetail()
+})
+
+onActivated(() => {
+  if (skipInitialActivated) {
+    skipInitialActivated = false
+    return
+  }
   getDetail()
 })
 

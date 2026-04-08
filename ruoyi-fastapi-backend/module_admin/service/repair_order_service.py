@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +12,7 @@ from module_admin.dao.project_dao import ProjectDao
 from module_admin.dao.repair_order_dao import RepairOrderDao
 from module_admin.dao.repair_order_flow_dao import RepairOrderFlowDao
 from module_admin.dao.user_dao import UserDao
+from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.entity.do.repair_order_do import RepairOrder
 from module_admin.entity.vo.repair_order_flow_vo import (
     RepairOrderAcceptanceModel,
@@ -48,6 +50,8 @@ class RepairOrderService:
     Repair order service.
     """
 
+    WORK_ORDER_SOURCE_PATTERN = re.compile(r'工单([A-Za-z0-9-]+)')
+
     AUTO_ROUTE_KEYWORDS = {
         1: ['设计'],
         2: ['采购'],
@@ -71,6 +75,7 @@ class RepairOrderService:
         await cls._prepare_new_repair_order(db, repair_order)
         await cls._validate_repair_order(db, repair_order)
         db_order = await RepairOrderDao.add_repair_order_dao(db, repair_order)
+        await cls._pause_linked_work_order(db, db_order, operator)
         await cls._append_action_log(
             db,
             repair_order_id=int(db_order.id),
@@ -104,10 +109,12 @@ class RepairOrderService:
         repair_order.close_reason = current_order.close_reason
         repair_order.closed_at = current_order.closed_at
         repair_order.archived_at = current_order.archived_at
+        await cls._bind_work_order_source(db, repair_order)
         cls._sync_source_fields(repair_order)
         await cls._auto_assign_responsibility(db, repair_order)
         await cls._validate_repair_order(db, repair_order)
         await RepairOrderDao.edit_repair_order_dao(db, repair_order.model_dump(exclude_none=True))
+        await cls._pause_linked_work_order(db, repair_order, operator)
         await cls._append_action_log(
             db,
             repair_order_id=int(current_order.id),
@@ -134,6 +141,8 @@ class RepairOrderService:
             non_draft_orders = [item.repair_no or str(item.id) for item in repair_orders if not is_admin and item.status != RepairOrderStatus.DRAFT]
             if non_draft_orders:
                 raise ServiceException(message=f'仅草稿状态整修单允许删除: {", ".join(non_draft_orders)}')
+            for repair_order in repair_orders:
+                await cls._recover_linked_work_order(db, repair_order)
             await RepairOrderDao.delete_repair_order_dao(
                 db, [int(repair_order_id) for repair_order_id in repair_order_id_list]
             )
@@ -696,6 +705,7 @@ class RepairOrderService:
             repair_order.target_level = 2
         elif repair_order.project_id and not repair_order.target_level:
             repair_order.target_level = 1
+        await cls._bind_work_order_source(db, repair_order)
         cls._sync_source_fields(repair_order)
         if not repair_order.repair_no:
             repair_order.repair_no = cls._generate_repair_no()
@@ -921,6 +931,9 @@ class RepairOrderService:
 
     @classmethod
     def _sync_source_fields(cls, repair_order: RepairOrderModel | RepairOrder) -> None:
+        if getattr(repair_order, 'source_type', None) == 'work_order' and getattr(repair_order, 'source_id', None):
+            repair_order.source_id = int(repair_order.source_id)
+            return
         target_level = int(getattr(repair_order, 'target_level', 0) or 0)
         if target_level == 3 and getattr(repair_order, 'part_id', None):
             repair_order.source_type = 'part'
@@ -1131,7 +1144,24 @@ class RepairOrderService:
         return action_map.get(int(status or 0), [])
 
     @classmethod
-    async def _recover_linked_work_order(cls, db: AsyncSession, repair_order: RepairOrder) -> None:
+    async def _bind_work_order_source(cls, db: AsyncSession, repair_order: RepairOrderModel) -> None:
+        if getattr(repair_order, 'source_type', None) == 'work_order' and getattr(repair_order, 'source_id', None):
+            repair_order.source_id = int(repair_order.source_id)
+            return
+        source_text = f'{getattr(repair_order, "abnormal_desc", "") or ""} {getattr(repair_order, "remark", "") or ""}'
+        matched = cls.WORK_ORDER_SOURCE_PATTERN.search(source_text)
+        if not matched:
+            return
+        work_order = await WorkOrderDao.get_work_order_by_order_no(db, matched.group(1))
+        if not work_order or work_order.is_deleted == 1:
+            return
+        repair_order.source_type = 'work_order'
+        repair_order.source_id = int(work_order.id)
+
+    @classmethod
+    async def _pause_linked_work_order(
+        cls, db: AsyncSession, repair_order: RepairOrderModel | RepairOrder, operator: dict[str, int | str | None]
+    ) -> None:
         if getattr(repair_order, 'source_type', None) != 'work_order' or not getattr(repair_order, 'source_id', None):
             return
         work_order = await WorkOrderDao.get_work_order_by_id(db, int(repair_order.source_id))
@@ -1140,7 +1170,31 @@ class RepairOrderService:
 
         update_data = {
             'id': int(work_order.id),
+            'status': 2,
+            'abnormal_status': 1,
+            'repair_order_id': int(repair_order.id),
+            'repair_order_no': getattr(repair_order, 'repair_no', None),
+            'updated_at': datetime.now(),
+        }
+        if operator.get('user_id') is not None:
+            update_data['updated_by'] = operator.get('user_id')
+        await WorkOrderDao.edit_work_order_dao(db, update_data)
+
+    @classmethod
+    async def _recover_linked_work_order(cls, db: AsyncSession, repair_order: RepairOrder) -> None:
+        if getattr(repair_order, 'source_type', None) != 'work_order' or not getattr(repair_order, 'source_id', None):
+            return
+        work_order = await WorkOrderDao.get_work_order_by_id(db, int(repair_order.source_id))
+        if not work_order or work_order.is_deleted == 1:
+            return
+        if getattr(work_order, 'repair_order_id', None) not in (None, int(repair_order.id)):
+            return
+
+        update_data = {
+            'id': int(work_order.id),
             'abnormal_status': 0,
+            'repair_order_id': None,
+            'repair_order_no': None,
             'updated_at': datetime.now(),
         }
         if int(work_order.status or 0) == 2:

@@ -32,11 +32,11 @@
       </el-form-item>
     </el-form>
 
-    <el-table v-loading="loading" :data="batchList">
-      <el-table-column label="批次号" align="center" prop="batchNo" width="150" />
-      <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
-      <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
-      <el-table-column label="规格型号" align="center" prop="specification" width="150" />
+    <el-table v-loading="loading" :data="batchList" class="batch-table">
+      <el-table-column label="批次号" align="center" prop="batchNo" min-width="170" />
+      <el-table-column label="物料编号" align="center" prop="materialNo" min-width="130" />
+      <el-table-column label="物料名称" align="center" prop="materialName" min-width="220" />
+      <el-table-column label="规格型号" align="center" prop="specification" min-width="150" />
       <el-table-column label="单位" align="center" prop="unit" width="80" />
       <el-table-column label="批次数量" align="center" prop="quantity" width="100" />
       <el-table-column label="剩余数量" align="center" prop="remainingQuantity" width="100">
@@ -47,11 +47,11 @@
         </template>
       </el-table-column>
       <el-table-column label="单价" align="center" prop="unitPrice" width="100" />
-      <el-table-column label="供应商" align="center" prop="partnerName" :show-overflow-tooltip="true" />
-      <el-table-column label="供应商批次号" align="center" prop="supplierBatchNo" width="120" />
-      <el-table-column label="入库单号" align="center" prop="inboundNo" width="150" />
-      <el-table-column label="存放仓库" align="center" prop="warehouse" width="100" />
-      <el-table-column label="存放位置" align="center" prop="location" width="100" />
+      <el-table-column label="供应商" align="center" prop="partnerName" min-width="140" />
+      <el-table-column label="供应商批次号" align="center" prop="supplierBatchNo" min-width="160" />
+      <el-table-column label="入库单号" align="center" prop="inboundNo" min-width="150" />
+      <el-table-column label="存放仓库" align="center" prop="warehouse" min-width="120" />
+      <el-table-column label="存放位置" align="center" prop="location" min-width="110" />
       <el-table-column label="生产日期" align="center" prop="productionDate" width="120">
         <template #default="scope">
           <span>{{ parseTime(scope.row.productionDate, '{y}-{m}-{d}') }}</span>
@@ -172,3 +172,10 @@ function handleDetail(row) {
 
 getList();
 </script>
+
+<style scoped>
+.batch-table :deep(.cell) {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+</style>

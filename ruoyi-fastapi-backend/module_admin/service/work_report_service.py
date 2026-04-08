@@ -52,6 +52,14 @@ class WorkReportService:
         qualified_quantity = Decimal(str(work_report.qualified_quantity or 0))
         unqualified_quantity = Decimal(str(work_report.unqualified_quantity or 0))
         work_hours = Decimal(str(work_report.work_hours or 0))
+        if report_quantity < 0:
+            raise ServiceException(message='报工数量不能小于0')
+        if qualified_quantity < 0:
+            raise ServiceException(message='合格数量不能小于0')
+        if unqualified_quantity < 0:
+            raise ServiceException(message='不合格数量不能小于0')
+        if work_hours < 0:
+            raise ServiceException(message='工时不能小于0')
 
         update_data: dict = {'id': work_order.id}
 
@@ -60,6 +68,24 @@ class WorkReportService:
         current_unqualified = Decimal(str(work_order.unqualified_quantity or 0))
         current_actual_hours = Decimal(str(work_order.actual_hours or 0))
         plan_quantity = Decimal(str(work_order.plan_quantity or 0))
+        remaining_quantity = plan_quantity - current_completed
+        if report_type in [2, 3]:
+            if plan_quantity <= 0:
+                raise ServiceException(message='计划数量必须大于0才可以报工')
+            if remaining_quantity <= 0:
+                raise ServiceException(message='当前工单已无剩余可报数量')
+            if report_quantity == 0:
+                report_quantity = remaining_quantity
+            quality_total = qualified_quantity + unqualified_quantity
+            if quality_total == 0:
+                qualified_quantity = report_quantity
+                quality_total = report_quantity
+            if report_quantity > remaining_quantity:
+                raise ServiceException(message='报工数量不能大于剩余可报数量')
+            if quality_total != report_quantity:
+                raise ServiceException(message='合格数量与不合格数量之和必须等于本次报工数量')
+            if report_type == 3 and report_quantity != remaining_quantity:
+                raise ServiceException(message='完工时，报工数量必须等于剩余可报数量')
 
         if report_type == 1:
             work_report.start_time = now
@@ -68,31 +94,33 @@ class WorkReportService:
                 'actual_start_time': work_order.actual_start_time or now,
             })
         elif report_type == 2:
+            new_completed_quantity = current_completed + report_quantity
+            if new_completed_quantity > plan_quantity:
+                raise ServiceException(message='完成数量不能大于计划数量')
             update_data.update({
                 'status': 1,
                 'actual_start_time': work_order.actual_start_time or now,
-                'completed_quantity': current_completed + report_quantity,
+                'completed_quantity': new_completed_quantity,
                 'qualified_quantity': current_qualified + qualified_quantity,
                 'unqualified_quantity': current_unqualified + unqualified_quantity,
                 'actual_hours': current_actual_hours + work_hours,
             })
             if plan_quantity > 0:
-                progress = int(min(99, ((current_completed + report_quantity) / plan_quantity) * 100))
+                progress = int(min(99, (new_completed_quantity / plan_quantity) * 100))
             else:
                 progress = 0
             update_data['progress'] = progress
             work_report.start_time = work_order.actual_start_time or now
             work_report.end_time = now
         elif report_type == 3:
-            if report_quantity == 0 and plan_quantity > current_completed:
-                report_quantity = plan_quantity - current_completed
-            if qualified_quantity == 0 and unqualified_quantity == 0 and report_quantity > 0:
-                qualified_quantity = report_quantity
+            new_completed_quantity = current_completed + report_quantity
+            if new_completed_quantity > plan_quantity:
+                raise ServiceException(message='完成数量不能大于计划数量')
             update_data.update({
                 'status': 3,
                 'actual_start_time': work_order.actual_start_time or now,
                 'actual_end_time': now,
-                'completed_quantity': current_completed + report_quantity,
+                'completed_quantity': new_completed_quantity,
                 'qualified_quantity': current_qualified + qualified_quantity,
                 'unqualified_quantity': current_unqualified + unqualified_quantity,
                 'actual_hours': current_actual_hours + work_hours,
@@ -116,7 +144,17 @@ class WorkReportService:
     async def delete_work_report_services(cls, db: AsyncSession, delete_work_report: DeleteWorkReportModel) -> None:
         work_report_id_list = delete_work_report.ids.split(',') if delete_work_report.ids else []
         if work_report_id_list:
-            await WorkReportDao.delete_work_report_dao(db, [int(work_report_id) for work_report_id in work_report_id_list])
+            report_ids = [int(work_report_id) for work_report_id in work_report_id_list]
+            reports = await WorkReportDao.get_work_report_list_by_ids(db, report_ids)
+            affected_orders = await WorkOrderDao.get_work_order_list_by_ids(
+                db,
+                sorted({int(report.order_id) for report in reports if report.order_id is not None}),
+            )
+            await WorkReportDao.delete_work_report_dao(db, report_ids)
+            for work_order in affected_orders:
+                await cls._rebuild_work_order_from_reports(db, work_order.id)
+                await cls._refresh_part_and_mold_status(db, work_order.part_id, work_order.mold_id)
+                await cls._refresh_parent_work_order_by_rework(db, work_order)
             await db.commit()
 
     @classmethod
@@ -181,18 +219,26 @@ class WorkReportService:
 
         work_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, part_id)
         if not work_orders:
+            await PartDao.edit_part_dao(
+                db,
+                {
+                    'id': part.id,
+                    'status': 'pending',
+                    'completed_quantity': 0,
+                },
+            )
             return
 
-        total_orders = len(work_orders)
-        completed_orders = len([item for item in work_orders if item.status == 3])
-        started_orders = len([item for item in work_orders if item.status in [1, 2, 3]])
+        total_completed_quantity = sum(int(item.completed_quantity or 0) for item in work_orders)
+        normalized_completed_quantity = min(int(part.quantity or 0), total_completed_quantity) if part.quantity else total_completed_quantity
+        has_work_orders = len(work_orders) > 0
 
         part_status = 'pending'
-        completed_quantity = 0
-        if completed_orders == total_orders and total_orders > 0:
+        completed_quantity = normalized_completed_quantity
+        if part.quantity and normalized_completed_quantity >= int(part.quantity or 0):
             part_status = 'completed'
             completed_quantity = part.quantity or 1
-        elif started_orders > 0:
+        elif has_work_orders:
             part_status = 'machining'
 
         await PartDao.edit_part_dao(
@@ -212,6 +258,15 @@ class WorkReportService:
 
         parts = await PartDao.get_part_list_by_mold_id(db, mold_id)
         if not parts:
+            await MoldDao.edit_mold_dao(
+                db,
+                {
+                    'id': mold.id,
+                    'part_complete': 0,
+                    'part_complete_date': None,
+                    'status': 'designing',
+                },
+            )
             return
 
         total_parts = len(parts)
@@ -235,9 +290,83 @@ class WorkReportService:
             update_data.update({
                 'part_complete': 0,
                 'part_complete_date': None,
+                'status': 'designing',
             })
 
         await MoldDao.edit_mold_dao(db, update_data)
+
+    @classmethod
+    async def _rebuild_work_order_from_reports(cls, db: AsyncSession, order_id: int) -> None:
+        work_order = await WorkOrderDao.get_work_order_by_id(db, order_id)
+        if not work_order or work_order.is_deleted == 1:
+            return
+
+        reports = await WorkReportDao.get_work_report_list_by_order_id(db, order_id)
+        if not reports:
+            await WorkOrderDao.edit_work_order_dao(
+                db,
+                {
+                    'id': work_order.id,
+                    'status': 0,
+                    'completed_quantity': 0,
+                    'qualified_quantity': 0,
+                    'unqualified_quantity': 0,
+                    'actual_hours': 0,
+                    'progress': 0,
+                    'actual_start_time': None,
+                    'actual_end_time': None,
+                },
+            )
+            return
+
+        completed_quantity = sum(
+            Decimal(str(item.report_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
+        )
+        qualified_quantity = sum(
+            Decimal(str(item.qualified_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
+        )
+        unqualified_quantity = sum(
+            Decimal(str(item.unqualified_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
+        )
+        actual_hours = sum(
+            Decimal(str(item.work_hours or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
+        )
+        start_times = [item.start_time for item in reports if item.start_time]
+        latest_report = reports[-1]
+        plan_quantity = Decimal(str(work_order.plan_quantity or 0))
+        latest_report_type = int(latest_report.report_type or 0)
+
+        if latest_report_type == 3:
+            status = 3
+            progress = 100
+            actual_end_time = latest_report.end_time
+        elif latest_report_type == 4:
+            status = 2
+            progress = int(min(99, (completed_quantity / plan_quantity) * 100)) if plan_quantity > 0 else 0
+            actual_end_time = None
+        elif latest_report_type in [1, 2]:
+            status = 1
+            progress = int(min(99, (completed_quantity / plan_quantity) * 100)) if plan_quantity > 0 else 0
+            actual_end_time = None
+        else:
+            status = 0
+            progress = 0
+            actual_end_time = None
+
+        await WorkOrderDao.edit_work_order_dao(
+            db,
+            {
+                'id': work_order.id,
+                'status': status,
+                'completed_quantity': completed_quantity,
+                'qualified_quantity': qualified_quantity,
+                'unqualified_quantity': unqualified_quantity,
+                'actual_hours': actual_hours,
+                'progress': progress,
+                'actual_start_time': start_times[0] if start_times else None,
+                'actual_end_time': actual_end_time,
+            },
+        )
 
     @classmethod
     async def _refresh_parent_work_order_by_rework(cls, db: AsyncSession, work_order) -> None:
