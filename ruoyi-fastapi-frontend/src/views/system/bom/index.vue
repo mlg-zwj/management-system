@@ -669,6 +669,11 @@ init()
 </script>
 
 <style scoped>
+.app-container {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
 .query-form {
   margin-bottom: 12px;
 }
@@ -703,6 +708,14 @@ init()
 
 .content-card {
   border-radius: 12px;
+}
+
+.content-card :deep(.el-card__header) {
+  padding: 12px 14px;
+}
+
+.content-card :deep(.el-card__body) {
+  padding: 8px 8px 12px;
 }
 
 .card-header {

@@ -6,7 +6,7 @@ from pydantic.alias_generators import to_camel
 
 
 class MaterialModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='主键')
     material_no: str | None = Field(default=None, description='物料编号')
@@ -37,5 +37,5 @@ class MaterialPageQueryModel(MaterialQueryModel):
 
 
 class DeleteMaterialModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel)
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
     ids: str = Field(description='需要删除的物料ID列表')
