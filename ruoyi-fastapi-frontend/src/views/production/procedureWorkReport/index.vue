@@ -117,8 +117,11 @@
           <template #default="{ row }">{{ formatDateTime(row.reportTime) }}</template>
         </el-table-column>
         <el-table-column label="备注" prop="remark" min-width="180" show-overflow-tooltip />
-        <el-table-column label="操作" width="90" align="center" fixed="right">
+        <el-table-column label="操作" width="140" align="center" fixed="right">
           <template #default="{ row }">
+            <el-button link type="primary" icon="View" @click="openDetailDialog(row)">
+              详情
+            </el-button>
             <el-button
               link
               type="danger"
@@ -282,6 +285,59 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="detailVisible" title="报工详情" width="900px" append-to-body destroy-on-close>
+      <div v-loading="detailLoading">
+        <el-descriptions :column="2" border class="detail-descriptions">
+          <el-descriptions-item label="编号">{{ detailForm.id ?? '-' }}</el-descriptions-item>
+          <el-descriptions-item label="报工类型">{{ reportTypeLabel(detailForm.reportType) }}</el-descriptions-item>
+          <el-descriptions-item label="生产订单">{{ detailForm.orderRef || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="机台/资源">{{ detailForm.resource || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="操作人员">{{ detailForm.operator || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="报工时间">{{ formatDateTime(detailForm.reportTime) }}</el-descriptions-item>
+          <el-descriptions-item label="计划工时(h)">{{ formatHours(detailForm.planHours) }}</el-descriptions-item>
+          <el-descriptions-item label="实际工时(h)">{{ formatHours(detailForm.actualHours) }}</el-descriptions-item>
+          <el-descriptions-item label="准备工时(h)">{{ formatHours(detailForm.setupHours) }}</el-descriptions-item>
+          <el-descriptions-item label="完成进度">{{ formatPercent(detailForm.progress) }}</el-descriptions-item>
+          <el-descriptions-item label="工时偏差">{{ formatDeviation(detailForm.deviation) }}</el-descriptions-item>
+          <el-descriptions-item label="质量结果">
+            <template v-if="hasText(detailForm.qualityResult)">
+              <el-tag :type="qualityTagType(detailForm.qualityResult)">
+                {{ qualityLabel(detailForm.qualityResult) }}
+              </el-tag>
+            </template>
+            <span v-else>-</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="误工开始">{{ formatDateTime(detailForm.delayStartTime) }}</el-descriptions-item>
+          <el-descriptions-item label="误工结束">{{ formatDateTime(detailForm.delayEndTime) }}</el-descriptions-item>
+          <el-descriptions-item label="预计完成">{{ formatDateTime(detailForm.estimatedCompletion) }}</el-descriptions-item>
+          <el-descriptions-item label="实际余量">{{ formatDetailNumber(detailForm.partMarginActual, 3) }}</el-descriptions-item>
+          <el-descriptions-item label="实际硬度">{{ formatDetailNumber(detailForm.materialHardnessActual, 3) }}</el-descriptions-item>
+          <el-descriptions-item label="图片数量">{{ imageCountLabel(detailForm.imageUrls) }}</el-descriptions-item>
+          <el-descriptions-item label="备注" :span="2">{{ detailForm.remark || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="上传图片" :span="2">
+            <div v-if="detailImageUrls.length" class="detail-image-list">
+              <el-image
+                v-for="item in detailImageUrls"
+                :key="item"
+                :src="item"
+                :preview-src-list="detailImageUrls"
+                fit="cover"
+                class="detail-image-item"
+                preview-teleported
+              />
+            </div>
+            <span v-else>-</span>
+          </el-descriptions-item>
+        </el-descriptions>
+      </div>
+
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="detailVisible = false">关闭</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -293,6 +349,7 @@ import useUserStore from '@/store/modules/user'
 import {
   addProcedureWorkReport,
   delProcedureWorkReport,
+  getProcedureWorkReport,
   listProcedureWorkReport,
   listProcedureWorkReportOrders
 } from '@/api/production/procedureWorkReport'
@@ -303,10 +360,14 @@ const userStore = useUserStore()
 const loading = ref(false)
 const saving = ref(false)
 const dialogVisible = ref(false)
+const detailVisible = ref(false)
+const detailLoading = ref(false)
 const orderLoading = ref(false)
 const reportRows = ref([])
 const orderOptions = ref([])
 const reportFormRef = ref()
+const detailForm = ref(createEmptyDetailForm())
+const baseUrl = import.meta.env.VITE_APP_BASE_API
 
 const filters = reactive({
   orderRef: '',
@@ -349,6 +410,10 @@ function createEmptyReportForm() {
     estimatedCompletion: '',
     remark: ''
   }
+}
+
+function createEmptyDetailForm() {
+  return normalizeReport({})
 }
 
 function hasText(value) {
@@ -444,9 +509,29 @@ function formatDateTime(value) {
   return value ? parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') || '-' : '-'
 }
 
+function formatDetailNumber(value, precision = 1) {
+  return value == null || value === '' ? '-' : numberValue(value).toFixed(precision)
+}
+
 function imageCountLabel(value) {
   if (!hasText(value)) return '-'
   return `${String(value).split(',').filter((item) => item.trim()).length}张`
+}
+
+function buildFileUrl(value) {
+  const normalized = trimText(value)
+  if (!normalized) return ''
+  if (/^(https?:)?\/\//i.test(normalized)) return normalized
+  if (normalized.startsWith(baseUrl)) return normalized
+  return `${baseUrl}${normalized.startsWith('/') ? '' : '/'}${normalized}`
+}
+
+function splitImageUrls(value) {
+  if (!hasText(value)) return []
+  return String(value)
+    .split(',')
+    .map((item) => buildFileUrl(item))
+    .filter((item) => hasText(item))
 }
 
 function isToday(value) {
@@ -491,6 +576,7 @@ const deviationRateNumeric = computed(() => {
   return Math.round(average * 10) / 10
 })
 const deviationRate = computed(() => `${deviationRateNumeric.value > 0 ? '+' : ''}${deviationRateNumeric.value}%`)
+const detailImageUrls = computed(() => splitImageUrls(detailForm.value.imageUrls))
 
 async function loadReports() {
   loading.value = true
@@ -558,6 +644,20 @@ function openReportDialog() {
   handleOrderChange(reportForm.orderRef)
   syncReportTypeDefaults()
   dialogVisible.value = true
+}
+
+async function openDetailDialog(row) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detailForm.value = normalizeReport(row)
+  try {
+    const response = await getProcedureWorkReport(row.id)
+    detailForm.value = normalizeReport(response.data || {})
+  } catch (error) {
+    ElMessage.error('获取详情失败，已展示当前列表数据')
+  } finally {
+    detailLoading.value = false
+  }
 }
 
 async function submitReport() {
@@ -717,6 +817,24 @@ onMounted(() => {
   color: var(--el-text-color-regular);
 }
 
+.detail-descriptions :deep(.el-descriptions__label) {
+  width: 130px;
+}
+
+.detail-image-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.detail-image-item {
+  width: 96px;
+  height: 96px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-light);
+}
+
 @media (max-width: 768px) {
   .progress-editor {
     flex-direction: column;
@@ -726,6 +844,11 @@ onMounted(() => {
   .progress-value {
     width: auto;
     text-align: left;
+  }
+
+  .detail-image-item {
+    width: 80px;
+    height: 80px;
   }
 }
 </style>

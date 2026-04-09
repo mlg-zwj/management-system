@@ -51,6 +51,8 @@ class Log:
         self.business_type = business_type.value
         self.log_type = log_type
         self._oper_param_len = 2000
+        self._json_result_len = 2000
+        self._error_msg_len = 2000
 
     def __call__(self, func: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
         @wraps(func)
@@ -75,8 +77,7 @@ class Log:
             # 获取请求参数
             oper_param = await self._get_request_params(request)
             # 日志表请求参数字段长度最大为2000，因此在此处判断长度
-            if len(oper_param) > self._oper_param_len:
-                oper_param = '请求参数过长'
+            oper_param = self._clip_text(oper_param, self._oper_param_len, overflow_text='请求参数过长')
 
             # 获取操作时间
             oper_time = datetime.now()
@@ -100,9 +101,10 @@ class Log:
             request_from_swagger, request_from_redoc = self._is_request_from_swagger_or_redoc(request)
             # 根据响应结果的类型使用不同的方法获取响应结果参数
             result_dict = self._get_result_dict(result, request_from_swagger, request_from_redoc)
-            json_result = json.dumps(result_dict, ensure_ascii=False)
+            json_result = self._clip_text(json.dumps(result_dict, ensure_ascii=False), self._json_result_len)
             # 根据响应结果获取响应状态及异常信息
             status, error_msg = self._get_status_and_error_msg(result_dict)
+            error_msg = self._clip_text(error_msg, self._error_msg_len)
             # 根据日志类型向对应的日志表插入数据
             if self.log_type == 'login':
                 # 登录请求来自于api文档时不记录登录日志，其余情况则记录
@@ -147,6 +149,18 @@ class Log:
             return result
 
         return wrapper
+
+    @staticmethod
+    def _clip_text(value: Any, max_len: int, overflow_text: str | None = None) -> str:
+        text = '' if value is None else str(value)
+        if len(text) <= max_len:
+            return text
+        if overflow_text is not None:
+            return overflow_text
+        ellipsis = '...(truncated)'
+        if max_len <= len(ellipsis):
+            return text[:max_len]
+        return f'{text[: max_len - len(ellipsis)]}{ellipsis}'
 
     def _get_decorator_func_path(self, func: Callable) -> str:
         """
