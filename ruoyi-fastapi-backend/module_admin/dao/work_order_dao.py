@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.bom_do import Bom
+from module_admin.entity.do.material_do import Material
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.do.part_do import Part
 from module_admin.entity.do.process_operation_do import ProcessOperation
@@ -23,6 +24,94 @@ class WorkOrderDao:
     """
     工单管理数据库操作层
     """
+
+    @staticmethod
+    def _stock_quantity_expr():
+        return func.coalesce(Material.stock_quantity, Bom.stock_quantity, 0)
+
+    @staticmethod
+    def _base_shortage_quantity_expr(quantity_expr, stock_quantity_expr):
+        return func.greatest(0, func.coalesce(quantity_expr, 0) - func.coalesce(stock_quantity_expr, 0))
+
+    @classmethod
+    def _bom_shortage_quantity_expr(cls):
+        stock_quantity_expr = cls._stock_quantity_expr()
+        current_quantity_expr = func.coalesce(Bom.quantity, 0)
+        cumulative_quantity_expr = func.sum(current_quantity_expr).over(
+            partition_by=Bom.material_id,
+            order_by=Bom.id.asc(),
+        )
+        previous_cumulative_quantity_expr = cumulative_quantity_expr - current_quantity_expr
+        cumulative_shortage_expr = cls._base_shortage_quantity_expr(cumulative_quantity_expr, stock_quantity_expr)
+        previous_shortage_expr = cls._base_shortage_quantity_expr(previous_cumulative_quantity_expr, stock_quantity_expr)
+        return cumulative_shortage_expr - previous_shortage_expr
+
+    @classmethod
+    def _build_bom_shortage_rows_subquery(cls):
+        shortage_quantity_expr = cls._bom_shortage_quantity_expr()
+        return (
+            select(
+                Bom.id.label('bom_id'),
+                Bom.part_id.label('part_id'),
+                Bom.mold_id.label('mold_id'),
+                Bom.bom_no.label('bom_no'),
+                shortage_quantity_expr.label('shortage_quantity'),
+            )
+            .select_from(Bom)
+            .outerjoin(Material, Bom.material_id == Material.id)
+            .where(Bom.is_deleted == 0)
+            .subquery()
+        )
+
+    @classmethod
+    def _build_part_bom_summary_query(cls, part_ids: list[int] | None = None):
+        shortage_rows_subquery = cls._build_bom_shortage_rows_subquery()
+        part_id_column = shortage_rows_subquery.c.part_id
+        shortage_item_count_expr = func.sum(
+            case((func.coalesce(shortage_rows_subquery.c.shortage_quantity, 0) > 0, 1), else_=0)
+        )
+        query = (
+            select(
+                part_id_column.label('part_id'),
+                func.count(shortage_rows_subquery.c.bom_id).label('bom_count'),
+                shortage_item_count_expr.label('shortage_item_count'),
+                func.coalesce(
+                    func.sum(func.coalesce(shortage_rows_subquery.c.shortage_quantity, 0)),
+                    0,
+                ).label('total_shortage_quantity'),
+                func.max(shortage_rows_subquery.c.bom_no).label('bom_version'),
+            )
+            .where(part_id_column.is_not(None))
+            .group_by(part_id_column)
+        )
+        if part_ids is not None:
+            query = query.where(part_id_column.in_(part_ids))
+        return query
+
+    @classmethod
+    def _build_mold_bom_summary_query(cls, mold_ids: list[int] | None = None):
+        shortage_rows_subquery = cls._build_bom_shortage_rows_subquery()
+        mold_id_column = shortage_rows_subquery.c.mold_id
+        shortage_item_count_expr = func.sum(
+            case((func.coalesce(shortage_rows_subquery.c.shortage_quantity, 0) > 0, 1), else_=0)
+        )
+        query = (
+            select(
+                mold_id_column.label('mold_id'),
+                func.count(shortage_rows_subquery.c.bom_id).label('bom_count'),
+                shortage_item_count_expr.label('shortage_item_count'),
+                func.coalesce(
+                    func.sum(func.coalesce(shortage_rows_subquery.c.shortage_quantity, 0)),
+                    0,
+                ).label('total_shortage_quantity'),
+                func.max(shortage_rows_subquery.c.bom_no).label('bom_version'),
+            )
+            .where(mold_id_column.is_not(None), shortage_rows_subquery.c.part_id.is_(None))
+            .group_by(mold_id_column)
+        )
+        if mold_ids is not None:
+            query = query.where(mold_id_column.in_(mold_ids))
+        return query
 
     @classmethod
     async def get_work_order_by_id(cls, db: AsyncSession, work_order_id: int) -> WorkOrder | None:
@@ -161,33 +250,8 @@ class WorkOrderDao:
             (or_(Part.process_id.is_(None), Part.process_id == ''), None),
             else_=cast(Part.process_id, BigInteger),
         )
-        shortage_item_count_expr = func.sum(
-            case((func.coalesce(Bom.shortage_quantity, 0) > 0, 1), else_=0)
-        )
-        part_bom_summary_subquery = (
-            select(
-                Bom.part_id.label('part_id'),
-                func.count(Bom.id).label('bom_count'),
-                shortage_item_count_expr.label('shortage_item_count'),
-                func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0).label('total_shortage_quantity'),
-                func.max(Bom.bom_no).label('bom_version'),
-            )
-            .where(Bom.is_deleted == 0, Bom.part_id.is_not(None))
-            .group_by(Bom.part_id)
-            .subquery()
-        )
-        mold_bom_summary_subquery = (
-            select(
-                Bom.mold_id.label('mold_id'),
-                func.count(Bom.id).label('bom_count'),
-                shortage_item_count_expr.label('shortage_item_count'),
-                func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0).label('total_shortage_quantity'),
-                func.max(Bom.bom_no).label('bom_version'),
-            )
-            .where(Bom.is_deleted == 0, Bom.mold_id.is_not(None), Bom.part_id.is_(None))
-            .group_by(Bom.mold_id)
-            .subquery()
-        )
+        part_bom_summary_subquery = cls._build_part_bom_summary_query().subquery()
+        mold_bom_summary_subquery = cls._build_mold_bom_summary_query().subquery()
         operation_count_subquery = (
             select(
                 Part.id.label('part_id'),
@@ -272,20 +336,7 @@ class WorkOrderDao:
         if not part_ids:
             return {}
 
-        shortage_item_count_expr = func.sum(
-            case((func.coalesce(Bom.shortage_quantity, 0) > 0, 1), else_=0)
-        )
-        query = (
-            select(
-                Bom.part_id.label('part_id'),
-                func.count(Bom.id).label('bom_count'),
-                shortage_item_count_expr.label('shortage_item_count'),
-                func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0).label('total_shortage_quantity'),
-                func.max(Bom.bom_no).label('bom_version'),
-            )
-            .where(Bom.is_deleted == 0, Bom.part_id.in_(part_ids))
-            .group_by(Bom.part_id)
-        )
+        query = cls._build_part_bom_summary_query(part_ids)
         result = await db.execute(query)
         rows = [dict(row) for row in result.mappings().all()]
         return {int(row['part_id']): row for row in rows if row.get('part_id') is not None}
@@ -297,20 +348,7 @@ class WorkOrderDao:
         if not mold_ids:
             return {}
 
-        shortage_item_count_expr = func.sum(
-            case((func.coalesce(Bom.shortage_quantity, 0) > 0, 1), else_=0)
-        )
-        query = (
-            select(
-                Bom.mold_id.label('mold_id'),
-                func.count(Bom.id).label('bom_count'),
-                shortage_item_count_expr.label('shortage_item_count'),
-                func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0).label('total_shortage_quantity'),
-                func.max(Bom.bom_no).label('bom_version'),
-            )
-            .where(Bom.is_deleted == 0, Bom.mold_id.in_(mold_ids), Bom.part_id.is_(None))
-            .group_by(Bom.mold_id)
-        )
+        query = cls._build_mold_bom_summary_query(mold_ids)
         result = await db.execute(query)
         rows = [dict(row) for row in result.mappings().all()]
         return {int(row['mold_id']): row for row in rows if row.get('mold_id') is not None}

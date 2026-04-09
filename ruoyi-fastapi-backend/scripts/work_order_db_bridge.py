@@ -204,12 +204,31 @@ def fetch_bom_summary(local_conn, where_clause: str, params: tuple[Any, ...]) ->
     with local_conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             f"""
+            WITH bom_shortage_rows AS (
+                SELECT
+                    b.id AS bom_id,
+                    b.part_id,
+                    b.mold_id,
+                    GREATEST(
+                        0,
+                        COALESCE(SUM(COALESCE(b.quantity, 0)) OVER (PARTITION BY b.material_id ORDER BY b.id ASC), 0)
+                        - COALESCE(m.stock_quantity, b.stock_quantity, 0)
+                    )
+                    - GREATEST(
+                        0,
+                        COALESCE(SUM(COALESCE(b.quantity, 0)) OVER (PARTITION BY b.material_id ORDER BY b.id ASC), 0)
+                        - COALESCE(b.quantity, 0)
+                        - COALESCE(m.stock_quantity, b.stock_quantity, 0)
+                    ) AS shortage_quantity
+                FROM bom b
+                LEFT JOIN material m ON m.id = b.material_id
+                WHERE COALESCE(b.is_deleted, 0) = 0
+            )
             SELECT
                 COUNT(*)::int AS bom_count,
                 COALESCE(SUM(CASE WHEN COALESCE(shortage_quantity, 0) > 0 THEN 1 ELSE 0 END), 0)::int AS shortage_item_count
-            FROM bom
-            WHERE COALESCE(is_deleted, 0) = 0
-              AND {where_clause}
+            FROM bom_shortage_rows
+            WHERE {where_clause}
             """,
             params,
         )
