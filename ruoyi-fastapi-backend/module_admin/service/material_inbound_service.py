@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -221,7 +221,12 @@ class MaterialInboundService:
             if detail.material_id is not None:
                 affected_material_ids.add(int(detail.material_id))
 
-        await db.execute(delete(MaterialBatch).where(MaterialBatch.inbound_id == material_inbound.id))
+        await cls._delete_material_batches_for_inbound(
+            db,
+            material_inbound.id,
+            material_inbound.inbound_no,
+            [detail.batch_no for detail in original_detail_list or [] if detail.batch_no],
+        )
 
         if material_inbound.detail_list:
             for index, detail in enumerate(material_inbound.detail_list):
@@ -259,6 +264,26 @@ class MaterialInboundService:
         await db.flush()
         await cls._refresh_material_stock(db, affected_material_ids)
         return affected_material_ids
+
+    @classmethod
+    async def _delete_material_batches_for_inbound(
+        cls,
+        db: AsyncSession,
+        inbound_id: int | None = None,
+        inbound_no: str | None = None,
+        batch_nos: list[str] | None = None,
+    ) -> None:
+        delete_conditions = []
+        if inbound_id is not None:
+            delete_conditions.append(MaterialBatch.inbound_id == inbound_id)
+        if inbound_no:
+            delete_conditions.append(MaterialBatch.inbound_no == inbound_no)
+        valid_batch_nos = [batch_no for batch_no in (batch_nos or []) if batch_no]
+        if valid_batch_nos:
+            delete_conditions.append(MaterialBatch.batch_no.in_(valid_batch_nos))
+        if not delete_conditions:
+            return
+        await db.execute(delete(MaterialBatch).where(or_(*delete_conditions)))
 
     @classmethod
     async def _clear_related_allocations(
@@ -422,6 +447,7 @@ class MaterialInboundService:
             synced_order_detail_ids: set[int] = set()
             original_detail_list: list[MaterialInboundDetail] = []
             for inbound_id in material_inbound_id_list:
+                material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, int(inbound_id))
                 detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, int(inbound_id))
                 original_detail_list.extend(detail_list)
                 await cls._clear_related_allocations(
@@ -432,7 +458,12 @@ class MaterialInboundService:
                     if detail.order_detail_id is not None:
                         synced_order_detail_ids.add(int(detail.order_detail_id))
                 await MaterialInboundDetailDao.delete_material_inbound_detail_by_inbound_id(db, int(inbound_id))
-                await db.execute(delete(MaterialBatch).where(MaterialBatch.inbound_id == int(inbound_id)))
+                await cls._delete_material_batches_for_inbound(
+                    db,
+                    int(inbound_id),
+                    material_inbound.inbound_no if material_inbound else None,
+                    [detail.batch_no for detail in detail_list if detail.batch_no],
+                )
             await MaterialInboundDao.delete_material_inbound_dao(db, [int(material_inbound_id) for material_inbound_id in material_inbound_id_list])
             await cls._refresh_material_stock(
                 db,

@@ -14,3 +14,10 @@ export function getMaterialBatch(id) {
     method: 'get'
   })
 }
+
+export function delMaterialBatch(id) {
+  return request({
+    url: '/material/batch/' + id,
+    method: 'delete'
+  })
+}
