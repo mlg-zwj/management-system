@@ -17,6 +17,29 @@ class OperationLogDao:
     操作日志管理模块数据库操作层
     """
 
+    _TEXT_LIMITS = {
+        'title': 50,
+        'method': 100,
+        'request_method': 10,
+        'oper_name': 50,
+        'dept_name': 50,
+        'oper_url': 255,
+        'oper_ip': 128,
+        'oper_location': 255,
+        'oper_param': 2000,
+        'json_result': 2000,
+        'error_msg': 2000,
+    }
+
+    @classmethod
+    def _trim_operation_log(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        sanitized = dict(payload)
+        for field, max_len in cls._TEXT_LIMITS.items():
+            value = sanitized.get(field)
+            if value is not None and len(str(value)) > max_len:
+                sanitized[field] = str(value)[:max_len]
+        return sanitized
+
     @classmethod
     async def get_operation_log_list(
         cls, db: AsyncSession, query_object: OperLogPageQueryModel, is_page: bool = False
@@ -69,7 +92,7 @@ class OperationLogDao:
         :param operation_log: 操作日志对象
         :return: 新增校验结果
         """
-        db_operation_log = SysOperLog(**operation_log.model_dump())
+        db_operation_log = SysOperLog(**cls._trim_operation_log(operation_log.model_dump()))
         db.add(db_operation_log)
         await db.flush()
 
