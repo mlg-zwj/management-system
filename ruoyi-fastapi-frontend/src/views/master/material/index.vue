@@ -36,18 +36,41 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:material:add']">新增</el-button>
+        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:material:add']">
+          新增
+        </el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:material:remove']">删除</el-button>
+        <el-button
+          type="danger"
+          plain
+          icon="Delete"
+          :disabled="multiple"
+          @click="handleDelete()"
+          v-hasPermi="['system:material:remove']"
+        >
+          删除
+        </el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
     <el-table v-loading="loading" :data="materialList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="物料编号" align="center" prop="materialNo" width="140" />
-      <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" :show-overflow-tooltip="true" />
+      <el-table-column
+        label="物料编号"
+        align="center"
+        prop="materialNo"
+        width="190"
+        class-name="material-no-column"
+      />
+      <el-table-column
+        label="物料名称"
+        align="center"
+        prop="materialName"
+        min-width="140"
+        :show-overflow-tooltip="true"
+      />
       <el-table-column label="类别" align="center" prop="category" width="100" />
       <el-table-column label="规格型号" align="center" prop="specification" width="120" :show-overflow-tooltip="true" />
       <el-table-column label="单位" align="center" prop="unit" width="80" />
@@ -69,10 +92,22 @@
       <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="150">
         <template #default="scope">
           <el-tooltip content="修改" placement="top">
-            <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:material:edit']" />
+            <el-button
+              link
+              type="primary"
+              icon="Edit"
+              @click.stop="handleUpdate(scope.row)"
+              v-hasPermi="['system:material:edit']"
+            />
           </el-tooltip>
           <el-tooltip content="删除" placement="top">
-            <el-button link type="primary" icon="Delete" @click.stop="handleDelete(scope.row)" v-hasPermi="['system:material:remove']" />
+            <el-button
+              link
+              type="primary"
+              icon="Delete"
+              @click.stop="handleDelete(scope.row)"
+              v-hasPermi="['system:material:remove']"
+            />
           </el-tooltip>
         </template>
       </el-table-column>
@@ -165,8 +200,8 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" @click="submitForm">确 定</el-button>
-          <el-button @click="cancel">取 消</el-button>
+          <el-button type="primary" @click="submitForm">确定</el-button>
+          <el-button @click="cancel">取消</el-button>
         </div>
       </template>
     </el-dialog>
@@ -176,7 +211,7 @@
 <script setup name="Material">
 import { onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { listMaterial, getMaterial, addMaterial, updateMaterial, delMaterial } from "@/api/master/material";
+import { addMaterial, delMaterial, getMaterial, listMaterial, updateMaterial } from "@/api/master/material";
 
 const queryRef = ref();
 const formRef = ref();
@@ -226,6 +261,14 @@ const rules = {
 };
 
 function normalizeMaterial(source = {}) {
+  const toNumber = (value, fallback = undefined) => {
+    if (value === undefined || value === null || value === "") {
+      return fallback;
+    }
+    const numericValue = Number(value);
+    return Number.isFinite(numericValue) ? numericValue : fallback;
+  };
+
   return {
     id: source.id,
     materialNo: source.materialNo ?? source.material_no,
@@ -233,9 +276,9 @@ function normalizeMaterial(source = {}) {
     category: source.category,
     specification: source.specification,
     unit: source.unit,
-    unitPrice: source.unitPrice ?? source.unit_price,
-    stockQuantity: source.stockQuantity ?? source.stock_quantity ?? 0,
-    safetyStock: source.safetyStock ?? source.safety_stock ?? 0,
+    unitPrice: toNumber(source.unitPrice ?? source.unit_price),
+    stockQuantity: toNumber(source.stockQuantity ?? source.stock_quantity, 0),
+    safetyStock: toNumber(source.safetyStock ?? source.safety_stock, 0),
     supplierId: source.supplierId ?? source.supplier_id,
     supplierName: source.supplierName ?? source.supplier_name,
     remark: source.remark,
@@ -255,6 +298,7 @@ function mergeDefined(base, patch) {
 function formatDateTime(date) {
   if (!date) return "";
   const d = new Date(date);
+  if (Number.isNaN(d.getTime())) return "";
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
@@ -262,7 +306,7 @@ async function getList() {
   loading.value = true;
   try {
     const res = await listMaterial(queryParams.value);
-    materialList.value = res?.rows ?? [];
+    materialList.value = (res?.rows ?? []).map((item) => normalizeMaterial(item));
     total.value = res?.total ?? 0;
   } finally {
     loading.value = false;
@@ -306,7 +350,8 @@ async function handleUpdate(row) {
   }
   const pickedRow = row || materialList.value.find((item) => String(item.id) === String(id)) || rows.value[0];
   const rowData = normalizeMaterial(pickedRow);
-  const detailData = normalizeMaterial(await getMaterial(id));
+  const detailResponse = await getMaterial(id);
+  const detailData = normalizeMaterial(detailResponse?.data || detailResponse);
   form.value = mergeDefined(mergeDefined(newForm(), rowData), detailData);
   form.value.id = detailData.id ?? rowData.id ?? id;
   open.value = true;
@@ -335,7 +380,7 @@ function handleDelete(row) {
     ElMessage.warning("请选择需要删除的数据");
     return;
   }
-  ElMessageBox.confirm(`是否确认删除物料"${label}"？`, "提示", {
+  ElMessageBox.confirm(`是否确认删除物料“${label}”？`, "提示", {
     type: "warning",
   })
     .then(() => delMaterial(value))
@@ -359,18 +404,7 @@ onMounted(getList);
   color: #f56c6c;
 }
 
-.app-container :deep(.el-table__header colgroup col:nth-child(2)),
-.app-container :deep(.el-table__body colgroup col:nth-child(2)) {
-  width: 240px !important;
-}
-
-.app-container :deep(.el-table__header-wrapper tr th:nth-child(2)),
-.app-container :deep(.el-table__body-wrapper tr td:nth-child(2)) {
-  width: 240px !important;
-  min-width: 240px !important;
-}
-
-.app-container :deep(.el-table__body-wrapper tr td:nth-child(2) .cell) {
+.app-container :deep(.material-no-column .cell) {
   white-space: nowrap;
   word-break: keep-all;
 }
