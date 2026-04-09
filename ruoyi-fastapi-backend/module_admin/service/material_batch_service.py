@@ -37,7 +37,20 @@ class MaterialBatchService:
     async def delete_material_batch_services(cls, db: AsyncSession, delete_material_batch: DeleteMaterialBatchModel) -> None:
         material_batch_id_list = delete_material_batch.ids.split(',') if delete_material_batch.ids else []
         if material_batch_id_list:
-            await MaterialBatchDao.delete_material_batch_dao(db, [int(material_batch_id) for material_batch_id in material_batch_id_list])
+            material_batch_ids = [int(material_batch_id) for material_batch_id in material_batch_id_list]
+            material_batch_list = await MaterialBatchDao.get_material_batch_list_by_ids(db, material_batch_ids)
+            affected_material_ids = {
+                int(material_batch.material_id)
+                for material_batch in material_batch_list
+                if material_batch.material_id is not None
+            }
+            await MaterialBatchDao.delete_material_batch_dao(db, material_batch_ids)
+            if affected_material_ids:
+                from module_admin.service.bom_service import BomService
+                from module_admin.service.material_inbound_service import MaterialInboundService
+
+                await MaterialInboundService._refresh_material_stock(db, affected_material_ids)
+                await BomService.sync_bom_and_mold_material_complete_by_material_ids(db, affected_material_ids)
             await db.commit()
 
     @classmethod

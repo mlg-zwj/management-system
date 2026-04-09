@@ -733,9 +733,12 @@ function buildMaterialInboundWsCandidates() {
     return [];
   }
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const hostname = window.location.hostname;
   const origin = `${protocol}//${window.location.host}`;
   const baseApi = String(import.meta.env.VITE_APP_BASE_API || "").replace(/\/$/, "");
   const tokenQuery = `token=${encodeURIComponent(token)}`;
+  const isLocalAccess = ["localhost", "127.0.0.1"].includes(hostname);
+  const isDevProxyApi = baseApi === "/dev-api";
   const candidates = [];
   const pushCandidate = (url) => {
     if (url && !candidates.includes(url)) {
@@ -743,14 +746,13 @@ function buildMaterialInboundWsCandidates() {
     }
   };
 
-  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
-    pushCandidate(`${protocol}//127.0.0.1:9099/material/inbound/ws?${tokenQuery}`);
-    pushCandidate(`${protocol}//127.0.0.1:9099/dev-api/material/inbound/ws?${tokenQuery}`);
-  }
-
   pushCandidate(`${origin}${baseApi}/material/inbound/ws?${tokenQuery}`);
-  if (baseApi === "/dev-api") {
+  if (isDevProxyApi) {
     pushCandidate(`${origin}/material/inbound/ws?${tokenQuery}`);
+    pushCandidate(`${protocol}//${hostname}:9099/material/inbound/ws?${tokenQuery}`);
+  }
+  if (isLocalAccess) {
+    pushCandidate(`${protocol}//127.0.0.1:9099/material/inbound/ws?${tokenQuery}`);
   }
 
   console.log("material inbound ws candidates:", candidates);

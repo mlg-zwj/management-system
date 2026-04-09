@@ -1714,6 +1714,14 @@ function nextStepTagType(row = {}) {
   letter-spacing: 0;
 }
 
+.node-card--part .node-card__title,
+.node-card--part .node-card__name {
+  padding-right: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .node-card__status {
   display: inline-flex;
   align-items: center;

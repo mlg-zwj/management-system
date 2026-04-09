@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-    <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
+    <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="批次号" prop="batchNo">
         <el-input
           v-model="queryParams.batchNo"
@@ -32,7 +32,24 @@
       </el-form-item>
     </el-form>
 
-    <el-table v-loading="loading" :data="batchList" class="batch-table">
+    <el-row :gutter="10" class="mb8">
+      <el-col :span="1.5">
+        <el-button
+          type="danger"
+          plain
+          icon="Delete"
+          :disabled="multiple"
+          @click="handleDelete()"
+          v-hasPermi="['material:batch:remove']"
+        >
+          删除
+        </el-button>
+      </el-col>
+      <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
+    </el-row>
+
+    <el-table v-loading="loading" :data="batchList" class="batch-table" @selection-change="handleSelectionChange">
+      <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="批次号" align="center" prop="batchNo" min-width="170" />
       <el-table-column label="物料编号" align="center" prop="materialNo" min-width="130" />
       <el-table-column label="物料名称" align="center" prop="materialName" min-width="220" />
@@ -69,10 +86,25 @@
           <el-tag v-else type="danger">耗尽</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="100" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="120" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
-            <el-button link type="primary" icon="View" @click="handleDetail(scope.row)" v-hasPermi="['material:batch:query']"></el-button>
+            <el-button
+              link
+              type="primary"
+              icon="View"
+              @click="handleDetail(scope.row)"
+              v-hasPermi="['material:batch:query']"
+            />
+          </el-tooltip>
+          <el-tooltip content="删除" placement="top">
+            <el-button
+              link
+              type="primary"
+              icon="Delete"
+              @click="handleDelete(scope.row)"
+              v-hasPermi="['material:batch:remove']"
+            />
           </el-tooltip>
         </template>
       </el-table-column>
@@ -114,10 +146,10 @@
 </template>
 
 <script setup name="MaterialBatch">
-import { listMaterialBatch, getMaterialBatch } from "@/api/material/batch";
+import { delMaterialBatch, getMaterialBatch, listMaterialBatch } from "@/api/material/batch";
 import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
-import { ElMessage } from 'element-plus';
+import { getCurrentInstance, reactive, ref, toRefs } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 
 const { proxy } = getCurrentInstance();
 
@@ -128,6 +160,8 @@ const showSearch = ref(true);
 const total = ref(0);
 const title = ref("");
 const detailForm = ref({});
+const ids = ref([]);
+const multiple = ref(true);
 
 const data = reactive({
   queryParams: {
@@ -143,13 +177,14 @@ const { queryParams } = toRefs(data);
 
 function getList() {
   loading.value = true;
-  listMaterialBatch(queryParams.value).then(response => {
-    batchList.value = response.rows;
-    total.value = response.total;
-    loading.value = false;
-  }).catch(() => {
-    loading.value = false;
-  });
+  listMaterialBatch(queryParams.value)
+    .then(response => {
+      batchList.value = response.rows || [];
+      total.value = response.total || 0;
+    })
+    .finally(() => {
+      loading.value = false;
+    });
 }
 
 function handleQuery() {
@@ -162,12 +197,31 @@ function resetQuery() {
   handleQuery();
 }
 
+function handleSelectionChange(selection) {
+  ids.value = selection.map(item => item.id);
+  multiple.value = !selection.length;
+}
+
 function handleDetail(row) {
   getMaterialBatch(row.id).then(response => {
-    detailForm.value = response;
+    detailForm.value = response.data || response;
     open.value = true;
     title.value = "物料批次详情";
   });
+}
+
+async function handleDelete(row) {
+  const batchIds = row?.id || ids.value.join(",");
+  if (!batchIds) {
+    ElMessage.warning("请选择要删除的物料批次");
+    return;
+  }
+  await ElMessageBox.confirm(`是否确认删除物料批次编号为“${batchIds}”的数据项？`, "提示", {
+    type: "warning"
+  });
+  await delMaterialBatch(batchIds);
+  ElMessage.success("删除成功");
+  getList();
 }
 
 getList();

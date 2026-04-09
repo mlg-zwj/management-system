@@ -22,6 +22,15 @@ class MaterialBatchDao:
         return material_batch_info
 
     @classmethod
+    async def get_material_batch_list_by_ids(cls, db: AsyncSession, material_batch_ids: list[int]) -> list[MaterialBatch]:
+        if not material_batch_ids:
+            return []
+        material_batch_list = (
+            await db.execute(select(MaterialBatch).where(MaterialBatch.id.in_(material_batch_ids)))
+        ).scalars().all()
+        return list(material_batch_list)
+
+    @classmethod
     async def get_material_batch_list(
         cls, db: AsyncSession, query_object: MaterialBatchPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
