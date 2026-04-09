@@ -68,7 +68,7 @@ class ProcedureWorkReportDao:
                 op.reference,
                 op.status,
                 op.operation_id AS operation,
-                op.item_id AS item,
+                COALESCE(op.mold_id, op.project_id, op.gongdan_id) AS item,
                 extract(epoch from o.duration_per) / 3600 AS plan_hours
             FROM operationplan op
             LEFT JOIN operation o ON op.operation_id = o.name
@@ -79,7 +79,9 @@ class ProcedureWorkReportDao:
                     :query_text = ''
                  OR LOWER(op.reference) LIKE :like_query
                  OR LOWER(COALESCE(op.operation_id, '')) LIKE :like_query
-                 OR LOWER(COALESCE(op.item_id, '')) LIKE :like_query
+                 OR LOWER(COALESCE(op.mold_id, '')) LIKE :like_query
+                 OR LOWER(COALESCE(op.project_id, '')) LIKE :like_query
+                 OR LOWER(COALESCE(op.gongdan_id, '')) LIKE :like_query
               )
             ORDER BY
                 CASE op.status

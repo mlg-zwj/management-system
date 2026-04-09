@@ -123,12 +123,13 @@ class ProcedureWorkReportService:
             created_by=user_id,
         )
         db_report = await ProcedureWorkReportDao.add_procedure_work_report_dao(db, report_model)
+        result_model = report_model.model_copy(update={'id': db_report.id})
 
         if report_type == 'complete':
             await ProcedureWorkReportDao.mark_operationplan_completed(db, order_ref)
 
         await db.commit()
-        return cls._build_result(db_report)
+        return cls._build_result(result_model)
 
     @classmethod
     async def delete_procedure_work_report_services(
