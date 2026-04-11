@@ -264,10 +264,8 @@ class MaterialMobileService:
         limit = cls._normalize_limit(query.limit, 20, 100)
         keyword = cls._clean_text(query.q).lower()
         warehouse = cls._clean_text(query.warehouse)
-        rows = (
-            await db.execute(
-                text(
-                    """
+        sql_parts = [
+            """
                     SELECT
                         id,
                         batch_no AS "batchNo",
@@ -285,7 +283,19 @@ class MaterialMobileService:
                     WHERE COALESCE(remaining_quantity, 0) > 0
                       AND COALESCE(status, 'available') != 'depleted'
                       AND (:warehouse = '' OR warehouse = :warehouse)
-                      AND (:material_id IS NULL OR material_id = :material_id)
+            """
+        ]
+        params = {
+            'warehouse': warehouse,
+            'keyword': keyword,
+            'keyword_like': f'%{keyword}%',
+            'limit': limit,
+        }
+        if query.material_id is not None:
+            sql_parts.append(' AND material_id = :material_id ')
+            params['material_id'] = query.material_id
+        sql_parts.append(
+            """
                       AND (
                             :keyword = ''
                          OR LOWER(batch_no) LIKE :keyword_like
@@ -295,15 +305,12 @@ class MaterialMobileService:
                       )
                     ORDER BY updated_at DESC NULLS LAST, id DESC
                     LIMIT :limit
-                    """
-                ),
-                {
-                    'warehouse': warehouse,
-                    'material_id': query.material_id,
-                    'keyword': keyword,
-                    'keyword_like': f'%{keyword}%',
-                    'limit': limit,
-                },
+            """
+        )
+        rows = (
+            await db.execute(
+                text(''.join(sql_parts)),
+                params,
             )
         ).mappings().all()
         return [dict(row) for row in rows]
