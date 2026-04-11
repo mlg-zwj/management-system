@@ -1,19 +1,13 @@
-import io
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-import pandas as pd
-from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.equipment_dao import EquipmentDao
-from module_admin.dao.equipment_operation_dao import EquipmentOperationDao
-from module_admin.entity.do.equipment_do import Equipment
-from module_admin.entity.do.equipment_operation_do import EquipmentOperation
+from module_admin.dao.production_exception_machine_fault_dao import ProductionExceptionMachineFaultDao
 from module_admin.entity.do.resource_do import Resource
-from module_admin.entity.vo.equipment_operation_vo import EquipmentOperationModel
 from module_admin.entity.vo.equipment_vo import (
     DeleteEquipmentModel,
     EquipmentExportModel,
@@ -22,7 +16,6 @@ from module_admin.entity.vo.equipment_vo import (
 )
 from utils.common_util import CamelCaseUtil
 from utils.excel_util import ExcelUtil
-from utils.log_util import logger
 from utils.page_util import get_page_obj
 
 
@@ -32,15 +25,18 @@ class EquipmentService:
         cls, db: AsyncSession, query_object: EquipmentPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
         resources = await EquipmentDao.get_resource_equipment_list(db)
+        resource_names = [item.name for item in resources]
         skill_options = await EquipmentDao.get_skill_options(db)
         process_label_map = {item['value']: item['label'] for item in skill_options}
-        process_map = await EquipmentDao.get_resource_process_map(db, [item.name for item in resources])
+        process_map = await EquipmentDao.get_resource_process_map(db, resource_names)
+        machine_fault_map = await cls._get_machine_fault_summary_map(db, resource_names)
 
         equipment_list = [
             cls._resource_to_equipment_item(
                 item,
                 supported_process_types=process_map.get(item.name, []),
                 process_label_map=process_label_map,
+                machine_fault_summary=machine_fault_map.get(item.name),
             )
             for item in resources
         ]
@@ -58,10 +54,12 @@ class EquipmentService:
         skill_options = await EquipmentDao.get_skill_options(db)
         process_label_map = {item['value']: item['label'] for item in skill_options}
         process_map = await EquipmentDao.get_resource_process_map(db, [resource.name])
+        machine_fault_map = await cls._get_machine_fault_summary_map(db, [resource.name])
         return cls._resource_to_equipment_item(
             resource,
             supported_process_types=process_map.get(resource.name, []),
             process_label_map=process_label_map,
+            machine_fault_summary=machine_fault_map.get(resource.name),
         )
 
     @classmethod
@@ -69,12 +67,12 @@ class EquipmentService:
         equipment_code = cls._clean(equipment.equipment_code)
         if not equipment_code:
             raise ValueError('设备编号不能为空')
+
         exists = await EquipmentDao.get_resource_equipment_by_name(db, equipment_code)
         if exists:
             raise ValueError(f'设备编号 {equipment_code} 已存在')
 
         process_codes = cls._normalize_process_types(equipment.supported_process_types)
-
         await EquipmentDao.add_resource_equipment_dao(db, cls._equipment_to_resource_data(equipment))
         await EquipmentDao.ensure_skill_records(db, process_codes)
         await EquipmentDao.replace_resource_process_skills(db, equipment_code, process_codes)
@@ -100,7 +98,6 @@ class EquipmentService:
                 raise ValueError(f'设备编号 {next_name} 已存在')
 
         process_codes = await cls._resolve_process_types_for_save(db, equipment, original_name)
-
         await EquipmentDao.edit_resource_equipment_dao(db, original_name, cls._equipment_to_resource_data(equipment))
         await EquipmentDao.rename_resource_process_skills(db, original_name, next_name)
         await EquipmentDao.ensure_skill_records(db, process_codes)
@@ -110,21 +107,9 @@ class EquipmentService:
     @classmethod
     async def delete_equipment_services(cls, db: AsyncSession, delete_equipment: DeleteEquipmentModel) -> None:
         equipment_id_list = [item.strip() for item in (delete_equipment.ids or '').split(',') if item.strip()]
-        if equipment_id_list:
-            await EquipmentDao.delete_resource_equipment_dao(db, equipment_id_list)
-            await db.commit()
-
-    @classmethod
-    async def get_equipment_operations_services(cls, db: AsyncSession, equipment_id: int) -> list[EquipmentOperation]:
-        return await EquipmentOperationDao.get_operations_by_equipment_id(db, equipment_id)
-
-    @classmethod
-    async def update_equipment_operations_services(
-        cls, db: AsyncSession, equipment_id: int, operations: list[EquipmentOperationModel]
-    ) -> None:
-        await EquipmentOperationDao.delete_by_equipment_id(db, equipment_id)
-        for op in operations:
-            await EquipmentOperationDao.add_equipment_operation_dao(db, op)
+        if not equipment_id_list:
+            return
+        await EquipmentDao.delete_resource_equipment_dao(db, equipment_id_list)
         await db.commit()
 
     @classmethod
@@ -160,156 +145,30 @@ class EquipmentService:
             'machiningRange': '可加工范围',
             'remark': '备注',
         }
-        export_rows = []
-        for item in equipment_list:
-            export_rows.append(
-                {
-                    'equipmentCode': item.get('equipmentCode'),
-                    'category': item.get('category'),
-                    'equipmentName': item.get('equipmentName'),
-                    'productionCapacity': item.get('productionCapacity'),
-                    'brand': item.get('brand'),
-                    'systemSoftware': item.get('systemSoftware'),
-                    'travelRange': item.get('travelRange'),
-                    'model': item.get('model'),
-                    'department': item.get('department'),
-                    'statusText': cls._status_text(item.get('status')),
-                    'commissionYearMonth': item.get('commissionYearMonth'),
-                    'machiningAccuracy': item.get('machiningAccuracy'),
-                    'machiningRange': item.get('machiningRange'),
-                    'remark': item.get('remark'),
-                }
-            )
+        export_rows = [
+            {
+                'equipmentCode': item.get('equipmentCode'),
+                'category': item.get('category'),
+                'equipmentName': item.get('equipmentName'),
+                'productionCapacity': item.get('productionCapacity'),
+                'brand': item.get('brand'),
+                'systemSoftware': item.get('systemSoftware'),
+                'travelRange': item.get('travelRange'),
+                'model': item.get('model'),
+                'department': item.get('department'),
+                'statusText': cls._status_text(item.get('status')),
+                'commissionYearMonth': item.get('commissionYearMonth'),
+                'machiningAccuracy': item.get('machiningAccuracy'),
+                'machiningRange': item.get('machiningRange'),
+                'remark': item.get('remark'),
+            }
+            for item in equipment_list
+        ]
         return ExcelUtil.export_list2excel(export_rows, mapping_dict)
 
-    @classmethod
-    async def import_equipment_excel_services(
-        cls,
-        db: AsyncSession,
-        file: UploadFile,
-        current_user_id: int,
-    ) -> dict[str, int]:
-        contents = await file.read()
-        await file.close()
-        df = pd.read_excel(io.BytesIO(contents), dtype=object)
-        df = df.where(pd.notnull(df), None)
-        if df.empty:
-            return {'totalCount': 0, 'createCount': 0, 'updateCount': 0}
-
-        logger.info(f'Excel original headers: {list(df.columns)}')
-        logger.info(f'Header mapping: {cls._header_mapping()}')
-
-        df.rename(columns=cls._header_mapping(), inplace=True)
-        logger.info(f'Renamed headers: {list(df.columns)}')
-
-        create_count = 0
-        update_count = 0
-
-        for index, row in df.iterrows():
-            row_dict = row.to_dict()
-            logger.info(f'Row {index + 2}: {row_dict}')
-
-            equipment_code = cls._clean(row_dict.get('equipment_code'))
-            equipment_name = cls._clean(row_dict.get('equipment_name'))
-            if not equipment_code:
-                raise ValueError(f'第 {index + 2} 行缺少设备编号')
-            if not equipment_name:
-                raise ValueError(f'第 {index + 2} 行缺少设备名称')
-
-            equipment_data = EquipmentModel(
-                equipmentCode=equipment_code,
-                category=cls._clean(row_dict.get('category')),
-                equipmentName=equipment_name,
-                productionCapacity=cls._clean(row_dict.get('production_capacity')),
-                brand=cls._clean(row_dict.get('brand')),
-                systemSoftware=cls._clean(row_dict.get('system_software')),
-                travelRange=cls._clean(row_dict.get('travel_range')),
-                model=cls._clean(row_dict.get('model')),
-                department=cls._clean(row_dict.get('department')),
-                status=cls._parse_status(row_dict.get('status')),
-                commissionYearMonth=cls._clean(row_dict.get('commission_year_month')),
-                machiningAccuracy=cls._clean(row_dict.get('machining_accuracy')),
-                machiningRange=cls._clean(row_dict.get('machining_range')),
-                remark=cls._clean(row_dict.get('remark')),
-                updatedBy=current_user_id,
-                updatedAt=datetime.now(),
-            )
-
-            exists_equipment = await EquipmentDao.get_equipment_by_code(db, equipment_code, include_deleted=True)
-            if exists_equipment:
-                if exists_equipment.is_deleted == 1:
-                    await EquipmentDao.hard_delete_equipment_by_code(db, equipment_code)
-                    await db.flush()
-                    equipment_data.created_by = current_user_id
-                    equipment_data.created_at = datetime.now()
-                    await EquipmentDao.add_equipment_dao(db, equipment_data)
-                    create_count += 1
-                else:
-                    payload = equipment_data.model_dump(
-                        by_alias=False,
-                        exclude_unset=True,
-                        exclude={'created_at', 'updated_at'},
-                    )
-                    payload['id'] = exists_equipment.id
-                    await EquipmentDao.edit_equipment_dao(db, payload)
-                    update_count += 1
-            else:
-                equipment_data.created_by = current_user_id
-                equipment_data.created_at = datetime.now()
-                await EquipmentDao.add_equipment_dao(db, equipment_data)
-                create_count += 1
-
-        await db.commit()
-        return {
-            'totalCount': len(df.index),
-            'createCount': create_count,
-            'updateCount': update_count,
-        }
-
     @staticmethod
-    def _normalize_equipment_item(item: dict | Equipment) -> dict[str, Any]:
+    def _normalize_equipment_item(item: dict[str, Any]) -> dict[str, Any]:
         return CamelCaseUtil.transform_result(item)
-
-    @staticmethod
-    def _header_mapping() -> dict[str, str]:
-        return {
-            '设备编号': 'equipment_code',
-            'equipmentCode': 'equipment_code',
-            'equipment_code': 'equipment_code',
-            '类别': 'category',
-            'category': 'category',
-            '设备名称': 'equipment_name',
-            'equipmentName': 'equipment_name',
-            'equipment_name': 'equipment_name',
-            '产能': 'production_capacity',
-            'productionCapacity': 'production_capacity',
-            'production_capacity': 'production_capacity',
-            '品牌': 'brand',
-            'brand': 'brand',
-            '系统软件': 'system_software',
-            'systemSoftware': 'system_software',
-            'system_software': 'system_software',
-            '机台行程': 'travel_range',
-            'travelRange': 'travel_range',
-            'travel_range': 'travel_range',
-            '设备型号': 'model',
-            'model': 'model',
-            '使用部门': 'department',
-            'department': 'department',
-            '状态': 'status',
-            'status': 'status',
-            '启用年月': 'commission_year_month',
-            'commissionYearMonth': 'commission_year_month',
-            'commission_year_month': 'commission_year_month',
-            '加工精度': 'machining_accuracy',
-            'machiningAccuracy': 'machining_accuracy',
-            'machining_accuracy': 'machining_accuracy',
-            '可加工范围': 'machining_range',
-            'machiningRange': 'machining_range',
-            'machining_range': 'machining_range',
-            '备注': 'remark',
-            'remark': 'remark',
-        }
 
     @classmethod
     def _resource_to_equipment_item(
@@ -317,9 +176,12 @@ class EquipmentService:
         resource: Resource,
         supported_process_types: list[str] | None = None,
         process_label_map: dict[str, str] | None = None,
+        machine_fault_summary: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         supported_process_types = supported_process_types or []
         process_label_map = process_label_map or {}
+        machine_fault_summary = machine_fault_summary or {}
+
         if process_label_map:
             supported_process_types = [
                 process_type for process_type in supported_process_types if process_type in process_label_map
@@ -331,6 +193,7 @@ class EquipmentService:
             f'{process_type}({process_label_map.get(process_type, process_type)})'
             for process_type in supported_process_types
         )
+        summary_status = cls._summary_status(resource.machine_status, machine_fault_summary)
 
         return {
             'id': resource.name,
@@ -343,15 +206,70 @@ class EquipmentService:
             'travel_range': cls._clean(resource.machine_stroke),
             'model': cls._clean(resource.equipment_model),
             'department': cls._clean(resource.workshop),
-            'status': cls._resource_status(resource.machine_status),
+            'status': summary_status,
             'commission_year_month': cls._clean(resource.commission_date),
             'machining_accuracy': cls._machining_accuracy_text(resource),
             'machining_range': cls._clean(resource.part_size_range),
             'supported_process_types': supported_process_types,
             'supported_process_labels': supported_process_labels,
             'supported_process_display': supported_process_display,
+            'has_active_fault': bool(machine_fault_summary.get('has_active_fault')),
+            'active_fault_start_time': machine_fault_summary.get('active_fault_start_time'),
+            'active_fault_end_time': machine_fault_summary.get('active_fault_end_time'),
+            'latest_fault_start_time': machine_fault_summary.get('latest_fault_start_time'),
+            'latest_fault_end_time': machine_fault_summary.get('latest_fault_end_time'),
             'remark': cls._clean(resource.remark),
         }
+
+    @classmethod
+    async def _get_machine_fault_summary_map(
+        cls, db: AsyncSession, resource_names: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        rows = await ProductionExceptionMachineFaultDao.get_machine_fault_rows_by_resource_ids(db, resource_names)
+        summary_map: dict[str, dict[str, Any]] = {}
+        active_statuses = {'open', 'processing'}
+
+        for detail, exception_status in rows:
+            resource_id = cls._clean(getattr(detail, 'resource_id', None))
+            if not resource_id:
+                continue
+
+            summary = summary_map.setdefault(
+                resource_id,
+                {
+                    'has_active_fault': False,
+                    'has_open_fault': False,
+                    'active_fault_start_time': None,
+                    'active_fault_end_time': None,
+                    'latest_fault_start_time': None,
+                    'latest_fault_end_time': None,
+                },
+            )
+
+            if summary['latest_fault_start_time'] is None:
+                summary['latest_fault_start_time'] = getattr(detail, 'fault_start_time', None)
+                summary['latest_fault_end_time'] = getattr(detail, 'fault_end_time', None)
+
+            fault_start_time = getattr(detail, 'fault_start_time', None)
+            fault_end_time = getattr(detail, 'fault_end_time', None)
+            status_text = cls._clean(exception_status)
+            if status_text in active_statuses:
+                summary['has_open_fault'] = True
+                if summary['active_fault_start_time'] is None:
+                    summary['has_active_fault'] = True
+                    summary['active_fault_start_time'] = fault_start_time
+                    summary['active_fault_end_time'] = fault_end_time
+
+            if (
+                not summary['has_active_fault']
+                and status_text in active_statuses
+                and (fault_start_time is not None or fault_end_time is not None)
+            ):
+                summary['has_active_fault'] = True
+                summary['active_fault_start_time'] = fault_start_time
+                summary['active_fault_end_time'] = fault_end_time
+
+        return summary_map
 
     @classmethod
     def _equipment_to_resource_data(cls, equipment: EquipmentModel) -> dict[str, Any]:
@@ -385,7 +303,7 @@ class EquipmentService:
     def _filter_equipment_list(
         cls, equipment_list: list[dict[str, Any]], query_object: EquipmentPageQueryModel
     ) -> list[dict[str, Any]]:
-        result = []
+        result: list[dict[str, Any]] = []
         for item in equipment_list:
             if query_object.equipment_code and query_object.equipment_code not in (item.get('equipment_code') or ''):
                 continue
@@ -445,6 +363,15 @@ class EquipmentService:
         return 1
 
     @classmethod
+    def _summary_status(cls, resource_status: str | None, machine_fault_summary: dict[str, Any] | None) -> int:
+        base_status = cls._resource_status(resource_status)
+        if base_status == 3:
+            return base_status
+        if machine_fault_summary and machine_fault_summary.get('has_open_fault'):
+            return 2
+        return base_status
+
+    @classmethod
     def _status_label(cls, value: int | None) -> str:
         mapping = {1: '在用', 2: '维护中', 3: '停用'}
         return mapping.get(value or 1, '在用')
@@ -457,28 +384,6 @@ class EquipmentService:
         if not text or text.lower() == 'nan':
             return None
         return text
-
-    @classmethod
-    def _parse_status(cls, value: Any) -> int:
-        if value in (None, ''):
-            return 1
-        mapping = {
-            '1': 1,
-            '1.0': 1,
-            '正常': 1,
-            '可用': 1,
-            '在用': 1,
-            '2': 2,
-            '2.0': 2,
-            '维护': 2,
-            '维护中': 2,
-            '维修': 2,
-            '3': 3,
-            '3.0': 3,
-            '报废': 3,
-            '停用': 3,
-        }
-        return mapping.get(str(value), 1)
 
     @staticmethod
     def _status_text(value: Any) -> str:

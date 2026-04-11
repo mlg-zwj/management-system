@@ -5,30 +5,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.bom_dao import BomDao
+from module_admin.dao.contract_dao import ContractDao
 from module_admin.dao.material_dao import MaterialDao
+from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.partner_dao import PartnerDao
-from module_admin.dao.purchase_request_dao import PurchaseRequestDao
-from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.project_dao import ProjectDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
+from module_admin.dao.purchase_request_dao import PurchaseRequestDao
+from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
-from module_admin.entity.do.purchase_order_do import PurchaseOrder
-from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
-from module_admin.entity.vo.purchase_order_vo import (
-    PurchaseOrderModel,
-    PurchaseOrderPageQueryModel,
-    DeletePurchaseOrderModel,
-)
+from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.entity.vo.purchase_order_vo import DeletePurchaseOrderModel, PurchaseOrderModel, PurchaseOrderPageQueryModel
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class PurchaseOrderService:
-    """
-    采购订单服务层
-    """
+    """Purchase order service."""
 
     @staticmethod
     def _apply_material_snapshot(detail, material) -> None:
@@ -60,6 +57,142 @@ class PurchaseOrderService:
         if not purchase_request:
             raise ValueError('采购申请不存在')
         purchase_order.request_no = purchase_request.request_no
+
+    @staticmethod
+    def _has_request_detail_binding(purchase_order: PurchaseOrderModel) -> bool:
+        return any(getattr(detail, 'request_detail_id', None) for detail in purchase_order.detail_list or [])
+
+    @staticmethod
+    def _project_matches_contract(project, contract) -> bool:
+        if project is None or contract is None:
+            return False
+        if getattr(project, 'contract_id', None) is not None and getattr(contract, 'id', None) is not None:
+            return int(project.contract_id) == int(contract.id)
+        project_contract_no = getattr(project, 'contract_no', None)
+        contract_no = getattr(contract, 'contract_no', None)
+        return bool(project_contract_no and contract_no and project_contract_no == contract_no)
+
+    @classmethod
+    async def _validate_direct_order_relation(
+        cls, db: AsyncSession, purchase_order: PurchaseOrderModel
+    ) -> None:
+        if purchase_order.contract_id is None:
+            raise ValueError('直接下单时必须选择合同')
+        if purchase_order.mold_id is None:
+            raise ValueError('直接下单时必须选择模具')
+
+        contract = await ContractDao.get_contract_by_id(db, int(purchase_order.contract_id))
+        if not contract:
+            raise ValueError('关联合同不存在')
+
+        mold = await MoldDao.get_mold_by_id(db, int(purchase_order.mold_id))
+        if not mold:
+            raise ValueError('关联模具不存在')
+
+        project = None
+        if purchase_order.project_id is not None:
+            project = await ProjectDao.get_project_by_id(db, int(purchase_order.project_id))
+            if not project:
+                raise ValueError('关联项目不存在')
+            if not cls._project_matches_contract(project, contract):
+                raise ValueError('所选项目不属于所选合同')
+
+        if getattr(mold, 'project_id', None) is not None:
+            mold_project = await ProjectDao.get_project_by_id(db, int(mold.project_id))
+            if not mold_project:
+                raise ValueError('所选模具关联的项目不存在')
+            if project is not None and int(project.id) != int(mold_project.id):
+                raise ValueError('所选模具不属于所选项目')
+            project = mold_project
+            if not cls._project_matches_contract(project, contract):
+                raise ValueError('所选模具所属项目不属于所选合同')
+        elif purchase_order.project_id is not None:
+            raise ValueError('当前模具未关联项目，项目必须留空')
+
+        purchase_order.contract_id = int(contract.id)
+        purchase_order.contract_no = contract.contract_no
+        purchase_order.mold_id = int(mold.id)
+        purchase_order.mold_no = mold.mold_no
+        if project is not None:
+            purchase_order.project_id = int(project.id)
+            purchase_order.project_no = project.project_no
+        else:
+            purchase_order.project_id = None
+            purchase_order.project_no = None
+
+    @staticmethod
+    def _apply_direct_order_detail_context(purchase_order: PurchaseOrderModel) -> None:
+        for detail in purchase_order.detail_list or []:
+            if detail.request_detail_id:
+                continue
+            if detail.mold_id is not None and purchase_order.mold_id is not None:
+                if int(detail.mold_id) != int(purchase_order.mold_id):
+                    raise ValueError('直接下单的明细必须与订单头选择的模具一致')
+            detail.mold_id = purchase_order.mold_id
+            detail.mold_no = purchase_order.mold_no
+
+    @classmethod
+    async def _sync_request_order_relation_snapshot(
+        cls, db: AsyncSession, purchase_order: PurchaseOrderModel
+    ) -> None:
+        mold_ids = {
+            int(detail.mold_id)
+            for detail in purchase_order.detail_list or []
+            if getattr(detail, 'mold_id', None) is not None
+        }
+        if purchase_order.mold_id is not None:
+            mold_ids.add(int(purchase_order.mold_id))
+
+        if len(mold_ids) != 1:
+            purchase_order.contract_id = None
+            purchase_order.contract_no = None
+            purchase_order.project_id = None
+            purchase_order.project_no = None
+            purchase_order.mold_id = None
+            purchase_order.mold_no = None
+            return
+
+        mold = await MoldDao.get_mold_by_id(db, next(iter(mold_ids)))
+        if not mold:
+            purchase_order.contract_id = None
+            purchase_order.contract_no = None
+            purchase_order.project_id = None
+            purchase_order.project_no = None
+            purchase_order.mold_id = None
+            purchase_order.mold_no = None
+            return
+
+        purchase_order.mold_id = int(mold.id)
+        purchase_order.mold_no = mold.mold_no
+
+        if getattr(mold, 'project_id', None) is None:
+            purchase_order.project_id = None
+            purchase_order.project_no = None
+            purchase_order.contract_id = None
+            purchase_order.contract_no = None
+            return
+
+        project = await ProjectDao.get_project_by_id(db, int(mold.project_id))
+        if not project:
+            purchase_order.project_id = None
+            purchase_order.project_no = None
+            purchase_order.contract_id = None
+            purchase_order.contract_no = None
+            return
+
+        purchase_order.project_id = int(project.id)
+        purchase_order.project_no = project.project_no
+
+        contract = None
+        if getattr(project, 'contract_id', None) is not None:
+            contract = await ContractDao.get_contract_by_id(db, int(project.contract_id))
+        elif getattr(project, 'contract_no', None):
+            contract = await ContractDao.get_contract_by_no(db, project.contract_no)
+
+        purchase_order.contract_id = int(contract.id) if contract and getattr(contract, 'id', None) is not None else None
+        purchase_order.contract_no = (
+            contract.contract_no if contract and getattr(contract, 'contract_no', None) else getattr(project, 'contract_no', None)
+        )
 
     @classmethod
     async def _prepare_order_details(
@@ -99,6 +232,7 @@ class PurchaseOrderService:
                     detail.part_id = request_detail.part_id
                 if not detail.part_name:
                     detail.part_name = request_detail.part_name
+
                 other_ordered_quantity = float(
                     await db.scalar(
                         select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0)).where(
@@ -116,10 +250,11 @@ class PurchaseOrderService:
 
                 detail_quantity = float(detail.quantity or 0)
                 if detail_quantity <= 0:
-                    raise ValueError('é–²å›ªå–˜é¢å® î‡¬é„åº£ç²å·²æ— å‰©ä½™å¯ä¸‹å•æ•°é‡')
+                    raise ValueError('采购订单明细数量必须大于 0')
                 if detail_quantity + current_payload_quantity - remaining_quantity > 1e-6:
-                    raise ValueError('é–²å›ªå–˜é¢å® î‡¬é„åº£ç²ä¸‹å•æ•°é‡ä¸èƒ½è¶…è¿‡å‰©ä½™å¾…ä¸‹å•æ•°é‡')
+                    raise ValueError('采购订单明细数量不能超过申请明细的剩余可下单数量')
                 payload_request_quantities[request_detail_id] = current_payload_quantity + detail_quantity
+
             if detail.bom_id is not None:
                 bom_ids.add(int(detail.bom_id))
             if detail.material_id is not None and (
@@ -131,9 +266,10 @@ class PurchaseOrderService:
         if purchase_order.request_id is not None:
             request_ids.add(int(purchase_order.request_id))
         if purchase_order.request_id is not None and len(request_ids) > 1:
-            raise ValueError('采购订单表头申请与明细来源申请不一致')
+            raise ValueError('订单头上的采购申请与明细来源申请不一致')
         if purchase_order.request_id is None and len(request_ids) == 1:
             purchase_order.request_id = next(iter(request_ids))
+
         request_ids_to_validate = {int(purchase_order.request_id)} if purchase_order.request_id is not None else request_ids
         request_no_by_id: dict[int, str | None] = {}
         for request_id in request_ids_to_validate:
@@ -143,6 +279,7 @@ class PurchaseOrderService:
             request_no_by_id[int(request_id)] = purchase_request.request_no
             if int(purchase_request.status or 0) not in (1, 2):
                 raise ValueError('只有已审批或采购中的采购申请才能登记采购订单')
+
         if purchase_order.request_id is not None:
             purchase_order.request_no = request_no_by_id.get(int(purchase_order.request_id))
         else:
@@ -207,25 +344,32 @@ class PurchaseOrderService:
     async def get_purchase_order_list_services(
         cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PurchaseOrderModel]:
-        purchase_order_list_result = await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
-        return purchase_order_list_result
+        return await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
 
     @classmethod
     async def add_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
         if not purchase_order.order_no:
             purchase_order.order_no = await cls.generate_order_no(db)
+
         await cls._fill_partner_snapshot(db, purchase_order)
+        is_direct_order = purchase_order.request_id is None and not cls._has_request_detail_binding(purchase_order)
+        if is_direct_order:
+            await cls._validate_direct_order_relation(db, purchase_order)
+            cls._apply_direct_order_detail_context(purchase_order)
+
         await cls._fill_request_snapshot(db, purchase_order)
         request_detail_ids, bom_ids = await cls._prepare_order_details(db, purchase_order)
+        if not is_direct_order:
+            await cls._sync_request_order_relation_snapshot(db, purchase_order)
+
         purchase_order.status = 0
         db_purchase_order = await PurchaseOrderDao.add_purchase_order_dao(db, purchase_order)
-        
-        if purchase_order.detail_list:
-            for detail in purchase_order.detail_list:
-                detail.order_id = db_purchase_order.id
-                detail.order_no = db_purchase_order.order_no
-                await PurchaseOrderDetailDao.add_purchase_order_detail_dao(db, detail)
-        
+
+        for detail in purchase_order.detail_list or []:
+            detail.order_id = db_purchase_order.id
+            detail.order_no = db_purchase_order.order_no
+            await PurchaseOrderDetailDao.add_purchase_order_detail_dao(db, detail)
+
         await PurchaseRequestDetailService.sync_tracking_for_request_details(db, request_detail_ids)
         await cls._sync_bom_purchase_state(db, bom_ids)
         await db.commit()
@@ -254,13 +398,23 @@ class PurchaseOrderService:
     @classmethod
     async def edit_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> None:
         await cls._fill_partner_snapshot(db, purchase_order)
+        is_direct_order = purchase_order.request_id is None and not cls._has_request_detail_binding(purchase_order)
+        if is_direct_order:
+            await cls._validate_direct_order_relation(db, purchase_order)
+            cls._apply_direct_order_detail_context(purchase_order)
+
         await cls._fill_request_snapshot(db, purchase_order)
         request_detail_ids, bom_ids = await cls._prepare_order_details(db, purchase_order)
+        if not is_direct_order:
+            await cls._sync_request_order_relation_snapshot(db, purchase_order)
+
         original_detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order.id)
         if any(float(detail.inbound_quantity or 0) > 0 for detail in original_detail_list):
             raise ValueError('当前采购订单已发生入库，暂不支持直接修改明细')
+
         purchase_order_dict = purchase_order.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at', 'detail_list'})
         await PurchaseOrderDao.edit_purchase_order_dao(db, purchase_order_dict)
+
         synced_request_detail_ids = set(request_detail_ids)
         synced_bom_ids = set(bom_ids)
         if purchase_order.detail_list is not None:
@@ -317,24 +471,27 @@ class PurchaseOrderService:
     @classmethod
     async def delete_purchase_order_services(cls, db: AsyncSession, delete_purchase_order: DeletePurchaseOrderModel) -> None:
         purchase_order_id_list = delete_purchase_order.ids.split(',') if delete_purchase_order.ids else []
-        if purchase_order_id_list:
-            order_ids = [int(purchase_order_id) for purchase_order_id in purchase_order_id_list]
-            synced_request_detail_ids: set[int] = set()
-            synced_bom_ids: set[int] = set()
-            for order_id in order_ids:
-                detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, order_id)
-                if any(float(detail.inbound_quantity or 0) > 0 for detail in detail_list):
-                    raise ValueError('当前采购订单已发生入库，无法删除')
-                for detail in detail_list:
-                    if detail.request_detail_id is not None:
-                        synced_request_detail_ids.add(int(detail.request_detail_id))
-                    if detail.bom_id is not None:
-                        synced_bom_ids.add(int(detail.bom_id))
-                await db.execute(delete(PurchaseOrderDetail).where(PurchaseOrderDetail.order_id == order_id))
-            await PurchaseOrderDao.delete_purchase_order_dao(db, order_ids)
-            await PurchaseRequestDetailService.sync_tracking_for_request_details(db, synced_request_detail_ids)
-            await cls._sync_bom_purchase_state(db, synced_bom_ids)
-            await db.commit()
+        if not purchase_order_id_list:
+            return
+
+        order_ids = [int(purchase_order_id) for purchase_order_id in purchase_order_id_list]
+        synced_request_detail_ids: set[int] = set()
+        synced_bom_ids: set[int] = set()
+        for order_id in order_ids:
+            detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, order_id)
+            if any(float(detail.inbound_quantity or 0) > 0 for detail in detail_list):
+                raise ValueError('当前采购订单已发生入库，无法删除')
+            for detail in detail_list:
+                if detail.request_detail_id is not None:
+                    synced_request_detail_ids.add(int(detail.request_detail_id))
+                if detail.bom_id is not None:
+                    synced_bom_ids.add(int(detail.bom_id))
+            await db.execute(delete(PurchaseOrderDetail).where(PurchaseOrderDetail.order_id == order_id))
+
+        await PurchaseOrderDao.delete_purchase_order_dao(db, order_ids)
+        await PurchaseRequestDetailService.sync_tracking_for_request_details(db, synced_request_detail_ids)
+        await cls._sync_bom_purchase_state(db, synced_bom_ids)
+        await db.commit()
 
     @classmethod
     async def get_purchase_order_detail_services(cls, db: AsyncSession, purchase_order_id: int) -> dict | None:

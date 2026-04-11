@@ -9,6 +9,7 @@ class ProductionException(Base):
     """
     生产异常记录表
     """
+
     __tablename__ = 'production_exception'
     __table_args__ = {'comment': '生产异常记录表'}
 
@@ -18,6 +19,7 @@ class ProductionException(Base):
     affected_resource = Column(String(300), nullable=True, comment='影响资源/工序')
     description = Column(Text, nullable=True, comment='异常描述')
     est_hours = Column(Numeric, nullable=True, comment='预计处理工时')
+    handle_type = Column(String(32), nullable=True, comment='处理类型')
     status = Column(String(32), nullable=True, comment='异常状态')
     handler = Column(String(100), nullable=True, comment='处理人')
     resolution = Column(Text, nullable=True, comment='处理说明')
