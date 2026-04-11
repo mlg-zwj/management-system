@@ -43,25 +43,22 @@
 
     <div class="toolbar-row mb8">
       <div class="toolbar-left">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:equipment:add']">新增</el-button>
-        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['system:equipment:edit']">修改</el-button>
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:equipment:remove']">删除</el-button>
+        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:equipment:add']">
+          新增
+        </el-button>
+        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['system:equipment:edit']">
+          修改
+        </el-button>
+        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:equipment:remove']">
+          删除
+        </el-button>
       </div>
       <div class="toolbar-right">
         <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
-        <el-button
-          v-if="!resourceBacked"
-          type="success"
-          icon="Upload"
-          @click="openImportDialog"
-          v-hasPermi="['system:equipment:add']"
-        >
-          导入
-        </el-button>
         <el-dropdown @command="handleExportCommand" v-hasPermi="['system:equipment:list']">
           <el-button type="warning" icon="Download">
             导出
-            <el-icon class="el-icon--right"><arrow-down /></el-icon>
+            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
@@ -79,7 +76,7 @@
       <el-table-column label="序号" align="center" type="index" width="60" />
       <el-table-column label="设备编号" align="center" prop="equipmentCode" width="140" />
       <el-table-column label="类别" align="center" prop="category" width="120" />
-      <el-table-column label="设备名称" align="center" prop="equipmentName" min-width="150" :show-overflow-tooltip="true" />
+      <el-table-column label="设备名称" align="center" prop="equipmentName" min-width="150" show-overflow-tooltip />
       <el-table-column label="产能" align="center" prop="productionCapacity" width="100" />
       <el-table-column label="品牌" align="center" prop="brand" width="100" />
       <el-table-column label="系统软件" align="center" prop="systemSoftware" width="120" />
@@ -87,33 +84,31 @@
       <el-table-column label="设备型号" align="center" prop="model" width="120" />
       <el-table-column label="使用部门" align="center" prop="department" width="120" />
       <el-table-column label="状态" align="center" prop="status" width="100">
-        <template #default="scope">
-          <el-tag v-if="scope.row.status === 1" type="success">正常</el-tag>
-          <el-tag v-else-if="scope.row.status === 2" type="warning">维护中</el-tag>
-          <el-tag v-else-if="scope.row.status === 3" type="danger">停用</el-tag>
+        <template #default="{ row }">
+          <el-tag v-if="row.status === 1" type="success">正常</el-tag>
+          <el-tag v-else-if="row.status === 2" type="warning">维护中</el-tag>
+          <el-tag v-else-if="row.status === 3" type="danger">停用</el-tag>
           <el-tag v-else>-</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="当前故障时间" align="center" min-width="220">
+        <template #default="{ row }">
+          {{ row.activeFaultStartTime || row.activeFaultEndTime ? formatFaultWindow(row.activeFaultStartTime, row.activeFaultEndTime) : "-" }}
         </template>
       </el-table-column>
       <el-table-column label="启用年月" align="center" prop="commissionYearMonth" width="120" />
       <el-table-column label="加工精度" align="center" prop="machiningAccuracy" width="120" />
       <el-table-column label="可加工范围" align="center" prop="machiningRange" width="150" />
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="200">
-        <template #default="scope">
-          <el-tooltip content="工序管理" placement="top">
-            <el-button
-              v-if="!resourceBacked"
-              link
-              type="primary"
-              icon="Operation"
-              @click.stop="handleManageOperations(scope.row)"
-              v-hasPermi="['system:equipment:edit']"
-            />
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="160">
+        <template #default="{ row }">
+          <el-tooltip content="详情" placement="top">
+            <el-button link type="primary" icon="View" @click.stop="handleDetail(row)" v-hasPermi="['system:equipment:query']" />
           </el-tooltip>
           <el-tooltip content="修改" placement="top">
-            <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:equipment:edit']" />
+            <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(row)" v-hasPermi="['system:equipment:edit']" />
           </el-tooltip>
           <el-tooltip content="删除" placement="top">
-            <el-button link type="primary" icon="Delete" @click.stop="handleDelete(scope.row)" v-hasPermi="['system:equipment:remove']" />
+            <el-button link type="primary" icon="Delete" @click.stop="handleDelete(row)" v-hasPermi="['system:equipment:remove']" />
           </el-tooltip>
         </template>
       </el-table-column>
@@ -126,6 +121,39 @@
       v-model:limit="queryParams.pageSize"
       @pagination="getList"
     />
+
+    <el-dialog title="主资源详情" v-model="detailOpen" width="900px" append-to-body destroy-on-close>
+      <el-skeleton :loading="detailLoading" animated>
+        <template #template>
+          <el-skeleton-item variant="rect" style="width: 100%; height: 320px" />
+        </template>
+        <el-descriptions :column="2" border>
+          <el-descriptions-item label="设备编号">{{ detailData.equipmentCode || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="设备名称">{{ detailData.equipmentName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="类别">{{ detailData.category || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ statusText(detailData.status) }}</el-descriptions-item>
+          <el-descriptions-item label="当前故障时间">
+            {{ detailData.activeFaultStartTime || detailData.activeFaultEndTime ? formatFaultWindow(detailData.activeFaultStartTime, detailData.activeFaultEndTime) : '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="产能">{{ detailData.productionCapacity || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="品牌">{{ detailData.brand || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="系统软件">{{ detailData.systemSoftware || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="机台行程">{{ detailData.travelRange || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="设备型号">{{ detailData.model || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="使用部门">{{ detailData.department || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="启用年月">{{ detailData.commissionYearMonth || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="加工精度">{{ detailData.machiningAccuracy || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="可加工工序">{{ processDisplay(detailData) }}</el-descriptions-item>
+          <el-descriptions-item label="可加工范围" :span="2">{{ detailData.machiningRange || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="备注" :span="2">{{ detailData.remark || '-' }}</el-descriptions-item>
+        </el-descriptions>
+      </el-skeleton>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="detailOpen = false">关闭</el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <el-dialog :title="title" v-model="open" width="900px" append-to-body>
       <el-form ref="equipmentRef" :model="form" :rules="rules" label-width="100px">
@@ -246,160 +274,66 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" @click="submitForm">确 定</el-button>
-          <el-button @click="cancel">取 消</el-button>
+          <el-button type="primary" @click="submitForm">确定</el-button>
+          <el-button @click="cancel">取消</el-button>
         </div>
       </template>
-    </el-dialog>
-
-    <el-dialog title="导入主资源" v-model="importOpen" width="500px" append-to-body>
-      <el-form label-width="100px">
-        <el-form-item label="选择文件">
-          <el-upload
-            ref="uploadRef"
-            :limit="1"
-            :auto-upload="false"
-            accept=".xlsx,.xls"
-            :on-change="handleFileChange"
-            :on-exceed="handleFileExceed"
-          >
-            <el-button type="primary">选择文件</el-button>
-            <template #tip>
-              <div class="el-upload__tip">只能上传 .xlsx/.xls 文件</div>
-            </template>
-          </el-upload>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button type="info" @click="handleDownloadTemplate">下载模板</el-button>
-          <el-button type="primary" :disabled="!importFile" @click="submitImport">确 定</el-button>
-          <el-button @click="importOpen = false">取 消</el-button>
-        </div>
-      </template>
-    </el-dialog>
-
-    <el-dialog title="工序管理" v-model="opOpen" width="900px" append-to-body>
-      <el-row :gutter="10" class="mb8">
-        <el-col :span="1.5">
-          <el-button type="primary" plain icon="Plus" @click="handleAddOperation">添加工序</el-button>
-        </el-col>
-      </el-row>
-      <el-table :data="equipmentOpList">
-        <el-table-column label="工序名称" prop="operationName" width="150" />
-        <el-table-column label="加工时间(分)" prop="processingTime" width="140">
-          <template #default="scope">
-            <el-input-number v-model="scope.row.processingTime" :min="0" controls-position="right" size="small" />
-          </template>
-        </el-table-column>
-        <el-table-column label="调机时间(分)" prop="setupTime" width="140">
-          <template #default="scope">
-            <el-input-number v-model="scope.row.setupTime" :min="0" controls-position="right" size="small" />
-          </template>
-        </el-table-column>
-        <el-table-column label="效率" prop="efficiency" width="120">
-          <template #default="scope">
-            <el-input-number v-model="scope.row.efficiency" :precision="2" :step="0.1" :min="0" controls-position="right" size="small" />
-          </template>
-        </el-table-column>
-        <el-table-column label="备注" prop="notes">
-          <template #default="scope">
-            <el-input v-model="scope.row.notes" placeholder="请输入备注" size="small" />
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" align="center" width="80">
-          <template #default="scope">
-            <el-button link type="danger" icon="Delete" @click="handleRemoveOperation(scope.$index)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button type="primary" @click="saveEquipmentOperations">保 存</el-button>
-          <el-button @click="opOpen = false">取 消</el-button>
-        </div>
-      </template>
-    </el-dialog>
-
-    <el-dialog title="选择工序" v-model="selectOpOpen" width="600px" append-to-body>
-      <el-table :data="allOperations" @row-click="confirmSelectOperation" highlight-current-row>
-        <el-table-column label="工序编号" prop="operationNo" />
-        <el-table-column label="工序名称" prop="operationName" />
-      </el-table>
     </el-dialog>
   </div>
 </template>
 
 <script setup name="Equipment">
-import { computed, onMounted, ref } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowDown } from "@element-plus/icons-vue";
-import {
-  addEquipment,
-  delEquipment,
-  getEquipment,
-  listEquipment,
-  updateEquipment,
-  getEquipmentOperations,
-  updateEquipmentOperations,
-  importEquipment,
-  exportEquipment,
-} from "@/api/system/equipment";
-import { listOperation } from "@/api/system/operation";
-import { listSkill } from "@/api/master/skill";
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowDown } from '@element-plus/icons-vue'
+import { parseTime } from '@/utils/ruoyi'
+import { addEquipment, delEquipment, exportEquipment, getEquipment, listEquipment, updateEquipment } from '@/api/system/equipment'
+import { listSkill } from '@/api/master/skill'
 
-const resourceBacked = true;
-const queryRef = ref();
-const equipmentRef = ref();
-const equipmentList = ref([]);
-const open = ref(false);
-const loading = ref(false);
-const showSearch = ref(true);
-const ids = ref([]);
-const rows = ref([]);
-const single = ref(true);
-const multiple = ref(true);
-const total = ref(0);
-const title = ref("");
+const queryRef = ref()
+const equipmentRef = ref()
+const loading = ref(false)
+const showSearch = ref(true)
+const equipmentList = ref([])
+const selectedRows = ref([])
+const ids = ref([])
+const single = ref(true)
+const multiple = ref(true)
+const total = ref(0)
+const open = ref(false)
+const detailOpen = ref(false)
+const detailLoading = ref(false)
+const title = ref('')
+const processOptions = ref([])
+const selectedProcessToAdd = ref(undefined)
 
-const opOpen = ref(false);
-const selectOpOpen = ref(false);
-const equipmentOpList = ref([]);
-const allOperations = ref([]);
-const currentEquipmentId = ref(null);
-
-const importOpen = ref(false);
-const uploadRef = ref();
-const importFile = ref(null);
-const processOptions = ref([]);
-const selectedProcessToAdd = ref(undefined);
-
-const queryParams = ref(newQuery());
-const form = ref(newForm());
+const queryParams = ref(createQueryParams())
+const form = ref(createForm())
+const detailData = ref(createDetailData())
 
 const availableProcessOptions = computed(() => {
-  const selected = new Set(form.value.supportedProcessTypes || []);
-  return processOptions.value.filter((item) => !selected.has(item.value));
-});
+  const selected = new Set(form.value.supportedProcessTypes || [])
+  return processOptions.value.filter((item) => !selected.has(item.value))
+})
 
 const rules = {
-  equipmentCode: [{ required: true, message: "设备编号不能为空", trigger: "blur" }],
-  equipmentName: [{ required: true, message: "设备名称不能为空", trigger: "blur" }],
-  status: [{ required: true, message: "状态不能为空", trigger: "change" }],
-};
+  equipmentCode: [{ required: true, message: '设备编号不能为空', trigger: 'blur' }],
+  equipmentName: [{ required: true, message: '设备名称不能为空', trigger: 'blur' }],
+  status: [{ required: true, message: '状态不能为空', trigger: 'change' }]
+}
 
-function newQuery() {
+function createQueryParams() {
   return {
     pageNum: 1,
     pageSize: 10,
     equipmentCode: undefined,
     equipmentName: undefined,
     category: undefined,
-    status: undefined,
-  };
+    status: undefined
+  }
 }
 
-function newForm() {
+function createForm() {
   return {
     id: undefined,
     equipmentCode: undefined,
@@ -416,26 +350,63 @@ function newForm() {
     machiningAccuracy: undefined,
     machiningRange: undefined,
     supportedProcessTypes: [],
-    remark: undefined,
-  };
+    remark: undefined
+  }
 }
 
-function dataOf(res) {
-  return res?.data ?? res?.result ?? res ?? {};
+function createDetailData() {
+  return {
+    ...createForm(),
+    activeFaultStartTime: undefined,
+    activeFaultEndTime: undefined
+  }
 }
 
 function num(value) {
-  if (value === undefined || value === null || value === "") return undefined;
-  const next = Number(value);
-  return Number.isNaN(next) ? undefined : next;
+  if (value === undefined || value === null || value === '') {
+    return undefined
+  }
+  const next = Number(value)
+  return Number.isNaN(next) ? undefined : next
 }
 
 function normalizeId(value) {
-  if (value === undefined || value === null || value === "") return undefined;
-  return String(value);
+  if (value === undefined || value === null || value === '') {
+    return undefined
+  }
+  return String(value)
 }
 
-function normalize(src = {}) {
+function normalizeProcessTypes(value) {
+  if (Array.isArray(value)) {
+    return [
+      ...new Set(
+        value
+          .map((item) => {
+            if (item && typeof item === 'object') {
+              return item.value ?? item.operationNo ?? item.operation_no ?? item.name ?? item.label
+            }
+            return item
+          })
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean)
+      )
+    ]
+  }
+  if (typeof value === 'string') {
+    return [
+      ...new Set(
+        value
+          .split(/[,\uff0c\u3001]/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      )
+    ]
+  }
+  return []
+}
+
+function normalizeEquipment(src = {}) {
   return {
     id: normalizeId(src.id ?? src.name ?? src.equipmentCode ?? src.equipment_code),
     equipmentCode: src.equipmentCode ?? src.equipment_code,
@@ -451,319 +422,238 @@ function normalize(src = {}) {
     commissionYearMonth: src.commissionYearMonth ?? src.commission_year_month,
     machiningAccuracy: src.machiningAccuracy ?? src.machining_accuracy,
     machiningRange: src.machiningRange ?? src.machining_range,
+    hasActiveFault: Boolean(src.hasActiveFault ?? src.has_active_fault),
+    activeFaultStartTime: src.activeFaultStartTime ?? src.active_fault_start_time,
+    activeFaultEndTime: src.activeFaultEndTime ?? src.active_fault_end_time,
     supportedProcessTypes: normalizeProcessTypes(src.supportedProcessTypes ?? src.supported_process_types),
-    remark: src.remark,
-  };
-}
-
-function normalizeProcessTypes(value) {
-  if (Array.isArray(value)) {
-    return [...new Set(
-      value
-        .map((item) => {
-          if (item && typeof item === "object") {
-            return item.value ?? item.operationNo ?? item.operation_no ?? item.name ?? item.label;
-          }
-          return item;
-        })
-        .map((item) => String(item ?? "").trim())
-        .filter(Boolean)
-    )];
+    remark: src.remark
   }
-  if (typeof value === "string") {
-    return [...new Set(
-      value
-        .split(/[,\uff0c\u3001]/)
-        .map((item) => item.trim())
-        .filter(Boolean)
-    )];
-  }
-  return [];
 }
 
 function mergeDefined(base, extra) {
-  const next = { ...base };
+  const next = { ...base }
   Object.keys(extra || {}).forEach((key) => {
     if (extra[key] !== undefined) {
-      next[key] = extra[key];
+      next[key] = extra[key]
     }
-  });
-  return next;
+  })
+  return next
+}
+
+function formatDateTime(value) {
+  return value ? parseTime(value, '{y}-{m}-{d} {h}:{i}') || '-' : '-'
+}
+
+function formatFaultWindow(startTime, endTime) {
+  if (!startTime && !endTime) {
+    return '-'
+  }
+  return `${formatDateTime(startTime)} ~ ${formatDateTime(endTime)}`
+}
+
+function statusText(status) {
+  if (status === 2) {
+    return '维护中'
+  }
+  if (status === 3) {
+    return '停用'
+  }
+  return '正常'
+}
+
+function processDisplay(row = {}) {
+  const values = row.supportedProcessTypes || []
+  return values.length ? values.map((item) => getProcessLabel(item)).join('、') : '-'
 }
 
 async function getList() {
-  loading.value = true;
+  loading.value = true
   try {
-    const res = await listEquipment(queryParams.value);
-    equipmentList.value = (res?.rows ?? []).map((item) => normalize(item));
-    total.value = res?.total ?? 0;
+    const res = await listEquipment(queryParams.value)
+    equipmentList.value = (res?.rows ?? []).map((item) => normalizeEquipment(item))
+    total.value = res?.total ?? 0
   } finally {
-    loading.value = false;
+    loading.value = false
   }
 }
 
 async function loadProcessOptions() {
-  const res = await listSkill({ pageNum: 1, pageSize: 1000 });
-  const seen = new Set();
+  const res = await listSkill({ pageNum: 1, pageSize: 1000 })
+  const seen = new Set()
   processOptions.value = (res?.rows ?? [])
     .map((item) => {
-      const value = item.name ?? item.skillName ?? item.skill_name;
-      const label = item.name ?? item.skillName ?? item.skill_name ?? value;
-      return {
-        value: String(value ?? "").trim(),
-        label: String(label ?? "").trim(),
-      };
+      const value = String(item.name ?? item.skillName ?? item.skill_name ?? '').trim()
+      const label = String(item.name ?? item.skillName ?? item.skill_name ?? value).trim()
+      return { value, label }
     })
     .filter((item) => {
       if (!item.value || seen.has(item.value)) {
-        return false;
+        return false
       }
-      seen.add(item.value);
-      return true;
-    });
+      seen.add(item.value)
+      return true
+    })
 }
 
 function getProcessLabel(processType) {
-  return processOptions.value.find((item) => item.value === processType)?.label || processType;
+  return processOptions.value.find((item) => item.value === processType)?.label || processType
 }
 
 function handleAddSupportedProcess(value) {
-  if (!value) return;
-  if (!Array.isArray(form.value.supportedProcessTypes)) {
-    form.value.supportedProcessTypes = [];
+  if (!value) {
+    return
   }
   if (form.value.supportedProcessTypes.includes(value)) {
-    selectedProcessToAdd.value = undefined;
-    ElMessage.warning("该工序已关联");
-    return;
+    selectedProcessToAdd.value = undefined
+    ElMessage.warning('该工序已关联')
+    return
   }
-  form.value.supportedProcessTypes = [...form.value.supportedProcessTypes, value];
-  selectedProcessToAdd.value = undefined;
+  form.value.supportedProcessTypes = [...form.value.supportedProcessTypes, value]
+  selectedProcessToAdd.value = undefined
 }
 
 function handleRemoveSupportedProcess(value) {
-  form.value.supportedProcessTypes = (form.value.supportedProcessTypes || []).filter((item) => item !== value);
+  form.value.supportedProcessTypes = (form.value.supportedProcessTypes || []).filter((item) => item !== value)
 }
 
 function handleQuery() {
-  queryParams.value.pageNum = 1;
-  getList();
+  queryParams.value.pageNum = 1
+  getList()
 }
 
 function resetQuery() {
-  queryRef.value?.resetFields();
-  queryParams.value = newQuery();
-  handleQuery();
+  queryRef.value?.resetFields()
+  queryParams.value = createQueryParams()
+  handleQuery()
 }
 
 function handleSelectionChange(selection) {
-  rows.value = selection;
-  ids.value = selection.map((item) => item.id);
-  single.value = selection.length !== 1;
-  multiple.value = selection.length === 0;
+  selectedRows.value = selection
+  ids.value = selection.map((item) => item.id)
+  single.value = selection.length !== 1
+  multiple.value = selection.length === 0
 }
 
 function resetForm() {
-  equipmentRef.value?.resetFields();
-  form.value = newForm();
-  selectedProcessToAdd.value = undefined;
+  equipmentRef.value?.resetFields()
+  form.value = createForm()
+  selectedProcessToAdd.value = undefined
 }
 
 function handleAdd() {
-  resetForm();
-  open.value = true;
-  title.value = "新增主资源";
+  resetForm()
+  open.value = true
+  title.value = '新增主资源'
+}
+
+async function handleDetail(row) {
+  const id = row?.id ?? ids.value[0]
+  if (!id) {
+    ElMessage.warning('请选择一条需要查看的主资源数据')
+    return
+  }
+  detailLoading.value = true
+  detailOpen.value = true
+  detailData.value = createDetailData()
+  try {
+    const response = await getEquipment(id)
+    detailData.value = mergeDefined(createDetailData(), normalizeEquipment(response?.data ?? response?.result ?? response ?? {}))
+  } finally {
+    detailLoading.value = false
+  }
 }
 
 async function handleUpdate(row) {
-  resetForm();
-  if (row && typeof row === "object" && row.constructor?.name === "MouseEvent") {
-    row = undefined;
+  if (row && row.constructor?.name === 'MouseEvent') {
+    row = undefined
   }
-  const id = row?.id ?? ids.value[0];
+  resetForm()
+  const id = row?.id ?? ids.value[0]
   if (!id) {
-    ElMessage.warning("请选择一条需要修改的主资源数据");
-    return;
+    ElMessage.warning('请选择一条需要修改的主资源数据')
+    return
   }
-  const pickedRow = row || equipmentList.value.find((item) => String(item.id) === String(id)) || rows.value[0];
-  const rowData = normalize(pickedRow);
-  const detail = normalize(dataOf(await getEquipment(id)));
-  form.value = mergeDefined(mergeDefined(newForm(), rowData), detail);
-  form.value.id = detail.id ?? rowData.id ?? id;
-  open.value = true;
-  title.value = "修改主资源";
+  const pickedRow = row || equipmentList.value.find((item) => String(item.id) === String(id)) || selectedRows.value[0]
+  const rowData = normalizeEquipment(pickedRow)
+  const response = await getEquipment(id)
+  const detail = normalizeEquipment(response?.data ?? response?.result ?? response ?? {})
+  form.value = mergeDefined(mergeDefined(createForm(), rowData), detail)
+  form.value.id = detail.id ?? rowData.id ?? id
+  open.value = true
+  title.value = '修改主资源'
 }
 
 function submitForm() {
   equipmentRef.value?.validate(async (valid) => {
-    if (!valid) return;
-    const requestFn = form.value.id !== undefined ? updateEquipment : addEquipment;
-    await requestFn(form.value);
-    ElMessage.success(form.value.id !== undefined ? "修改成功" : "新增成功");
-    open.value = false;
-    getList();
-  });
+    if (!valid) {
+      return
+    }
+    const requestFn = form.value.id !== undefined ? updateEquipment : addEquipment
+    await requestFn(form.value)
+    ElMessage.success(form.value.id !== undefined ? '修改成功' : '新增成功')
+    open.value = false
+    getList()
+  })
 }
 
-function handleDelete(row) {
-  const value = row?.id ?? ids.value.join(",");
+function resolveDeleteTarget(row) {
+  const value = row?.id ?? ids.value.join(',')
   const pickedRow =
     row ||
     equipmentList.value.find((item) => String(item.id) === String(row?.id ?? ids.value[0])) ||
-    rows.value[0];
+    selectedRows.value[0]
   const label =
     row?.equipmentCode ||
     pickedRow?.equipmentCode ||
-    rows.value.map((item) => item.equipmentCode || item.id).join("、") ||
-    value;
+    selectedRows.value.map((item) => item.equipmentCode || item.id).join('、') ||
+    value
+  return { value, label }
+}
+
+function handleDelete(row) {
+  const { value, label } = resolveDeleteTarget(row)
   if (!value) {
-    ElMessage.warning("请选择需要删除的主资源数据");
-    return;
+    ElMessage.warning('请选择需要删除的主资源数据')
+    return
   }
-  ElMessageBox.confirm(`是否确认删除设备编号为“${label}”的数据项？`, "提示", {
-    type: "warning",
+  ElMessageBox.confirm(`是否确认删除设备编号为“${label}”的数据项？`, '提示', {
+    type: 'warning'
   })
     .then(() => delEquipment(value))
     .then(() => {
-      ElMessage.success("删除成功");
-      getList();
+      ElMessage.success('删除成功')
+      getList()
     })
-    .catch(() => {});
+    .catch(() => {})
 }
 
 function cancel() {
-  open.value = false;
-  resetForm();
-}
-
-async function handleManageOperations(row) {
-  if (resourceBacked) {
-    ElMessage.warning("resource 表模式下暂未接入旧版工序关联");
-    return;
-  }
-  currentEquipmentId.value = row.id;
-  const res = await getEquipmentOperations(row.id);
-  equipmentOpList.value = res?.data ?? [];
-  opOpen.value = true;
-}
-
-async function handleAddOperation() {
-  const res = await listOperation({ pageNum: 1, pageSize: 100 });
-  allOperations.value = res?.rows ?? [];
-  selectOpOpen.value = true;
-}
-
-function confirmSelectOperation(row) {
-  const exists = equipmentOpList.value.some((item) => item.operationId === row.id);
-  if (exists) {
-    ElMessage.warning("该工序已存在");
-    return;
-  }
-  equipmentOpList.value.push({
-    equipmentId: currentEquipmentId.value,
-    operationId: row.id,
-    operationName: row.operationName,
-    processingTime: 0,
-    setupTime: 0,
-    efficiency: 1.0,
-    isSupported: 1,
-    notes: "",
-  });
-  selectOpOpen.value = false;
-}
-
-function handleRemoveOperation(index) {
-  equipmentOpList.value.splice(index, 1);
-}
-
-async function saveEquipmentOperations() {
-  await updateEquipmentOperations(currentEquipmentId.value, equipmentOpList.value);
-  ElMessage.success("保存成功");
-  opOpen.value = false;
-}
-
-function openImportDialog() {
-  importOpen.value = true;
-}
-
-function handleFileChange(file) {
-  importFile.value = file.raw;
-}
-
-function handleFileExceed() {
-  ElMessage.warning("只能上传一个文件");
-}
-
-async function submitImport() {
-  try {
-    await importEquipment(importFile.value);
-    ElMessage.success("导入成功");
-    importOpen.value = false;
-    importFile.value = null;
-    uploadRef.value?.clearFiles();
-    getList();
-  } catch (error) {
-    ElMessage.error(error.message || "导入失败");
-  }
-}
-
-function handleDownloadTemplate() {
-  const headers = [
-    "设备编号",
-    "类别",
-    "设备名称",
-    "产能",
-    "品牌",
-    "系统软件",
-    "机台行程",
-    "设备型号",
-    "使用部门",
-    "状态",
-    "启用年月",
-    "加工精度",
-    "可加工范围",
-    "备注",
-  ];
-  const sampleData = [
-    ["E001", "数控车床", "CNC-01", "100件/天", "Fanuc", "G代码", "X:1000 Y:500", "Series 16i", "生产部", "正常", "2020-01", "±0.01mm", "φ200×500mm", "测试数据"],
-  ];
-  const blob = new Blob(
-    [headers.join(",") + "\n" + sampleData.map((row) => row.join(",")).join("\n")],
-    { type: "text/csv;charset=utf-8;" }
-  );
-  const link = document.createElement("a");
-  const url = URL.createObjectURL(blob);
-  link.setAttribute("href", url);
-  link.setAttribute("download", "设备导入模板.csv");
-  link.style.visibility = "hidden";
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  open.value = false
+  resetForm()
 }
 
 async function handleExportCommand(command) {
-  if (command === "selected" && !ids.value.length) {
-    ElMessage.warning("请先勾选需要导出的主资源数据");
-    return;
+  if (command === 'selected' && !ids.value.length) {
+    ElMessage.warning('请先勾选需要导出的主资源数据')
+    return
   }
-  const params = { ...queryParams.value, exportScope: command };
-  if (command === "selected") {
-    params.ids = ids.value.join(",");
+  const params = { ...queryParams.value, exportScope: command }
+  if (command === 'selected') {
+    params.ids = ids.value.join(',')
   }
-  await exportEquipment(params, exportFilename(command));
+  await exportEquipment(params, exportFilename(command))
 }
 
 function exportFilename(command) {
-  const prefix = "主资源数据";
-  const suffix = new Date().toLocaleDateString("zh-CN").replace(/\//g, "-");
-  const scopeMap = { page: "当前页", selected: "选中", all: "全部" };
-  const scope = scopeMap[command] || "全部";
-  return `${prefix}_${scope}_${suffix}.xlsx`;
+  const prefix = '主资源数据'
+  const suffix = new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')
+  const scopeMap = { page: '当前页', selected: '选中', all: '全部' }
+  return `${prefix}_${scopeMap[command] || '全部'}_${suffix}.xlsx`
 }
 
 onMounted(async () => {
-  await Promise.all([getList(), loadProcessOptions()]);
-});
+  await Promise.all([getList(), loadProcessOptions()])
+})
 </script>
 
 <style scoped>

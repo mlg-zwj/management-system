@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Annotated
-from fastapi import File, Path, Query, Request, Response, UploadFile
+
+from fastapi import Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,8 +11,7 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
-from module_admin.entity.vo.equipment_operation_vo import EquipmentOperationModel
+from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.equipment_vo import (
     DeleteEquipmentModel,
     EquipmentExportModel,
@@ -59,7 +59,7 @@ async def get_equipment(
     db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     detail_result = await EquipmentService.get_equipment_detail_services(db, equipment_id)
-    logger.info(f'获取equipment_id为{equipment_id}的信息成功')
+    logger.info(f'获取 equipment_id={equipment_id} 的信息成功')
     equipment_model = EquipmentModel.model_validate(detail_result) if detail_result else None
     return ResponseUtil.success(model_content=equipment_model)
 
@@ -124,74 +124,6 @@ async def delete_equipment(
     await EquipmentService.delete_equipment_services(db, delete_model)
     logger.info('删除主资源成功')
     return ResponseUtil.success(msg='删除成功')
-
-
-@equipment_controller.get(
-    '/{equipment_id}/operations',
-    summary='获取设备关联的工序列表接口',
-    description='用于获取设备关联的工序列表',
-    response_model=DataResponseModel[list[EquipmentOperationModel]],
-    dependencies=[UserInterfaceAuthDependency('system:equipment:query')],
-)
-async def get_equipment_operations(
-    request: Request,
-    equipment_id: Annotated[int, Path(description='设备ID')],
-    db: Annotated[AsyncSession, DBSessionDependency()],
-) -> Response:
-    result = await EquipmentService.get_equipment_operations_services(db, equipment_id)
-    logger.info(f'获取设备{equipment_id}的工序列表成功')
-    return ResponseUtil.success(data=[EquipmentOperationModel.model_validate(item).model_dump(by_alias=True) for item in result])
-
-
-@equipment_controller.put(
-    '/{equipment_id}/operations',
-    summary='更新设备关联的工序列表接口',
-    description='用于更新设备关联的工序列表',
-    response_model=ResponseBaseModel,
-    dependencies=[UserInterfaceAuthDependency('system:equipment:edit')],
-)
-@Log(title='主资源管理', business_type=BusinessType.UPDATE)
-async def update_equipment_operations(
-    request: Request,
-    equipment_id: Annotated[int, Path(description='设备ID')],
-    operations: list[EquipmentOperationModel],
-    db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
-) -> Response:
-    for op in operations:
-        op.equipment_id = equipment_id
-        op.created_by = current_user.user.user_id
-        if op.is_supported is None:
-            op.is_supported = 1
-    await EquipmentService.update_equipment_operations_services(db, equipment_id, operations)
-    logger.info(f'更新设备{equipment_id}的工序列表成功')
-    return ResponseUtil.success(msg='保存成功')
-
-
-@equipment_controller.post(
-    '/import',
-    summary='导入主资源Excel接口',
-    description='用于导入主资源Excel数据',
-    response_model=DynamicResponseModel,
-    dependencies=[UserInterfaceAuthDependency('system:equipment:add')],
-)
-@Log(title='主资源管理', business_type=BusinessType.IMPORT)
-async def import_equipment_excel(
-    request: Request,
-    file: UploadFile = File(..., description='Excel文件'),
-    db: Annotated[AsyncSession, DBSessionDependency()] = None,
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()] = None,
-) -> Response:
-    try:
-        result = await EquipmentService.import_equipment_excel_services(
-            db, file, current_user.user.user_id
-        )
-        logger.info(f'用户 {current_user.user.user_name} 导入主资源Excel成功')
-        return ResponseUtil.success(data=result, msg='导入成功')
-    except Exception as e:
-        await db.rollback()
-        logger.error(f'导入主资源Excel失败: {e}')
-        return ResponseUtil.error(msg=f'导入失败: {str(e)}')
 
 
 @equipment_controller.post(

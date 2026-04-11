@@ -6,9 +6,8 @@ from config.database import Base
 
 
 class PurchaseOrder(Base):
-    """
-    采购订单表
-    """
+    """Purchase order table."""
+
     __tablename__ = 'purchase_order'
     __table_args__ = {'comment': '采购订单表'}
 
@@ -16,6 +15,12 @@ class PurchaseOrder(Base):
     order_no = Column(String(50), nullable=False, unique=True, comment='订单号')
     request_id = Column(BigInteger, nullable=True, comment='采购申请单ID')
     request_no = Column(String(50), nullable=True, comment='申请单号')
+    contract_id = Column(BigInteger, nullable=True, comment='合同ID')
+    contract_no = Column(String(50), nullable=True, comment='合同编号')
+    project_id = Column(BigInteger, nullable=True, comment='项目ID')
+    project_no = Column(String(50), nullable=True, comment='项目编号')
+    mold_id = Column(BigInteger, nullable=True, comment='模具ID')
+    mold_no = Column(String(50), nullable=True, comment='模具编号')
     partner_id = Column(BigInteger, nullable=True, comment='供应商ID')
     partner_name = Column(String(200), nullable=True, comment='供应商名称')
     contact_person = Column(String(50), nullable=True, comment='联系人')
