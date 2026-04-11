@@ -7,7 +7,7 @@ from config.database import Base
 
 class RepairOrderPlan(Base):
     __tablename__ = 'repair_order_plan'
-    __table_args__ = {'comment': 'Repair order plan table'}
+    __table_args__ = {'comment': '返修单维修方案表'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False)
     repair_order_id = Column(BigInteger, nullable=False, index=True)
@@ -30,7 +30,7 @@ class RepairOrderPlan(Base):
 
 class RepairOrderReview(Base):
     __tablename__ = 'repair_order_review'
-    __table_args__ = {'comment': 'Repair order review table'}
+    __table_args__ = {'comment': '返修单审核记录表'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False)
     repair_order_id = Column(BigInteger, nullable=False, index=True)
@@ -45,7 +45,7 @@ class RepairOrderReview(Base):
 
 class RepairOrderProgress(Base):
     __tablename__ = 'repair_order_progress'
-    __table_args__ = {'comment': 'Repair order progress table'}
+    __table_args__ = {'comment': '返修单进度反馈表'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False)
     repair_order_id = Column(BigInteger, nullable=False, index=True)
@@ -63,7 +63,7 @@ class RepairOrderProgress(Base):
 
 class RepairOrderAcceptance(Base):
     __tablename__ = 'repair_order_acceptance'
-    __table_args__ = {'comment': 'Repair order acceptance table'}
+    __table_args__ = {'comment': '返修单验收记录表'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False)
     repair_order_id = Column(BigInteger, nullable=False, index=True)
@@ -77,7 +77,7 @@ class RepairOrderAcceptance(Base):
 
 class RepairOrderActionLog(Base):
     __tablename__ = 'repair_order_action_log'
-    __table_args__ = {'comment': 'Repair order action log table'}
+    __table_args__ = {'comment': '返修单操作日志表'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False)
     repair_order_id = Column(BigInteger, nullable=False, index=True)
