@@ -262,7 +262,12 @@ class UserService:
                     }
                     await UserDao.delete_user_role_dao(query_db, UserRoleModel(**user_id_dict))
                     await UserDao.delete_user_post_dao(query_db, UserPostModel(**user_id_dict))
-                    await UserDao.delete_user_dao(query_db, UserModel(**user_id_dict))
+                    await UserDao.delete_user_dao(
+                        query_db,
+                        user_id=int(user_id),
+                        update_by=page_object.update_by,
+                        update_time=page_object.update_time,
+                    )
                 await query_db.commit()
                 return CrudResponseModel(is_success=True, message='删除成功')
             except Exception as e:

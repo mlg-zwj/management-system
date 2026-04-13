@@ -52,7 +52,9 @@ class UserModel(BaseModel):
     @model_validator(mode='after')
     def check_password(self) -> 'UserModel':
         pattern = r"""^[^<>"'|\\]+$"""
-        if self.password is None or re.match(pattern, self.password):
+        # Some historical/test users in the database store an empty password.
+        # Treat empty as "not provided" so list/detail responses don't fail model validation.
+        if self.password in (None, '') or re.match(pattern, self.password):
             return self
         raise ModelValidatorException(message='密码不能包含非法字符：< > " \' \\ |')
 

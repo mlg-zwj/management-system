@@ -462,18 +462,22 @@ class UserDao:
         await db.execute(update(SysUser), [user])
 
     @classmethod
-    async def delete_user_dao(cls, db: AsyncSession, user: UserModel) -> None:
+    async def delete_user_dao(
+        cls, db: AsyncSession, user_id: int, update_by: str | None = None, update_time: datetime | None = None
+    ) -> None:
         """
         删除用户数据库操作
 
         :param db: orm对象
-        :param user: 用户对象
+        :param user_id: 用户ID
+        :param update_by: 更新者
+        :param update_time: 更新时间
         :return:
         """
         await db.execute(
             update(SysUser)
-            .where(SysUser.user_id == user.user_id)
-            .values(del_flag='2', update_by=user.update_by, update_time=user.update_time)
+            .where(SysUser.user_id == user_id)
+            .values(del_flag='2', update_by=update_by, update_time=update_time)
         )
 
     @classmethod
