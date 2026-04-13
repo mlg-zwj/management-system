@@ -69,9 +69,9 @@ class ProcedureWorkReportDao:
                 op.status,
                 op.operation_id AS operation,
                 COALESCE(op.mold_id, op.project_id, op.gongdan_id) AS item,
-                extract(epoch from o.duration_per) / 3600 AS plan_hours
+                extract(epoch from op_meta.duration_per) / 3600 AS plan_hours
             FROM operationplan op
-            LEFT JOIN operation o ON op.operation_id = o.name
+            LEFT JOIN operation_p op_meta ON op.operation_id = op_meta.name
             WHERE op.type = 'MO'
               AND op.reference IS NOT NULL
               AND op.status IN ('proposed', 'approved', 'confirmed', 'completed')
@@ -112,9 +112,9 @@ class ProcedureWorkReportDao:
     async def get_plan_hours(cls, db: AsyncSession, order_ref: str) -> float | None:
         query = text(
             """
-            SELECT extract(epoch from o.duration_per) / 3600 AS plan_hours
+            SELECT extract(epoch from op_meta.duration_per) / 3600 AS plan_hours
             FROM operationplan op
-            JOIN operation o ON op.operation_id = o.name
+            JOIN operation_p op_meta ON op.operation_id = op_meta.name
             WHERE op.reference = :order_ref
             LIMIT 1
             """
