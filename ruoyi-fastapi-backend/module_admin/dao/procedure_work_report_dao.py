@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import bindparam, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.procedure_work_report_do import ProcedureWorkReport
@@ -12,7 +12,7 @@ from module_admin.entity.vo.procedure_work_report_vo import (
 
 class ProcedureWorkReportDao:
     """
-    工序报工数据库操作层
+    工序报工数据访问层
     """
 
     @classmethod
@@ -66,12 +66,29 @@ class ProcedureWorkReportDao:
             """
             SELECT
                 op.reference,
-                op.status,
-                op.operation_id AS operation,
-                COALESCE(op.mold_id, op.project_id, op.gongdan_id) AS item,
-                extract(epoch from op_meta.duration_per) / 3600 AS plan_hours
+                coalesce(op.status, '') AS operationplan_status,
+                coalesce(op.operation_id, '') AS operation_name,
+                regexp_replace(trim(coalesce(op.operation_id, '')), '\s+[^ ]+$', '') AS part_code,
+                regexp_replace(trim(coalesce(op.operation_id, '')), '^.*\s', '') AS process_name,
+                coalesce(op.gongdan_id, '') AS work_order_no,
+                coalesce(op.project_id, '') AS project_code,
+                coalesce(op.mold_id, '') AS mold_code,
+                coalesce(opr.resource_id, '') AS scheduled_resource,
+                extract(epoch from op_meta.duration_per) / 3600 AS plan_hours,
+                op.quantity,
+                op.quantity_completed,
+                op.startdate,
+                op.enddate
             FROM operationplan op
-            LEFT JOIN operation_p op_meta ON op.operation_id = op_meta.name
+            LEFT JOIN operation_p op_meta
+              ON op.operation_id = op_meta.name
+            LEFT JOIN LATERAL (
+                SELECT resource_id
+                FROM operationplanresource opr
+                WHERE opr.operationplan_id = op.reference
+                ORDER BY opr.id
+                LIMIT 1
+            ) opr ON TRUE
             WHERE op.type = 'MO'
               AND op.reference IS NOT NULL
               AND op.status IN ('proposed', 'approved', 'confirmed', 'completed')
@@ -79,9 +96,10 @@ class ProcedureWorkReportDao:
                     :query_text = ''
                  OR LOWER(op.reference) LIKE :like_query
                  OR LOWER(COALESCE(op.operation_id, '')) LIKE :like_query
-                 OR LOWER(COALESCE(op.mold_id, '')) LIKE :like_query
-                 OR LOWER(COALESCE(op.project_id, '')) LIKE :like_query
                  OR LOWER(COALESCE(op.gongdan_id, '')) LIKE :like_query
+                 OR LOWER(COALESCE(op.project_id, '')) LIKE :like_query
+                 OR LOWER(COALESCE(op.mold_id, '')) LIKE :like_query
+                 OR LOWER(COALESCE(opr.resource_id, '')) LIKE :like_query
               )
             ORDER BY
                 CASE op.status
@@ -125,16 +143,112 @@ class ProcedureWorkReportDao:
         return round(float(row['plan_hours']), 1)
 
     @classmethod
-    async def mark_operationplan_completed(cls, db: AsyncSession, order_ref: str) -> None:
+    async def get_operation_snapshot(cls, db: AsyncSession, order_ref: str) -> dict[str, Any] | None:
+        snapshot_map = await cls.get_operation_snapshot_map(db, [order_ref])
+        return snapshot_map.get(order_ref)
+
+    @classmethod
+    async def get_operation_snapshot_map(cls, db: AsyncSession, order_refs: list[str]) -> dict[str, dict[str, Any]]:
+        normalized_refs = [str(item).strip() for item in order_refs if str(item).strip()]
+        if not normalized_refs:
+            return {}
+
+        query = (
+            text(
+                """
+                SELECT
+                    op.reference,
+                    coalesce(op.status, '') AS operationplan_status,
+                    coalesce(op.operation_id, '') AS operation_name,
+                    regexp_replace(trim(coalesce(op.operation_id, '')), '\s+[^ ]+$', '') AS part_code,
+                    regexp_replace(trim(coalesce(op.operation_id, '')), '^.*\s', '') AS process_name,
+                    coalesce(op.gongdan_id, '') AS work_order_no,
+                    coalesce(op.project_id, '') AS project_code,
+                    coalesce(op.mold_id, '') AS mold_code,
+                    coalesce(opr.resource_id, '') AS scheduled_resource,
+                    extract(epoch from op_meta.duration_per) / 3600 AS plan_hours,
+                    op.quantity,
+                    op.quantity_completed,
+                    op.startdate,
+                    op.enddate
+                FROM operationplan op
+                LEFT JOIN operation_p op_meta
+                  ON op.operation_id = op_meta.name
+                LEFT JOIN LATERAL (
+                    SELECT resource_id
+                    FROM operationplanresource opr
+                    WHERE opr.operationplan_id = op.reference
+                    ORDER BY opr.id
+                    LIMIT 1
+                ) opr ON TRUE
+                WHERE op.type = 'MO'
+                  AND op.reference IN :order_refs
+                """
+            ).bindparams(bindparam('order_refs', expanding=True))
+        )
+        rows = (await db.execute(query, {'order_refs': normalized_refs})).mappings().all()
+        return {
+            str(row.get('reference')): dict(row)
+            for row in rows
+            if row.get('reference')
+        }
+
+    @classmethod
+    async def apply_operation_report(
+        cls,
+        db: AsyncSession,
+        order_ref: str,
+        report_type: str,
+        progress: int | None,
+    ) -> None:
+        snapshot = await cls.get_operation_snapshot(db, order_ref)
+        if not snapshot:
+            return
+
+        total_quantity = snapshot.get('quantity')
+        completed_quantity = snapshot.get('quantity_completed')
+        next_completed_quantity = completed_quantity
+
+        if total_quantity not in (None, ''):
+            total_quantity = float(total_quantity)
+            if report_type == 'complete':
+                next_completed_quantity = total_quantity
+            elif report_type in {'progress', 'pause'} and progress is not None:
+                next_completed_quantity = round(total_quantity * max(0, min(int(progress), 99)) / 100, 3)
+            elif report_type == 'start' and completed_quantity in (None, ''):
+                next_completed_quantity = 0
+
+        next_status = 'completed' if report_type == 'complete' else 'confirmed'
+
         await db.execute(
             text(
                 """
                 UPDATE operationplan
-                SET status = 'completed',
-                    quantity_completed = quantity
+                SET status = :next_status,
+                    quantity_completed = COALESCE(:next_completed_quantity, quantity_completed),
+                    lastmodified = now()
                 WHERE reference = :order_ref
-                  AND status != 'completed'
+                  AND type = 'MO'
                 """
             ),
-            {'order_ref': order_ref},
+            {
+                'next_status': next_status,
+                'next_completed_quantity': next_completed_quantity,
+                'order_ref': order_ref,
+            },
+        )
+
+        await db.execute(
+            text(
+                """
+                UPDATE operationplanresource
+                SET status = :resource_status,
+                    lastmodified = now()
+                WHERE operationplan_id = :order_ref
+                """
+            ),
+            {
+                'resource_status': 'closed' if report_type == 'complete' else 'confirmed',
+                'order_ref': order_ref,
+            },
         )
