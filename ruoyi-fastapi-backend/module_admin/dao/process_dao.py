@@ -86,20 +86,37 @@ class ProcessDao:
     @classmethod
     async def get_process_operations(cls, db: AsyncSession, process_id: int) -> list[ProcessOperationModel]:
         query = (
-            select(ProcessOperation, Operation.operation_no, Operation.operation_name)
+            select(
+                ProcessOperation,
+                Operation.operation_no,
+                Operation.operation_name,
+                Operation.requires_program_sheet,
+                Operation.program_sheet_type,
+                Operation.program_check_mode,
+            )
             .join(Operation, ProcessOperation.operation_id == Operation.id)
             .where(ProcessOperation.process_id == process_id, ProcessOperation.is_deleted == 0)
             .order_by(ProcessOperation.sequence.asc(), ProcessOperation.id.asc())
         )
         result = await db.execute(query)
         operation_list: list[ProcessOperationModel] = []
-        for process_operation, operation_no, operation_name in result.all():
+        for (
+            process_operation,
+            operation_no,
+            operation_name,
+            requires_program_sheet,
+            program_sheet_type,
+            program_check_mode,
+        ) in result.all():
             model = ProcessOperationModel.model_validate(process_operation)
             operation_list.append(
                 model.model_copy(
                     update={
                         'operation_no': operation_no,
                         'operation_name': operation_name,
+                        'requires_program_sheet': requires_program_sheet,
+                        'program_sheet_type': program_sheet_type,
+                        'program_check_mode': program_check_mode,
                     }
                 )
             )
@@ -117,6 +134,7 @@ class ProcessDao:
                     operation_id=operation.operation_id,
                     sequence=operation.sequence,
                     hours=operation.hours,
+                    reserve_hours=operation.reserve_hours,
                     is_outsourceable=operation.is_outsourceable,
                     workstation=operation.workstation,
                     equipment_type_id=operation.equipment_type_id,

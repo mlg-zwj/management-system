@@ -176,6 +176,7 @@ def fetch_process_operations(local_conn, process_id: int) -> list[dict[str, Any]
             SELECT
                 po.sequence,
                 po.hours,
+                po.reserve_hours,
                 op.operation_no,
                 op.operation_name
             FROM process_operation po
@@ -342,6 +343,7 @@ def build_remote_operationplans(
     for item in process_operations:
         sequence = int(item.get('sequence') or 0)
         hours = float(item.get('hours') or 0)
+        reserve_hours = float(item.get('reserve_hours') or 0)
         operation_label = f"{work_order.get('part_no')} {item.get('operation_name')}".strip()
         startdate = current_start
         enddate = startdate + timedelta(hours=hours)
@@ -359,10 +361,18 @@ def build_remote_operationplans(
                 'mold_id': work_order.get('mold_no'),
                 'gongdan_id': work_order['order_no'],
                 'operation_id': operation_label,
+                'plan': {
+                    'process_hours': hours,
+                    'reserve_hours': reserve_hours,
+                    'total_hours': hours + reserve_hours,
+                },
                 'source': 'ruoyi_bridge',
                 'lastmodified': now,
                 'quantity_completed': quantity_completed,
-                'remark': f"Synced from ruoyi work_order id={work_order['id']}; local_hours={hours}",
+                'remark': (
+                    f"Synced from ruoyi work_order id={work_order['id']}; "
+                    f"process_hours={hours}; reserve_hours={reserve_hours}"
+                ),
                 'actual_start': work_order.get('actual_start_time'),
                 'actual_end': work_order.get('actual_end_time'),
                 'schedule_type': 'process',
@@ -373,7 +383,14 @@ def build_remote_operationplans(
                 'result_status': None,
                 'is_outsourced': False,
                 'outsource_id': None,
-                'manual_notes': None,
+                'manual_notes': json.dumps(
+                    {
+                        'processHours': hours,
+                        'reserveHours': reserve_hours,
+                        'totalHours': hours + reserve_hours,
+                    },
+                    ensure_ascii=False,
+                ),
                 'repair_count': 0,
             }
         )

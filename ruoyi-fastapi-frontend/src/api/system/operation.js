@@ -1,5 +1,4 @@
 import request from '@/utils/request'
-import { download } from '@/utils/request'
 
 // 查询工序列表
 export function listOperation(query) {
@@ -44,21 +43,3 @@ export function delOperation(operationId) {
   })
 }
 
-// 导入工序价格基准
-export function importOperation(file) {
-  const formData = new FormData()
-  formData.append('file', file)
-  return request({
-    url: '/system/operation/import',
-    method: 'post',
-    data: formData,
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
-  })
-}
-
-// 下载工序价格基准导入模板
-export function downloadOperationImportTemplate(filename) {
-  return download('/system/operation/importTemplate', {}, filename || '工序价格基准导入模板.xlsx')
-}

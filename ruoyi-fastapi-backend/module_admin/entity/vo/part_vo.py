@@ -7,8 +7,9 @@ from pydantic.alias_generators import to_camel
 
 class PartModel(BaseModel):
     """
-    零件表对应pydantic模型
+    零件表对应 Pydantic 模型
     """
+
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='主键')
@@ -17,7 +18,7 @@ class PartModel(BaseModel):
     mold_id: int | None = Field(default=None, description='模具ID')
     mold_no: str | None = Field(default=None, description='模具编号')
     process_id: str | None = Field(default=None, description='工艺路线ID')
-    process_name: str | None = Field(default=None, description='工艺路线名字')
+    process_name: str | None = Field(default=None, description='工艺路线名称')
     category: str | None = Field(default=None, description='零件类别')
     material: str | None = Field(default=None, description='材料')
     weight: Decimal | None = Field(default=None, description='重量(KG)')
@@ -28,12 +29,14 @@ class PartModel(BaseModel):
     surface_treatment: str | None = Field(default=None, description='表面处理')
     created_at: datetime | None = Field(default=None, description='创建时间')
     updated_at: datetime | None = Field(default=None, description='更新时间')
-    length: Decimal | None = Field(default=None, description='长(mm)')
-    width: Decimal | None = Field(default=None, description='宽(mm)')
-    height: Decimal | None = Field(default=None, description='高(mm)')
+    length: Decimal | None = Field(default=None, description='长度(mm)')
+    width: Decimal | None = Field(default=None, description='宽度(mm)')
+    height: Decimal | None = Field(default=None, description='高度(mm)')
     quantity: int | None = Field(default=None, description='需求数量')
     completed_quantity: int | None = Field(default=None, description='已完成数量')
     status: str | None = Field(default=None, description='状态：pending/machining/completed')
+    nc_requirement_count: int | None = Field(default=0, description='程序单需求数量')
+    nc_requirement_codes: str | None = Field(default=None, description='程序单需求编码摘要')
     is_deleted: int | None = Field(default=None, description='软删除标记')
     created_by: int | None = Field(default=None, description='创建人')
     updated_by: int | None = Field(default=None, description='更新人')
@@ -43,6 +46,7 @@ class PartQueryModel(PartModel):
     """
     零件管理不分页查询模型
     """
+
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
 
@@ -51,6 +55,7 @@ class PartPageQueryModel(PartQueryModel):
     """
     零件管理分页查询模型
     """
+
     page_num: int = Field(default=1, description='当前页码')
     page_size: int = Field(default=10, description='每页记录数')
 
@@ -59,5 +64,7 @@ class DeletePartModel(BaseModel):
     """
     删除零件模型
     """
+
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-    ids: str = Field(description='需要删除的零件ID列表')
+
+    ids: str = Field(description='需要删除的零件 ID 列表')

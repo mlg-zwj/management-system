@@ -190,6 +190,7 @@ class WorkOrderService:
             if remaining_quantity <= 0:
                 raise ServiceException(message=f'零件[{part.part_name or part.part_no}]已完成，不能重复生成工单')
             total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
+            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
 
             generated_part_count += 1
             current_seq += 1
@@ -212,6 +213,7 @@ class WorkOrderService:
                     status=0,
                     priority=mold.priority or 3,
                     plan_hours=total_plan_hours,
+                    reserve_hours=total_reserve_hours,
                     required_end_time=mold.planned_end_time,
                     progress=0,
                     source_type='part_process',
@@ -364,6 +366,7 @@ class WorkOrderService:
             status=0,
             priority=source_order.priority,
             plan_hours=source_order.plan_hours,
+            reserve_hours=source_order.reserve_hours,
             required_end_time=source_order.required_end_time,
             progress=0,
             source_type='rework',

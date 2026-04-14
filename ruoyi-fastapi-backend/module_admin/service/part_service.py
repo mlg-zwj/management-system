@@ -1,5 +1,6 @@
 import io
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,77 +8,42 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.mold_dao import MoldDao
-from module_admin.dao.operation_dao import OperationDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.dao.part_nc_requirement_dao import PartNcRequirementDao
 from module_admin.dao.process_dao import ProcessDao
 from module_admin.entity.do.part_do import Part
+from module_admin.entity.vo.part_nc_requirement_vo import PartNcRequirementModel
 from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartPageQueryModel
-from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
-from module_admin.entity.vo.process_vo import ProcessModel
 
 
 class PartService:
     """
-    零件管理模块服务层
+    零件管理服务层
     """
 
-    AUTO_PROCESS_PREFIX = 'IMP-'
-    DECIMAL_2 = Decimal('0.01')
-    DECIMAL_4 = Decimal('0.0001')
-    QUOTE_OPERATION_SPECS = (
-        {
-            'field': 'slow_wire_fee',
-            'canonical_name': '慢丝',
-            'aliases': ('慢丝', '慢走丝', '慢丝线切割'),
-            'column_aliases': ('慢丝（元）', '慢丝(元)'),
-            'description': '报价单导入自动换算：慢丝金额 ÷ 工序价格/小时',
-        },
-        {
-            'field': 'mid_wire_fee',
-            'canonical_name': '中丝',
-            'aliases': ('中丝', '中走丝', '中丝线切割'),
-            'column_aliases': ('中丝（元）', '中丝(元)'),
-            'description': '报价单导入自动换算：中丝金额 ÷ 工序价格/小时',
-        },
-        {
-            'field': 'fast_wire_fee',
-            'canonical_name': '快丝',
-            'aliases': ('快丝', '快走丝', '快丝线切割'),
-            'column_aliases': ('快丝（元）', '快丝(元)'),
-            'description': '报价单导入自动换算：快丝金额 ÷ 工序价格/小时',
-        },
-        {
-            'field': 'grinding_fee',
-            'canonical_name': '大磨床',
-            'aliases': ('大磨床', '大水磨', '磨床', '磨削'),
-            'column_aliases': ('大磨床（元）', '大磨床(元)', '大水磨（元）', '大水磨(元)'),
-            'description': '报价单导入自动换算：磨床金额 ÷ 工序价格/小时',
-        },
-    )
+    QUOTE_SHEET_NC_FIELD_MAPPING = {
+        'NC主视图(h)': {'field': 'nc_main_view_hours', 'requirement_code': 'A'},
+        'NC背面(h)': {'field': 'nc_back_view_hours', 'requirement_code': 'B'},
+        'NC侧面正面(h)': {'field': 'nc_side_front_hours', 'requirement_code': 'C'},
+        'NC侧背(h)': {'field': 'nc_side_back_hours', 'requirement_code': 'D'},
+        'NC正面(h)': {'field': 'nc_front_view_hours', 'requirement_code': 'E'},
+        'NC正面的背面(h)': {'field': 'nc_front_back_view_hours', 'requirement_code': 'F'},
+    }
 
     @classmethod
     async def get_part_list_services(
         cls, db: AsyncSession, query_object: PartPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PartModel]:
-        """
-        获取零件列表信息
-        """
         return await PartDao.get_part_list(db, query_object, is_page)
 
     @classmethod
     async def add_part_services(cls, db: AsyncSession, part: PartModel) -> None:
-        """
-        新增零件信息
-        """
         await cls.sync_relation_fields(db, part)
         await PartDao.add_part_dao(db, part)
         await db.commit()
 
     @classmethod
     async def edit_part_services(cls, db: AsyncSession, part: PartModel) -> None:
-        """
-        编辑零件信息
-        """
         await cls.sync_relation_fields(db, part)
         part_dict = part.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         await PartDao.edit_part_dao(db, part_dict)
@@ -85,20 +51,25 @@ class PartService:
 
     @classmethod
     async def delete_part_services(cls, db: AsyncSession, delete_part: DeletePartModel) -> None:
-        """
-        删除零件信息
-        """
         part_id_list = delete_part.ids.split(',') if delete_part.ids else []
         if part_id_list:
             await PartDao.delete_part_dao(db, [int(part_id) for part_id in part_id_list])
             await db.commit()
 
     @classmethod
-    async def get_part_detail_services(cls, db: AsyncSession, part_id: int) -> Part | None:
-        """
-        获取零件详细信息
-        """
-        return await PartDao.get_part_by_id(db, part_id)
+    async def get_part_detail_services(cls, db: AsyncSession, part_id: int) -> dict | Part | None:
+        part = await PartDao.get_part_by_id(db, part_id)
+        if not part:
+            return None
+        summary_map = await PartNcRequirementDao.build_summary_map(db, [int(part_id)])
+        summary = summary_map.get(int(part_id), {})
+        part_dict = {
+            **part.__dict__,
+            'nc_requirement_count': int(summary.get('requirement_count') or 0),
+            'nc_requirement_codes': summary.get('requirement_codes'),
+        }
+        part_dict.pop('_sa_instance_state', None)
+        return part_dict
 
     @classmethod
     async def import_part_excel_services(
@@ -109,8 +80,9 @@ class PartService:
         current_user_id: int,
     ) -> dict:
         """
-        导入零件Excel
+        导入零件 Excel，同时同步零件基础信息与报价单 NC 需求。
         """
+
         mold = await MoldDao.get_mold_by_id(db, mold_id)
         if not mold:
             raise ServiceException('关联模具不存在')
@@ -120,25 +92,27 @@ class PartService:
         dataframe = cls._read_excel_dataframe(io.BytesIO(contents), file.filename, header=None, dtype=object)
         dataframe = dataframe.where(pd.notnull(dataframe), None)
         if dataframe.empty:
-            return {'totalCount': 0, 'createCount': 0, 'updateCount': 0, 'processSyncCount': 0}
+            return {'totalCount': 0, 'createCount': 0, 'updateCount': 0}
 
         header_row_index = cls._find_import_header_row(dataframe)
         if header_row_index is None:
-            raise ServiceException('未识别到报价单表头，请确认文件包含“零件名称、编号、材质、长/mm、宽/mm、厚/mm、数量、重量/kg”等列')
+            raise ServiceException('未识别到报价单表头，请确认文件包含零件名称、编号、材质、长/mm、宽/mm、厚/mm、数量、重量/kg等列')
 
         header_row = [cls._clean(cell) for cell in dataframe.iloc[header_row_index].tolist()]
         detail_df = dataframe.iloc[header_row_index + 1 :].copy()
         detail_df.columns = header_row
         detail_df.rename(columns=cls._import_header_mapping(), inplace=True)
         detail_df = detail_df.where(pd.notnull(detail_df), None)
-        detail_df = detail_df[detail_df['part_no'].map(cls._clean).notna()] if 'part_no' in detail_df.columns else detail_df.iloc[0:0]
+        detail_df = (
+            detail_df[detail_df['part_no'].map(cls._clean).notna()]
+            if 'part_no' in detail_df.columns
+            else detail_df.iloc[0:0]
+        )
         if detail_df.empty:
-            return {'totalCount': 0, 'createCount': 0, 'updateCount': 0, 'processSyncCount': 0}
+            return {'totalCount': 0, 'createCount': 0, 'updateCount': 0}
 
-        operation_rate_map = await cls._load_quote_operation_rate_map(db)
         create_count = 0
         update_count = 0
-        process_sync_count = 0
 
         for excel_index, row in detail_df.iterrows():
             row_dict = row.to_dict()
@@ -150,6 +124,7 @@ class PartService:
             height = cls._parse_decimal(row_dict.get('height'))
             quantity = cls._parse_int(row_dict.get('quantity'))
             weight = cls._parse_decimal(row_dict.get('weight'))
+            nc_requirements = cls._extract_quote_sheet_nc_requirements(row_dict)
 
             if not part_no:
                 raise ServiceException(f'第 {excel_index + 1} 行缺少编号')
@@ -161,25 +136,14 @@ class PartService:
             if not exists_part:
                 exists_part = await PartDao.get_part_by_part_no_any(db, part_no)
 
-            if exists_part and int(getattr(exists_part, 'is_deleted', 0) or 0) == 0 and exists_part.mold_id not in (None, mold_id):
+            if (
+                exists_part
+                and int(getattr(exists_part, 'is_deleted', 0) or 0) == 0
+                and exists_part.mold_id not in (None, mold_id)
+            ):
                 raise ServiceException(
                     f'零件编号[{part_no}]已绑定其他模具[{exists_part.mold_no or exists_part.mold_id}]，请先确认数据后再导入'
                 )
-
-            quote_hours = cls._calculate_quote_operation_hours(row_dict, operation_rate_map)
-            process_id: str | None = None
-            process_name: str | None = None
-            if quote_hours['total_hours'] > 0:
-                if exists_part:
-                    await cls._validate_existing_process_binding_for_import(db, exists_part, part_no)
-                process_id, process_name = await cls._sync_quote_process(
-                    db=db,
-                    part_no=part_no,
-                    part_name=part_name,
-                    quote_hours=quote_hours,
-                )
-                if process_id:
-                    process_sync_count += 1
 
             if exists_part:
                 restoring_deleted_part = int(getattr(exists_part, 'is_deleted', 0) or 0) == 1
@@ -195,13 +159,20 @@ class PartService:
                     'quantity': quantity if quantity is not None else exists_part.quantity,
                     'weight': weight,
                     'dimension': dimension,
-                    'process_id': process_id if process_id is not None else exists_part.process_id,
-                    'process_name': process_name if process_name is not None else exists_part.process_name,
+                    'process_id': exists_part.process_id,
+                    'process_name': exists_part.process_name,
                     'is_deleted': 0,
                     'status': 'pending' if restoring_deleted_part else (exists_part.status or 'pending'),
                     'updated_by': current_user_id,
                 }
                 await PartDao.edit_part_dao(db, payload)
+                await cls.sync_quote_sheet_nc_requirements(
+                    db=db,
+                    part_id=int(exists_part.id),
+                    process_id=cls._parse_int(exists_part.process_id),
+                    requirements=nc_requirements,
+                    current_user_id=current_user_id,
+                )
                 update_count += 1
                 continue
 
@@ -217,14 +188,21 @@ class PartService:
                 quantity=quantity or 1,
                 weight=weight,
                 dimension=dimension,
-                processId=process_id,
-                processName=process_name,
+                processId=None,
+                processName=None,
                 status='pending',
                 createdBy=current_user_id,
             )
             part_model.created_at = None
             await cls.sync_relation_fields(db, part_model)
-            await PartDao.add_part_dao(db, part_model)
+            created_part = await PartDao.add_part_dao(db, part_model)
+            await cls.sync_quote_sheet_nc_requirements(
+                db=db,
+                part_id=int(created_part.id),
+                process_id=cls._parse_int(part_model.process_id),
+                requirements=nc_requirements,
+                current_user_id=current_user_id,
+            )
             create_count += 1
 
         await db.commit()
@@ -232,14 +210,76 @@ class PartService:
             'totalCount': int(len(detail_df.index)),
             'createCount': create_count,
             'updateCount': update_count,
-            'processSyncCount': process_sync_count,
         }
 
     @classmethod
+    async def sync_quote_sheet_nc_requirements(
+        cls,
+        db: AsyncSession,
+        part_id: int,
+        process_id: int | None,
+        requirements: list[dict[str, str]],
+        current_user_id: int,
+    ) -> None:
+        source_codes = [item['source_code'] for item in requirements if item.get('source_code')]
+        await PartNcRequirementDao.soft_delete_by_part_source(db, part_id, 'quote_sheet', source_codes or None)
+        if not requirements:
+            return
+
+        target_operation_id = await cls._resolve_quote_sheet_target_operation_id(db, process_id)
+        for item in requirements:
+            requirement = PartNcRequirementModel(
+                part_id=part_id,
+                process_id=process_id,
+                operation_id=target_operation_id,
+                requirement_type='nc_program',
+                requirement_code=item['requirement_code'],
+                required_flag=1,
+                source_type='quote_sheet',
+                source_code=item['source_code'],
+                source_value=item['source_value'],
+                remark='Excel导入自动生成',
+                created_by=current_user_id,
+            )
+            await PartNcRequirementDao.add_dao(db, requirement)
+
+    @classmethod
+    async def _resolve_quote_sheet_target_operation_id(cls, db: AsyncSession, process_id: int | None) -> int | None:
+        if process_id is None:
+            return None
+        process_operations = await ProcessDao.get_process_operations(db, int(process_id))
+        for item in process_operations:
+            if item.operation_id is None:
+                continue
+            if int(item.requires_program_sheet or 0) != 1:
+                continue
+            if (item.program_sheet_type or '') != 'nc_program':
+                continue
+            if (item.program_check_mode or 'by_requirement') != 'by_requirement':
+                continue
+            return int(item.operation_id)
+        return None
+
+    @classmethod
+    def _extract_quote_sheet_nc_requirements(cls, row_dict: dict[str, Any]) -> list[dict[str, str]]:
+        requirements: list[dict[str, str]] = []
+        for config in cls.QUOTE_SHEET_NC_FIELD_MAPPING.values():
+            source_code = config['field']
+            raw_value = row_dict.get(source_code)
+            parsed_value = cls._parse_decimal(raw_value)
+            if parsed_value is None or parsed_value <= 0:
+                continue
+            requirements.append(
+                {
+                    'requirement_code': config['requirement_code'],
+                    'source_code': source_code,
+                    'source_value': format(parsed_value.normalize(), 'f'),
+                }
+            )
+        return requirements
+
+    @classmethod
     async def sync_relation_fields(cls, db: AsyncSession, part: PartModel) -> None:
-        """
-        根据关联模具同步冗余编号字段
-        """
         if part.mold_id is None:
             part.mold_no = None
             return
@@ -249,178 +289,6 @@ class PartService:
             raise ServiceException('关联模具不存在')
 
         part.mold_no = mold.mold_no
-
-    @classmethod
-    async def _load_quote_operation_rate_map(cls, db: AsyncSession) -> dict[str, dict]:
-        operation_rate_map: dict[str, dict] = {}
-        for spec in cls.QUOTE_OPERATION_SPECS:
-            operation = await cls._find_operation_by_aliases(db, spec['aliases'])
-            operation_rate_map[spec['field']] = {
-                'spec': spec,
-                'operation': operation,
-                'price_per_hour': cls._resolve_operation_price_per_hour(operation, spec['canonical_name']),
-            }
-        return operation_rate_map
-
-    @classmethod
-    async def _find_operation_by_aliases(cls, db: AsyncSession, aliases: tuple[str, ...]):
-        for alias in aliases:
-            operation = await OperationDao.get_operation_by_name(db, alias)
-            if operation:
-                return operation
-        return None
-
-    @classmethod
-    async def _validate_existing_process_binding_for_import(cls, db: AsyncSession, part: Part, part_no: str) -> None:
-        if getattr(part, 'process_id', None) in (None, ''):
-            return
-        auto_process_no = cls._build_import_process_no(part_no)
-        try:
-            process_id = int(part.process_id)
-        except (TypeError, ValueError):
-            raise ServiceException(f'零件[{part.part_name or part_no}]已有异常工艺标识，无法自动回写报价导入工时')
-
-        process = await ProcessDao.get_process_by_id(db, process_id)
-        if not process:
-            return
-        if process.process_no == auto_process_no:
-            return
-        raise ServiceException(
-            f'零件[{part.part_name or part_no}]已绑定工艺[{process.process_name}]，为避免覆盖人工工艺，暂不自动改写'
-        )
-
-    @classmethod
-    async def _sync_quote_process(
-        cls,
-        db: AsyncSession,
-        part_no: str,
-        part_name: str,
-        quote_hours: dict,
-    ) -> tuple[str | None, str | None]:
-        if quote_hours['total_hours'] <= 0:
-            return None, None
-
-        process_no = cls._build_import_process_no(part_no)
-        process_name = cls._build_import_process_name(part_name, quote_hours['source_process_code'])
-        process_description = cls._build_import_process_description(part_no, quote_hours)
-        total_hours = cls._quantize(quote_hours['total_hours'], cls.DECIMAL_2)
-
-        process = await ProcessDao.get_process_by_process_no(db, process_no)
-        if process:
-            await ProcessDao.edit_process_dao(
-                db,
-                {
-                    'id': process.id,
-                    'process_no': process_no,
-                    'process_name': process_name,
-                    'version': '报价导入',
-                    'is_standard': 0,
-                    'total_hours': total_hours,
-                    'description': process_description,
-                },
-            )
-            process_id = int(process.id)
-        else:
-            created_process = await ProcessDao.add_process_dao(
-                db,
-                ProcessModel(
-                    processNo=process_no,
-                    processName=process_name,
-                    version='报价导入',
-                    isStandard=0,
-                    totalHours=total_hours,
-                    description=process_description,
-                ),
-            )
-            process_id = int(created_process.id)
-
-        operations = cls._build_quote_process_operations(process_id, quote_hours)
-        await ProcessDao.update_process_operations_dao(db, process_id, operations)
-        return str(process_id), process_name
-
-    @classmethod
-    def _build_quote_process_operations(
-        cls, process_id: int, quote_hours: dict
-    ) -> list[ProcessOperationModel]:
-        operations: list[ProcessOperationModel] = []
-        sequence = 1
-
-        for item in quote_hours['operation_items']:
-            if item['hours'] <= 0:
-                continue
-            operation = item['operation']
-            spec = item['spec']
-            operations.append(
-                ProcessOperationModel(
-                    processId=process_id,
-                    operationId=int(operation.id),
-                    sequence=sequence,
-                    hours=cls._quantize(item['hours'], cls.DECIMAL_2),
-                    description=spec['description'],
-                )
-            )
-            sequence += 1
-
-        if not operations:
-            raise ServiceException('未能从报价单识别到可写入的工序工时')
-
-        return operations
-
-    @classmethod
-    def _calculate_quote_operation_hours(cls, row_dict: dict, operation_rate_map: dict[str, dict]) -> dict:
-        operation_items: list[dict] = []
-        total_hours = Decimal('0')
-        process_fee_total = cls._parse_decimal(row_dict.get('process_fee_total')) or Decimal('0')
-
-        for spec in cls.QUOTE_OPERATION_SPECS:
-            fee = cls._parse_decimal(row_dict.get(spec['field'])) or Decimal('0')
-            mapping = operation_rate_map.get(spec['field']) or {}
-            operation = mapping.get('operation')
-            price_per_hour = mapping.get('price_per_hour')
-
-            if fee > 0:
-                if not operation:
-                    raise ServiceException(f'工序[{spec["canonical_name"]}]未维护，请先导入工序价格基准')
-                if price_per_hour in (None, Decimal('0')):
-                    raise ServiceException(f'工序[{operation.operation_name}]缺少价格/小时，无法换算报价单工时')
-                hours = cls._divide_decimal(fee, price_per_hour)
-                total_hours += hours
-                operation_items.append(
-                    {
-                        'spec': spec,
-                        'operation': operation,
-                        'fee': fee,
-                        'price_per_hour': price_per_hour,
-                        'hours': cls._quantize(hours, cls.DECIMAL_4),
-                    }
-                )
-
-        return {
-            'source_process_code': cls._clean(row_dict.get('source_process_code')),
-            'process_fee_total': process_fee_total,
-            'operation_items': operation_items,
-            'total_hours': cls._quantize(total_hours, cls.DECIMAL_4),
-        }
-
-    @classmethod
-    def _build_import_process_no(cls, part_no: str) -> str:
-        return f'{cls.AUTO_PROCESS_PREFIX}{part_no}'[:50]
-
-    @classmethod
-    def _build_import_process_name(cls, part_name: str, source_process_code: str | None) -> str:
-        suffix = f'-{source_process_code}' if source_process_code else ''
-        return f'{part_name}{suffix}'[:200]
-
-    @classmethod
-    def _build_import_process_description(cls, part_no: str, quote_hours: dict) -> str:
-        detail_parts = [f'part={part_no}', f'route={quote_hours["source_process_code"] or "-"}']
-        for item in quote_hours['operation_items']:
-            operation_name = item['operation'].operation_name
-            detail_parts.append(
-                f'{operation_name}={item["fee"]}/{item["price_per_hour"]}={cls._quantize(item["hours"], cls.DECIMAL_4)}h'
-            )
-        detail_parts.append(f'total={quote_hours["total_hours"]}h')
-        return ' | '.join(detail_parts)
 
     @staticmethod
     def _find_import_header_row(dataframe: pd.DataFrame) -> int | None:
@@ -432,7 +300,7 @@ class PartService:
 
     @classmethod
     def _import_header_mapping(cls) -> dict[str, str]:
-        mapping = {
+        return {
             '零件名称': 'part_name',
             '编号': 'part_no',
             '材质': 'material',
@@ -441,22 +309,8 @@ class PartService:
             '厚/mm': 'height',
             '数量': 'quantity',
             '重量/kg': 'weight',
-            '工艺': 'source_process_code',
-            '加工费合计（元）': 'process_fee_total',
-            '加工费合计(元)': 'process_fee_total',
+            **{header: config['field'] for header, config in cls.QUOTE_SHEET_NC_FIELD_MAPPING.items()},
         }
-        for spec in cls.QUOTE_OPERATION_SPECS:
-            for alias in spec['column_aliases']:
-                mapping[alias] = spec['field']
-        return mapping
-
-    @classmethod
-    def _resolve_operation_price_per_hour(cls, operation, canonical_name: str) -> Decimal | None:
-        if canonical_name == '大磨床':
-            return Decimal('60')
-        if not operation:
-            return None
-        return cls._parse_decimal(getattr(operation, 'price_per_hour', None))
 
     @staticmethod
     def _clean(value) -> str | None:
@@ -487,16 +341,6 @@ class PartService:
             return None
 
     @classmethod
-    def _quantize(cls, value: Decimal, scale: Decimal) -> Decimal:
-        return value.quantize(scale, rounding=ROUND_HALF_UP)
-
-    @classmethod
-    def _divide_decimal(cls, numerator: Decimal, denominator: Decimal) -> Decimal:
-        if denominator in (None, Decimal('0')):
-            raise ServiceException('工序价格/小时不能为 0')
-        return numerator / denominator
-
-    @classmethod
     def _read_excel_dataframe(cls, file_obj, filename: str | None, **kwargs):
         suffix = (filename or '').lower()
         try:
@@ -507,7 +351,9 @@ class PartService:
             return pd.read_excel(file_obj, **kwargs)
         except ImportError as exc:
             if suffix.endswith('.xls'):
-                raise ServiceException('当前导入的是 .xls 文件，服务端需要安装 xlrd>=2.0.1；也可以先另存为 .xlsx 后再导入') from exc
+                raise ServiceException(
+                    '当前导入的是 .xls 文件，服务端需要安装 xlrd>=2.0.1，或先另存为 .xlsx 后再导入'
+                ) from exc
             raise
 
     @staticmethod

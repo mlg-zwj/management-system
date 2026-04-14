@@ -57,3 +57,33 @@ export function importPart(file, moldId) {
     }
   })
 }
+
+export function listPartNcRequirements(partId) {
+  return request({
+    url: '/system/part/' + partId + '/ncRequirements',
+    method: 'get'
+  })
+}
+
+export function addPartNcRequirement(data) {
+  return request({
+    url: '/system/part/ncRequirement',
+    method: 'post',
+    data
+  })
+}
+
+export function updatePartNcRequirement(data) {
+  return request({
+    url: '/system/part/ncRequirement',
+    method: 'put',
+    data
+  })
+}
+
+export function delPartNcRequirement(ids) {
+  return request({
+    url: '/system/part/ncRequirement/' + ids,
+    method: 'delete'
+  })
+}

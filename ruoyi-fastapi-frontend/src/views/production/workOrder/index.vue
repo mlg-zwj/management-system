@@ -147,6 +147,7 @@
           <span>{{ parseTime(scope.row.actualEndTime) }}</span>
         </template>
       </el-table-column>
+      <el-table-column label="预留时间" align="center" prop="reserveHours" width="90" />
       <el-table-column label="计划工时" align="center" prop="planHours" width="90" />
       <el-table-column label="要求完成" align="center" prop="requiredEndTime" width="160">
         <template #default="scope">
@@ -182,6 +183,7 @@
           <el-descriptions-item label="人员">{{ formatDisplayValue(detailForm.workerName) }}</el-descriptions-item>
           <el-descriptions-item label="优先级">{{ formatDisplayValue(detailForm.priority) }}</el-descriptions-item>
           <el-descriptions-item label="计划工时">{{ formatDisplayValue(detailForm.planHours) }}</el-descriptions-item>
+          <el-descriptions-item label="预留时间">{{ formatDisplayValue(detailForm.reserveHours) }}</el-descriptions-item>
           <el-descriptions-item label="实际工时">{{ formatDisplayValue(detailForm.actualHours) }}</el-descriptions-item>
           <el-descriptions-item label="完成数量">{{ formatDisplayValue(detailForm.completedQuantity) }}</el-descriptions-item>
           <el-descriptions-item label="合格数量">{{ formatDisplayValue(detailForm.qualifiedQuantity) }}</el-descriptions-item>
@@ -329,6 +331,7 @@
         <el-form-item label="实际结束"><el-input :model-value="parseTime(form.actualEndTime)" disabled /></el-form-item>
         <el-form-item label="计划数量" prop="planQuantity"><el-input-number v-model="form.planQuantity" :min="0" :precision="0" style="width: 100%" /></el-form-item>
         <el-form-item label="计划工时" prop="planHours"><el-input-number v-model="form.planHours" :min="0" :precision="1" style="width: 100%" /></el-form-item>
+        <el-form-item label="预留时间" prop="reserveHours"><el-input-number v-model="form.reserveHours" :min="0" :precision="1" style="width: 100%" /></el-form-item>
         <el-form-item label="优先级" prop="priority"><el-input-number v-model="form.priority" :min="0" :max="10" style="width: 100%" /></el-form-item>
         <el-form-item label="要求完成" prop="requiredEndTime">
           <el-date-picker clearable v-model="form.requiredEndTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%" />
@@ -921,7 +924,7 @@ function submitGenerate() {
 }
 
 function resetForm() {
-  form.value = { id: undefined, orderNo: undefined, moldNo: undefined, partName: undefined, processName: undefined, partQuantity: undefined, completedQuantity: 0, planQuantity: 1, planHours: 0, priority: 3, requiredEndTime: undefined, remark: undefined }
+  form.value = { id: undefined, orderNo: undefined, moldNo: undefined, partName: undefined, processName: undefined, partQuantity: undefined, completedQuantity: 0, planQuantity: 1, planHours: 0, reserveHours: 0, priority: 3, requiredEndTime: undefined, remark: undefined }
 }
 
 function resetDetailForm() {

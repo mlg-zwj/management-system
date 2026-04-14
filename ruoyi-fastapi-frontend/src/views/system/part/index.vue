@@ -77,11 +77,7 @@
       <el-table-column label="硬度" align="center" prop="hardness" width="90" />
       <el-table-column label="状态" align="center" width="100">
         <template #default="scope">
-          <el-tag v-if="!scope.row.status" type="info">待加工</el-tag>
-          <el-tag v-else-if="scope.row.status === 'pending'" type="info">待加工</el-tag>
-          <el-tag v-else-if="scope.row.status === 'machining'" type="warning">加工中</el-tag>
-          <el-tag v-else-if="scope.row.status === 'completed'" type="success">已完成</el-tag>
-          <el-tag v-else type="info">{{ scope.row.status }}</el-tag>
+          <el-tag :type="getPartStatusTagType(scope.row)">{{ getPartStatusLabel(scope.row) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
@@ -175,6 +171,7 @@
               <el-select v-model="form.status" placeholder="请选择零件状态" style="width: 100%">
                 <el-option label="待加工" value="pending" />
                 <el-option label="加工中" value="machining" />
+                <el-option label="缺程序单" value="missing_program" />
                 <el-option label="已完成" value="completed" />
               </el-select>
             </el-form-item>
@@ -275,12 +272,12 @@
           >
             <div class="el-upload__text">将 Excel 文件拖到这里，或 <em>点击选择文件</em></div>
             <template #tip>
-              <div class="el-upload__tip">仅支持报价单 Excel（.xlsx / .xls），导入字段为：零件名称、编号、材质、长宽厚、数量、重量，以及各工序报价金额列。</div>
+              <div class="el-upload__tip">仅支持报价单 Excel（.xlsx / .xls），导入字段为：零件名称、编号、材质、长宽厚、数量、重量，以及可选的 6 个 NC 面位工时列。</div>
             </template>
           </el-upload>
           <div v-if="importFileName" class="import-tip">当前文件：{{ importFileName }}</div>
         </el-form-item>
-        <el-alert title="导入时会同步尝试按工序价格/小时自动换算工艺工时，并为零件生成或更新报价导入工艺。" type="info" :closable="false" show-icon />
+        <el-alert title="导入会同步零件基础信息；若报价单包含 6 个 NC 面位工时列，则会自动生成对应的程序单需求，但不会自动生成工艺路线。" type="info" :closable="false" show-icon />
       </el-form>
       <template #footer>
         <div class="dialog-footer">
@@ -327,6 +324,12 @@ const importForm = ref(newImportForm());
 const importRawFile = ref(null);
 const importFileName = ref("");
 const importFileList = ref([]);
+const PART_STATUS_META = {
+  pending: { label: "待加工", tagType: "info" },
+  machining: { label: "加工中", tagType: "warning" },
+  missing_program: { label: "缺程序单", tagType: "danger" },
+  completed: { label: "已完成", tagType: "success" },
+};
 
 const rules = {
   moldId: [{ required: true, message: "请选择关联模具", trigger: "change" }],
@@ -417,7 +420,29 @@ function normalize(src = {}) {
     height: num(src.height),
     quantity: num(src.quantity) ?? 1,
     status: src.status ?? 'pending',
+    ncRequirementCount: num(src.ncRequirementCount ?? src.nc_requirement_count) ?? 0,
+    ncRequirementCodes: src.ncRequirementCodes ?? src.nc_requirement_codes,
   };
+}
+
+function getPartDisplayStatus(row = {}) {
+  if ((row.status ?? "") === "missing_program") {
+    return "missing_program";
+  }
+  if (Number(row.ncRequirementCount || 0) > 0) {
+    return "missing_program";
+  }
+  return row.status || "pending";
+}
+
+function getPartStatusLabel(row = {}) {
+  const status = getPartDisplayStatus(row);
+  return PART_STATUS_META[status]?.label || status || "-";
+}
+
+function getPartStatusTagType(row = {}) {
+  const status = getPartDisplayStatus(row);
+  return PART_STATUS_META[status]?.tagType || "info";
 }
 
 function mergeDefined(base, extra) {
@@ -462,7 +487,7 @@ async function getList() {
   loading.value = true;
   try {
     const res = await listPart(queryParams.value);
-    partList.value = res?.rows ?? [];
+    partList.value = (res?.rows ?? []).map((item) => normalize(item));
     total.value = res?.total ?? 0;
   } finally {
     loading.value = false;
@@ -676,7 +701,7 @@ function submitImport() {
     try {
       const res = await importPart(importRawFile.value, importForm.value.moldId);
       const result = res?.data || {};
-      ElMessage.success(`导入成功：共 ${result.totalCount || 0} 条，新增 ${result.createCount || 0} 条，更新 ${result.updateCount || 0} 条，同步工艺 ${result.processSyncCount || 0} 条`);
+      ElMessage.success(`导入成功：共 ${result.totalCount || 0} 条，新增 ${result.createCount || 0} 条，更新 ${result.updateCount || 0} 条`);
       importOpen.value = false;
       resetImportForm();
       getList();
@@ -701,5 +726,13 @@ onMounted(async () => {
 .part-no-column :deep(.cell) {
   white-space: nowrap;
   word-break: keep-all;
+}
+
+.status-tag-group {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 </style>
