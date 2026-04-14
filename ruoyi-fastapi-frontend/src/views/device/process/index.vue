@@ -145,6 +145,11 @@
               <el-input-number v-model="scope.row.hours" :precision="2" :min="0" :step="0.5" size="small" style="width: 100%" />
             </template>
           </el-table-column>
+          <el-table-column label="预留时间(小时)" prop="reserveHours" width="160" align="center">
+            <template #default="scope">
+              <el-input-number v-model="scope.row.reserveHours" :precision="2" :min="0" :step="0.5" size="small" style="width: 100%" />
+            </template>
+          </el-table-column>
           <el-table-column label="可委外" prop="isOutsourceable" width="80" align="center">
             <template #default="scope">
               <el-checkbox v-model="scope.row.isOutsourceable" :true-label="1" :false-label="0" />
@@ -387,6 +392,7 @@ function handleSelectOperation(row) {
       operationName: row.operationName,
       sequence: processOpList.value[replaceOpIndex.value].sequence,
       hours: processOpList.value[replaceOpIndex.value].hours,
+      reserveHours: processOpList.value[replaceOpIndex.value].reserveHours,
       isOutsourceable: processOpList.value[replaceOpIndex.value].isOutsourceable,
     };
     replaceOpIndex.value = null;
@@ -402,6 +408,7 @@ function handleSelectOperation(row) {
       operationName: row.operationName,
       sequence: processOpList.value.length + 1,
       hours: 0,
+      reserveHours: 0,
       isOutsourceable: 0,
     });
   }

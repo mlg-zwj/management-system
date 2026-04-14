@@ -1,44 +1,53 @@
 from datetime import datetime
 from decimal import Decimal
+
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+
 class ProcessOperationModel(BaseModel):
-    """
-    工艺-工序关联表对应pydantic模型
-    """
+    """Process-operation relation model."""
+
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
-    id: int | None = Field(default=None, description='主键')
-    process_id: int | None = Field(default=None, description='工艺ID')
-    operation_id: int | None = Field(default=None, description='工序ID')
-    operation_no: str | None = Field(default=None, description='工序编号')
-    operation_name: str | None = Field(default=None, description='工序名称')
-    sequence: int | None = Field(default=0, description='工序顺序')
-    hours: Decimal | None = Field(default=None, description='工时(小时)')
-    is_outsourceable: int | None = Field(default=0, description='是否可委外')
-    workstation: str | None = Field(default=None, description='工作中心/工位')
-    equipment_type_id: int | None = Field(default=None, description='设备类型ID')
-    jigs_tools: str | None = Field(default=None, description='工装夹具')
-    quality_std: str | None = Field(default=None, description='质量标准')
-    description: str | None = Field(default=None, description='描述')
-    created_at: datetime | None = Field(default=None, description='创建时间')
-    updated_at: datetime | None = Field(default=None, description='更新时间')
-    is_deleted: int | None = Field(default=0, description='软删除标记')
+    id: int | None = Field(default=None, description="ID")
+    process_id: int | None = Field(default=None, description="Process ID")
+    operation_id: int | None = Field(default=None, description="Operation ID")
+    operation_no: str | None = Field(default=None, description="Operation number")
+    operation_name: str | None = Field(default=None, description="Operation name")
+    sequence: int | None = Field(default=0, description="Sequence")
+    hours: Decimal | None = Field(default=None, description="Processing hours")
+    reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
+    is_outsourceable: int | None = Field(default=0, description="Outsourceable")
+    workstation: str | None = Field(default=None, description="Workstation")
+    requires_program_sheet: int | None = Field(default=0, description="Requires program sheet")
+    program_sheet_type: str | None = Field(default=None, description="Program sheet type")
+    program_check_mode: str | None = Field(default=None, description="Program check mode")
+    equipment_type_id: int | None = Field(default=None, description="Equipment type ID")
+    jigs_tools: str | None = Field(default=None, description="Jigs and tools")
+    quality_std: str | None = Field(default=None, description="Quality standard")
+    description: str | None = Field(default=None, description="Description")
+    created_at: datetime | None = Field(default=None, description="Created at")
+    updated_at: datetime | None = Field(default=None, description="Updated at")
+    is_deleted: int | None = Field(default=0, description="Soft delete flag")
+
 
 class ProcessOperationCreateModel(BaseModel):
-    """
-    创建工艺-工序关联模型
-    """
+    """Create process-operation relation model."""
+
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    process_id: int = Field(description='工艺ID')
-    operation_id: int = Field(description='工序ID')
-    sequence: int | None = Field(default=0, description='工序顺序')
-    hours: Decimal | None = Field(default=None, description='工时(小时)')
-    is_outsourceable: int | None = Field(default=0, description='是否可委外')
-    workstation: str | None = Field(default=None, description='工作中心/工位')
-    equipment_type_id: int | None = Field(default=None, description='设备类型ID')
-    jigs_tools: str | None = Field(default=None, description='工装夹具')
-    quality_std: str | None = Field(default=None, description='质量标准')
-    description: str | None = Field(default=None, description='描述')
+    process_id: int = Field(description="Process ID")
+    operation_id: int = Field(description="Operation ID")
+    sequence: int | None = Field(default=0, description="Sequence")
+    hours: Decimal | None = Field(default=None, description="Processing hours")
+    reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
+    is_outsourceable: int | None = Field(default=0, description="Outsourceable")
+    workstation: str | None = Field(default=None, description="Workstation")
+    requires_program_sheet: int | None = Field(default=0, description="Requires program sheet")
+    program_sheet_type: str | None = Field(default=None, description="Program sheet type")
+    program_check_mode: str | None = Field(default=None, description="Program check mode")
+    equipment_type_id: int | None = Field(default=None, description="Equipment type ID")
+    jigs_tools: str | None = Field(default=None, description="Jigs and tools")
+    quality_std: str | None = Field(default=None, description="Quality standard")
+    description: str | None = Field(default=None, description="Description")

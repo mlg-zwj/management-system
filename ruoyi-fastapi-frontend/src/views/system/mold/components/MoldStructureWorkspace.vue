@@ -996,6 +996,7 @@ function partStatusLabel(value) {
     {
       completed: '已完成',
       machining: '加工中',
+      missing_program: '缺程序单',
       pending: '待加工',
     }[value] || value || '未设置'
   )
@@ -1006,6 +1007,7 @@ function partStatusTag(value) {
     {
       completed: 'success',
       machining: 'warning',
+      missing_program: 'danger',
       pending: 'info',
     }[value] || 'info'
   )

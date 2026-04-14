@@ -134,3 +134,37 @@ export function deptTreeSelect() {
     method: 'get'
   })
 }
+
+// 查询指定用户工作时间
+export function listUserWorkTimeByUser(userId) {
+  return request({
+    url: '/system/userWorkTime/byUser/' + userId,
+    method: 'get'
+  })
+}
+
+// 新增用户工作时间
+export function addUserWorkTime(data) {
+  return request({
+    url: '/system/userWorkTime',
+    method: 'post',
+    data: data
+  })
+}
+
+// 修改用户工作时间
+export function updateUserWorkTime(data) {
+  return request({
+    url: '/system/userWorkTime',
+    method: 'put',
+    data: data
+  })
+}
+
+// 删除用户工作时间
+export function delUserWorkTime(ids) {
+  return request({
+    url: '/system/userWorkTime/' + ids,
+    method: 'delete'
+  })
+}

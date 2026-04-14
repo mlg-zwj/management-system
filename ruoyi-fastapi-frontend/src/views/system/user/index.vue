@@ -4,9 +4,10 @@
       <splitpanes
         :horizontal="appStore.device === 'mobile'"
         class="default-theme"
+        @resized="handleSidebarResized"
       >
         <!--部门数据-->
-        <pane size="16">
+        <pane :size="deptPaneSize" min-size="10" max-size="32">
           <el-col>
             <div class="head-container">
               <el-input
@@ -33,21 +34,22 @@
           </el-col>
         </pane>
         <!--用户数据-->
-        <pane size="84">
+        <pane :size="100 - deptPaneSize">
           <el-col>
             <el-form
+              class="user-search-form"
               :model="queryParams"
               ref="queryRef"
               :inline="true"
               v-show="showSearch"
-              label-width="68px"
+              label-width="64px"
             >
               <el-form-item label="用户名称" prop="userName">
                 <el-input
                   v-model="queryParams.userName"
                   placeholder="请输入用户名称"
                   clearable
-                  style="width: 240px"
+                  style="width: 180px"
                   @keyup.enter="handleQuery"
                 />
               </el-form-item>
@@ -56,7 +58,7 @@
                   v-model="queryParams.phonenumber"
                   placeholder="请输入手机号码"
                   clearable
-                  style="width: 240px"
+                  style="width: 180px"
                   @keyup.enter="handleQuery"
                 />
               </el-form-item>
@@ -65,7 +67,7 @@
                   v-model="queryParams.status"
                   placeholder="用户状态"
                   clearable
-                  style="width: 240px"
+                  style="width: 180px"
                 >
                   <el-option
                     v-for="dict in sys_normal_disable"
@@ -75,7 +77,7 @@
                   />
                 </el-select>
               </el-form-item>
-              <el-form-item label="创建时间" style="width: 308px">
+              <el-form-item label="创建时间" class="create-time-item">
                 <el-date-picker
                   v-model="dateRange"
                   value-format="YYYY-MM-DD"
@@ -83,9 +85,10 @@
                   range-separator="-"
                   start-placeholder="开始日期"
                   end-placeholder="结束日期"
+                  style="width: 240px"
                 ></el-date-picker>
               </el-form-item>
-              <el-form-item>
+              <el-form-item class="search-buttons">
                 <el-button type="primary" icon="Search" @click="handleQuery"
                   >搜索</el-button
                 >
@@ -165,6 +168,7 @@
                 key="userId"
                 prop="userId"
                 v-if="columns.userId.visible"
+                width="82"
               />
               <el-table-column
                 label="用户名称"
@@ -227,10 +231,22 @@
               <el-table-column
                 label="操作"
                 align="center"
-                width="150"
-                class-name="small-padding fixed-width"
+                width="180"
+                class-name="small-padding fixed-width user-action-column"
               >
                 <template #default="scope">
+                  <el-tooltip
+                    content="工作时间"
+                    placement="top"
+                  >
+                    <el-button
+                      link
+                      type="primary"
+                      icon="Calendar"
+                      @click="handleWorkTime(scope.row)"
+                      v-hasPermi="['system:user:query']"
+                    ></el-button>
+                  </el-tooltip>
                   <el-tooltip
                     content="修改"
                     placement="top"
@@ -451,6 +467,126 @@
 
     <!-- 用户导入对话框 -->
     <el-dialog
+      :title="`工作时间维护 - ${currentWorkUser.nickName || currentWorkUser.userName || ''}`"
+      v-model="workTimeOpen"
+      width="1120px"
+      append-to-body
+    >
+      <el-row :gutter="10" class="mb8">
+        <el-col :span="1.5">
+          <el-button
+            type="primary"
+            plain
+            icon="Plus"
+            @click="handleAddWorkTime"
+            v-hasPermi="['system:user:edit']"
+          >新增</el-button>
+        </el-col>
+      </el-row>
+
+      <el-table v-loading="workTimeLoading" :data="userWorkTimeList">
+        <el-table-column label="工作日期" align="center" prop="workDate" width="140" />
+        <el-table-column label="结束日期" align="center" prop="endDate" width="140">
+          <template #default="scope">
+            <span>{{ scope.row.endDate || scope.row.workDate }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="开始时间" align="center" prop="startTime" width="120" />
+        <el-table-column label="结束时间" align="center" prop="endTime" width="120" />
+        <el-table-column label="班次类型" align="center" prop="shiftType" width="120" />
+        <el-table-column label="状态" align="center" prop="status" width="100">
+          <template #default="scope">
+            <el-tag v-if="scope.row.status === '0'" type="success">正常</el-tag>
+            <el-tag v-else type="info">停用</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="备注" align="center" prop="remark" min-width="180" :show-overflow-tooltip="true" />
+        <el-table-column label="操作" align="center" width="150" fixed="right" class-name="work-time-action-column">
+          <template #default="scope">
+            <el-button
+              link
+              type="primary"
+              icon="Edit"
+              @click="handleEditWorkTime(scope.row)"
+              v-hasPermi="['system:user:edit']"
+            >修改</el-button>
+            <el-button
+              link
+              type="primary"
+              icon="Delete"
+              @click="handleDeleteWorkTime(scope.row)"
+              v-hasPermi="['system:user:edit']"
+            >删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
+    <el-dialog :title="workTimeTitle" v-model="workTimeFormOpen" width="520px" append-to-body>
+      <el-form :model="workTimeForm" :rules="workTimeRules" ref="workTimeFormRef" label-width="100px">
+        <el-form-item label="班次类型" prop="shiftType">
+          <el-select v-model="workTimeForm.shiftType" placeholder="请选择班次" style="width: 100%" @change="handleShiftTypeChange">
+            <el-option label="白班" value="白班" />
+            <el-option label="夜班" value="夜班" />
+            <el-option label="加班" value="加班" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="工作日期" prop="workDate">
+          <el-date-picker
+            v-model="workTimeForm.workDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="请选择工作日期"
+            style="width: 100%"
+            @change="handleWorkDateChange"
+          />
+        </el-form-item>
+        <el-form-item label="结束日期" prop="endDate">
+          <el-date-picker
+            v-model="workTimeForm.endDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="默认同工作日期，夜班可选次日"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="开始时间" prop="startTime">
+          <el-time-picker
+            v-model="workTimeForm.startTime"
+            value-format="HH:mm:ss"
+            format="HH:mm:ss"
+            placeholder="请选择开始时间"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="结束时间" prop="endTime">
+          <el-time-picker
+            v-model="workTimeForm.endTime"
+            value-format="HH:mm:ss"
+            format="HH:mm:ss"
+            placeholder="请选择结束时间"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="状态" prop="status">
+          <el-radio-group v-model="workTimeForm.status">
+            <el-radio value="0">正常</el-radio>
+            <el-radio value="1">停用</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="备注" prop="remark">
+          <el-input v-model="workTimeForm.remark" type="textarea" placeholder="请输入备注" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitWorkTimeForm">确 定</el-button>
+          <el-button @click="workTimeFormOpen = false">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       :title="upload.title"
       v-model="upload.open"
       width="400px"
@@ -512,6 +648,10 @@ import {
   updateUser,
   addUser,
   deptTreeSelect,
+  listUserWorkTimeByUser,
+  addUserWorkTime,
+  updateUserWorkTime,
+  delUserWorkTime,
 } from "@/api/system/user";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
@@ -526,13 +666,17 @@ const { sys_normal_disable, sys_user_sex } = proxy.useDict(
 
 const userList = ref([]);
 const open = ref(false);
+const workTimeOpen = ref(false);
+const workTimeFormOpen = ref(false);
 const loading = ref(true);
+const workTimeLoading = ref(false);
 const showSearch = ref(true);
 const ids = ref([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
 const title = ref("");
+const workTimeTitle = ref("");
 const dateRange = ref([]);
 const deptName = ref("");
 const deptOptions = ref(undefined);
@@ -540,6 +684,10 @@ const enabledDeptOptions = ref(undefined);
 const initPassword = ref(undefined);
 const postOptions = ref([]);
 const roleOptions = ref([]);
+const currentWorkUser = ref({});
+const userWorkTimeList = ref([]);
+const DEPT_PANE_SIZE_STORAGE_KEY = "system-user-dept-pane-size";
+const deptPaneSize = ref(getStoredDeptPaneSize());
 /*** 用户导入参数 */
 const upload = reactive({
   // 是否显示弹出层（用户导入）
@@ -569,6 +717,7 @@ const columns = ref({
 
 const data = reactive({
   form: {},
+  workTimeForm: {},
   queryParams: {
     pageNum: 1,
     pageSize: 10,
@@ -619,9 +768,32 @@ const data = reactive({
       },
     ],
   },
+  workTimeRules: {
+    workDate: [{ required: true, message: "工作日期不能为空", trigger: "change" }],
+    startTime: [{ required: true, message: "开始时间不能为空", trigger: "change" }],
+    endTime: [{ required: true, message: "结束时间不能为空", trigger: "change" }],
+  },
 });
 
-const { queryParams, form, rules } = toRefs(data);
+const { queryParams, form, rules, workTimeForm, workTimeRules } = toRefs(data);
+
+function getStoredDeptPaneSize() {
+  const savedSize = Number(localStorage.getItem(DEPT_PANE_SIZE_STORAGE_KEY));
+  if (!Number.isFinite(savedSize)) {
+    return 16;
+  }
+  return Math.min(Math.max(savedSize, 10), 32);
+}
+
+function handleSidebarResized({ panes } = {}) {
+  const nextSize = Number(panes?.[0]?.size);
+  if (!Number.isFinite(nextSize)) {
+    return;
+  }
+  const normalizedSize = Math.min(Math.max(nextSize, 10), 32);
+  deptPaneSize.value = normalizedSize;
+  localStorage.setItem(DEPT_PANE_SIZE_STORAGE_KEY, String(normalizedSize));
+}
 
 /** 通过条件过滤节点  */
 const filterNode = (value, data) => {
@@ -641,7 +813,9 @@ function getList() {
       userList.value = res.rows;
       total.value = res.total;
     }
-  );
+  ).catch(() => {
+    loading.value = false;
+  });
 }
 /** 查询部门下拉树结构 */
 function getDeptTree() {
@@ -650,6 +824,9 @@ function getDeptTree() {
     enabledDeptOptions.value = filterDisabledDept(
       JSON.parse(JSON.stringify(response.data))
     );
+  }).catch(() => {
+    deptOptions.value = [];
+    enabledDeptOptions.value = [];
   });
 }
 /** 过滤禁用的部门 */
@@ -871,6 +1048,129 @@ function handleUpdate(row) {
   });
 }
 /** 提交按钮 */
+function createWorkTimeForm() {
+  return {
+    id: undefined,
+    userId: undefined,
+    workDate: undefined,
+    endDate: undefined,
+    startTime: "08:00:00",
+    endTime: "18:00:00",
+    shiftType: "白班",
+    status: "0",
+    remark: undefined,
+  };
+}
+
+function resetWorkTimeForm() {
+  workTimeForm.value = createWorkTimeForm();
+  proxy.resetForm("workTimeFormRef");
+}
+
+function loadUserWorkTime(userId) {
+  workTimeLoading.value = true;
+  listUserWorkTimeByUser(userId)
+    .then((response) => {
+      userWorkTimeList.value = response.data || [];
+    })
+    .finally(() => {
+      workTimeLoading.value = false;
+    });
+}
+
+function handleWorkTime(row) {
+  currentWorkUser.value = row;
+  workTimeOpen.value = true;
+  loadUserWorkTime(row.userId);
+}
+
+function handleAddWorkTime() {
+  resetWorkTimeForm();
+  workTimeForm.value.userId = currentWorkUser.value.userId;
+  workTimeTitle.value = "新增工作时间";
+  workTimeFormOpen.value = true;
+}
+
+function handleEditWorkTime(row) {
+  resetWorkTimeForm();
+  workTimeForm.value = {
+    ...createWorkTimeForm(),
+    ...row,
+  };
+  workTimeTitle.value = "修改工作时间";
+  workTimeFormOpen.value = true;
+}
+
+function getNextDateText(dateText) {
+  if (!dateText) {
+    return undefined;
+  }
+  const date = new Date(`${dateText}T00:00:00`);
+  date.setDate(date.getDate() + 1);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function handleShiftTypeChange(shiftType) {
+  if (shiftType === "夜班") {
+    workTimeForm.value.startTime = "20:00:00";
+    workTimeForm.value.endTime = "08:00:00";
+    workTimeForm.value.endDate = getNextDateText(workTimeForm.value.workDate);
+    return;
+  }
+  if (shiftType === "白班") {
+    workTimeForm.value.startTime = "08:00:00";
+    workTimeForm.value.endTime = "18:00:00";
+    workTimeForm.value.endDate = workTimeForm.value.workDate;
+    return;
+  }
+  if (shiftType === "加班") {
+    workTimeForm.value.startTime = "18:00:00";
+    workTimeForm.value.endTime = "21:00:00";
+    workTimeForm.value.endDate = workTimeForm.value.workDate;
+  }
+}
+
+function handleWorkDateChange(workDate) {
+  if (workTimeForm.value.shiftType === "夜班") {
+    workTimeForm.value.endDate = getNextDateText(workDate);
+    return;
+  }
+  if (!workTimeForm.value.endDate || workTimeForm.value.endDate < workDate) {
+    workTimeForm.value.endDate = workDate;
+  }
+}
+
+function handleDeleteWorkTime(row) {
+  proxy.$modal
+    .confirm("是否确认删除这条工作时间记录？")
+    .then(function () {
+      return delUserWorkTime(row.id);
+    })
+    .then(() => {
+      proxy.$modal.msgSuccess("删除成功");
+      loadUserWorkTime(currentWorkUser.value.userId);
+    })
+    .catch(() => {});
+}
+
+function submitWorkTimeForm() {
+  proxy.$refs["workTimeFormRef"].validate((valid) => {
+    if (valid) {
+      const request = workTimeForm.value.id
+        ? updateUserWorkTime(workTimeForm.value)
+        : addUserWorkTime(workTimeForm.value);
+      request.then(() => {
+        proxy.$modal.msgSuccess(workTimeForm.value.id ? "修改成功" : "新增成功");
+        workTimeFormOpen.value = false;
+        loadUserWorkTime(currentWorkUser.value.userId);
+      });
+    }
+  });
+}
+
 function submitForm() {
   proxy.$refs["userRef"].validate((valid) => {
     if (valid) {
@@ -899,3 +1199,56 @@ onMounted(() => {
   });
 });
 </script>
+
+<style scoped>
+:deep(.user-search-form) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+:deep(.user-search-form .el-form-item) {
+  margin-right: 0;
+  margin-bottom: 10px;
+  flex: 0 0 auto;
+}
+
+:deep(.user-search-form .el-form-item__label) {
+  padding-right: 6px;
+}
+
+:deep(.user-search-form .search-buttons .el-form-item__content) {
+  gap: 8px;
+}
+
+:deep(.user-action-column .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+:deep(.user-action-column .el-button) {
+  margin-left: 0;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+:deep(.work-time-action-column .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+:deep(.work-time-action-column .el-button) {
+  margin-left: 0;
+}
+</style>
