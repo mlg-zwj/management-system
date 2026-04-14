@@ -8,18 +8,18 @@ class ProcedureWorkReportModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='主键')
-    report_type: str | None = Field(default=None, description='报工类型：start/progress/complete/pause')
-    order_ref: str | None = Field(default=None, description='生产订单引用号')
-    resource: str | None = Field(default=None, description='机台/资源')
+    report_type: str | None = Field(default=None, description='报工事件类型：start/progress/complete/pause')
+    order_ref: str | None = Field(default=None, description='排产工序节点引用号')
+    resource: str | None = Field(default=None, description='报工设备/资源')
     operator: str | None = Field(default=None, description='操作人员')
     report_time: datetime | None = Field(default=None, description='报工时间')
     plan_hours: float | None = Field(default=None, description='计划工时')
     actual_hours: float | None = Field(default=None, description='实际工时')
     setup_hours: float | None = Field(default=None, description='准备工时')
-    progress: int | None = Field(default=None, description='完成进度')
+    progress: int | None = Field(default=None, description='当前进度百分比')
     deviation: float | None = Field(default=None, description='工时偏差百分比')
-    delay_start_time: datetime | None = Field(default=None, description='误工开始时间')
-    delay_end_time: datetime | None = Field(default=None, description='误工结束时间')
+    delay_start_time: datetime | None = Field(default=None, description='开始时间')
+    delay_end_time: datetime | None = Field(default=None, description='结束时间')
     quality_result: str | None = Field(default=None, description='质量结果')
     part_margin_actual: float | None = Field(default=None, description='实际余量')
     material_hardness_actual: float | None = Field(default=None, description='实际硬度')
@@ -30,12 +30,23 @@ class ProcedureWorkReportModel(BaseModel):
     updated_at: datetime | None = Field(default=None, description='更新时间')
     created_by: int | None = Field(default=None, description='创建人')
 
+    operation_name: str | None = Field(default=None, description='排产工序名称')
+    part_code: str | None = Field(default=None, description='零件编码')
+    process_name: str | None = Field(default=None, description='工序名称')
+    operationplan_status: str | None = Field(default=None, description='排产原始状态')
+    operation_status: str | None = Field(default=None, description='工序业务状态')
+    scheduled_resource: str | None = Field(default=None, description='排产资源')
+    quantity: float | None = Field(default=None, description='任务数量')
+    quantity_completed: float | None = Field(default=None, description='已完成数量')
+    start_time: datetime | None = Field(default=None, description='计划开始时间')
+    end_time: datetime | None = Field(default=None, description='计划结束时间')
+
 
 class ProcedureWorkReportListQueryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    order_ref: str | None = Field(default=None, description='生产订单引用号')
-    resource: str | None = Field(default=None, description='机台/资源')
+    order_ref: str | None = Field(default=None, description='工序节点引用号')
+    resource: str | None = Field(default=None, description='设备/资源')
     report_type: str | None = Field(default=None, description='报工类型')
     limit: int = Field(default=200, description='返回记录条数')
 
@@ -43,22 +54,22 @@ class ProcedureWorkReportListQueryModel(BaseModel):
 class ProcedureWorkReportOrderQueryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    q: str | None = Field(default=None, description='工单搜索关键字')
-    limit: int = Field(default=12, description='返回工单条数')
+    q: str | None = Field(default=None, description='工序节点搜索关键字')
+    limit: int = Field(default=12, description='返回工序节点条数')
 
 
 class ProcedureWorkReportSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    report_type: str = Field(default='complete', description='报工类型：start/progress/complete/pause')
-    order_ref: str = Field(description='工单引用号')
+    report_type: str = Field(default='progress', description='报工事件类型：start/progress/complete/pause')
+    order_ref: str = Field(description='排产工序节点引用号')
     resource: str | None = Field(default=None, description='设备/资源')
     operator: str | None = Field(default=None, description='操作人员')
     actual_hours: float | None = Field(default=None, description='实际工时')
     setup_hours: float | None = Field(default=None, description='准备工时')
-    progress: int | None = Field(default=100, description='完成进度')
-    delay_start_time: datetime | None = Field(default=None, description='误工开始时间')
-    delay_end_time: datetime | None = Field(default=None, description='误工结束时间')
+    progress: int | None = Field(default=0, description='当前进度')
+    delay_start_time: datetime | None = Field(default=None, description='开始时间')
+    delay_end_time: datetime | None = Field(default=None, description='结束时间')
     quality_result: str | None = Field(default=None, description='质量结果')
     part_margin_actual: float | None = Field(default=None, description='实际余量')
     material_hardness_actual: float | None = Field(default=None, description='实际硬度')

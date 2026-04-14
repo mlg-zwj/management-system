@@ -4,11 +4,16 @@
       <div class="toolbar">
         <div>
           <div class="page-title">工序报工</div>
-          <div class="page-subtitle">独立于工单报工的工序提报页面，支持开工、进度更新、完工记录。</div>
+          <div class="page-subtitle">面向排产工序节点，记录零件执行工序、当前状态、进度和现场执行信息。</div>
         </div>
         <div class="toolbar-actions">
-          <el-button type="primary" icon="Plus" @click="openReportDialog" v-hasPermi="['production:procedureWorkReport:add']">
-            工序报工
+          <el-button
+            type="primary"
+            icon="Plus"
+            @click="openReportDialog"
+            v-hasPermi="['production:procedureWorkReport:add']"
+          >
+            新增报工
           </el-button>
           <el-button icon="Refresh" @click="loadData">刷新</el-button>
         </div>
@@ -18,43 +23,58 @@
     <el-row :gutter="12" class="stat-row">
       <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="never" class="stat-card">
-          <div class="stat-label">今日报工</div>
+          <div class="stat-label">今日报工事件</div>
           <div class="stat-value primary">{{ todayCount }}</div>
         </el-card>
       </el-col>
       <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="never" class="stat-card">
-          <div class="stat-label">今日完工</div>
-          <div class="stat-value success">{{ todayCompleted }}</div>
+          <div class="stat-label">执行中工序</div>
+          <div class="stat-value warning">{{ runningCount }}</div>
         </el-card>
       </el-col>
       <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="never" class="stat-card">
-          <div class="stat-label">今日工时(h)</div>
-          <div class="stat-value warning">{{ todayHours }}</div>
+          <div class="stat-label">暂停工序</div>
+          <div class="stat-value danger">{{ pausedCount }}</div>
         </el-card>
       </el-col>
       <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="never" class="stat-card">
-          <div class="stat-label">平均工时偏差</div>
-          <div class="stat-value" :class="Math.abs(deviationRateNumeric) > 20 ? 'danger' : 'success'">
-            {{ deviationRate }}
-          </div>
+          <div class="stat-label">已完成工序</div>
+          <div class="stat-value success">{{ completedCount }}</div>
         </el-card>
       </el-col>
     </el-row>
 
     <el-card shadow="never" class="content-card">
       <el-form :model="filters" inline class="filter-form">
-        <el-form-item label="生产订单">
-          <el-input v-model="filters.orderRef" placeholder="订单号 / 工序 / 物料" clearable style="width: 220px" />
+        <el-form-item label="关键词">
+          <el-input
+            v-model="filters.keyword"
+            placeholder="工序节点 / 零件 / 工序 / 设备"
+            clearable
+            style="width: 280px"
+          />
         </el-form-item>
-        <el-form-item label="机台资源">
-          <el-input v-model="filters.resource" placeholder="请输入资源名称" clearable style="width: 180px" />
-        </el-form-item>
-        <el-form-item label="报工类型">
+        <el-form-item label="事件类型">
           <el-select v-model="filters.reportType" placeholder="全部" clearable style="width: 160px">
-            <el-option v-for="item in reportTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+            <el-option
+              v-for="item in reportTypeOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="当前状态">
+          <el-select v-model="filters.operationStatus" placeholder="全部" clearable style="width: 160px">
+            <el-option
+              v-for="item in operationStatusOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -64,54 +84,35 @@
 
       <el-table v-loading="loading" :data="filteredReports" row-key="id" class="report-table">
         <el-table-column label="编号" prop="id" width="80" align="center" />
-        <el-table-column label="类型" width="110" align="center">
+        <el-table-column label="事件类型" width="110" align="center">
           <template #default="{ row }">
             <el-tag :type="reportTypeTagType(row.reportType)">
               {{ reportTypeLabel(row.reportType) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="生产订单" prop="orderRef" min-width="180" show-overflow-tooltip />
-        <el-table-column label="机台/资源" prop="resource" min-width="140" show-overflow-tooltip />
+        <el-table-column label="工序节点" prop="orderRef" min-width="180" show-overflow-tooltip />
+        <el-table-column label="零件" prop="partCode" min-width="170" show-overflow-tooltip />
+        <el-table-column label="工序" prop="processName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="当前状态" width="110" align="center">
+          <template #default="{ row }">
+            <el-tag :type="operationStatusTagType(row.operationStatus)">
+              {{ operationStatusLabel(row.operationStatus) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="进度" width="100" align="center">
+          <template #default="{ row }">{{ formatPercent(row.progress) }}</template>
+        </el-table-column>
+        <el-table-column label="设备资源" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.resource || row.scheduledResource || '-' }}</template>
+        </el-table-column>
         <el-table-column label="操作人员" prop="operator" width="120" show-overflow-tooltip />
         <el-table-column label="计划工时(h)" width="110" align="center">
           <template #default="{ row }">{{ formatHours(row.planHours) }}</template>
         </el-table-column>
         <el-table-column label="实际工时(h)" width="110" align="center">
           <template #default="{ row }">{{ formatHours(row.actualHours) }}</template>
-        </el-table-column>
-        <el-table-column label="准备工时(h)" width="110" align="center">
-          <template #default="{ row }">{{ formatHours(row.setupHours) }}</template>
-        </el-table-column>
-        <el-table-column label="进度" width="110" align="center">
-          <template #default="{ row }">{{ formatPercent(row.progress) }}</template>
-        </el-table-column>
-        <el-table-column label="工时偏差" width="110" align="center">
-          <template #default="{ row }">
-            <span :class="Math.abs(numberValue(row.deviation)) > 20 ? 'danger-text' : 'success-text'">
-              {{ formatDeviation(row.deviation) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="质量结果" width="110" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="hasText(row.qualityResult)" :type="qualityTagType(row.qualityResult)">
-              {{ qualityLabel(row.qualityResult) }}
-            </el-tag>
-            <span v-else>-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="误工开始" min-width="170" align="center">
-          <template #default="{ row }">{{ formatDateTime(row.delayStartTime) }}</template>
-        </el-table-column>
-        <el-table-column label="误工结束" min-width="170" align="center">
-          <template #default="{ row }">{{ formatDateTime(row.delayEndTime) }}</template>
-        </el-table-column>
-        <el-table-column label="预计完成" min-width="170" align="center">
-          <template #default="{ row }">{{ formatDateTime(row.estimatedCompletion) }}</template>
-        </el-table-column>
-        <el-table-column label="图片" width="90" align="center">
-          <template #default="{ row }">{{ imageCountLabel(row.imageUrls) }}</template>
         </el-table-column>
         <el-table-column label="报工时间" min-width="170" align="center">
           <template #default="{ row }">{{ formatDateTime(row.reportTime) }}</template>
@@ -136,18 +137,23 @@
       </el-table>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" title="工序报工" width="720px" append-to-body destroy-on-close>
+    <el-dialog v-model="dialogVisible" title="工序报工" width="760px" append-to-body destroy-on-close>
       <el-form ref="reportFormRef" :model="reportForm" :rules="reportRules" label-width="110px">
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="报工类型" prop="reportType">
+            <el-form-item label="事件类型" prop="reportType">
               <el-select v-model="reportForm.reportType" style="width: 100%" @change="syncReportTypeDefaults">
-                <el-option v-for="item in editableReportTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option
+                  v-for="item in reportTypeOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="生产订单" prop="orderRef">
+            <el-form-item label="工序节点" prop="orderRef">
               <el-select
                 v-model="reportForm.orderRef"
                 filterable
@@ -155,31 +161,57 @@
                 reserve-keyword
                 clearable
                 style="width: 100%"
-                placeholder="请输入订单号搜索"
+                placeholder="请输入工序节点搜索"
                 :remote-method="loadOrderOptions"
                 :loading="orderLoading"
                 @change="handleOrderChange"
               >
-                <el-option v-for="item in orderOptions" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option
+                  v-for="item in orderOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
               </el-select>
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="计划工时(h)">
-              <el-input :model-value="formatHours(reportForm.planHours)" readonly placeholder="选择生产订单后自动带出" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="机台/资源">
-              <el-input v-model="reportForm.resource" placeholder="请输入机台或资源名称" />
-            </el-form-item>
-          </el-col>
-        </el-row>
+        <div class="info-panel">
+          <div class="info-grid">
+            <div class="info-item">
+              <span class="info-label">零件</span>
+              <span class="info-value">{{ reportForm.partCode || '-' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">工序</span>
+              <span class="info-value">{{ reportForm.processName || '-' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">排产状态</span>
+              <span class="info-value">{{ scheduleStatusLabel(reportForm.operationplanStatus) }}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">当前状态</span>
+              <span class="info-value">{{ operationStatusLabel(reportForm.operationStatus) }}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">计划资源</span>
+              <span class="info-value">{{ reportForm.scheduledResource || '-' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">计划工时</span>
+              <span class="info-value">{{ formatHours(reportForm.planHours) }}</span>
+            </div>
+          </div>
+        </div>
 
         <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="设备资源">
+              <el-input v-model="reportForm.resource" placeholder="默认带出排产资源，可按现场情况调整" />
+            </el-form-item>
+          </el-col>
           <el-col :span="12">
             <el-form-item label="操作人员">
               <el-input v-model="reportForm.operator" placeholder="请输入操作人员" />
@@ -200,7 +232,7 @@
           </el-col>
         </el-row>
 
-        <el-form-item label="完成进度">
+        <el-form-item label="当前进度">
           <div class="progress-editor">
             <el-slider v-model="reportForm.progress" :min="0" :max="100" />
             <span class="progress-value">{{ reportForm.progress }}%</span>
@@ -209,52 +241,30 @@
 
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="误工开始时间">
+            <el-form-item label="开始时间">
               <el-date-picker
                 v-model="reportForm.delayStartTime"
                 type="datetime"
                 value-format="YYYY-MM-DD HH:mm:ss"
                 format="YYYY-MM-DD HH:mm:ss"
                 style="width: 100%"
-                placeholder="请选择误工开始时间"
+                placeholder="请选择开始时间"
               />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="误工结束时间">
+            <el-form-item label="结束时间">
               <el-date-picker
                 v-model="reportForm.delayEndTime"
                 type="datetime"
                 value-format="YYYY-MM-DD HH:mm:ss"
                 format="YYYY-MM-DD HH:mm:ss"
                 style="width: 100%"
-                placeholder="请选择误工结束时间"
+                placeholder="请选择结束时间"
               />
             </el-form-item>
           </el-col>
         </el-row>
-
-        <template v-if="reportForm.reportType === 'complete'">
-          <el-row :gutter="16">
-            <el-col :span="12">
-              <el-form-item label="质量结果">
-                <el-select v-model="reportForm.qualityResult" clearable style="width: 100%" placeholder="请选择质量结果">
-                  <el-option label="合格" value="pass" />
-                  <el-option label="不合格" value="fail" />
-                  <el-option label="返工" value="rework" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="实际余量">
-                <el-input-number v-model="reportForm.partMarginActual" :min="0" :step="0.01" style="width: 100%" />
-              </el-form-item>
-            </el-col>
-          </el-row>
-          <el-form-item label="实际硬度">
-            <el-input-number v-model="reportForm.materialHardnessActual" :min="0" :step="0.01" style="width: 100%" />
-          </el-form-item>
-        </template>
 
         <el-form-item v-if="reportForm.reportType === 'progress'" label="预计完成">
           <el-date-picker
@@ -268,10 +278,10 @@
         </el-form-item>
 
         <el-form-item label="备注">
-          <el-input v-model="reportForm.remark" type="textarea" :rows="3" placeholder="补充加工参数、异常说明等信息" />
+          <el-input v-model="reportForm.remark" type="textarea" :rows="3" placeholder="补充现场执行说明、异常描述等信息" />
         </el-form-item>
 
-        <el-form-item label="上传图片">
+        <el-form-item label="现场图片">
           <ImageUpload v-model="reportForm.imageUrls" :limit="6" />
         </el-form-item>
       </el-form>
@@ -279,43 +289,48 @@
       <template #footer>
         <div class="dialog-footer">
           <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="submitReport" v-hasPermi="['production:procedureWorkReport:add']">
+          <el-button
+            type="primary"
+            :loading="saving"
+            @click="submitReport"
+            v-hasPermi="['production:procedureWorkReport:add']"
+          >
             提交报工
           </el-button>
         </div>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="detailVisible" title="报工详情" width="900px" append-to-body destroy-on-close>
+    <el-dialog v-model="detailVisible" title="报工详情" width="920px" append-to-body destroy-on-close>
       <div v-loading="detailLoading">
         <el-descriptions :column="2" border class="detail-descriptions">
           <el-descriptions-item label="编号">{{ detailForm.id ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="报工类型">{{ reportTypeLabel(detailForm.reportType) }}</el-descriptions-item>
-          <el-descriptions-item label="生产订单">{{ detailForm.orderRef || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="机台/资源">{{ detailForm.resource || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="事件类型">{{ reportTypeLabel(detailForm.reportType) }}</el-descriptions-item>
+          <el-descriptions-item label="工序节点">{{ detailForm.orderRef || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="零件">{{ detailForm.partCode || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="工序">{{ detailForm.processName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="排产状态">{{ scheduleStatusLabel(detailForm.operationplanStatus) }}</el-descriptions-item>
+          <el-descriptions-item label="当前状态">
+            <el-tag :type="operationStatusTagType(detailForm.operationStatus)">
+              {{ operationStatusLabel(detailForm.operationStatus) }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="计划资源">{{ detailForm.scheduledResource || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="现场资源">{{ detailForm.resource || '-' }}</el-descriptions-item>
           <el-descriptions-item label="操作人员">{{ detailForm.operator || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="报工时间">{{ formatDateTime(detailForm.reportTime) }}</el-descriptions-item>
           <el-descriptions-item label="计划工时(h)">{{ formatHours(detailForm.planHours) }}</el-descriptions-item>
           <el-descriptions-item label="实际工时(h)">{{ formatHours(detailForm.actualHours) }}</el-descriptions-item>
           <el-descriptions-item label="准备工时(h)">{{ formatHours(detailForm.setupHours) }}</el-descriptions-item>
-          <el-descriptions-item label="完成进度">{{ formatPercent(detailForm.progress) }}</el-descriptions-item>
-          <el-descriptions-item label="工时偏差">{{ formatDeviation(detailForm.deviation) }}</el-descriptions-item>
-          <el-descriptions-item label="质量结果">
-            <template v-if="hasText(detailForm.qualityResult)">
-              <el-tag :type="qualityTagType(detailForm.qualityResult)">
-                {{ qualityLabel(detailForm.qualityResult) }}
-              </el-tag>
-            </template>
-            <span v-else>-</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="误工开始">{{ formatDateTime(detailForm.delayStartTime) }}</el-descriptions-item>
-          <el-descriptions-item label="误工结束">{{ formatDateTime(detailForm.delayEndTime) }}</el-descriptions-item>
+          <el-descriptions-item label="当前进度">{{ formatPercent(detailForm.progress) }}</el-descriptions-item>
+          <el-descriptions-item label="计划开始">{{ formatDateTime(detailForm.startTime) }}</el-descriptions-item>
+          <el-descriptions-item label="计划结束">{{ formatDateTime(detailForm.endTime) }}</el-descriptions-item>
+          <el-descriptions-item label="开始时间">{{ formatDateTime(detailForm.delayStartTime) }}</el-descriptions-item>
+          <el-descriptions-item label="结束时间">{{ formatDateTime(detailForm.delayEndTime) }}</el-descriptions-item>
           <el-descriptions-item label="预计完成">{{ formatDateTime(detailForm.estimatedCompletion) }}</el-descriptions-item>
-          <el-descriptions-item label="实际余量">{{ formatDetailNumber(detailForm.partMarginActual, 3) }}</el-descriptions-item>
-          <el-descriptions-item label="实际硬度">{{ formatDetailNumber(detailForm.materialHardnessActual, 3) }}</el-descriptions-item>
+          <el-descriptions-item label="报工时间">{{ formatDateTime(detailForm.reportTime) }}</el-descriptions-item>
           <el-descriptions-item label="图片数量">{{ imageCountLabel(detailForm.imageUrls) }}</el-descriptions-item>
           <el-descriptions-item label="备注" :span="2">{{ detailForm.remark || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="上传图片" :span="2">
+          <el-descriptions-item label="现场图片" :span="2">
             <div v-if="detailImageUrls.length" class="detail-image-list">
               <el-image
                 v-for="item in detailImageUrls"
@@ -342,7 +357,7 @@
 </template>
 
 <script setup name="ProcedureWorkReport">
-import { computed, getCurrentInstance, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
 import useUserStore from '@/store/modules/user'
@@ -354,7 +369,6 @@ import {
   listProcedureWorkReportOrders
 } from '@/api/production/procedureWorkReport'
 
-const { proxy } = getCurrentInstance()
 const userStore = useUserStore()
 
 const loading = ref(false)
@@ -370,9 +384,9 @@ const detailForm = ref(createEmptyDetailForm())
 const baseUrl = import.meta.env.VITE_APP_BASE_API
 
 const filters = reactive({
-  orderRef: '',
-  resource: '',
-  reportType: ''
+  keyword: '',
+  reportType: '',
+  operationStatus: ''
 })
 
 const reportTypeOptions = [
@@ -382,32 +396,46 @@ const reportTypeOptions = [
   { label: '暂停', value: 'pause' }
 ]
 
-const editableReportTypeOptions = reportTypeOptions.filter((item) => item.value !== 'pause')
+const operationStatusOptions = [
+  { label: '已排未开工', value: 'scheduled' },
+  { label: '执行中', value: 'running' },
+  { label: '暂停中', value: 'paused' },
+  { label: '已完成', value: 'completed' },
+  { label: '已关闭', value: 'closed' },
+  { label: '待处理', value: 'pending' }
+]
 
 const reportForm = reactive(createEmptyReportForm())
 
 const reportRules = {
-  reportType: [{ required: true, message: '报工类型不能为空', trigger: 'change' }],
-  orderRef: [{ required: true, message: '生产订单不能为空', trigger: 'change' }]
+  reportType: [{ required: true, message: '事件类型不能为空', trigger: 'change' }],
+  orderRef: [{ required: true, message: '工序节点不能为空', trigger: 'change' }]
 }
 
 function createEmptyReportForm() {
   return {
-    reportType: 'complete',
+    reportType: 'progress',
     orderRef: '',
+    operationName: '',
+    partCode: '',
+    processName: '',
+    operationplanStatus: '',
+    operationStatus: '',
+    scheduledResource: '',
     resource: '',
     operator: userStore.nickName || userStore.name || '',
     planHours: undefined,
-    actualHours: undefined,
-    setupHours: undefined,
-    progress: 100,
+    quantity: undefined,
+    quantityCompleted: undefined,
+    progress: 0,
+    startTime: '',
+    endTime: '',
     delayStartTime: '',
     delayEndTime: '',
-    qualityResult: '',
-    partMarginActual: undefined,
-    materialHardnessActual: undefined,
     imageUrls: '',
     estimatedCompletion: '',
+    actualHours: undefined,
+    setupHours: undefined,
     remark: ''
   }
 }
@@ -429,41 +457,38 @@ function numberValue(value, fallback = 0) {
   return Number.isFinite(numericValue) ? numericValue : fallback
 }
 
-function normalizeReportType(value) {
-  const normalized = String(value ?? '').trim().toLowerCase()
-  if (normalized === 'start') return 'start'
-  if (normalized === 'progress') return 'progress'
-  if (normalized === 'complete') return 'complete'
-  if (normalized === 'pause') return 'pause'
-  return 'progress'
-}
-
 function normalizeReport(row) {
   return {
     id: row.id,
-    reportType: normalizeReportType(row.reportType ?? row.report_type),
+    reportType: trimText(row.reportType ?? row.report_type).toLowerCase(),
     orderRef: row.orderRef ?? row.order_ref ?? '',
+    operationName: row.operationName ?? row.operation_name ?? '',
+    partCode: row.partCode ?? row.part_code ?? '',
+    processName: row.processName ?? row.process_name ?? '',
+    operationplanStatus: row.operationplanStatus ?? row.operationplan_status ?? '',
+    operationStatus: row.operationStatus ?? row.operation_status ?? '',
+    scheduledResource: row.scheduledResource ?? row.scheduled_resource ?? '',
     resource: row.resource ?? '',
     operator: row.operator ?? '',
     planHours: row.planHours ?? row.plan_hours,
     actualHours: row.actualHours ?? row.actual_hours,
     setupHours: row.setupHours ?? row.setup_hours,
     progress: numberValue(row.progress, 0),
-    deviation: row.deviation,
+    quantity: row.quantity,
+    quantityCompleted: row.quantityCompleted ?? row.quantity_completed,
+    startTime: row.startTime ?? row.start_time,
+    endTime: row.endTime ?? row.end_time,
     delayStartTime: row.delayStartTime ?? row.delay_start_time,
     delayEndTime: row.delayEndTime ?? row.delay_end_time,
-    qualityResult: row.qualityResult ?? row.quality_result ?? '',
-    partMarginActual: row.partMarginActual ?? row.part_margin_actual,
-    materialHardnessActual: row.materialHardnessActual ?? row.material_hardness_actual,
-    imageUrls: row.imageUrls ?? row.image_urls ?? '',
     estimatedCompletion: row.estimatedCompletion ?? row.estimated_completion,
+    imageUrls: row.imageUrls ?? row.image_urls ?? '',
     remark: row.remark ?? '',
     reportTime: row.reportTime ?? row.report_time ?? row.createdAt ?? row.created_at
   }
 }
 
 function reportTypeLabel(type) {
-  return reportTypeOptions.find((item) => item.value === normalizeReportType(type))?.label || '报工'
+  return reportTypeOptions.find((item) => item.value === trimText(type).toLowerCase())?.label || '报工'
 }
 
 function reportTypeTagType(type) {
@@ -472,23 +497,47 @@ function reportTypeTagType(type) {
     progress: 'warning',
     complete: 'success',
     pause: 'info'
-  }[normalizeReportType(type)] || 'info'
+  }[trimText(type).toLowerCase()] || 'info'
 }
 
-function qualityLabel(value) {
-  return {
-    pass: '合格',
-    fail: '不合格',
-    rework: '返工'
-  }[trimText(value)] || trimText(value)
+function operationStatusLabel(value) {
+  return (
+    {
+      scheduled: '已排未开工',
+      approved: '已批准',
+      running: '执行中',
+      paused: '暂停中',
+      completed: '已完成',
+      closed: '已关闭',
+      pending: '待处理'
+    }[trimText(value).toLowerCase()] || '-'
+  )
 }
 
-function qualityTagType(value) {
-  return {
-    pass: 'success',
-    fail: 'danger',
-    rework: 'warning'
-  }[trimText(value)] || 'info'
+function operationStatusTagType(value) {
+  return (
+    {
+      scheduled: 'primary',
+      approved: 'warning',
+      running: 'success',
+      paused: 'info',
+      completed: 'success',
+      closed: 'danger',
+      pending: ''
+    }[trimText(value).toLowerCase()] || ''
+  )
+}
+
+function scheduleStatusLabel(value) {
+  return (
+    {
+      proposed: '待排',
+      approved: '已批准',
+      confirmed: '已确认',
+      completed: '已完成',
+      closed: '已关闭'
+    }[trimText(value).toLowerCase()] || '-'
+  )
 }
 
 function formatHours(value) {
@@ -499,23 +548,13 @@ function formatPercent(value) {
   return value == null || value === '' ? '-' : `${numberValue(value)}%`
 }
 
-function formatDeviation(value) {
-  if (value == null || value === '') return '-'
-  const normalized = Math.round(numberValue(value) * 10) / 10
-  return `${normalized > 0 ? '+' : ''}${normalized}%`
-}
-
 function formatDateTime(value) {
   return value ? parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') || '-' : '-'
 }
 
-function formatDetailNumber(value, precision = 1) {
-  return value == null || value === '' ? '-' : numberValue(value).toFixed(precision)
-}
-
 function imageCountLabel(value) {
   if (!hasText(value)) return '-'
-  return `${String(value).split(',').filter((item) => item.trim()).length}张`
+  return `${String(value).split(',').filter((item) => item.trim()).length} 张`
 }
 
 function buildFileUrl(value) {
@@ -546,36 +585,40 @@ function isToday(value) {
   )
 }
 
+const latestOperationRows = computed(() => {
+  const map = new Map()
+  reportRows.value.forEach((item) => {
+    if (!hasText(item.orderRef)) return
+    if (!map.has(item.orderRef)) {
+      map.set(item.orderRef, item)
+    }
+  })
+  return Array.from(map.values())
+})
+
 const filteredReports = computed(() =>
   reportRows.value.filter((item) => {
-    const orderMatched =
-      !hasText(filters.orderRef) ||
-      trimText(item.orderRef).toLowerCase().includes(trimText(filters.orderRef).toLowerCase())
-    const resourceMatched =
-      !hasText(filters.resource) ||
-      trimText(item.resource).toLowerCase().includes(trimText(filters.resource).toLowerCase())
+    const keyword = trimText(filters.keyword).toLowerCase()
+    const keywordMatched =
+      !keyword ||
+      [
+        item.orderRef,
+        item.partCode,
+        item.processName,
+        item.resource,
+        item.scheduledResource
+      ].some((value) => trimText(value).toLowerCase().includes(keyword))
     const typeMatched = !hasText(filters.reportType) || item.reportType === filters.reportType
-    return orderMatched && resourceMatched && typeMatched
+    const statusMatched =
+      !hasText(filters.operationStatus) || trimText(item.operationStatus).toLowerCase() === filters.operationStatus
+    return keywordMatched && typeMatched && statusMatched
   })
 )
 
-const todayReports = computed(() => reportRows.value.filter((item) => isToday(item.reportTime)))
-const todayCount = computed(() => todayReports.value.length)
-const todayCompleted = computed(() => todayReports.value.filter((item) => item.reportType === 'complete').length)
-const todayHours = computed(() =>
-  todayReports.value.reduce((sum, item) => sum + numberValue(item.actualHours), 0).toFixed(1)
-)
-const deviationReports = computed(() =>
-  reportRows.value.filter((item) => item.deviation !== null && item.deviation !== undefined && item.deviation !== '')
-)
-const deviationRateNumeric = computed(() => {
-  if (!deviationReports.value.length) return 0
-  const average =
-    deviationReports.value.reduce((sum, item) => sum + numberValue(item.deviation), 0) /
-    deviationReports.value.length
-  return Math.round(average * 10) / 10
-})
-const deviationRate = computed(() => `${deviationRateNumeric.value > 0 ? '+' : ''}${deviationRateNumeric.value}%`)
+const todayCount = computed(() => reportRows.value.filter((item) => isToday(item.reportTime)).length)
+const runningCount = computed(() => latestOperationRows.value.filter((item) => item.operationStatus === 'running').length)
+const pausedCount = computed(() => latestOperationRows.value.filter((item) => item.operationStatus === 'paused').length)
+const completedCount = computed(() => latestOperationRows.value.filter((item) => item.operationStatus === 'completed').length)
 const detailImageUrls = computed(() => splitImageUrls(detailForm.value.imageUrls))
 
 async function loadReports() {
@@ -595,8 +638,19 @@ async function loadOrderOptions(query = '') {
     const rows = response.rows || []
     orderOptions.value = rows.map((item) => ({
       value: item.reference,
-      label: `${item.reference} - ${item.operation || item.item || item.status || ''}`,
-      planHours: item.planHours ?? item.plan_hours
+      label: `${item.reference} / ${item.partCode || '-'} / ${item.processName || '-'}`,
+      operationName: item.operationName || '',
+      partCode: item.partCode || '',
+      processName: item.processName || '',
+      operationplanStatus: item.operationplanStatus || '',
+      operationStatus: item.operationStatus || '',
+      scheduledResource: item.scheduledResource || '',
+      planHours: item.planHours,
+      quantity: item.quantity,
+      quantityCompleted: item.quantityCompleted,
+      progress: numberValue(item.progress, 0),
+      startTime: item.startTime || '',
+      endTime: item.endTime || ''
     }))
   } finally {
     orderLoading.value = false
@@ -608,9 +662,9 @@ async function loadData() {
 }
 
 function resetFilters() {
-  filters.orderRef = ''
-  filters.resource = ''
+  filters.keyword = ''
   filters.reportType = ''
+  filters.operationStatus = ''
 }
 
 function resetReportForm() {
@@ -619,7 +673,37 @@ function resetReportForm() {
 
 function handleOrderChange(value) {
   const matched = orderOptions.value.find((item) => item.value === value)
-  reportForm.planHours = matched?.planHours ?? undefined
+  if (!matched) {
+    reportForm.operationName = ''
+    reportForm.partCode = ''
+    reportForm.processName = ''
+    reportForm.operationplanStatus = ''
+    reportForm.operationStatus = ''
+    reportForm.scheduledResource = ''
+    reportForm.planHours = undefined
+    reportForm.quantity = undefined
+    reportForm.quantityCompleted = undefined
+    reportForm.startTime = ''
+    reportForm.endTime = ''
+    return
+  }
+  reportForm.operationName = matched?.operationName || ''
+  reportForm.partCode = matched?.partCode || ''
+  reportForm.processName = matched?.processName || ''
+  reportForm.operationplanStatus = matched?.operationplanStatus || ''
+  reportForm.operationStatus = matched?.operationStatus || ''
+  reportForm.scheduledResource = matched?.scheduledResource || ''
+  reportForm.planHours = matched?.planHours
+  reportForm.quantity = matched?.quantity
+  reportForm.quantityCompleted = matched?.quantityCompleted
+  reportForm.startTime = matched?.startTime || ''
+  reportForm.endTime = matched?.endTime || ''
+  if (!hasText(reportForm.resource)) {
+    reportForm.resource = matched?.scheduledResource || ''
+  }
+  if (reportForm.reportType === 'progress' && numberValue(reportForm.progress, 0) === 0) {
+    reportForm.progress = numberValue(matched?.progress, 0)
+  }
 }
 
 function syncReportTypeDefaults() {
@@ -630,19 +714,18 @@ function syncReportTypeDefaults() {
   }
   if (reportForm.reportType === 'start') {
     reportForm.progress = 0
+    reportForm.estimatedCompletion = ''
+    return
   }
-  reportForm.qualityResult = ''
-  reportForm.partMarginActual = undefined
-  reportForm.materialHardnessActual = undefined
+  if (reportForm.reportType === 'pause') {
+    reportForm.progress = Math.min(numberValue(reportForm.progress, 0), 99)
+  }
 }
 
-function openReportDialog() {
+async function openReportDialog() {
   resetReportForm()
-  reportForm.orderRef = trimText(filters.orderRef)
-  reportForm.resource = trimText(filters.resource)
   reportForm.operator = userStore.nickName || userStore.name || ''
-  handleOrderChange(reportForm.orderRef)
-  syncReportTypeDefaults()
+  await loadOrderOptions('')
   dialogVisible.value = true
 }
 
@@ -680,10 +763,6 @@ async function submitReport() {
       progress: numberValue(reportForm.progress, reportForm.reportType === 'complete' ? 100 : 0),
       delayStartTime: trimText(reportForm.delayStartTime) || null,
       delayEndTime: trimText(reportForm.delayEndTime) || null,
-      qualityResult: reportForm.reportType === 'complete' ? trimText(reportForm.qualityResult) || null : null,
-      partMarginActual: reportForm.reportType === 'complete' ? reportForm.partMarginActual ?? null : null,
-      materialHardnessActual:
-        reportForm.reportType === 'complete' ? reportForm.materialHardnessActual ?? null : null,
       imageUrls: trimText(reportForm.imageUrls) || null,
       estimatedCompletion:
         reportForm.reportType === 'progress' ? trimText(reportForm.estimatedCompletion) || null : null,
@@ -691,7 +770,7 @@ async function submitReport() {
     })
     ElMessage.success('报工提交成功')
     dialogVisible.value = false
-    await loadReports()
+    await loadData()
   } finally {
     saving.value = false
   }
@@ -702,7 +781,7 @@ async function handleDelete(row) {
     await ElMessageBox.confirm(`确认删除报工记录 #${row.id} 吗？`, '提示', { type: 'warning' })
     await delProcedureWorkReport(row.id)
     ElMessage.success('删除成功')
-    await loadReports()
+    await loadData()
   } catch (error) {}
 }
 
@@ -792,12 +871,35 @@ onMounted(() => {
   width: 100%;
 }
 
-.danger-text {
-  color: #f5222d;
+.info-panel {
+  margin-bottom: 18px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid var(--el-border-color-lighter);
 }
 
-.success-text {
-  color: #52c41a;
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.info-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.info-value {
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+  word-break: break-all;
 }
 
 .progress-editor {
@@ -836,6 +938,10 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
+  .info-grid {
+    grid-template-columns: 1fr;
+  }
+
   .progress-editor {
     flex-direction: column;
     align-items: stretch;
