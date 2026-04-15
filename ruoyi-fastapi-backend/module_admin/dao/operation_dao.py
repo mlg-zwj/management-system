@@ -32,6 +32,14 @@ class OperationDao:
         ).scalars().first()
 
     @classmethod
+    async def get_operation_by_name_any(cls, db: AsyncSession, operation_name: str) -> Operation | None:
+        if not operation_name:
+            return None
+        return (
+            await db.execute(select(Operation).where(Operation.operation_name == operation_name).order_by(Operation.id.desc()))
+        ).scalars().first()
+
+    @classmethod
     async def get_operation_list(
         cls, db: AsyncSession, query_object: OperationPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

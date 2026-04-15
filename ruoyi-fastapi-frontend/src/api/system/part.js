@@ -17,6 +17,14 @@ export function getPart(partId) {
   })
 }
 
+// 查询零件关联工序及程序单校验结果
+export function getPartProcessOperations(partId) {
+  return request({
+    url: '/system/part/' + partId + '/operations',
+    method: 'get'
+  })
+}
+
 // 新增零件
 export function addPart(data) {
   return request({
@@ -43,47 +51,16 @@ export function delPart(partId) {
   })
 }
 
-// 导入零件Excel
-export function importPart(file, moldId) {
+// 导入零件 JSON
+export function importPartJson(file) {
   const formData = new FormData()
   formData.append('file', file)
-  formData.append('mold_id', moldId)
   return request({
-    url: '/system/part/import',
+    url: '/system/part/import-json',
     method: 'post',
     data: formData,
     headers: {
       'Content-Type': 'multipart/form-data'
     }
-  })
-}
-
-export function listPartNcRequirements(partId) {
-  return request({
-    url: '/system/part/' + partId + '/ncRequirements',
-    method: 'get'
-  })
-}
-
-export function addPartNcRequirement(data) {
-  return request({
-    url: '/system/part/ncRequirement',
-    method: 'post',
-    data
-  })
-}
-
-export function updatePartNcRequirement(data) {
-  return request({
-    url: '/system/part/ncRequirement',
-    method: 'put',
-    data
-  })
-}
-
-export function delPartNcRequirement(ids) {
-  return request({
-    url: '/system/part/ncRequirement/' + ids,
-    method: 'delete'
   })
 }

@@ -13,6 +13,14 @@ class MoldDao:
         return (await db.execute(select(Mold).where(Mold.id == mold_id))).scalars().first()
 
     @classmethod
+    async def get_mold_by_mold_no(cls, db: AsyncSession, mold_no: str) -> Mold | None:
+        if not mold_no:
+            return None
+        return (
+            await db.execute(select(Mold).where(Mold.mold_no == mold_no, Mold.is_deleted == 0))
+        ).scalars().first()
+
+    @classmethod
     async def get_mold_list_by_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Mold]:
         if not mold_ids:
             return []

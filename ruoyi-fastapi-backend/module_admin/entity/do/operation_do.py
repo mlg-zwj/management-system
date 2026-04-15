@@ -23,6 +23,12 @@ class Operation(Base):
     requires_program_sheet = Column(
         SmallInteger, nullable=True, default=0, comment='是否要求程序单（0否 1是）'
     )
+    supports_face_detail = Column(
+        SmallInteger, nullable=True, default=0, comment='是否支持按面配置（0否 1是）'
+    )
+    requires_face_detail = Column(
+        SmallInteger, nullable=True, default=0, comment='是否必须按面配置（0否 1是）'
+    )
     program_sheet_type = Column(
         String(30), nullable=True, comment='程序单类型（nc_program / edm_program / wire_program / operation_sheet）'
     )

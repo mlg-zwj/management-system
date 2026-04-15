@@ -86,6 +86,7 @@
           <el-tag v-else-if="scope.row.status === 'machining' || scope.row.status === '1' || scope.row.status === 1 || scope.row.status === '加工中'" type="warning">加工中</el-tag>
           <el-tag v-else-if="scope.row.status === 'assembling' || scope.row.status === '2' || scope.row.status === 2 || scope.row.status === '组装中'" type="info">组装中</el-tag>
           <el-tag v-else-if="scope.row.status === 'completed' || scope.row.status === '3' || scope.row.status === 3 || scope.row.status === '已完成'" type="success">已完成</el-tag>
+          <el-tag v-else-if="scope.row.status === 'missing_program'" type="danger">缺程序单</el-tag>
           <el-tag v-else type="info">{{ scope.row.status }}</el-tag>
         </template>
       </el-table-column>

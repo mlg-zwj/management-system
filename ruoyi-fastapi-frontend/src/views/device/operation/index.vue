@@ -49,6 +49,13 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="按面模式" align="center" min-width="110">
+        <template #default="scope">
+          <el-tag :type="formatFaceDetailModeType(scope.row.faceDetailMode)">
+            {{ formatFaceDetailMode(scope.row.faceDetailMode) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="程序单类型" align="center" prop="programSheetType" min-width="130">
         <template #default="scope">
           <span>{{ formatProgramSheetType(scope.row.programSheetType) }}</span>
@@ -150,6 +157,15 @@
               <el-select v-model="form.programCheckMode" clearable :disabled="form.requiresProgramSheet !== 1" style="width: 100%">
                 <el-option label="按需求编码校验" value="by_requirement" />
                 <el-option label="按工序类型校验" value="by_operation_type" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="按面模式" prop="faceDetailMode">
+              <el-select v-model="form.faceDetailMode" style="width: 100%">
+                <el-option label="不拆面" value="none" />
+                <el-option label="可拆面" value="optional" />
+                <el-option label="必须拆面" value="required" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -255,6 +271,9 @@ function newForm() {
     requiresProgramSheet: 0,
     programSheetType: undefined,
     programCheckMode: undefined,
+    faceDetailMode: "none",
+    supportsFaceDetail: 0,
+    requiresFaceDetail: 0,
     qualityStd: undefined,
     description: undefined,
   };
@@ -300,8 +319,11 @@ function normalize(src = {}) {
     workstation: src.workstation,
     equipmentCode: src.equipmentCode ?? src.equipment_code,
     requiresProgramSheet: num(src.requiresProgramSheet ?? src.requires_program_sheet) ?? 0,
+    supportsFaceDetail: num(src.supportsFaceDetail ?? src.supports_face_detail) ?? 0,
+    requiresFaceDetail: num(src.requiresFaceDetail ?? src.requires_face_detail) ?? 0,
     programSheetType: src.programSheetType ?? src.program_sheet_type,
     programCheckMode: src.programCheckMode ?? src.program_check_mode,
+    faceDetailMode: resolveFaceDetailMode(src),
     qualityStd: src.qualityStd ?? src.quality_std,
     description: src.description,
     createdAt: src.createdAt ?? src.created_at,
@@ -342,6 +364,52 @@ function formatProgramCheckMode(value) {
     by_operation_type: "按工序类型校验",
   };
   return mapping[value] || "--";
+}
+
+function resolveFaceDetailMode(src = {}) {
+  const supportsFaceDetail = num(src.supportsFaceDetail ?? src.supports_face_detail) ?? 0;
+  const requiresFaceDetail = num(src.requiresFaceDetail ?? src.requires_face_detail) ?? 0;
+  if (requiresFaceDetail === 1) {
+    return "required";
+  }
+  if (supportsFaceDetail === 1) {
+    return "optional";
+  }
+  return "none";
+}
+
+function applyFaceDetailMode(target) {
+  const mode = target.faceDetailMode || "none";
+  if (mode === "required") {
+    target.supportsFaceDetail = 1;
+    target.requiresFaceDetail = 1;
+    return;
+  }
+  if (mode === "optional") {
+    target.supportsFaceDetail = 1;
+    target.requiresFaceDetail = 0;
+    return;
+  }
+  target.supportsFaceDetail = 0;
+  target.requiresFaceDetail = 0;
+}
+
+function formatFaceDetailMode(value) {
+  const mapping = {
+    none: "不拆面",
+    optional: "可拆面",
+    required: "必须拆面",
+  };
+  return mapping[value] || "不拆面";
+}
+
+function formatFaceDetailModeType(value) {
+  const mapping = {
+    none: "info",
+    optional: "warning",
+    required: "danger",
+  };
+  return mapping[value] || "info";
 }
 
 async function getEquipmentList() {
@@ -428,6 +496,7 @@ function submitForm() {
     form.value.programSheetType = undefined;
     form.value.programCheckMode = undefined;
   }
+  applyFaceDetailMode(form.value);
   operationRef.value?.validate(async (valid) => {
     if (!valid) return;
     const requestFn = form.value.id !== undefined ? updateOperation : addOperation;

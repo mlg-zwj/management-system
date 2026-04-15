@@ -35,8 +35,6 @@ class PartModel(BaseModel):
     quantity: int | None = Field(default=None, description='需求数量')
     completed_quantity: int | None = Field(default=None, description='已完成数量')
     status: str | None = Field(default=None, description='状态：pending/machining/completed')
-    nc_requirement_count: int | None = Field(default=0, description='程序单需求数量')
-    nc_requirement_codes: str | None = Field(default=None, description='程序单需求编码摘要')
     is_deleted: int | None = Field(default=None, description='软删除标记')
     created_by: int | None = Field(default=None, description='创建人')
     updated_by: int | None = Field(default=None, description='更新人')

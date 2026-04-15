@@ -66,6 +66,14 @@ class OperationService:
     def _normalize_program_sheet_fields(operation: OperationModel) -> None:
         requires_program_sheet = int(operation.requires_program_sheet or 0)
         operation.requires_program_sheet = requires_program_sheet
+        supports_face_detail = int(operation.supports_face_detail or 0)
+        requires_face_detail = int(operation.requires_face_detail or 0)
+        if supports_face_detail != 1:
+            requires_face_detail = 0
+        elif requires_face_detail == 1:
+            supports_face_detail = 1
+        operation.supports_face_detail = supports_face_detail
+        operation.requires_face_detail = requires_face_detail
         if requires_program_sheet != 1:
             operation.program_sheet_type = None
             operation.program_check_mode = None

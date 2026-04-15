@@ -137,12 +137,52 @@
               class="operation-panel__alert"
             />
 
-            <el-table v-else v-loading="operationLoading" :data="operationList" border stripe>
+            <el-table
+              v-else
+              ref="operationTableRef"
+              v-loading="operationLoading"
+              :data="operationList"
+              border
+              stripe
+              row-key="operationId"
+              :row-class-name="getOperationRowClassName"
+              @expand-change="handleOperationExpandChange"
+            >
+              <el-table-column type="expand" width="48">
+                <template #default="scope">
+                  <div v-if="hasFaceDetails(scope.row)" class="operation-face-panel">
+                    <el-table :data="getFaceRows(scope.row)" border stripe size="small">
+                      <el-table-column align="center" label="顺序" width="68" prop="sequence" />
+                      <el-table-column align="center" label="面别" width="80" prop="faceCode" />
+                      <el-table-column align="center" label="面名称" min-width="100" prop="faceName" show-overflow-tooltip />
+                      <el-table-column align="center" label="面工时(小时)" width="110">
+                        <template #default="faceScope">
+                          {{ formatHours(faceScope.row.planHours) }}
+                        </template>
+                      </el-table-column>
+                      <el-table-column align="center" label="面预留(小时)" width="118">
+                        <template #default="faceScope">
+                          {{ formatHours(faceScope.row.reserveHours) }}
+                        </template>
+                      </el-table-column>
+                      <el-table-column align="center" label="需求校验" min-width="126">
+                        <template #default="faceScope">
+                          <el-tag :type="getFaceRequirementTagType(faceScope.row, scope.row)" effect="light">
+                            {{ getFaceRequirementLabel(faceScope.row, scope.row) }}
+                          </el-tag>
+                        </template>
+                      </el-table-column>
+                      <el-table-column align="center" label="备注" min-width="140" prop="remark" show-overflow-tooltip />
+                    </el-table>
+                  </div>
+                  <el-empty v-else :description="getFaceEmptyDescription(scope.row)" :image-size="72" />
+                </template>
+              </el-table-column>
               <el-table-column align="center" label="顺序" width="68" prop="sequence" />
               <el-table-column
                 align="center"
                 label="工序编号"
-                width="102"
+                width="160"
                 prop="operationNo"
                 show-overflow-tooltip
                 class-name="operation-code-column"
@@ -165,14 +205,14 @@
                   {{ formatHours(scope.row.reserveHours) }}
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="程序单要求" min-width="160">
+              <el-table-column align="center" label="面明细" width="120" class-name="face-summary-column">
                 <template #default="scope">
-                  <el-tag :type="getProgramRequirementTagType(scope.row)" effect="light">
-                    {{ formatProgramRequirement(scope.row) }}
+                  <el-tag :type="getOperationFaceSummaryTagType(scope.row)" effect="light">
+                    {{ formatOperationFaceSummary(scope.row) }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="需求校验" min-width="170">
+              <el-table-column align="center" label="需求校验" width="122" class-name="requirement-check-column">
                 <template #default="scope">
                   <el-tag :type="getProgramValidationTagType(scope.row)" effect="light">
                     {{ getProgramValidationLabel(scope.row) }}
@@ -186,7 +226,7 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="工作中心/工位" min-width="150" prop="workstation" show-overflow-tooltip />
+              <el-table-column align="center" label="工作中心/工位" width="132" prop="workstation" show-overflow-tooltip />
               <el-table-column align="center" label="是否委外" width="90">
                 <template #default="scope">
                   <el-tag :type="Number(scope.row.isOutsourceable) === 1 ? 'warning' : 'info'" effect="light">
@@ -194,23 +234,24 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="说明" min-width="160" prop="description" show-overflow-tooltip />
-              <el-table-column align="center" fixed="right" label="操作" width="120">
+              <el-table-column align="center" fixed="right" label="操作" width="128">
                 <template #default="scope">
-                  <template v-if="Number(scope.row.requiresProgramSheet || 0) === 1">
-                    <el-button link type="primary" @click="handleEditOperationRequirement(scope.row)">修改</el-button>
+                  <div class="operation-actions">
                     <el-button
+                      v-if="supportsFaceDetail(scope.row)"
                       link
-                      type="danger"
-                      :disabled="!getRequirementRowsForOperation(scope.row).length"
-                      @click="handleDeleteOperationRequirement(scope.row)"
+                      type="primary"
+                      @click="handleOpenFaceDialog(scope.$index)"
                     >
+                      {{ getFaceConfigActionLabel(scope.row) }}
+                    </el-button>
+                    <el-button link type="danger" @click="handleDeleteOperation(scope.$index, scope.row)">
                       删除
                     </el-button>
-                  </template>
-                  <span v-else>-</span>
+                  </div>
                 </template>
               </el-table-column>
+              <el-table-column align="center" label="说明" min-width="260" prop="description" class-name="operation-desc-column" />
             </el-table>
             <el-empty v-if="currentProcessId && !operationLoading && !operationList.length" description="当前工艺路线暂无关联工序" />
           </div>
@@ -413,40 +454,86 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="requirementDialogVisible" title="编辑程序单需求" width="560px" append-to-body @closed="resetRequirementForm">
-      <el-form ref="requirementFormRef" :model="requirementForm" :rules="requirementRules" label-width="100px">
-        <el-form-item label="所属工序">
-          <el-input :model-value="requirementForm.operationLabel" disabled />
-        </el-form-item>
-        <el-form-item label="程序单类型">
-          <el-input :model-value="requirementForm.requirementTypeLabel" disabled />
-        </el-form-item>
-        <el-form-item label="需求编码" prop="requirementCodes">
-          <el-select
-            v-model="requirementForm.requirementCodes"
-            multiple
-            collapse-tags
-            collapse-tags-tooltip
-            placeholder="请选择需求编码"
-            style="width: 100%"
-          >
-            <el-option v-for="item in requirementCodeOptions" :key="item" :label="item" :value="item" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input
-            v-model="requirementForm.remark"
-            type="textarea"
-            :rows="3"
-            maxlength="200"
-            show-word-limit
-            placeholder="请输入备注"
-          />
-        </el-form-item>
-      </el-form>
+    <el-dialog v-model="faceDialogVisible" :title="faceDialogTitle" width="1180px" append-to-body>
+      <div class="face-dialog-tip">
+        配置面明细后，会自动回写该工序的工时和预留时间汇总。
+      </div>
+      <el-row :gutter="10" class="mb8">
+        <el-col :span="1.5">
+          <el-button type="primary" plain icon="Plus" @click="handleAddFaceRow">添加面</el-button>
+        </el-col>
+      </el-row>
+      <el-table :data="faceFormList" border max-height="360" style="width: 100%;">
+        <el-table-column label="顺序" width="70" align="center">
+          <template #default="scope">
+            {{ scope.$index + 1 }}
+          </template>
+        </el-table-column>
+        <el-table-column label="面别" width="120" align="center">
+          <template #default="scope">
+            <el-select
+              v-model="scope.row.faceCode"
+              placeholder="面别"
+              style="width: 100%"
+              @change="handleFaceCodeChange(scope.row)"
+            >
+              <el-option v-for="item in requirementCodeOptions" :key="item" :label="item" :value="item" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="面名称" min-width="120">
+          <template #default="scope">
+            <el-input v-model="scope.row.faceName" placeholder="例如 A面" />
+          </template>
+        </el-table-column>
+        <el-table-column label="工时(小时)" width="150" align="center">
+          <template #default="scope">
+            <el-input-number
+              v-model="scope.row.planHours"
+              :precision="2"
+              :min="0"
+              :step="0.5"
+              size="small"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="预留时间(小时)" width="170" align="center">
+          <template #default="scope">
+            <el-input-number
+              v-model="scope.row.reserveHours"
+              :precision="2"
+              :min="0"
+              :step="0.5"
+              size="small"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="需求校验" width="90" align="center">
+          <template #default="scope">
+            <el-checkbox v-model="scope.row.requiresProgramSheet" :true-label="1" :false-label="0" />
+          </template>
+        </el-table-column>
+        <el-table-column label="需求编码" width="140" align="center">
+          <template #default="scope">
+            <el-input v-model="scope.row.programRequirementCode" placeholder="A / B / C" />
+          </template>
+        </el-table-column>
+        <el-table-column label="备注" min-width="140">
+          <template #default="scope">
+            <el-input v-model="scope.row.remark" placeholder="备注" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="90" align="center">
+          <template #default="scope">
+            <el-button link type="danger" icon="Delete" @click="handleRemoveFaceRow(scope.$index)" />
+          </template>
+        </el-table-column>
+      </el-table>
       <template #footer>
-        <el-button @click="requirementDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="requirementSubmitting" @click="submitRequirementForm">确定</el-button>
+        <el-button @click="faceDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="faceSubmitting" @click="submitFaceDialog">保存</el-button>
       </template>
     </el-dialog>
 
@@ -552,9 +639,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { parseTime } from '@/utils/ruoyi'
-import { addPartNcRequirement, delPartNcRequirement, getPart, listPartNcRequirements, updatePart } from '@/api/system/part'
+import { getPart, getPartProcessOperations, updatePart } from '@/api/system/part'
 import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
-import { getProcessOperations, listProcess } from '@/api/system/process'
+import { listProcess, updateProcessOperations } from '@/api/system/process'
 import { listMold } from '@/api/system/mold'
 import { listMaterial } from '@/api/master/material'
 
@@ -566,7 +653,7 @@ const part = ref({})
 const activeTab = ref('operation')
 const bomList = ref([])
 const operationList = ref([])
-const ncRequirementList = ref([])
+const operationTableRef = ref()
 const materialOptions = ref([])
 const operationLoading = ref(false)
 const moldOptions = ref([])
@@ -574,11 +661,12 @@ const processOptions = ref([])
 const partEditVisible = ref(false)
 const partEditRef = ref()
 const partEditForm = ref(newPartEditForm())
-const requirementDialogVisible = ref(false)
-const requirementSubmitting = ref(false)
-const requirementFormRef = ref()
-const requirementForm = ref(newRequirementForm())
 const requirementCodeOptions = ['A', 'B', 'C', 'D', 'E', 'F']
+const faceDialogVisible = ref(false)
+const faceDialogTitle = ref('')
+const faceDialogOperationIndex = ref(-1)
+const faceFormList = ref([])
+const faceSubmitting = ref(false)
 
 const PART_STATUS_META = {
   pending: { label: '待加工', tagType: 'info' },
@@ -594,16 +682,7 @@ const bomFormRef = ref()
 const bomForm = ref(newBomForm())
 
 const resolvedPartStatus = computed(() => {
-  const rawStatus = part.value?.status || 'pending'
-  if (rawStatus === 'missing_program') {
-    return rawStatus
-  }
-  const requirementCount = num(part.value?.ncRequirementCount ?? part.value?.nc_requirement_count)
-    ?? ((ncRequirementList.value || []).length > 0 ? (ncRequirementList.value || []).length : 0)
-  if (requirementCount > 0) {
-    return 'missing_program'
-  }
-  return rawStatus
+  return part.value?.status || 'pending'
 })
 
 const statusLabel = computed(() => {
@@ -641,10 +720,6 @@ const partEditRules = {
   moldId: [{ required: true, message: '请选择模具', trigger: 'change' }],
   partNo: [{ required: true, message: '请输入零件编号', trigger: 'blur' }],
   partName: [{ required: true, message: '请输入零件名称', trigger: 'blur' }],
-}
-
-const requirementRules = {
-  requirementCodes: [{ required: true, message: '请选择需求编码', trigger: 'change' }],
 }
 
 const selectedEditMoldNo = computed(() => {
@@ -688,18 +763,6 @@ function newPartEditForm() {
     height: undefined,
     quantity: 1,
     status: 'pending',
-  }
-}
-
-function newRequirementForm() {
-  return {
-    operationId: undefined,
-    operationLabel: '',
-    processId: undefined,
-    requirementType: 'nc_program',
-    requirementTypeLabel: 'NC程序单',
-    requirementCodes: [],
-    remark: '',
   }
 }
 
@@ -781,11 +844,6 @@ function resetPartEditForm() {
   partEditForm.value = newPartEditForm()
 }
 
-function resetRequirementForm() {
-  requirementFormRef.value?.resetFields?.()
-  requirementForm.value = newRequirementForm()
-}
-
 function submitPartEditForm() {
   partEditRef.value?.validate(async (valid) => {
     if (!valid) return
@@ -808,6 +866,285 @@ function formatHours(value) {
     return '-'
   }
   return Number(value)
+}
+
+function normalizeFaceRow(face = {}, index = 0) {
+  const faceCode = normalizeRequirementCode(face.faceCode ?? face.face_code)
+  return {
+    id: num(face.id),
+    processOperationId: num(face.processOperationId ?? face.process_operation_id),
+    faceCode,
+    faceName: face.faceName ?? face.face_name ?? (faceCode ? `${faceCode}面` : '-'),
+    sequence: num(face.sequence) ?? index + 1,
+    planHours: num(face.planHours ?? face.plan_hours),
+    reserveHours: num(face.reserveHours ?? face.reserve_hours),
+    requiresProgramSheet: num(face.requiresProgramSheet ?? face.requires_program_sheet) ?? 0,
+    programRequirementCode: normalizeRequirementCode(face.programRequirementCode ?? face.program_requirement_code) ?? faceCode,
+    remark: face.remark,
+  }
+}
+
+function getFaceRows(row = {}) {
+  const faces = Array.isArray(row.faces) ? row.faces : []
+  return faces.map((item, index) => normalizeFaceRow(item, index))
+}
+
+function hasFaceDetails(row = {}) {
+  return getFaceRows(row).length > 0
+}
+
+function resolveFaceDetailMode(row = {}) {
+  if (Number(row.requiresFaceDetail ?? row.requires_face_detail ?? 0) === 1) {
+    return 'required'
+  }
+  if (Number(row.supportsFaceDetail ?? row.supports_face_detail ?? 0) === 1) {
+    return 'optional'
+  }
+  return 'none'
+}
+
+function formatOperationFaceSummary(row = {}) {
+  const faces = getFaceRows(row)
+  if (faces.length) {
+    const labels = faces
+      .map((item) => item.faceName || item.faceCode)
+      .filter(Boolean)
+    return labels.join(' / ')
+  }
+  const mode = resolveFaceDetailMode(row)
+  if (mode === 'required') {
+    return '待配置'
+  }
+  if (mode === 'optional') {
+    return '可拆面'
+  }
+  return '不拆面'
+}
+
+function getOperationFaceSummaryTagType(row = {}) {
+  if (hasFaceDetails(row)) {
+    return 'primary'
+  }
+  const mode = resolveFaceDetailMode(row)
+  if (mode === 'required') {
+    return 'danger'
+  }
+  if (mode === 'optional') {
+    return 'warning'
+  }
+  return 'info'
+}
+
+function supportsFaceDetail(row = {}) {
+  return resolveFaceDetailMode(row) !== 'none'
+}
+
+function getOperationRowClassName({ row }) {
+  return supportsFaceDetail(row) ? '' : 'operation-row--no-expand'
+}
+
+function handleOperationExpandChange(row) {
+  if (supportsFaceDetail(row)) {
+    return
+  }
+  operationTableRef.value?.toggleRowExpansion?.(row, false)
+}
+
+function getFaceConfigActionLabel(row = {}) {
+  if (!supportsFaceDetail(row)) {
+    return '不拆面'
+  }
+  return hasFaceDetails(row) ? '编辑面' : '配置面'
+}
+
+function newFaceForm(faceCode = '') {
+  return {
+    id: undefined,
+    processOperationId: undefined,
+    faceCode,
+    faceName: faceCode ? `${faceCode}面` : undefined,
+    sequence: 0,
+    planHours: 0,
+    reserveHours: 0,
+    requiresProgramSheet: 0,
+    programRequirementCode: faceCode || undefined,
+    remark: undefined,
+  }
+}
+
+function normalizeEditableFaceRow(face = {}, index = 0) {
+  const base = normalizeFaceRow(face, index)
+  return {
+    id: base.id,
+    processOperationId: base.processOperationId,
+    faceCode: base.faceCode || '',
+    faceName: base.faceName === '-' ? '' : base.faceName,
+    sequence: base.sequence,
+    planHours: num(base.planHours) ?? 0,
+    reserveHours: num(base.reserveHours) ?? 0,
+    requiresProgramSheet: num(base.requiresProgramSheet) ?? 0,
+    programRequirementCode: normalizeRequirementCode(base.programRequirementCode ?? base.faceCode) ?? undefined,
+    remark: base.remark,
+  }
+}
+
+function syncOperationFaceTotals(operation) {
+  const faces = Array.isArray(operation?.faces) ? operation.faces : []
+  operation.hours = Number(faces.reduce((sum, item) => sum + Number(item.planHours || 0), 0).toFixed(2))
+  operation.reserveHours = Number(faces.reduce((sum, item) => sum + Number(item.reserveHours || 0), 0).toFixed(2))
+}
+
+function handleOpenFaceDialog(operationIndex) {
+  const operation = operationList.value[operationIndex]
+  if (!operation) return
+  if (!supportsFaceDetail(operation)) {
+    ElMessage.info('当前工序不按面执行，无需配置面明细')
+    return
+  }
+  faceDialogOperationIndex.value = operationIndex
+  faceDialogTitle.value = `${operation.operationName || '工序'}面明细`
+  faceFormList.value = getFaceRows(operation).map((item, index) => normalizeEditableFaceRow(item, index))
+  faceDialogVisible.value = true
+}
+
+function handleAddFaceRow() {
+  faceFormList.value.push(newFaceForm())
+}
+
+function handleRemoveFaceRow(index) {
+  faceFormList.value.splice(index, 1)
+}
+
+function handleFaceCodeChange(row) {
+  const faceCode = (row.faceCode || '').toString().trim().toUpperCase()
+  row.faceCode = faceCode
+  if (!row.faceName) {
+    row.faceName = faceCode ? `${faceCode}面` : undefined
+  }
+  if (!row.programRequirementCode) {
+    row.programRequirementCode = faceCode || undefined
+  }
+}
+
+function buildProcessOperationPayload(processId, operationSource = operationList.value) {
+  return (operationSource || [])
+    .map((operation, index) => ({
+      processId,
+      operationId: num(operation.operationId ?? operation.operation_id),
+      sequence: index + 1,
+      hours: num(operation.hours) ?? 0,
+      reserveHours: num(operation.reserveHours ?? operation.reserve_hours) ?? 0,
+      isOutsourceable: num(operation.isOutsourceable ?? operation.is_outsourceable) ?? 0,
+      workstation: operation.workstation,
+      supportsFaceDetail: num(operation.supportsFaceDetail ?? operation.supports_face_detail) ?? 0,
+      requiresFaceDetail: num(operation.requiresFaceDetail ?? operation.requires_face_detail) ?? 0,
+      requiresProgramSheet: num(operation.requiresProgramSheet ?? operation.requires_program_sheet) ?? 0,
+      programSheetType: operation.programSheetType ?? operation.program_sheet_type,
+      programCheckMode: operation.programCheckMode ?? operation.program_check_mode,
+      equipmentTypeId: num(operation.equipmentTypeId ?? operation.equipment_type_id),
+      jigsTools: operation.jigsTools ?? operation.jigs_tools,
+      qualityStd: operation.qualityStd ?? operation.quality_std,
+      description: operation.description,
+      faces: getFaceRows(operation).map((face, faceIndex) => ({
+        faceCode: face.faceCode,
+        faceName: face.faceName === '-' ? undefined : face.faceName,
+        sequence: faceIndex + 1,
+        planHours: num(face.planHours) ?? 0,
+        reserveHours: num(face.reserveHours) ?? 0,
+        requiresProgramSheet: num(face.requiresProgramSheet) ?? 0,
+        programRequirementCode: normalizeRequirementCode(face.programRequirementCode ?? face.faceCode) ?? face.faceCode,
+        remark: face.remark,
+      })),
+    }))
+    .filter((operation) => operation.operationId !== undefined)
+}
+
+async function handleDeleteOperation(index, row = {}) {
+  const processId = num(currentProcessId.value)
+  if (processId === undefined) {
+    ElMessage.warning('当前零件未绑定工艺路线，无法删除工序')
+    return
+  }
+
+  const targetOperation = operationList.value[index]
+  if (!targetOperation) {
+    return
+  }
+
+  const operationName = row.operationName || targetOperation.operationName || '当前工序'
+
+  try {
+    await ElMessageBox.confirm(`是否确认删除“${operationName}”？`, '提示', {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+
+  const nextOperationList = operationList.value.filter((_, currentIndex) => currentIndex !== index)
+
+  operationLoading.value = true
+  try {
+    await updateProcessOperations(processId, buildProcessOperationPayload(processId, nextOperationList))
+    ElMessage.success('删除成功')
+    await getOperationList()
+  } finally {
+    operationLoading.value = false
+  }
+}
+
+async function submitFaceDialog() {
+  const normalizedRows = faceFormList.value.map((item, index) => {
+    const row = normalizeEditableFaceRow(item, index)
+    row.sequence = index + 1
+    row.faceCode = row.faceCode?.toUpperCase?.() || ''
+    row.programRequirementCode = row.programRequirementCode
+      ? String(row.programRequirementCode).trim().toUpperCase()
+      : row.faceCode || undefined
+    return row
+  })
+  const faceCodes = normalizedRows.map((item) => item.faceCode).filter(Boolean)
+  if (faceCodes.length !== normalizedRows.length) {
+    ElMessage.warning('请先完整选择每一行的面别')
+    return
+  }
+  if (new Set(faceCodes).size !== faceCodes.length) {
+    ElMessage.warning('面别不能重复')
+    return
+  }
+  const operation = operationList.value[faceDialogOperationIndex.value]
+  if (!operation) {
+    faceDialogVisible.value = false
+    return
+  }
+  operation.faces = normalizedRows
+  syncOperationFaceTotals(operation)
+
+  const processId = num(currentProcessId.value)
+  if (processId === undefined) {
+    ElMessage.warning('当前零件未绑定工艺路线，无法保存面明细')
+    return
+  }
+  faceSubmitting.value = true
+  try {
+    await updateProcessOperations(processId, buildProcessOperationPayload(processId))
+    ElMessage.success('面明细已更新')
+    faceDialogVisible.value = false
+    await getOperationList()
+  } finally {
+    faceSubmitting.value = false
+  }
+}
+
+function getFaceEmptyDescription(row = {}) {
+  const mode = resolveFaceDetailMode(row)
+  if (mode === 'required') {
+    return '当前工序要求按面执行，但当前工艺尚未配置面明细'
+  }
+  if (mode === 'optional') {
+    return '当前工序支持按面配置，当前工艺未拆面'
+  }
+  return '当前工序不按面执行'
 }
 
 function getProgramSheetType(row = {}) {
@@ -833,7 +1170,7 @@ function formatProgramRequirement(row = {}) {
   if (checkMode === 'by_operation_type') {
     return label
   }
-  const codes = getRequirementCodesForOperation(row)
+  const codes = getConfiguredRequirementCodesForOperation(row)
   if (!codes.length) {
     return `${label}(待配置)`
   }
@@ -848,32 +1185,19 @@ function getProgramRequirementTagType(row = {}) {
   if (checkMode === 'by_operation_type') {
     return 'danger'
   }
-  const codes = getRequirementCodesForOperation(row)
+  const codes = getConfiguredRequirementCodesForOperation(row)
   if (!codes.length) {
     return 'warning'
   }
   return 'danger'
 }
 
-function getRequirementRowsForOperation(row = {}) {
-  const operationId = num(row.operationId ?? row.operation_id)
-  if (operationId === undefined) {
-    return []
+function normalizeRequirementCode(value) {
+  if (value === undefined || value === null || value === '') {
+    return undefined
   }
-  return (ncRequirementList.value || []).filter((item) => num(item.operationId ?? item.operation_id) === operationId)
-}
-
-function getEditableRequirementRows(row = {}) {
-  const requirementType = getProgramSheetType(row)
-  return getRequirementRowsForOperation(row).filter(
-    (item) => (item.requirementType ?? item.requirement_type) === requirementType
-  )
-}
-
-function getRequirementCodesForOperation(row = {}) {
-  return getEditableRequirementRows(row)
-    .map((item) => item.requirementCode ?? item.requirement_code)
-    .filter(Boolean)
+  const text = String(value).trim().toUpperCase()
+  return text || undefined
 }
 
 function normalizeRequirementCodes(value) {
@@ -881,10 +1205,34 @@ function normalizeRequirementCodes(value) {
   return Array.from(
     new Set(
       source
-        .map((item) => String(item || '').trim().toUpperCase())
+        .map((item) => normalizeRequirementCode(item))
         .filter((item) => requirementCodeOptions.includes(item))
     )
   )
+}
+
+function getConfiguredRequirementCodesForOperation(row = {}) {
+  const faceCodes = getFaceRows(row)
+    .filter((item) => Number(item.requiresProgramSheet || 0) === 1)
+    .map((item) => item.programRequirementCode ?? item.faceCode)
+  return normalizeRequirementCodes(faceCodes)
+}
+
+function getMatchedRequirementCodesForOperation(row = {}) {
+  return normalizeRequirementCodes(row.matchedRequirementCodes ?? row.matched_requirement_codes)
+}
+
+function getMissingRequirementCodesForOperation(row = {}) {
+  const explicitCodes = normalizeRequirementCodes(row.missingRequirementCodes ?? row.missing_requirement_codes)
+  if (explicitCodes.length) {
+    return explicitCodes
+  }
+  const matchedCodes = getMatchedRequirementCodesForOperation(row)
+  if (matchedCodes.length) {
+    const requiredCodes = getConfiguredRequirementCodesForOperation(row)
+    return requiredCodes.filter((code) => !matchedCodes.includes(code))
+  }
+  return getConfiguredRequirementCodesForOperation(row)
 }
 
 function getProgramValidationLabel(row = {}) {
@@ -896,11 +1244,15 @@ function getProgramValidationLabel(row = {}) {
   if (checkMode === 'by_operation_type') {
     return `待上传${label}`
   }
-  const codes = getRequirementCodesForOperation(row)
-  if (!codes.length) {
-    return '待配置需求'
+  const missingCodes = getMissingRequirementCodesForOperation(row)
+  if (missingCodes.length) {
+    return `缺${label}(${missingCodes.join(',')})`
   }
-  return `缺${label}(${codes.join(',')})`
+  const matchedCodes = getMatchedRequirementCodesForOperation(row)
+  if (matchedCodes.length) {
+    return `已匹配${label}(${matchedCodes.join(',')})`
+  }
+  return '待配置需求'
 }
 
 function getProgramValidationTagType(row = {}) {
@@ -911,11 +1263,15 @@ function getProgramValidationTagType(row = {}) {
   if (checkMode === 'by_operation_type') {
     return 'warning'
   }
-  const codes = getRequirementCodesForOperation(row)
-  if (!codes.length) {
+  const missingCodes = getMissingRequirementCodesForOperation(row)
+  if (missingCodes.length) {
+    return 'danger'
+  }
+  const matchedCodes = getMatchedRequirementCodesForOperation(row)
+  if (!matchedCodes.length) {
     return 'warning'
   }
-  return 'danger'
+  return 'success'
 }
 
 function resolveOperationStatus(row = {}) {
@@ -926,7 +1282,7 @@ function resolveOperationStatus(row = {}) {
   if (Number(row.requiresProgramSheet || 0) !== 1) {
     return 'pending'
   }
-  return 'missing_program'
+  return getMissingRequirementCodesForOperation(row).length ? 'missing_program' : 'pending'
 }
 
 function getOperationStatusLabel(row = {}) {
@@ -939,73 +1295,37 @@ function getOperationStatusTagType(row = {}) {
   return PART_STATUS_META[finalStatus]?.tagType || 'info'
 }
 
-function handleEditOperationRequirement(row) {
-  const codes = getRequirementCodesForOperation(row)
-  requirementForm.value = {
-    operationId: num(row.operationId ?? row.operation_id),
-    operationLabel: [row.operationNo ?? row.operation_no, row.operationName ?? row.operation_name].filter(Boolean).join(' / '),
-    processId: num(currentProcessId.value),
-    requirementType: getProgramSheetType(row),
-    requirementTypeLabel: getProgramSheetLabel(row),
-    requirementCodes: normalizeRequirementCodes(codes),
-    remark: getEditableRequirementRows(row)[0]?.remark || '',
+function formatFaceProgramRequirement(face = {}, operationRow = {}) {
+  if (Number(face.requiresProgramSheet || 0) !== 1) {
+    return '不需要'
   }
-  requirementDialogVisible.value = true
+  const label = getProgramSheetLabel(operationRow)
+  const code = normalizeRequirementCode(face.programRequirementCode ?? face.faceCode)
+  return code ? `${label}(${code})` : label
 }
 
-async function submitRequirementForm() {
-  const valid = await requirementFormRef.value?.validate().catch(() => false)
-  if (!valid) return
-  const codes = normalizeRequirementCodes(requirementForm.value.requirementCodes)
-  if (!codes.length) {
-    ElMessage.warning('请至少选择一个需求编码')
-    return
+function getFaceRequirementLabel(face = {}, operationRow = {}) {
+  if (Number(face.requiresProgramSheet || 0) !== 1) {
+    return '不适用'
   }
-  requirementSubmitting.value = true
-  try {
-    const operationId = num(requirementForm.value.operationId)
-    const existedRows = getEditableRequirementRows({
-      operationId,
-      programSheetType: requirementForm.value.requirementType,
-    })
-    const existedIds = existedRows.map((item) => item.id).filter(Boolean)
-    if (existedIds.length) {
-      await delPartNcRequirement(existedIds.join(','))
-    }
-    for (const code of codes) {
-      await addPartNcRequirement({
-        partId: Number(route.params.partId),
-        processId: num(requirementForm.value.processId),
-        operationId,
-        requirementType: requirementForm.value.requirementType,
-        requirementCode: code,
-        requiredFlag: 1,
-        sourceType: 'manual',
-        remark: requirementForm.value.remark || undefined,
-      })
-    }
-    ElMessage.success('程序单需求已更新')
-    requirementDialogVisible.value = false
-    resetRequirementForm()
-    await getNcRequirementList()
-  } finally {
-    requirementSubmitting.value = false
+  const targetCode = normalizeRequirementCode(face.programRequirementCode ?? face.faceCode)
+  if (!targetCode) {
+    return '待配置需求'
   }
+  const matchedCodes = getMatchedRequirementCodesForOperation(operationRow)
+  return matchedCodes.includes(targetCode) ? `已匹配(${targetCode})` : `缺失(${targetCode})`
 }
 
-function handleDeleteOperationRequirement(row) {
-  const requirementRows = getEditableRequirementRows(row)
-  if (!requirementRows.length) {
-    ElMessage.info('当前工序暂无可删除的程序单需求')
-    return
+function getFaceRequirementTagType(face = {}, operationRow = {}) {
+  if (Number(face.requiresProgramSheet || 0) !== 1) {
+    return 'info'
   }
-  ElMessageBox.confirm('是否确认删除该工序下的程序单需求？', '提示', { type: 'warning' })
-    .then(async () => {
-      await delPartNcRequirement(requirementRows.map((item) => item.id).join(','))
-      ElMessage.success('删除成功')
-      await getNcRequirementList()
-    })
-    .catch(() => {})
+  const targetCode = normalizeRequirementCode(face.programRequirementCode ?? face.faceCode)
+  if (!targetCode) {
+    return 'warning'
+  }
+  const matchedCodes = getMatchedRequirementCodesForOperation(operationRow)
+  return matchedCodes.includes(targetCode) ? 'success' : 'danger'
 }
 
 function normalizeProcessName(value) {
@@ -1058,7 +1378,7 @@ async function getDetail() {
   try {
     const response = await getPart(route.params.partId)
     part.value = dataOf(response)
-    await Promise.all([getBomList(), getOperationList(), getNcRequirementList()])
+    await Promise.all([getBomList(), getOperationList()])
   } finally {
     loading.value = false
   }
@@ -1075,30 +1395,20 @@ async function getBomList() {
 }
 
 async function getOperationList() {
-  const processId = currentProcessId.value
-  if (!processId) {
+  const partId = num(route.params.partId)
+  if (partId === undefined || !currentProcessId.value) {
     operationList.value = []
     return
   }
   operationLoading.value = true
   try {
-    const response = await getProcessOperations(processId)
+    const response = await getPartProcessOperations(partId)
     operationList.value = rowsOf(response)
   } catch (error) {
     console.error('获取工序列表失败:', error)
     operationList.value = []
   } finally {
     operationLoading.value = false
-  }
-}
-
-async function getNcRequirementList() {
-  try {
-    const response = await listPartNcRequirements(route.params.partId)
-    ncRequirementList.value = rowsOf(response)
-  } catch (error) {
-    console.error('获取程序单需求列表失败:', error)
-    ncRequirementList.value = []
   }
 }
 
@@ -1109,7 +1419,6 @@ function handleRefreshCurrentTab() {
   }
   if (activeTab.value === 'operation') {
     getOperationList()
-    getNcRequirementList()
   }
 }
 
@@ -1267,6 +1576,22 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 
+.operation-face-panel {
+  padding: 4px 8px 0;
+  background: var(--el-fill-color-extra-light);
+  border-radius: 8px;
+}
+
+.operation-panel :deep(.el-table__expanded-cell) {
+  padding: 6px 8px !important;
+}
+
+.operation-face-panel :deep(.el-table td),
+.operation-face-panel :deep(.el-table th) {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
 .operation-panel :deep(.operation-code-column .cell),
 .operation-panel :deep(.operation-name-column .cell) {
   padding-left: 6px;
@@ -1278,6 +1603,37 @@ onMounted(() => {
   white-space: nowrap;
   padding-left: 8px;
   padding-right: 8px;
+}
+
+.operation-panel :deep(.face-summary-column .cell),
+.operation-panel :deep(.requirement-check-column .cell) {
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.operation-panel :deep(.operation-desc-column .cell) {
+  white-space: normal;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.operation-panel :deep(.operation-row--no-expand .el-table__expand-icon) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.operation-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.face-dialog-tip {
+  margin-bottom: 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 
 .el-row {

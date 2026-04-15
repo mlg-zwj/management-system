@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+from module_admin.entity.vo.process_operation_face_vo import ProcessOperationFaceModel
 
 
 class ProcessOperationModel(BaseModel):
@@ -18,11 +19,19 @@ class ProcessOperationModel(BaseModel):
     sequence: int | None = Field(default=0, description="Sequence")
     hours: Decimal | None = Field(default=None, description="Processing hours")
     reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
+    faces: list[ProcessOperationFaceModel] = Field(default_factory=list, description="Face details")
     is_outsourceable: int | None = Field(default=0, description="Outsourceable")
+    supports_face_detail: int | None = Field(default=0, description="Supports face details")
+    requires_face_detail: int | None = Field(default=0, description="Requires face details")
     workstation: str | None = Field(default=None, description="Workstation")
     requires_program_sheet: int | None = Field(default=0, description="Requires program sheet")
     program_sheet_type: str | None = Field(default=None, description="Program sheet type")
     program_check_mode: str | None = Field(default=None, description="Program check mode")
+    operation_status: str | None = Field(default=None, description="Operation status")
+    matched_requirement_codes: list[str] = Field(default_factory=list, description="Matched requirement codes")
+    missing_requirement_codes: list[str] = Field(default_factory=list, description="Missing requirement codes")
+    program_sheet_file_name: str | None = Field(default=None, description="Program sheet file name")
+    program_sheet_check_message: str | None = Field(default=None, description="Program sheet check message")
     equipment_type_id: int | None = Field(default=None, description="Equipment type ID")
     jigs_tools: str | None = Field(default=None, description="Jigs and tools")
     quality_std: str | None = Field(default=None, description="Quality standard")
@@ -42,7 +51,10 @@ class ProcessOperationCreateModel(BaseModel):
     sequence: int | None = Field(default=0, description="Sequence")
     hours: Decimal | None = Field(default=None, description="Processing hours")
     reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
+    faces: list[ProcessOperationFaceModel] = Field(default_factory=list, description="Face details")
     is_outsourceable: int | None = Field(default=0, description="Outsourceable")
+    supports_face_detail: int | None = Field(default=0, description="Supports face details")
+    requires_face_detail: int | None = Field(default=0, description="Requires face details")
     workstation: str | None = Field(default=None, description="Workstation")
     requires_program_sheet: int | None = Field(default=0, description="Requires program sheet")
     program_sheet_type: str | None = Field(default=None, description="Program sheet type")

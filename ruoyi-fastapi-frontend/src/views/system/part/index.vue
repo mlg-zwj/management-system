@@ -51,7 +51,7 @@
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['system:part:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="warning" plain icon="Upload" @click="handleOpenImport" v-hasPermi="['system:part:add']">Excel导入</el-button>
+        <el-button type="warning" plain icon="Upload" @click="handleOpenImport" v-hasPermi="['system:part:add']">JSON导入</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:part:remove']">删除</el-button>
@@ -251,33 +251,33 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="导入零件报价单" v-model="importOpen" width="620px" append-to-body>
+    <el-dialog title="导入零件 JSON" v-model="importOpen" width="620px" append-to-body>
       <el-form ref="importRef" :model="importForm" :rules="importRules" label-width="100px">
-        <el-form-item label="关联模具" prop="moldId">
-          <el-select v-model="importForm.moldId" placeholder="请选择模具" style="width: 100%" filterable clearable>
-            <el-option v-for="item in moldOptions" :key="item.id" :label="moldOptionLabel(item)" :value="item.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="Excel文件" prop="file">
+        <el-form-item label="JSON文件" prop="file">
           <el-upload
             ref="partUploadRef"
             drag
             :auto-upload="false"
             :show-file-list="true"
             :limit="1"
-            accept=".xlsx,.xls"
+            accept=".json,application/json"
             :on-change="handleImportFileChange"
             :on-exceed="handleImportFileExceed"
             :file-list="importFileList"
           >
-            <div class="el-upload__text">将 Excel 文件拖到这里，或 <em>点击选择文件</em></div>
+            <div class="el-upload__text">将 JSON 文件拖到这里，或 <em>点击选择文件</em></div>
             <template #tip>
-              <div class="el-upload__tip">仅支持报价单 Excel（.xlsx / .xls），导入字段为：零件名称、编号、材质、长宽厚、数量、重量，以及可选的 6 个 NC 面位工时列。</div>
+              <div class="el-upload__tip">仅支持 `.json` 文件。文件名需满足“零件编号-模具编号.json”，并且 JSON 中必须包含 `meta_data.processing`。</div>
             </template>
           </el-upload>
           <div v-if="importFileName" class="import-tip">当前文件：{{ importFileName }}</div>
         </el-form-item>
-        <el-alert title="导入会同步零件基础信息；若报价单包含 6 个 NC 面位工时列，则会自动生成对应的程序单需求，但不会自动生成工艺路线。" type="info" :closable="false" show-icon />
+        <el-alert
+          title="导入时会自动解析文件名中的零件编号和模具编号，并根据 processing 自动创建或复用工艺路线及工序。"
+          type="info"
+          :closable="false"
+          show-icon
+        />
       </el-form>
       <template #footer>
         <div class="dialog-footer">
@@ -293,7 +293,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addPart, delPart, getPart, importPart, listPart, updatePart } from "@/api/system/part";
+import { addPart, delPart, getPart, importPartJson, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
 import { listProcess } from "@/api/system/process";
 
@@ -337,9 +337,7 @@ const rules = {
   partName: [{ required: true, message: "零件名称不能为空", trigger: "blur" }],
 };
 
-const importRules = {
-  moldId: [{ required: true, message: "请选择关联模具", trigger: "change" }],
-};
+const importRules = {};
 
 const selectedMoldNo = computed(() => {
   const selectedMold = moldOptions.value.find((item) => String(item.id) === String(form.value.moldId));
@@ -383,9 +381,7 @@ function newForm() {
 }
 
 function newImportForm() {
-  return {
-    moldId: undefined,
-  };
+  return {};
 }
 
 function dataOf(res) {
@@ -420,18 +416,10 @@ function normalize(src = {}) {
     height: num(src.height),
     quantity: num(src.quantity) ?? 1,
     status: src.status ?? 'pending',
-    ncRequirementCount: num(src.ncRequirementCount ?? src.nc_requirement_count) ?? 0,
-    ncRequirementCodes: src.ncRequirementCodes ?? src.nc_requirement_codes,
   };
 }
 
 function getPartDisplayStatus(row = {}) {
-  if ((row.status ?? "") === "missing_program") {
-    return "missing_program";
-  }
-  if (Number(row.ncRequirementCount || 0) > 0) {
-    return "missing_program";
-  }
   return row.status || "pending";
 }
 
@@ -540,7 +528,6 @@ async function handleAdd() {
 
 async function handleOpenImport() {
   resetImportForm();
-  await loadMoldOptions();
   importOpen.value = true;
 }
 
@@ -677,6 +664,14 @@ function handleDetail(row) {
 }
 
 function handleImportFileChange(uploadFile, uploadFiles) {
+  if (!isJsonFile(uploadFile)) {
+    ElMessage.warning("仅支持 JSON 文件");
+    importRawFile.value = null;
+    importFileName.value = "";
+    importFileList.value = [];
+    partUploadRef.value?.clearFiles();
+    return;
+  }
   importRawFile.value = uploadFile.raw || uploadFile;
   importFileName.value = uploadFile.name;
   importFileList.value = uploadFiles.slice(-1);
@@ -685,23 +680,40 @@ function handleImportFileChange(uploadFile, uploadFiles) {
 function handleImportFileExceed(files) {
   partUploadRef.value?.clearFiles();
   const file = files[0];
+  if (!isJsonFile(file)) {
+    ElMessage.warning("仅支持 JSON 文件");
+    importRawFile.value = null;
+    importFileName.value = "";
+    importFileList.value = [];
+    return;
+  }
   importRawFile.value = file;
   importFileName.value = file.name;
   importFileList.value = [{ name: file.name, raw: file }];
+}
+
+function isJsonFile(file) {
+  const fileName = file?.name || "";
+  return fileName.toLowerCase().endsWith(".json");
 }
 
 function submitImport() {
   importRef.value?.validate(async (valid) => {
     if (!valid) return;
     if (!importRawFile.value) {
-      ElMessage.warning("请先选择 Excel 文件");
+      ElMessage.warning("请先选择 JSON 文件");
       return;
     }
     importLoading.value = true;
     try {
-      const res = await importPart(importRawFile.value, importForm.value.moldId);
+      const res = await importPartJson(importRawFile.value);
       const result = res?.data || {};
-      ElMessage.success(`导入成功：共 ${result.totalCount || 0} 条，新增 ${result.createCount || 0} 条，更新 ${result.updateCount || 0} 条`);
+      const actionLabel = result.action === "updated" ? "更新" : "新增";
+      const operationText =
+        Array.isArray(result.createdOperations) && result.createdOperations.length
+          ? `；新增工序：${result.createdOperations.join("、")}`
+          : "";
+      ElMessage.success(`导入成功：已${actionLabel}零件 ${result.partNo || "-"}，模具 ${result.moldNo || "-"}${operationText}`);
       importOpen.value = false;
       resetImportForm();
       getList();

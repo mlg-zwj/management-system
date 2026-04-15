@@ -23,6 +23,8 @@ class OperationModel(BaseModel):
     workstation: str | None = Field(default=None, description='工位/工作站')
     equipment_code: str | None = Field(default=None, description='主资源编号')
     requires_program_sheet: int | None = Field(default=0, description='是否要求程序单（0否 1是）')
+    supports_face_detail: int | None = Field(default=0, description='是否支持按面配置（0否 1是）')
+    requires_face_detail: int | None = Field(default=0, description='是否必须按面配置（0否 1是）')
     program_sheet_type: str | None = Field(default=None, description='程序单类型')
     program_check_mode: str | None = Field(default=None, description='程序单校验模式')
     quality_std: str | None = Field(default=None, description='质量标准')

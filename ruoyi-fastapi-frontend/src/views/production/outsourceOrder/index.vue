@@ -39,16 +39,31 @@
 
     <el-table v-loading="loading" :data="outsourceOrderList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="委外单号" align="center" prop="orderNo" width="150" />
+      <el-table-column label="委外单号" align="center" prop="orderNo" width="200" />
       <el-table-column label="零件名称" align="center" prop="partName" show-overflow-tooltip />
-      <el-table-column label="工序名称" align="center" prop="operationName" width="120" />
-      <el-table-column label="供应商" align="center" prop="supplierName" width="150" />
-      <el-table-column label="数量" align="center" prop="quantity" width="80" />
+      <el-table-column label="工序名称" align="center" prop="operationName" width="160" show-overflow-tooltip />
+      <el-table-column label="供应商" align="center" prop="supplierName" width="120" />
+      <el-table-column label="数量" align="center" prop="quantity" width="60" />
       <el-table-column label="单价" align="center" prop="unitPrice" width="100" />
       <el-table-column label="总金额" align="center" prop="totalAmount" width="100" />
-      <el-table-column label="计划交付" align="center" prop="planDeliveryDate" width="110">
+      <el-table-column label="计划开始" align="center" prop="planDeliveryDate" width="100">
         <template #default="scope">
           <span>{{ parseTime(scope.row.planDeliveryDate, '{y}-{m}-{d}') }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="计划完成" align="center" prop="actualDeliveryDate" width="100">
+        <template #default="scope">
+          <span>{{ parseTime(scope.row.actualDeliveryDate, '{y}-{m}-{d}') }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="实际开始" align="center" prop="outsourceStartTime" width="100">
+        <template #default="scope">
+          <span>{{ parseTime(scope.row.outsourceStartTime) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="实际完成" align="center" prop="outsourceEndTime" width="100">
+        <template #default="scope">
+          <span>{{ parseTime(scope.row.outsourceEndTime) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="优先级" align="center" prop="priority" width="80">
@@ -67,10 +82,9 @@
           <el-tag v-else-if="scope.row.status === 4" type="danger">已取消</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-button link type="primary" icon="View" @click="handleDetail(scope.row)" v-hasPermi="['system:outsourceOrder:query']"></el-button>
-          <el-button link type="primary" icon="Promotion" @click="handleSend(scope.row)" v-if="scope.row.status === 0" v-hasPermi="['system:outsourceOrder:edit']"></el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-if="scope.row.status === 0" v-hasPermi="['system:outsourceOrder:edit']"></el-button>
           <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-if="scope.row.status === 0" v-hasPermi="['system:outsourceOrder:remove']"></el-button>
         </template>
@@ -133,7 +147,7 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="计划交付日期" prop="planDeliveryDate">
+            <el-form-item label="计划开始" prop="planDeliveryDate">
               <el-date-picker clearable v-model="form.planDeliveryDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" />
             </el-form-item>
           </el-col>
@@ -165,6 +179,25 @@
         <el-form-item label="备注" prop="remark">
           <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" />
         </el-form-item>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="计划完成" prop="actualDeliveryDate">
+              <el-date-picker clearable v-model="form.actualDeliveryDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="实际开始" prop="outsourceStartTime">
+              <el-date-picker clearable v-model="form.outsourceStartTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="请选择" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="实际完成" prop="outsourceEndTime">
+              <el-date-picker clearable v-model="form.outsourceEndTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="请选择" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
       </el-form>
       <template #footer>
         <div class="dialog-footer">
@@ -189,6 +222,10 @@
           <el-tag v-else-if="detailForm.status === 3" type="success">已完成</el-tag>
           <el-tag v-else-if="detailForm.status === 4" type="danger">已取消</el-tag>
         </el-descriptions-item>
+        <el-descriptions-item label="计划开始">{{ parseTime(detailForm.planDeliveryDate, '{y}-{m}-{d}') || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="计划完成">{{ parseTime(detailForm.actualDeliveryDate, '{y}-{m}-{d}') || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="实际开始">{{ parseTime(detailForm.outsourceStartTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="实际完成">{{ parseTime(detailForm.outsourceEndTime) || '-' }}</el-descriptions-item>
       </el-descriptions>
       <el-divider content-position="left">跟踪记录</el-divider>
       <div class="mb10">
@@ -246,7 +283,7 @@
 </template>
 
 <script setup name="OutsourceOrder">
-import { listOutsourceOrder, getOutsourceOrder, delOutsourceOrder, addOutsourceOrder, updateOutsourceOrder, sendOutsourceOrder, completeOutsourceOrder, cancelOutsourceOrder, getTrackingList, addTracking } from "@/api/production/outsourceOrder";
+import { listOutsourceOrder, getOutsourceOrder, delOutsourceOrder, addOutsourceOrder, updateOutsourceOrder, completeOutsourceOrder, cancelOutsourceOrder, getTrackingList, addTracking } from "@/api/production/outsourceOrder";
 import { listPartner } from "@/api/system/partner";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
@@ -290,10 +327,28 @@ const data = reactive({
 
 const { queryParams, form, rules, trackingRules } = toRefs(data);
 
+function normalizeOutsourceOrder(order = {}) {
+  return {
+    ...order,
+    planDeliveryDate: order.planDeliveryDate ?? order.plan_delivery_date,
+    actualDeliveryDate: order.actualDeliveryDate ?? order.actual_delivery_date,
+    outsourceStartTime:
+      order.outsourceStartTime ??
+      order.outsource_start_time ??
+      order.startTime ??
+      order.start_time,
+    outsourceEndTime:
+      order.outsourceEndTime ??
+      order.outsource_end_time ??
+      order.endTime ??
+      order.end_time
+  };
+}
+
 function getList() {
   loading.value = true;
   listOutsourceOrder(queryParams.value).then(response => {
-    outsourceOrderList.value = response.rows;
+    outsourceOrderList.value = (response.rows || []).map(item => normalizeOutsourceOrder(item));
     total.value = response.total;
     loading.value = false;
   });
@@ -334,6 +389,9 @@ function reset() {
     unitPrice: 0,
     totalAmount: 0,
     planDeliveryDate: undefined,
+    actualDeliveryDate: undefined,
+    outsourceStartTime: undefined,
+    outsourceEndTime: undefined,
     priority: 0,
     contactPerson: undefined,
     contactPhone: undefined,
@@ -358,7 +416,7 @@ function handleUpdate(row) {
   reset();
   const id = row.id || ids.value;
   getOutsourceOrder(id).then(response => {
-    form.value = response;
+    form.value = normalizeOutsourceOrder(response);
     open.value = true;
     title.value = "修改委外工单";
   });
@@ -411,17 +469,8 @@ function handleDelete(row) {
   }).catch(() => {});
 }
 
-function handleSend(row) {
-  ElMessageBox.confirm('确认发送该委外工单？', '提示', { type: 'warning' }).then(() => {
-    sendOutsourceOrder(row.id).then(() => {
-      ElMessage.success("发单成功");
-      getList();
-    });
-  }).catch(() => {});
-}
-
 function handleDetail(row) {
-  detailForm.value = row;
+  detailForm.value = normalizeOutsourceOrder(row);
   detailOpen.value = true;
   getTrackingList(row.id).then(response => {
     trackingList.value = response.rows || [];
