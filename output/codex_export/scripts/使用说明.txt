@@ -1,0 +1,7 @@
+双击restore-codex-session.bat输入需要恢复Codex对话的session_id
+
+对话存放在.codex/sessions下面
+例如C:\Users\Admin\.codex\sessions\2026\04\14\rollout-2026-04-14T17-12-04-019d8b43-1b19-7242-be05-29fa1a18667b.jsonl
+019d8b43-1b19-7242-be05-29fa1a18667b是session_id
+
+或者双击jsonl即可查看session_id

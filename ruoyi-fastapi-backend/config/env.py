@@ -119,6 +119,17 @@ class LogSettings(BaseSettings):
     log_worker_id: str = 'auto'
 
 
+class ProgramSheetSettings(BaseSettings):
+    """
+    程序单校验配置
+    """
+
+    program_sheet_storage: Literal['local', 'minio'] = 'local'
+    program_sheet_local_root: str = '../output'
+    program_sheet_minio_bucket: str = ''
+    program_sheet_minio_prefix: str = ''
+
+
 class GenSettings:
     """
     代码生成配置
@@ -234,6 +245,12 @@ class GetConfig:
         """
         return LogSettings()
 
+    def get_program_sheet_config(self) -> ProgramSheetSettings:
+        """
+        获取程序单校验配置
+        """
+        return ProgramSheetSettings()
+
     def get_llm_config(self) -> LLMSettings:
         """
         获取LLM配置
@@ -301,6 +318,8 @@ DataBaseConfig = get_config.get_database_config()
 RedisConfig = get_config.get_redis_config()
 # 日志配置
 LogConfig = get_config.get_log_config()
+# 程序单校验配置
+ProgramSheetConfig = get_config.get_program_sheet_config()
 # LLM配置
 LLMConfig = get_config.get_llm_config()
 # 代码生成配置

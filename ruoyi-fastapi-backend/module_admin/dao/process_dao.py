@@ -1,3 +1,6 @@
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import delete, select, update
@@ -7,6 +10,8 @@ from common.vo import PageModel
 from module_admin.entity.do.operation_do import Operation
 from module_admin.entity.do.process_do import Process
 from module_admin.entity.do.process_operation_do import ProcessOperation
+from module_admin.entity.do.process_operation_face_do import ProcessOperationFace
+from module_admin.entity.vo.process_operation_face_vo import ProcessOperationFaceModel
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.process_vo import ProcessModel, ProcessPageQueryModel
 from utils.common_util import CamelCaseUtil
@@ -16,6 +21,15 @@ class ProcessDao:
     """
     Process management data access layer.
     """
+
+    @staticmethod
+    def _normalize_face_hours(operation: ProcessOperationModel) -> tuple[Decimal | None, Decimal | None]:
+        if not operation.faces:
+            return operation.hours, operation.reserve_hours
+
+        plan_total = sum((face.plan_hours or Decimal('0')) for face in operation.faces)
+        reserve_total = sum((face.reserve_hours or Decimal('0')) for face in operation.faces)
+        return plan_total, reserve_total
 
     @classmethod
     async def get_process_by_id(cls, db: AsyncSession, process_id: int) -> Process | None:
@@ -28,6 +42,17 @@ class ProcessDao:
         return (
             await db.execute(select(Process).where(Process.process_no == process_no, Process.is_deleted == 0))
         ).scalars().first()
+
+    @classmethod
+    async def get_process_by_name(
+        cls, db: AsyncSession, process_name: str, *, include_deleted: bool = False
+    ) -> Process | None:
+        if not process_name:
+            return None
+        conditions = [Process.process_name == process_name]
+        if not include_deleted:
+            conditions.append(Process.is_deleted == 0)
+        return (await db.execute(select(Process).where(*conditions).order_by(Process.id.desc()))).scalars().first()
 
     @classmethod
     async def get_process_list(
@@ -85,12 +110,28 @@ class ProcessDao:
 
     @classmethod
     async def get_process_operations(cls, db: AsyncSession, process_id: int) -> list[ProcessOperationModel]:
+        face_rows = await db.execute(
+            select(ProcessOperationFace)
+            .join(ProcessOperation, ProcessOperation.id == ProcessOperationFace.process_operation_id)
+            .where(ProcessOperation.process_id == process_id, ProcessOperationFace.is_deleted == 0)
+            .order_by(
+                ProcessOperationFace.process_operation_id.asc(),
+                ProcessOperationFace.sequence.asc(),
+                ProcessOperationFace.id.asc(),
+            )
+        )
+        face_map: dict[int, list[ProcessOperationFaceModel]] = defaultdict(list)
+        for face in face_rows.scalars().all():
+            face_map[int(face.process_operation_id)].append(ProcessOperationFaceModel.model_validate(face))
+
         query = (
             select(
                 ProcessOperation,
                 Operation.operation_no,
                 Operation.operation_name,
                 Operation.requires_program_sheet,
+                Operation.supports_face_detail,
+                Operation.requires_face_detail,
                 Operation.program_sheet_type,
                 Operation.program_check_mode,
             )
@@ -105,6 +146,8 @@ class ProcessDao:
             operation_no,
             operation_name,
             requires_program_sheet,
+            supports_face_detail,
+            requires_face_detail,
             program_sheet_type,
             program_check_mode,
         ) in result.all():
@@ -114,7 +157,10 @@ class ProcessDao:
                     update={
                         'operation_no': operation_no,
                         'operation_name': operation_name,
+                        'faces': face_map.get(int(process_operation.id), []),
                         'requires_program_sheet': requires_program_sheet,
+                        'supports_face_detail': supports_face_detail,
+                        'requires_face_detail': requires_face_detail,
                         'program_sheet_type': program_sheet_type,
                         'program_check_mode': program_check_mode,
                     }
@@ -126,22 +172,46 @@ class ProcessDao:
     async def update_process_operations_dao(
         cls, db: AsyncSession, process_id: int, operations: list[ProcessOperationModel]
     ) -> None:
+        existing_rows = await db.execute(
+            select(ProcessOperation.id).where(ProcessOperation.process_id == process_id)
+        )
+        existing_ids = [row[0] for row in existing_rows.all()]
+        if existing_ids:
+            await db.execute(delete(ProcessOperationFace).where(ProcessOperationFace.process_operation_id.in_(existing_ids)))
         await db.execute(delete(ProcessOperation).where(ProcessOperation.process_id == process_id))
         for operation in operations:
-            db.add(
-                ProcessOperation(
-                    process_id=process_id,
-                    operation_id=operation.operation_id,
-                    sequence=operation.sequence,
-                    hours=operation.hours,
-                    reserve_hours=operation.reserve_hours,
-                    is_outsourceable=operation.is_outsourceable,
-                    workstation=operation.workstation,
-                    equipment_type_id=operation.equipment_type_id,
-                    jigs_tools=operation.jigs_tools,
-                    quality_std=operation.quality_std,
-                    description=operation.description,
-                    is_deleted=0,
-                )
+            hours, reserve_hours = cls._normalize_face_hours(operation)
+            db_process_operation = ProcessOperation(
+                process_id=process_id,
+                operation_id=operation.operation_id,
+                sequence=operation.sequence,
+                hours=hours,
+                reserve_hours=reserve_hours,
+                is_outsourceable=operation.is_outsourceable,
+                workstation=operation.workstation,
+                equipment_type_id=operation.equipment_type_id,
+                jigs_tools=operation.jigs_tools,
+                quality_std=operation.quality_std,
+                description=operation.description,
+                is_deleted=0,
             )
+            db.add(db_process_operation)
+            await db.flush()
+            for face_index, face in enumerate(operation.faces or [], start=1):
+                db.add(
+                    ProcessOperationFace(
+                        process_operation_id=db_process_operation.id,
+                        face_code=(face.face_code or '').strip().upper(),
+                        face_name=face.face_name,
+                        sequence=face.sequence if face.sequence is not None else face_index,
+                        plan_hours=face.plan_hours,
+                        reserve_hours=face.reserve_hours,
+                        requires_program_sheet=face.requires_program_sheet,
+                        program_requirement_code=face.program_requirement_code,
+                        remark=face.remark,
+                        created_at=face.created_at or datetime.now(),
+                        updated_at=face.updated_at,
+                        is_deleted=0,
+                    )
+                )
         await db.flush()

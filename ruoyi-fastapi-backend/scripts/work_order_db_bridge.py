@@ -10,29 +10,78 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_CEILING
+from pathlib import Path
 from typing import Any, Iterable
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
+try:
+    from dotenv import load_dotenv
+except Exception:
+    load_dotenv = None
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+BACKEND_DIR = SCRIPT_DIR.parent
+if load_dotenv:
+    for env_name in ('.env', '.env.dev', '.env.prod'):
+        env_path = BACKEND_DIR / env_name
+        if env_path.exists():
+            load_dotenv(dotenv_path=env_path, override=False)
+            break
+
+
+def env_or(default: str, *keys: str) -> str:
+    for key in keys:
+        value = os.getenv(key)
+        if value is not None and str(value).strip() != '':
+            return str(value).strip()
+    return default
+
+
+def env_or_int(default: int, *keys: str) -> int:
+    for key in keys:
+        value = os.getenv(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text == '':
+            continue
+        try:
+            return int(text)
+        except ValueError:
+            continue
+    return default
+
+
+DB_FALLBACKS = {
+    'host': env_or('127.0.0.1', 'DB_HOST'),
+    'port': env_or_int(5432, 'DB_PORT'),
+    'dbname': env_or('ruoyi_fastapi', 'DB_DATABASE'),
+    'user': env_or('postgres', 'DB_USERNAME'),
+    'password': env_or('123456', 'DB_PASSWORD'),
+}
+
 
 LOCAL_DEFAULTS = {
-    'host': os.getenv('LOCAL_PG_HOST', '127.0.0.1'),
-    'port': int(os.getenv('LOCAL_PG_PORT', '5432')),
-    'dbname': os.getenv('LOCAL_PG_DB', 'ruoyi_fastapi'),
-    'user': os.getenv('LOCAL_PG_USER', 'postgres'),
-    'password': os.getenv('LOCAL_PG_PASSWORD', '123456'),
+    'host': env_or(DB_FALLBACKS['host'], 'LOCAL_PG_HOST'),
+    'port': env_or_int(DB_FALLBACKS['port'], 'LOCAL_PG_PORT'),
+    'dbname': env_or(DB_FALLBACKS['dbname'], 'LOCAL_PG_DB'),
+    'user': env_or(DB_FALLBACKS['user'], 'LOCAL_PG_USER'),
+    'password': env_or(DB_FALLBACKS['password'], 'LOCAL_PG_PASSWORD'),
 }
 
 REMOTE_DEFAULTS = {
-    'host': os.getenv('REMOTE_PG_HOST', '192.168.1.178'),
-    'port': int(os.getenv('REMOTE_PG_PORT', '5432')),
-    'dbname': os.getenv('REMOTE_PG_DB', 'postgres'),
-    'user': os.getenv('REMOTE_PG_USER', 'postgres'),
-    'password': os.getenv('REMOTE_PG_PASSWORD', '123'),
+    'host': env_or(DB_FALLBACKS['host'], 'REMOTE_PG_HOST'),
+    'port': env_or_int(DB_FALLBACKS['port'], 'REMOTE_PG_PORT'),
+    'dbname': env_or(DB_FALLBACKS['dbname'], 'REMOTE_PG_DB'),
+    'user': env_or(DB_FALLBACKS['user'], 'REMOTE_PG_USER'),
+    'password': env_or(DB_FALLBACKS['password'], 'REMOTE_PG_PASSWORD'),
 }
 
 NOTIFY_CHANNEL = 'work_order_generated'
+QUALITY_OPERATION_KEYWORDS = ('\u8d28\u68c0', '\u68c0\u9a8c', '\u68c0\u67e5')
 
 
 @dataclass
@@ -116,6 +165,20 @@ def db_conn(conn_kwargs: dict[str, Any], *, autocommit: bool = False):
         conn.close()
 
 
+def fetch_table_columns(conn, table_name: str, schema: str = 'public') -> set[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = %s
+              AND table_name = %s
+            """,
+            (schema, table_name),
+        )
+        return {str(row[0]) for row in cur.fetchall()}
+
+
 def fetch_work_order_by_id(local_conn, order_id: int) -> dict[str, Any] | None:
     with local_conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
@@ -174,6 +237,7 @@ def fetch_process_operations(local_conn, process_id: int) -> list[dict[str, Any]
         cur.execute(
             """
             SELECT
+                po.id AS process_operation_id,
                 po.sequence,
                 po.hours,
                 po.reserve_hours,
@@ -189,6 +253,114 @@ def fetch_process_operations(local_conn, process_id: int) -> list[dict[str, Any]
             (process_id,),
         )
         return list(cur.fetchall())
+
+
+def fetch_process_operation_faces(
+    local_conn, process_operation_ids: list[int]
+) -> dict[int, list[dict[str, Any]]]:
+    if not process_operation_ids:
+        return {}
+    with local_conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            """
+            SELECT
+                process_operation_id,
+                face_code,
+                face_name,
+                sequence,
+                plan_hours,
+                reserve_hours,
+                program_requirement_code
+            FROM process_operation_face
+            WHERE process_operation_id = ANY(%s)
+              AND COALESCE(is_deleted, 0) = 0
+            ORDER BY process_operation_id ASC, sequence ASC, id ASC
+            """,
+            (process_operation_ids,),
+        )
+        rows = list(cur.fetchall())
+    face_map: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        process_operation_id = int(row.get('process_operation_id') or 0)
+        if process_operation_id <= 0:
+            continue
+        face_map.setdefault(process_operation_id, []).append(row)
+    return face_map
+
+
+def is_quality_operation(operation_item: dict[str, Any]) -> bool:
+    operation_name = str(operation_item.get('operation_name') or '').strip().replace(' ', '')
+    if not operation_name:
+        return False
+    return any(keyword in operation_name for keyword in QUALITY_OPERATION_KEYWORDS)
+
+
+def normalize_face_code(face_code: Any) -> str | None:
+    text = str(face_code or '').strip().upper()
+    return text or None
+
+
+def resolve_face_name(face_item: dict[str, Any]) -> str | None:
+    face_name = str(face_item.get('face_name') or '').strip()
+    if face_name:
+        return face_name
+    face_code = normalize_face_code(face_item.get('face_code'))
+    if face_code:
+        return f'{face_code}\u9762'
+    return None
+
+
+def expand_dispatch_operations(local_conn, process_operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    process_operation_ids = [
+        int(item.get('process_operation_id'))
+        for item in process_operations
+        if item.get('process_operation_id') is not None
+    ]
+    face_map = fetch_process_operation_faces(local_conn, process_operation_ids)
+    expanded_rows: list[dict[str, Any]] = []
+
+    for item in process_operations:
+        base_row = dict(item)
+        if is_quality_operation(base_row):
+            continue
+
+        parent_operation_name = str(base_row.get('operation_name') or '').strip()
+        process_operation_id = int(base_row.get('process_operation_id') or 0)
+        face_rows = face_map.get(process_operation_id, [])
+        if not face_rows:
+            base_row['face_code'] = None
+            base_row['face_name'] = None
+            base_row['program_requirement_code'] = None
+            base_row['parent_operation_name'] = parent_operation_name
+            base_row['is_face_dispatch'] = False
+            expanded_rows.append(base_row)
+            continue
+
+        for face_item in face_rows:
+            face_code = normalize_face_code(face_item.get('face_code'))
+            face_name = resolve_face_name(face_item)
+            dispatch_operation_name = parent_operation_name
+            if face_name:
+                dispatch_operation_name = f'{parent_operation_name} {face_name}'.strip()
+
+            row = dict(base_row)
+            row['operation_name'] = dispatch_operation_name
+            row['hours'] = face_item.get('plan_hours') if face_item.get('plan_hours') is not None else base_row.get('hours')
+            row['reserve_hours'] = (
+                face_item.get('reserve_hours')
+                if face_item.get('reserve_hours') is not None
+                else base_row.get('reserve_hours')
+            )
+            row['face_code'] = face_code
+            row['face_name'] = face_name
+            row['program_requirement_code'] = face_item.get('program_requirement_code')
+            row['parent_operation_name'] = parent_operation_name
+            row['is_face_dispatch'] = True
+            expanded_rows.append(row)
+
+    for index, row in enumerate(expanded_rows, start=1):
+        row['sequence'] = index
+    return expanded_rows
 
 
 def fetch_effective_bom_summary(local_conn, part_id: int | None, mold_id: int | None) -> dict[str, int]:
@@ -263,7 +435,7 @@ def normalize_status(value: Any) -> int:
     return int(value or 0)
 
 
-def build_remote_work_order_payload(work_order: dict[str, Any]) -> dict[str, Any]:
+def build_remote_work_order_payload_work_id_schema(work_order: dict[str, Any]) -> dict[str, Any]:
     plan_quantity = decimal_to_int(work_order.get('plan_quantity'))
     completed_quantity = decimal_to_int(work_order.get('completed_quantity'))
     qualified_quantity = decimal_to_int(work_order.get('qualified_quantity'))
@@ -295,6 +467,43 @@ def build_remote_work_order_payload(work_order: dict[str, Any]) -> dict[str, Any
     }
 
 
+def build_remote_work_order_payload_order_no_schema(work_order: dict[str, Any]) -> dict[str, Any]:
+    return {
+        'order_no': work_order['order_no'],
+        'mold_id': work_order.get('mold_id'),
+        'mold_no': work_order.get('mold_no'),
+        'part_id': work_order.get('part_id'),
+        'part_no': work_order.get('part_no'),
+        'part_name': work_order.get('part_name'),
+        'process_id': work_order.get('process_id'),
+        'process_name': work_order.get('process_name'),
+        'plan_quantity': work_order.get('plan_quantity'),
+        'completed_quantity': work_order.get('completed_quantity'),
+        'qualified_quantity': work_order.get('qualified_quantity'),
+        'unqualified_quantity': work_order.get('unqualified_quantity'),
+        'status': work_order.get('status'),
+        'priority': work_order.get('priority'),
+        'plan_start_time': work_order.get('plan_start_time'),
+        'plan_end_time': work_order.get('plan_end_time'),
+        'actual_start_time': work_order.get('actual_start_time'),
+        'actual_end_time': work_order.get('actual_end_time'),
+        'required_end_time': work_order.get('required_end_time'),
+        'plan_hours': work_order.get('plan_hours'),
+        'reserve_hours': work_order.get('reserve_hours'),
+        'updated_at': datetime.now(),
+    }
+
+
+def build_remote_work_order_payload(
+    remote_work_order_columns: set[str], work_order: dict[str, Any]
+) -> tuple[dict[str, Any], str]:
+    if 'work_id' in remote_work_order_columns:
+        return build_remote_work_order_payload_work_id_schema(work_order), 'work_id'
+    if 'order_no' in remote_work_order_columns:
+        return build_remote_work_order_payload_order_no_schema(work_order), 'order_no'
+    raise ValueError("Remote table public.work_order has neither 'work_id' nor 'order_no' column.")
+
+
 def build_remote_order_operations(
     work_order: dict[str, Any], process_operations: Iterable[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -302,10 +511,11 @@ def build_remote_order_operations(
     quantity = float(work_order.get('plan_quantity') or 0)
     rows: list[dict[str, Any]] = []
     for item in process_operations:
+        operation_label = f"{work_order.get('part_no')} {item.get('operation_name')}".strip()
         rows.append(
             {
                 'order_id': work_order['order_no'],
-                'operation_id': f"{work_order.get('part_no')} {item.get('operation_name')}".strip(),
+                'operation_id': operation_label,
                 'sequence': int(item.get('sequence') or 0),
                 'quantity': quantity,
                 'demand_date': demand_date,
@@ -344,12 +554,16 @@ def build_remote_operationplans(
         sequence = int(item.get('sequence') or 0)
         hours = float(item.get('hours') or 0)
         reserve_hours = float(item.get('reserve_hours') or 0)
+        face_code = normalize_face_code(item.get('face_code'))
+        face_name = str(item.get('face_name') or '').strip() or None
+        is_face_dispatch = bool(item.get('is_face_dispatch'))
         operation_label = f"{work_order.get('part_no')} {item.get('operation_name')}".strip()
+        reference_suffix = f'-{face_code}' if face_code else ''
         startdate = current_start
         enddate = startdate + timedelta(hours=hours)
         rows.append(
             {
-                'reference': f"MO-{work_order['order_no']}-{sequence:02d}",
+                'reference': f"MO-{work_order['order_no']}-{sequence:02d}{reference_suffix}",
                 'status': status,
                 'type': 'MO',
                 'quantity': quantity,
@@ -365,13 +579,18 @@ def build_remote_operationplans(
                     'process_hours': hours,
                     'reserve_hours': reserve_hours,
                     'total_hours': hours + reserve_hours,
+                    'dispatch_level': 'face' if is_face_dispatch else 'process',
+                    'face_code': face_code,
+                    'face_name': face_name,
+                    'parent_operation_name': item.get('parent_operation_name'),
                 },
                 'source': 'ruoyi_bridge',
                 'lastmodified': now,
                 'quantity_completed': quantity_completed,
                 'remark': (
                     f"Synced from ruoyi work_order id={work_order['id']}; "
-                    f"process_hours={hours}; reserve_hours={reserve_hours}"
+                    f"process_hours={hours}; reserve_hours={reserve_hours}; "
+                    f"face_code={face_code or '-'}; face_name={face_name or '-'}"
                 ),
                 'actual_start': work_order.get('actual_start_time'),
                 'actual_end': work_order.get('actual_end_time'),
@@ -388,6 +607,11 @@ def build_remote_operationplans(
                         'processHours': hours,
                         'reserveHours': reserve_hours,
                         'totalHours': hours + reserve_hours,
+                        'dispatchLevel': 'face' if is_face_dispatch else 'process',
+                        'faceCode': face_code,
+                        'faceName': face_name,
+                        'parentOperationName': item.get('parent_operation_name'),
+                        'programRequirementCode': item.get('program_requirement_code'),
                     },
                     ensure_ascii=False,
                 ),
@@ -398,111 +622,148 @@ def build_remote_operationplans(
     return rows
 
 
-def upsert_remote_work_order(remote_conn, payload: dict[str, Any]) -> None:
-    columns = list(payload.keys())
+def upsert_remote_work_order(
+    remote_conn,
+    remote_work_order_columns: set[str],
+    payload: dict[str, Any],
+    conflict_key: str,
+) -> None:
+    effective_payload = {
+        key: value for key, value in payload.items() if key in remote_work_order_columns
+    }
+    if not effective_payload:
+        raise ValueError('No compatible columns found when writing remote public.work_order.')
+    if conflict_key not in effective_payload:
+        raise ValueError(f"Remote conflict key '{conflict_key}' is missing in payload.")
+
+    columns = list(effective_payload.keys())
     placeholders = ', '.join(['%s'] * len(columns))
-    updates = ', '.join([f'{column} = EXCLUDED.{column}' for column in columns if column != 'work_id'])
+    updates = ', '.join(
+        [f'{column} = EXCLUDED.{column}' for column in columns if column != conflict_key]
+    )
+    if not updates:
+        updates = f"{conflict_key} = EXCLUDED.{conflict_key}"
     sql = f"""
         INSERT INTO public.work_order ({', '.join(columns)})
         VALUES ({placeholders})
-        ON CONFLICT (work_id) DO UPDATE
+        ON CONFLICT ({conflict_key}) DO UPDATE
         SET {updates}
     """
     with remote_conn.cursor() as cur:
-        cur.execute(sql, [payload[column] for column in columns])
+        cur.execute(sql, [effective_payload[column] for column in columns])
 
 
-def replace_remote_order_operations(remote_conn, work_id: str, rows: list[dict[str, Any]]) -> None:
+def replace_remote_order_operations(
+    remote_conn,
+    remote_order_operation_columns: set[str],
+    work_id: str,
+    rows: list[dict[str, Any]],
+) -> int:
+    if not remote_order_operation_columns:
+        return 0
+    required_for_write = {'order_id', 'operation_id'}
+    if not required_for_write.issubset(remote_order_operation_columns):
+        return 0
+
+    insert_columns = [
+        column
+        for column in ('order_id', 'operation_id', 'sequence', 'quantity', 'demand_date')
+        if column in remote_order_operation_columns
+    ]
+    if not insert_columns:
+        return 0
+
+    placeholders = ', '.join([f'%({column})s' for column in insert_columns])
+    sql = f"""
+        INSERT INTO public.order_operation ({', '.join(insert_columns)})
+        VALUES ({placeholders})
+    """
+    filtered_rows = [{column: row.get(column) for column in insert_columns} for row in rows]
+
     with remote_conn.cursor() as cur:
-        cur.execute('DELETE FROM public.order_operation WHERE order_id = %s', (work_id,))
-        if not rows:
-            return
-        cur.executemany(
-            """
-            INSERT INTO public.order_operation (order_id, operation_id, sequence, quantity, demand_date)
-            VALUES (%(order_id)s, %(operation_id)s, %(sequence)s, %(quantity)s, %(demand_date)s)
-            """,
-            rows,
+        if 'order_id' in remote_order_operation_columns:
+            cur.execute('DELETE FROM public.order_operation WHERE order_id = %s', (work_id,))
+        if not filtered_rows:
+            return 0
+        cur.executemany(sql, filtered_rows)
+    return len(filtered_rows)
+
+
+def replace_remote_operationplans(
+    remote_conn,
+    remote_operationplan_columns: set[str],
+    work_id: str,
+    rows: list[dict[str, Any]],
+) -> int:
+    if not remote_operationplan_columns:
+        return 0
+
+    insert_columns = [
+        column
+        for column in (
+            'reference',
+            'status',
+            'type',
+            'quantity',
+            'startdate',
+            'enddate',
+            'due',
+            'name',
+            'project_id',
+            'mold_id',
+            'gongdan_id',
+            'operation_id',
+            'source',
+            'lastmodified',
+            'quantity_completed',
+            'remark',
+            'actual_start',
+            'actual_end',
+            'schedule_type',
+            'is_locked',
+            'quantity_qualified',
+            'quantity_unqualified',
+            'check_status',
+            'result_status',
+            'is_outsourced',
+            'outsource_id',
+            'manual_notes',
+            'repair_count',
         )
+        if column in remote_operationplan_columns
+    ]
+    if not insert_columns:
+        return 0
 
+    placeholders = ', '.join([f'%({column})s' for column in insert_columns])
+    sql = f"""
+        INSERT INTO public.operationplan ({', '.join(insert_columns)})
+        VALUES ({placeholders})
+    """
+    filtered_rows = [{column: row.get(column) for column in insert_columns} for row in rows]
 
-def replace_remote_operationplans(remote_conn, work_id: str, rows: list[dict[str, Any]]) -> None:
     with remote_conn.cursor() as cur:
-        cur.execute(
-            """
-            DELETE FROM public.operationplan
-            WHERE gongdan_id = %s
-              AND source = 'ruoyi_bridge'
-            """,
-            (work_id,),
-        )
-        if not rows:
-            return
-        cur.executemany(
-            """
-            INSERT INTO public.operationplan (
-                reference,
-                status,
-                type,
-                quantity,
-                startdate,
-                enddate,
-                due,
-                name,
-                project_id,
-                mold_id,
-                gongdan_id,
-                operation_id,
-                source,
-                lastmodified,
-                quantity_completed,
-                remark,
-                actual_start,
-                actual_end,
-                schedule_type,
-                is_locked,
-                quantity_qualified,
-                quantity_unqualified,
-                check_status,
-                result_status,
-                is_outsourced,
-                outsource_id,
-                manual_notes,
-                repair_count
+        if 'gongdan_id' in remote_operationplan_columns and 'source' in remote_operationplan_columns:
+            cur.execute(
+                """
+                DELETE FROM public.operationplan
+                WHERE gongdan_id = %s
+                  AND source = 'ruoyi_bridge'
+                """,
+                (work_id,),
             )
-            VALUES (
-                %(reference)s,
-                %(status)s,
-                %(type)s,
-                %(quantity)s,
-                %(startdate)s,
-                %(enddate)s,
-                %(due)s,
-                %(name)s,
-                %(project_id)s,
-                %(mold_id)s,
-                %(gongdan_id)s,
-                %(operation_id)s,
-                %(source)s,
-                %(lastmodified)s,
-                %(quantity_completed)s,
-                %(remark)s,
-                %(actual_start)s,
-                %(actual_end)s,
-                %(schedule_type)s,
-                %(is_locked)s,
-                %(quantity_qualified)s,
-                %(quantity_unqualified)s,
-                %(check_status)s,
-                %(result_status)s,
-                %(is_outsourced)s,
-                %(outsource_id)s,
-                %(manual_notes)s,
-                %(repair_count)s
+        elif 'gongdan_id' in remote_operationplan_columns:
+            cur.execute(
+                """
+                DELETE FROM public.operationplan
+                WHERE gongdan_id = %s
+                """,
+                (work_id,),
             )
-            """,
-            rows,
-        )
+        if not filtered_rows:
+            return 0
+        cur.executemany(sql, filtered_rows)
+    return len(filtered_rows)
 
 
 def sync_by_order_id(local_conn, remote_conn, order_id: int, dry_run: bool = False) -> SyncResult:
@@ -522,31 +783,65 @@ def sync_by_order_no(local_conn, remote_conn, order_no: str, dry_run: bool = Fal
 def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run: bool = False) -> SyncResult:
     process_id = int(work_order['process_id'])
     process_operations = fetch_process_operations(local_conn, process_id)
-    ensure_syncable(local_conn, work_order, process_operations)
+    dispatch_operations = expand_dispatch_operations(local_conn, process_operations)
+    ensure_syncable(local_conn, work_order, dispatch_operations)
 
-    remote_work_order = build_remote_work_order_payload(work_order)
-    remote_order_operations = build_remote_order_operations(work_order, process_operations)
-    remote_operationplans = build_remote_operationplans(work_order, process_operations)
+    remote_work_order_columns = fetch_table_columns(remote_conn, 'work_order')
+    remote_order_operation_columns = fetch_table_columns(remote_conn, 'order_operation')
+    remote_operationplan_columns = fetch_table_columns(remote_conn, 'operationplan')
+    remote_work_order, remote_conflict_key = build_remote_work_order_payload(
+        remote_work_order_columns, work_order
+    )
+    remote_order_operations = build_remote_order_operations(work_order, dispatch_operations)
+    remote_operationplans = build_remote_operationplans(work_order, dispatch_operations)
+    remote_identity = (
+        remote_work_order.get('work_id')
+        or remote_work_order.get('order_no')
+        or work_order.get('order_no')
+        or ''
+    )
+    writable_order_operation_count = (
+        len(remote_order_operations) if remote_order_operation_columns else 0
+    )
+    writable_operationplan_count = (
+        len(remote_operationplans) if remote_operationplan_columns else 0
+    )
+    if not remote_order_operation_columns:
+        log('[bridge] remote table public.order_operation not found, skip writing order_operation.')
+    if not remote_operationplan_columns:
+        log('[bridge] remote table public.operationplan not found, skip writing operationplan.')
 
     if dry_run:
         log(
             f"[DRY-RUN] {work_order['order_no']} -> remote.work_order 1 row, "
-            f"remote.order_operation {len(remote_order_operations)} rows, "
-            f"remote.operationplan {len(remote_operationplans)} rows"
+            f"remote.order_operation {writable_order_operation_count} rows, "
+            f"remote.operationplan {writable_operationplan_count} rows"
         )
         log(json.dumps(remote_work_order, ensure_ascii=False, default=str))
         if remote_operationplans:
             log(json.dumps(remote_operationplans[0], ensure_ascii=False, default=str))
     else:
-        upsert_remote_work_order(remote_conn, remote_work_order)
-        replace_remote_order_operations(remote_conn, work_order['order_no'], remote_order_operations)
-        replace_remote_operationplans(remote_conn, work_order['order_no'], remote_operationplans)
+        upsert_remote_work_order(
+            remote_conn, remote_work_order_columns, remote_work_order, remote_conflict_key
+        )
+        writable_order_operation_count = replace_remote_order_operations(
+            remote_conn,
+            remote_order_operation_columns,
+            work_order['order_no'],
+            remote_order_operations,
+        )
+        writable_operationplan_count = replace_remote_operationplans(
+            remote_conn,
+            remote_operationplan_columns,
+            work_order['order_no'],
+            remote_operationplans,
+        )
 
     return SyncResult(
         order_no=work_order['order_no'],
-        remote_work_id=remote_work_order['work_id'],
-        operation_count=len(remote_order_operations),
-        operationplan_count=len(remote_operationplans),
+        remote_work_id=str(remote_identity),
+        operation_count=writable_order_operation_count,
+        operationplan_count=writable_operationplan_count,
         dry_run=dry_run,
     )
 

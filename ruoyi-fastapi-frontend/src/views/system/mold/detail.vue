@@ -737,6 +737,9 @@ const displayedMoldStatus = computed(() => {
   if (rawStatus === 'assembling') {
     return 'assembling'
   }
+  if (rawStatus === 'missing_program' || partList.value.some((item) => item.status === 'missing_program')) {
+    return 'missing_program'
+  }
   return workOrderCount.value > 0 ? 'machining' : 'designing'
 })
 const statusLabel = computed(() => moldStatusLabel(displayedMoldStatus.value))
@@ -1180,6 +1183,7 @@ const completionProgress = computed(() => {
   return (
     {
       designing: 20,
+      missing_program: 32,
       machining: 55,
       completed: 100,
     }[status] || 0
@@ -1980,6 +1984,7 @@ function moldStatusLabel(value) {
   return (
     {
       designing: '设计中',
+      missing_program: '缺程序单',
       machining: '加工中',
       assembling: '装配中',
       completed: '已完成',
@@ -1991,6 +1996,7 @@ function moldStatusTag(value) {
   return (
     {
       designing: 'primary',
+      missing_program: 'danger',
       machining: 'warning',
       assembling: 'info',
       completed: 'success',
@@ -2044,6 +2050,7 @@ function partStatusLabel(value) {
     {
       completed: '已完成',
       machining: '加工中',
+      missing_program: '缺程序单',
       pending: '待加工',
     }[value] || value || '-'
   )
@@ -2054,6 +2061,7 @@ function partStatusTag(value) {
     {
       completed: 'success',
       machining: 'warning',
+      missing_program: 'danger',
       pending: 'info',
     }[value] || 'info'
   )

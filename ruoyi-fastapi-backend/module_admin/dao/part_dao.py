@@ -1,11 +1,10 @@
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.part_do import Part
-from module_admin.entity.do.part_nc_requirement_do import PartNcRequirement
 from module_admin.entity.vo.part_vo import PartModel, PartPageQueryModel
 from utils.page_util import PageUtil
 
@@ -16,21 +15,28 @@ class PartDao:
     """
 
     @classmethod
-    def _build_nc_requirement_summary_subquery(cls):
-        return (
-            select(
-                PartNcRequirement.part_id.label('part_id'),
-                func.count(PartNcRequirement.id).label('nc_requirement_count'),
-                func.string_agg(PartNcRequirement.requirement_code, ',').label('nc_requirement_codes'),
-            )
-            .where(PartNcRequirement.is_deleted == 0)
-            .group_by(PartNcRequirement.part_id)
-            .subquery()
-        )
-
-    @classmethod
     async def get_part_by_id(cls, db: AsyncSession, part_id: int) -> Part | None:
         return (await db.execute(select(Part).where(Part.id == part_id))).scalars().first()
+
+    @classmethod
+    async def get_part_by_mold_and_part_no(
+        cls,
+        db: AsyncSession,
+        mold_id: int | None,
+        part_no: str,
+        *,
+        include_deleted: bool = False,
+    ) -> Part | None:
+        if not part_no:
+            return None
+        conditions = [Part.part_no == part_no]
+        if mold_id is None:
+            conditions.append(Part.mold_id.is_(None))
+        else:
+            conditions.append(Part.mold_id == mold_id)
+        if not include_deleted:
+            conditions.append(Part.is_deleted == 0)
+        return (await db.execute(select(Part).where(*conditions).order_by(Part.id.desc()))).scalars().first()
 
     @classmethod
     async def get_part_by_part_no(cls, db: AsyncSession, part_no: str) -> Part | None:
@@ -73,15 +79,9 @@ class PartDao:
     async def get_part_list(
         cls, db: AsyncSession, query_object: PartPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
-        nc_summary_subquery = cls._build_nc_requirement_summary_subquery()
         part_columns = [getattr(Part, column.name) for column in Part.__table__.columns]
         query = (
-            select(
-                *part_columns,
-                nc_summary_subquery.c.nc_requirement_count,
-                nc_summary_subquery.c.nc_requirement_codes,
-            )
-            .outerjoin(nc_summary_subquery, nc_summary_subquery.c.part_id == Part.id)
+            select(*part_columns)
             .where(
                 Part.part_no.like(f'%{query_object.part_no}%') if query_object.part_no else True,
                 Part.part_name.like(f'%{query_object.part_name}%') if query_object.part_name else True,
