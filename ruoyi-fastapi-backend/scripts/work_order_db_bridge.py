@@ -56,11 +56,19 @@ def env_or_int(default: int, *keys: str) -> int:
 
 
 DB_FALLBACKS = {
-    'host': env_or('127.0.0.1', 'DB_HOST'),
+    'host': env_or('192.168.3.178', 'DB_HOST'),
     'port': env_or_int(5432, 'DB_PORT'),
-    'dbname': env_or('ruoyi_fastapi', 'DB_DATABASE'),
+    'dbname': env_or('postgres', 'DB_DATABASE'),
     'user': env_or('postgres', 'DB_USERNAME'),
-    'password': env_or('123456', 'DB_PASSWORD'),
+    'password': env_or('123', 'DB_PASSWORD'),
+}
+
+REMOTE_DB_FALLBACKS = {
+    'host': env_or('192.168.3.178', 'REMOTE_PG_HOST'),
+    'port': env_or_int(5432, 'REMOTE_PG_PORT'),
+    'dbname': env_or('postgres', 'REMOTE_PG_DB'),
+    'user': env_or('postgres', 'REMOTE_PG_USER'),
+    'password': env_or('123', 'REMOTE_PG_PASSWORD'),
 }
 
 
@@ -73,22 +81,30 @@ LOCAL_DEFAULTS = {
 }
 
 REMOTE_DEFAULTS = {
-    'host': env_or(DB_FALLBACKS['host'], 'REMOTE_PG_HOST'),
-    'port': env_or_int(DB_FALLBACKS['port'], 'REMOTE_PG_PORT'),
-    'dbname': env_or(DB_FALLBACKS['dbname'], 'REMOTE_PG_DB'),
-    'user': env_or(DB_FALLBACKS['user'], 'REMOTE_PG_USER'),
-    'password': env_or(DB_FALLBACKS['password'], 'REMOTE_PG_PASSWORD'),
+    'host': REMOTE_DB_FALLBACKS['host'],
+    'port': REMOTE_DB_FALLBACKS['port'],
+    'dbname': REMOTE_DB_FALLBACKS['dbname'],
+    'user': REMOTE_DB_FALLBACKS['user'],
+    'password': REMOTE_DB_FALLBACKS['password'],
 }
 
 NOTIFY_CHANNEL = 'work_order_generated'
 QUALITY_OPERATION_KEYWORDS = ('\u8d28\u68c0', '\u68c0\u9a8c', '\u68c0\u67e5')
+ENABLE_SYNC_WORK_ORDER = True
+ENABLE_SYNC_ITEM = True
+ENABLE_SYNC_DEMAND = True
+ENABLE_SYNC_OPERATION_P = True
+ENABLE_SYNC_OPERATIONPLAN = False
+AUTO_CREATE_REMOTE_ITEM_MASTER = False
 
 
 @dataclass
 class SyncResult:
     order_no: str
     remote_work_id: str
-    operation_count: int
+    item_count: int
+    demand_count: int
+    operation_p_count: int
     operationplan_count: int
     dry_run: bool = False
 
@@ -177,6 +193,140 @@ def fetch_table_columns(conn, table_name: str, schema: str = 'public') -> set[st
             (schema, table_name),
         )
         return {str(row[0]) for row in cur.fetchall()}
+
+
+def resolve_existing_master_name(
+    remote_conn,
+    table_name: str,
+    preferred_value: Any,
+    *,
+    fallback_to_first: bool = True,
+) -> str | None:
+    allowed_tables = {'customer', 'item', 'location'}
+    if table_name not in allowed_tables:
+        raise ValueError(f'Unsupported master table: {table_name}')
+
+    preferred_text = str(preferred_value or '').strip()
+    with remote_conn.cursor() as cur:
+        if preferred_text:
+            cur.execute(
+                f"""
+                SELECT name
+                FROM public.{table_name}
+                WHERE name = %s
+                LIMIT 1
+                """,
+                (preferred_text,),
+            )
+            row = cur.fetchone()
+            if row and row[0]:
+                return str(row[0])
+
+        if fallback_to_first:
+            cur.execute(
+                f"""
+                SELECT name
+                FROM public.{table_name}
+                ORDER BY name ASC
+                LIMIT 1
+                """
+            )
+            row = cur.fetchone()
+            if row and row[0]:
+                return str(row[0])
+    return None
+
+
+def build_remote_item_name(work_order: dict[str, Any]) -> str:
+    mold_no = str(work_order.get('mold_no') or '').strip()
+    part_no = str(work_order.get('part_no') or '').strip()
+    part_id = str(work_order.get('part_id') or '').strip()
+    order_no = str(work_order.get('order_no') or '').strip()
+
+    candidates = [
+        f'{mold_no}-{part_no}' if mold_no and part_no else '',
+        part_no,
+        part_id,
+        order_no,
+    ]
+    for candidate in candidates:
+        normalized = str(candidate or '').strip()
+        if normalized:
+            return normalized
+    raise ValueError('Cannot build remote item name: work order has no mold_no/part_no/part_id/order_no.')
+
+
+def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dict[str, Any]:
+    project_no = str(work_order.get('project_no') or '').strip()
+    mold_no = str(work_order.get('mold_no') or '').strip()
+    part_no = str(work_order.get('part_no') or '').strip()
+    part_name = str(work_order.get('part_name') or '').strip()
+    process_id = str(work_order.get('process_id') or '').strip()
+    now = datetime.now()
+
+    detail_segments = [part_name or part_no or item_name]
+    if project_no:
+        detail_segments.append(f'项目:{project_no}')
+    if mold_no:
+        detail_segments.append(f'模具:{mold_no}')
+    if part_no:
+        detail_segments.append(f'零件:{part_no}')
+
+    return {
+        'name': item_name,
+        'description': part_name or None,
+        'category': '模具零件',
+        'subcategory': project_no or 'default',
+        'source': 'ruoyi_bridge',
+        'lastmodified': now,
+        'type': mold_no or None,
+        'part_code': part_no or None,
+        'process_id': process_id or None,
+    }
+
+
+def upsert_remote_item_master(
+    remote_conn,
+    remote_item_columns: set[str],
+    item_name: str,
+    work_order: dict[str, Any],
+) -> bool:
+    normalized_item_name = str(item_name or '').strip()
+    if not normalized_item_name or not remote_item_columns or 'name' not in remote_item_columns:
+        return False
+
+    now = datetime.now()
+    payload = {
+        'name': normalized_item_name,
+        'description': str(work_order.get('part_name') or '').strip() or None,
+        'category': '模具零件',
+        'part_code': str(work_order.get('part_no') or '').strip() or None,
+        'source': 'ruoyi_bridge',
+        'lastmodified': now,
+    }
+    payload = build_remote_item_payload(normalized_item_name, work_order)
+    effective_payload = {
+        key: value for key, value in payload.items() if key in remote_item_columns
+    }
+    if 'name' not in effective_payload:
+        return False
+
+    columns = list(effective_payload.keys())
+    placeholders = ', '.join(['%s'] * len(columns))
+    updates = ', '.join(
+        [f'{column} = EXCLUDED.{column}' for column in columns if column != 'name']
+    )
+    if not updates:
+        updates = "name = EXCLUDED.name"
+    sql = f"""
+        INSERT INTO public.item ({', '.join(columns)})
+        VALUES ({placeholders})
+        ON CONFLICT (name) DO UPDATE
+        SET {updates}
+    """
+    with remote_conn.cursor() as cur:
+        cur.execute(sql, [effective_payload[column] for column in columns])
+    return True
 
 
 def fetch_work_order_by_id(local_conn, order_id: int) -> dict[str, Any] | None:
@@ -504,21 +654,110 @@ def build_remote_work_order_payload(
     raise ValueError("Remote table public.work_order has neither 'work_id' nor 'order_no' column.")
 
 
-def build_remote_order_operations(
-    work_order: dict[str, Any], process_operations: Iterable[dict[str, Any]]
+def build_remote_demand_payload(
+    work_order: dict[str, Any],
+    *,
+    customer_id: str | None = None,
+    item_id: str | None = None,
+    location_id: str | None = None,
+) -> dict[str, Any]:
+    work_order_id = str(work_order.get('id') or '').strip()
+    order_no = str(work_order.get('order_no') or '').strip()
+    if not work_order_id and not order_no:
+        raise ValueError('Local work_order has neither id nor order_no and cannot build remote demand payload.')
+    due = work_order.get('required_end_time') or work_order.get('plan_end_time') or work_order.get('created_at') or datetime.now()
+    quantity = work_order.get('plan_quantity') or 0
+    priority = max(normalize_status(work_order.get('priority')), 1)
+    now = datetime.now()
+
+    resolved_item_id = str(item_id or work_order.get('part_no') or work_order.get('part_id') or order_no).strip()
+    resolved_customer_id = str(customer_id or '').strip()
+    resolved_location_id = str(location_id or '1').strip()
+
+    return {
+        'name': order_no or work_order_id,
+        'item_id': resolved_item_id,
+        'location_id': resolved_location_id,
+        'customer_id': resolved_customer_id,
+        'due': due,
+        'status': 'open',
+        'quantity': quantity,
+        'priority': priority,
+        'description': str(work_order.get('part_name') or '').strip() or None,
+        'project_code': work_order.get('project_no'),
+        'mold_code': work_order.get('mold_no'),
+        'part_code': work_order.get('part_no'),
+        'order_no': order_no,
+        'earliest_start': work_order.get('plan_start_time') or work_order.get('created_at'),
+        'planned_start': work_order.get('plan_start_time'),
+        'planned_end': work_order.get('plan_end_time') or work_order.get('required_end_time'),
+        'delivery_method': 1,
+        'is_locked': False,
+        'source': 'ruoyi_bridge',
+        'lastmodified': now,
+        'deliverydate': due,
+        'urgent': bool(priority >= 5),
+    }
+
+
+def build_remote_operation_p_rows(
+    work_order: dict[str, Any],
+    process_operations: Iterable[dict[str, Any]],
+    *,
+    item_id: str | None = None,
+    location_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    demand_date = work_order.get('required_end_time') or work_order.get('plan_end_time') or work_order.get('created_at')
-    quantity = float(work_order.get('plan_quantity') or 0)
+    part_no = str(work_order.get('part_no') or '').strip()
+    operation_item_id = str(item_id or part_no or work_order.get('part_id') or '').strip() or None
+    operation_item_label = operation_item_id or part_no
+    operation_location_id = str(location_id or '1').strip() or '1'
+    now = datetime.now()
     rows: list[dict[str, Any]] = []
+    label_counts: dict[str, int] = {}
     for item in process_operations:
-        operation_label = f"{work_order.get('part_no')} {item.get('operation_name')}".strip()
+        operation_name = str(item.get('operation_name') or '').strip()
+        display_operation_name = str(item.get('parent_operation_name') or operation_name).strip()
+        base_operation_label = f'{operation_item_label} {display_operation_name}'.strip()
+        if not base_operation_label:
+            continue
+        current_count = label_counts.get(base_operation_label, 0)
+        label_counts[base_operation_label] = current_count + 1
+        operation_label = base_operation_label + (' ' * current_count)
+
+        face_code = normalize_face_code(item.get('face_code'))
+        face_name = str(item.get('face_name') or '').strip() or None
+        base_operation_no = str(item.get('operation_no') or '').strip()
+        if base_operation_no and face_code:
+            operation_no = f'{base_operation_no}-{face_code}'
+        elif base_operation_no:
+            operation_no = base_operation_no
+        elif part_no and face_code:
+            operation_no = f'{part_no}-{face_code}'
+        else:
+            operation_no = operation_label
+
+        process_hours = max(float(item.get('hours') or 0), 0.0)
+        reserve_hours = max(float(item.get('reserve_hours') or 0), 0.0)
+        standard_hours = process_hours + reserve_hours
         rows.append(
             {
-                'order_id': work_order['order_no'],
-                'operation_id': operation_label,
+                'operation_no': operation_no[:50],
+                'name': operation_label,
+                'type': 'time_per',
+                'description': str(item.get('parent_operation_name') or operation_name).strip() or None,
+                'duration': timedelta(0),
+                'duration_per': timedelta(hours=standard_hours),
+                'item_id': operation_item_id,
+                'location_id': operation_location_id,
+                'source': 'ruoyi_bridge',
+                'lastmodified': now,
+                'process_type': '标准',
                 'sequence': int(item.get('sequence') or 0),
-                'quantity': quantity,
-                'demand_date': demand_date,
+                'face_code': face_code,
+                'face_name': face_name,
+                'created_at': now,
+                'updated_at': now,
+                'is_deleted': 0,
             }
         )
     return rows
@@ -557,7 +796,9 @@ def build_remote_operationplans(
         face_code = normalize_face_code(item.get('face_code'))
         face_name = str(item.get('face_name') or '').strip() or None
         is_face_dispatch = bool(item.get('is_face_dispatch'))
-        operation_label = f"{work_order.get('part_no')} {item.get('operation_name')}".strip()
+        base_operation_name = str(item.get('parent_operation_name') or item.get('operation_name') or '').strip()
+        operation_label = f"{work_order.get('part_no')} {base_operation_name}".strip()
+        operation_id = f"{work_order.get('part_no')} {base_operation_name}".strip()
         reference_suffix = f'-{face_code}' if face_code else ''
         startdate = current_start
         enddate = startdate + timedelta(hours=hours)
@@ -574,7 +815,9 @@ def build_remote_operationplans(
                 'project_id': work_order.get('project_no'),
                 'mold_id': work_order.get('mold_no'),
                 'gongdan_id': work_order['order_no'],
-                'operation_id': operation_label,
+                'operation_id': operation_id,
+                'face_code': face_code,
+                'face_name': face_name,
                 'plan': {
                     'process_hours': hours,
                     'reserve_hours': reserve_hours,
@@ -653,39 +896,175 @@ def upsert_remote_work_order(
         cur.execute(sql, [effective_payload[column] for column in columns])
 
 
-def replace_remote_order_operations(
+def upsert_remote_demand(
     remote_conn,
-    remote_order_operation_columns: set[str],
-    work_id: str,
+    remote_demand_columns: set[str],
+    payload: dict[str, Any],
+    work_order: dict[str, Any] | None = None,
+) -> int:
+    if not remote_demand_columns:
+        return 0
+    effective_payload = {
+        key: value for key, value in payload.items() if key in remote_demand_columns
+    }
+    if not effective_payload:
+        return 0
+    if 'name' not in effective_payload:
+        raise ValueError("Remote demand payload missing required key 'name'.")
+
+    columns = list(effective_payload.keys())
+    placeholders = ', '.join(['%s'] * len(columns))
+    updates = ', '.join(
+        [f'{column} = EXCLUDED.{column}' for column in columns if column != 'name']
+    )
+    if not updates:
+        updates = "name = EXCLUDED.name"
+    sql = f"""
+        INSERT INTO public.demand ({', '.join(columns)})
+        VALUES ({placeholders})
+        ON CONFLICT (name) DO UPDATE
+        SET {updates}
+    """
+    with remote_conn.cursor() as cur:
+        if (
+            work_order
+            and 'source' in remote_demand_columns
+            and str(payload.get('name') or '').strip()
+        ):
+            legacy_name = str(work_order.get('id') or '').strip()
+            target_name = str(payload.get('name') or '').strip()
+            if legacy_name and legacy_name != target_name:
+                cur.execute(
+                    """
+                    SELECT 1
+                    FROM public.demand
+                    WHERE name = %s
+                    LIMIT 1
+                    """,
+                    (target_name,),
+                )
+                target_exists = cur.fetchone() is not None
+                if target_exists:
+                    cur.execute(
+                        """
+                        DELETE FROM public.demand
+                        WHERE name = %s
+                          AND source = 'ruoyi_bridge'
+                        """,
+                        (legacy_name,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE public.demand
+                        SET name = %s
+                        WHERE name = %s
+                          AND source = 'ruoyi_bridge'
+                        """,
+                        (target_name, legacy_name),
+                    )
+        cur.execute(sql, [effective_payload[column] for column in columns])
+    return 1
+
+
+def upsert_remote_operation_p_rows(
+    remote_conn,
+    remote_operation_p_columns: set[str],
     rows: list[dict[str, Any]],
 ) -> int:
-    if not remote_order_operation_columns:
+    if not remote_operation_p_columns or not rows:
         return 0
-    required_for_write = {'order_id', 'operation_id'}
-    if not required_for_write.issubset(remote_order_operation_columns):
+    if 'name' not in remote_operation_p_columns:
+        return 0
+
+    unique_rows_by_name = {
+        str(row.get('name')): row for row in rows if str(row.get('name') or '').strip()
+    }
+    filtered_source_rows = list(unique_rows_by_name.values())
+    if not filtered_source_rows:
         return 0
 
     insert_columns = [
         column
-        for column in ('order_id', 'operation_id', 'sequence', 'quantity', 'demand_date')
-        if column in remote_order_operation_columns
+        for column in (
+            'operation_no',
+            'name',
+            'type',
+            'description',
+            'duration',
+            'duration_per',
+            'item_id',
+            'location_id',
+            'source',
+            'lastmodified',
+            'process_type',
+            'sequence',
+            'face_code',
+            'face_name',
+            'created_at',
+            'updated_at',
+            'is_deleted',
+        )
+        if column in remote_operation_p_columns
     ]
     if not insert_columns:
         return 0
 
     placeholders = ', '.join([f'%({column})s' for column in insert_columns])
-    sql = f"""
-        INSERT INTO public.order_operation ({', '.join(insert_columns)})
+    insert_sql = f"""
+        INSERT INTO public.operation_p ({', '.join(insert_columns)})
         VALUES ({placeholders})
     """
-    filtered_rows = [{column: row.get(column) for column in insert_columns} for row in rows]
+    update_columns = [column for column in insert_columns if column not in {'name', 'created_at'}]
+    update_sql = f"""
+        UPDATE public.operation_p
+        SET {', '.join([f'{column} = %({column})s' for column in update_columns])}
+        WHERE name = %(name)s
+    """
+    filtered_rows = [{column: row.get(column) for column in insert_columns} for row in filtered_source_rows]
+
+    if 'operation_no' in insert_columns:
+        for row in filtered_rows:
+            row['operation_no'] = str(row.get('operation_no') or row.get('name') or '')[:50]
 
     with remote_conn.cursor() as cur:
-        if 'order_id' in remote_order_operation_columns:
-            cur.execute('DELETE FROM public.order_operation WHERE order_id = %s', (work_id,))
-        if not filtered_rows:
-            return 0
-        cur.executemany(sql, filtered_rows)
+        if 'source' in insert_columns and 'item_id' in insert_columns:
+            item_ids = sorted(
+                {
+                    str(row.get('item_id')).strip()
+                    for row in filtered_rows
+                    if str(row.get('item_id') or '').strip()
+                }
+            )
+            if item_ids:
+                cur.execute(
+                    """
+                    DELETE FROM public.operation_p
+                    WHERE source = 'ruoyi_bridge'
+                      AND item_id = ANY(%s)
+                    """,
+                    (item_ids,),
+                )
+                cur.executemany(insert_sql, filtered_rows)
+                return len(filtered_rows)
+
+        names = [str(row.get('name')) for row in filtered_rows if row.get('name')]
+        cur.execute(
+            """
+            SELECT name
+            FROM public.operation_p
+            WHERE name = ANY(%s)
+            """,
+            (names,),
+        )
+        existing_names = {str(item[0]) for item in cur.fetchall() if item and item[0]}
+        update_rows = [row for row in filtered_rows if str(row.get('name')) in existing_names]
+        insert_rows = [row for row in filtered_rows if str(row.get('name')) not in existing_names]
+
+        if update_rows and update_columns:
+            cur.executemany(update_sql, update_rows)
+        if insert_rows:
+            cur.executemany(insert_sql, insert_rows)
     return len(filtered_rows)
 
 
@@ -713,6 +1092,8 @@ def replace_remote_operationplans(
             'mold_id',
             'gongdan_id',
             'operation_id',
+            'face_code',
+            'face_name',
             'source',
             'lastmodified',
             'quantity_completed',
@@ -781,66 +1162,226 @@ def sync_by_order_no(local_conn, remote_conn, order_no: str, dry_run: bool = Fal
 
 
 def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run: bool = False) -> SyncResult:
-    process_id = int(work_order['process_id'])
-    process_operations = fetch_process_operations(local_conn, process_id)
-    dispatch_operations = expand_dispatch_operations(local_conn, process_operations)
-    ensure_syncable(local_conn, work_order, dispatch_operations)
+    dispatch_operations: list[dict[str, Any]] = []
+    need_operation_rows = ENABLE_SYNC_OPERATION_P or ENABLE_SYNC_OPERATIONPLAN
+    if need_operation_rows:
+        if not work_order.get('process_id'):
+            raise ValueError(f"Work order {work_order['order_no']} has no process_id and cannot be synced.")
+        process_id = int(work_order['process_id'])
+        process_operations = fetch_process_operations(local_conn, process_id)
+        dispatch_operations = expand_dispatch_operations(local_conn, process_operations)
+        if not dispatch_operations:
+            raise ValueError(f"Work order {work_order['order_no']} has no process operations and cannot be synced.")
 
+    remote_demand_columns = fetch_table_columns(remote_conn, 'demand')
+    remote_item_columns = fetch_table_columns(remote_conn, 'item') if (ENABLE_SYNC_ITEM or ENABLE_SYNC_DEMAND) else set()
     remote_work_order_columns = fetch_table_columns(remote_conn, 'work_order')
-    remote_order_operation_columns = fetch_table_columns(remote_conn, 'order_operation')
+    remote_operation_p_columns = fetch_table_columns(remote_conn, 'operation_p')
     remote_operationplan_columns = fetch_table_columns(remote_conn, 'operationplan')
+    remote_item_name: str | None = None
+    writable_item_count = 0
+    demand_customer_id: str | None = None
+    demand_item_id: str | None = None
+    demand_location_id: str | None = None
+    if ENABLE_SYNC_DEMAND and remote_demand_columns:
+        preferred_customer_name = env_or('', 'DEMAND_CUSTOMER_NAME', 'DEMAND_CUSTOMER_ID')
+        preferred_item_name = env_or('', 'DEMAND_ITEM_NAME', 'DEMAND_ITEM_ID')
+        preferred_location_name = env_or('1', 'DEMAND_LOCATION_NAME', 'DEMAND_LOCATION_ID')
+        if preferred_item_name:
+            log(f'[bridge] demand item override enabled: DEMAND_ITEM_NAME={preferred_item_name}')
+        demand_customer_id = resolve_existing_master_name(
+            remote_conn, 'customer', preferred_customer_name
+        )
+        part_no_text = str(work_order.get('part_no') or '').strip()
+        part_id_text = str(work_order.get('part_id') or '').strip()
+        if ENABLE_SYNC_ITEM and remote_item_columns:
+            remote_item_name = build_remote_item_name(work_order)
+            if dry_run:
+                writable_item_count = 1
+                log(f'[DRY-RUN] item master upsert prepared: name={remote_item_name}')
+            else:
+                created = upsert_remote_item_master(
+                    remote_conn,
+                    remote_item_columns,
+                    remote_item_name,
+                    work_order,
+                )
+                writable_item_count = 1 if created else 0
+                if created:
+                    log(f'[bridge] item master upserted: name={remote_item_name}')
+        demand_item_id = resolve_existing_master_name(
+            remote_conn, 'item', preferred_item_name, fallback_to_first=False
+        )
+        if not demand_item_id and remote_item_name:
+            demand_item_id = resolve_existing_master_name(
+                remote_conn, 'item', remote_item_name, fallback_to_first=False
+            )
+            if not demand_item_id and dry_run:
+                demand_item_id = remote_item_name
+        if not demand_item_id:
+            demand_item_id = resolve_existing_master_name(
+                remote_conn, 'item', part_no_text, fallback_to_first=False
+            )
+        if not demand_item_id and part_id_text:
+            demand_item_id = resolve_existing_master_name(
+                remote_conn, 'item', part_id_text, fallback_to_first=False
+            )
+        if not demand_item_id:
+            # Testing fallback: bind demand to any existing item master to keep FK valid.
+            demand_item_id = resolve_existing_master_name(
+                remote_conn, 'item', '', fallback_to_first=True
+            )
+            if demand_item_id:
+                log(
+                    f"[bridge] demand item fallback applied: part_no={part_no_text or '-'} -> item={demand_item_id}"
+                )
+        if not demand_item_id:
+            candidate_item_name = part_no_text or part_id_text
+            if candidate_item_name and AUTO_CREATE_REMOTE_ITEM_MASTER:
+                if dry_run:
+                    log(
+                        f"[DRY-RUN] item master missing, will auto-create remote item name={candidate_item_name}"
+                    )
+                    demand_item_id = candidate_item_name
+                else:
+                    created = upsert_remote_item_master(
+                        remote_conn,
+                        remote_item_columns,
+                        candidate_item_name,
+                        work_order,
+                    )
+                    if created:
+                        log(f'[bridge] auto-created remote item master: name={candidate_item_name}')
+                        demand_item_id = resolve_existing_master_name(
+                            remote_conn, 'item', candidate_item_name, fallback_to_first=False
+                        )
+        demand_location_id = resolve_existing_master_name(
+            remote_conn, 'location', preferred_location_name
+        )
+        if not demand_customer_id:
+            raise ValueError('Remote table customer has no available name for demand.customer_id.')
+        if not demand_item_id:
+            raise ValueError(
+                f"Remote item master not found for demand.item_id. part_no={part_no_text or '-'}, part_id={part_id_text or '-'}"
+            )
+        if not demand_location_id:
+            raise ValueError('Remote table location has no available name for demand.location_id.')
+    elif ENABLE_SYNC_ITEM and remote_item_columns:
+        remote_item_name = build_remote_item_name(work_order)
+        if dry_run:
+            writable_item_count = 1
+            log(f'[DRY-RUN] item master upsert prepared: name={remote_item_name}')
+        else:
+            created = upsert_remote_item_master(
+                remote_conn,
+                remote_item_columns,
+                remote_item_name,
+                work_order,
+            )
+            writable_item_count = 1 if created else 0
+            if created:
+                log(f'[bridge] item master upserted: name={remote_item_name}')
+
+    remote_demand = build_remote_demand_payload(
+        work_order,
+        customer_id=demand_customer_id,
+        item_id=demand_item_id,
+        location_id=demand_location_id,
+    )
     remote_work_order, remote_conflict_key = build_remote_work_order_payload(
         remote_work_order_columns, work_order
     )
-    remote_order_operations = build_remote_order_operations(work_order, dispatch_operations)
-    remote_operationplans = build_remote_operationplans(work_order, dispatch_operations)
+    operation_item_id = demand_item_id or remote_item_name or str(work_order.get('part_no') or '').strip() or None
+    operation_location_id = demand_location_id or '1'
+    remote_operation_p_rows = (
+        build_remote_operation_p_rows(
+            work_order,
+            dispatch_operations,
+            item_id=operation_item_id,
+            location_id=operation_location_id,
+        )
+        if ENABLE_SYNC_OPERATION_P
+        else []
+    )
+    remote_operationplans = (
+        build_remote_operationplans(work_order, dispatch_operations) if ENABLE_SYNC_OPERATIONPLAN else []
+    )
     remote_identity = (
         remote_work_order.get('work_id')
         or remote_work_order.get('order_no')
         or work_order.get('order_no')
         or ''
     )
-    writable_order_operation_count = (
-        len(remote_order_operations) if remote_order_operation_columns else 0
+    writable_demand_count = 1 if (ENABLE_SYNC_DEMAND and remote_demand_columns) else 0
+    writable_operation_p_count = (
+        len(remote_operation_p_rows) if (ENABLE_SYNC_OPERATION_P and remote_operation_p_columns) else 0
     )
     writable_operationplan_count = (
-        len(remote_operationplans) if remote_operationplan_columns else 0
+        len(remote_operationplans) if (ENABLE_SYNC_OPERATIONPLAN and remote_operationplan_columns) else 0
     )
-    if not remote_order_operation_columns:
-        log('[bridge] remote table public.order_operation not found, skip writing order_operation.')
-    if not remote_operationplan_columns:
+    if ENABLE_SYNC_ITEM and not remote_item_columns:
+        log('[bridge] remote table public.item not found, skip writing item.')
+    if ENABLE_SYNC_DEMAND and not remote_demand_columns:
+        log('[bridge] remote table public.demand not found, skip writing demand.')
+    if ENABLE_SYNC_OPERATION_P and not remote_operation_p_columns:
+        log('[bridge] remote table public.operation_p not found, skip writing operation_p.')
+    if ENABLE_SYNC_OPERATIONPLAN and not remote_operationplan_columns:
         log('[bridge] remote table public.operationplan not found, skip writing operationplan.')
 
     if dry_run:
         log(
-            f"[DRY-RUN] {work_order['order_no']} -> remote.work_order 1 row, "
-            f"remote.order_operation {writable_order_operation_count} rows, "
+            f"[DRY-RUN] {work_order['order_no']} -> remote.item {writable_item_count} row, "
+            f"remote.demand {writable_demand_count} row, "
+            f"remote.work_order 1 row, "
+            f"remote.operation_p {writable_operation_p_count} rows, "
             f"remote.operationplan {writable_operationplan_count} rows"
         )
+        if ENABLE_SYNC_ITEM and remote_item_name:
+            log(json.dumps(build_remote_item_payload(remote_item_name, work_order), ensure_ascii=False, default=str))
+        log(json.dumps(remote_demand, ensure_ascii=False, default=str))
         log(json.dumps(remote_work_order, ensure_ascii=False, default=str))
-        if remote_operationplans:
+        if ENABLE_SYNC_OPERATION_P and remote_operation_p_rows:
+            log(json.dumps(remote_operation_p_rows[0], ensure_ascii=False, default=str))
+        if ENABLE_SYNC_OPERATIONPLAN and remote_operationplans:
             log(json.dumps(remote_operationplans[0], ensure_ascii=False, default=str))
     else:
-        upsert_remote_work_order(
-            remote_conn, remote_work_order_columns, remote_work_order, remote_conflict_key
-        )
-        writable_order_operation_count = replace_remote_order_operations(
-            remote_conn,
-            remote_order_operation_columns,
-            work_order['order_no'],
-            remote_order_operations,
-        )
-        writable_operationplan_count = replace_remote_operationplans(
-            remote_conn,
-            remote_operationplan_columns,
-            work_order['order_no'],
-            remote_operationplans,
-        )
+        if ENABLE_SYNC_DEMAND:
+            writable_demand_count = upsert_remote_demand(
+                remote_conn, remote_demand_columns, remote_demand, work_order=work_order
+            )
+        else:
+            writable_demand_count = 0
+
+        if ENABLE_SYNC_WORK_ORDER:
+            upsert_remote_work_order(
+                remote_conn, remote_work_order_columns, remote_work_order, remote_conflict_key
+            )
+
+        if ENABLE_SYNC_OPERATION_P:
+            writable_operation_p_count = upsert_remote_operation_p_rows(
+                remote_conn,
+                remote_operation_p_columns,
+                remote_operation_p_rows,
+            )
+        else:
+            writable_operation_p_count = 0
+
+        if ENABLE_SYNC_OPERATIONPLAN:
+            writable_operationplan_count = replace_remote_operationplans(
+                remote_conn,
+                remote_operationplan_columns,
+                work_order['order_no'],
+                remote_operationplans,
+            )
+        else:
+            writable_operationplan_count = 0
 
     return SyncResult(
         order_no=work_order['order_no'],
         remote_work_id=str(remote_identity),
-        operation_count=writable_order_operation_count,
+        item_count=writable_item_count,
+        demand_count=writable_demand_count,
+        operation_p_count=writable_operation_p_count,
         operationplan_count=writable_operationplan_count,
         dry_run=dry_run,
     )
@@ -871,7 +1412,9 @@ def run_manual_sync(args: argparse.Namespace) -> int:
                 synced += 1
                 log(
                     f"Sync succeeded: local={result.order_no}, remote_work_id={result.remote_work_id}, "
-                    f"order_operation={result.operation_count}, operationplan={result.operationplan_count}"
+                    f"item={result.item_count}, "
+                    f"demand={result.demand_count}, "
+                    f"operation_p={result.operation_p_count}, operationplan={result.operationplan_count}"
                 )
             except Exception as exc:
                 remote_conn.rollback()
@@ -923,7 +1466,9 @@ def handle_notification(args: argparse.Namespace, payload: str) -> None:
                 remote_conn.commit()
             log(
                 f"Auto-sync succeeded: local={result.order_no}, remote_work_id={result.remote_work_id}, "
-                f"order_operation={result.operation_count}, operationplan={result.operationplan_count}"
+                f"item={result.item_count}, "
+                f"demand={result.demand_count}, "
+                f"operation_p={result.operation_p_count}, operationplan={result.operationplan_count}"
             )
     except Exception as exc:
         log(f'Auto-sync failed: id={order_id}, error={exc}')
