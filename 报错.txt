@@ -1,3 +1,454 @@
+2026-04-16 17:07:31.936 |  |  |  | 14368-4f3951 | ERROR    | exceptions.handle:exception_handler:71 - 10 validation errors for ProcessModel
+id
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+process_no
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+process_name
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+description
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+is_standard
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+version
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+total_hours
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+created_at
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+updated_at
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+is_deleted
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+Traceback (most recent call last):
 
+  File "<string>", line 1, in <module>
+  File "D:\Program Files\Python311\Lib\multiprocessing\spawn.py", line 122, in spawn_main
+    exitcode = _main(fd, parent_sentinel)
+               │     │   └ 328
+               │     └ 3
+               └ <function _main at 0x00000183FCA29E40>
+  File "D:\Program Files\Python311\Lib\multiprocessing\spawn.py", line 135, in _main
+    return self._bootstrap(parent_sentinel)
+           │    │          └ 328
+           │    └ <function BaseProcess._bootstrap at 0x00000183FC80F7E0>
+           └ <SpawnProcess name='SpawnProcess-1' parent=23944 started>
+  File "D:\Program Files\Python311\Lib\multiprocessing\process.py", line 314, in _bootstrap
+    self.run()
+    │    └ <function BaseProcess.run at 0x00000183FC80ED40>
+    └ <SpawnProcess name='SpawnProcess-1' parent=23944 started>
+  File "D:\Program Files\Python311\Lib\multiprocessing\process.py", line 108, in run
+    self._target(*self._args, **self._kwargs)
+    │    │        │    │        │    └ {'config': <uvicorn.config.Config object at 0x00000183A6B8B650>, 'target': <bound method Server.run of <uvicorn.server.Server...
+    │    │        │    │        └ <SpawnProcess name='SpawnProcess-1' parent=23944 started>
+    │    │        │    └ ()
+    │    │        └ <SpawnProcess name='SpawnProcess-1' parent=23944 started>
+    │    └ <function subprocess_started at 0x00000183FEDFE840>
+    └ <SpawnProcess name='SpawnProcess-1' parent=23944 started>
+  File "D:\Program Files\Python311\Lib\site-packages\uvicorn\_subprocess.py", line 80, in subprocess_started
+    target(sockets=sockets)
+    │              └ [<socket.socket fd=2308, family=2, type=1, proto=6, laddr=('0.0.0.0', 9099)>]
+    └ <bound method Server.run of <uvicorn.server.Server object at 0x00000183A6D5CD10>>
+  File "D:\Program Files\Python311\Lib\site-packages\uvicorn\server.py", line 75, in run
+    return asyncio_run(self.serve(sockets=sockets), loop_factory=self.config.get_loop_factory())
+           │           │    │             │                      │    │      └ <function Config.get_loop_factory at 0x00000183FED6F600>
+           │           │    │             │                      │    └ <uvicorn.config.Config object at 0x00000183A6B8B650>
+           │           │    │             │                      └ <uvicorn.server.Server object at 0x00000183A6D5CD10>
+           │           │    │             └ [<socket.socket fd=2308, family=2, type=1, proto=6, laddr=('0.0.0.0', 9099)>]
+           │           │    └ <function Server.serve at 0x00000183FEDFD4E0>
+           │           └ <uvicorn.server.Server object at 0x00000183A6D5CD10>
+           └ <function asyncio_run at 0x00000183FED5BB00>
+  File "D:\Program Files\Python311\Lib\site-packages\uvicorn\_compat.py", line 30, in asyncio_run
+    return runner.run(main)
+           │      │   └ <coroutine object Server.serve at 0x00000183820C7880>
+           │      └ <function Runner.run at 0x00000183FE665EE0>
+           └ <asyncio.runners.Runner object at 0x00000183A6B0BCD0>
+  File "D:\Program Files\Python311\Lib\asyncio\runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           │    │     │                  └ <Task pending name='Task-1' coro=<Server.serve() running at D:\Program Files\Python311\Lib\site-packages\uvicorn\server.py:79...
+           │    │     └ <function BaseEventLoop.run_until_complete at 0x00000183FE657B00>
+           │    └ <_WindowsSelectorEventLoop running=True closed=False debug=False>
+           └ <asyncio.runners.Runner object at 0x00000183A6B0BCD0>
+  File "D:\Program Files\Python311\Lib\asyncio\base_events.py", line 640, in run_until_complete
+    self.run_forever()
+    │    └ <function BaseEventLoop.run_forever at 0x00000183FE657A60>
+    └ <_WindowsSelectorEventLoop running=True closed=False debug=False>
+  File "D:\Program Files\Python311\Lib\asyncio\base_events.py", line 607, in run_forever
+    self._run_once()
+    │    └ <function BaseEventLoop._run_once at 0x00000183FE6658A0>
+    └ <_WindowsSelectorEventLoop running=True closed=False debug=False>
+  File "D:\Program Files\Python311\Lib\asyncio\base_events.py", line 1922, in _run_once
+    handle._run()
+    │      └ <function Handle._run at 0x00000183FE5F2840>
+    └ <Handle Task.task_wakeup(<Future finished result=None>)>
+  File "D:\Program Files\Python311\Lib\asyncio\events.py", line 80, in _run
+    self._context.run(self._callback, *self._args)
+    │    │            │    │           │    └ <member '_args' of 'Handle' objects>
+    │    │            │    │           └ <Handle Task.task_wakeup(<Future finished result=None>)>
+    │    │            │    └ <member '_callback' of 'Handle' objects>
+    │    │            └ <Handle Task.task_wakeup(<Future finished result=None>)>
+    │    └ <member '_context' of 'Handle' objects>
+    └ <Handle Task.task_wakeup(<Future finished result=None>)>
+  File "D:\Program Files\Python311\Lib\site-packages\uvicorn\protocols\http\httptools_impl.py", line 416, in run_asgi
+    result = await app(  # type: ignore[func-returns-value]
+                   └ <uvicorn.middleware.proxy_headers.ProxyHeadersMiddleware object at 0x00000183A6977290>
+  File "D:\Program Files\Python311\Lib\site-packages\uvicorn\middleware\proxy_headers.py", line 60, in __call__
+    return await self.app(scope, receive, send)
+                 │    │   │      │        └ <bound method RequestResponseCycle.send of <uvicorn.protocols.http.httptools_impl.RequestResponseCycle object at 0x00000183AA...
+                 │    │   │      └ <bound method RequestResponseCycle.receive of <uvicorn.protocols.http.httptools_impl.RequestResponseCycle object at 0x0000018...
+                 │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+                 │    └ <fastapi.applications.FastAPI object at 0x00000183A6C94410>
+                 └ <uvicorn.middleware.proxy_headers.ProxyHeadersMiddleware object at 0x00000183A6977290>
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\applications.py", line 1138, in __call__
+    await super().__call__(scope, receive, send)
+                           │      │        └ <bound method RequestResponseCycle.send of <uvicorn.protocols.http.httptools_impl.RequestResponseCycle object at 0x00000183AA...
+                           │      └ <bound method RequestResponseCycle.receive of <uvicorn.protocols.http.httptools_impl.RequestResponseCycle object at 0x0000018...
+                           └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\applications.py", line 107, in __call__
+    await self.middleware_stack(scope, receive, send)
+          │    │                │      │        └ <bound method RequestResponseCycle.send of <uvicorn.protocols.http.httptools_impl.RequestResponseCycle object at 0x00000183AA...
+          │    │                │      └ <bound method RequestResponseCycle.receive of <uvicorn.protocols.http.httptools_impl.RequestResponseCycle object at 0x0000018...
+          │    │                └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <starlette.middleware.errors.ServerErrorMiddleware object at 0x00000183A68A2410>
+          └ <fastapi.applications.FastAPI object at 0x00000183A6C94410>
+> File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\errors.py", line 164, in __call__
+    await self.app(scope, receive, _send)
+          │    │   │      │        └ <function ServerErrorMiddleware.__call__.<locals>._send at 0x00000183AA070D60>
+          │    │   │      └ <bound method RequestResponseCycle.receive of <uvicorn.protocols.http.httptools_impl.RequestResponseCycle object at 0x0000018...
+          │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <middlewares.trace_middleware.middle.TraceASGIMiddleware object at 0x00000183A542DE90>
+          └ <starlette.middleware.errors.ServerErrorMiddleware object at 0x00000183A68A2410>
 
+  File "D:\wzd\111\management-system\ruoyi-fastapi-backend\middlewares\trace_middleware\middle.py", line 44, in __call__
+    await self.app(scope, handle_outgoing_receive, handle_outgoing_request)
+          │    │   │      │                        └ <function TraceASGIMiddleware.__call__.<locals>.handle_outgoing_request at 0x00000183AA070A40>
+          │    │   │      └ <function RequestResponseCycle.receive at 0x00000183AA0713A0>
+          │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <starlette.middleware.gzip.GZipMiddleware object at 0x00000183A85969D0>
+          └ <middlewares.trace_middleware.middle.TraceASGIMiddleware object at 0x00000183A542DE90>
+
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\gzip.py", line 29, in __call__
+    await responder(scope, receive, send)
+          │         │      │        └ <function TraceASGIMiddleware.__call__.<locals>.handle_outgoing_request at 0x00000183AA070A40>
+          │         │      └ <function RequestResponseCycle.receive at 0x00000183AA0713A0>
+          │         └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          └ <starlette.middleware.gzip.GZipResponder object at 0x00000183AA016290>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\gzip.py", line 130, in __call__
+    await super().__call__(scope, receive, send)
+                           │      │        └ <function TraceASGIMiddleware.__call__.<locals>.handle_outgoing_request at 0x00000183AA070A40>
+                           │      └ <function RequestResponseCycle.receive at 0x00000183AA0713A0>
+                           └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\gzip.py", line 46, in __call__
+    await self.app(scope, receive, self.send_with_compression)
+          │    │   │      │        │    └ <function IdentityResponder.send_with_compression at 0x000001839CBDAA20>
+          │    │   │      │        └ <starlette.middleware.gzip.GZipResponder object at 0x00000183AA016290>
+          │    │   │      └ <function RequestResponseCycle.receive at 0x00000183AA0713A0>
+          │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <starlette.middleware.cors.CORSMiddleware object at 0x00000183A8850750>
+          └ <starlette.middleware.gzip.GZipResponder object at 0x00000183AA016290>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\cors.py", line 93, in __call__
+    await self.simple_response(scope, receive, send, request_headers=headers)
+          │    │               │      │        │                     └ Headers({'host': '127.0.0.1:9099', 'connection': 'close', 'content-length': '76', 'sec-ch-ua-platform': '"Windows"', 'authori...
+          │    │               │      │        └ <bound method IdentityResponder.send_with_compression of <starlette.middleware.gzip.GZipResponder object at 0x00000183AA016290>>
+          │    │               │      └ <function RequestResponseCycle.receive at 0x00000183AA0713A0>
+          │    │               └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <function CORSMiddleware.simple_response at 0x000001839CBDA0C0>
+          └ <starlette.middleware.cors.CORSMiddleware object at 0x00000183A8850750>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\cors.py", line 144, in simple_response
+    await self.app(scope, receive, send)
+          │    │   │      │        └ functools.partial(<bound method CORSMiddleware.send of <starlette.middleware.cors.CORSMiddleware object at 0x00000183A8850750...
+          │    │   │      └ <function RequestResponseCycle.receive at 0x00000183AA0713A0>
+          │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <middlewares.context_middleware.ContextCleanupMiddleware object at 0x00000183A56B1390>
+          └ <starlette.middleware.cors.CORSMiddleware object at 0x00000183A8850750>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 191, in __call__
+    with recv_stream, send_stream, collapse_excgroups():
+         │            │            └ <function collapse_excgroups at 0x00000183FFEA42C0>
+         │            └ MemoryObjectSendStream(_state=_MemoryObjectStreamState(max_buffer_size=0, buffer=deque([]), open_send_channels=0, open_receiv...
+         └ MemoryObjectReceiveStream(_state=_MemoryObjectStreamState(max_buffer_size=0, buffer=deque([]), open_send_channels=0, open_rec...
+  File "D:\Program Files\Python311\Lib\contextlib.py", line 155, in __exit__
+    self.gen.throw(typ, value, traceback)
+    │    │   │     │    │      └ <traceback object at 0x00000183A8D40EC0>
+    │    │   │     │    └ ExceptionGroup('unhandled errors in a TaskGroup', [10 validation errors for ProcessModel
+    │    │   │     │      id
+    │    │   │     │        Error extracting attribute: Mis...
+    │    │   │     └ <class 'ExceptionGroup'>
+    │    │   └ <method 'throw' of 'generator' objects>
+    │    └ <generator object collapse_excgroups at 0x00000183AA1674C0>
+    └ <contextlib._GeneratorContextManager object at 0x00000183AA16FF90>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_utils.py", line 85, in collapse_excgroups
+    raise exc
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 193, in __call__
+    response = await self.dispatch_func(request, call_next)
+                     │    │             │        └ <function BaseHTTPMiddleware.__call__.<locals>.call_next at 0x00000183AA072E80>
+                     │    │             └ <starlette.middleware.base._CachedRequest object at 0x00000183AA16EDD0>
+                     │    └ <bound method ContextCleanupMiddleware.dispatch of <middlewares.context_middleware.ContextCleanupMiddleware object at 0x00000...
+                     └ <middlewares.context_middleware.ContextCleanupMiddleware object at 0x00000183A56B1390>
+
+  File "D:\wzd\111\management-system\ruoyi-fastapi-backend\middlewares\context_middleware.py", line 17, in dispatch
+    response = await call_next(request)
+                     │         └ <starlette.middleware.base._CachedRequest object at 0x00000183AA16EDD0>
+                     └ <function BaseHTTPMiddleware.__call__.<locals>.call_next at 0x00000183AA072E80>
+
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 168, in call_next
+    raise app_exc from app_exc.__cause__ or app_exc.__context__
+          │            │       │            │       └ <attribute '__context__' of 'BaseException' objects>
+          │            │       │            └ 10 validation errors for ProcessModel
+          │            │       │              id
+          │            │       │                Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; c...
+          │            │       └ <attribute '__cause__' of 'BaseException' objects>
+          │            └ 10 validation errors for ProcessModel
+          │              id
+          │                Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; c...
+          └ 10 validation errors for ProcessModel
+            id
+              Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; c...
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 144, in coro
+    await self.app(scope, receive_or_disconnect, send_no_error)
+          │    │   │      │                      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.send_no_error at 0x00000183AA073E20>
+          │    │   │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <starlette.middleware.exceptions.ExceptionMiddleware object at 0x00000183A54CDFD0>
+          └ <middlewares.context_middleware.ContextCleanupMiddleware object at 0x00000183A56B1390>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+          │                            │    │    │     │      │        └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.send_no_error at 0x00000183AA073E20>
+          │                            │    │    │     │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │                            │    │    │     └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │                            │    │    └ <starlette.requests.Request object at 0x00000183AA16DE50>
+          │                            │    └ <fastapi.middleware.asyncexitstack.AsyncExitStackMiddleware object at 0x00000183A859D890>
+          │                            └ <starlette.middleware.exceptions.ExceptionMiddleware object at 0x00000183A54CDFD0>
+          └ <function wrap_app_handling_exceptions at 0x00000183FFF54900>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+          │   │      │        └ <function wrap_app_handling_exceptions.<locals>.wrapped_app.<locals>.sender at 0x00000183AA072480>
+          │   │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          └ <fastapi.middleware.asyncexitstack.AsyncExitStackMiddleware object at 0x00000183A859D890>
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+          │    │   │      │        └ <function wrap_app_handling_exceptions.<locals>.wrapped_app.<locals>.sender at 0x00000183AA072480>
+          │    │   │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <fastapi.routing.APIRouter object at 0x00000183A6C34F90>
+          └ <fastapi.middleware.asyncexitstack.AsyncExitStackMiddleware object at 0x00000183A859D890>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\routing.py", line 716, in __call__
+    await self.middleware_stack(scope, receive, send)
+          │    │                │      │        └ <function wrap_app_handling_exceptions.<locals>.wrapped_app.<locals>.sender at 0x00000183AA072480>
+          │    │                │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │    │                └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <bound method Router.app of <fastapi.routing.APIRouter object at 0x00000183A6C34F90>>
+          └ <fastapi.routing.APIRouter object at 0x00000183A6C34F90>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\routing.py", line 736, in app
+    await route.handle(scope, receive, send)
+          │     │      │      │        └ <function wrap_app_handling_exceptions.<locals>.wrapped_app.<locals>.sender at 0x00000183AA072480>
+          │     │      │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │     │      └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │     └ <function Route.handle at 0x00000183FFF55F80>
+          └ APIRoute(path='/system/process', name='add_process', methods=['POST'])
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\routing.py", line 290, in handle
+    await self.app(scope, receive, send)
+          │    │   │      │        └ <function wrap_app_handling_exceptions.<locals>.wrapped_app.<locals>.sender at 0x00000183AA072480>
+          │    │   │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │    │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │    └ <function request_response.<locals>.app at 0x00000183A879C400>
+          └ APIRoute(path='/system/process', name='add_process', methods=['POST'])
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 115, in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+          │                            │    │        │      │        └ <function wrap_app_handling_exceptions.<locals>.wrapped_app.<locals>.sender at 0x00000183AA072480>
+          │                            │    │        │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │                            │    │        └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          │                            │    └ <starlette.requests.Request object at 0x00000183AA05AF50>
+          │                            └ <function request_response.<locals>.app.<locals>.app at 0x00000183AA070C20>
+          └ <function wrap_app_handling_exceptions at 0x00000183FFF54900>
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+          │   │      │        └ <function wrap_app_handling_exceptions.<locals>.wrapped_app.<locals>.sender at 0x00000183AA073A60>
+          │   │      └ <function BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.receive_or_disconnect at 0x00000183AA0723E0>
+          │   └ {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'}, 'http_version': '1.1', 'server': ('127.0.0.1', 9099), 'cl...
+          └ <function request_response.<locals>.app.<locals>.app at 0x00000183AA070C20>
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 101, in app
+    response = await f(request)
+                     │ └ <starlette.requests.Request object at 0x00000183AA05AF50>
+                     └ <function get_request_handler.<locals>.app at 0x00000183A879C540>
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 355, in app
+    raw_response = await run_endpoint_function(
+                         └ <function run_endpoint_function at 0x00000183FFF57EC0>
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 243, in run_endpoint_function
+    return await dependant.call(**values)
+                 │         │      └ {'db': <sqlalchemy.ext.asyncio.session.AsyncSession object at 0x00000183AA016490>, 'process': ProcessModel(id=None, process_n...
+                 │         └ <function add_process at 0x00000183A0FFCCC0>
+                 └ Dependant(path_params=[], query_params=[], header_params=[], cookie_params=[], body_params=[ModelField(field_info=Body(Pydant...
+
+  File "D:\wzd\111\management-system\ruoyi-fastapi-backend\module_admin\controller\process_controller.py", line 55, in add_process
+    process_model = ProcessModel.model_validate(new_process) if new_process else None
+                    │            │              │               └ <module_admin.entity.do.process_do.Process object at 0x00000183AA0D8550>
+                    │            │              └ <module_admin.entity.do.process_do.Process object at 0x00000183AA0D8550>
+                    │            └ <classmethod(<function BaseModel.model_validate at 0x00000183FF2FA480>)>
+                    └ <class 'module_admin.entity.vo.process_vo.ProcessModel'>
+
+  File "D:\Program Files\Python311\Lib\site-packages\pydantic\main.py", line 716, in model_validate
+    return cls.__pydantic_validator__.validate_python(
+           │   │                      └ <method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects>
+           │   └ SchemaValidator(title="ProcessModel", validator=Model(
+           │         ModelValidator {
+           │             revalidate: Never,
+           │             validator: Mod...
+           └ <class 'module_admin.entity.vo.process_vo.ProcessModel'>
+
+pydantic_core._pydantic_core.ValidationError: 10 validation errors for ProcessModel
+id
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+process_no
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+process_name
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+description
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+is_standard
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+version
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+total_hours
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+created_at
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+updated_at
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+is_deleted
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+INFO:     127.0.0.1:53126 - "POST /dev-api/system/process HTTP/1.1" 200 OK
+Exception in ASGI application
+Traceback (most recent call last):
+  File "D:\Program Files\Python311\Lib\site-packages\uvicorn\protocols\http\httptools_impl.py", line 416, in run_asgi
+    result = await app(  # type: ignore[func-returns-value]
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Program Files\Python311\Lib\site-packages\uvicorn\middleware\proxy_headers.py", line 60, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\applications.py", line 1138, in __call__
+    await super().__call__(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\applications.py", line 107, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\errors.py", line 186, in __call__
+    raise exc
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\errors.py", line 164, in __call__
+    await self.app(scope, receive, _send)
+  File "D:\wzd\111\management-system\ruoyi-fastapi-backend\middlewares\trace_middleware\middle.py", line 44, in __call__
+    await self.app(scope, handle_outgoing_receive, handle_outgoing_request)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\gzip.py", line 29, in __call__
+    await responder(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\gzip.py", line 130, in __call__
+    await super().__call__(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\gzip.py", line 46, in __call__
+    await self.app(scope, receive, self.send_with_compression)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\cors.py", line 93, in __call__
+    await self.simple_response(scope, receive, send, request_headers=headers)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\cors.py", line 144, in simple_response
+    await self.app(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 191, in __call__
+    with recv_stream, send_stream, collapse_excgroups():
+  File "D:\Program Files\Python311\Lib\contextlib.py", line 155, in __exit__
+    self.gen.throw(typ, value, traceback)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_utils.py", line 85, in collapse_excgroups
+    raise exc
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 193, in __call__
+    response = await self.dispatch_func(request, call_next)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\wzd\111\management-system\ruoyi-fastapi-backend\middlewares\context_middleware.py", line 17, in dispatch
+    response = await call_next(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 168, in call_next
+    raise app_exc from app_exc.__cause__ or app_exc.__context__
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\base.py", line 144, in coro
+    await self.app(scope, receive_or_disconnect, send_no_error)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\middleware\exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\routing.py", line 716, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\routing.py", line 736, in app
+    await route.handle(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\routing.py", line 290, in handle
+    await self.app(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 115, in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "D:\Program Files\Python311\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 101, in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 355, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Program Files\Python311\Lib\site-packages\fastapi\routing.py", line 243, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\wzd\111\management-system\ruoyi-fastapi-backend\module_admin\controller\process_controller.py", line 55, in add_process
+    process_model = ProcessModel.model_validate(new_process) if new_process else None
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Program Files\Python311\Lib\site-packages\pydantic\main.py", line 716, in model_validate
+    return cls.__pydantic_validator__.validate_python(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+pydantic_core._pydantic_core.ValidationError: 10 validation errors for ProcessModel
+id
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+process_no
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+process_name
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+description
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+is_standard
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+version
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+total_hours
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+created_at
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+updated_at
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
+is_deleted
+  Error extracting attribute: MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s) [type=get_attribute_error, input_value=<module_admin.entity.do.p...t at 0x00000183AA0D8550>, input_type=Process]
+    For further information visit https://errors.pydantic.dev/2.12/v/get_attribute_error
 

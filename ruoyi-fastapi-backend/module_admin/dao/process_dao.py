@@ -36,12 +36,22 @@ class ProcessDao:
         return (await db.execute(select(Process).where(Process.id == process_id))).scalars().first()
 
     @classmethod
-    async def get_process_by_process_no(cls, db: AsyncSession, process_no: str) -> Process | None:
+    async def get_process_by_process_no(
+        cls,
+        db: AsyncSession,
+        process_no: str,
+        *,
+        include_deleted: bool = True,
+        exclude_id: int | None = None,
+    ) -> Process | None:
         if not process_no:
             return None
-        return (
-            await db.execute(select(Process).where(Process.process_no == process_no, Process.is_deleted == 0))
-        ).scalars().first()
+        conditions = [Process.process_no == process_no]
+        if not include_deleted:
+            conditions.append(Process.is_deleted == 0)
+        if exclude_id is not None:
+            conditions.append(Process.id != exclude_id)
+        return (await db.execute(select(Process).where(*conditions))).scalars().first()
 
     @classmethod
     async def get_process_by_name(
