@@ -350,6 +350,7 @@ import Sortable from "sortablejs";
 import {
   addProcess,
   delProcess,
+  getAllProcessNumbers,
   getProcess,
   getProcessOperations,
   listProcess,
@@ -598,11 +599,10 @@ function resetForm() {
 async function handleAdd() {
   resetForm();
   try {
-    const res = await listProcess({ pageNum: 1, pageSize: 1000 });
-    const processes = res?.rows ?? [];
+    const res = await getAllProcessNumbers();
+    const processes = Array.isArray(res?.data) ? res.data : [];
     let maxNum = 0;
-    for (const process of processes) {
-      const processNo = process.processNo;
+    for (const processNo of processes) {
       if (processNo && processNo.startsWith("GY")) {
         const num = parseInt(processNo.substring(2));
         if (!Number.isNaN(num) && num > maxNum) {
