@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -12,6 +13,7 @@ from module_admin.entity.vo.purchase_request_detail_vo import (
     PurchaseRequestDetailPageQueryModel,
     DeletePurchaseRequestDetailModel,
 )
+from module_admin.service.material_supplier_service import MaterialSupplierService
 
 
 class PurchaseRequestDetailService:
@@ -34,6 +36,17 @@ class PurchaseRequestDetailService:
         if not purchase_request:
             return
         purchase_request_detail.request_no = purchase_request.request_no
+
+    @staticmethod
+    async def _fill_supplier_snapshot_by_material(
+        db: AsyncSession, material_id: int | None, supplier_id: int | None, supplier_name: str | None
+    ) -> tuple[int | None, str | None]:
+        if material_id is None:
+            return supplier_id, supplier_name
+        if supplier_id is not None and supplier_name:
+            return supplier_id, supplier_name
+
+        return await MaterialSupplierService.resolve_supplier_for_material(db, material_id, supplier_id, supplier_name)
 
     @staticmethod
     async def _sync_bom_purchase_state(db: AsyncSession, bom_ids: set[int]) -> None:
@@ -83,8 +96,13 @@ class PurchaseRequestDetailService:
                         )
                     )
                     .select_from(MaterialInboundDetail)
+                    .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
                     .join(PurchaseOrderDetail, MaterialInboundDetail.order_detail_id == PurchaseOrderDetail.id)
-                    .where(PurchaseOrderDetail.request_detail_id == request_detail_id)
+                    .where(
+                        PurchaseOrderDetail.request_detail_id == request_detail_id,
+                        func.coalesce(MaterialInbound.status, 0) == 1,
+                        func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                    )
                 )
                 or 0
             )
@@ -119,6 +137,14 @@ class PurchaseRequestDetailService:
     @classmethod
     async def add_purchase_request_detail_services(cls, db: AsyncSession, purchase_request_detail: PurchaseRequestDetailModel) -> None:
         await cls._fill_request_snapshot(db, purchase_request_detail)
+        supplier_id, supplier_name = await cls._fill_supplier_snapshot_by_material(
+            db,
+            purchase_request_detail.material_id,
+            purchase_request_detail.supplier_id,
+            purchase_request_detail.supplier_name,
+        )
+        purchase_request_detail.supplier_id = supplier_id
+        purchase_request_detail.supplier_name = supplier_name
         purchase_request_detail.ordered_quantity = purchase_request_detail.ordered_quantity or 0
         purchase_request_detail.inbound_quantity = purchase_request_detail.inbound_quantity or 0
         purchase_request_detail.status = purchase_request_detail.status if purchase_request_detail.status is not None else 0
@@ -135,6 +161,21 @@ class PurchaseRequestDetailService:
         )
         await cls._fill_request_snapshot(db, purchase_request_detail)
         purchase_request_detail_dict = purchase_request_detail.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+        effective_material_id = purchase_request_detail_dict.get('material_id')
+        if effective_material_id is None and original_detail and original_detail.material_id is not None:
+            effective_material_id = int(original_detail.material_id)
+        original_supplier_id = int(original_detail.supplier_id) if original_detail and original_detail.supplier_id is not None else None
+        original_supplier_name = original_detail.supplier_name if original_detail else None
+        supplier_id, supplier_name = await cls._fill_supplier_snapshot_by_material(
+            db,
+            effective_material_id,
+            purchase_request_detail_dict.get('supplier_id', original_supplier_id),
+            purchase_request_detail_dict.get('supplier_name', original_supplier_name),
+        )
+        if purchase_request_detail_dict.get('supplier_id') is None and supplier_id is not None:
+            purchase_request_detail_dict['supplier_id'] = int(supplier_id)
+        if not purchase_request_detail_dict.get('supplier_name') and supplier_name:
+            purchase_request_detail_dict['supplier_name'] = supplier_name
         await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(db, purchase_request_detail_dict)
         request_detail_ids = {int(purchase_request_detail.id)} if purchase_request_detail.id is not None else set()
         if request_detail_ids:

@@ -51,6 +51,12 @@ class PurchaseRequestDetailDao:
                 PurchaseRequestDetail.request_id == query_object.request_id if query_object.request_id is not None else True,
                 PurchaseRequestDetail.material_no.like(f'%{query_object.material_no}%') if query_object.material_no else True,
                 PurchaseRequestDetail.material_name.like(f'%{query_object.material_name}%') if query_object.material_name else True,
+                PurchaseRequestDetail.supplier_id == query_object.supplier_id
+                if query_object.supplier_id is not None
+                else True,
+                PurchaseRequestDetail.supplier_name.like(f'%{query_object.supplier_name}%')
+                if query_object.supplier_name
+                else True,
                 PurchaseRequestDetail.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
             )
             .order_by(PurchaseRequestDetail.id.asc())

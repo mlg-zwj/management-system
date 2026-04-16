@@ -25,6 +25,8 @@ class PurchaseRequestDetail(Base):
     quantity = Column(Numeric(10, 3), nullable=True, comment='申请数量')
     unit_price = Column(Numeric(10, 2), nullable=True, comment='预估单价')
     total_price = Column(Numeric(12, 2), nullable=True, comment='预估总价')
+    supplier_id = Column(BigInteger, nullable=True, comment='供应商ID')
+    supplier_name = Column(String(200), nullable=True, comment='供应商名称')
     mold_id = Column(BigInteger, nullable=True, comment='模具ID')
     mold_no = Column(String(50), nullable=True, comment='模具编号')
     part_id = Column(BigInteger, nullable=True, comment='零件ID')

@@ -223,8 +223,7 @@ import { listPartner } from "@/api/system/partner";
 import { getProject, listProject } from "@/api/system/project";
 import { deptTreeSelect, getUser, listUser } from "@/api/system/user";
 import { listMaterial } from "@/api/master/material";
-import { addPurchaseOrder, confirmPurchaseOrder, delPurchaseOrder, getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder, updatePurchaseOrder } from "@/api/purchase/order";
-import { getPurchaseRequest, listPurchaseRequestDetail } from "@/api/purchase/request";
+import { addPurchaseOrder, confirmPurchaseOrder, createPurchaseOrderSplit, delPurchaseOrder, getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder, previewPurchaseOrderSplit, updatePurchaseOrder } from "@/api/purchase/order";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -483,22 +482,6 @@ async function applyRelationFromMold(moldId) {
   syncManualDetailRelation();
 }
 
-async function syncRelationFromDetails(details = detailList.value) {
-  const moldIds = [...new Set(details.map(item => item.moldId).filter(Boolean))];
-  if (moldIds.length !== 1) {
-    form.value.contractId = undefined;
-    form.value.contractNo = undefined;
-    form.value.projectId = undefined;
-    form.value.projectNo = undefined;
-    form.value.moldId = undefined;
-    form.value.moldNo = undefined;
-    projectOptions.value = [];
-    moldOptions.value = [];
-    return;
-  }
-  await applyRelationFromMold(Number(moldIds[0]));
-}
-
 async function restoreRelationContext() {
   projectOptions.value = [];
   moldOptions.value = [];
@@ -555,39 +538,6 @@ async function handleMoldChange(moldId) {
     return;
   }
   syncManualDetailRelation();
-}
-
-function getRequestDetailRemainingQuantity(detail = {}) {
-  const requestQuantity = Number(detail.quantity ?? 0);
-  const orderedQuantity = Number(detail.orderedQuantity ?? detail.ordered_quantity ?? 0);
-  if (Number.isNaN(requestQuantity) || requestQuantity <= 0) return 0;
-  if (Number.isNaN(orderedQuantity) || orderedQuantity <= 0) return Number(requestQuantity.toFixed(3));
-  return Number(Math.max(requestQuantity - orderedQuantity, 0).toFixed(3));
-}
-
-function buildOrderDetailFromRequestDetail(detail = {}, requestNo) {
-  const quantity = getRequestDetailRemainingQuantity(detail);
-  const unitPrice = Number(detail.unitPrice ?? detail.unit_price ?? 0);
-  const materialId = detail.materialId ?? detail.material_id;
-  const matchedMaterial = materialOptions.value.find(item => item.id === materialId);
-  return {
-    requestDetailId: detail.id,
-    requestNo,
-    bomId: detail.bomId ?? detail.bom_id,
-    materialId,
-    materialNo: detail.materialNo ?? detail.material_no ?? matchedMaterial?.materialNo,
-    materialName: detail.materialName ?? detail.material_name ?? matchedMaterial?.materialName,
-    specification: detail.specification ?? matchedMaterial?.specification,
-    unit: detail.unit ?? matchedMaterial?.unit,
-    moldId: detail.moldId ?? detail.mold_id,
-    moldNo: detail.moldNo ?? detail.mold_no,
-    partId: detail.partId ?? detail.part_id,
-    partName: detail.partName ?? detail.part_name,
-    quantity,
-    unitPrice,
-    totalPrice: Number((quantity * unitPrice).toFixed(2)),
-    remark: detail.remark
-  };
 }
 
 function addDetail() {
@@ -655,9 +605,6 @@ async function handleAddFromRequest(requestId) {
 }
 
 async function openOrderFromRequests(requestIds = []) {
-  reset();
-  form.value.orderNo = generateOrderNo();
-  await fillCurrentBuyerFields();
   try {
     const normalizedRequestIds = [...new Set(requestIds.map(item => Number(item)).filter(item => Number.isInteger(item) && item > 0))];
     if (!normalizedRequestIds.length) {
@@ -665,36 +612,62 @@ async function openOrderFromRequests(requestIds = []) {
       router.replace({ path: "/purchase/order" });
       return;
     }
-    const requestEntries = await Promise.all(normalizedRequestIds.map(async requestId => {
-      const requestResponse = await getPurchaseRequest(requestId);
-      const requestData = requestResponse.data || requestResponse;
-      const detailResponse = await listPurchaseRequestDetail({ requestId, pageNum: 1, pageSize: 1000 });
-      return { requestData, requestDetails: detailResponse.rows || [] };
-    }));
-    const invalidRequest = requestEntries.find(({ requestData }) => ![1, 2].includes(Number(requestData.status)));
-    if (invalidRequest) {
-      ElMessage.warning("只有已审批或采购中的采购申请才能转采购订单");
+
+    const payload = { requestIds: normalizedRequestIds };
+    const previewResponse = await previewPurchaseOrderSplit(payload);
+    const previewData = previewResponse.data || previewResponse || {};
+    const previewGroups = previewData.groups || previewData.group_list || [];
+    const groupCount = Number(previewData.groupCount ?? previewData.group_count ?? previewGroups.length ?? 0);
+    const totalDetailCount = Number(previewData.totalDetailCount ?? previewData.total_detail_count ?? 0);
+    const totalQuantity = Number(previewData.totalQuantity ?? previewData.total_quantity ?? 0);
+    const totalAmount = Number(previewData.totalAmount ?? previewData.total_amount ?? 0);
+
+    if (!previewGroups.length || groupCount <= 0) {
+      ElMessage.warning("当前选中的采购申请没有可下单明细");
       router.replace({ path: "/purchase/order" });
       return;
     }
-    const availableDetails = requestEntries.flatMap(({ requestData, requestDetails }) => requestDetails.filter(item => getRequestDetailRemainingQuantity(item) > 0).map(item => buildOrderDetailFromRequestDetail(item, requestData.requestNo)));
-    if (!availableDetails.length) {
-      ElMessage.warning("当前选中的采购申请没有剩余可下单明细");
-      router.replace({ path: "/purchase/order" });
-      return;
-    }
-    form.value.requestId = normalizedRequestIds.length === 1 ? normalizedRequestIds[0] : undefined;
-    form.value.requestNo = requestEntries.map(item => item.requestData.requestNo).filter(Boolean).join("、");
-    form.value.expectedDate = normalizedRequestIds.length === 1 ? requestEntries[0]?.requestData?.expectedDate : undefined;
-    detailList.value = availableDetails;
-    await syncRelationFromDetails(availableDetails);
-    calculateTotal();
-    open.value = true;
-    title.value = normalizedRequestIds.length === 1 ? "从采购申请创建订单" : "从采购申请批量创建订单";
+
+    const previewLines = previewGroups.slice(0, 10).map((group, index) => {
+      const supplierName = group.supplierName ?? group.supplier_name ?? "-";
+      const moldNo = group.moldNo ?? group.mold_no ?? "-";
+      const detailCount = Number(group.detailCount ?? group.detail_count ?? 0);
+      const amount = Number(group.totalAmount ?? group.total_amount ?? 0).toFixed(2);
+      return `${index + 1}. 供应商: ${supplierName}，模具: ${moldNo}，明细: ${detailCount} 条，金额: ${amount}`;
+    });
+    const hasMoreGroups = previewGroups.length > 10;
+    const previewMessage = [
+      `将按“供应商 + 模具”拆成 ${groupCount} 张订单。`,
+      `总明细 ${totalDetailCount} 条，总数量 ${totalQuantity}，总金额 ${totalAmount.toFixed(2)}。`,
+      "",
+      ...previewLines,
+      ...(hasMoreGroups ? [`... 其余 ${previewGroups.length - 10} 个分组请在明细页查看`] : []),
+    ].join("<br/>");
+
+    await ElMessageBox.confirm(previewMessage, "拆单预览", {
+      confirmButtonText: "确认生成订单",
+      cancelButtonText: "取消",
+      type: "warning",
+      dangerouslyUseHTMLString: true,
+    });
+
+    const createResponse = await createPurchaseOrderSplit(payload);
+    const createData = createResponse.data || createResponse || {};
+    const orders = createData.orders || [];
+    const orderCount = Number(createData.orderCount ?? createData.order_count ?? orders.length ?? 0);
+    const orderNos = orders.map(item => item.orderNo ?? item.order_no).filter(Boolean);
+    const orderNoText = orderNos.length > 8 ? `${orderNos.slice(0, 8).join("、")} 等` : orderNos.join("、");
+    ElMessage.success(orderNoText ? `已生成 ${orderCount} 张采购订单：${orderNoText}` : `已生成 ${orderCount} 张采购订单`);
+
+    await getList();
     router.replace({ path: "/purchase/order" });
   } catch (error) {
-    console.error("加载采购申请失败:", error);
-    ElMessage.error("加载采购申请失败");
+    if (error === "cancel" || error?.toString?.() === "cancel") {
+      router.replace({ path: "/purchase/order" });
+      return;
+    }
+    console.error("拆单生成采购订单失败:", error);
+    ElMessage.error(error?.message || "拆单生成采购订单失败");
     router.replace({ path: "/purchase/order" });
   }
 }

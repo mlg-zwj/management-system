@@ -51,6 +51,96 @@ class MaterialInboundService:
             material_inbound.partner_name = purchase_order.get('partner_name')
 
     @staticmethod
+    async def _validate_inbound_business_rules(db: AsyncSession, material_inbound: MaterialInboundModel) -> None:
+        inbound_type = int(material_inbound.inbound_type or 1)
+        if inbound_type != 1:
+            return
+        detail_list = material_inbound.detail_list or []
+        if not detail_list and material_inbound.id is not None:
+            existing_detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(
+                db, int(material_inbound.id)
+            )
+            detail_list = [MaterialInboundDetailModel.model_validate(item, from_attributes=True) for item in existing_detail_list]
+        if not detail_list:
+            raise ValueError('采购入库至少需要一条关联采购订单明细的入库记录')
+
+        order_detail_ids: list[int] = []
+        detail_entries_by_order_detail: dict[int, list[MaterialInboundDetailModel]] = {}
+        for detail in detail_list:
+            if detail.order_detail_id is None:
+                raise ValueError('采购入库明细必须关联采购订单明细')
+            order_detail_id = int(detail.order_detail_id)
+            order_detail_ids.append(order_detail_id)
+            detail_entries_by_order_detail.setdefault(order_detail_id, []).append(detail)
+
+        unique_order_detail_ids = sorted({detail_id for detail_id in order_detail_ids if detail_id > 0})
+        if not unique_order_detail_ids:
+            raise ValueError('采购入库明细必须关联采购订单明细')
+
+        order_detail_cache: dict[int, object] = {}
+        order_cache: dict[int, dict] = {}
+        unique_order_ids: set[int] = set()
+        unique_partner_ids: set[int] = set()
+        partner_name_by_id: dict[int, str | None] = {}
+
+        for order_detail_id in unique_order_detail_ids:
+            purchase_order_detail = order_detail_cache.get(order_detail_id)
+            if purchase_order_detail is None:
+                purchase_order_detail = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(db, order_detail_id)
+                if purchase_order_detail is None:
+                    raise ValueError(f'采购订单明细不存在: {order_detail_id}')
+                order_detail_cache[order_detail_id] = purchase_order_detail
+
+            if purchase_order_detail.order_id is None:
+                raise ValueError(f'采购订单明细缺少订单头关联: {order_detail_id}')
+
+            order_id = int(purchase_order_detail.order_id)
+            unique_order_ids.add(order_id)
+            purchase_order = order_cache.get(order_id)
+            if purchase_order is None:
+                purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
+                if not purchase_order:
+                    raise ValueError(f'关联采购订单不存在: {order_id}')
+                order_cache[order_id] = purchase_order
+
+            purchase_order_status = int(purchase_order.get('status') or 0)
+            if purchase_order_status not in (1, 2, 3):
+                raise ValueError(f'采购订单[{purchase_order.get("order_no") or order_id}]状态不支持入库')
+
+            partner_id = purchase_order.get('partner_id')
+            if partner_id is None:
+                raise ValueError(f'采购订单[{purchase_order.get("order_no") or order_id}]缺少供应商信息')
+            partner_id = int(partner_id)
+            unique_partner_ids.add(partner_id)
+            partner_name_by_id[partner_id] = purchase_order.get('partner_name')
+            resolved_order_no = getattr(purchase_order_detail, 'order_no', None) or purchase_order.get('order_no')
+            for detail_entry in detail_entries_by_order_detail.get(order_detail_id, []):
+                if detail_entry.order_id is not None and int(detail_entry.order_id) != order_id:
+                    raise ValueError(f'入库明细订单ID与来源订单明细不一致: {order_detail_id}')
+                detail_entry.order_id = order_id
+                if resolved_order_no:
+                    detail_entry.order_no = resolved_order_no
+
+        if len(unique_partner_ids) != 1:
+            raise ValueError('同一张入库申请单仅允许关联同一供应商的采购订单明细')
+
+        resolved_partner_id = next(iter(unique_partner_ids))
+        if material_inbound.partner_id is not None and int(material_inbound.partner_id) != resolved_partner_id:
+            raise ValueError('入库单供应商与采购订单供应商不一致')
+        material_inbound.partner_id = resolved_partner_id
+        material_inbound.partner_name = partner_name_by_id.get(resolved_partner_id)
+
+        if len(unique_order_ids) == 1:
+            resolved_order_id = next(iter(unique_order_ids))
+            resolved_order = order_cache.get(resolved_order_id)
+            material_inbound.order_id = resolved_order_id
+            material_inbound.order_no = resolved_order.get('order_no') if resolved_order else material_inbound.order_no
+        else:
+            # 多采购订单合单时，单头 order_id/order_no 仅作为可选展示字段，不再强绑定。
+            material_inbound.order_id = None
+            material_inbound.order_no = None
+
+    @staticmethod
     async def _calculate_total(db: AsyncSession, material_inbound: MaterialInboundModel) -> None:
         if not material_inbound.detail_list:
             material_inbound.total_quantity = 0
@@ -79,6 +169,8 @@ class MaterialInboundService:
                 order_detail_cache[detail.order_detail_id] = purchase_order_detail
         if not purchase_order_detail:
             return None
+        detail.order_id = purchase_order_detail.order_id
+        detail.order_no = purchase_order_detail.order_no
         detail.order_quantity = purchase_order_detail.quantity
         detail.bom_id = purchase_order_detail.bom_id
         detail.material_id = purchase_order_detail.material_id
@@ -101,6 +193,9 @@ class MaterialInboundService:
         if not material_inbound.detail_list:
             return
         order_detail_cache: dict[int, object] = {}
+        requested_quantity_by_order_detail: dict[int, float] = {}
+        available_quantity_by_order_detail: dict[int, float] = {}
+        material_name_by_order_detail: dict[int, str | int] = {}
         for detail in material_inbound.detail_list:
             purchase_order_detail = await cls._fill_detail_snapshot(db, detail, order_detail_cache)
             requested_quantity = float(detail.inbound_quantity or 0)
@@ -108,17 +203,32 @@ class MaterialInboundService:
                 raise ValueError('入库数量不能小于0')
             if not purchase_order_detail:
                 continue
+            order_detail_id = int(detail.order_detail_id)
+            requested_quantity_by_order_detail[order_detail_id] = (
+                requested_quantity_by_order_detail.get(order_detail_id, 0) + requested_quantity
+            )
+            if order_detail_id in available_quantity_by_order_detail:
+                continue
             total_quantity_result = await db.execute(
-                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)).where(
-                    MaterialInboundDetail.order_detail_id == detail.order_detail_id,
+                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0))
+                .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .where(
+                    MaterialInboundDetail.order_detail_id == order_detail_id,
                     MaterialInboundDetail.inbound_id != material_inbound.id if material_inbound.id is not None else True,
+                    func.coalesce(MaterialInbound.status, 0) != 2,
+                    func.coalesce(MaterialInbound.is_deleted, 0) != 1,
                 )
             )
             other_inbound_quantity = float(total_quantity_result.scalar() or 0)
             order_quantity = float(purchase_order_detail.quantity or 0)
-            available_quantity = max(order_quantity - other_inbound_quantity, 0)
+            available_quantity_by_order_detail[order_detail_id] = max(order_quantity - other_inbound_quantity, 0)
+            material_name_by_order_detail[order_detail_id] = (
+                purchase_order_detail.material_name or purchase_order_detail.material_no or order_detail_id
+            )
+        for order_detail_id, requested_quantity in requested_quantity_by_order_detail.items():
+            available_quantity = available_quantity_by_order_detail.get(order_detail_id, 0)
             if requested_quantity > available_quantity:
-                material_name = purchase_order_detail.material_name or purchase_order_detail.material_no or detail.order_detail_id
+                material_name = material_name_by_order_detail.get(order_detail_id, order_detail_id)
                 raise ValueError(f'物料[{material_name}]入库数量不能超过剩余可入库数量{available_quantity:g}')
 
     @classmethod
@@ -137,8 +247,12 @@ class MaterialInboundService:
             if purchase_order_detail.bom_id is not None:
                 bom_ids.add(int(purchase_order_detail.bom_id))
             inbound_quantity_result = await db.execute(
-                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)).where(
-                    MaterialInboundDetail.order_detail_id == order_detail_id
+                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0))
+                .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .where(
+                    MaterialInboundDetail.order_detail_id == order_detail_id,
+                    func.coalesce(MaterialInbound.status, 0) == 1,
+                    func.coalesce(MaterialInbound.is_deleted, 0) != 1,
                 )
             )
             inbound_quantity = float(inbound_quantity_result.scalar() or 0)
@@ -322,12 +436,8 @@ class MaterialInboundService:
     async def add_material_inbound_services(
         cls, db: AsyncSession, material_inbound: MaterialInboundModel, operator_name: str | None = None
     ) -> MaterialInbound:
-        from module_admin.service.bom_service import BomService
-
         if not material_inbound.inbound_no:
             material_inbound.inbound_no = await cls.generate_inbound_no(db)
-        await cls._fill_purchase_order_snapshot(db, material_inbound)
-        await cls._fill_partner_snapshot(db, material_inbound)
         if material_inbound.inbound_type is None:
             material_inbound.inbound_type = 1
         if material_inbound.status is None:
@@ -336,29 +446,22 @@ class MaterialInboundService:
             material_inbound.inspect_result = 0
         if material_inbound.inbound_date is None:
             material_inbound.inbound_date = datetime.now()
+        await cls._fill_purchase_order_snapshot(db, material_inbound)
+        await cls._validate_inbound_business_rules(db, material_inbound)
+        await cls._fill_partner_snapshot(db, material_inbound)
 
         await cls._validate_detail_quantities(db, material_inbound)
         await cls._calculate_total(db, material_inbound)
 
         db_material_inbound = await MaterialInboundDao.add_material_inbound_dao(db, material_inbound)
         material_inbound.id = db_material_inbound.id
-        synced_order_detail_ids: set[int] = set()
         if material_inbound.detail_list:
             for index, detail in enumerate(material_inbound.detail_list):
                 detail.inbound_id = db_material_inbound.id
                 detail.inbound_no = db_material_inbound.inbound_no
                 detail.batch_no = detail.batch_no or cls._generate_detail_batch_no(db_material_inbound.inbound_no, index)
                 await MaterialInboundDetailDao.add_material_inbound_detail_dao(db, detail)
-                if detail.order_detail_id is not None:
-                    synced_order_detail_ids.add(int(detail.order_detail_id))
 
-        affected_material_ids = await cls._sync_material_batch_and_stock(db, material_inbound)
-        await BomService.sync_bom_and_mold_material_complete_by_material_ids(
-            db,
-            affected_material_ids,
-            updated_by=material_inbound.created_by,
-        )
-        await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
         trace_operator_name = operator_name or str(material_inbound.created_by or '系统')
         created_inbound_id = int(db_material_inbound.id)
         await MessageCenterService.create_business_trace(
@@ -400,9 +503,17 @@ class MaterialInboundService:
 
     @classmethod
     async def edit_material_inbound_services(cls, db: AsyncSession, material_inbound: MaterialInboundModel) -> None:
-        from module_admin.service.bom_service import BomService
-
+        if material_inbound.inbound_type is None:
+            material_inbound.inbound_type = 1
+        if material_inbound.id is None:
+            raise ValueError('物料入库单ID不能为空')
+        db_material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, int(material_inbound.id))
+        if not db_material_inbound:
+            raise ValueError('物料入库单不存在')
+        if int(db_material_inbound.status or 0) != 0:
+            raise ValueError('只有待入库状态的入库单才能修改')
         await cls._fill_purchase_order_snapshot(db, material_inbound)
+        await cls._validate_inbound_business_rules(db, material_inbound)
         await cls._fill_partner_snapshot(db, material_inbound)
         original_detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, material_inbound.id)
         await cls._validate_detail_quantities(db, material_inbound)
@@ -411,9 +522,6 @@ class MaterialInboundService:
         material_inbound_dict = material_inbound.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at', 'detail_list'})
         await MaterialInboundDao.edit_material_inbound_dao(db, material_inbound_dict)
 
-        synced_order_detail_ids = {
-            int(detail.order_detail_id) for detail in original_detail_list if detail.order_detail_id is not None
-        }
         if material_inbound.detail_list is not None:
             await cls._clear_related_allocations(
                 db,
@@ -426,16 +534,6 @@ class MaterialInboundService:
                 detail.inbound_no = material_inbound.inbound_no
                 detail.batch_no = detail.batch_no or cls._generate_detail_batch_no(material_inbound.inbound_no, index)
                 await MaterialInboundDetailDao.add_material_inbound_detail_dao(db, detail)
-                if detail.order_detail_id is not None:
-                    synced_order_detail_ids.add(int(detail.order_detail_id))
-
-        affected_material_ids = await cls._sync_material_batch_and_stock(db, material_inbound, original_detail_list)
-        await BomService.sync_bom_and_mold_material_complete_by_material_ids(
-            db,
-            affected_material_ids,
-            updated_by=material_inbound.updated_by,
-        )
-        await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
         await db.commit()
 
     @classmethod
@@ -485,6 +583,8 @@ class MaterialInboundService:
     async def confirm_material_inbound_services(
         cls, db: AsyncSession, material_inbound_id: int, user_id: int | None = None, user_name: str | None = None
     ) -> None:
+        from module_admin.service.bom_service import BomService
+
         material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, material_inbound_id)
         if not material_inbound:
             raise ValueError('物料入库单不存在')
@@ -492,6 +592,20 @@ class MaterialInboundService:
             raise ValueError('只有待入库状态的入库单才能确认')
         if int(material_inbound.inspect_result or 0) != 1:
             raise ValueError('只有检验结果为合格的入库单才能确认')
+
+        detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, material_inbound_id)
+        if not detail_list:
+            raise ValueError('入库单缺少明细，不能确认')
+
+        inbound_model = MaterialInboundModel.model_validate(material_inbound, from_attributes=True)
+        inbound_model.detail_list = [
+            MaterialInboundDetailModel.model_validate(detail, from_attributes=True) for detail in detail_list
+        ]
+        await cls._validate_inbound_business_rules(db, inbound_model)
+        await cls._validate_detail_quantities(db, inbound_model)
+        synced_order_detail_ids = {
+            int(detail.order_detail_id) for detail in inbound_model.detail_list if detail.order_detail_id is not None
+        }
 
         update_dict = {
             'id': material_inbound_id,
@@ -508,6 +622,18 @@ class MaterialInboundService:
             update_dict['inspector_name'] = user_name
 
         await MaterialInboundDao.edit_material_inbound_dao(db, update_dict)
+        inbound_model.status = 1
+        inbound_model.updated_by = user_id
+        inbound_model.inspect_time = update_dict.get('inspect_time') or material_inbound.inspect_time
+        inbound_model.inspector_id = update_dict.get('inspector_id') or material_inbound.inspector_id
+        inbound_model.inspector_name = update_dict.get('inspector_name') or material_inbound.inspector_name
+        affected_material_ids = await cls._sync_material_batch_and_stock(db, inbound_model, detail_list)
+        await BomService.sync_bom_and_mold_material_complete_by_material_ids(
+            db,
+            affected_material_ids,
+            updated_by=user_id,
+        )
+        await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
         operator_name = user_name or str(user_id or '系统')
         await MessageCenterService.create_business_trace(
             db,

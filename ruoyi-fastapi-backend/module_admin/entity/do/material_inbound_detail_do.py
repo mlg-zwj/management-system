@@ -15,6 +15,8 @@ class MaterialInboundDetail(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='主键')
     inbound_id = Column(BigInteger, nullable=False, comment='入库单ID')
     inbound_no = Column(String(50), nullable=True, comment='入库单号')
+    order_id = Column(BigInteger, nullable=True, comment='采购订单ID')
+    order_no = Column(String(50), nullable=True, comment='采购订单号')
     order_detail_id = Column(BigInteger, nullable=True, comment='采购订单明细ID')
     bom_id = Column(BigInteger, nullable=True, comment='BOM ID')
     material_id = Column(BigInteger, nullable=True, comment='物料ID')

@@ -37,3 +37,48 @@ export function delMaterial(id) {
     method: 'delete'
   })
 }
+
+export function listMaterialSupplier(query) {
+  return request({
+    url: '/system/material/supplier/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function listMaterialSupplierOptions(materialId) {
+  return request({
+    url: '/system/material/supplier/options/' + materialId,
+    method: 'get'
+  })
+}
+
+export function listSupplierPartnerOptions() {
+  return request({
+    url: '/system/material/supplier/partner-options',
+    method: 'get'
+  })
+}
+
+export function addMaterialSupplier(data) {
+  return request({
+    url: '/system/material/supplier',
+    method: 'post',
+    data: data
+  })
+}
+
+export function updateMaterialSupplier(data) {
+  return request({
+    url: '/system/material/supplier',
+    method: 'put',
+    data: data
+  })
+}
+
+export function delMaterialSupplier(id) {
+  return request({
+    url: '/system/material/supplier/' + id,
+    method: 'delete'
+  })
+}

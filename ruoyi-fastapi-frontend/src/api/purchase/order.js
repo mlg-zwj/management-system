@@ -51,3 +51,19 @@ export function delPurchaseOrder(id) {
     method: 'delete'
   })
 }
+
+export function previewPurchaseOrderSplit(data) {
+  return request({
+    url: '/purchase/order/split/preview',
+    method: 'post',
+    data: data
+  })
+}
+
+export function createPurchaseOrderSplit(data) {
+  return request({
+    url: '/purchase/order/split/create',
+    method: 'post',
+    data: data
+  })
+}

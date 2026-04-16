@@ -15,8 +15,11 @@ from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import (
     DeletePurchaseOrderModel,
+    PurchaseOrderBatchCreateResultModel,
     PurchaseOrderModel,
     PurchaseOrderPageQueryModel,
+    PurchaseOrderSplitPreviewResultModel,
+    PurchaseOrderSplitRequestModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
@@ -114,6 +117,47 @@ async def delete_purchase_order(
     await PurchaseOrderService.delete_purchase_order_services(query_db, delete_purchase_order)
     logger.info('Delete purchase order successfully')
     return ResponseUtil.success(msg='删除成功')
+
+
+@purchase_order_controller.post(
+    '/split/preview',
+    summary='Preview grouped purchase orders from purchase requests',
+    description='Preview split result by (supplier_id, mold_id)',
+    response_model=DataResponseModel[PurchaseOrderSplitPreviewResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
+)
+async def preview_split_purchase_orders(
+    request: Request,
+    split_request: PurchaseOrderSplitRequestModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    preview_result = await PurchaseOrderService.preview_split_purchase_orders_services(query_db, split_request)
+    logger.info('Preview purchase order split successfully')
+    return ResponseUtil.success(data=preview_result)
+
+
+@purchase_order_controller.post(
+    '/split/create',
+    summary='Create grouped purchase orders from purchase requests',
+    description='Batch create purchase orders by (supplier_id, mold_id)',
+    response_model=DataResponseModel[PurchaseOrderBatchCreateResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
+)
+@Log(title='Purchase Order', business_type=BusinessType.INSERT)
+async def create_split_purchase_orders(
+    request: Request,
+    split_request: PurchaseOrderSplitRequestModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    create_result = await PurchaseOrderService.create_purchase_orders_from_split_services(
+        query_db,
+        split_request,
+        operator_id=current_user.user.user_id,
+        operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+    )
+    logger.info('Create split purchase orders successfully')
+    return ResponseUtil.success(msg='批量生成成功', data=create_result)
 
 
 @purchase_order_controller.get(

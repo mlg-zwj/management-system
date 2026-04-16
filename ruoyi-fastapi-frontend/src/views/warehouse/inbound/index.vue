@@ -33,6 +33,9 @@
         <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['material:inbound:add']">新增</el-button>
       </el-col>
       <el-col :span="1.5">
+        <el-button type="info" plain icon="Plus" @click="handleSupplierInboundAdd" v-hasPermi="['material:inbound:add']">供应商入库</el-button>
+      </el-col>
+      <el-col :span="1.5">
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['material:inbound:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
@@ -106,16 +109,34 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="采购订单" prop="orderId">
-              <el-select v-model="form.orderId" placeholder="请选择采购订单" style="width: 100%" clearable @change="handleOrderChange" :disabled="isReadOnly || isOtherInboundType">
-                <el-option v-for="item in purchaseOrderOptions" :key="item.id" :label="item.orderNo" :value="item.id" />
+              <el-select
+                v-model="form.orderId"
+                :placeholder="orderSelectPlaceholder"
+                style="width: 100%"
+                clearable
+                filterable
+                @change="handleOrderChange"
+                :disabled="isOrderSelectDisabled"
+              >
+                <el-option v-for="item in filteredPurchaseOrderOptions" :key="item.id" :label="item.orderNo" :value="item.id" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="供应商" prop="partnerId">
-              <el-select v-model="form.partnerId" placeholder="请选择供应商" style="width: 100%" :disabled="isReadOnly">
+              <el-select
+                v-model="form.partnerId"
+                placeholder="请选择供应商"
+                style="width: 100%"
+                clearable
+                filterable
+                :disabled="isPartnerSelectDisabled"
+                @change="handlePartnerChange"
+              >
                 <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
               </el-select>
+              <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商后，系统会自动带出该供应商下所有可入库采购订单明细。</div>
+              <div v-else-if="showPurchaseInboundHint" class="inbound-field-hint">采购订单入库按所选采购订单逐次追加明细，供应商信息由订单自动带出。</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -162,8 +183,8 @@
 
         <el-form-item label="入库明细">
           <div class="inbound-detail-header">
-            <div class="inbound-detail-hint">{{ isOtherInboundType ? "其他入库不关联采购订单/BOM，请直接手工填写入库明细。" : "支持从采购订单自动带出，也支持手工新增不关联采购订单的物料明细。" }}</div>
-            <el-button v-if="!isReadOnly" type="primary" link icon="Plus" @click="addDetail">添加明细</el-button>
+            <div class="inbound-detail-hint">{{ detailHeaderHint }}</div>
+            <el-button v-if="!isReadOnly && !isPurchaseInboundType" type="primary" link icon="Plus" @click="addDetail">添加明细</el-button>
           </div>
           <el-table :data="detailList" border style="width: 100%" max-height="400">
             <el-table-column type="index" label="序号" align="center" width="60" />
@@ -173,6 +194,7 @@
                 <el-tag v-else type="info" size="small">手工新增</el-tag>
               </template>
             </el-table-column>
+            <el-table-column label="采购单号" align="center" prop="orderNo" width="160" />
             <el-table-column label="物料选择" align="center" width="220">
               <template #default="scope">
                 <el-select
@@ -303,6 +325,7 @@ const multiple = ref(true);
 const total = ref(0);
 const title = ref("");
 const dialogMode = ref("edit");
+const createEntryMode = ref("purchaseOrder");
 
 let materialInboundSocket = null;
 let materialInboundReconnectTimer = null;
@@ -325,15 +348,31 @@ const data = reactive({
   rules: {
     orderId: [{
       validator: (_rule, value, callback) => {
-        if (Number(form.value.inboundType) === 1 && !value) {
-          callback(new Error("采购入库必须选择采购订单"));
+        if (Number(form.value.inboundType) === 1) {
+          const hasLinkedDetail = detailList.value.some(item => isOrderLinkedDetail(item));
+          if (!value && !hasLinkedDetail) {
+            callback(new Error("采购入库至少需要一个采购订单来源"));
+            return;
+          }
+        }
+        callback();
+      },
+      trigger: "change"
+    }],
+    partnerId: [{
+      validator: (_rule, value, callback) => {
+        if (Number(form.value.inboundType) === 1) {
+          callback();
+          return;
+        }
+        if (!value) {
+          callback(new Error("供应商不能为空"));
           return;
         }
         callback();
       },
       trigger: "change"
     }],
-    partnerId: [{ required: true, message: "供应商不能为空", trigger: "change" }],
     inboundType: [{ required: true, message: "入库类型不能为空", trigger: "change" }]
   }
 });
@@ -341,12 +380,41 @@ const data = reactive({
 const { queryParams, form, rules } = toRefs(data);
 
 const isReadOnly = computed(() => dialogMode.value === "view");
+const isPurchaseInboundType = computed(() => Number(form.value?.inboundType) === 1);
 const isOtherInboundType = computed(() => Number(form.value?.inboundType) === 3);
-delete data.rules.orderId;
+const isSupplierEntryMode = computed(() => createEntryMode.value === "supplier");
+const isOrderSelectDisabled = computed(() =>
+  isReadOnly.value || isOtherInboundType.value || (isPurchaseInboundType.value && isSupplierEntryMode.value)
+);
+const isPartnerSelectDisabled = computed(() =>
+  isReadOnly.value || (isPurchaseInboundType.value && !isSupplierEntryMode.value)
+);
+const showSupplierInboundHint = computed(() => isPurchaseInboundType.value && isSupplierEntryMode.value);
+const showPurchaseInboundHint = computed(() => isPurchaseInboundType.value && !isSupplierEntryMode.value);
+const orderSelectPlaceholder = computed(() =>
+  showSupplierInboundHint.value ? "供应商入库将自动带出采购订单明细" : "请选择采购订单（可切换追加）"
+);
+const detailHeaderHint = computed(() => {
+  if (isOtherInboundType.value) {
+    return "其他入库不关联采购订单/BOM，请直接手工填写入库明细。";
+  }
+  if (showSupplierInboundHint.value) {
+    return "选择供应商后会自动汇总该供应商所有可入库采购订单明细。";
+  }
+  return "支持按采购订单逐次追加明细；同一物料可来自多个订单来源。";
+});
+const filteredPurchaseOrderOptions = computed(() => {
+  if (!isPurchaseInboundType.value || !form.value?.partnerId) {
+    return purchaseOrderOptions.value;
+  }
+  return purchaseOrderOptions.value.filter(item => Number(item.partnerId) === Number(form.value.partnerId));
+});
 
 function createDefaultDetail() {
   return withDetailUiState({
     id: undefined,
+    orderId: undefined,
+    orderNo: undefined,
     orderDetailId: undefined,
     bomId: undefined,
     materialId: undefined,
@@ -422,6 +490,55 @@ function keepManualDetails(details = []) {
     .map(item => normalizeInboundDetail(item));
 }
 
+function getLinkedOrderIds(details = []) {
+  return [...new Set(
+    details
+      .filter(item => isOrderLinkedDetail(item))
+      .map(item => Number(item.orderId))
+      .filter(item => Number.isInteger(item) && item > 0)
+  )];
+}
+
+function getPurchaseOrderById(orderId) {
+  return purchaseOrderOptions.value.find(item => Number(item.id) === Number(orderId));
+}
+
+function getPartnerById(partnerId) {
+  return partnerOptions.value.find(item => Number(item.id) === Number(partnerId));
+}
+
+function getPurchaseOrdersByPartnerId(partnerId) {
+  if (!partnerId) {
+    return [];
+  }
+  return purchaseOrderOptions.value.filter(item =>
+    Number(item.partnerId) === Number(partnerId) && [1, 2, 3].includes(Number(item.status))
+  );
+}
+
+function resolveSupplierFromLinkedOrders(details = []) {
+  const linkedOrderIds = getLinkedOrderIds(details);
+  const linkedOrders = linkedOrderIds
+    .map(orderId => getPurchaseOrderById(orderId))
+    .filter(item => !!item && item.partnerId !== undefined && item.partnerId !== null);
+  const partnerIds = [...new Set(linkedOrders.map(item => Number(item.partnerId)).filter(item => Number.isInteger(item) && item > 0))];
+  if (partnerIds.length !== 1) {
+    return {
+      partnerId: undefined,
+      partnerName: undefined,
+      partnerIds,
+      linkedOrderIds
+    };
+  }
+  const matchedOrder = linkedOrders.find(item => Number(item.partnerId) === partnerIds[0]);
+  return {
+    partnerId: partnerIds[0],
+    partnerName: matchedOrder?.partnerName,
+    partnerIds,
+    linkedOrderIds
+  };
+}
+
 function normalizePurchaseOrder(source = {}) {
   return {
     id: source.id,
@@ -469,6 +586,8 @@ function normalizeInboundForm(source = {}) {
 function normalizeInboundDetail(source = {}) {
   return withDetailUiState({
     id: source.id,
+    orderId: source.orderId ?? source.order_id,
+    orderNo: source.orderNo ?? source.order_no,
     orderDetailId: source.orderDetailId ?? source.order_detail_id,
     bomId: source.bomId ?? source.bom_id,
     materialId: source.materialId ?? source.material_id,
@@ -500,6 +619,8 @@ function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
   const unitPrice = toNumber(source.unitPrice ?? source.unit_price ?? currentDetail?.unitPrice ?? currentDetail?.unit_price, 2);
   return withDetailUiState({
     id: currentDetail?.id,
+    orderId: source.orderId ?? source.order_id,
+    orderNo: source.orderNo ?? source.order_no,
     orderDetailId: source.id,
     bomId: source.bomId ?? source.bom_id ?? currentDetail?.bomId ?? currentDetail?.bom_id,
     materialId: source.materialId ?? source.material_id,
@@ -615,27 +736,126 @@ function syncOtherInboundMode(showMessage = false) {
   }
 }
 
-async function loadOrderDetailList(orderId, currentDetails = []) {
+async function loadOrderDetailList(orderId, currentDetails = [], showTips = true) {
   const manualDetails = keepManualDetails(currentDetails);
+  const orderLinkedDetails = currentDetails
+    .filter(item => isOrderLinkedDetail(item))
+    .map(item => normalizeInboundDetail(item));
+  const orderLinkedDetailMap = new Map(
+    orderLinkedDetails.map(item => [Number(item.orderDetailId), item])
+  );
   if (!orderId) {
+    detailList.value = [...orderLinkedDetailMap.values(), ...manualDetails];
+    calculateTotal();
+    return;
+  }
+  const selectedOrder = getPurchaseOrderById(orderId);
+  const response = await getPurchaseOrderDetailList(orderId);
+  const mappedDetails = (response.data || [])
+    .map(item =>
+      normalizePurchaseOrderDetail(
+        {
+          ...item,
+          orderId: item.orderId ?? item.order_id ?? orderId,
+          orderNo: item.orderNo ?? item.order_no ?? selectedOrder?.orderNo
+        },
+        orderLinkedDetailMap.get(Number(item.id))
+      )
+    )
+    .filter(item => item.remainingQuantity > 0 || item.inboundQuantity > 0);
+  mappedDetails.forEach(item => {
+    orderLinkedDetailMap.set(Number(item.orderDetailId), item);
+  });
+  detailList.value = [...orderLinkedDetailMap.values(), ...manualDetails];
+  calculateTotal();
+  if (!showTips) {
+    return;
+  }
+  if (!mappedDetails.length && selectedOrder) {
+    ElMessage.warning(`采购订单 ${selectedOrder.orderNo || selectedOrder.id} 暂无可入库明细`);
+  } else if (mappedDetails.length) {
+    ElMessage.success(`已追加 ${mappedDetails.length} 条订单明细`);
+  }
+  if (!mappedDetails.length && !selectedOrder) {
+    ElMessage.warning("该采购订单暂无可入库明细");
+  }
+}
+
+async function loadSupplierOrderDetailList(partnerId, currentDetails = [], showTips = true) {
+  const manualDetails = keepManualDetails(currentDetails);
+  const supplierOrders = getPurchaseOrdersByPartnerId(partnerId);
+  const orderLinkedDetails = currentDetails
+    .filter(item => isOrderLinkedDetail(item))
+    .filter(item => supplierOrders.some(order => Number(order.id) === Number(item.orderId)))
+    .map(item => normalizeInboundDetail(item));
+  const orderLinkedDetailMap = new Map(
+    orderLinkedDetails.map(item => [Number(item.orderDetailId), item])
+  );
+
+  if (!partnerId) {
+    form.value.orderId = undefined;
+    form.value.orderNo = undefined;
     detailList.value = manualDetails;
     calculateTotal();
     return;
   }
-  const currentDetailMap = new Map(
-    currentDetails
-      .filter(item => item?.orderDetailId)
-      .map(item => [item.orderDetailId, normalizeInboundDetail(item)])
-  );
-  const response = await getPurchaseOrderDetailList(orderId);
-  const mappedDetails = (response.data || [])
-    .map(item => normalizePurchaseOrderDetail(item, currentDetailMap.get(item.id)))
-    .filter(item => item.remainingQuantity > 0 || item.inboundQuantity > 0);
-  detailList.value = [...mappedDetails, ...manualDetails];
-  calculateTotal();
-  if (!mappedDetails.length) {
-    ElMessage.warning("该采购订单暂无可入库明细");
+
+  if (!supplierOrders.length) {
+    form.value.orderId = undefined;
+    form.value.orderNo = undefined;
+    detailList.value = manualDetails;
+    calculateTotal();
+    if (showTips) {
+      ElMessage.warning("该供应商暂无可入库采购订单");
+    }
+    return;
   }
+
+  const detailResponses = await Promise.all(
+    supplierOrders.map(order =>
+      getPurchaseOrderDetailList(order.id).then(response => ({
+        order,
+        rows: response.data || []
+      }))
+    )
+  );
+
+  let mappedDetailCount = 0;
+  const orderIdsWithDetails = new Set();
+  detailResponses.forEach(({ order, rows }) => {
+    (rows || [])
+      .map(item =>
+        normalizePurchaseOrderDetail(
+          {
+            ...item,
+            orderId: item.orderId ?? item.order_id ?? order.id,
+            orderNo: item.orderNo ?? item.order_no ?? order.orderNo
+          },
+          orderLinkedDetailMap.get(Number(item.id))
+        )
+      )
+      .filter(item => item.remainingQuantity > 0 || item.inboundQuantity > 0)
+      .forEach(item => {
+        orderLinkedDetailMap.set(Number(item.orderDetailId), item);
+        orderIdsWithDetails.add(Number(order.id));
+        mappedDetailCount += 1;
+      });
+  });
+
+  const ordersWithDetails = supplierOrders.filter(order => orderIdsWithDetails.has(Number(order.id)));
+  form.value.orderId = ordersWithDetails.length === 1 ? ordersWithDetails[0].id : undefined;
+  form.value.orderNo = ordersWithDetails.length === 1 ? ordersWithDetails[0].orderNo : undefined;
+  detailList.value = [...orderLinkedDetailMap.values(), ...manualDetails];
+  calculateTotal();
+
+  if (!showTips) {
+    return;
+  }
+  if (!mappedDetailCount) {
+    ElMessage.warning("该供应商的采购订单暂无剩余可入库明细");
+    return;
+  }
+  ElMessage.success(`已带出 ${ordersWithDetails.length} 张采购订单、${mappedDetailCount} 条可入库明细`);
 }
 
 async function getList() {
@@ -892,7 +1112,7 @@ async function getPurchaseOrderOptions() {
   const response = await listPurchaseOrder({ pageSize: 1000 });
   purchaseOrderOptions.value = (response.rows || [])
     .map(item => normalizePurchaseOrder(item))
-    .filter(item => [1, 2].includes(Number(item.status)));
+    .filter(item => [1, 2, 3].includes(Number(item.status)));
 }
 
 async function getWarehouseOptions() {
@@ -945,6 +1165,16 @@ function handleMaterialChange(row, materialId) {
   calculateRowTotal(row);
 }
 
+async function handlePartnerChange(partnerId) {
+  const partner = getPartnerById(partnerId);
+  form.value.partnerName = partnerId ? partner?.partnerName : undefined;
+  if (!isPurchaseInboundType.value || !isSupplierEntryMode.value) {
+    return;
+  }
+  const currentDetails = [...detailList.value];
+  await loadSupplierOrderDetailList(partnerId, currentDetails, true);
+}
+
 async function handleOrderChange(orderId) {
   if (isOtherInboundType.value) {
     syncOtherInboundMode();
@@ -954,13 +1184,26 @@ async function handleOrderChange(orderId) {
   const order = purchaseOrderOptions.value.find(item => item.id === orderId);
   if (!order) {
     form.value.orderNo = undefined;
-    await loadOrderDetailList(undefined, currentDetails);
+    const supplierContext = resolveSupplierFromLinkedOrders(currentDetails);
+    form.value.partnerId = supplierContext.partnerId ?? undefined;
+    form.value.partnerName = supplierContext.partnerName ?? undefined;
+    await loadOrderDetailList(undefined, currentDetails, true);
+    return;
+  }
+  const supplierContext = resolveSupplierFromLinkedOrders(currentDetails);
+  if (
+    supplierContext.partnerIds.length > 0 &&
+    Number(supplierContext.partnerIds[0]) !== Number(order.partnerId)
+  ) {
+    ElMessage.warning("同一入库申请单仅允许追加同一供应商的采购订单明细");
+    form.value.orderId = undefined;
+    form.value.orderNo = undefined;
     return;
   }
   form.value.orderNo = order.orderNo;
   form.value.partnerId = order.partnerId;
   form.value.partnerName = order.partnerName;
-  await loadOrderDetailList(orderId, currentDetails);
+  await loadOrderDetailList(orderId, currentDetails, true);
 }
 
 function handleQuery() {
@@ -984,14 +1227,21 @@ function getInboundRowStatus(row) {
 }
 
 function handleAdd() {
-  reset();
+  reset("purchaseOrder");
   dialogMode.value = "edit";
   open.value = true;
-  title.value = "添加物料入库";
+  title.value = "采购订单入库";
+}
+
+function handleSupplierInboundAdd() {
+  reset("supplier");
+  dialogMode.value = "edit";
+  open.value = true;
+  title.value = "供应商入库";
 }
 
 async function openInboundDialog(row, mode = "edit") {
-  reset();
+  reset("purchaseOrder");
   const inboundId = row.id || ids.value;
   const currentStatus = getInboundRowStatus(row);
   dialogMode.value = mode === "view" ? "view" : currentStatus === 0 ? "edit" : "view";
@@ -1008,7 +1258,7 @@ async function openInboundDialog(row, mode = "edit") {
   }
   const existingDetailList = (form.value.detailList || []).map(item => normalizeInboundDetail(item));
   if (form.value.orderId) {
-    await loadOrderDetailList(form.value.orderId, existingDetailList);
+    await loadOrderDetailList(form.value.orderId, existingDetailList, false);
   } else {
     detailList.value = existingDetailList;
     calculateTotal();
@@ -1078,13 +1328,60 @@ async function submitForm() {
     return;
   }
 
+  const submittingAsPurchaseInbound = Number(form.value.inboundType) === 1;
   const submittingAsOtherInbound = Number(form.value.inboundType) === 3;
+  const linkedDetails = validDetails.filter(item => isOrderLinkedDetail(item));
+  if (submittingAsPurchaseInbound && !linkedDetails.length) {
+    ElMessage.warning("采购入库至少需要一条关联采购订单的明细");
+    return;
+  }
+  if (submittingAsPurchaseInbound) {
+    const manualDetail = validDetails.find(item => !isOrderLinkedDetail(item));
+    if (manualDetail) {
+      ElMessage.warning("采购入库明细必须关联采购订单来源");
+      return;
+    }
+  }
+
+  const supplierContext = resolveSupplierFromLinkedOrders(linkedDetails);
+  if (submittingAsPurchaseInbound && supplierContext.partnerIds.length > 1) {
+    ElMessage.warning("同一入库申请单仅允许同一供应商的采购订单明细");
+    return;
+  }
+
+  const resolvedPartnerId = submittingAsPurchaseInbound
+    ? (supplierContext.partnerId ?? form.value.partnerId)
+    : form.value.partnerId;
+  const resolvedPartnerName = submittingAsPurchaseInbound
+    ? (supplierContext.partnerName ?? form.value.partnerName)
+    : form.value.partnerName;
+  if (!resolvedPartnerId) {
+    ElMessage.warning("请先维护供应商信息");
+    return;
+  }
+
+  const linkedOrderIds = supplierContext.linkedOrderIds || [];
+  const primaryOrderId = submittingAsPurchaseInbound && linkedOrderIds.length === 1
+    ? linkedOrderIds[0]
+    : undefined;
+  const primaryOrder = primaryOrderId ? getPurchaseOrderById(primaryOrderId) : undefined;
+  const headerOrderId = submittingAsOtherInbound
+    ? undefined
+    : (submittingAsPurchaseInbound ? primaryOrderId : form.value.orderId);
+  const headerOrderNo = submittingAsOtherInbound
+    ? undefined
+    : (submittingAsPurchaseInbound ? primaryOrder?.orderNo : form.value.orderNo);
+
   const payload = {
     ...form.value,
-    orderId: submittingAsOtherInbound ? undefined : form.value.orderId,
-    orderNo: submittingAsOtherInbound ? undefined : form.value.orderNo,
+    orderId: headerOrderId,
+    orderNo: headerOrderNo,
+    partnerId: resolvedPartnerId,
+    partnerName: resolvedPartnerName,
     detailList: validDetails.map(item => ({
       id: item.id,
+      orderId: submittingAsOtherInbound ? undefined : item.orderId,
+      orderNo: submittingAsOtherInbound ? undefined : item.orderNo,
       orderDetailId: submittingAsOtherInbound ? undefined : item.orderDetailId,
       bomId: submittingAsOtherInbound ? undefined : item.bomId,
       materialId: item.materialId,
@@ -1115,8 +1412,9 @@ async function submitForm() {
   getList();
 }
 
-function reset() {
+function reset(entryMode = "purchaseOrder") {
   dialogMode.value = "edit";
+  createEntryMode.value = entryMode;
   form.value = {
     id: undefined,
     orderId: undefined,
@@ -1219,6 +1517,13 @@ watch(
   color: var(--el-text-color-secondary);
   font-size: 13px;
   line-height: 20px;
+}
+
+.inbound-field-hint {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .editable-cell {
