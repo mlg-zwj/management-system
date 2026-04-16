@@ -47,7 +47,7 @@ python .\ruoyi-fastapi-backend\scripts\work_order_db_bridge.py listen
 每次同步会写远端这几张表：
 
 - `public.work_order`
-- `public.order_operation`
+- `public.operation_p`
 - `public.operationplan`
 
 其中 `operationplan` 的每道工序时长，会强制按本地 `process_operation.hours` 对齐。
