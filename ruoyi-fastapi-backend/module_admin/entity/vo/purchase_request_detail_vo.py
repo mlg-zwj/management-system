@@ -19,6 +19,8 @@ class PurchaseRequestDetailModel(BaseModel):
     quantity: float | None = Field(default=None, description='申请数量')
     unit_price: float | None = Field(default=None, description='预估单价')
     total_price: float | None = Field(default=None, description='预估总价')
+    supplier_id: int | None = Field(default=None, description='供应商ID')
+    supplier_name: str | None = Field(default=None, description='供应商名称')
     mold_id: int | None = Field(default=None, description='模具ID')
     mold_no: str | None = Field(default=None, description='模具编号')
     part_id: int | None = Field(default=None, description='零件ID')

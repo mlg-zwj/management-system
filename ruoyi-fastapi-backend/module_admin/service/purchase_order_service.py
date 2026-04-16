@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +20,19 @@ from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
-from module_admin.entity.vo.purchase_order_vo import DeletePurchaseOrderModel, PurchaseOrderModel, PurchaseOrderPageQueryModel
+from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
+from module_admin.entity.vo.purchase_order_vo import (
+    DeletePurchaseOrderModel,
+    PurchaseOrderBatchCreateItemModel,
+    PurchaseOrderBatchCreateResultModel,
+    PurchaseOrderModel,
+    PurchaseOrderPageQueryModel,
+    PurchaseOrderSplitDetailPreviewModel,
+    PurchaseOrderSplitGroupPreviewModel,
+    PurchaseOrderSplitPreviewResultModel,
+    PurchaseOrderSplitRequestModel,
+)
+from module_admin.service.material_supplier_service import MaterialSupplierService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
@@ -340,14 +353,254 @@ class PurchaseOrderService:
             bom.is_purchased = 1 if requested_quantity > 0 or ordered_quantity > 0 or inbound_quantity > 0 else 0
             bom.purchase_id = int(latest_purchase_id) if latest_purchase_id is not None else None
 
-    @classmethod
-    async def get_purchase_order_list_services(
-        cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, is_page: bool = False
-    ) -> PageModel | list[PurchaseOrderModel]:
-        return await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
+    @staticmethod
+    def _normalize_positive_ids(values: list[int] | None) -> list[int]:
+        normalized: list[int] = []
+        seen: set[int] = set()
+        for value in values or []:
+            try:
+                num = int(value)
+            except (TypeError, ValueError):
+                continue
+            if num <= 0 or num in seen:
+                continue
+            seen.add(num)
+            normalized.append(num)
+        return normalized
 
     @classmethod
-    async def add_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
+    async def _collect_split_candidates(
+        cls, db: AsyncSession, split_request: PurchaseOrderSplitRequestModel
+    ) -> list[dict[str, Any]]:
+        request_ids = cls._normalize_positive_ids(split_request.request_ids)
+        request_detail_ids = cls._normalize_positive_ids(split_request.request_detail_ids)
+        if not request_ids and not request_detail_ids:
+            raise ValueError('请至少传入 request_ids 或 request_detail_ids')
+
+        request_map: dict[int, PurchaseRequest] = {}
+        detail_map: dict[int, PurchaseRequestDetail] = {}
+
+        for request_id in request_ids:
+            purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, request_id)
+            if not purchase_request:
+                raise ValueError(f'采购申请不存在: {request_id}')
+            if int(purchase_request.status or 0) not in (1, 2):
+                raise ValueError(f'采购申请 {purchase_request.request_no} 状态不允许下单，仅支持已审批或采购中')
+            request_map[request_id] = purchase_request
+            detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
+            for detail in detail_list:
+                if detail.id is None:
+                    continue
+                detail_map[int(detail.id)] = detail
+
+        if request_detail_ids:
+            details_by_id = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, request_detail_ids)
+            found_ids = {int(detail.id) for detail in details_by_id if detail.id is not None}
+            missing_ids = [detail_id for detail_id in request_detail_ids if detail_id not in found_ids]
+            if missing_ids:
+                raise ValueError(f'采购申请明细不存在: {",".join(str(item) for item in missing_ids)}')
+            for detail in details_by_id:
+                if detail.id is None:
+                    continue
+                detail_map[int(detail.id)] = detail
+
+        if not detail_map:
+            raise ValueError('所选采购申请没有可处理的明细')
+
+        for detail in detail_map.values():
+            if detail.request_id is None:
+                raise ValueError(f'采购申请明细缺少 request_id: {detail.id}')
+            request_id = int(detail.request_id)
+            if request_id in request_map:
+                continue
+            purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, request_id)
+            if not purchase_request:
+                raise ValueError(f'采购申请不存在: {request_id}')
+            if int(purchase_request.status or 0) not in (1, 2):
+                raise ValueError(f'采购申请 {purchase_request.request_no} 状态不允许下单，仅支持已审批或采购中')
+            request_map[request_id] = purchase_request
+
+        all_detail_ids = list(detail_map.keys())
+        ordered_rows = await db.execute(
+            select(
+                PurchaseOrderDetail.request_detail_id,
+                func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('ordered_quantity'),
+            )
+            .where(PurchaseOrderDetail.request_detail_id.in_(all_detail_ids))
+            .group_by(PurchaseOrderDetail.request_detail_id)
+        )
+        ordered_map = {int(row[0]): float(row[1] or 0) for row in ordered_rows.all() if row[0] is not None}
+
+        candidates: list[dict[str, Any]] = []
+        missing_supplier_ids: list[int] = []
+        missing_mold_ids: list[int] = []
+        for detail_id in sorted(all_detail_ids):
+            detail = detail_map[detail_id]
+            request_id = int(detail.request_id)
+            purchase_request = request_map[request_id]
+            request_qty = float(detail.quantity or 0)
+            ordered_qty = float(ordered_map.get(detail_id, 0))
+            remaining_qty = max(request_qty - ordered_qty, 0)
+            if remaining_qty <= 1e-6:
+                continue
+            if getattr(detail, 'supplier_id', None) is None and getattr(detail, 'material_id', None) is not None:
+                supplier_id, supplier_name = await MaterialSupplierService.resolve_supplier_for_material(
+                    db, int(detail.material_id), detail.supplier_id, detail.supplier_name
+                )
+                if supplier_id is not None:
+                    detail.supplier_id = supplier_id
+                    detail.supplier_name = supplier_name
+                    await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(
+                        db,
+                        {
+                            'id': detail_id,
+                            'supplier_id': detail.supplier_id,
+                            'supplier_name': detail.supplier_name,
+                        },
+                    )
+            if getattr(detail, 'supplier_id', None) is None:
+                missing_supplier_ids.append(detail_id)
+                continue
+            if getattr(detail, 'mold_id', None) is None:
+                missing_mold_ids.append(detail_id)
+                continue
+
+            unit_price = float(detail.unit_price) if detail.unit_price is not None else None
+            candidates.append(
+                {
+                    'request_detail_id': detail_id,
+                    'request_id': request_id,
+                    'request_no': purchase_request.request_no,
+                    'request_expected_date': purchase_request.expected_date,
+                    'supplier_id': int(detail.supplier_id),
+                    'supplier_name': detail.supplier_name,
+                    'mold_id': int(detail.mold_id),
+                    'mold_no': detail.mold_no,
+                    'material_id': detail.material_id,
+                    'material_no': detail.material_no,
+                    'material_name': detail.material_name,
+                    'specification': detail.specification,
+                    'unit': detail.unit,
+                    'part_id': detail.part_id,
+                    'part_name': detail.part_name,
+                    'quantity': request_qty,
+                    'ordered_quantity': ordered_qty,
+                    'remaining_quantity': round(remaining_qty, 3),
+                    'unit_price': unit_price,
+                    'total_price': round(remaining_qty * (unit_price or 0), 2),
+                }
+            )
+
+        if missing_supplier_ids:
+            raise ValueError(
+                f'以下采购申请明细未维护供应商: {",".join(str(item) for item in sorted(missing_supplier_ids))}'
+            )
+        if missing_mold_ids:
+            raise ValueError(
+                f'以下采购申请明细未维护模具: {",".join(str(item) for item in sorted(missing_mold_ids))}'
+            )
+        if not candidates:
+            raise ValueError('所选采购申请明细没有剩余可下单数量')
+
+        return candidates
+
+    @staticmethod
+    def _build_split_groups(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        grouped: dict[tuple[int, int], dict[str, Any]] = {}
+        for item in candidates:
+            key = (int(item['supplier_id']), int(item['mold_id']))
+            group = grouped.get(key)
+            if not group:
+                group = {
+                    'supplier_id': int(item['supplier_id']),
+                    'supplier_name': item.get('supplier_name'),
+                    'mold_id': int(item['mold_id']),
+                    'mold_no': item.get('mold_no'),
+                    'request_ids': set(),
+                    'request_nos': set(),
+                    'request_expected_dates': set(),
+                    'detail_count': 0,
+                    'total_quantity': 0.0,
+                    'total_amount': 0.0,
+                    'details': [],
+                }
+                grouped[key] = group
+
+            request_id = item.get('request_id')
+            request_no = item.get('request_no')
+            request_expected_date = item.get('request_expected_date')
+            if request_id is not None:
+                group['request_ids'].add(int(request_id))
+            if request_no:
+                group['request_nos'].add(str(request_no))
+            if request_expected_date is not None:
+                group['request_expected_dates'].add(request_expected_date)
+
+            group['detail_count'] += 1
+            group['total_quantity'] += float(item.get('remaining_quantity') or 0)
+            group['total_amount'] += float(item.get('total_price') or 0)
+            group['details'].append(item)
+
+        result: list[dict[str, Any]] = []
+        for group in grouped.values():
+            group['request_ids'] = sorted(group['request_ids'])
+            group['request_nos'] = sorted(group['request_nos'])
+            group['request_expected_dates'] = sorted(group['request_expected_dates'])
+            group['total_quantity'] = round(group['total_quantity'], 3)
+            group['total_amount'] = round(group['total_amount'], 2)
+            group['details'] = sorted(
+                group['details'],
+                key=lambda item: (item.get('request_no') or '', int(item.get('request_detail_id') or 0)),
+            )
+            result.append(group)
+
+        result.sort(
+            key=lambda item: (
+                item.get('supplier_name') or '',
+                item.get('mold_no') or '',
+                int(item.get('supplier_id') or 0),
+                int(item.get('mold_id') or 0),
+            )
+        )
+        return result
+
+    @classmethod
+    async def preview_split_purchase_orders_services(
+        cls, db: AsyncSession, split_request: PurchaseOrderSplitRequestModel
+    ) -> PurchaseOrderSplitPreviewResultModel:
+        candidates = await cls._collect_split_candidates(db, split_request)
+        groups = cls._build_split_groups(candidates)
+        group_models: list[PurchaseOrderSplitGroupPreviewModel] = []
+        for group in groups:
+            detail_models = [PurchaseOrderSplitDetailPreviewModel(**item) for item in group['details']]
+            group_models.append(
+                PurchaseOrderSplitGroupPreviewModel(
+                    supplier_id=group['supplier_id'],
+                    supplier_name=group.get('supplier_name'),
+                    mold_id=group['mold_id'],
+                    mold_no=group.get('mold_no'),
+                    request_ids=group['request_ids'],
+                    request_nos=group['request_nos'],
+                    detail_count=group['detail_count'],
+                    total_quantity=group['total_quantity'],
+                    total_amount=group['total_amount'],
+                    details=detail_models,
+                )
+            )
+
+        total_detail_count = sum(group.detail_count for group in group_models)
+        total_quantity = round(sum(float(group.total_quantity or 0) for group in group_models), 3)
+        total_amount = round(sum(float(group.total_amount or 0) for group in group_models), 2)
+        return PurchaseOrderSplitPreviewResultModel(
+            group_count=len(group_models),
+            total_detail_count=total_detail_count,
+            total_quantity=total_quantity,
+            total_amount=total_amount,
+            groups=group_models,
+        )
+
+    @classmethod
+    async def _create_purchase_order_core(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
         if not purchase_order.order_no:
             purchase_order.order_no = await cls.generate_order_no(db)
 
@@ -372,6 +625,91 @@ class PurchaseOrderService:
 
         await PurchaseRequestDetailService.sync_tracking_for_request_details(db, request_detail_ids)
         await cls._sync_bom_purchase_state(db, bom_ids)
+        return db_purchase_order
+
+    @classmethod
+    async def create_purchase_orders_from_split_services(
+        cls,
+        db: AsyncSession,
+        split_request: PurchaseOrderSplitRequestModel,
+        operator_id: int | None = None,
+        operator_name: str | None = None,
+    ) -> PurchaseOrderBatchCreateResultModel:
+        candidates = await cls._collect_split_candidates(db, split_request)
+        groups = cls._build_split_groups(candidates)
+
+        resolved_buyer_id = split_request.buyer_id or operator_id
+        resolved_buyer_name = split_request.buyer_name or operator_name
+        now = datetime.now()
+        created_orders: list[PurchaseOrderBatchCreateItemModel] = []
+        try:
+            for group in groups:
+                expected_date = split_request.expected_date
+                if expected_date is None and len(group['request_expected_dates']) == 1:
+                    expected_date = group['request_expected_dates'][0]
+
+                detail_list = [
+                    PurchaseOrderDetailModel(
+                        request_detail_id=int(item['request_detail_id']),
+                        quantity=float(item['remaining_quantity'] or 0),
+                        unit_price=item.get('unit_price'),
+                        total_price=float(item.get('total_price') or 0),
+                    )
+                    for item in group['details']
+                ]
+
+                purchase_order = PurchaseOrderModel(
+                    request_id=group['request_ids'][0] if len(group['request_ids']) == 1 else None,
+                    partner_id=group['supplier_id'],
+                    partner_name=group.get('supplier_name'),
+                    mold_id=group['mold_id'],
+                    mold_no=group.get('mold_no'),
+                    expected_date=expected_date,
+                    buyer_id=resolved_buyer_id,
+                    buyer_name=resolved_buyer_name,
+                    remark=split_request.remark,
+                    created_by=operator_id,
+                    created_at=now,
+                    detail_list=detail_list,
+                )
+                db_purchase_order = await cls._create_purchase_order_core(db, purchase_order)
+                created_orders.append(
+                    PurchaseOrderBatchCreateItemModel(
+                        order_id=int(db_purchase_order.id),
+                        order_no=str(db_purchase_order.order_no),
+                        supplier_id=group['supplier_id'],
+                        supplier_name=group.get('supplier_name'),
+                        mold_id=group['mold_id'],
+                        mold_no=group.get('mold_no'),
+                        request_ids=group['request_ids'],
+                        request_nos=group['request_nos'],
+                        detail_count=group['detail_count'],
+                        total_quantity=group['total_quantity'],
+                        total_amount=group['total_amount'],
+                    )
+                )
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+        return PurchaseOrderBatchCreateResultModel(
+            order_count=len(created_orders),
+            total_detail_count=sum(order.detail_count for order in created_orders),
+            total_quantity=round(sum(float(order.total_quantity or 0) for order in created_orders), 3),
+            total_amount=round(sum(float(order.total_amount or 0) for order in created_orders), 2),
+            orders=created_orders,
+        )
+
+    @classmethod
+    async def get_purchase_order_list_services(
+        cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, is_page: bool = False
+    ) -> PageModel | list[PurchaseOrderModel]:
+        return await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
+
+    @classmethod
+    async def add_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
+        db_purchase_order = await cls._create_purchase_order_core(db, purchase_order)
         await db.commit()
         if purchase_order.request_id:
             await PurchaseRequestService.mark_as_ordered_services(db, purchase_order.request_id)

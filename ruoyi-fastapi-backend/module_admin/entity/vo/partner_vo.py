@@ -5,7 +5,7 @@ from pydantic.alias_generators import to_camel
 
 
 class PartnerModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='id')
     partner_code: str | None = Field(default=None, description='partner code')

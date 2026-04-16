@@ -10,6 +10,8 @@ class MaterialInboundDetailModel(BaseModel):
     id: int | None = Field(default=None, description='主键')
     inbound_id: int | None = Field(default=None, description='入库单ID')
     inbound_no: str | None = Field(default=None, description='入库单号')
+    order_id: int | None = Field(default=None, description='采购订单ID')
+    order_no: str | None = Field(default=None, description='采购订单号')
     order_detail_id: int | None = Field(default=None, description='采购订单明细ID')
     bom_id: int | None = Field(default=None, description='BOM ID')
     material_id: int | None = Field(default=None, description='物料ID')

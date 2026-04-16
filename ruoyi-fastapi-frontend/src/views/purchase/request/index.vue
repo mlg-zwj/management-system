@@ -227,6 +227,27 @@
           <el-form-item label="采购明细">
             <el-table :data="selectedBomList" size="small" max-height="200px">
               <el-table-column label="物料名称" align="center" prop="materialName" />
+              <el-table-column label="供应商" align="center" min-width="180">
+                <template #default="scope">
+                  <el-select
+                    v-model="scope.row.supplierId"
+                    placeholder="请选择供应商"
+                    filterable
+                    clearable
+                    size="small"
+                    style="width: 100%"
+                    :disabled="isReadOnly"
+                    @change="(value) => handleRequestDetailSupplierChange(scope.row, value)"
+                  >
+                    <el-option
+                      v-for="item in getMaterialSupplierOptions(scope.row)"
+                      :key="item.supplierId"
+                      :label="item.supplierName"
+                      :value="item.supplierId"
+                    />
+                  </el-select>
+                </template>
+              </el-table-column>
               <el-table-column label="规格型号" align="center" prop="specification" width="120" />
               <el-table-column label="设变影响" align="center" width="100">
                 <template #default="scope">
@@ -273,6 +294,7 @@ import {
   cancelPurchaseRequest
 } from "@/api/purchase/request";
 import { getMold } from "@/api/system/mold";
+import { listMaterialSupplierOptions } from "@/api/master/material";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, computed, getCurrentInstance, nextTick, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -308,6 +330,7 @@ const bomList = ref([]);
 const bomLoading = ref(false);
 const selectedBomList = ref([]);
 const originalRequestDetailIds = ref([]);
+const materialSupplierOptionsMap = ref({});
 
 const data = reactive({
   form: {},
@@ -413,8 +436,81 @@ function mergeBomRowWithSelected(row, selectedMap) {
     unit: row.unit || existing.unit,
     partId: row.partId ?? row.part_id ?? existing.partId ?? existing.part_id,
     partName: row.partName || row.part_name || existing.partName || existing.part_name,
+    supplierId: existing.supplierId ?? existing.supplier_id ?? row.supplierId ?? row.supplier_id,
+    supplierName: existing.supplierName || existing.supplier_name || row.supplierName || row.supplier_name,
     purchaseQuantity: existing.purchaseQuantity ?? row.purchaseQuantity ?? row.shortageQuantity
   };
+}
+
+function normalizeMaterialSupplierOption(source = {}) {
+  return {
+    supplierId: source.supplierId ?? source.supplier_id,
+    supplierName: source.supplierName ?? source.supplier_name,
+    isDefault: Number(source.isDefault ?? source.is_default ?? 0),
+    priority: source.priority ?? 100,
+    unitPrice: source.unitPrice ?? source.unit_price,
+    leadDays: source.leadDays ?? source.lead_days,
+    minOrderQty: source.minOrderQty ?? source.min_order_qty,
+  };
+}
+
+function getMaterialId(row = {}) {
+  return row.materialId ?? row.material_id;
+}
+
+function getMaterialSupplierOptions(row = {}) {
+  const materialId = getMaterialId(row);
+  if (!materialId) {
+    return [];
+  }
+  return materialSupplierOptionsMap.value[String(materialId)] || [];
+}
+
+function pickAutoSupplier(options = []) {
+  const activeOptions = options.filter(item => item.supplierId);
+  const defaultOption = activeOptions.find(item => Number(item.isDefault || 0) === 1);
+  if (defaultOption) {
+    return defaultOption;
+  }
+  return activeOptions.length === 1 ? activeOptions[0] : undefined;
+}
+
+function fillRowSupplierIfNeeded(row) {
+  if (row.supplierId) {
+    const existing = getMaterialSupplierOptions(row).find(item => String(item.supplierId) === String(row.supplierId));
+    if (existing && !row.supplierName) {
+      row.supplierName = existing.supplierName;
+    }
+    return;
+  }
+  const picked = pickAutoSupplier(getMaterialSupplierOptions(row));
+  if (picked) {
+    row.supplierId = picked.supplierId;
+    row.supplierName = picked.supplierName;
+  }
+}
+
+async function loadSupplierOptionsForRows(rows) {
+  const materialIds = [...new Set(rows.map(item => getMaterialId(item)).filter(Boolean).map(item => String(item)))];
+  const missingIds = materialIds.filter(item => !materialSupplierOptionsMap.value[item]);
+  if (missingIds.length) {
+    const loadedPairs = await Promise.all(
+      missingIds.map(async (materialId) => {
+        const response = await listMaterialSupplierOptions(materialId);
+        return [materialId, (response.data || []).map(item => normalizeMaterialSupplierOption(item))];
+      })
+    );
+    materialSupplierOptionsMap.value = {
+      ...materialSupplierOptionsMap.value,
+      ...Object.fromEntries(loadedPairs),
+    };
+  }
+  rows.forEach(fillRowSupplierIfNeeded);
+}
+
+function handleRequestDetailSupplierChange(row, value) {
+  const picked = getMaterialSupplierOptions(row).find(item => String(item.supplierId) === String(value));
+  row.supplierName = picked?.supplierName;
 }
 
 async function loadBomData() {
@@ -424,6 +520,7 @@ async function loadBomData() {
     const response = await getMoldBomShortage(selectedMoldId.value);
     const selectedMap = buildSelectedBomMap();
     bomList.value = (response.data || []).map(row => mergeBomRowWithSelected(row, selectedMap));
+    await loadSupplierOptionsForRows(bomList.value);
     await nextTick();
     const selectedIds = new Set(
       selectedBomList.value
@@ -447,9 +544,10 @@ function checkBomSelectable(row) {
   return row.shortageQuantity > 0 && row.isPurchased !== 1;
 }
 
-function handleBomSelectionChange(selection) {
+async function handleBomSelectionChange(selection) {
   const selectedMap = buildSelectedBomMap();
   selectedBomList.value = selection.map(item => mergeBomRowWithSelected(item, selectedMap));
+  await loadSupplierOptionsForRows(selectedBomList.value);
 }
 
 function handleQuery() {
@@ -518,8 +616,11 @@ async function loadRequestDetails(requestId) {
   originalRequestDetailIds.value = details.map(item => item.id).filter(item => item !== undefined && item !== null);
   selectedBomList.value = details.map(item => ({
     ...item,
+    supplierId: item.supplierId ?? item.supplier_id,
+    supplierName: item.supplierName ?? item.supplier_name,
     purchaseQuantity: item.quantity
   }));
+  await loadSupplierOptionsForRows(selectedBomList.value);
   if (!details.length) {
     return;
   }
@@ -645,6 +746,8 @@ async function createRequestDetails(requestId) {
     specification: item.specification,
     unit: item.unit,
     quantity: item.purchaseQuantity,
+    supplierId: item.supplierId,
+    supplierName: item.supplierName,
     moldId: selectedMoldId.value,
     moldNo: selectedMold.value?.moldNo,
     partId: item.partId,
@@ -659,6 +762,14 @@ async function submitForm() {
   }
   const valid = await proxy.$refs["requestRef"].validate().catch(() => false);
   if (!valid) {
+    return;
+  }
+  const missingSupplierRows = selectedBomList.value.filter(item => !item.supplierId);
+  if (missingSupplierRows.length > 0) {
+    const names = missingSupplierRows
+      .map(item => item.materialName || item.material_name || item.materialNo || item.material_no || item.id)
+      .join("、");
+    ElMessage.warning(`请先选择供应商：${names}`);
     return;
   }
   submitting.value = true;
