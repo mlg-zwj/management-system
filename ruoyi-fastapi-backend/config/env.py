@@ -126,6 +126,10 @@ class ProgramSheetSettings(BaseSettings):
 
     program_sheet_storage: Literal['local', 'minio'] = 'local'
     program_sheet_local_root: str = '../output'
+    program_nc_local_root: str = '../output/NC_Code'
+    program_nc_drilling_hour_factor: float = 1.2
+    program_nc_roughing_hour_factor: float = 1.2
+    program_nc_finishing_hour_factor: float = 1.2
     program_sheet_minio_bucket: str = ''
     program_sheet_minio_prefix: str = ''
 

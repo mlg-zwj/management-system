@@ -262,6 +262,9 @@ def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dic
     part_no = str(work_order.get('part_no') or '').strip()
     part_name = str(work_order.get('part_name') or '').strip()
     process_id = str(work_order.get('process_id') or '').strip()
+    quantity = decimal_to_int(work_order.get('part_quantity'))
+    if quantity is None:
+        quantity = decimal_to_int(work_order.get('plan_quantity'))
     now = datetime.now()
 
     detail_segments = [part_name or part_no or item_name]
@@ -277,6 +280,7 @@ def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dic
         'description': part_name or None,
         'category': '模具零件',
         'subcategory': project_no or 'default',
+        'quantity': quantity,
         'source': 'ruoyi_bridge',
         'lastmodified': now,
         'type': mold_no or None,
@@ -336,9 +340,11 @@ def fetch_work_order_by_id(local_conn, order_id: int) -> dict[str, Any] | None:
             SELECT
                 wo.*,
                 m.project_no,
-                m.project_id
+                m.project_id,
+                p.quantity AS part_quantity
             FROM work_order wo
             LEFT JOIN mold m ON m.id = wo.mold_id
+            LEFT JOIN part p ON p.id = wo.part_id
             WHERE wo.id = %s
               AND COALESCE(wo.is_deleted, 0) = 0
             """,
@@ -354,9 +360,11 @@ def fetch_work_order_by_no(local_conn, order_no: str) -> dict[str, Any] | None:
             SELECT
                 wo.*,
                 m.project_no,
-                m.project_id
+                m.project_id,
+                p.quantity AS part_quantity
             FROM work_order wo
             LEFT JOIN mold m ON m.id = wo.mold_id
+            LEFT JOIN part p ON p.id = wo.part_id
             WHERE wo.order_no = %s
               AND COALESCE(wo.is_deleted, 0) = 0
             """,
@@ -738,7 +746,6 @@ def build_remote_operation_p_rows(
 
         process_hours = max(float(item.get('hours') or 0), 0.0)
         reserve_hours = max(float(item.get('reserve_hours') or 0), 0.0)
-        standard_hours = process_hours + reserve_hours
         rows.append(
             {
                 'operation_no': operation_no[:50],
@@ -746,12 +753,13 @@ def build_remote_operation_p_rows(
                 'type': 'time_per',
                 'description': str(item.get('parent_operation_name') or operation_name).strip() or None,
                 'duration': timedelta(0),
-                'duration_per': timedelta(hours=standard_hours),
+                'duration_per': timedelta(hours=process_hours),
                 'item_id': operation_item_id,
                 'location_id': operation_location_id,
                 'source': 'ruoyi_bridge',
                 'lastmodified': now,
                 'process_type': '标准',
+                'reserve_hours': reserve_hours,
                 'sequence': int(item.get('sequence') or 0),
                 'face_code': face_code,
                 'face_name': face_name,
@@ -993,6 +1001,7 @@ def upsert_remote_operation_p_rows(
             'description',
             'duration',
             'duration_per',
+            'reserve_hours',
             'item_id',
             'location_id',
             'source',

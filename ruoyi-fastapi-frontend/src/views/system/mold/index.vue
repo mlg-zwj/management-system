@@ -71,16 +71,16 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
-    <el-table class="mold-table" v-loading="loading" :data="moldList" @selection-change="handleSelectionChange">
-      <el-table-column type="selection" width="55" align="center" />
-      <el-table-column class-name="mold-project-no-column" label="项目编号" align="center" prop="projectNo" width="168" show-overflow-tooltip />
-      <el-table-column label="模具编号" align="center" prop="moldNo" width="136" show-overflow-tooltip />
-      <el-table-column label="模具名称" align="center" prop="moldName" min-width="128" :show-overflow-tooltip="true" />
-      <el-table-column label="模具类型" align="center" prop="moldType" width="96" show-overflow-tooltip />
-      <el-table-column label="穴数" align="center" prop="cavityNum" width="68" />
-      <el-table-column label="材质" align="center" prop="material" width="88" show-overflow-tooltip />
-      <el-table-column label="数量" align="center" prop="quantity" width="60" />
-      <el-table-column label="状态" align="center" prop="status" width="88">
+    <el-table class="mold-table" v-loading="loading" :data="moldList" size="small" table-layout="fixed" @selection-change="handleSelectionChange">
+      <el-table-column type="selection" width="48" align="center" />
+      <el-table-column class-name="mold-project-no-column" label="项目编号" align="center" prop="projectNo" min-width="116" show-overflow-tooltip />
+      <el-table-column class-name="mold-no-column" label="模具编号" align="center" prop="moldNo" min-width="132" show-overflow-tooltip />
+      <el-table-column class-name="mold-name-column" label="模具名称" align="center" prop="moldName" min-width="132" show-overflow-tooltip />
+      <el-table-column label="模具类型" align="center" prop="moldType" min-width="84" show-overflow-tooltip />
+      <el-table-column label="穴数" align="center" prop="cavityNum" min-width="58" />
+      <el-table-column label="材质" align="center" prop="material" min-width="74" show-overflow-tooltip />
+      <el-table-column label="数量" align="center" prop="quantity" min-width="58" />
+      <el-table-column class-name="mold-status-column" label="状态" align="center" prop="status" min-width="84">
         <template #default="scope">
           <el-tag v-if="scope.row.status == null || scope.row.status === '' || scope.row.status === 'designing' || scope.row.status === '0' || scope.row.status === 0 || scope.row.status === '设计中'" type="primary">设计中</el-tag>
           <el-tag v-else-if="scope.row.status === 'machining' || scope.row.status === '1' || scope.row.status === 1 || scope.row.status === '加工中'" type="warning">加工中</el-tag>
@@ -90,14 +90,22 @@
           <el-tag v-else type="info">{{ scope.row.status }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="优先级" align="center" prop="priority" width="68" />
-      <el-table-column label="计划开始" align="center" prop="plannedStartTime" width="108">
-        <template #default="scope">{{ dateText(scope.row.plannedStartTime) }}</template>
+      <el-table-column label="优先级" align="center" prop="priority" min-width="66" />
+      <el-table-column class-name="mold-date-column" label="计划开始" align="center" prop="plannedStartTime" min-width="96">
+        <template #default="scope">
+          <el-tooltip :content="parseTime(scope.row.plannedStartTime) || '-'" placement="top">
+            <span>{{ dateText(scope.row.plannedStartTime) }}</span>
+          </el-tooltip>
+        </template>
       </el-table-column>
-      <el-table-column label="计划完成" align="center" prop="plannedEndTime" width="108">
-        <template #default="scope">{{ dateText(scope.row.plannedEndTime) }}</template>
+      <el-table-column class-name="mold-date-column" label="计划完成" align="center" prop="plannedEndTime" min-width="96">
+        <template #default="scope">
+          <el-tooltip :content="parseTime(scope.row.plannedEndTime) || '-'" placement="top">
+            <span>{{ dateText(scope.row.plannedEndTime) }}</span>
+          </el-tooltip>
+        </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="140" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" min-width="96" class-name="mold-action-column small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click.stop="handleDetail(scope.row)" v-hasPermi="['system:mold:query']"></el-button>
@@ -763,8 +771,53 @@ onMounted(getList);
 </script>
 
 <style scoped>
+.mold-table {
+  --mold-cell-padding-x: 8px;
+}
+
+.mold-table :deep(.el-table__cell) {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.mold-table :deep(th.el-table__cell) {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.mold-table :deep(.cell) {
+  padding-left: var(--mold-cell-padding-x);
+  padding-right: var(--mold-cell-padding-x);
+}
+
 .mold-table :deep(.mold-project-no-column .cell) {
   white-space: nowrap;
   word-break: normal;
+}
+
+.mold-table :deep(.mold-no-column .cell) {
+  white-space: nowrap;
+  word-break: normal;
+}
+
+.mold-table :deep(.mold-name-column .cell) {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.mold-table :deep(.mold-date-column .cell),
+.mold-table :deep(.mold-status-column .cell),
+.mold-table :deep(.mold-action-column .cell) {
+  white-space: nowrap;
+}
+
+.mold-table :deep(.mold-status-column .el-tag) {
+  min-width: 58px;
+  justify-content: center;
+}
+
+.mold-table :deep(.mold-action-column .cell) {
+  padding-left: 4px;
+  padding-right: 4px;
 }
 </style>

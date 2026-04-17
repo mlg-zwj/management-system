@@ -171,7 +171,7 @@
               <el-select v-model="form.status" placeholder="请选择零件状态" style="width: 100%">
                 <el-option label="待加工" value="pending" />
                 <el-option label="加工中" value="machining" />
-                <el-option label="缺程序单" value="missing_program" />
+                <el-option label="缺NC程序" value="missing_program" />
                 <el-option label="已完成" value="completed" />
               </el-select>
             </el-form-item>
@@ -327,7 +327,7 @@ const importFileList = ref([]);
 const PART_STATUS_META = {
   pending: { label: "待加工", tagType: "info" },
   machining: { label: "加工中", tagType: "warning" },
-  missing_program: { label: "缺程序单", tagType: "danger" },
+  missing_program: { label: "缺NC程序", tagType: "danger" },
   completed: { label: "已完成", tagType: "success" },
 };
 

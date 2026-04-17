@@ -18,6 +18,7 @@ class ProcessOperationModel(BaseModel):
     operation_name: str | None = Field(default=None, description="Operation name")
     sequence: int | None = Field(default=0, description="Sequence")
     hours: Decimal | None = Field(default=None, description="Processing hours")
+    hours_formula: str | None = Field(default=None, description="Processing hours formula")
     reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
     faces: list[ProcessOperationFaceModel] = Field(default_factory=list, description="Face details")
     is_outsourceable: int | None = Field(default=0, description="Outsourceable")
@@ -30,6 +31,10 @@ class ProcessOperationModel(BaseModel):
     operation_status: str | None = Field(default=None, description="Operation status")
     matched_requirement_codes: list[str] = Field(default_factory=list, description="Matched requirement codes")
     missing_requirement_codes: list[str] = Field(default_factory=list, description="Missing requirement codes")
+    missing_program_names: list[str] = Field(default_factory=list, description="Missing NC program names")
+    missing_program_names_by_code: dict[str, list[str]] = Field(
+        default_factory=dict, description="Missing NC program names by face code"
+    )
     program_sheet_file_name: str | None = Field(default=None, description="Program sheet file name")
     program_sheet_check_message: str | None = Field(default=None, description="Program sheet check message")
     equipment_type_id: int | None = Field(default=None, description="Equipment type ID")
@@ -50,6 +55,7 @@ class ProcessOperationCreateModel(BaseModel):
     operation_id: int = Field(description="Operation ID")
     sequence: int | None = Field(default=0, description="Sequence")
     hours: Decimal | None = Field(default=None, description="Processing hours")
+    hours_formula: str | None = Field(default=None, description="Processing hours formula")
     reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
     faces: list[ProcessOperationFaceModel] = Field(default_factory=list, description="Face details")
     is_outsourceable: int | None = Field(default=0, description="Outsourceable")

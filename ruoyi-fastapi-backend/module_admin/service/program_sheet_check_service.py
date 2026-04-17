@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,16 @@ from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 class ProgramSheetWorkbookSummary:
     file_name: str | None
     file_path: str | None
-    face_types: dict[str, set[str]]
-    source: str
+    face_types: dict[str, set[str]] = field(default_factory=dict)
+    face_programs: dict[str, dict[str, set[str]]] = field(default_factory=dict)
+    face_hours: dict[str, dict[str, Decimal]] = field(default_factory=dict)
+    face_duration_minutes: dict[str, dict[str, list[Decimal]]] = field(default_factory=dict)
+    source: str = 'local'
     message: str | None = None
+    nc_root_path: str | None = None
+    nc_directory_path: str | None = None
+    nc_program_lookup: dict[str, str] = field(default_factory=dict)
+    nc_message: str | None = None
 
 
 class ProgramSheetCheckService:
@@ -25,37 +33,39 @@ class ProgramSheetCheckService:
     MACHINING_TYPE_RULES = (
         (
             (
-                'cnc\u5f00\u7c97',
-                '\u5f00\u7c97',
-                'cnc\u7c97\u52a0\u5de5',
-                '\u7c97\u52a0\u5de5',
-                '\u7c97\u94e3',
+                'cnc开粗',
+                '开粗',
+                'cnc粗加工',
+                '粗加工',
+                '粗铣',
             ),
-            '\u7c97\u52a0\u5de5',
+            '粗加工',
         ),
         (
             (
-                'cnc\u534a\u7cbe',
-                '\u534a\u7cbe',
-                '\u534a\u7cbe\u52a0\u5de5',
-                '\u534a\u7cbe\u94e3',
+                'cnc半精',
+                '半精',
+                '半精加工',
+                '半精铣',
             ),
-            '\u534a\u7cbe\u52a0\u5de5',
+            '半精加工',
         ),
         (
             (
-                'cnc\u7cbe',
-                '\u7cbe\u52a0\u5de5',
-                '\u7cbe\u94e3',
-                '\u7cbe\u4fee',
+                'cnc精',
+                '精加工',
+                '精铣',
+                '精修',
             ),
-            '\u7cbe\u52a0\u5de5',
+            '精加工',
         ),
-        (('\u94bb\u5b54', '\u6253\u5b54'), '\u94bb\u5b54'),
-        (('\u653b\u7259', '\u653b\u4e1d'), '\u653b\u4e1d'),
+        (('钻孔', '打孔', '开孔', '孔'), '钻孔'),
+        (('攻牙', '攻丝'), '攻丝'),
     )
-    MACHINING_TYPE_HEADER = '\u52a0\u5de5\u7c7b\u578b'
-    FACE_PATTERN = re.compile(r'([A-F])\s*\u9762', re.IGNORECASE)
+    MACHINING_TYPE_HEADER = '加工类型'
+    DETAIL_TABLE_HEADERS = ('序号', '程序名称', '加工类型')
+    DURATION_HEADER = '时间'
+    FACE_PATTERN = re.compile(r'([A-F])\s*面', re.IGNORECASE)
 
     @classmethod
     def enrich_operations(
@@ -63,8 +73,16 @@ class ProgramSheetCheckService:
         part: Any,
         operations: list[ProcessOperationModel],
     ) -> list[ProcessOperationModel]:
-        workbook_summary = cls._load_workbook_summary(part)
+        workbook_summary = cls.get_workbook_summary(part)
         return [cls._enrich_operation(operation, workbook_summary) for operation in operations]
+
+    @classmethod
+    def get_workbook_summary(cls, part: Any) -> ProgramSheetWorkbookSummary:
+        return cls._load_workbook_summary(part)
+
+    @classmethod
+    def infer_expected_machining_type(cls, operation_name: str | None) -> str | None:
+        return cls._infer_expected_machining_type(operation_name)
 
     @classmethod
     def _enrich_operation(
@@ -77,6 +95,9 @@ class ProgramSheetCheckService:
         missing_codes: list[str] = []
         expected_type = cls._infer_expected_machining_type(operation.operation_name)
         type_mismatch_codes: list[str] = []
+        missing_program_name_codes: list[str] = []
+        missing_nc_by_code: dict[str, list[str]] = {}
+        enriched_faces, formula_face_hours = cls._enrich_operation_faces(operation, workbook_summary, expected_type)
 
         should_check_program_sheet = (
             int(operation.requires_program_sheet or 0) == 1
@@ -94,14 +115,36 @@ class ProgramSheetCheckService:
                     missing_codes.append(code)
                     type_mismatch_codes.append(code)
                     continue
+
+                program_names = cls._get_face_program_names(workbook_summary, code, expected_type)
+                if not program_names:
+                    missing_codes.append(code)
+                    missing_program_name_codes.append(code)
+                    continue
+
+                missing_programs = cls._find_missing_nc_programs(workbook_summary, program_names)
+                if missing_programs:
+                    missing_codes.append(code)
+                    missing_nc_by_code[code] = missing_programs
+                    continue
+
                 matched_codes.append(code)
 
         operation_status = 'missing_program' if should_check_program_sheet and missing_codes else 'pending'
+        missing_program_names = sorted(
+            {
+                program_name
+                for program_names in missing_nc_by_code.values()
+                for program_name in program_names
+            }
+        )
 
         return operation.model_copy(
             update={
                 'matched_requirement_codes': matched_codes,
                 'missing_requirement_codes': missing_codes,
+                'missing_program_names': missing_program_names,
+                'missing_program_names_by_code': missing_nc_by_code,
                 'program_sheet_file_name': workbook_summary.file_name,
                 'program_sheet_check_message': cls._build_check_message(
                     workbook_summary=workbook_summary,
@@ -110,8 +153,12 @@ class ProgramSheetCheckService:
                     matched_codes=matched_codes,
                     missing_codes=missing_codes,
                     type_mismatch_codes=type_mismatch_codes,
+                    missing_program_name_codes=missing_program_name_codes,
+                    missing_nc_by_code=missing_nc_by_code,
                 ),
                 'operation_status': operation_status,
+                'faces': enriched_faces,
+                'hours_formula': cls._build_operation_hours_formula(enriched_faces, formula_face_hours),
             }
         )
 
@@ -124,45 +171,46 @@ class ProgramSheetCheckService:
         matched_codes: list[str],
         missing_codes: list[str],
         type_mismatch_codes: list[str],
+        missing_program_name_codes: list[str],
+        missing_nc_by_code: dict[str, list[str]],
     ) -> str | None:
         if not required_codes:
             return None
         if workbook_summary.file_name is None:
-            return workbook_summary.message or '\u672a\u627e\u5230\u7a0b\u5e8f\u5355\u6587\u4ef6'
+            return workbook_summary.message or '未找到程序单文件'
+
+        base_text = f'已匹配程序单 {workbook_summary.file_name}'
+        if expected_type:
+            base_text = f'{base_text}，加工类型：{expected_type}'
+
         if not missing_codes:
-            if expected_type:
-                return (
-                    f'\u5df2\u5339\u914d\u7a0b\u5e8f\u5355 {workbook_summary.file_name}'
-                    f'\uff0c\u52a0\u5de5\u7c7b\u578b\uff1a{expected_type}'
-                )
-            return f'\u5df2\u5339\u914d\u7a0b\u5e8f\u5355 {workbook_summary.file_name}'
+            return f'{base_text}，NC程序齐全'
+
+        issues: list[str] = []
+        if type_mismatch_codes and expected_type:
+            issues.append(f'{",".join(type_mismatch_codes)} 未匹配到[{expected_type}]')
+        if missing_program_name_codes:
+            issues.append(f'{",".join(missing_program_name_codes)} 未提取到程序名称')
+        if missing_nc_by_code:
+            if workbook_summary.nc_message and not workbook_summary.nc_directory_path:
+                issues.append(workbook_summary.nc_message)
+            else:
+                issues.append(f'缺少NC程序：{cls._format_missing_nc_by_code(missing_nc_by_code)}')
+        elif workbook_summary.nc_message:
+            issues.append(workbook_summary.nc_message)
 
         missing_text = ','.join(missing_codes)
         matched_text = ','.join(matched_codes)
-        type_mismatch_text = ','.join(type_mismatch_codes)
-
-        if type_mismatch_codes and expected_type:
-            if matched_codes:
-                return (
-                    f'\u7a0b\u5e8f\u5355\u90e8\u5206\u5339\u914d\uff1a'
-                    f'\u5df2\u5339\u914d({matched_text})\uff0c'
-                    f'\u7f3a\u5931({missing_text})\uff0c'
-                    f'\u5176\u4e2d {type_mismatch_text} '
-                    f'\u672a\u5339\u914d\u5230[{expected_type}]'
-                )
-            return (
-                f'\u7a0b\u5e8f\u5355\u7c7b\u578b\u4e0d\u5339\u914d\uff1a'
-                f'\u7f3a\u5931({missing_text})\uff0c'
-                f'\u672a\u5339\u914d\u5230[{expected_type}]'
-            )
+        issue_text = '；'.join(issue for issue in issues if issue)
 
         if matched_codes:
-            return (
-                f'\u7a0b\u5e8f\u5355\u90e8\u5206\u5339\u914d\uff1a'
-                f'\u5df2\u5339\u914d({matched_text})\uff0c'
-                f'\u7f3a\u5931({missing_text})'
-            )
-        return f'\u7a0b\u5e8f\u5355\u7f3a\u5931\uff1a{missing_text}'
+            if issue_text:
+                return f'{base_text}，部分匹配：已匹配({matched_text})，缺失({missing_text})，{issue_text}'
+            return f'{base_text}，部分匹配：已匹配({matched_text})，缺失({missing_text})'
+
+        if issue_text:
+            return f'{base_text}，校验失败：缺失({missing_text})，{issue_text}'
+        return f'{base_text}，校验失败：缺失({missing_text})'
 
     @classmethod
     def _load_workbook_summary(cls, part: Any) -> ProgramSheetWorkbookSummary:
@@ -171,19 +219,17 @@ class ProgramSheetCheckService:
             return ProgramSheetWorkbookSummary(
                 file_name=None,
                 file_path=None,
-                face_types={},
                 source=storage,
-                message='\u5f53\u524d\u7a0b\u5e8f\u5355\u5b58\u50a8\u6e90\u6682\u672a\u5b9e\u73b0\u6821\u9a8c',
+                message='当前程序单存储源暂未实现校验',
             )
 
-        local_root = cls._resolve_local_root()
+        local_root = cls._resolve_config_root('program_sheet_local_root')
         if local_root is None or not local_root.exists():
             return ProgramSheetWorkbookSummary(
                 file_name=None,
                 file_path=None,
-                face_types={},
                 source='local',
-                message='\u7a0b\u5e8f\u5355\u76ee\u5f55\u4e0d\u5b58\u5728',
+                message='程序单目录不存在',
             )
 
         workbook_path = cls._resolve_workbook_path(local_root, part)
@@ -191,12 +237,14 @@ class ProgramSheetCheckService:
             return ProgramSheetWorkbookSummary(
                 file_name=None,
                 file_path=None,
-                face_types={},
                 source='local',
-                message='\u672a\u627e\u5230\u5bf9\u5e94\u7684\u7a0b\u5e8f\u5355\u6587\u4ef6',
+                message='未找到对应的程序单文件',
             )
 
         face_types: dict[str, set[str]] = {}
+        face_programs: dict[str, dict[str, set[str]]] = {}
+        face_hours: dict[str, dict[str, Decimal]] = {}
+        face_duration_minutes: dict[str, dict[str, list[Decimal]]] = {}
         workbook = load_workbook(workbook_path, data_only=True, read_only=True)
         try:
             for sheet in workbook.worksheets:
@@ -205,28 +253,59 @@ class ProgramSheetCheckService:
                     face_code = cls._extract_face_code(sheet.cell(row=1, column=1).value)
                 if face_code is None:
                     continue
-                face_types[face_code] = cls._extract_sheet_machining_types(sheet)
+                machining_types, programs_by_type, hours_by_type, duration_minutes_by_type = cls._extract_sheet_detail_data(sheet)
+                face_types[face_code] = machining_types
+                face_programs[face_code] = programs_by_type
+                face_hours[face_code] = hours_by_type
+                face_duration_minutes[face_code] = duration_minutes_by_type
         finally:
             workbook.close()
+
+        nc_root = cls._resolve_config_root('program_nc_local_root')
+        nc_root_path = str(nc_root) if nc_root else None
+        nc_directory_path: str | None = None
+        nc_program_lookup: dict[str, str] = {}
+        nc_message: str | None = None
+
+        if nc_root is None:
+            nc_message = '未配置NC程序目录'
+        elif not nc_root.exists():
+            nc_message = 'NC程序目录不存在'
+        else:
+            nc_directory = cls._resolve_nc_directory(nc_root, workbook_path, part)
+            if nc_directory is None:
+                nc_message = f'未找到零件[{workbook_path.stem}]对应的NC程序目录'
+            else:
+                nc_directory_path = str(nc_directory)
+                nc_program_lookup = cls._build_nc_program_lookup(nc_directory)
+                if not nc_program_lookup:
+                    nc_message = f'NC目录[{nc_directory.name}]下未找到.nc程序'
 
         return ProgramSheetWorkbookSummary(
             file_name=workbook_path.name,
             file_path=str(workbook_path),
             face_types=face_types,
+            face_programs=face_programs,
+            face_hours=face_hours,
+            face_duration_minutes=face_duration_minutes,
             source='local',
             message=None,
+            nc_root_path=nc_root_path,
+            nc_directory_path=nc_directory_path,
+            nc_program_lookup=nc_program_lookup,
+            nc_message=nc_message,
         )
 
     @classmethod
-    def _resolve_local_root(cls) -> Path | None:
-        raw_root = str(getattr(ProgramSheetConfig, 'program_sheet_local_root', '') or '').strip()
+    def _resolve_config_root(cls, field_name: str) -> Path | None:
+        raw_root = str(getattr(ProgramSheetConfig, field_name, '') or '').strip()
         if not raw_root:
             return None
         backend_root = Path(__file__).resolve().parents[2]
-        local_root = Path(raw_root).expanduser()
-        if not local_root.is_absolute():
-            local_root = backend_root / local_root
-        return local_root.resolve()
+        target_root = Path(raw_root).expanduser()
+        if not target_root.is_absolute():
+            target_root = backend_root / target_root
+        return target_root.resolve()
 
     @classmethod
     def _resolve_workbook_path(cls, local_root: Path, part: Any) -> Path | None:
@@ -264,6 +343,57 @@ class ProgramSheetCheckService:
                 return sorted(matched_files, key=lambda item: (len(item.stem), str(item)))[0]
 
         return None
+
+    @classmethod
+    def _resolve_nc_directory(cls, nc_root: Path, workbook_path: Path, part: Any) -> Path | None:
+        candidate_keys = [cls._normalize_key(workbook_path.stem), *cls._build_workbook_candidate_keys(part)]
+        normalized_keys: list[str] = []
+        for key in candidate_keys:
+            if key and key not in normalized_keys:
+                normalized_keys.append(key)
+        if not normalized_keys:
+            return None
+
+        nc_directories = [path for path in nc_root.rglob('*') if path.is_dir()]
+        exact_matches: dict[str, list[Path]] = {}
+        contains_matches: dict[str, list[Path]] = {}
+
+        for directory_path in nc_directories:
+            normalized_name = cls._normalize_key(directory_path.name)
+            if not normalized_name:
+                continue
+            for key in normalized_keys:
+                if normalized_name == key:
+                    exact_matches.setdefault(key, []).append(directory_path)
+                elif key in normalized_name:
+                    contains_matches.setdefault(key, []).append(directory_path)
+
+        for key in normalized_keys:
+            matched_directories = exact_matches.get(key) or []
+            if matched_directories:
+                return sorted(matched_directories, key=lambda item: (len(item.name), str(item)))[0]
+
+        for key in normalized_keys:
+            matched_directories = contains_matches.get(key) or []
+            if matched_directories:
+                return sorted(matched_directories, key=lambda item: (len(item.name), str(item)))[0]
+
+        return None
+
+    @classmethod
+    def _build_nc_program_lookup(cls, nc_directory: Path) -> dict[str, str]:
+        lookup: dict[str, str] = {}
+        for path in nc_directory.rglob('*'):
+            if not path.is_file() or path.suffix.lower() != '.nc':
+                continue
+            normalized_stem = cls._normalize_key(path.stem)
+            if not normalized_stem:
+                continue
+            current_path = lookup.get(normalized_stem)
+            resolved_path = str(path.resolve())
+            if current_path is None or len(resolved_path) < len(current_path):
+                lookup[normalized_stem] = resolved_path
+        return lookup
 
     @classmethod
     def _build_workbook_candidate_keys(cls, part: Any) -> list[str]:
@@ -311,34 +441,330 @@ class ProgramSheetCheckService:
         return None
 
     @classmethod
-    def _extract_sheet_machining_types(cls, sheet) -> set[str]:
-        header_row = None
-        header_col = None
-        max_scan_row = min(sheet.max_row or 0, 40)
-        for row_index, row in enumerate(sheet.iter_rows(min_row=1, max_row=max_scan_row), start=1):
-            for col_index, cell in enumerate(row, start=1):
-                if cls._clean_text(cell.value) == cls.MACHINING_TYPE_HEADER:
-                    header_row = row_index
-                    header_col = col_index
-                    break
-            if header_row is not None:
+    def _extract_sheet_detail_data(
+        cls, sheet
+    ) -> tuple[set[str], dict[str, set[str]], dict[str, Decimal], dict[str, list[Decimal]]]:
+        header_row, header_mapping = cls._locate_detail_table_columns(sheet)
+        if header_row is None or not header_mapping:
+            fallback_row, fallback_col = cls._locate_generic_machining_type_header(sheet)
+            if fallback_row is None or fallback_col is None:
+                return set(), {}, {}, {}
+            return cls._extract_machining_types_only(sheet, fallback_row, fallback_col), {}, {}, {}
+
+        sequence_col = header_mapping.get('序号', 1)
+        program_col = header_mapping.get('程序名称', 2)
+        machining_type_col = header_mapping.get(cls.MACHINING_TYPE_HEADER)
+        duration_col = header_mapping.get(cls.DURATION_HEADER)
+        if machining_type_col is None:
+            return set(), {}, {}
+
+        machining_types: set[str] = set()
+        programs_by_type: dict[str, set[str]] = {}
+        hours_by_type: dict[str, Decimal] = {}
+        duration_minutes_by_type: dict[str, list[Decimal]] = {}
+        blank_count = 0
+
+        for row in sheet.iter_rows(min_row=header_row + 1, max_row=sheet.max_row):
+            sequence_value = cls._read_row_value(row, sequence_col)
+            program_name = cls._read_row_value(row, program_col)
+            raw_type = cls._read_row_value(row, machining_type_col)
+            raw_duration = cls._read_row_value(row, duration_col) if duration_col else None
+            normalized_type = cls._normalize_machining_type(raw_type)
+
+            if normalized_type:
+                machining_types.add(normalized_type)
+                if program_name:
+                    programs_by_type.setdefault(normalized_type, set()).add(program_name)
+                duration_value = cls._parse_decimal(raw_duration)
+                if duration_value is not None:
+                    duration_hours = duration_value / Decimal('60')
+                    hours_by_type[normalized_type] = (
+                        hours_by_type.get(normalized_type, Decimal('0')) + duration_hours
+                    )
+                    duration_minutes_by_type.setdefault(normalized_type, []).append(duration_value)
+                blank_count = 0
+                continue
+
+            if sequence_value or program_name or cls._clean_text(raw_type):
+                blank_count = 0
+                continue
+
+            blank_count += 1
+            if blank_count >= 10 and (machining_types or programs_by_type):
                 break
 
-        if header_row is None or header_col is None:
-            return set()
+        return machining_types, programs_by_type, hours_by_type, duration_minutes_by_type
 
+    @classmethod
+    def _extract_machining_types_only(cls, sheet, header_row: int, header_col: int) -> set[str]:
         machining_types: set[str] = set()
         blank_count = 0
         for row in sheet.iter_rows(min_row=header_row + 1, max_row=sheet.max_row):
-            value = cls._normalize_machining_type(row[header_col - 1].value)
-            if value:
-                machining_types.add(value)
+            raw_type = cls._read_row_value(row, header_col)
+            normalized_type = cls._normalize_machining_type(raw_type)
+            if normalized_type:
+                machining_types.add(normalized_type)
+                blank_count = 0
+                continue
+            if cls._clean_text(raw_type):
                 blank_count = 0
                 continue
             blank_count += 1
             if blank_count >= 10 and machining_types:
                 break
         return machining_types
+
+    @classmethod
+    def _locate_detail_table_columns(cls, sheet) -> tuple[int | None, dict[str, int]]:
+        max_scan_row = min(sheet.max_row or 0, 80)
+        for row_index, row in enumerate(sheet.iter_rows(min_row=1, max_row=max_scan_row), start=1):
+            header_mapping: dict[str, int] = {}
+            for col_index, cell in enumerate(row, start=1):
+                value = cls._clean_text(cell.value)
+                if value:
+                    header_mapping[value] = col_index
+            if not set(cls.DETAIL_TABLE_HEADERS).issubset(header_mapping):
+                continue
+            return row_index, header_mapping
+        return None, {}
+
+    @classmethod
+    def _locate_generic_machining_type_header(cls, sheet) -> tuple[int | None, int | None]:
+        max_scan_row = min(sheet.max_row or 0, 40)
+        for row_index, row in enumerate(sheet.iter_rows(min_row=1, max_row=max_scan_row), start=1):
+            for col_index, cell in enumerate(row, start=1):
+                if cls._clean_text(cell.value) == cls.MACHINING_TYPE_HEADER:
+                    return row_index, col_index
+        return None, None
+
+    @classmethod
+    def _get_face_program_names(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary,
+        face_code: str,
+        expected_type: str | None,
+    ) -> list[str]:
+        face_program_map = workbook_summary.face_programs.get(face_code) or {}
+        if expected_type:
+            return sorted(face_program_map.get(expected_type) or set())
+
+        merged_program_names: set[str] = set()
+        for program_names in face_program_map.values():
+            merged_program_names.update(program_names)
+        return sorted(merged_program_names)
+
+    @classmethod
+    def _find_missing_nc_programs(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary,
+        program_names: list[str],
+    ) -> list[str]:
+        missing_programs: list[str] = []
+        for program_name in program_names:
+            normalized_name = cls._normalize_key(program_name)
+            if not normalized_name:
+                missing_programs.append(program_name)
+                continue
+            if normalized_name not in workbook_summary.nc_program_lookup:
+                missing_programs.append(program_name)
+        return missing_programs
+
+    @classmethod
+    def _format_missing_nc_by_code(cls, missing_nc_by_code: dict[str, list[str]]) -> str:
+        formatted_chunks: list[str] = []
+        for face_code in sorted(missing_nc_by_code):
+            missing_programs = missing_nc_by_code[face_code]
+            preview = ','.join(missing_programs[:3])
+            if len(missing_programs) > 3:
+                preview = f'{preview} 等{len(missing_programs)}个'
+            formatted_chunks.append(f'{face_code}({preview})')
+        return '；'.join(formatted_chunks)
+
+    @classmethod
+    def get_face_type_hours(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary | None,
+        face_code: str,
+        machining_type: str | None,
+    ) -> Decimal:
+        if not workbook_summary or not machining_type:
+            return Decimal('0')
+        face_hour_map = workbook_summary.face_hours.get(face_code) or {}
+        return face_hour_map.get(machining_type, Decimal('0'))
+
+    @classmethod
+    def get_face_type_duration_minutes(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary | None,
+        face_code: str,
+        machining_type: str | None,
+    ) -> list[Decimal]:
+        if not workbook_summary or not machining_type:
+            return []
+        face_duration_map = workbook_summary.face_duration_minutes.get(face_code) or {}
+        return list(face_duration_map.get(machining_type) or [])
+
+    @classmethod
+    def get_face_type_adjusted_hours(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary | None,
+        face_code: str,
+        machining_type: str | None,
+    ) -> Decimal:
+        base_hours = cls.get_face_type_hours(workbook_summary, face_code, machining_type)
+        if base_hours <= 0:
+            return base_hours
+        factor = cls.get_machining_type_hour_factor(machining_type)
+        return base_hours * factor
+
+    @classmethod
+    def get_machining_type_hour_factor(cls, machining_type: str | None) -> Decimal:
+        if not machining_type:
+            return Decimal('1')
+
+        factor_value = 1.0
+        if machining_type == cls.MACHINING_TYPE_RULES[3][1]:
+            factor_value = getattr(ProgramSheetConfig, 'program_nc_drilling_hour_factor', 1.0)
+        elif machining_type == cls.MACHINING_TYPE_RULES[0][1]:
+            factor_value = getattr(ProgramSheetConfig, 'program_nc_roughing_hour_factor', 1.0)
+        elif machining_type in {cls.MACHINING_TYPE_RULES[1][1], cls.MACHINING_TYPE_RULES[2][1]}:
+            factor_value = getattr(ProgramSheetConfig, 'program_nc_finishing_hour_factor', 1.0)
+
+        return Decimal(str(factor_value or 1.0))
+
+    @classmethod
+    def _enrich_operation_faces(
+        cls,
+        operation: ProcessOperationModel,
+        workbook_summary: ProgramSheetWorkbookSummary,
+        expected_type: str | None,
+    ) -> tuple[list[Any], list[Decimal]]:
+        enriched_faces: list[Any] = []
+        formula_face_hours: list[Decimal] = []
+        for face in operation.faces or []:
+            face_code = cls._normalize_requirement_code(
+                getattr(face, 'program_requirement_code', None) or getattr(face, 'face_code', None)
+            )
+            resolved_type = cls._resolve_face_machining_type(
+                workbook_summary=workbook_summary,
+                face_code=face_code,
+                expected_type=expected_type,
+                result_hours=getattr(face, 'plan_hours', None),
+            )
+            exact_hours = (
+                cls.get_face_type_adjusted_hours(workbook_summary, face_code, resolved_type)
+                if face_code and resolved_type
+                else None
+            )
+            face_formula = cls._build_face_hours_formula(
+                workbook_summary=workbook_summary,
+                face_code=face_code,
+                machining_type=resolved_type,
+                result_hours=exact_hours,
+            )
+            enriched_faces.append(face.model_copy(update={'plan_hours_formula': face_formula}))
+            if exact_hours is not None and face_formula:
+                formula_face_hours.append(exact_hours)
+        return enriched_faces, formula_face_hours
+
+    @classmethod
+    def _resolve_face_machining_type(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary,
+        face_code: str | None,
+        expected_type: str | None,
+        result_hours: Decimal | None,
+    ) -> str | None:
+        if not face_code:
+            return expected_type
+
+        duration_map = workbook_summary.face_duration_minutes.get(face_code) or {}
+        if expected_type and expected_type in duration_map:
+            return expected_type
+
+        if result_hours is None:
+            return expected_type
+
+        target_hours = result_hours if isinstance(result_hours, Decimal) else Decimal(str(result_hours))
+        tolerance = Decimal('0.01')
+        for machining_type in duration_map:
+            calculated_hours = cls.get_face_type_adjusted_hours(workbook_summary, face_code, machining_type)
+            if abs(calculated_hours - target_hours) <= tolerance:
+                return machining_type
+
+        return expected_type
+
+    @classmethod
+    def _build_face_hours_formula(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary,
+        face_code: str | None,
+        machining_type: str | None,
+        result_hours: Decimal | None,
+    ) -> str | None:
+        if not face_code or not machining_type:
+            return None
+        duration_minutes = cls.get_face_type_duration_minutes(workbook_summary, face_code, machining_type)
+        if not duration_minutes:
+            return None
+
+        factor = cls.get_machining_type_hour_factor(machining_type)
+        minute_expr = '+'.join(cls._format_decimal_text(item, max_scale=2) for item in duration_minutes)
+        resolved_hours = result_hours
+        if resolved_hours is None:
+            resolved_hours = cls.get_face_type_adjusted_hours(workbook_summary, face_code, machining_type)
+        if resolved_hours is None:
+            return None
+
+        result_text = cls._format_decimal_text(resolved_hours, fixed_scale=3)
+        factor_text = cls._format_decimal_text(factor, max_scale=3)
+        return f'({minute_expr})x{factor_text}/60={result_text}'
+
+    @classmethod
+    def _build_operation_hours_formula(cls, faces: list[Any], exact_face_hours: list[Decimal]) -> str | None:
+        valid_faces = [
+            face
+            for face in faces or []
+            if getattr(face, 'plan_hours_formula', None) and getattr(face, 'plan_hours', None) is not None
+        ]
+        if not valid_faces:
+            return None
+
+        lines = []
+        hour_values: list[Decimal] = []
+        for index, face in enumerate(valid_faces):
+            face_label = str(getattr(face, 'face_name', None) or getattr(face, 'face_code', None) or '').strip() or '面'
+            lines.append(f'{face_label}: {getattr(face, "plan_hours_formula")}')
+            if index < len(exact_face_hours):
+                hour_values.append(exact_face_hours[index])
+
+        if len(hour_values) > 1:
+            total_hours = sum(hour_values, Decimal('0'))
+            total_expr = ' + '.join(cls._format_decimal_text(item, fixed_scale=3) for item in hour_values)
+            lines.append(f'合计: {total_expr}={cls._format_decimal_text(total_hours, fixed_scale=3)}')
+
+        return '\n'.join(lines)
+
+    @staticmethod
+    def _format_decimal_text(
+        value: Decimal | None,
+        *,
+        fixed_scale: int | None = None,
+        max_scale: int | None = None,
+    ) -> str:
+        if value is None:
+            return '0'
+        decimal_value = value if isinstance(value, Decimal) else Decimal(str(value))
+        if fixed_scale is not None:
+            quantizer = Decimal('1').scaleb(-fixed_scale)
+            return format(decimal_value.quantize(quantizer, rounding=ROUND_HALF_UP), 'f')
+        if max_scale is not None:
+            quantizer = Decimal('1').scaleb(-max_scale)
+            normalized = decimal_value.quantize(quantizer, rounding=ROUND_HALF_UP)
+            text = format(normalized.normalize(), 'f')
+            return text.rstrip('0').rstrip('.') if '.' in text else text
+        text = format(decimal_value.normalize(), 'f')
+        return text.rstrip('0').rstrip('.') if '.' in text else text
 
     @classmethod
     def _infer_expected_machining_type(cls, operation_name: str | None) -> str | None:
@@ -380,6 +806,21 @@ class ProgramSheetCheckService:
     @staticmethod
     def _clean_text(value: Any) -> str:
         return str(value or '').strip()
+
+    @classmethod
+    def _read_row_value(cls, row: Any, col_index: int) -> Any:
+        if col_index <= 0 or len(row) < col_index:
+            return None
+        return row[col_index - 1].value
+
+    @staticmethod
+    def _parse_decimal(value: Any) -> Decimal | None:
+        if value in (None, ''):
+            return None
+        try:
+            return Decimal(str(value).replace(',', '').strip())
+        except Exception:
+            return None
 
     @staticmethod
     def _read_attr(source: Any, *names: str) -> Any:

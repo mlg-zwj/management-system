@@ -34,6 +34,8 @@ class OutsourceOrder(Base):
     currency = Column(String(10), nullable=True, default='CNY', comment='币种')
     plan_delivery_date = Column(DateTime, nullable=True, comment='计划交付日期')
     actual_delivery_date = Column(DateTime, nullable=True, comment='实际交付日期')
+    outsource_start_time = Column(DateTime, nullable=True, comment='委外开始时间')
+    outsource_end_time = Column(DateTime, nullable=True, comment='委外结束时间')
     status = Column(SmallInteger, nullable=True, default=0, comment='状态：0-待发单 1-已发单 2-生产中 3-已完成 4-已取消')
     priority = Column(SmallInteger, nullable=True, default=0, comment='优先级：0-普通 1-加急 2-特急')
     quality_status = Column(SmallInteger, nullable=True, default=0, comment='质检状态：0-待检 1-合格 2-不合格')
