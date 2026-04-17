@@ -1,3 +1,6 @@
+from datetime import datetime
+from decimal import Decimal
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
@@ -13,6 +16,16 @@ class ProcessService:
     """
     Process management service layer.
     """
+
+    @staticmethod
+    def _calculate_process_total_hours(operations: list[ProcessOperationModel]) -> Decimal:
+        total_hours = Decimal('0')
+        for operation in operations:
+            if operation.faces:
+                total_hours += sum((face.plan_hours or Decimal('0')) for face in operation.faces)
+            else:
+                total_hours += operation.hours or Decimal('0')
+        return total_hours.quantize(Decimal('0.01'))
 
     @staticmethod
     def _normalize_process_fields(process: ProcessModel) -> None:
@@ -102,4 +115,12 @@ class ProcessService:
         cls, db: AsyncSession, process_id: int, operations: list[ProcessOperationModel]
     ) -> None:
         await ProcessDao.update_process_operations_dao(db, process_id, operations)
+        await ProcessDao.edit_process_dao(
+            db,
+            {
+                'id': process_id,
+                'total_hours': cls._calculate_process_total_hours(operations),
+                'updated_at': datetime.now(),
+            },
+        )
         await db.commit()

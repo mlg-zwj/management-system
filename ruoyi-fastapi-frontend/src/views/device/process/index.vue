@@ -183,6 +183,7 @@
                 :step="0.5"
                 size="small"
                 style="width: 100%"
+                @change="handleOperationHoursChange(scope.row)"
               />
             </template>
           </el-table-column>
@@ -195,6 +196,7 @@
                 :step="0.5"
                 size="small"
                 style="width: 100%"
+                @change="handleOperationReserveHoursChange(scope.row)"
               />
             </template>
           </el-table-column>
@@ -530,6 +532,46 @@ function syncOperationFaceTotals(operation) {
   operation.reserveHours = Number(faces.reduce((sum, item) => sum + Number(item.reserveHours || 0), 0).toFixed(2));
 }
 
+function calculateProcessTotalHours(operations = processOpList.value) {
+  return Number(
+    (Array.isArray(operations) ? operations : []).reduce(
+      (sum, item) => sum + Number(item?.hours || 0),
+      0
+    ).toFixed(2)
+  );
+}
+
+function syncProcessTotalHours(operations = processOpList.value) {
+  form.value.totalHours = calculateProcessTotalHours(operations);
+}
+
+function syncSingleFaceFromOperation(operation) {
+  const faces = Array.isArray(operation?.faces) ? operation.faces : [];
+  if (faces.length !== 1) return;
+  faces[0].planHours = Number(operation?.hours ?? 0);
+  faces[0].reserveHours = Number(operation?.reserveHours ?? 0);
+}
+
+function handleOperationHoursChange(operation) {
+  syncSingleFaceFromOperation(operation);
+  syncProcessTotalHours();
+}
+
+function handleOperationReserveHoursChange(operation) {
+  syncSingleFaceFromOperation(operation);
+}
+
+function normalizeFaceBackedOperationForSave(operation) {
+  const faces = Array.isArray(operation?.faces) ? operation.faces : [];
+  if (faces.length === 1) {
+    syncSingleFaceFromOperation(operation);
+    return;
+  }
+  if (faces.length > 1) {
+    syncOperationFaceTotals(operation);
+  }
+}
+
 function queryValue(value) {
   if (Array.isArray(value)) {
     return value[0];
@@ -636,6 +678,7 @@ async function handleUpdate(row) {
   form.value = res?.data ?? res ?? {};
   const opRes = await getProcessOperations(id);
   processOpList.value = (opRes?.data ?? []).map((item, index) => normalizeOperation(item, index));
+  syncProcessTotalHours();
   open.value = true;
   title.value = "修改工艺";
   nextTick(() => {
@@ -791,6 +834,9 @@ async function submitForm() {
   const valid = await processRef.value?.validate().catch(() => false);
   if (!valid) return;
 
+  processOpList.value.forEach((item) => normalizeFaceBackedOperationForSave(item));
+  syncProcessTotalHours();
+
   const requiredFaceOperation = processOpList.value.find(
     (item) => resolveFaceDetailMode(item) === "required" && (!Array.isArray(item.faces) || item.faces.length === 0)
   );
@@ -880,6 +926,14 @@ async function focusFromQuery() {
 
   handleEditFaces(operationIndex);
 }
+
+watch(
+  processOpList,
+  (value) => {
+    syncProcessTotalHours(value);
+  },
+  { deep: true }
+);
 
 watch(
   () => [

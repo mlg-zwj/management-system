@@ -265,6 +265,7 @@ class BomDao:
                     'mold_name',
                     'part_name',
                     'material_no',
+                    'purchase_status',
                     'shortage_quantity',
                     'allocated_quantity',
                 },
@@ -285,6 +286,7 @@ class BomDao:
             'mold_name',
             'part_name',
             'material_no',
+            'purchase_status',
             'shortage_quantity',
             'allocated_quantity',
         }

@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -22,6 +23,7 @@ from module_admin.entity.do.process_operation_do import ProcessOperation
 from module_admin.entity.do.process_operation_face_do import ProcessOperationFace
 from module_admin.entity.vo.operation_vo import OperationModel
 from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartPageQueryModel
+from module_admin.entity.vo.process_operation_face_vo import ProcessOperationFaceModel
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.process_vo import ProcessModel
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
@@ -55,6 +57,26 @@ class PartService:
         '中丝': {'hours': Decimal('0'), 'workstation': '中丝工位', 'is_outsourceable': 1},
         'CNC精铣': {'hours': Decimal('0'), 'workstation': 'CNC精铣工位'},
         '质检': {'hours': Decimal('0'), 'workstation': '质检工位'},
+    }
+    JSON_OPERATION_PROGRAM_SHEET_DEFAULTS = {
+        'CNC开粗': {
+            'requires_program_sheet': 1,
+            'supports_face_detail': 1,
+            'program_sheet_type': 'nc_program',
+            'program_check_mode': 'by_requirement',
+        },
+        'CNC钻孔': {
+            'requires_program_sheet': 1,
+            'supports_face_detail': 1,
+            'program_sheet_type': 'nc_program',
+            'program_check_mode': 'by_requirement',
+        },
+        'CNC精铣': {
+            'requires_program_sheet': 1,
+            'supports_face_detail': 1,
+            'program_sheet_type': 'nc_program',
+            'program_check_mode': 'by_requirement',
+        },
     }
 
     @classmethod
@@ -120,18 +142,18 @@ class PartService:
         if current_status == 'completed':
             return 'completed'
 
-        part_id = cls._parse_int(cls._read_attr(part, 'id'))
-        if part_id is not None:
-            work_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, part_id)
-            if work_orders:
-                return 'machining'
-
         process_id = cls._parse_int(cls._read_attr(part, 'process_id', 'processId'))
         if process_id is not None:
             operations = await ProcessDao.get_process_operations(db, process_id)
             enriched_operations = ProgramSheetCheckService.enrich_operations(part, operations)
             if any((item.operation_status or '') == 'missing_program' for item in enriched_operations):
                 return 'missing_program'
+
+        part_id = cls._parse_int(cls._read_attr(part, 'id'))
+        if part_id is not None:
+            work_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, part_id)
+            if work_orders:
+                return 'machining'
 
         if current_status in {'machining', 'missing_program', 'pending'}:
             return current_status
@@ -348,18 +370,24 @@ class PartService:
         if not processing:
             raise ServiceException('JSON 中缺少 meta_data.processing，无法生成工艺路线')
 
-        process, process_created, created_operation_names = await cls._get_or_create_process_by_json_route(
-            db,
-            processing,
-        )
-        mold_id = cls._parse_int(getattr(mold, 'id', None))
-        mold_no = cls._clean(getattr(mold, 'mold_no', None))
         volume_data = ((payload.get('batch_meta') or {}).get('volume_data') or {})
         length = cls._parse_decimal(volume_data.get('length_mm'))
         width = cls._parse_decimal(volume_data.get('width_mm'))
         height = cls._parse_decimal(volume_data.get('height_mm'))
         dimension = cls._build_dimension(length, width, height)
         workpiece_name = cls._resolve_json_part_name(file.filename, payload, part_no)
+        workbook_summary = ProgramSheetCheckService.get_workbook_summary(
+            {'part_no': part_no, 'mold_no': getattr(mold, 'mold_no', None), 'part_name': workpiece_name}
+        )
+        process, process_created, created_operation_names = await cls._get_or_create_process_by_json_route(
+            db,
+            processing,
+            part_no=part_no,
+            mold_no=getattr(mold, 'mold_no', None),
+            workbook_summary=workbook_summary,
+        )
+        mold_id = cls._parse_int(getattr(mold, 'id', None))
+        mold_no = cls._clean(getattr(mold, 'mold_no', None))
         existed_part = await PartDao.get_part_by_mold_and_part_no(
             db,
             mold.id,
@@ -479,6 +507,9 @@ class PartService:
         cls,
         db: AsyncSession,
         processing: str,
+        part_no: str,
+        mold_no: str,
+        workbook_summary=None,
     ):
         raw_steps = [item for item in (cls._clean(step) for step in processing.split('->')) if item]
         if not raw_steps:
@@ -495,12 +526,15 @@ class PartService:
             if created:
                 created_operation_names.append(normalized_name)
 
-            hours = cls._parse_decimal(getattr(operation, 'hours', None)) or Decimal('0')
+            default_hours = cls._parse_decimal(getattr(operation, 'hours', None)) or Decimal('0')
+            faces = cls._build_json_route_operation_faces(normalized_name, workbook_summary)
+            hours = cls._resolve_json_route_operation_hours(default_hours, faces)
             total_hours += hours
             normalized_names.append(normalized_name)
             process_operations.append(
                 ProcessOperationModel(
                     operation_id=int(operation.id),
+                    operation_name=normalized_name,
                     sequence=index,
                     hours=hours,
                     reserve_hours=Decimal('0'),
@@ -508,30 +542,23 @@ class PartService:
                     workstation=getattr(operation, 'workstation', None),
                     quality_std=getattr(operation, 'quality_std', None),
                     description=description,
+                    faces=faces,
                 )
             )
 
         process_name = '->'.join(normalized_names)
-        existed_process = await ProcessDao.get_process_by_name(db, process_name, include_deleted=True)
-        if existed_process and int(getattr(existed_process, 'is_deleted', 0) or 0) == 0:
-            return existed_process, False, created_operation_names
-
-        process_no = f"JSON-{hashlib.sha1(process_name.encode('utf-8')).hexdigest()[:12].upper()}"
-        if existed_process:
-            await ProcessDao.edit_process_dao(
+        process_no = cls._build_json_part_process_no(part_no, mold_no)
+        existing_process = await ProcessDao.get_process_by_process_no(db, process_no, include_deleted=True)
+        if existing_process:
+            refreshed_process = await cls._sync_json_route_process(
                 db,
-                {
-                    'id': existed_process.id,
-                    'process_no': process_no,
-                    'process_name': process_name,
-                    'description': processing,
-                    'is_standard': 0,
-                    'total_hours': total_hours,
-                    'is_deleted': 0,
-                },
+                reusable_process_id=int(existing_process.id),
+                process_no=process_no,
+                process_name=process_name,
+                processing=processing,
+                total_hours=total_hours,
+                process_operations=process_operations,
             )
-            await ProcessDao.update_process_operations_dao(db, int(existed_process.id), process_operations)
-            refreshed_process = await ProcessDao.get_process_by_id(db, int(existed_process.id))
             return refreshed_process, False, created_operation_names
 
         process_model = ProcessModel(
@@ -541,9 +568,52 @@ class PartService:
             is_standard=0,
             total_hours=total_hours,
         )
-        db_process = await ProcessDao.add_process_dao(db, process_model)
+        try:
+            async with db.begin_nested():
+                db_process = await ProcessDao.add_process_dao(db, process_model)
+        except IntegrityError:
+            existing_process = await ProcessDao.get_process_by_process_no(db, process_no, include_deleted=True)
+            if not existing_process:
+                raise
+            refreshed_process = await cls._sync_json_route_process(
+                db,
+                reusable_process_id=int(existing_process.id),
+                process_no=process_no,
+                process_name=process_name,
+                processing=processing,
+                total_hours=total_hours,
+                process_operations=process_operations,
+            )
+            return refreshed_process, False, created_operation_names
+
         await ProcessDao.update_process_operations_dao(db, int(db_process.id), process_operations)
         return db_process, True, created_operation_names
+
+    @classmethod
+    async def _sync_json_route_process(
+        cls,
+        db: AsyncSession,
+        reusable_process_id: int,
+        process_no: str,
+        process_name: str,
+        processing: str,
+        total_hours: Decimal,
+        process_operations: list[ProcessOperationModel],
+    ):
+        await ProcessDao.edit_process_dao(
+            db,
+            {
+                'id': reusable_process_id,
+                'process_no': process_no,
+                'process_name': process_name,
+                'description': processing,
+                'is_standard': 0,
+                'total_hours': total_hours,
+                'is_deleted': 0,
+            },
+        )
+        await ProcessDao.update_process_operations_dao(db, reusable_process_id, process_operations)
+        return await ProcessDao.get_process_by_id(db, reusable_process_id)
 
     @classmethod
     async def _ensure_operation_for_json_route(
@@ -552,7 +622,14 @@ class PartService:
         operation_name: str,
     ):
         existed_operation = await OperationDao.get_operation_by_name_any(db, operation_name)
+        program_sheet_defaults = cls.JSON_OPERATION_PROGRAM_SHEET_DEFAULTS.get(operation_name, {})
         if existed_operation:
+            active_update_payload = cls._build_existing_json_operation_program_payload(
+                existed_operation,
+                program_sheet_defaults,
+            )
+            if active_update_payload:
+                await OperationDao.edit_operation_dao(db, active_update_payload)
             if int(getattr(existed_operation, 'is_deleted', 0) or 0) == 1:
                 defaults = cls.JSON_OPERATION_DEFAULTS.get(operation_name, {})
                 await OperationDao.edit_operation_dao(
@@ -566,6 +643,7 @@ class PartService:
                             'is_outsourceable',
                             int(getattr(existed_operation, 'is_outsourceable', 0) or 0),
                         ),
+                        **program_sheet_defaults,
                     },
                 )
             return existed_operation, False
@@ -578,10 +656,88 @@ class PartService:
             hours=defaults.get('hours', Decimal('0')),
             is_outsourceable=defaults.get('is_outsourceable', 0),
             workstation=defaults.get('workstation'),
+            requires_program_sheet=program_sheet_defaults.get('requires_program_sheet', 0),
+            supports_face_detail=program_sheet_defaults.get('supports_face_detail', 0),
+            program_sheet_type=program_sheet_defaults.get('program_sheet_type'),
+            program_check_mode=program_sheet_defaults.get('program_check_mode'),
             description='JSON 导入自动补齐的标准工序',
         )
         db_operation = await OperationDao.add_operation_dao(db, operation_model)
         return db_operation, True
+
+    @classmethod
+    def _build_json_route_operation_faces(
+        cls,
+        operation_name: str,
+        workbook_summary,
+    ) -> list[ProcessOperationFaceModel]:
+        if not workbook_summary or not getattr(workbook_summary, 'file_name', None):
+            return []
+
+        expected_type = ProgramSheetCheckService.infer_expected_machining_type(operation_name)
+        if not expected_type:
+            return []
+
+        matched_face_codes = [
+            face_code
+            for face_code in ProgramSheetCheckService.FACE_CODES
+            if expected_type in (workbook_summary.face_types.get(face_code) or set())
+        ]
+        if not matched_face_codes:
+            return []
+
+        return [
+            ProcessOperationFaceModel(
+                face_code=face_code,
+                face_name=f'{face_code}面',
+                sequence=index,
+                plan_hours=ProgramSheetCheckService.get_face_type_adjusted_hours(
+                    workbook_summary, face_code, expected_type
+                ),
+                reserve_hours=Decimal('0'),
+                requires_program_sheet=1,
+                program_requirement_code=face_code,
+                remark=f'根据程序单 {workbook_summary.file_name} 自动配置',
+            )
+            for index, face_code in enumerate(matched_face_codes, start=1)
+        ]
+
+    @classmethod
+    def _resolve_json_route_operation_hours(
+        cls,
+        default_hours: Decimal,
+        faces: list[ProcessOperationFaceModel],
+    ) -> Decimal:
+        if not faces:
+            return default_hours
+        total_face_hours = sum((cls._parse_decimal(face.plan_hours) or Decimal('0')) for face in faces)
+        return total_face_hours if total_face_hours > 0 else default_hours
+
+    @classmethod
+    def _build_existing_json_operation_program_payload(
+        cls,
+        operation,
+        program_sheet_defaults: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        if not program_sheet_defaults:
+            return None
+
+        payload: dict[str, Any] = {'id': int(operation.id)}
+        changed = False
+        for field_name, expected_value in program_sheet_defaults.items():
+            if getattr(operation, field_name, None) == expected_value:
+                continue
+            payload[field_name] = expected_value
+            changed = True
+        return payload if changed else None
+
+    @classmethod
+    def _build_json_part_process_no(cls, part_no: str, mold_no: str) -> str:
+        normalized_part_no = (cls._clean(part_no) or '').upper()
+        normalized_mold_no = (cls._clean(mold_no) or '').upper()
+        source = f'{normalized_mold_no}|{normalized_part_no}'
+        digest = hashlib.sha1(source.encode('utf-8')).hexdigest()[:16].upper()
+        return f'JSON-PART-{digest}'
 
     @classmethod
     def _normalize_json_route_step(cls, raw_step: str) -> tuple[str, str]:

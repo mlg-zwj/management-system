@@ -16,6 +16,7 @@ class ProcessOperationFaceModel(BaseModel):
     face_name: str | None = Field(default=None, description="Face name")
     sequence: int | None = Field(default=0, description="Sequence")
     plan_hours: Decimal | None = Field(default=None, description="Face processing hours")
+    plan_hours_formula: str | None = Field(default=None, description="Face processing hours formula")
     reserve_hours: Decimal | None = Field(default=None, description="Face reserve hours")
     requires_program_sheet: int | None = Field(default=0, description="Requires program sheet")
     program_requirement_code: str | None = Field(default=None, description="Program requirement code")

@@ -32,6 +32,8 @@ class OutsourceOrderModel(BaseModel):
     currency: str | None = Field(default=None, description='币种')
     plan_delivery_date: datetime | None = Field(default=None, description='计划交付日期')
     actual_delivery_date: datetime | None = Field(default=None, description='实际交付日期')
+    outsource_start_time: datetime | None = Field(default=None, description='委外开始时间')
+    outsource_end_time: datetime | None = Field(default=None, description='委外结束时间')
     status: int | None = Field(default=None, description='状态：0-待发单 1-已发单 2-生产中 3-已完成 4-已取消')
     priority: int | None = Field(default=None, description='优先级：0-普通 1-加急 2-特急')
     quality_status: int | None = Field(default=None, description='质检状态：0-待检 1-合格 2-不合格')

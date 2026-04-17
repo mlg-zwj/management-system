@@ -1,4 +1,4 @@
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import Integer, case, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -8,6 +8,16 @@ from utils.page_util import PageUtil
 
 
 class MoldDao:
+    @staticmethod
+    def _build_mold_sequence_order():
+        return case(
+            (
+                Mold.mold_no.op('~')(r'\.P\d+$'),
+                cast(func.substring(Mold.mold_no, r'\.P(\d+)$'), Integer),
+            ),
+            else_=2147483647,
+        )
+
     @classmethod
     async def get_mold_by_id(cls, db: AsyncSession, mold_id: int) -> Mold | None:
         return (await db.execute(select(Mold).where(Mold.id == mold_id))).scalars().first()
@@ -31,8 +41,24 @@ class MoldDao:
     async def get_mold_list(
         cls, db: AsyncSession, query_object: MoldPageQueryModel, is_page: bool = False
     ) -> PageModel | list[Mold]:
+        latest_project_mold_activity = (
+            select(
+                Mold.project_id.label('project_id'),
+                func.max(func.coalesce(Mold.updated_at, Mold.created_at)).label('latest_activity_at'),
+            )
+            .where(Mold.is_deleted == 0, Mold.project_id.is_not(None))
+            .group_by(Mold.project_id)
+            .subquery()
+        )
+        project_sort_time = func.coalesce(
+            latest_project_mold_activity.c.latest_activity_at,
+            Mold.updated_at,
+            Mold.created_at,
+        )
+        mold_sequence_order = cls._build_mold_sequence_order()
         query = (
             select(Mold)
+            .outerjoin(latest_project_mold_activity, Mold.project_id == latest_project_mold_activity.c.project_id)
             .where(
                 Mold.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 Mold.mold_name.like(f'%{query_object.mold_name}%') if query_object.mold_name else True,
@@ -41,8 +67,13 @@ class MoldDao:
                 Mold.status == query_object.status if query_object.status else True,
                 Mold.is_deleted == 0 if query_object.is_deleted is None else Mold.is_deleted == query_object.is_deleted,
             )
-            .order_by(Mold.id.desc())
-            .distinct()
+            .order_by(
+                project_sort_time.desc().nullslast(),
+                Mold.project_id.desc().nullslast(),
+                mold_sequence_order.asc(),
+                Mold.mold_no.asc(),
+                Mold.id.asc(),
+            )
         )
         return await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size, is_page)
 

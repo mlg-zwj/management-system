@@ -37,33 +37,27 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
 
-    <el-table v-loading="loading" :data="outsourceOrderList" @selection-change="handleSelectionChange">
+    <el-table v-loading="loading" :data="outsourceOrderList" fit @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="委外单号" align="center" prop="orderNo" width="200" />
-      <el-table-column label="零件名称" align="center" prop="partName" show-overflow-tooltip />
-      <el-table-column label="工序名称" align="center" prop="operationName" width="160" show-overflow-tooltip />
-      <el-table-column label="供应商" align="center" prop="supplierName" width="120" />
+      <el-table-column label="委外单号" align="center" prop="orderNo" min-width="180" show-overflow-tooltip />
+      <el-table-column label="零件编号" align="center" prop="partNo" min-width="160" show-overflow-tooltip />
+      <el-table-column label="工艺名称" align="center" prop="processName" min-width="140" show-overflow-tooltip />
+      <el-table-column label="供应商" align="center" prop="supplierName" min-width="170" show-overflow-tooltip />
       <el-table-column label="数量" align="center" prop="quantity" width="60" />
       <el-table-column label="单价" align="center" prop="unitPrice" width="100" />
       <el-table-column label="总金额" align="center" prop="totalAmount" width="100" />
-      <el-table-column label="计划开始" align="center" prop="planDeliveryDate" width="100">
+      <el-table-column label="实际开始" align="center" prop="outsourceStartTime" width="110">
         <template #default="scope">
-          <span>{{ parseTime(scope.row.planDeliveryDate, '{y}-{m}-{d}') }}</span>
+          <el-tooltip :content="parseTime(scope.row.outsourceStartTime) || '-'" placement="top">
+            <span>{{ parseTime(scope.row.outsourceStartTime, '{y}-{m}-{d}') || '-' }}</span>
+          </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="计划完成" align="center" prop="actualDeliveryDate" width="100">
+      <el-table-column label="实际完成" align="center" prop="outsourceEndTime" width="110">
         <template #default="scope">
-          <span>{{ parseTime(scope.row.actualDeliveryDate, '{y}-{m}-{d}') }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="实际开始" align="center" prop="outsourceStartTime" width="100">
-        <template #default="scope">
-          <span>{{ parseTime(scope.row.outsourceStartTime) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="实际完成" align="center" prop="outsourceEndTime" width="100">
-        <template #default="scope">
-          <span>{{ parseTime(scope.row.outsourceEndTime) }}</span>
+          <el-tooltip :content="parseTime(scope.row.outsourceEndTime) || '-'" placement="top">
+            <span>{{ parseTime(scope.row.outsourceEndTime, '{y}-{m}-{d}') || '-' }}</span>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="优先级" align="center" prop="priority" width="80">
@@ -123,8 +117,8 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="工序名称" prop="operationName">
-              <el-input v-model="form.operationName" placeholder="请输入工序名称" />
+            <el-form-item label="工艺名称" prop="processName">
+              <el-input v-model="form.processName" placeholder="请输入工艺名称" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -146,11 +140,6 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="计划开始" prop="planDeliveryDate">
-              <el-date-picker clearable v-model="form.planDeliveryDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" />
-            </el-form-item>
-          </el-col>
           <el-col :span="12">
             <el-form-item label="优先级" prop="priority">
               <el-select v-model="form.priority" placeholder="请选择优先级" style="width: 100%">
@@ -181,11 +170,6 @@
         </el-form-item>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="计划完成" prop="actualDeliveryDate">
-              <el-date-picker clearable v-model="form.actualDeliveryDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
             <el-form-item label="实际开始" prop="outsourceStartTime">
               <el-date-picker clearable v-model="form.outsourceStartTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="请选择" style="width: 100%" />
             </el-form-item>
@@ -211,8 +195,8 @@
       <el-descriptions :column="3" border class="mb20">
         <el-descriptions-item label="委外单号">{{ detailForm.orderNo }}</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ detailForm.supplierName }}</el-descriptions-item>
-        <el-descriptions-item label="零件名称">{{ detailForm.partName }}</el-descriptions-item>
-        <el-descriptions-item label="工序名称">{{ detailForm.operationName }}</el-descriptions-item>
+        <el-descriptions-item label="零件编号">{{ detailForm.partNo }}</el-descriptions-item>
+        <el-descriptions-item label="工艺名称">{{ detailForm.processName }}</el-descriptions-item>
         <el-descriptions-item label="数量">{{ detailForm.quantity }}</el-descriptions-item>
         <el-descriptions-item label="总金额">{{ detailForm.totalAmount }}</el-descriptions-item>
         <el-descriptions-item label="状态">
@@ -222,8 +206,6 @@
           <el-tag v-else-if="detailForm.status === 3" type="success">已完成</el-tag>
           <el-tag v-else-if="detailForm.status === 4" type="danger">已取消</el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="计划开始">{{ parseTime(detailForm.planDeliveryDate, '{y}-{m}-{d}') || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="计划完成">{{ parseTime(detailForm.actualDeliveryDate, '{y}-{m}-{d}') || '-' }}</el-descriptions-item>
         <el-descriptions-item label="实际开始">{{ parseTime(detailForm.outsourceStartTime) || '-' }}</el-descriptions-item>
         <el-descriptions-item label="实际完成">{{ parseTime(detailForm.outsourceEndTime) || '-' }}</el-descriptions-item>
       </el-descriptions>
@@ -332,6 +314,11 @@ function normalizeOutsourceOrder(order = {}) {
     ...order,
     planDeliveryDate: order.planDeliveryDate ?? order.plan_delivery_date,
     actualDeliveryDate: order.actualDeliveryDate ?? order.actual_delivery_date,
+    processName:
+      order.processName ??
+      order.process_name ??
+      order.operationName ??
+      order.operation_name,
     outsourceStartTime:
       order.outsourceStartTime ??
       order.outsource_start_time ??
@@ -384,6 +371,7 @@ function reset() {
     supplierName: undefined,
     partNo: undefined,
     partName: undefined,
+    processName: undefined,
     operationName: undefined,
     quantity: 1,
     unitPrice: 0,

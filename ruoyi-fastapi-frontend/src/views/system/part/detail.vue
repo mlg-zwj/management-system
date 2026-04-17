@@ -157,7 +157,13 @@
                       <el-table-column align="center" label="面名称" min-width="100" prop="faceName" show-overflow-tooltip />
                       <el-table-column align="center" label="面工时(小时)" width="110">
                         <template #default="faceScope">
-                          {{ formatHours(faceScope.row.planHours) }}
+                          <el-tooltip v-if="getFaceHoursTooltip(faceScope.row)" placement="top" effect="dark">
+                            <template #content>
+                              <div class="hours-breakdown-tooltip">{{ getFaceHoursTooltip(faceScope.row) }}</div>
+                            </template>
+                            <span class="hours-tooltip-trigger">{{ formatHours(faceScope.row.planHours) }}</span>
+                          </el-tooltip>
+                          <span v-else>{{ formatHours(faceScope.row.planHours) }}</span>
                         </template>
                       </el-table-column>
                       <el-table-column align="center" label="面预留(小时)" width="118">
@@ -197,7 +203,13 @@
               />
               <el-table-column align="center" label="工时(小时)" width="100">
                 <template #default="scope">
-                  {{ formatHours(scope.row.hours) }}
+                  <el-tooltip v-if="getOperationHoursTooltip(scope.row)" placement="top" effect="dark">
+                    <template #content>
+                      <div class="hours-breakdown-tooltip">{{ getOperationHoursTooltip(scope.row) }}</div>
+                    </template>
+                    <span class="hours-tooltip-trigger">{{ formatHours(scope.row.hours) }}</span>
+                  </el-tooltip>
+                  <span v-else>{{ formatHours(scope.row.hours) }}</span>
                 </template>
               </el-table-column>
               <el-table-column align="center" label="预留时间(小时)" width="126" class-name="reserve-hours-column">
@@ -212,11 +224,13 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="需求校验" width="122" class-name="requirement-check-column">
+              <el-table-column align="center" label="需求校验" width="220" class-name="requirement-check-column">
                 <template #default="scope">
-                  <el-tag :type="getProgramValidationTagType(scope.row)" effect="light">
-                    {{ getProgramValidationLabel(scope.row) }}
-                  </el-tag>
+                  <el-tooltip :content="getProgramValidationTooltip(scope.row)" placement="top">
+                    <el-tag :type="getProgramValidationTagType(scope.row)" effect="light">
+                      {{ getProgramValidationLabel(scope.row) }}
+                    </el-tag>
+                  </el-tooltip>
                 </template>
               </el-table-column>
               <el-table-column align="center" label="状态" width="112">
@@ -374,7 +388,7 @@
               <el-select v-model="partEditForm.status" placeholder="请选择零件状态" style="width: 100%">
                 <el-option label="待加工" value="pending" />
                 <el-option label="加工中" value="machining" />
-                <el-option label="缺程序单" value="missing_program" />
+                <el-option label="缺NC程序" value="missing_program" />
                 <el-option label="已完成" value="completed" />
               </el-select>
             </el-form-item>
@@ -671,7 +685,7 @@ const faceSubmitting = ref(false)
 const PART_STATUS_META = {
   pending: { label: '待加工', tagType: 'info' },
   machining: { label: '加工中', tagType: 'warning' },
-  missing_program: { label: '缺程序单', tagType: 'danger' },
+  missing_program: { label: '缺NC程序', tagType: 'danger' },
   completed: { label: '已完成', tagType: 'success' },
 }
 
@@ -707,7 +721,7 @@ const currentProcessId = computed(() => {
 })
 
 const displayProcessName = computed(() => {
-  return normalizeProcessName(part.value?.processName ?? part.value?.process_name ?? part.value?.processRoute)
+  return normalizeDisplayProcessName(part.value?.processName ?? part.value?.process_name ?? part.value?.processRoute)
 })
 
 const bomRules = {
@@ -865,7 +879,11 @@ function formatHours(value) {
   if (value === undefined || value === null || value === '') {
     return '-'
   }
-  return Number(value)
+  const numericValue = Number(value)
+  if (Number.isNaN(numericValue)) {
+    return '-'
+  }
+  return numericValue.toFixed(2)
 }
 
 function normalizeFaceRow(face = {}, index = 0) {
@@ -877,11 +895,32 @@ function normalizeFaceRow(face = {}, index = 0) {
     faceName: face.faceName ?? face.face_name ?? (faceCode ? `${faceCode}面` : '-'),
     sequence: num(face.sequence) ?? index + 1,
     planHours: num(face.planHours ?? face.plan_hours),
+    planHoursFormula: face.planHoursFormula ?? face.plan_hours_formula,
     reserveHours: num(face.reserveHours ?? face.reserve_hours),
     requiresProgramSheet: num(face.requiresProgramSheet ?? face.requires_program_sheet) ?? 0,
     programRequirementCode: normalizeRequirementCode(face.programRequirementCode ?? face.program_requirement_code) ?? faceCode,
     remark: face.remark,
   }
+}
+
+function getFaceHoursTooltip(face = {}) {
+  return face.planHoursFormula ?? face.plan_hours_formula ?? ''
+}
+
+function getOperationHoursTooltip(row = {}) {
+  const directFormula = row.hoursFormula ?? row.hours_formula
+  if (directFormula) {
+    return directFormula
+  }
+  const faceFormulas = getFaceRows(row)
+    .map((item) => {
+      const formula = getFaceHoursTooltip(item)
+      if (!formula) return ''
+      const label = item.faceName || item.faceCode || '面'
+      return `${label}: ${formula}`
+    })
+    .filter(Boolean)
+  return faceFormulas.join('\n')
 }
 
 function getFaceRows(row = {}) {
@@ -1235,6 +1274,46 @@ function getMissingRequirementCodesForOperation(row = {}) {
   return getConfiguredRequirementCodesForOperation(row)
 }
 
+function normalizeProgramName(value) {
+  if (value === undefined || value === null) {
+    return undefined
+  }
+  const text = String(value).trim()
+  return text || undefined
+}
+
+function normalizeProgramNameList(value) {
+  const source = Array.isArray(value) ? value : [value]
+  return Array.from(new Set(source.map((item) => normalizeProgramName(item)).filter(Boolean)))
+}
+
+function getMissingProgramNamesForOperation(row = {}) {
+  return normalizeProgramNameList(row.missingProgramNames ?? row.missing_program_names)
+}
+
+function getMissingProgramNamesByCodeForOperation(row = {}) {
+  const source = row.missingProgramNamesByCode ?? row.missing_program_names_by_code
+  if (!source || typeof source !== 'object') {
+    return {}
+  }
+  return Object.entries(source).reduce((result, [code, programNames]) => {
+    const normalizedCode = normalizeRequirementCode(code)
+    const normalizedNames = normalizeProgramNameList(programNames)
+    if (normalizedCode && normalizedNames.length) {
+      result[normalizedCode] = normalizedNames
+    }
+    return result
+  }, {})
+}
+
+function summarizeProgramNames(programNames = [], limit = 2) {
+  if (!programNames.length) {
+    return ''
+  }
+  const preview = programNames.slice(0, limit).join(',')
+  return programNames.length > limit ? `${preview} 等${programNames.length}个` : preview
+}
+
 function getProgramValidationLabel(row = {}) {
   if (Number(row.requiresProgramSheet || 0) !== 1) {
     return '不适用'
@@ -1244,15 +1323,27 @@ function getProgramValidationLabel(row = {}) {
   if (checkMode === 'by_operation_type') {
     return `待上传${label}`
   }
+  const missingProgramNames = getMissingProgramNamesForOperation(row)
+  if (missingProgramNames.length) {
+    return '缺NC程序'
+  }
   const missingCodes = getMissingRequirementCodesForOperation(row)
   if (missingCodes.length) {
-    return `缺${label}(${missingCodes.join(',')})`
+    return '缺NC程序'
   }
   const matchedCodes = getMatchedRequirementCodesForOperation(row)
   if (matchedCodes.length) {
     return `已匹配${label}(${matchedCodes.join(',')})`
   }
   return '待配置需求'
+}
+
+function getProgramValidationTooltip(row = {}) {
+  const message = row.programSheetCheckMessage ?? row.program_sheet_check_message
+  if (message) {
+    return message
+  }
+  return getProgramValidationLabel(row)
 }
 
 function getProgramValidationTagType(row = {}) {
@@ -1282,7 +1373,9 @@ function resolveOperationStatus(row = {}) {
   if (Number(row.requiresProgramSheet || 0) !== 1) {
     return 'pending'
   }
-  return getMissingRequirementCodesForOperation(row).length ? 'missing_program' : 'pending'
+  return getMissingProgramNamesForOperation(row).length || getMissingRequirementCodesForOperation(row).length
+    ? 'missing_program'
+    : 'pending'
 }
 
 function getOperationStatusLabel(row = {}) {
@@ -1312,6 +1405,11 @@ function getFaceRequirementLabel(face = {}, operationRow = {}) {
   if (!targetCode) {
     return '待配置需求'
   }
+  const missingProgramNamesByCode = getMissingProgramNamesByCodeForOperation(operationRow)
+  const missingProgramNames = missingProgramNamesByCode[targetCode] || []
+  if (missingProgramNames.length) {
+    return `缺NC(${summarizeProgramNames(missingProgramNames, 1)})`
+  }
   const matchedCodes = getMatchedRequirementCodesForOperation(operationRow)
   return matchedCodes.includes(targetCode) ? `已匹配(${targetCode})` : `缺失(${targetCode})`
 }
@@ -1324,11 +1422,15 @@ function getFaceRequirementTagType(face = {}, operationRow = {}) {
   if (!targetCode) {
     return 'warning'
   }
+  const missingProgramNamesByCode = getMissingProgramNamesByCodeForOperation(operationRow)
+  if ((missingProgramNamesByCode[targetCode] || []).length) {
+    return 'danger'
+  }
   const matchedCodes = getMatchedRequirementCodesForOperation(operationRow)
   return matchedCodes.includes(targetCode) ? 'success' : 'danger'
 }
 
-function normalizeProcessName(value) {
+function normalizeDisplayProcessName(value) {
   if (!value) return ''
   const text = String(value).trim()
   if (text.startsWith('报价导入工艺-')) {
@@ -1603,6 +1705,18 @@ onMounted(() => {
   white-space: nowrap;
   padding-left: 8px;
   padding-right: 8px;
+}
+
+.hours-tooltip-trigger {
+  cursor: help;
+  border-bottom: 1px dashed var(--el-color-primary-light-3);
+}
+
+.hours-breakdown-tooltip {
+  max-width: 420px;
+  white-space: pre-line;
+  line-height: 1.6;
+  text-align: left;
 }
 
 .operation-panel :deep(.face-summary-column .cell),

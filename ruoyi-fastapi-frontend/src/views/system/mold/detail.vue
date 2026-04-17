@@ -1984,7 +1984,7 @@ function moldStatusLabel(value) {
   return (
     {
       designing: '设计中',
-      missing_program: '缺程序单',
+      missing_program: '缺NC程序',
       machining: '加工中',
       assembling: '装配中',
       completed: '已完成',
@@ -2050,7 +2050,7 @@ function partStatusLabel(value) {
     {
       completed: '已完成',
       machining: '加工中',
-      missing_program: '缺程序单',
+      missing_program: '缺NC程序',
       pending: '待加工',
     }[value] || value || '-'
   )
