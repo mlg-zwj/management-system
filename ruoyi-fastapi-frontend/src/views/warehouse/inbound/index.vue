@@ -81,10 +81,13 @@
           <el-tag v-else-if="scope.row.inspectResult === 2" type="danger">不合格</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="240" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip v-if="scope.row.status === 0" content="确认入库" placement="top">
             <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['material:inbound:edit']" />
+          </el-tooltip>
+          <el-tooltip content="详情" placement="top">
+            <el-button link type="primary" icon="View" @click="handleView(scope.row)" v-hasPermi="['material:inbound:query']" />
           </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['material:inbound:edit']" />
@@ -601,6 +604,7 @@ function normalizeInboundDetail(source = {}) {
     partName: source.partName ?? source.part_name,
     orderQuantity: toNumber(source.orderQuantity ?? source.order_quantity, 3),
     receivedQuantity: toNumber(source.receivedQuantity ?? source.received_quantity, 3),
+    occupiedQuantity: toNumber(source.occupiedQuantity ?? source.occupied_quantity, 3),
     remainingQuantity: toNumber(source.remainingQuantity ?? source.remaining_quantity, 3),
     inboundQuantity: toNumber(source.inboundQuantity ?? source.inbound_quantity, 3),
     unitPrice: toNumber(source.unitPrice ?? source.unit_price, 2),
@@ -611,10 +615,20 @@ function normalizeInboundDetail(source = {}) {
 
 function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
   const orderQuantity = toNumber(source.quantity, 3);
-  const totalInboundQuantity = toNumber(source.inboundQuantity ?? source.inbound_quantity, 3);
+  const receivedQuantity = toNumber(
+    source.receivedQuantity ?? source.received_quantity ?? source.inboundQuantity ?? source.inbound_quantity,
+    3
+  );
+  const occupiedQuantity = toNumber(
+    source.occupiedQuantity ?? source.occupied_quantity ?? receivedQuantity,
+    3
+  );
   const currentInboundQuantity = toNumber(currentDetail?.inboundQuantity ?? currentDetail?.inbound_quantity, 3);
-  const receivedQuantity = Math.max(toNumber(totalInboundQuantity - currentInboundQuantity, 3), 0);
-  const remainingQuantity = Math.max(toNumber(orderQuantity - receivedQuantity, 3), 0);
+  const occupiedForRemaining = Math.max(
+    toNumber(occupiedQuantity - (currentDetail && !isReadOnly.value ? currentInboundQuantity : 0), 3),
+    0
+  );
+  const remainingQuantity = Math.max(toNumber(orderQuantity - occupiedForRemaining, 3), 0);
   const inboundQuantity = currentDetail ? currentInboundQuantity : remainingQuantity;
   const unitPrice = toNumber(source.unitPrice ?? source.unit_price ?? currentDetail?.unitPrice ?? currentDetail?.unit_price, 2);
   return withDetailUiState({
@@ -634,6 +648,7 @@ function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
     partName: source.partName ?? source.part_name ?? currentDetail?.partName ?? currentDetail?.part_name,
     orderQuantity,
     receivedQuantity,
+    occupiedQuantity,
     remainingQuantity,
     inboundQuantity,
     unitPrice,
@@ -1278,6 +1293,16 @@ async function handleUpdate(row) {
   await openInboundDialog(currentRow || { id: inboundId }, "edit");
 }
 
+async function handleView(row) {
+  const currentRow = row || inboundList.value.find(item => item.id === ids.value[0]);
+  const inboundId = currentRow?.id || ids.value[0];
+  if (!inboundId) {
+    ElMessage.warning("请选择入库单");
+    return;
+  }
+  await openInboundDialog(currentRow || { id: inboundId }, "view");
+}
+
 async function handleRouteAutoOpen() {
   if (route.query.autoOpen !== "1") {
     return;
@@ -1452,7 +1477,7 @@ async function handleConfirm(row) {
     type: "warning"
   });
   await confirmMaterialInbound(inboundId);
-  ElMessage.success("确认成功");
+  ElMessage.success("确认成功，若模具物料齐套会生成排产触发事件");
   getList();
 }
 

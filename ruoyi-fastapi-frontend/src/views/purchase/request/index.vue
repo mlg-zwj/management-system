@@ -175,11 +175,16 @@
               <span :class="{ 'text-danger': scope.row.shortageQuantity > 0 }">{{ scope.row.shortageQuantity }}</span>
             </template>
           </el-table-column>
+          <el-table-column label="可补采量" align="center" width="90">
+            <template #default="scope">
+              <span :class="{ 'text-danger': getPendingPurchaseQuantity(scope.row) > 0 }">{{ getPendingPurchaseQuantity(scope.row) }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="状态" align="center" width="100">
             <template #default="scope">
-              <el-tag v-if="scope.row.shortageQuantity <= 0" type="success" size="small">库存充足</el-tag>
-              <el-tag v-else-if="scope.row.isPurchased === 1" type="warning" size="small">采购中</el-tag>
-              <el-tag v-else type="danger" size="small">待采购</el-tag>
+              <el-tag :type="purchaseDemandStatusTag(scope.row)" size="small">
+                {{ resolvePurchaseDemandStatus(scope.row) }}
+              </el-tag>
             </template>
           </el-table-column>
         </el-table>
@@ -257,7 +262,7 @@
               </el-table-column>
               <el-table-column label="采购数量" align="center" prop="purchaseQuantity" width="100">
                 <template #default="scope">
-                  <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :precision="2" size="small" style="width: 90px" :disabled="isReadOnly" />
+                  <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :max="getPendingPurchaseQuantity(scope.row)" :precision="2" size="small" style="width: 90px" :disabled="isReadOnly" />
                 </template>
               </el-table-column>
               <el-table-column label="单位" align="center" prop="unit" width="60" />
@@ -423,7 +428,8 @@ function normalizeRequestFormPayload(source = {}) {
 }
 
 function mergeBomRowWithSelected(row, selectedMap) {
-  const existing = selectedMap.get(row.id) || {};
+  const existing = selectedMap.get(row.id ?? row.bomId) || {};
+  const pendingPurchaseQuantity = getPendingPurchaseQuantity(row);
   return {
     ...existing,
     ...row,
@@ -438,7 +444,8 @@ function mergeBomRowWithSelected(row, selectedMap) {
     partName: row.partName || row.part_name || existing.partName || existing.part_name,
     supplierId: existing.supplierId ?? existing.supplier_id ?? row.supplierId ?? row.supplier_id,
     supplierName: existing.supplierName || existing.supplier_name || row.supplierName || row.supplier_name,
-    purchaseQuantity: existing.purchaseQuantity ?? row.purchaseQuantity ?? row.shortageQuantity
+    pendingPurchaseQuantity: pendingPurchaseQuantity,
+    purchaseQuantity: existing.purchaseQuantity ?? row.purchaseQuantity ?? pendingPurchaseQuantity
   };
 }
 
@@ -528,7 +535,7 @@ async function loadBomData() {
         .filter(item => item !== undefined && item !== null)
     );
     bomList.value.forEach(row => {
-      if (selectedIds.has(row.id)) {
+      if (selectedIds.has(row.id || row.bomId)) {
         bomTableRef.value?.toggleRowSelection(row, true);
       }
     });
@@ -541,7 +548,50 @@ function checkBomSelectable(row) {
   if (isReadOnly.value) {
     return false;
   }
-  return row.shortageQuantity > 0 && row.isPurchased !== 1;
+  return getPendingPurchaseQuantity(row) > 0;
+}
+
+function toQuantity(value) {
+  const num = Number(value ?? 0);
+  return Number.isFinite(num) ? num : 0;
+}
+
+function getPendingPurchaseQuantity(row = {}) {
+  const backendValue = row.pendingPurchaseQuantity ?? row.pending_purchase_quantity;
+  if (backendValue !== undefined && backendValue !== null) {
+    return Math.max(0, toQuantity(backendValue));
+  }
+  const shortageQuantity = toQuantity(row.shortageQuantity ?? row.shortage_quantity);
+  const requestedQuantity = toQuantity(row.requestedQuantity ?? row.requested_quantity);
+  const orderedQuantity = toQuantity(row.orderedQuantity ?? row.ordered_quantity);
+  const inboundQuantity = toQuantity(row.inboundQuantity ?? row.inbound_quantity);
+  const openPurchaseQuantity = Math.max(0, Math.max(requestedQuantity, orderedQuantity) - inboundQuantity);
+  return Math.max(0, shortageQuantity - openPurchaseQuantity);
+}
+
+function resolvePurchaseDemandStatus(row = {}) {
+  const shortageQuantity = Number(row.shortageQuantity ?? row.shortage_quantity ?? 0);
+  if (shortageQuantity <= 0) {
+    return "库存充足";
+  }
+  const purchaseStatus = row.purchaseStatus ?? row.purchase_status;
+  if (purchaseStatus) {
+    return purchaseStatus;
+  }
+  return Number(row.isPurchased ?? row.is_purchased ?? 0) === 1 ? "已请购" : "待采购";
+}
+
+function purchaseDemandStatusTag(row = {}) {
+  const status = resolvePurchaseDemandStatus(row);
+  const tagMap = {
+    库存充足: "success",
+    已满足: "success",
+    部分到货: "warning",
+    已下单: "primary",
+    已请购: "warning",
+    待采购: "danger"
+  };
+  return tagMap[status] || "info";
 }
 
 async function handleBomSelectionChange(selection) {
@@ -762,6 +812,15 @@ async function submitForm() {
   }
   const valid = await proxy.$refs["requestRef"].validate().catch(() => false);
   if (!valid) {
+    return;
+  }
+  const invalidQuantityRows = selectedBomList.value.filter(item => {
+    const purchaseQuantity = toQuantity(item.purchaseQuantity);
+    const pendingPurchaseQuantity = getPendingPurchaseQuantity(item);
+    return purchaseQuantity <= 0 || purchaseQuantity > pendingPurchaseQuantity;
+  });
+  if (invalidQuantityRows.length > 0) {
+    ElMessage.warning("采购数量必须大于 0，且不能超过可补采量");
     return;
   }
   const missingSupplierRows = selectedBomList.value.filter(item => !item.supplierId);

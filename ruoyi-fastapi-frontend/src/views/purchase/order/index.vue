@@ -613,7 +613,29 @@ async function openOrderFromRequests(requestIds = []) {
       return;
     }
 
-    const payload = { requestIds: normalizedRequestIds };
+    const modeAction = await ElMessageBox.confirm(
+      [
+        "请选择采购订单生成方式。",
+        "",
+        "自动拆单：按供应商 + 模具生成多张订单。",
+        "不拆单：要求所选明细属于同一个供应商、同一个模具。",
+      ].join("<br/>"),
+      "生成采购订单",
+      {
+        confirmButtonText: "自动拆单",
+        cancelButtonText: "不拆单",
+        distinguishCancelAndClose: true,
+        type: "info",
+        dangerouslyUseHTMLString: true,
+      }
+    ).catch(action => action);
+    if (modeAction === "close") {
+      router.replace({ path: "/purchase/order" });
+      return;
+    }
+    const splitMode = modeAction === "confirm" ? "auto_split" : "no_split";
+    const isAutoSplit = splitMode === "auto_split";
+    const payload = { requestIds: normalizedRequestIds, splitMode };
     const previewResponse = await previewPurchaseOrderSplit(payload);
     const previewData = previewResponse.data || previewResponse || {};
     const previewGroups = previewData.groups || previewData.group_list || [];
@@ -637,7 +659,7 @@ async function openOrderFromRequests(requestIds = []) {
     });
     const hasMoreGroups = previewGroups.length > 10;
     const previewMessage = [
-      `将按“供应商 + 模具”拆成 ${groupCount} 张订单。`,
+      isAutoSplit ? `将按“供应商 + 模具”拆成 ${groupCount} 张订单。` : "将按“不拆单”生成 1 张订单。",
       `总明细 ${totalDetailCount} 条，总数量 ${totalQuantity}，总金额 ${totalAmount.toFixed(2)}。`,
       "",
       ...previewLines,
@@ -647,7 +669,7 @@ async function openOrderFromRequests(requestIds = []) {
     await ElMessageBox.confirm(previewMessage, "拆单预览", {
       confirmButtonText: "确认生成订单",
       cancelButtonText: "取消",
-      type: "warning",
+      type: isAutoSplit ? "warning" : "info",
       dangerouslyUseHTMLString: true,
     });
 

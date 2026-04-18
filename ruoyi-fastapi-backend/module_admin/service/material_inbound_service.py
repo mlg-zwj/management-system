@@ -7,6 +7,7 @@ from common.vo import PageModel
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.material_inbound_dao import MaterialInboundDao
 from module_admin.dao.material_inbound_detail_dao import MaterialInboundDetailDao
+from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
@@ -21,12 +22,62 @@ from module_admin.entity.vo.material_inbound_vo import (
 )
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
 from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.schedule_trigger_event_service import ScheduleTriggerEventService
 
 
 class MaterialInboundService:
     """
     物料入库单服务层
     """
+
+    @staticmethod
+    def _is_material_complete(value) -> bool:
+        try:
+            return int(value or 0) == 1
+        except (TypeError, ValueError):
+            return False
+
+    @classmethod
+    async def _get_mold_material_complete_map(cls, db: AsyncSession, mold_ids: set[int] | list[int]) -> dict[int, bool]:
+        valid_mold_ids = sorted({int(mold_id) for mold_id in mold_ids if mold_id is not None})
+        if not valid_mold_ids:
+            return {}
+        molds = await MoldDao.get_mold_list_by_ids(db, valid_mold_ids)
+        return {int(mold.id): cls._is_material_complete(mold.material_complete) for mold in molds if mold.id is not None}
+
+    @classmethod
+    async def _create_material_complete_events(
+        cls,
+        db: AsyncSession,
+        mold_ids: set[int] | list[int],
+        before_complete_map: dict[int, bool],
+        inbound: MaterialInbound,
+        user_id: int | None = None,
+    ) -> None:
+        valid_mold_ids = sorted({int(mold_id) for mold_id in mold_ids if mold_id is not None})
+        if not valid_mold_ids:
+            return
+        molds = await MoldDao.get_mold_list_by_ids(db, valid_mold_ids)
+        for mold in molds:
+            if mold.id is None:
+                continue
+            mold_id = int(mold.id)
+            was_complete = before_complete_map.get(mold_id, False)
+            is_complete = cls._is_material_complete(mold.material_complete)
+            if was_complete or not is_complete:
+                continue
+            await ScheduleTriggerEventService.create_event_services(
+                db,
+                event_type='material.complete',
+                mold_id=mold_id,
+                mold_no=mold.mold_no,
+                mold_name=mold.mold_name,
+                source_type='material_inbound',
+                source_id=int(inbound.id) if inbound.id is not None else None,
+                source_no=inbound.inbound_no,
+                remark=f'入库单 {inbound.inbound_no} 确认后，模具 {mold.mold_no or mold_id} 物料齐套，可进入排产候选。',
+                created_by=user_id,
+            )
 
     @staticmethod
     async def _fill_partner_snapshot(db: AsyncSession, material_inbound: MaterialInboundModel) -> None:
@@ -628,10 +679,17 @@ class MaterialInboundService:
         inbound_model.inspector_id = update_dict.get('inspector_id') or material_inbound.inspector_id
         inbound_model.inspector_name = update_dict.get('inspector_name') or material_inbound.inspector_name
         affected_material_ids = await cls._sync_material_batch_and_stock(db, inbound_model, detail_list)
-        await BomService.sync_bom_and_mold_material_complete_by_material_ids(
+        affected_mold_ids = await BomService.sync_bom_shortage_by_material_ids(
+            db, affected_material_ids, updated_by=user_id
+        )
+        before_complete_map = await cls._get_mold_material_complete_map(db, affected_mold_ids)
+        await BomService.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids, updated_by=user_id)
+        await cls._create_material_complete_events(
             db,
-            affected_material_ids,
-            updated_by=user_id,
+            affected_mold_ids,
+            before_complete_map,
+            material_inbound,
+            user_id=user_id,
         )
         await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
         operator_name = user_name or str(user_id or '系统')
