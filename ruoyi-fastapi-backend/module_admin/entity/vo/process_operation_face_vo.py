@@ -18,6 +18,7 @@ class ProcessOperationFaceModel(BaseModel):
     plan_hours: Decimal | None = Field(default=None, description="Face processing hours")
     plan_hours_formula: str | None = Field(default=None, description="Face processing hours formula")
     reserve_hours: Decimal | None = Field(default=None, description="Face reserve hours")
+    reserve_hours_formula: str | None = Field(default=None, description="Face reserve hours formula")
     requires_program_sheet: int | None = Field(default=0, description="Requires program sheet")
     program_requirement_code: str | None = Field(default=None, description="Program requirement code")
     remark: str | None = Field(default=None, description="Remark")

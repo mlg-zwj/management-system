@@ -33,13 +33,13 @@
 
 当前代码配置如下：
 
-- `JWT_EXPIRE_MINUTES = 1440`
-- `JWT_REDIS_EXPIRE_MINUTES = 30`
+- `JWT_EXPIRE_MINUTES = 14400000`
+- `JWT_REDIS_EXPIRE_MINUTES = 14400000`
 
 说明：
 
-- JWT 名义有效期为 1440 分钟
-- Redis 会话空闲 30 分钟会失效，活跃访问会续期
+- JWT 名义有效期为 14400000 分钟（约 10000 天）
+- Redis 会话有效期也已延长到 14400000 分钟（约 10000 天）
 
 ### 2.4 已放在 output 目录的脚本
 

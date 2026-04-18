@@ -155,8 +155,6 @@ class WorkOrderDao:
                 WorkOrder.part_name.like(f'%{query_object.part_name}%') if query_object.part_name else True,
                 WorkOrder.process_id == query_object.process_id if query_object.process_id is not None else True,
                 WorkOrder.operation_id == query_object.operation_id if query_object.operation_id is not None else True,
-                WorkOrder.equipment_id == query_object.equipment_id if query_object.equipment_id is not None else True,
-                WorkOrder.worker_id == query_object.worker_id if query_object.worker_id is not None else True,
                 WorkOrder.status == query_object.status if query_object.status is not None else True,
                 WorkOrder.schedule_status == query_object.schedule_status
                 if query_object.schedule_status is not None
@@ -369,13 +367,6 @@ class WorkOrderDao:
                 'id': item.order_id,
                 'schedule_id': item.schedule_id,
                 'schedule_no': item.schedule_no,
-                'schedule_batch_no': item.schedule_batch_no,
-                'schedule_version': item.schedule_version,
-                'equipment_id': item.equipment_id,
-                'equipment_no': item.equipment_no,
-                'equipment_name': item.equipment_name,
-                'worker_id': item.worker_id,
-                'worker_name': item.worker_name,
                 'plan_start_time': item.plan_start_time,
                 'plan_end_time': item.plan_end_time,
                 'priority': item.priority,
@@ -395,8 +386,6 @@ class WorkOrderDao:
         for item in items:
             update_data = {
                 'id': item.order_id,
-                'schedule_batch_no': item.schedule_batch_no,
-                'schedule_version': item.schedule_version,
                 'remark': item.remark,
                 'status': 2,
                 'schedule_status': 2,

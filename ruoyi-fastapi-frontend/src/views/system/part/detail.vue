@@ -29,9 +29,6 @@
               <el-descriptions-item label="关联模具">
                 <span>{{ part.moldNo || part.moldId || '-' }}</span>
               </el-descriptions-item>
-              <el-descriptions-item label="零件类别">
-                <span>{{ part.category || '-' }}</span>
-              </el-descriptions-item>
               <el-descriptions-item label="材质">
                 <span>{{ part.material || '-' }}</span>
               </el-descriptions-item>
@@ -154,7 +151,7 @@
                     <el-table :data="getFaceRows(scope.row)" border stripe size="small">
                       <el-table-column align="center" label="顺序" width="68" prop="sequence" />
                       <el-table-column align="center" label="面别" width="80" prop="faceCode" />
-                      <el-table-column align="center" label="面名称" min-width="100" prop="faceName" show-overflow-tooltip />
+                      <el-table-column align="center" label="面名称" width="84" prop="faceName" show-overflow-tooltip />
                       <el-table-column align="center" label="面工时(小时)" width="110">
                         <template #default="faceScope">
                           <el-tooltip v-if="getFaceHoursTooltip(faceScope.row)" placement="top" effect="dark">
@@ -168,12 +165,26 @@
                       </el-table-column>
                       <el-table-column align="center" label="面预留(小时)" width="118">
                         <template #default="faceScope">
-                          {{ formatHours(faceScope.row.reserveHours) }}
+                          <el-tooltip v-if="getFaceReserveTooltip(faceScope.row)" placement="top" effect="dark">
+                            <template #content>
+                              <div class="hours-breakdown-tooltip">{{ getFaceReserveTooltip(faceScope.row) }}</div>
+                            </template>
+                            <span class="hours-tooltip-trigger">{{ formatHours(faceScope.row.reserveHours) }}</span>
+                          </el-tooltip>
+                          <span v-else>{{ formatHours(faceScope.row.reserveHours) }}</span>
                         </template>
                       </el-table-column>
-                      <el-table-column align="center" label="需求校验" min-width="126">
+                      <el-table-column align="center" label="需求校验" min-width="260">
                         <template #default="faceScope">
-                          <el-tag :type="getFaceRequirementTagType(faceScope.row, scope.row)" effect="light">
+                          <el-tooltip v-if="getFaceRequirementTooltip(faceScope.row, scope.row)" placement="top" effect="dark">
+                            <template #content>
+                              <div class="hours-breakdown-tooltip">{{ getFaceRequirementTooltip(faceScope.row, scope.row) }}</div>
+                            </template>
+                            <el-tag :type="getFaceRequirementTagType(faceScope.row, scope.row)" effect="light">
+                              {{ getFaceRequirementLabel(faceScope.row, scope.row) }}
+                            </el-tag>
+                          </el-tooltip>
+                          <el-tag v-else :type="getFaceRequirementTagType(faceScope.row, scope.row)" effect="light">
                             {{ getFaceRequirementLabel(faceScope.row, scope.row) }}
                           </el-tag>
                         </template>
@@ -214,7 +225,13 @@
               </el-table-column>
               <el-table-column align="center" label="预留时间(小时)" width="126" class-name="reserve-hours-column">
                 <template #default="scope">
-                  {{ formatHours(scope.row.reserveHours) }}
+                  <el-tooltip v-if="getOperationReserveTooltip(scope.row)" placement="top" effect="dark">
+                    <template #content>
+                      <div class="hours-breakdown-tooltip">{{ getOperationReserveTooltip(scope.row) }}</div>
+                    </template>
+                    <span class="hours-tooltip-trigger">{{ formatHours(scope.row.reserveHours) }}</span>
+                  </el-tooltip>
+                  <span v-else>{{ formatHours(scope.row.reserveHours) }}</span>
                 </template>
               </el-table-column>
               <el-table-column align="center" label="面明细" width="120" class-name="face-summary-column">
@@ -248,9 +265,17 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column align="center" fixed="right" label="操作" width="128">
+              <el-table-column align="center" fixed="right" label="操作" width="124">
                 <template #default="scope">
                   <div class="operation-actions">
+                    <el-button
+                      v-if="!supportsFaceDetail(scope.row)"
+                      link
+                      type="primary"
+                      @click="handleOpenOperationEditDialog(scope.$index)"
+                    >
+                      编辑
+                    </el-button>
                     <el-button
                       v-if="supportsFaceDetail(scope.row)"
                       link
@@ -357,11 +382,6 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="类别" prop="category">
-              <el-input v-model="partEditForm.category" placeholder="请输入类别" />
-            </el-form-item>
-          </el-col>
           <el-col :span="12">
             <el-form-item label="工艺路线" prop="processId">
               <el-select
@@ -551,6 +571,39 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="operationEditVisible" :title="operationEditTitle" width="560px" append-to-body>
+      <el-form label-width="110px">
+        <el-form-item label="工序名称">
+          <el-input :model-value="operationEditForm.operationName" disabled />
+        </el-form-item>
+        <el-form-item label="工时(小时)">
+          <el-input-number
+            v-model="operationEditForm.hours"
+            :precision="2"
+            :min="0"
+            :step="0.5"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="预留时间(小时)">
+          <el-input-number
+            v-model="operationEditForm.reserveHours"
+            :precision="2"
+            :min="0"
+            :step="0.25"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="operationEditForm.description" type="textarea" :rows="3" placeholder="工序说明" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="operationEditVisible = false">取消</el-button>
+        <el-button type="primary" :loading="operationEditSubmitting" @click="submitOperationEditDialog">保存</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="bomDialogVisible" :title="bomDialogTitle" width="800px" append-to-body>
       <el-form ref="bomFormRef" :model="bomForm" :rules="bomRules" label-width="120px">
         <el-row :gutter="20">
@@ -681,6 +734,11 @@ const faceDialogTitle = ref('')
 const faceDialogOperationIndex = ref(-1)
 const faceFormList = ref([])
 const faceSubmitting = ref(false)
+const operationEditVisible = ref(false)
+const operationEditTitle = ref('')
+const operationEditOperationIndex = ref(-1)
+const operationEditSubmitting = ref(false)
+const operationEditForm = ref(newOperationEditForm())
 
 const PART_STATUS_META = {
   pending: { label: '待加工', tagType: 'info' },
@@ -897,6 +955,7 @@ function normalizeFaceRow(face = {}, index = 0) {
     planHours: num(face.planHours ?? face.plan_hours),
     planHoursFormula: face.planHoursFormula ?? face.plan_hours_formula,
     reserveHours: num(face.reserveHours ?? face.reserve_hours),
+    reserveHoursFormula: face.reserveHoursFormula ?? face.reserve_hours_formula,
     requiresProgramSheet: num(face.requiresProgramSheet ?? face.requires_program_sheet) ?? 0,
     programRequirementCode: normalizeRequirementCode(face.programRequirementCode ?? face.program_requirement_code) ?? faceCode,
     remark: face.remark,
@@ -905,6 +964,10 @@ function normalizeFaceRow(face = {}, index = 0) {
 
 function getFaceHoursTooltip(face = {}) {
   return face.planHoursFormula ?? face.plan_hours_formula ?? ''
+}
+
+function getFaceReserveTooltip(face = {}) {
+  return face.reserveHoursFormula ?? face.reserve_hours_formula ?? ''
 }
 
 function getOperationHoursTooltip(row = {}) {
@@ -921,6 +984,10 @@ function getOperationHoursTooltip(row = {}) {
     })
     .filter(Boolean)
   return faceFormulas.join('\n')
+}
+
+function getOperationReserveTooltip(row = {}) {
+  return row.reserveHoursFormula ?? row.reserve_hours_formula ?? ''
 }
 
 function getFaceRows(row = {}) {
@@ -1011,6 +1078,15 @@ function newFaceForm(faceCode = '') {
   }
 }
 
+function newOperationEditForm() {
+  return {
+    operationName: '',
+    hours: 0,
+    reserveHours: 0,
+    description: '',
+  }
+}
+
 function normalizeEditableFaceRow(face = {}, index = 0) {
   const base = normalizeFaceRow(face, index)
   return {
@@ -1031,6 +1107,20 @@ function syncOperationFaceTotals(operation) {
   const faces = Array.isArray(operation?.faces) ? operation.faces : []
   operation.hours = Number(faces.reduce((sum, item) => sum + Number(item.planHours || 0), 0).toFixed(2))
   operation.reserveHours = Number(faces.reduce((sum, item) => sum + Number(item.reserveHours || 0), 0).toFixed(2))
+}
+
+function handleOpenOperationEditDialog(operationIndex) {
+  const operation = operationList.value[operationIndex]
+  if (!operation) return
+  operationEditOperationIndex.value = operationIndex
+  operationEditTitle.value = `${operation.operationName || '工序'}编辑`
+  operationEditForm.value = {
+    operationName: operation.operationName || '',
+    hours: num(operation.hours) ?? 0,
+    reserveHours: num(operation.reserveHours ?? operation.reserve_hours) ?? 0,
+    description: operation.description ?? '',
+  }
+  operationEditVisible.value = true
 }
 
 function handleOpenFaceDialog(operationIndex) {
@@ -1175,6 +1265,34 @@ async function submitFaceDialog() {
   }
 }
 
+async function submitOperationEditDialog() {
+  const operation = operationList.value[operationEditOperationIndex.value]
+  if (!operation) {
+    operationEditVisible.value = false
+    return
+  }
+
+  const processId = num(currentProcessId.value)
+  if (processId === undefined) {
+    ElMessage.warning('当前零件未绑定工艺路线，无法保存工序')
+    return
+  }
+
+  operation.hours = Number(operationEditForm.value.hours || 0)
+  operation.reserveHours = Number(operationEditForm.value.reserveHours || 0)
+  operation.description = operationEditForm.value.description || ''
+
+  operationEditSubmitting.value = true
+  try {
+    await updateProcessOperations(processId, buildProcessOperationPayload(processId))
+    ElMessage.success('工序已更新')
+    operationEditVisible.value = false
+    await getOperationList()
+  } finally {
+    operationEditSubmitting.value = false
+  }
+}
+
 function getFaceEmptyDescription(row = {}) {
   const mode = resolveFaceDetailMode(row)
   if (mode === 'required') {
@@ -1306,12 +1424,52 @@ function getMissingProgramNamesByCodeForOperation(row = {}) {
   }, {})
 }
 
+function getMatchedProgramNamesByCodeForOperation(row = {}) {
+  const source = row.matchedProgramNamesByCode ?? row.matched_program_names_by_code
+  if (!source || typeof source !== 'object') {
+    return {}
+  }
+  return Object.entries(source).reduce((result, [code, programNames]) => {
+    const normalizedCode = normalizeRequirementCode(code)
+    const normalizedNames = normalizeProgramNameList(programNames)
+    if (normalizedCode && normalizedNames.length) {
+      result[normalizedCode] = normalizedNames
+    }
+    return result
+  }, {})
+}
+
 function summarizeProgramNames(programNames = [], limit = 2) {
   if (!programNames.length) {
     return ''
   }
   const preview = programNames.slice(0, limit).join(',')
   return programNames.length > limit ? `${preview} 等${programNames.length}个` : preview
+}
+
+function formatRequirementFaceLabel(code) {
+  const normalizedCode = normalizeRequirementCode(code)
+  return normalizedCode ? `${normalizedCode}面` : ''
+}
+
+function buildProgramValidationSummary(row = {}) {
+  const matchedProgramNamesByCode = getMatchedProgramNamesByCodeForOperation(row)
+  const missingProgramNamesByCode = getMissingProgramNamesByCodeForOperation(row)
+  const matchedEntries = Object.entries(matchedProgramNamesByCode)
+    .filter(([, programNames]) => Array.isArray(programNames) && programNames.length)
+    .map(([code, programNames]) => `${formatRequirementFaceLabel(code)}(${programNames.join('，')})`)
+  const missingEntries = Object.entries(missingProgramNamesByCode)
+    .filter(([, programNames]) => Array.isArray(programNames) && programNames.length)
+    .map(([code, programNames]) => `${formatRequirementFaceLabel(code)}(${programNames.join('，')})`)
+
+  const summaryParts = []
+  if (matchedEntries.length) {
+    summaryParts.push(`已匹配${matchedEntries.join('，')}`)
+  }
+  if (missingEntries.length) {
+    summaryParts.push(`缺少${missingEntries.join('，')}`)
+  }
+  return summaryParts.join('；')
 }
 
 function getProgramValidationLabel(row = {}) {
@@ -1339,6 +1497,10 @@ function getProgramValidationLabel(row = {}) {
 }
 
 function getProgramValidationTooltip(row = {}) {
+  const validationSummary = buildProgramValidationSummary(row)
+  if (validationSummary) {
+    return validationSummary
+  }
   const message = row.programSheetCheckMessage ?? row.program_sheet_check_message
   if (message) {
     return message
@@ -1405,13 +1567,48 @@ function getFaceRequirementLabel(face = {}, operationRow = {}) {
   if (!targetCode) {
     return '待配置需求'
   }
+  const faceLabel = face.faceName || face.faceCode || '当前面'
+  const matchedProgramNamesByCode = getMatchedProgramNamesByCodeForOperation(operationRow)
   const missingProgramNamesByCode = getMissingProgramNamesByCodeForOperation(operationRow)
+  const matchedProgramNames = matchedProgramNamesByCode[targetCode] || []
   const missingProgramNames = missingProgramNamesByCode[targetCode] || []
+  const summaryParts = []
+  if (matchedProgramNames.length) {
+    summaryParts.push(`已匹配${faceLabel}(${matchedProgramNames.join('，')})`)
+  }
   if (missingProgramNames.length) {
-    return `缺NC(${summarizeProgramNames(missingProgramNames, 1)})`
+    summaryParts.push(`缺少${faceLabel}(${missingProgramNames.join('，')})`)
+  }
+  if (summaryParts.length) {
+    return summaryParts.join('；')
   }
   const matchedCodes = getMatchedRequirementCodesForOperation(operationRow)
   return matchedCodes.includes(targetCode) ? `已匹配(${targetCode})` : `缺失(${targetCode})`
+}
+
+function getFaceRequirementTooltip(face = {}, operationRow = {}) {
+  if (Number(face.requiresProgramSheet || 0) !== 1) {
+    return '不需要程序单'
+  }
+  const detailedLabel = getFaceRequirementLabel(face, operationRow)
+  if (detailedLabel && !['不适用', '待配置需求'].includes(detailedLabel)) {
+    return detailedLabel
+  }
+  const faceLabel = face.faceName || face.faceCode || '当前面'
+  const targetCode = normalizeRequirementCode(face.programRequirementCode ?? face.faceCode)
+  if (!targetCode) {
+    return `${faceLabel}待配置需求`
+  }
+  const missingProgramNamesByCode = getMissingProgramNamesByCodeForOperation(operationRow)
+  const missingProgramNames = missingProgramNamesByCode[targetCode] || []
+  if (missingProgramNames.length) {
+    return `${faceLabel}缺NC(${missingProgramNames.join(',')})`
+  }
+  const matchedCodes = getMatchedRequirementCodesForOperation(operationRow)
+  if (matchedCodes.includes(targetCode)) {
+    return `${faceLabel}已匹配(${targetCode})`
+  }
+  return `${faceLabel}缺失(${targetCode})`
 }
 
 function getFaceRequirementTagType(face = {}, operationRow = {}) {
@@ -1740,7 +1937,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 4px;
   width: 100%;
 }
 

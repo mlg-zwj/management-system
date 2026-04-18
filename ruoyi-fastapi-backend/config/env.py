@@ -48,8 +48,8 @@ class JwtSettings(BaseSettings):
 
     jwt_secret_key: str = 'b01c66dc2c58dc6a0aabfe2144256be36226de378bf87f72c0c795dda67f4d55'
     jwt_algorithm: str = 'HS256'
-    jwt_expire_minutes: int = 1440
-    jwt_redis_expire_minutes: int = 30
+    jwt_expire_minutes: int = 14400000
+    jwt_redis_expire_minutes: int = 14400000
 
 
 class DataBaseSettings(BaseSettings):
@@ -75,6 +75,18 @@ class DataBaseSettings(BaseSettings):
         if self.db_type == 'postgresql':
             return 'postgres'
         return self.db_type
+
+
+class ExternalHoursDbSettings(BaseSettings):
+    """
+    外部工时库配置
+    """
+
+    remote_pg_host: str = '127.0.0.1'
+    remote_pg_port: int = 5432
+    remote_pg_user: str = 'postgres'
+    remote_pg_password: str = ''
+    remote_pg_db: str = 'postgres'
 
 
 class RedisSettings(BaseSettings):
@@ -130,6 +142,9 @@ class ProgramSheetSettings(BaseSettings):
     program_nc_drilling_hour_factor: float = 1.2
     program_nc_roughing_hour_factor: float = 1.2
     program_nc_finishing_hour_factor: float = 1.2
+    program_reserve_face_change_hours: float = 0.25
+    program_reserve_machine_change_hours: float = 0.5
+    program_reserve_skip_quality_transition: bool = True
     program_sheet_minio_bucket: str = ''
     program_sheet_minio_prefix: str = ''
 
@@ -243,6 +258,12 @@ class GetConfig:
         # 实例化Redis配置模型
         return RedisSettings()
 
+    def get_external_hours_db_config(self) -> ExternalHoursDbSettings:
+        """
+        获取外部工时库配置
+        """
+        return ExternalHoursDbSettings()
+
     def get_log_config(self) -> LogSettings:
         """
         获取日志配置
@@ -320,6 +341,7 @@ JwtConfig = get_config.get_jwt_config()
 DataBaseConfig = get_config.get_database_config()
 # Redis配置
 RedisConfig = get_config.get_redis_config()
+ExternalHoursDbConfig = get_config.get_external_hours_db_config()
 # 日志配置
 LogConfig = get_config.get_log_config()
 # 程序单校验配置

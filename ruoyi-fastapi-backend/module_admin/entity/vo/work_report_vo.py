@@ -12,7 +12,7 @@ class WorkReportModel(BaseModel):
     order_no: str | None = Field(default=None, description='工单号')
     worker_id: int | None = Field(default=None, description='报工人ID')
     worker_name: str | None = Field(default=None, description='报工人姓名')
-    report_type: int | None = Field(default=None, description='报工类型：1-开工，2-报工，3-完工，4-已关闭')
+    report_type: int | None = Field(default=None, description='报工类型：1-开工，2-报工，3-完工，4-暂停')
     report_quantity: float | None = Field(default=None, description='报工数量')
     qualified_quantity: float | None = Field(default=None, description='合格数量')
     unqualified_quantity: float | None = Field(default=None, description='不合格数量')

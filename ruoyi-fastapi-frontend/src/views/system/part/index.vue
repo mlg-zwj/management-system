@@ -28,15 +28,6 @@
           @keyup.enter="handleQuery"
         />
       </el-form-item>
-      <el-form-item label="类别" prop="category">
-        <el-input
-          v-model="queryParams.category"
-          placeholder="请输入类别"
-          clearable
-          style="width: 160px"
-          @keyup.enter="handleQuery"
-        />
-      </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
         <el-button icon="Refresh" @click="resetQuery">重置</el-button>
@@ -70,7 +61,6 @@
       <el-table-column label="模具编号" align="center" prop="moldNo" width="150" />
       <el-table-column label="零件编号" align="center" prop="partNo" min-width="180" class-name="part-no-column" />
       <el-table-column label="零件名称" align="center" prop="partName" min-width="180" :show-overflow-tooltip="true" />
-      <el-table-column label="类别" align="center" prop="category" width="110" />
       <el-table-column label="材质" align="center" prop="material" width="110" />
       <el-table-column label="图号" align="center" prop="drawingNo" min-width="180" :show-overflow-tooltip="true" />
       <el-table-column label="数量" align="center" prop="quantity" width="70" />
@@ -139,11 +129,6 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="类别" prop="category">
-              <el-input v-model="form.category" placeholder="例如 模仁" />
-            </el-form-item>
-          </el-col>
           <el-col :span="12">
             <el-form-item label="工艺路线" prop="processId">
               <el-select

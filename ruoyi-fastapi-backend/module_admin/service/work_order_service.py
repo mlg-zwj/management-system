@@ -427,11 +427,16 @@ class WorkOrderService:
         work_order = await WorkOrderDao.get_work_order_by_id(db, request_model.order_id)
         if not work_order or work_order.is_deleted == 1:
             raise ServiceException(message='工单不存在')
+        pending_reschedule_quantity = cls._get_pending_reschedule_quantity(work_order)
+        if pending_reschedule_quantity <= 0:
+            raise ServiceException(message='当前工单已无待补数量，不能提交重排申请')
 
         await WorkOrderDao.edit_work_order_dao(
             db,
             {
                 'id': work_order.id,
+                'status': 2,
+                'abnormal_status': 4,
                 'reschedule_request_status': 1,
                 'reschedule_request_reason': request_model.request_reason,
                 'reschedule_request_time': datetime.now(),
@@ -456,28 +461,28 @@ class WorkOrderService:
             raise ServiceException(message='工单不存在')
         source_order_id = work_order.id
         source_order_no = work_order.order_no
-        plan_quantity = Decimal(str(work_order.plan_quantity or 0))
-        completed_quantity = Decimal(str(work_order.completed_quantity or 0))
-        remaining_quantity = plan_quantity - completed_quantity
+        remaining_quantity = cls._get_pending_reschedule_quantity(work_order)
         if remaining_quantity <= 0:
-            raise ServiceException(message='当前工单已无剩余数量，不能重排')
+            raise ServiceException(message='当前工单已无待补数量，不能重排')
 
         related_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, int(work_order.part_id))
         processed_time = datetime.now()
         for related_order in related_orders:
-            if int(related_order.status or 0) in [3, 4]:
+            if int(related_order.status or 0) == 4:
                 continue
-            await WorkOrderDao.edit_work_order_dao(
-                db,
-                {
-                    'id': related_order.id,
-                    'reschedule_request_status': 2,
-                    'reschedule_processed_time': processed_time,
-                    'reschedule_processed_note': handle_model.processed_note,
-                    'status': 2,
-                    'updated_by': operator_id,
-                },
-            )
+            update_data = {
+                'id': related_order.id,
+                'reschedule_request_status': 2,
+                'reschedule_processed_time': processed_time,
+                'reschedule_processed_note': handle_model.processed_note,
+                'updated_by': operator_id,
+            }
+            if int(related_order.status or 0) not in [3, 4]:
+                update_data['status'] = 2
+            await WorkOrderDao.edit_work_order_dao(db, update_data)
+        from module_admin.service.work_report_service import WorkReportService
+
+        await WorkReportService._refresh_part_and_mold_status(db, work_order.part_id, work_order.mold_id)
         await db.commit()
         return {
             'sourceOrderId': source_order_id,
@@ -487,10 +492,10 @@ class WorkOrderService:
 
     @classmethod
     def _is_ignored_open_work_order(cls, work_order: WorkOrder) -> bool:
-        has_remaining_quantity = Decimal(str(work_order.plan_quantity or 0)) > Decimal(str(work_order.completed_quantity or 0))
+        has_remaining_quantity = cls._get_pending_reschedule_quantity(work_order) > 0
         is_paused_for_reschedule = (
             int(work_order.status or 0) == 2
-            and int(work_order.reschedule_request_status or 0) == 2
+            and int(work_order.reschedule_request_status or 0) in [1, 2]
             and has_remaining_quantity
         )
         is_paused_for_repair = (
@@ -516,6 +521,13 @@ class WorkOrderService:
             or is_closed_for_schedule_failure
             or is_closed_for_rework
         )
+
+    @staticmethod
+    def _get_pending_reschedule_quantity(work_order: WorkOrder) -> Decimal:
+        plan_quantity = Decimal(str(getattr(work_order, 'plan_quantity', 0) or 0))
+        qualified_quantity = Decimal(str(getattr(work_order, 'qualified_quantity', 0) or 0))
+        pending_quantity = plan_quantity - qualified_quantity
+        return pending_quantity if pending_quantity > 0 else Decimal('0')
 
     @classmethod
     async def _create_system_notice(
