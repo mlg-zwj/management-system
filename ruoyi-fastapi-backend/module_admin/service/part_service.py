@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from config.env import ProgramSheetConfig
 from exceptions.exception import ServiceException
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.operation_dao import OperationDao
@@ -26,7 +27,9 @@ from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartPageQ
 from module_admin.entity.vo.process_operation_face_vo import ProcessOperationFaceModel
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.process_vo import ProcessModel
+from module_admin.service.external_hours_lookup_service import ExternalHoursLookupService
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
+from utils.log_util import logger
 
 
 class PartService:
@@ -50,11 +53,19 @@ class PartService:
         '检查': '质检',
     }
     JSON_OPERATION_DEFAULTS = {
+        '大水磨': {'hours': Decimal('0'), 'workstation': '大水磨工位'},
         'CNC开粗': {'hours': Decimal('0'), 'workstation': 'CNC开粗工位'},
         'CNC钻孔': {'hours': Decimal('0'), 'workstation': 'CNC钻孔工位'},
         '热处理': {'hours': Decimal('0'), 'workstation': '热处理工位', 'is_outsourceable': 1},
         '小磨床': {'hours': Decimal('0'), 'workstation': '小磨床工位'},
         '中丝': {'hours': Decimal('0'), 'workstation': '中丝工位', 'is_outsourceable': 1},
+        '快丝': {'hours': Decimal('0'), 'workstation': '快丝工位', 'is_outsourceable': 1},
+        '慢丝': {'hours': Decimal('0'), 'workstation': '慢丝工位', 'is_outsourceable': 1},
+        '线割': {'hours': Decimal('0'), 'workstation': '线割工位', 'is_outsourceable': 1},
+        '电火花': {'hours': Decimal('0'), 'workstation': '电火花工位', 'is_outsourceable': 1},
+        '放电加工': {'hours': Decimal('0'), 'workstation': '放电加工工位', 'is_outsourceable': 1},
+        '雕刻': {'hours': Decimal('0'), 'workstation': '雕刻工位'},
+        '铣床': {'hours': Decimal('0'), 'workstation': '铣床工位'},
         'CNC精铣': {'hours': Decimal('0'), 'workstation': 'CNC精铣工位'},
         '质检': {'hours': Decimal('0'), 'workstation': '质检工位'},
     }
@@ -77,6 +88,25 @@ class PartService:
             'program_sheet_type': 'nc_program',
             'program_check_mode': 'by_requirement',
         },
+    }
+    JSON_OPERATION_MACHINE_GROUP_MAP = {
+        '大水磨': 'GRINDING_LARGE',
+        '小磨床': 'GRINDING_SMALL',
+        'CNC开粗': 'CNC_ROUGHING',
+        'CNC钻孔': 'CNC_DRILLING',
+        'CNC精铣': 'CNC_FINISHING',
+        '铣床': 'MILLING_MACHINE',
+        '钻铣床': 'MILLING_DRILL',
+        '中丝': 'WIRE',
+        '快丝': 'WIRE',
+        '慢丝': 'WIRE',
+        '线割': 'WIRE',
+        '电火花': 'EDM',
+        '放电': 'EDM',
+        '放电加工': 'EDM',
+        '雕刻': 'ENGRAVING',
+        '热处理': 'HEAT',
+        '质检': 'QC',
     }
 
     @classmethod
@@ -129,7 +159,8 @@ class PartService:
         if process_id is None:
             return []
         operations = await ProcessDao.get_process_operations(db, process_id)
-        return ProgramSheetCheckService.enrich_operations(part, operations)
+        enriched_operations = ProgramSheetCheckService.enrich_operations(part, operations)
+        return cls._attach_reserve_hours_formulas(enriched_operations)
 
     @classmethod
     async def resolve_runtime_part_status(cls, db: AsyncSession, part: Any) -> str:
@@ -376,8 +407,23 @@ class PartService:
         height = cls._parse_decimal(volume_data.get('height_mm'))
         dimension = cls._build_dimension(length, width, height)
         workpiece_name = cls._resolve_json_part_name(file.filename, payload, part_no)
+        external_hours_result = await ExternalHoursLookupService.get_part_operation_hours(
+            getattr(mold, 'mold_no', None),
+            part_no,
+        )
+        resolved_part_name = cls._resolve_import_part_name(
+            json_part_name=workpiece_name,
+            remote_part_name=external_hours_result.part_name,
+            part_no=part_no,
+        )
+        external_weight = cls._resolve_external_weight(external_hours_result)
+        external_material = cls._clean(external_hours_result.material)
+        external_quantity = cls._select_first_positive_int(external_hours_result.quantity)
+        external_hardness, external_surface_treatment = cls._resolve_external_requirement_fields(
+            external_hours_result.heat_treatment
+        )
         workbook_summary = ProgramSheetCheckService.get_workbook_summary(
-            {'part_no': part_no, 'mold_no': getattr(mold, 'mold_no', None), 'part_name': workpiece_name}
+            {'part_no': part_no, 'mold_no': getattr(mold, 'mold_no', None), 'part_name': resolved_part_name}
         )
         process, process_created, created_operation_names = await cls._get_or_create_process_by_json_route(
             db,
@@ -385,6 +431,7 @@ class PartService:
             part_no=part_no,
             mold_no=getattr(mold, 'mold_no', None),
             workbook_summary=workbook_summary,
+            external_hours_result=external_hours_result,
         )
         mold_id = cls._parse_int(getattr(mold, 'id', None))
         mold_no = cls._clean(getattr(mold, 'mold_no', None))
@@ -400,6 +447,42 @@ class PartService:
         process_name = cls._clean(getattr(process, 'process_name', None))
         normalized_process_name = process_name[:200] if process_name else None
         result_action = 'created'
+        resolved_length = cls._select_first_decimal(
+            length,
+            cls._parse_decimal(getattr(existed_part, 'length', None)) if existed_part else None,
+        )
+        resolved_width = cls._select_first_decimal(
+            width,
+            cls._parse_decimal(getattr(existed_part, 'width', None)) if existed_part else None,
+        )
+        resolved_height = cls._select_first_decimal(
+            height,
+            cls._parse_decimal(getattr(existed_part, 'height', None)) if existed_part else None,
+        )
+        resolved_dimension = cls._build_dimension(resolved_length, resolved_width, resolved_height) or cls._select_first_text(
+            dimension,
+            cls._clean(getattr(existed_part, 'dimension', None)) if existed_part else None,
+        )
+        resolved_weight = cls._select_first_decimal(
+            external_weight,
+            cls._parse_decimal(getattr(existed_part, 'weight', None)) if existed_part else None,
+        )
+        resolved_material = cls._select_first_text(
+            external_material,
+            cls._clean(getattr(existed_part, 'material', None)) if existed_part else None,
+        )
+        resolved_quantity = cls._select_first_positive_int(
+            external_quantity,
+            cls._parse_int(getattr(existed_part, 'quantity', None)) if existed_part else None,
+        )
+        resolved_hardness = cls._select_first_text(
+            cls._clean(getattr(existed_part, 'hardness', None)) if existed_part else None,
+            external_hardness,
+        )
+        resolved_surface_treatment = cls._select_first_text(
+            cls._clean(getattr(existed_part, 'surface_treatment', None)) if existed_part else None,
+            external_surface_treatment,
+        )
 
         if existed_part:
             await PartDao.edit_part_dao(
@@ -409,14 +492,18 @@ class PartService:
                     'mold_id': mold_id,
                     'mold_no': mold_no,
                     'part_no': part_no,
-                    'part_name': workpiece_name,
+                    'part_name': resolved_part_name,
                     'process_id': process_id,
                     'process_name': normalized_process_name,
-                    'length': length,
-                    'width': width,
-                    'height': height,
-                    'dimension': dimension,
-                    'quantity': cls._parse_int(getattr(existed_part, 'quantity', None)) or 1,
+                    'material': resolved_material,
+                    'hardness': resolved_hardness,
+                    'surface_treatment': resolved_surface_treatment,
+                    'length': resolved_length,
+                    'width': resolved_width,
+                    'height': resolved_height,
+                    'dimension': resolved_dimension,
+                    'weight': resolved_weight,
+                    'quantity': resolved_quantity,
                     'status': getattr(existed_part, 'status', None) or 'pending',
                     'is_deleted': 0,
                     'updated_by': current_user_id,
@@ -429,14 +516,18 @@ class PartService:
                 moldId=mold_id,
                 moldNo=mold_no,
                 partNo=part_no,
-                partName=workpiece_name,
+                partName=resolved_part_name,
                 processId=process_id,
                 processName=normalized_process_name,
-                length=length,
-                width=width,
-                height=height,
-                dimension=dimension,
-                quantity=1,
+                material=resolved_material,
+                hardness=resolved_hardness,
+                surfaceTreatment=resolved_surface_treatment,
+                length=resolved_length,
+                width=resolved_width,
+                height=resolved_height,
+                dimension=resolved_dimension,
+                weight=resolved_weight,
+                quantity=resolved_quantity,
                 status='pending',
                 createdBy=current_user_id,
             )
@@ -449,13 +540,18 @@ class PartService:
             'action': result_action,
             'partId': part_id,
             'partNo': part_no,
-            'partName': workpiece_name,
+            'partName': resolved_part_name,
             'moldId': mold_id,
             'moldNo': mold_no,
             'processId': process_id_value,
             'processName': process_name,
             'processCreated': process_created,
             'createdOperations': created_operation_names,
+            'externalPartName': external_hours_result.part_name,
+            'externalWeightKg': external_weight,
+            'externalMaterial': external_material,
+            'externalQuantity': external_quantity,
+            'externalHeatTreatment': cls._clean(external_hours_result.heat_treatment),
         }
 
     @classmethod
@@ -484,6 +580,69 @@ class PartService:
         return raw_name
 
     @classmethod
+    def _resolve_import_part_name(
+        cls,
+        json_part_name: str | None,
+        remote_part_name: str | None,
+        part_no: str | None,
+    ) -> str:
+        normalized_json_name = cls._clean(json_part_name)
+        normalized_remote_name = cls._clean(remote_part_name)
+        normalized_part_no = cls._clean(part_no)
+
+        if normalized_json_name and normalized_json_name != normalized_part_no:
+            return normalized_json_name
+        if normalized_remote_name:
+            return normalized_remote_name
+        return normalized_json_name or normalized_part_no or ''
+
+    @classmethod
+    def _resolve_external_weight(cls, external_hours_result) -> Decimal | None:
+        return cls._select_first_decimal(
+            cls._parse_decimal(getattr(external_hours_result, 'weight_kg', None)),
+            cls._parse_decimal(getattr(external_hours_result, 'calculated_weight_kg', None)),
+        )
+
+    @classmethod
+    def _resolve_external_requirement_fields(cls, heat_treatment: str | None) -> tuple[str | None, str | None]:
+        normalized = cls._clean(heat_treatment)
+        if not normalized:
+            return None, None
+        if cls._looks_like_hardness_requirement(normalized):
+            return normalized[:50], None
+        return None, normalized[:100]
+
+    @staticmethod
+    def _looks_like_hardness_requirement(value: str) -> bool:
+        return bool(
+            re.search(r'(HRC|HB|HV|HS|HSD|硬度|热处理|淬火|回火|渗氮|氮化|\d+\s*~\s*\d+)', value, re.IGNORECASE)
+        )
+
+    @classmethod
+    def _select_first_decimal(cls, *values) -> Decimal | None:
+        for value in values:
+            parsed = cls._parse_decimal(value)
+            if parsed is not None:
+                return parsed
+        return None
+
+    @classmethod
+    def _select_first_positive_int(cls, *values) -> int | None:
+        for value in values:
+            parsed = cls._parse_int(value)
+            if parsed is not None and parsed > 0:
+                return parsed
+        return None
+
+    @classmethod
+    def _select_first_text(cls, *values) -> str | None:
+        for value in values:
+            cleaned = cls._clean(value)
+            if cleaned:
+                return cleaned
+        return None
+
+    @classmethod
     async def _resolve_mold_by_import_no(cls, db: AsyncSession, mold_no: str):
         for candidate in cls._build_mold_no_candidates(mold_no):
             mold = await MoldDao.get_mold_by_mold_no(db, candidate)
@@ -510,6 +669,7 @@ class PartService:
         part_no: str,
         mold_no: str,
         workbook_summary=None,
+        external_hours_result=None,
     ):
         raw_steps = [item for item in (cls._clean(step) for step in processing.split('->')) if item]
         if not raw_steps:
@@ -519,6 +679,8 @@ class PartService:
         normalized_names: list[str] = []
         created_operation_names: list[str] = []
         total_hours = Decimal('0')
+        if external_hours_result is None:
+            external_hours_result = await ExternalHoursLookupService.get_part_operation_hours(mold_no, part_no)
 
         for index, raw_step in enumerate(raw_steps, start=1):
             normalized_name, description = cls._normalize_json_route_step(raw_step)
@@ -528,7 +690,11 @@ class PartService:
 
             default_hours = cls._parse_decimal(getattr(operation, 'hours', None)) or Decimal('0')
             faces = cls._build_json_route_operation_faces(normalized_name, workbook_summary)
-            hours = cls._resolve_json_route_operation_hours(default_hours, faces)
+            hours = cls._resolve_json_route_operation_hours(
+                default_hours,
+                faces,
+                external_hours_result.hours_by_operation.get(normalized_name),
+            )
             total_hours += hours
             normalized_names.append(normalized_name)
             process_operations.append(
@@ -545,6 +711,41 @@ class PartService:
                     faces=faces,
                 )
             )
+
+        cls._apply_json_route_reserve_hours(process_operations)
+        requested_external_operations = [
+            operation_name
+            for operation_name in normalized_names
+            if ExternalHoursLookupService.is_external_operation(operation_name)
+        ]
+        zero_or_missing_external_operations = [
+            operation_name
+            for operation_name in requested_external_operations
+            if cls._is_zero_or_missing_hour(external_hours_result.hours_by_operation.get(operation_name))
+        ]
+        if requested_external_operations:
+            logger.info(
+                'JSON导入外部工时摘要 mold_no={} part_no={} requested_external_operations={} matched_job_id={} '
+                'matched_subgraph_id={} process_description={} reserve_summary={} zero_or_missing_external_operations={}',
+                mold_no,
+                part_no,
+                requested_external_operations,
+                external_hours_result.job_id,
+                external_hours_result.subgraph_id,
+                external_hours_result.process_description,
+                cls._build_operation_reserve_summary(process_operations),
+                zero_or_missing_external_operations,
+            )
+            if zero_or_missing_external_operations:
+                logger.warning(
+                    'JSON导入存在未取到工时的非NC工序 mold_no={} part_no={} matched_job_id={} '
+                    'matched_subgraph_id={} missing_or_zero_operations={}',
+                    mold_no,
+                    part_no,
+                    external_hours_result.job_id,
+                    external_hours_result.subgraph_id,
+                    zero_or_missing_external_operations,
+                )
 
         process_name = '->'.join(normalized_names)
         process_no = cls._build_json_part_process_no(part_no, mold_no)
@@ -707,11 +908,15 @@ class PartService:
         cls,
         default_hours: Decimal,
         faces: list[ProcessOperationFaceModel],
+        external_hours: Decimal | None = None,
     ) -> Decimal:
-        if not faces:
-            return default_hours
-        total_face_hours = sum((cls._parse_decimal(face.plan_hours) or Decimal('0')) for face in faces)
-        return total_face_hours if total_face_hours > 0 else default_hours
+        if faces:
+            total_face_hours = sum((cls._parse_decimal(face.plan_hours) or Decimal('0')) for face in faces)
+            if total_face_hours > 0:
+                return total_face_hours
+        if external_hours is not None:
+            return external_hours
+        return default_hours
 
     @classmethod
     def _build_existing_json_operation_program_payload(
@@ -749,6 +954,165 @@ class PartService:
         if not normalized_text:
             raise ServiceException(f'无法识别工艺步骤[{raw_step}]')
         return normalized_text, source_text
+
+    @staticmethod
+    def _is_zero_or_missing_hour(value: Decimal | None) -> bool:
+        return value is None or value <= 0
+
+    @classmethod
+    def _apply_json_route_reserve_hours(cls, process_operations: list[ProcessOperationModel]) -> None:
+        face_change_hours = cls._get_program_decimal_config('program_reserve_face_change_hours')
+        machine_change_hours = cls._get_program_decimal_config('program_reserve_machine_change_hours')
+
+        for operation in process_operations:
+            operation.reserve_hours = Decimal('0')
+            if face_change_hours > 0:
+                cls._apply_face_change_reserve(operation, face_change_hours)
+            if machine_change_hours > 0 and cls._should_apply_base_reserve(operation):
+                cls._append_operation_reserve(operation, machine_change_hours)
+            cls._refresh_operation_reserve_hours(operation)
+
+    @classmethod
+    def _apply_face_change_reserve(cls, operation: ProcessOperationModel, face_change_hours: Decimal) -> None:
+        if not operation.faces:
+            return
+        for face in operation.faces:
+            face.reserve_hours = face_change_hours
+
+    @classmethod
+    def _should_apply_base_reserve(cls, operation: ProcessOperationModel) -> bool:
+        operation_name = cls._clean(getattr(operation, 'operation_name', None)) or ''
+        return operation_name != '质检'
+
+    @classmethod
+    def _append_operation_reserve(
+        cls,
+        operation: ProcessOperationModel,
+        reserve_hours: Decimal,
+    ) -> None:
+        if reserve_hours <= 0:
+            return
+        current_operation_reserve = cls._parse_decimal(operation.reserve_hours) or Decimal('0')
+        operation.reserve_hours = current_operation_reserve + reserve_hours
+
+    @classmethod
+    def _refresh_operation_reserve_hours(cls, operation: ProcessOperationModel) -> None:
+        base_operation_reserve = cls._parse_decimal(operation.reserve_hours) or Decimal('0')
+        if operation.faces:
+            face_reserve_total = sum(
+                (cls._parse_decimal(face.reserve_hours) or Decimal('0')) for face in operation.faces
+            )
+            operation.reserve_hours = base_operation_reserve + face_reserve_total
+            return
+        operation.reserve_hours = base_operation_reserve
+
+    @classmethod
+    def _build_operation_reserve_summary(cls, process_operations: list[ProcessOperationModel]) -> list[dict[str, str]]:
+        summary: list[dict[str, str]] = []
+        for operation in process_operations:
+            reserve_hours = cls._parse_decimal(getattr(operation, 'reserve_hours', None)) or Decimal('0')
+            if reserve_hours <= 0:
+                continue
+            summary.append(
+                {
+                    'operation_name': cls._clean(getattr(operation, 'operation_name', None)) or '',
+                    'reserve_hours': str(reserve_hours),
+                }
+            )
+        return summary
+
+    @staticmethod
+    def _get_program_decimal_config(field_name: str) -> Decimal:
+        value = getattr(ProgramSheetConfig, field_name, 0)
+        try:
+            return Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return Decimal('0')
+
+    @classmethod
+    def _attach_reserve_hours_formulas(
+        cls, operations: list[ProcessOperationModel]
+    ) -> list[ProcessOperationModel]:
+        formula_operations: list[ProcessOperationModel] = []
+        for operation in operations:
+            face_models = [
+                face.model_copy(
+                    update={
+                        'reserve_hours_formula': cls._build_face_reserve_formula(face),
+                    }
+                )
+                for face in (operation.faces or [])
+            ]
+            formula_operations.append(
+                operation.model_copy(
+                    update={
+                        'faces': face_models,
+                        'reserve_hours_formula': cls._build_operation_reserve_formula(operation, face_models),
+                    }
+                )
+            )
+        return formula_operations
+
+    @classmethod
+    def _build_face_reserve_formula(cls, face: ProcessOperationFaceModel) -> str | None:
+        reserve_hours = cls._parse_decimal(getattr(face, 'reserve_hours', None)) or Decimal('0')
+        if reserve_hours <= 0:
+            return None
+        return cls._format_formula_decimal(reserve_hours)
+
+    @classmethod
+    def _build_operation_reserve_formula(
+        cls,
+        operation: ProcessOperationModel,
+        faces: list[ProcessOperationFaceModel],
+    ) -> str | None:
+        total_reserve = cls._parse_decimal(getattr(operation, 'reserve_hours', None)) or Decimal('0')
+        if total_reserve <= 0:
+            return None
+
+        face_reserves = [
+            cls._parse_decimal(getattr(face, 'reserve_hours', None)) or Decimal('0')
+            for face in (faces or [])
+            if (cls._parse_decimal(getattr(face, 'reserve_hours', None)) or Decimal('0')) > 0
+        ]
+        face_reserve_total = sum(face_reserves, Decimal('0'))
+        base_reserve = total_reserve - face_reserve_total
+        if base_reserve < 0:
+            base_reserve = Decimal('0')
+
+        expression_parts: list[str] = []
+        if base_reserve > 0:
+            expression_parts.append(cls._format_formula_decimal(base_reserve))
+
+        if face_reserves:
+            uniform_face_reserve = all(item == face_reserves[0] for item in face_reserves)
+            if uniform_face_reserve and len(face_reserves) > 1:
+                expression_parts.append(
+                    f'{cls._format_formula_decimal(face_reserves[0])}x{len(face_reserves)}'
+                )
+            else:
+                expression_parts.extend(cls._format_formula_decimal(item) for item in face_reserves)
+
+        if not expression_parts:
+            return cls._format_formula_decimal(total_reserve)
+
+        expression = '+'.join(expression_parts)
+        if len(expression_parts) == 1 and expression == cls._format_formula_decimal(total_reserve):
+            return expression
+        return f'{expression}={cls._format_formula_decimal(total_reserve)}'
+
+    @staticmethod
+    def _format_formula_decimal(value: Decimal | None) -> str:
+        if value is None:
+            return '0.0'
+        normalized = value.quantize(Decimal('0.01')).normalize()
+        text = format(normalized, 'f')
+        if '.' not in text:
+            return f'{text}.0'
+        text = text.rstrip('0').rstrip('.')
+        if '.' not in text:
+            return f'{text}.0'
+        return text
 
     @classmethod
     async def sync_quote_sheet_face_details(
@@ -805,6 +1169,14 @@ class PartService:
         existing_rows = existing_result.scalars().all()
         existing_map = {(row.face_code or '').strip().upper(): row for row in existing_rows}
         existing_max_sequence = max((int(row.sequence or 0) for row in existing_rows), default=0)
+        existing_face_reserve_total = sum((cls._parse_decimal(row.reserve_hours) or Decimal('0')) for row in existing_rows)
+        current_operation_result = await db.execute(
+            select(ProcessOperation.reserve_hours).where(ProcessOperation.id == process_operation_id)
+        )
+        current_operation_reserve = cls._parse_decimal(current_operation_result.scalar_one_or_none()) or Decimal('0')
+        base_operation_reserve = current_operation_reserve - existing_face_reserve_total
+        if base_operation_reserve < 0:
+            base_operation_reserve = Decimal('0')
         now = datetime.now()
 
         for index, row in enumerate(normalized_rows, start=1):
@@ -851,7 +1223,7 @@ class PartService:
         await db.execute(
             update(ProcessOperation)
             .where(ProcessOperation.id == process_operation_id)
-            .values(hours=total_plan_hours, reserve_hours=total_reserve_hours)
+            .values(hours=total_plan_hours, reserve_hours=base_operation_reserve + total_reserve_hours)
         )
 
     @classmethod

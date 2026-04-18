@@ -28,7 +28,9 @@ class ProcessDao:
             return operation.hours, operation.reserve_hours
 
         plan_total = sum((face.plan_hours or Decimal('0')) for face in operation.faces)
-        reserve_total = sum((face.reserve_hours or Decimal('0')) for face in operation.faces)
+        reserve_total = operation.reserve_hours
+        if reserve_total is None:
+            reserve_total = sum((face.reserve_hours or Decimal('0')) for face in operation.faces)
         return plan_total, reserve_total
 
     @classmethod

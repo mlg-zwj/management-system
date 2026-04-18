@@ -20,6 +20,7 @@ class ProcessOperationModel(BaseModel):
     hours: Decimal | None = Field(default=None, description="Processing hours")
     hours_formula: str | None = Field(default=None, description="Processing hours formula")
     reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
+    reserve_hours_formula: str | None = Field(default=None, description="Reserve hours formula")
     faces: list[ProcessOperationFaceModel] = Field(default_factory=list, description="Face details")
     is_outsourceable: int | None = Field(default=0, description="Outsourceable")
     supports_face_detail: int | None = Field(default=0, description="Supports face details")
@@ -30,6 +31,9 @@ class ProcessOperationModel(BaseModel):
     program_check_mode: str | None = Field(default=None, description="Program check mode")
     operation_status: str | None = Field(default=None, description="Operation status")
     matched_requirement_codes: list[str] = Field(default_factory=list, description="Matched requirement codes")
+    matched_program_names_by_code: dict[str, list[str]] = Field(
+        default_factory=dict, description="Matched NC program names by face code"
+    )
     missing_requirement_codes: list[str] = Field(default_factory=list, description="Missing requirement codes")
     missing_program_names: list[str] = Field(default_factory=list, description="Missing NC program names")
     missing_program_names_by_code: dict[str, list[str]] = Field(
@@ -57,6 +61,7 @@ class ProcessOperationCreateModel(BaseModel):
     hours: Decimal | None = Field(default=None, description="Processing hours")
     hours_formula: str | None = Field(default=None, description="Processing hours formula")
     reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
+    reserve_hours_formula: str | None = Field(default=None, description="Reserve hours formula")
     faces: list[ProcessOperationFaceModel] = Field(default_factory=list, description="Face details")
     is_outsourceable: int | None = Field(default=0, description="Outsourceable")
     supports_face_detail: int | None = Field(default=0, description="Supports face details")
@@ -65,6 +70,9 @@ class ProcessOperationCreateModel(BaseModel):
     requires_program_sheet: int | None = Field(default=0, description="Requires program sheet")
     program_sheet_type: str | None = Field(default=None, description="Program sheet type")
     program_check_mode: str | None = Field(default=None, description="Program check mode")
+    matched_program_names_by_code: dict[str, list[str]] = Field(
+        default_factory=dict, description="Matched NC program names by face code"
+    )
     equipment_type_id: int | None = Field(default=None, description="Equipment type ID")
     jigs_tools: str | None = Field(default=None, description="Jigs and tools")
     quality_std: str | None = Field(default=None, description="Quality standard")

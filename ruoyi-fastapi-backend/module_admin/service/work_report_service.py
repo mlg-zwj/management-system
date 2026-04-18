@@ -36,10 +36,6 @@ class WorkReportService:
 
         now = datetime.now()
         work_report.order_no = work_order.order_no
-        if work_report.equipment_id is None:
-            work_report.equipment_id = work_order.equipment_id
-        if not work_report.equipment_name:
-            work_report.equipment_name = work_order.equipment_name
 
         report_type = work_report.report_type or 2
         report_quantity = Decimal(str(work_report.report_quantity or 0))
@@ -183,8 +179,8 @@ class WorkReportService:
             )
             return
 
-        total_completed_quantity = sum(int(item.completed_quantity or 0) for item in work_orders)
-        normalized_completed_quantity = min(int(part.quantity or 0), total_completed_quantity) if part.quantity else total_completed_quantity
+        total_qualified_quantity = sum(int(item.qualified_quantity or 0) for item in work_orders)
+        normalized_completed_quantity = min(int(part.quantity or 0), total_qualified_quantity) if part.quantity else total_qualified_quantity
         has_work_orders = len(work_orders) > 0
 
         part_status = 'pending'

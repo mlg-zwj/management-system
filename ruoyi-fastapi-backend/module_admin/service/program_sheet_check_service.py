@@ -92,6 +92,7 @@ class ProgramSheetCheckService:
     ) -> ProcessOperationModel:
         required_codes = cls._get_required_codes(operation)
         matched_codes: list[str] = []
+        matched_program_names_by_code: dict[str, list[str]] = {}
         missing_codes: list[str] = []
         expected_type = cls._infer_expected_machining_type(operation.operation_name)
         type_mismatch_codes: list[str] = []
@@ -129,6 +130,7 @@ class ProgramSheetCheckService:
                     continue
 
                 matched_codes.append(code)
+                matched_program_names_by_code[code] = sorted(set(program_names))
 
         operation_status = 'missing_program' if should_check_program_sheet and missing_codes else 'pending'
         missing_program_names = sorted(
@@ -142,6 +144,7 @@ class ProgramSheetCheckService:
         return operation.model_copy(
             update={
                 'matched_requirement_codes': matched_codes,
+                'matched_program_names_by_code': matched_program_names_by_code,
                 'missing_requirement_codes': missing_codes,
                 'missing_program_names': missing_program_names,
                 'missing_program_names_by_code': missing_nc_by_code,

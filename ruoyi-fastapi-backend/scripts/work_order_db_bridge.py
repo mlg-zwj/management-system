@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import select
 import sys
 import time
@@ -256,6 +257,60 @@ def build_remote_item_name(work_order: dict[str, Any]) -> str:
     raise ValueError('Cannot build remote item name: work order has no mold_no/part_no/part_id/order_no.')
 
 
+def text_or_none(value: Any) -> str | None:
+    text = str(value or '').strip()
+    return text or None
+
+
+def decimal_or_none(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except Exception:
+        return None
+
+
+def parse_dimension_triplet(value: Any) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    text = str(value or '').strip()
+    if not text:
+        return None, None, None
+    matches = re.findall(r'-?\d+(?:\.\d+)?', text)
+    if len(matches) < 3:
+        return None, None, None
+    parsed = [decimal_or_none(item) for item in matches[:3]]
+    return parsed[0], parsed[1], parsed[2]
+
+
+def build_material_hardness_value(work_order: dict[str, Any]) -> str | None:
+    material = text_or_none(work_order.get('material'))
+    hardness = text_or_none(work_order.get('hardness'))
+    if material and hardness:
+        if hardness in material:
+            return material
+        if material in hardness:
+            return hardness
+        return f'{material} / {hardness}'
+    return material or hardness
+
+
+def resolve_item_dimensions(
+    work_order: dict[str, Any],
+) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    length = decimal_or_none(work_order.get('length'))
+    width = decimal_or_none(work_order.get('width'))
+    height = decimal_or_none(work_order.get('height'))
+    parsed_x, parsed_y, parsed_z = parse_dimension_triplet(work_order.get('dimension'))
+    return (
+        length if length is not None else parsed_x,
+        width if width is not None else parsed_y,
+        height if height is not None else parsed_z,
+    )
+
+
 def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dict[str, Any]:
     project_no = str(work_order.get('project_no') or '').strip()
     mold_no = str(work_order.get('mold_no') or '').strip()
@@ -266,6 +321,8 @@ def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dic
     if quantity is None:
         quantity = decimal_to_int(work_order.get('plan_quantity'))
     now = datetime.now()
+    material_hardness = build_material_hardness_value(work_order)
+    dimension_x, dimension_y, dimension_z = resolve_item_dimensions(work_order)
 
     detail_segments = [part_name or part_no or item_name]
     if project_no:
@@ -286,6 +343,10 @@ def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dic
         'type': mold_no or None,
         'part_code': part_no or None,
         'process_id': process_id or None,
+        'material_hardness': material_hardness,
+        'dimension_x': dimension_x,
+        'dimension_y': dimension_y,
+        'dimension_z': dimension_z,
     }
 
 
@@ -341,7 +402,13 @@ def fetch_work_order_by_id(local_conn, order_id: int) -> dict[str, Any] | None:
                 wo.*,
                 m.project_no,
                 m.project_id,
-                p.quantity AS part_quantity
+                p.quantity AS part_quantity,
+                p.material,
+                p.hardness,
+                p.dimension,
+                p.length,
+                p.width,
+                p.height
             FROM work_order wo
             LEFT JOIN mold m ON m.id = wo.mold_id
             LEFT JOIN part p ON p.id = wo.part_id
@@ -361,7 +428,13 @@ def fetch_work_order_by_no(local_conn, order_no: str) -> dict[str, Any] | None:
                 wo.*,
                 m.project_no,
                 m.project_id,
-                p.quantity AS part_quantity
+                p.quantity AS part_quantity,
+                p.material,
+                p.hardness,
+                p.dimension,
+                p.length,
+                p.width,
+                p.height
             FROM work_order wo
             LEFT JOIN mold m ON m.id = wo.mold_id
             LEFT JOIN part p ON p.id = wo.part_id
@@ -468,6 +541,24 @@ def resolve_face_name(face_item: dict[str, Any]) -> str | None:
     return None
 
 
+def resolve_distributed_face_reserve_hours(
+    base_row: dict[str, Any],
+    face_rows: list[dict[str, Any]],
+) -> list[Decimal]:
+    if not face_rows:
+        return []
+
+    operation_total_reserve = decimal_or_none(base_row.get('reserve_hours')) or Decimal('0')
+    face_reserves = [(decimal_or_none(face_item.get('reserve_hours')) or Decimal('0')) for face_item in face_rows]
+    machine_change_reserve = operation_total_reserve - sum(face_reserves, Decimal('0'))
+    if machine_change_reserve < 0:
+        machine_change_reserve = Decimal('0')
+
+    distributed_reserves = list(face_reserves)
+    distributed_reserves[-1] = distributed_reserves[-1] + machine_change_reserve
+    return distributed_reserves
+
+
 def expand_dispatch_operations(local_conn, process_operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     process_operation_ids = [
         int(item.get('process_operation_id'))
@@ -494,7 +585,8 @@ def expand_dispatch_operations(local_conn, process_operations: list[dict[str, An
             expanded_rows.append(base_row)
             continue
 
-        for face_item in face_rows:
+        distributed_reserves = resolve_distributed_face_reserve_hours(base_row, face_rows)
+        for index, face_item in enumerate(face_rows):
             face_code = normalize_face_code(face_item.get('face_code'))
             face_name = resolve_face_name(face_item)
             dispatch_operation_name = parent_operation_name
@@ -504,11 +596,7 @@ def expand_dispatch_operations(local_conn, process_operations: list[dict[str, An
             row = dict(base_row)
             row['operation_name'] = dispatch_operation_name
             row['hours'] = face_item.get('plan_hours') if face_item.get('plan_hours') is not None else base_row.get('hours')
-            row['reserve_hours'] = (
-                face_item.get('reserve_hours')
-                if face_item.get('reserve_hours') is not None
-                else base_row.get('reserve_hours')
-            )
+            row['reserve_hours'] = distributed_reserves[index]
             row['face_code'] = face_code
             row['face_name'] = face_name
             row['program_requirement_code'] = face_item.get('program_requirement_code')

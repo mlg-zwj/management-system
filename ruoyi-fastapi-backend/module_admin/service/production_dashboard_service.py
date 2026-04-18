@@ -192,7 +192,7 @@ class ProductionDashboardService:
                 WorkOrder.is_deleted == 0,
                 or_(
                     WorkOrder.schedule_status == 0,
-                    WorkOrder.abnormal_status.in_([1, 2, 3]),
+                    WorkOrder.abnormal_status.in_([1, 2, 3, 4]),
                     WorkOrder.reschedule_request_status == 1,
                 ),
             )
