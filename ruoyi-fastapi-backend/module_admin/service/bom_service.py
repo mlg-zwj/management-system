@@ -62,32 +62,23 @@ class BomService:
             if material_id is not None
         }
 
-        bom_groups: dict[int, list] = {}
-        for bom in bom_list:
-            if bom.material_id is None:
-                continue
-            bom_groups.setdefault(int(bom.material_id), []).append(bom)
-
         affected_mold_ids: set[int] = set()
         now = datetime.now()
 
-        for material_id, material_boms in bom_groups.items():
+        for bom in bom_list:
+            if bom.material_id is None:
+                continue
+            material_id = int(bom.material_id)
             stock_quantity = material_stock_map.get(material_id, Decimal('0'))
-            cumulative_quantity = Decimal('0')
+            quantity = cls._to_decimal(bom.quantity)
 
-            for bom in sorted(material_boms, key=lambda item: int(item.id or 0)):
-                quantity = cls._to_decimal(bom.quantity)
-                shortage_before = max(Decimal('0'), cumulative_quantity - stock_quantity)
-                cumulative_quantity += quantity
-                shortage_after = max(Decimal('0'), cumulative_quantity - stock_quantity)
-
-                bom.stock_quantity = stock_quantity
-                bom.shortage_quantity = shortage_after - shortage_before
-                bom.updated_at = now
-                if updated_by is not None:
-                    bom.updated_by = updated_by
-                if bom.mold_id is not None:
-                    affected_mold_ids.add(int(bom.mold_id))
+            bom.stock_quantity = stock_quantity
+            bom.shortage_quantity = max(Decimal('0'), quantity - stock_quantity)
+            bom.updated_at = now
+            if updated_by is not None:
+                bom.updated_by = updated_by
+            if bom.mold_id is not None:
+                affected_mold_ids.add(int(bom.mold_id))
 
         return affected_mold_ids
 
@@ -166,9 +157,19 @@ class BomService:
         return '待采购'
 
     @classmethod
+    def _resolve_pending_purchase_quantity(cls, row: dict) -> Decimal:
+        shortage_quantity = cls._to_decimal(row.get('shortageQuantity') or row.get('shortage_quantity'))
+        requested_quantity = cls._to_decimal(row.get('requestedQuantity') or row.get('requested_quantity'))
+        ordered_quantity = cls._to_decimal(row.get('orderedQuantity') or row.get('ordered_quantity'))
+        inbound_quantity = cls._to_decimal(row.get('inboundQuantity') or row.get('inbound_quantity'))
+        open_purchase_quantity = max(Decimal('0'), max(requested_quantity, ordered_quantity) - inbound_quantity)
+        return max(Decimal('0'), shortage_quantity - open_purchase_quantity)
+
+    @classmethod
     def _decorate_purchase_status(cls, rows: list[dict]) -> list[dict]:
         for row in rows:
             row['purchaseStatus'] = cls._resolve_purchase_status(row)
+            row['pendingPurchaseQuantity'] = cls._resolve_pending_purchase_quantity(row)
         return rows
 
     @classmethod

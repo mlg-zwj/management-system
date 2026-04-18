@@ -49,17 +49,8 @@ class BomDao:
         return func.greatest(0, func.coalesce(quantity_expr, 0) - func.coalesce(stock_quantity_expr, 0))
 
     @classmethod
-    def _cumulative_quantity_expr(cls):
-        return func.sum(func.coalesce(Bom.quantity, 0)).over(partition_by=Bom.material_id, order_by=Bom.id.asc())
-
-    @classmethod
     def _shortage_quantity_expr(cls, stock_quantity_expr):
-        current_quantity_expr = func.coalesce(Bom.quantity, 0)
-        cumulative_quantity_expr = cls._cumulative_quantity_expr()
-        previous_cumulative_quantity_expr = cumulative_quantity_expr - current_quantity_expr
-        cumulative_shortage_expr = cls._base_shortage_quantity_expr(cumulative_quantity_expr, stock_quantity_expr)
-        previous_shortage_expr = cls._base_shortage_quantity_expr(previous_cumulative_quantity_expr, stock_quantity_expr)
-        return cumulative_shortage_expr - previous_shortage_expr
+        return cls._base_shortage_quantity_expr(Bom.quantity, stock_quantity_expr)
 
     @classmethod
     def _purchase_request_subquery(cls):
@@ -306,10 +297,7 @@ class BomDao:
         根据模具ID获取BOM缺料信息
         """
         report_query = BomReportQueryModel(mold_id=mold_id)
-        query = cls._build_detail_query(report_query)
-        result = await db.execute(query)
-        bom_list = [dict(row) for row in result.mappings().all()]
-        return cls._finalize_rows(bom_list)
+        return await cls.get_purchase_progress_report(db, report_query)
 
     @classmethod
     async def get_bom_by_unique_key(
@@ -450,6 +438,7 @@ class BomDao:
         query = (
             select(
                 Bom.id.label('bom_id'),
+                Bom.id.label('id'),
                 Bom.bom_no,
                 Bom.mold_id,
                 Mold.mold_name.label('mold_name'),

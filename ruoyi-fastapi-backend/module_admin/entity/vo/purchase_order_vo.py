@@ -61,6 +61,7 @@ class PurchaseOrderSplitRequestModel(BaseModel):
 
     request_ids: list[int] = Field(default_factory=list, description='采购申请ID列表')
     request_detail_ids: list[int] = Field(default_factory=list, description='采购申请明细ID列表')
+    split_mode: str | None = Field(default='auto_split', description='生成方式：auto_split-自动拆单，no_split-不拆单')
     expected_date: datetime | None = Field(default=None, description='订单预计到货日期')
     buyer_id: int | None = Field(default=None, description='采购员ID（为空时使用当前登录人）')
     buyer_name: str | None = Field(default=None, description='采购员姓名')

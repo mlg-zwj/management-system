@@ -11,7 +11,6 @@ from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
-from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import (
     DeletePurchaseOrderModel,
@@ -172,7 +171,7 @@ async def get_purchase_order_detail_list(
     order_id: Annotated[int, Path(description='Purchase order ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
-    detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(query_db, order_id)
+    detail_list = await PurchaseOrderService.get_purchase_order_detail_list_services(query_db, order_id)
     logger.info('Get purchase order detail list successfully')
     return ResponseUtil.success(data=detail_list)
 

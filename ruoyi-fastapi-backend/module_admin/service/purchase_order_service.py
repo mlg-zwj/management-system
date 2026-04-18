@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -16,6 +16,7 @@ from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -39,6 +40,80 @@ from module_admin.service.purchase_request_service import PurchaseRequestService
 
 class PurchaseOrderService:
     """Purchase order service."""
+
+    @classmethod
+    async def _fill_detail_inbound_metrics(
+        cls, db: AsyncSession, detail_list: list[PurchaseOrderDetail]
+    ) -> list[PurchaseOrderDetailModel]:
+        if not detail_list:
+            return []
+
+        detail_ids = [int(detail.id) for detail in detail_list if getattr(detail, 'id', None) is not None]
+        metrics_by_detail_id: dict[int, dict[str, float]] = {}
+        if detail_ids:
+            metrics_result = await db.execute(
+                select(
+                    MaterialInboundDetail.order_detail_id.label('order_detail_id'),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    and_(
+                                        func.coalesce(MaterialInbound.status, 0) == 1,
+                                        func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                                    ),
+                                    MaterialInboundDetail.inbound_quantity,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ).label('received_quantity'),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    and_(
+                                        func.coalesce(MaterialInbound.status, 0) != 2,
+                                        func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                                    ),
+                                    MaterialInboundDetail.inbound_quantity,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ).label('occupied_quantity'),
+                )
+                .select_from(MaterialInboundDetail)
+                .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .where(MaterialInboundDetail.order_detail_id.in_(detail_ids))
+                .group_by(MaterialInboundDetail.order_detail_id)
+            )
+            for row in metrics_result.mappings().all():
+                order_detail_id = int(row.get('order_detail_id') or 0)
+                metrics_by_detail_id[order_detail_id] = {
+                    'received_quantity': round(float(row.get('received_quantity') or 0), 3),
+                    'occupied_quantity': round(float(row.get('occupied_quantity') or 0), 3),
+                }
+
+        enriched_detail_list: list[PurchaseOrderDetailModel] = []
+        for detail in detail_list:
+            detail_id = int(detail.id) if getattr(detail, 'id', None) is not None else 0
+            metrics = metrics_by_detail_id.get(detail_id, {})
+            received_quantity = round(float(metrics.get('received_quantity', detail.inbound_quantity or 0) or 0), 3)
+            occupied_quantity = round(float(metrics.get('occupied_quantity', received_quantity) or 0), 3)
+            order_quantity = round(float(detail.quantity or 0), 3)
+            remaining_quantity = round(max(order_quantity - occupied_quantity, 0), 3)
+
+            detail_model = PurchaseOrderDetailModel.model_validate(detail, from_attributes=True)
+            detail_model.inbound_quantity = received_quantity
+            detail_model.received_quantity = received_quantity
+            detail_model.occupied_quantity = occupied_quantity
+            detail_model.remaining_quantity = remaining_quantity
+            enriched_detail_list.append(detail_model)
+
+        return enriched_detail_list
 
     @staticmethod
     def _apply_material_snapshot(detail, material) -> None:
@@ -564,12 +639,38 @@ class PurchaseOrderService:
         )
         return result
 
+    @staticmethod
+    def _normalize_split_mode(split_mode: str | None) -> str:
+        normalized = (split_mode or 'auto_split').strip()
+        if normalized not in ('auto_split', 'no_split'):
+            raise ValueError('采购订单生成方式不正确，仅支持 auto_split 或 no_split')
+        return normalized
+
+    @classmethod
+    def _build_no_split_group(cls, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        supplier_ids = {int(item['supplier_id']) for item in candidates if item.get('supplier_id') is not None}
+        mold_ids = {int(item['mold_id']) for item in candidates if item.get('mold_id') is not None}
+        if len(supplier_ids) != 1:
+            raise ValueError('不拆单模式要求所有采购明细属于同一个供应商，请改用自动拆单')
+        if len(mold_ids) != 1:
+            raise ValueError('不拆单模式要求所有采购明细属于同一个模具，请改用自动拆单')
+        return cls._build_split_groups(candidates)
+
+    @classmethod
+    def _build_purchase_order_groups(
+        cls, candidates: list[dict[str, Any]], split_request: PurchaseOrderSplitRequestModel
+    ) -> list[dict[str, Any]]:
+        split_mode = cls._normalize_split_mode(split_request.split_mode)
+        if split_mode == 'no_split':
+            return cls._build_no_split_group(candidates)
+        return cls._build_split_groups(candidates)
+
     @classmethod
     async def preview_split_purchase_orders_services(
         cls, db: AsyncSession, split_request: PurchaseOrderSplitRequestModel
     ) -> PurchaseOrderSplitPreviewResultModel:
         candidates = await cls._collect_split_candidates(db, split_request)
-        groups = cls._build_split_groups(candidates)
+        groups = cls._build_purchase_order_groups(candidates, split_request)
         group_models: list[PurchaseOrderSplitGroupPreviewModel] = []
         for group in groups:
             detail_models = [PurchaseOrderSplitDetailPreviewModel(**item) for item in group['details']]
@@ -636,7 +737,7 @@ class PurchaseOrderService:
         operator_name: str | None = None,
     ) -> PurchaseOrderBatchCreateResultModel:
         candidates = await cls._collect_split_candidates(db, split_request)
-        groups = cls._build_split_groups(candidates)
+        groups = cls._build_purchase_order_groups(candidates, split_request)
 
         resolved_buyer_id = split_request.buyer_id or operator_id
         resolved_buyer_name = split_request.buyer_name or operator_name
@@ -836,5 +937,12 @@ class PurchaseOrderService:
         purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, purchase_order_id)
         if purchase_order:
             detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order_id)
-            purchase_order['detail_list'] = detail_list
+            purchase_order['detail_list'] = await cls._fill_detail_inbound_metrics(db, detail_list)
         return purchase_order
+
+    @classmethod
+    async def get_purchase_order_detail_list_services(
+        cls, db: AsyncSession, order_id: int
+    ) -> list[PurchaseOrderDetailModel]:
+        detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, order_id)
+        return await cls._fill_detail_inbound_metrics(db, detail_list)

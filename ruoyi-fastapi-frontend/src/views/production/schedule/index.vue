@@ -56,6 +56,39 @@
       </el-col>
     </el-row>
 
+    <div class="trigger-panel">
+      <div class="trigger-panel-header">
+        <div>
+          <div class="trigger-panel-title">排产触发事件</div>
+          <div class="trigger-panel-desc">采购入库后物料齐套的模具会出现在这里，先人工确认再排产。</div>
+        </div>
+        <el-button link type="primary" icon="Refresh" @click="getTriggerEventList">刷新</el-button>
+      </div>
+      <el-table v-loading="triggerLoading" :data="triggerEventList" border size="small" empty-text="暂无待处理事件">
+        <el-table-column label="事件" align="center" prop="eventType" width="130">
+          <template #default="scope">
+            <el-tag type="success" v-if="scope.row.eventType === 'material.complete'">物料齐套</el-tag>
+            <el-tag type="info" v-else>{{ scope.row.eventType || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="模具号" align="center" prop="moldNo" width="140" />
+        <el-table-column label="模具名称" align="center" prop="moldName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="来源单据" align="center" prop="sourceNo" width="150" />
+        <el-table-column label="说明" align="left" prop="remark" min-width="260" show-overflow-tooltip />
+        <el-table-column label="触发时间" align="center" prop="createdAt" width="160">
+          <template #default="scope">
+            <span>{{ parseTime(scope.row.createdAt) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" align="center" width="150">
+          <template #default="scope">
+            <el-button link type="primary" @click="handleTriggerEvent(scope.row)">已处理</el-button>
+            <el-button link type="danger" @click="ignoreTriggerEvent(scope.row)">忽略</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
     <el-table v-loading="loading" :data="scheduleList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="排产单号" align="center" prop="scheduleNo" width="180" />
@@ -295,6 +328,7 @@
 
 <script setup name="ProductionSchedule">
 import { listProductionSchedule, getProductionSchedule, addProductionSchedule, updateProductionSchedule, delProductionSchedule, confirmProductionSchedule, cancelProductionSchedule, getAvailableMolds, getScheduleDetails, addScheduleDetail, updateScheduleDetail, delScheduleDetail, autoSchedule, generateGantt } from "@/api/production/schedule";
+import { handleScheduleTriggerEvent, ignoreScheduleTriggerEvent, listScheduleTriggerEvent } from "@/api/schedule/triggerEvent";
 import { getProcessOperations } from "@/api/system/process";
 import { listEquipment } from "@/api/system/equipment";
 import { parseTime } from "@/utils/ruoyi";
@@ -305,6 +339,7 @@ const { proxy } = getCurrentInstance();
 
 const scheduleList = ref([]);
 const detailList = ref([]);
+const triggerEventList = ref([]);
 const availableMolds = ref([]);
 const partOptions = ref([]);
 const operationOptions = ref([]);
@@ -315,6 +350,7 @@ const detailFormOpen = ref(false);
 const ganttOpen = ref(false);
 const loading = ref(true);
 const detailLoading = ref(false);
+const triggerLoading = ref(false);
 const showSearch = ref(true);
 const total = ref(0);
 const title = ref("");
@@ -364,6 +400,16 @@ function getList() {
     loading.value = false;
   }).catch(() => {
     loading.value = false;
+  });
+}
+
+function getTriggerEventList() {
+  triggerLoading.value = true;
+  listScheduleTriggerEvent({ pageNum: 1, pageSize: 20, status: "pending" }).then(response => {
+    triggerEventList.value = response.rows || [];
+    triggerLoading.value = false;
+  }).catch(() => {
+    triggerLoading.value = false;
   });
 }
 
@@ -469,6 +515,32 @@ function handleCancel(row) {
   }).then(() => {
     getList();
     ElMessage.success("取消成功");
+  }).catch(() => {});
+}
+
+function handleTriggerEvent(row) {
+  ElMessageBox.confirm(`确认已处理"${row.moldNo || row.moldName || row.id}"的排产触发事件？`, '提示', {
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    type: 'success'
+  }).then(() => {
+    return handleScheduleTriggerEvent(row.id, { handledRemark: '已在排产页面处理' });
+  }).then(() => {
+    ElMessage.success('事件已处理');
+    getTriggerEventList();
+  }).catch(() => {});
+}
+
+function ignoreTriggerEvent(row) {
+  ElMessageBox.confirm(`是否忽略"${row.moldNo || row.moldName || row.id}"的排产触发事件？`, '提示', {
+    confirmButtonText: '忽略',
+    cancelButtonText: '取消',
+    type: 'warning'
+  }).then(() => {
+    return ignoreScheduleTriggerEvent(row.id, { handledRemark: '排产页面忽略' });
+  }).then(() => {
+    ElMessage.success('事件已忽略');
+    getTriggerEventList();
   }).catch(() => {});
 }
 
@@ -713,9 +785,33 @@ function getTaskTooltip(task) {
 }
 
 getList();
+getTriggerEventList();
 </script>
 
 <style scoped>
+.trigger-panel {
+  margin-bottom: 16px;
+}
+
+.trigger-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-bottom: 8px;
+}
+
+.trigger-panel-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.trigger-panel-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #606266;
+}
+
 .gantt-container {
   padding: 10px;
 }
