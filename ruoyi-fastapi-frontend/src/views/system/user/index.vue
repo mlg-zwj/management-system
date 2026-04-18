@@ -195,6 +195,14 @@
                 :show-overflow-tooltip="true"
               />
               <el-table-column
+                label="绑定供应商"
+                align="center"
+                key="partnerName"
+                prop="partnerName"
+                v-if="columns.partnerName.visible"
+                :show-overflow-tooltip="true"
+              />
+              <el-table-column
                 label="手机号码"
                 align="center"
                 key="phonenumber"
@@ -446,6 +454,27 @@
           </el-col>
         </el-row>
         <el-row>
+          <el-col :span="12">
+            <el-form-item label="绑定供应商" prop="partnerId">
+              <el-select
+                v-model="form.partnerId"
+                placeholder="供应商账号需要绑定"
+                clearable
+                filterable
+                style="width: 100%"
+                @change="handleSupplierChange"
+              >
+                <el-option
+                  v-for="item in supplierOptions"
+                  :key="item.id"
+                  :label="item.partnerName"
+                  :value="item.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row>
           <el-col :span="24">
             <el-form-item label="备注">
               <el-input
@@ -653,6 +682,7 @@ import {
   updateUserWorkTime,
   delUserWorkTime,
 } from "@/api/system/user";
+import { listPartner } from "@/api/system/partner";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
 
@@ -684,6 +714,7 @@ const enabledDeptOptions = ref(undefined);
 const initPassword = ref(undefined);
 const postOptions = ref([]);
 const roleOptions = ref([]);
+const supplierOptions = ref([]);
 const currentWorkUser = ref({});
 const userWorkTimeList = ref([]);
 const DEPT_PANE_SIZE_STORAGE_KEY = "system-user-dept-pane-size";
@@ -710,6 +741,7 @@ const columns = ref({
   userName: { label: "用户名称", visible: true },
   nickName: { label: "用户昵称", visible: true },
   deptName: { label: "部门", visible: true },
+  partnerName: { label: "绑定供应商", visible: true },
   phonenumber: { label: "手机号码", visible: true },
   status: { label: "状态", visible: true },
   createTime: { label: "创建时间", visible: true },
@@ -840,6 +872,25 @@ function filterDisabledDept(deptList) {
     }
     return true;
   });
+}
+function normalizePartner(source = {}) {
+  return {
+    id: source.id,
+    partnerName: source.partnerName ?? source.partner_name,
+  };
+}
+function getPartnerRows(response) {
+  return response?.rows || response?.data || [];
+}
+function getSupplierOptions() {
+  return listPartner({ pageSize: 1000, partnerType: 2 }).then((response) => {
+    supplierOptions.value = getPartnerRows(response).map((item) => normalizePartner(item));
+    return supplierOptions.value;
+  });
+}
+function handleSupplierChange(partnerId) {
+  const supplier = supplierOptions.value.find((item) => Number(item.id) === Number(partnerId));
+  form.value.partnerName = partnerId ? supplier?.partnerName : undefined;
 }
 /** 节点单击事件 */
 function handleNodeClick(data) {
@@ -1008,6 +1059,8 @@ function reset() {
     password: undefined,
     phonenumber: undefined,
     email: undefined,
+    partnerId: undefined,
+    partnerName: undefined,
     sex: undefined,
     status: "0",
     remark: undefined,
@@ -1024,7 +1077,7 @@ function cancel() {
 /** 新增按钮操作 */
 function handleAdd() {
   reset();
-  getUser().then((response) => {
+  Promise.all([getUser(), getSupplierOptions()]).then(([response]) => {
     postOptions.value = response.posts;
     roleOptions.value = response.roles;
     open.value = true;
@@ -1036,7 +1089,7 @@ function handleAdd() {
 function handleUpdate(row) {
   reset();
   const userId = row.userId || ids.value;
-  getUser(userId).then((response) => {
+  Promise.all([getUser(userId), getSupplierOptions()]).then(([response]) => {
     form.value = response.data;
     postOptions.value = response.posts;
     roleOptions.value = response.roles;
@@ -1174,6 +1227,7 @@ function submitWorkTimeForm() {
 function submitForm() {
   proxy.$refs["userRef"].validate((valid) => {
     if (valid) {
+      handleSupplierChange(form.value.partnerId);
       if (form.value.userId != undefined) {
         updateUser(form.value).then((response) => {
           proxy.$modal.msgSuccess("修改成功");

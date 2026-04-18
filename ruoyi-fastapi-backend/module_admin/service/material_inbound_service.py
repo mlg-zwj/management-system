@@ -14,6 +14,7 @@ from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.entity.do.material_batch_do import MaterialBatch
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
 from module_admin.entity.vo.material_inbound_vo import (
     MaterialInboundModel,
@@ -271,8 +272,20 @@ class MaterialInboundService:
                 )
             )
             other_inbound_quantity = float(total_quantity_result.scalar() or 0)
+            direct_occupied_quantity = float(
+                await db.scalar(
+                    select(func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0)).where(
+                        PurchaseDirectDelivery.purchase_order_detail_id == order_detail_id,
+                        PurchaseDirectDelivery.status != 'cancelled',
+                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    )
+                )
+                or 0
+            )
             order_quantity = float(purchase_order_detail.quantity or 0)
-            available_quantity_by_order_detail[order_detail_id] = max(order_quantity - other_inbound_quantity, 0)
+            available_quantity_by_order_detail[order_detail_id] = max(
+                order_quantity - other_inbound_quantity - direct_occupied_quantity, 0
+            )
             material_name_by_order_detail[order_detail_id] = (
                 purchase_order_detail.material_name or purchase_order_detail.material_no or order_detail_id
             )
@@ -306,7 +319,18 @@ class MaterialInboundService:
                     func.coalesce(MaterialInbound.is_deleted, 0) != 1,
                 )
             )
-            inbound_quantity = float(inbound_quantity_result.scalar() or 0)
+            warehouse_inbound_quantity = float(inbound_quantity_result.scalar() or 0)
+            direct_inbound_quantity = float(
+                await db.scalar(
+                    select(func.coalesce(func.sum(PurchaseDirectDelivery.company_confirmed_qty), 0)).where(
+                        PurchaseDirectDelivery.purchase_order_detail_id == order_detail_id,
+                        PurchaseDirectDelivery.status == 'company_confirmed',
+                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    )
+                )
+                or 0
+            )
+            inbound_quantity = round(warehouse_inbound_quantity + direct_inbound_quantity, 3)
             ordered_quantity = float(purchase_order_detail.quantity or 0)
             if inbound_quantity <= 0:
                 detail_status = 0
@@ -623,6 +647,13 @@ class MaterialInboundService:
                 {int(detail.material_id) for detail in original_detail_list if detail.material_id is not None},
             )
             await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
+            supplier_delivery_ids = {
+                int(detail.supplier_delivery_id) for detail in original_detail_list if detail.supplier_delivery_id is not None
+            }
+            if supplier_delivery_ids:
+                from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
+
+                await PurchaseSupplierDeliveryService.sync_delivery_tracking(db, supplier_delivery_ids)
             await db.commit()
 
     @classmethod
@@ -692,6 +723,13 @@ class MaterialInboundService:
             user_id=user_id,
         )
         await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
+        supplier_delivery_ids = {
+            int(detail.supplier_delivery_id) for detail in inbound_model.detail_list if detail.supplier_delivery_id is not None
+        }
+        if supplier_delivery_ids:
+            from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
+
+            await PurchaseSupplierDeliveryService.sync_delivery_tracking(db, supplier_delivery_ids)
         operator_name = user_name or str(user_id or '系统')
         await MessageCenterService.create_business_trace(
             db,

@@ -1,9 +1,10 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.user_do import SysUser
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderPageQueryModel
@@ -17,6 +18,16 @@ class PurchaseOrderDao:
 
     @classmethod
     async def get_purchase_order_by_id(cls, db: AsyncSession, purchase_order_id: int) -> dict[str, Any] | None:
+        delay_summary = (
+            select(
+                PurchaseOrderDetail.order_id.label('order_id'),
+                func.max(PurchaseOrderDetail.latest_expected_date).label('latest_expected_date'),
+                func.max(PurchaseOrderDetail.delay_flag).label('delay_flag'),
+            )
+            .where(PurchaseOrderDetail.order_id == purchase_order_id)
+            .group_by(PurchaseOrderDetail.order_id)
+            .subquery()
+        )
         result = await db.execute(
             select(
                 PurchaseOrder.id,
@@ -31,10 +42,19 @@ class PurchaseOrderDao:
                 PurchaseOrder.mold_no,
                 PurchaseOrder.partner_id,
                 PurchaseOrder.partner_name,
+                PurchaseOrder.receive_mode,
+                PurchaseOrder.receive_party_type,
+                PurchaseOrder.receive_party_id,
+                PurchaseOrder.receive_party_name,
                 PurchaseOrder.contact_person,
                 PurchaseOrder.contact_phone,
                 PurchaseOrder.total_amount,
                 PurchaseOrder.status,
+                PurchaseOrder.supplier_confirm_status,
+                PurchaseOrder.supplier_confirm_time,
+                PurchaseOrder.supplier_confirm_user_id,
+                PurchaseOrder.supplier_confirm_user_name,
+                PurchaseOrder.supplier_confirm_remark,
                 PurchaseOrder.order_date,
                 PurchaseOrder.expected_date,
                 PurchaseOrder.payment_status,
@@ -42,6 +62,8 @@ class PurchaseOrderDao:
                 PurchaseOrder.buyer_id,
                 PurchaseOrder.buyer_name,
                 SysUser.phonenumber.label('buyer_phone'),
+                delay_summary.c.latest_expected_date,
+                delay_summary.c.delay_flag,
                 PurchaseOrder.remark,
                 PurchaseOrder.created_at,
                 PurchaseOrder.updated_at,
@@ -50,6 +72,7 @@ class PurchaseOrderDao:
                 PurchaseOrder.updated_by,
             )
             .outerjoin(SysUser, PurchaseOrder.buyer_id == SysUser.user_id)
+            .outerjoin(delay_summary, delay_summary.c.order_id == PurchaseOrder.id)
             .where(PurchaseOrder.id == purchase_order_id)
         )
         row = result.first()
@@ -59,6 +82,15 @@ class PurchaseOrderDao:
     async def get_purchase_order_list(
         cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
+        delay_summary = (
+            select(
+                PurchaseOrderDetail.order_id.label('order_id'),
+                func.max(PurchaseOrderDetail.latest_expected_date).label('latest_expected_date'),
+                func.max(PurchaseOrderDetail.delay_flag).label('delay_flag'),
+            )
+            .group_by(PurchaseOrderDetail.order_id)
+            .subquery()
+        )
         query = (
             select(
                 PurchaseOrder.id,
@@ -73,10 +105,19 @@ class PurchaseOrderDao:
                 PurchaseOrder.mold_no,
                 PurchaseOrder.partner_id,
                 PurchaseOrder.partner_name,
+                PurchaseOrder.receive_mode,
+                PurchaseOrder.receive_party_type,
+                PurchaseOrder.receive_party_id,
+                PurchaseOrder.receive_party_name,
                 PurchaseOrder.contact_person,
                 PurchaseOrder.contact_phone,
                 PurchaseOrder.total_amount,
                 PurchaseOrder.status,
+                PurchaseOrder.supplier_confirm_status,
+                PurchaseOrder.supplier_confirm_time,
+                PurchaseOrder.supplier_confirm_user_id,
+                PurchaseOrder.supplier_confirm_user_name,
+                PurchaseOrder.supplier_confirm_remark,
                 PurchaseOrder.order_date,
                 PurchaseOrder.expected_date,
                 PurchaseOrder.payment_status,
@@ -84,6 +125,8 @@ class PurchaseOrderDao:
                 PurchaseOrder.buyer_id,
                 PurchaseOrder.buyer_name,
                 SysUser.phonenumber.label('buyer_phone'),
+                delay_summary.c.latest_expected_date,
+                delay_summary.c.delay_flag,
                 PurchaseOrder.remark,
                 PurchaseOrder.created_at,
                 PurchaseOrder.updated_at,
@@ -92,9 +135,17 @@ class PurchaseOrderDao:
                 PurchaseOrder.updated_by,
             )
             .outerjoin(SysUser, PurchaseOrder.buyer_id == SysUser.user_id)
+            .outerjoin(delay_summary, delay_summary.c.order_id == PurchaseOrder.id)
             .where(
                 PurchaseOrder.order_no.like(f'%{query_object.order_no}%') if query_object.order_no else True,
                 PurchaseOrder.partner_id == query_object.partner_id if query_object.partner_id is not None else True,
+                PurchaseOrder.receive_mode == query_object.receive_mode if query_object.receive_mode else True,
+                PurchaseOrder.receive_party_id == query_object.receive_party_id
+                if query_object.receive_party_id is not None
+                else True,
+                PurchaseOrder.supplier_confirm_status == query_object.supplier_confirm_status
+                if query_object.supplier_confirm_status is not None
+                else True,
                 PurchaseOrder.status == query_object.status if query_object.status is not None else True,
                 PurchaseOrder.buyer_id == query_object.buyer_id if query_object.buyer_id is not None else True,
                 PurchaseOrder.is_deleted == 0,

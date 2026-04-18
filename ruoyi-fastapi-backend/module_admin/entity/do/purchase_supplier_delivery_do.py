@@ -1,0 +1,55 @@
+from datetime import datetime
+
+from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String, Text
+
+from config.database import Base
+
+
+class PurchaseSupplierDelivery(Base):
+    """Supplier shipment to company warehouse."""
+
+    __tablename__ = 'purchase_supplier_delivery'
+    __table_args__ = {'comment': 'purchase supplier delivery'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='primary key')
+    delivery_no = Column(String(50), nullable=False, unique=True, comment='delivery no')
+    purchase_order_id = Column(BigInteger, nullable=False, comment='purchase order id')
+    purchase_order_no = Column(String(50), nullable=True, comment='purchase order no')
+    partner_id = Column(BigInteger, nullable=False, comment='supplier partner id')
+    partner_name = Column(String(200), nullable=True, comment='supplier partner name')
+    delivery_qty = Column(Numeric(10, 3), nullable=True, default=0, comment='delivery quantity')
+    received_qty = Column(Numeric(10, 3), nullable=True, default=0, comment='received quantity')
+    logistics_no = Column(String(100), nullable=True, comment='logistics no')
+    delivery_time = Column(DateTime, nullable=True, comment='delivery time')
+    expected_arrival_time = Column(DateTime, nullable=True, comment='expected arrival time')
+    status = Column(String(30), nullable=True, default='shipping', comment='shipping/partial_received/received/cancelled')
+    remark = Column(Text, nullable=True, comment='remark')
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
+    updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment='updated at')
+    is_deleted = Column(SmallInteger, nullable=True, default=0, comment='soft delete flag')
+    created_by = Column(BigInteger, nullable=True, comment='created by')
+    updated_by = Column(BigInteger, nullable=True, comment='updated by')
+
+
+class PurchaseSupplierDeliveryDetail(Base):
+    """Supplier shipment detail."""
+
+    __tablename__ = 'purchase_supplier_delivery_detail'
+    __table_args__ = {'comment': 'purchase supplier delivery detail'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='primary key')
+    delivery_id = Column(BigInteger, nullable=False, comment='delivery id')
+    delivery_no = Column(String(50), nullable=True, comment='delivery no')
+    purchase_order_id = Column(BigInteger, nullable=False, comment='purchase order id')
+    purchase_order_no = Column(String(50), nullable=True, comment='purchase order no')
+    purchase_order_detail_id = Column(BigInteger, nullable=False, comment='purchase order detail id')
+    material_id = Column(BigInteger, nullable=True, comment='material id')
+    material_no = Column(String(50), nullable=True, comment='material no')
+    material_name = Column(String(200), nullable=True, comment='material name')
+    specification = Column(String(200), nullable=True, comment='specification')
+    unit = Column(String(20), nullable=True, comment='unit')
+    delivery_qty = Column(Numeric(10, 3), nullable=True, default=0, comment='delivery quantity')
+    received_qty = Column(Numeric(10, 3), nullable=True, default=0, comment='received quantity')
+    remark = Column(String(500), nullable=True, comment='remark')
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
+    updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment='updated at')

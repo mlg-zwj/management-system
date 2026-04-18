@@ -13,6 +13,8 @@ class MaterialInboundDetailModel(BaseModel):
     order_id: int | None = Field(default=None, description='采购订单ID')
     order_no: str | None = Field(default=None, description='采购订单号')
     order_detail_id: int | None = Field(default=None, description='采购订单明细ID')
+    supplier_delivery_id: int | None = Field(default=None, description='供应商发货单ID')
+    supplier_delivery_detail_id: int | None = Field(default=None, description='供应商发货明细ID')
     bom_id: int | None = Field(default=None, description='BOM ID')
     material_id: int | None = Field(default=None, description='物料ID')
     material_no: str | None = Field(default=None, description='物料编号')
