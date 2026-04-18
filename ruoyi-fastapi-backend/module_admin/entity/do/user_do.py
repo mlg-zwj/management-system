@@ -24,6 +24,8 @@ class SysUser(Base):
     )
     user_name = Column(String(30), nullable=False, comment='用户账号')
     nick_name = Column(String(30), nullable=False, comment='用户昵称')
+    partner_id = Column(BigInteger, nullable=True, comment='绑定往来单位ID')
+    partner_name = Column(String(200), nullable=True, comment='绑定往来单位名称')
     user_type = Column(String(2), nullable=True, server_default='00', comment='用户类型（00系统用户）')
     email = Column(String(50), nullable=True, server_default="''", comment='用户邮箱')
     phonenumber = Column(String(11), nullable=True, server_default="''", comment='手机号码')

@@ -6,6 +6,7 @@ from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.vo.purchase_request_detail_vo import (
@@ -87,7 +88,7 @@ class PurchaseRequestDetailService:
                 )
                 or 0
             )
-            inbound_quantity = float(
+            warehouse_inbound_quantity = float(
                 await db.scalar(
                     select(
                         func.coalesce(
@@ -106,6 +107,20 @@ class PurchaseRequestDetailService:
                 )
                 or 0
             )
+            direct_inbound_quantity = float(
+                await db.scalar(
+                    select(func.coalesce(func.sum(PurchaseDirectDelivery.company_confirmed_qty), 0))
+                    .select_from(PurchaseDirectDelivery)
+                    .join(PurchaseOrderDetail, PurchaseDirectDelivery.purchase_order_detail_id == PurchaseOrderDetail.id)
+                    .where(
+                        PurchaseOrderDetail.request_detail_id == request_detail_id,
+                        PurchaseDirectDelivery.status == 'company_confirmed',
+                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    )
+                )
+                or 0
+            )
+            inbound_quantity = round(warehouse_inbound_quantity + direct_inbound_quantity, 3)
             request_quantity = float(purchase_request_detail.quantity or 0)
             if request_quantity > 0 and inbound_quantity >= request_quantity:
                 status = 4

@@ -47,9 +47,33 @@
       <el-table-column label="项目号" align="center" prop="projectNo" width="150" show-overflow-tooltip />
       <el-table-column label="模具号" align="center" prop="moldNo" width="150" show-overflow-tooltip />
       <el-table-column label="供应商" align="center" prop="partnerName" min-width="180" show-overflow-tooltip />
+      <el-table-column label="收货方式" align="center" prop="receiveMode" width="130">
+        <template #default="scope">
+          <el-tag v-if="scope.row.receiveMode === 'direct_to_outsource'" type="warning">直送委外</el-tag>
+          <el-tag v-else>本公司仓库</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="收货方" align="center" prop="receivePartyName" min-width="160" show-overflow-tooltip>
+        <template #default="scope">{{ scope.row.receivePartyName || "本公司" }}</template>
+      </el-table-column>
+      <el-table-column label="供应商接单" align="center" prop="supplierConfirmStatus" width="120">
+        <template #default="scope">
+          <el-tag v-if="scope.row.supplierConfirmStatus === 1" type="success">已接单</el-tag>
+          <el-tag v-else-if="scope.row.supplierConfirmStatus === 2" type="danger">已拒绝</el-tag>
+          <el-tag v-else type="warning">待接单</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="订单金额" align="center" prop="totalAmount" width="120" />
       <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
         <template #default="scope"><span>{{ parseTime(scope.row.expectedDate, '{y}-{m}-{d}') }}</span></template>
+      </el-table-column>
+      <el-table-column label="交期变化" align="center" width="150">
+        <template #default="scope">
+          <el-tag v-if="Number(scope.row.delayFlag || 0) === 1" type="danger">
+            延期至 {{ parseTime(scope.row.latestExpectedDate, "{m}-{d}") || "--" }}
+          </el-tag>
+          <span v-else>{{ scope.row.latestExpectedDate ? parseTime(scope.row.latestExpectedDate, "{y}-{m}-{d}") : "-" }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="状态" align="center" prop="status" width="100">
         <template #default="scope">
@@ -130,6 +154,21 @@
                 </el-select>
               </el-form-item>
             </el-col>
+            <el-col :xs="24" :sm="12" :lg="8">
+              <el-form-item label="收货方式" prop="receiveMode">
+                <el-select v-model="form.receiveMode" placeholder="请选择收货方式" style="width: 100%" @change="handleReceiveModeChange">
+                  <el-option label="本公司仓库" value="company_warehouse" />
+                  <el-option label="直送委外加工商" value="direct_to_outsource" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col v-if="form.receiveMode === 'direct_to_outsource'" :xs="24" :sm="12" :lg="8">
+              <el-form-item label="委外加工商" prop="receivePartyId">
+                <el-select v-model="form.receivePartyId" placeholder="请选择委外加工商" filterable style="width: 100%" @change="handleReceivePartyChange">
+                  <el-option v-for="item in outsourcerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
+                </el-select>
+              </el-form-item>
+            </el-col>
             <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="联系人" prop="contactPerson"><el-input v-model="form.contactPerson" placeholder="请输入联系人" /></el-form-item></el-col>
             <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="联系电话" prop="contactPhone"><el-input v-model="form.contactPhone" placeholder="请输入联系电话" /></el-form-item></el-col>
             <el-col :xs="24" :sm="12" :lg="8">
@@ -187,6 +226,22 @@
             <el-table-column label="数量" align="center" width="130">
               <template #default="scope"><el-input-number v-model="scope.row.quantity" :precision="3" :min="0" style="width: 100%" @change="calculateRowTotal(scope.$index)" /></template>
             </el-table-column>
+            <el-table-column label="供应商完成度" align="center" prop="supplierProgressPercent" width="120">
+              <template #default="scope">{{ Number(scope.row.supplierProgressPercent || 0) }}%</template>
+            </el-table-column>
+            <el-table-column label="供应商预计完成" align="center" prop="supplierEstFinishTime" width="150">
+              <template #default="scope">{{ parseTime(scope.row.supplierEstFinishTime, "{y}-{m}-{d}") || "-" }}</template>
+            </el-table-column>
+            <el-table-column label="最新预计到货" align="center" prop="latestExpectedDate" width="150">
+              <template #default="scope">{{ parseTime(scope.row.latestExpectedDate, "{y}-{m}-{d}") || "-" }}</template>
+            </el-table-column>
+            <el-table-column label="是否延期" align="center" prop="delayFlag" width="100">
+              <template #default="scope">
+                <el-tag v-if="Number(scope.row.delayFlag || 0) === 1" type="danger">延期</el-tag>
+                <span v-else>-</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="延期原因" align="center" prop="delayReason" min-width="160" show-overflow-tooltip />
             <el-table-column label="单价" align="center" width="130">
               <template #default="scope"><el-input-number v-model="scope.row.unitPrice" :precision="2" :min="0" style="width: 100%" @change="calculateRowTotal(scope.$index)" /></template>
             </el-table-column>
@@ -234,6 +289,7 @@ const contractOptions = ref([]);
 const projectOptions = ref([]);
 const moldOptions = ref([]);
 const partnerOptions = ref([]);
+const outsourcerOptions = ref([]);
 const materialOptions = ref([]);
 const buyerDeptOptions = ref([]);
 const buyerOptions = ref([]);
@@ -256,6 +312,13 @@ const data = reactive({
     contractId: [{ validator: (_r, v, cb) => { if (!form.value.requestId && !v) return cb(new Error("请选择合同")); cb(); }, trigger: "change" }],
     moldId: [{ validator: (_r, v, cb) => { if (!form.value.requestId && !v) return cb(new Error("请选择模具")); cb(); }, trigger: "change" }],
     partnerId: [{ required: true, message: "供应商不能为空", trigger: "change" }],
+    receivePartyId: [{
+      validator: (_r, value, cb) => {
+        if (form.value.receiveMode === "direct_to_outsource" && !value) return cb(new Error("请选择委外加工商"));
+        cb();
+      },
+      trigger: "change"
+    }],
     buyerId: [{ required: true, message: "采购员不能为空", trigger: "change" }],
     expectedDate: [{
       validator: (_r, value, cb) => {
@@ -280,7 +343,7 @@ function projectOptionLabel(item = {}) { return [item.projectNo, item.projectNam
 function moldOptionLabel(item = {}) { return [item.moldNo, item.moldName, item.projectNo].filter(Boolean).join(" - ") || `ID:${item.id}`; }
 
 function createDefaultDetail() {
-  return { id: undefined, requestDetailId: undefined, requestNo: undefined, bomId: undefined, materialId: undefined, materialNo: undefined, materialName: undefined, specification: undefined, unit: undefined, moldId: form.value.moldId, moldNo: form.value.moldNo, partId: undefined, partName: undefined, quantity: 0, unitPrice: 0, totalPrice: 0, remark: undefined };
+  return { id: undefined, requestDetailId: undefined, requestNo: undefined, bomId: undefined, materialId: undefined, materialNo: undefined, materialName: undefined, specification: undefined, unit: undefined, moldId: form.value.moldId, moldNo: form.value.moldNo, partId: undefined, partName: undefined, quantity: 0, unitPrice: 0, totalPrice: 0, supplierProgressPercent: 0, supplierEstFinishTime: undefined, latestExpectedDate: undefined, delayFlag: 0, delayReason: undefined, remark: undefined };
 }
 
 function parseDateValue(value) {
@@ -311,7 +374,15 @@ function normalizeOrderForm(source = {}) {
   return {
     id: source.id, orderNo: source.orderNo ?? source.order_no, requestId: source.requestId ?? source.request_id, requestNo: source.requestNo ?? source.request_no,
     contractId: source.contractId ?? source.contract_id, contractNo: source.contractNo ?? source.contract_no, projectId: source.projectId ?? source.project_id, projectNo: source.projectNo ?? source.project_no, moldId: source.moldId ?? source.mold_id, moldNo: source.moldNo ?? source.mold_no,
-    partnerId: source.partnerId ?? source.partner_id, partnerName: source.partnerName ?? source.partner_name, contactPerson: source.contactPerson ?? source.contact_person, contactPhone: source.contactPhone ?? source.contact_phone,
+    partnerId: source.partnerId ?? source.partner_id, partnerName: source.partnerName ?? source.partner_name,
+    receiveMode: source.receiveMode ?? source.receive_mode ?? "company_warehouse",
+    receivePartyType: source.receivePartyType ?? source.receive_party_type ?? "company",
+    receivePartyId: source.receivePartyId ?? source.receive_party_id,
+    receivePartyName: source.receivePartyName ?? source.receive_party_name,
+    supplierConfirmStatus: source.supplierConfirmStatus ?? source.supplier_confirm_status,
+    supplierConfirmTime: source.supplierConfirmTime ?? source.supplier_confirm_time,
+    supplierConfirmRemark: source.supplierConfirmRemark ?? source.supplier_confirm_remark,
+    contactPerson: source.contactPerson ?? source.contact_person, contactPhone: source.contactPhone ?? source.contact_phone,
     totalAmount: source.totalAmount ?? source.total_amount ?? 0, status: source.status, orderDate: source.orderDate ?? source.order_date, expectedDate: source.expectedDate ?? source.expected_date, paymentStatus: source.paymentStatus ?? source.payment_status, paymentAmount: source.paymentAmount ?? source.payment_amount,
     buyerDeptId: undefined, buyerId: source.buyerId ?? source.buyer_id, buyerName: source.buyerName ?? source.buyer_name, buyerPhone: source.buyerPhone ?? source.buyer_phone, remark: source.remark
   };
@@ -322,7 +393,13 @@ function normalizePurchaseOrderDetail(source = {}) {
     id: source.id, requestDetailId: source.requestDetailId ?? source.request_detail_id, requestNo: source.requestNo ?? source.request_no, bomId: source.bomId ?? source.bom_id, materialId: source.materialId ?? source.material_id,
     materialNo: source.materialNo ?? source.material_no, materialName: source.materialName ?? source.material_name, specification: source.specification, unit: source.unit, moldId: source.moldId ?? source.mold_id, moldNo: source.moldNo ?? source.mold_no,
     partId: source.partId ?? source.part_id, partName: source.partName ?? source.part_name, designChangeImpactFlag: source.designChangeImpactFlag ?? source.design_change_impact_flag ?? 0, designChangeImpactNote: source.designChangeImpactNote ?? source.design_change_impact_note,
-    quantity: Number(source.quantity ?? 0), unitPrice: Number(source.unitPrice ?? source.unit_price ?? 0), totalPrice: Number(source.totalPrice ?? source.total_price ?? 0), remark: source.remark
+    quantity: Number(source.quantity ?? 0), unitPrice: Number(source.unitPrice ?? source.unit_price ?? 0), totalPrice: Number(source.totalPrice ?? source.total_price ?? 0),
+    supplierProgressPercent: Number(source.supplierProgressPercent ?? source.supplier_progress_percent ?? 0),
+    supplierEstFinishTime: source.supplierEstFinishTime ?? source.supplier_est_finish_time,
+    latestExpectedDate: source.latestExpectedDate ?? source.latest_expected_date,
+    delayFlag: source.delayFlag ?? source.delay_flag ?? 0,
+    delayReason: source.delayReason ?? source.delay_reason,
+    remark: source.remark
   };
 }
 
@@ -376,6 +453,23 @@ function handlePartnerChange(partnerId) {
   if (!form.value.contactPhone) form.value.contactPhone = partner.contactPhone;
 }
 
+function handleReceiveModeChange(mode) {
+  if (mode !== "direct_to_outsource") {
+    form.value.receivePartyType = "company";
+    form.value.receivePartyId = undefined;
+    form.value.receivePartyName = undefined;
+    return;
+  }
+  form.value.receivePartyType = "outsourcer";
+  handleReceivePartyChange(form.value.receivePartyId);
+}
+
+function handleReceivePartyChange(partnerId) {
+  const partner = outsourcerOptions.value.find(item => item.id === partnerId);
+  form.value.receivePartyType = form.value.receiveMode === "direct_to_outsource" ? "outsourcer" : "company";
+  form.value.receivePartyName = partner?.partnerName;
+}
+
 async function handleBuyerDeptChange(deptId) {
   form.value.buyerDeptId = deptId;
   buyerOptions.value = [];
@@ -405,8 +499,13 @@ async function getContractOptions() {
 }
 
 async function getPartnerOptions() {
-  const response = await listPartner({ pageSize: 1000 });
+  const response = await listPartner({ pageSize: 1000, partnerType: 2 });
   partnerOptions.value = response.rows || [];
+}
+
+async function getOutsourcerOptions() {
+  const response = await listPartner({ pageSize: 1000, partnerType: 3 });
+  outsourcerOptions.value = response.rows || [];
 }
 
 async function getMaterialOptions() {
@@ -735,6 +834,14 @@ async function submitForm() {
   const invalidDetail = detailList.value.find(item => !item.materialId || Number(item.quantity || 0) <= 0);
   if (invalidDetail) return ElMessage.warning("请完善采购明细中的物料和数量");
   handlePartnerChange(form.value.partnerId);
+  if (form.value.receiveMode === "direct_to_outsource") {
+    handleReceivePartyChange(form.value.receivePartyId);
+  } else {
+    form.value.receiveMode = "company_warehouse";
+    form.value.receivePartyType = "company";
+    form.value.receivePartyId = undefined;
+    form.value.receivePartyName = undefined;
+  }
   const payload = { ...form.value, detailList: detailList.value.map(detail => ({ ...detail, quantity: Number(detail.quantity || 0), unitPrice: Number(detail.unitPrice || 0), totalPrice: Number(detail.totalPrice || 0) })) };
   delete payload.buyerDeptId;
   if (form.value.id !== undefined) {
@@ -749,7 +856,7 @@ async function submitForm() {
 }
 
 function reset() {
-  form.value = { id: undefined, orderNo: undefined, requestId: undefined, requestNo: undefined, contractId: undefined, contractNo: undefined, projectId: undefined, projectNo: undefined, moldId: undefined, moldNo: undefined, partnerId: undefined, partnerName: undefined, contactPerson: undefined, contactPhone: undefined, totalAmount: 0, status: 0, orderDate: undefined, expectedDate: undefined, paymentStatus: 0, paymentAmount: 0, buyerDeptId: undefined, buyerId: undefined, buyerName: undefined, buyerPhone: undefined, remark: undefined };
+  form.value = { id: undefined, orderNo: undefined, requestId: undefined, requestNo: undefined, contractId: undefined, contractNo: undefined, projectId: undefined, projectNo: undefined, moldId: undefined, moldNo: undefined, partnerId: undefined, partnerName: undefined, receiveMode: "company_warehouse", receivePartyType: "company", receivePartyId: undefined, receivePartyName: undefined, contactPerson: undefined, contactPhone: undefined, totalAmount: 0, status: 0, orderDate: undefined, expectedDate: undefined, paymentStatus: 0, paymentAmount: 0, buyerDeptId: undefined, buyerId: undefined, buyerName: undefined, buyerPhone: undefined, remark: undefined };
   buyerOptions.value = [];
   projectOptions.value = [];
   moldOptions.value = [];
@@ -781,7 +888,7 @@ function cancel() {
 }
 
 onMounted(async () => {
-  await Promise.all([getCurrentBuyerInfo(), getContractOptions(), getPartnerOptions(), getMaterialOptions(), loadBuyerDeptOptions()]);
+  await Promise.all([getCurrentBuyerInfo(), getContractOptions(), getPartnerOptions(), getOutsourcerOptions(), getMaterialOptions(), loadBuyerDeptOptions()]);
   getList();
   if (route.query.fromRequest === "1") {
     if (route.query.requestIds) {

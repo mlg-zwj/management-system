@@ -17,6 +17,7 @@ from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -95,7 +96,62 @@ class PurchaseOrderService:
                 metrics_by_detail_id[order_detail_id] = {
                     'received_quantity': round(float(row.get('received_quantity') or 0), 3),
                     'occupied_quantity': round(float(row.get('occupied_quantity') or 0), 3),
+                    'warehouse_received_quantity': round(float(row.get('received_quantity') or 0), 3),
                 }
+
+            direct_metrics_result = await db.execute(
+                select(
+                    PurchaseDirectDelivery.purchase_order_detail_id.label('order_detail_id'),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    and_(
+                                        PurchaseDirectDelivery.status == 'company_confirmed',
+                                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                                    ),
+                                    PurchaseDirectDelivery.company_confirmed_qty,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ).label('direct_received_quantity'),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    and_(
+                                        PurchaseDirectDelivery.status != 'cancelled',
+                                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                                    ),
+                                    PurchaseDirectDelivery.delivery_qty,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ).label('direct_occupied_quantity'),
+                )
+                .select_from(PurchaseDirectDelivery)
+                .where(PurchaseDirectDelivery.purchase_order_detail_id.in_(detail_ids))
+                .group_by(PurchaseDirectDelivery.purchase_order_detail_id)
+            )
+            for row in direct_metrics_result.mappings().all():
+                order_detail_id = int(row.get('order_detail_id') or 0)
+                metrics = metrics_by_detail_id.setdefault(
+                    order_detail_id,
+                    {
+                        'received_quantity': 0,
+                        'occupied_quantity': 0,
+                        'warehouse_received_quantity': 0,
+                    },
+                )
+                direct_received_quantity = round(float(row.get('direct_received_quantity') or 0), 3)
+                direct_occupied_quantity = round(float(row.get('direct_occupied_quantity') or 0), 3)
+                metrics['direct_received_quantity'] = direct_received_quantity
+                metrics['received_quantity'] = round(float(metrics.get('received_quantity') or 0) + direct_received_quantity, 3)
+                metrics['occupied_quantity'] = round(float(metrics.get('occupied_quantity') or 0) + direct_occupied_quantity, 3)
 
         enriched_detail_list: list[PurchaseOrderDetailModel] = []
         for detail in detail_list:
@@ -103,12 +159,16 @@ class PurchaseOrderService:
             metrics = metrics_by_detail_id.get(detail_id, {})
             received_quantity = round(float(metrics.get('received_quantity', detail.inbound_quantity or 0) or 0), 3)
             occupied_quantity = round(float(metrics.get('occupied_quantity', received_quantity) or 0), 3)
+            warehouse_received_quantity = round(float(metrics.get('warehouse_received_quantity', received_quantity) or 0), 3)
+            direct_received_quantity = round(float(metrics.get('direct_received_quantity') or 0), 3)
             order_quantity = round(float(detail.quantity or 0), 3)
             remaining_quantity = round(max(order_quantity - occupied_quantity, 0), 3)
 
             detail_model = PurchaseOrderDetailModel.model_validate(detail, from_attributes=True)
             detail_model.inbound_quantity = received_quantity
             detail_model.received_quantity = received_quantity
+            detail_model.warehouse_inbound_quantity = warehouse_received_quantity
+            detail_model.direct_delivery_quantity = direct_received_quantity
             detail_model.occupied_quantity = occupied_quantity
             detail_model.remaining_quantity = remaining_quantity
             enriched_detail_list.append(detail_model)
@@ -136,6 +196,27 @@ class PurchaseOrderService:
             purchase_order.contact_person = partner.contact_name
         if not purchase_order.contact_phone:
             purchase_order.contact_phone = partner.contact_phone
+
+    @staticmethod
+    async def _fill_receive_party_snapshot(db: AsyncSession, purchase_order: PurchaseOrderModel) -> None:
+        receive_mode = purchase_order.receive_mode or 'company_warehouse'
+        purchase_order.receive_mode = receive_mode
+        if receive_mode == 'direct_to_outsource':
+            if purchase_order.receive_party_id is None:
+                raise ValueError('Direct delivery purchase order must select an outsource processor')
+            processor = await PartnerDao.get_partner_by_id(db, int(purchase_order.receive_party_id))
+            if not processor:
+                raise ValueError('Outsource processor does not exist')
+            if int(processor.partner_type or 0) != 3:
+                raise ValueError('Receive party must be an outsource processor')
+            purchase_order.receive_party_type = 'outsourcer'
+            purchase_order.receive_party_name = processor.partner_name
+            return
+
+        purchase_order.receive_mode = 'company_warehouse'
+        purchase_order.receive_party_type = 'company'
+        purchase_order.receive_party_id = None
+        purchase_order.receive_party_name = None
 
     @staticmethod
     async def _fill_request_snapshot(db: AsyncSession, purchase_order: PurchaseOrderModel) -> None:
@@ -400,7 +481,7 @@ class PurchaseOrderService:
                 )
                 or 0
             )
-            inbound_quantity = float(
+            warehouse_inbound_quantity = float(
                 await db.scalar(
                     select(
                         func.coalesce(
@@ -411,6 +492,20 @@ class PurchaseOrderService:
                 )
                 or 0
             )
+            direct_inbound_quantity = float(
+                await db.scalar(
+                    select(func.coalesce(func.sum(PurchaseDirectDelivery.company_confirmed_qty), 0))
+                    .select_from(PurchaseDirectDelivery)
+                    .join(PurchaseOrderDetail, PurchaseDirectDelivery.purchase_order_detail_id == PurchaseOrderDetail.id)
+                    .where(
+                        PurchaseOrderDetail.bom_id == bom_id,
+                        PurchaseDirectDelivery.status == 'company_confirmed',
+                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    )
+                )
+                or 0
+            )
+            inbound_quantity = round(warehouse_inbound_quantity + direct_inbound_quantity, 3)
             latest_purchase_id = await db.scalar(
                 select(func.max(PurchaseOrderDetail.order_id)).where(PurchaseOrderDetail.bom_id == bom_id)
             )
@@ -706,6 +801,7 @@ class PurchaseOrderService:
             purchase_order.order_no = await cls.generate_order_no(db)
 
         await cls._fill_partner_snapshot(db, purchase_order)
+        await cls._fill_receive_party_snapshot(db, purchase_order)
         is_direct_order = purchase_order.request_id is None and not cls._has_request_detail_binding(purchase_order)
         if is_direct_order:
             await cls._validate_direct_order_relation(db, purchase_order)
@@ -837,6 +933,7 @@ class PurchaseOrderService:
     @classmethod
     async def edit_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> None:
         await cls._fill_partner_snapshot(db, purchase_order)
+        await cls._fill_receive_party_snapshot(db, purchase_order)
         is_direct_order = purchase_order.request_id is None and not cls._has_request_detail_binding(purchase_order)
         if is_direct_order:
             await cls._validate_direct_order_relation(db, purchase_order)
@@ -897,6 +994,7 @@ class PurchaseOrderService:
         update_dict = {
             'id': purchase_order_id,
             'status': 1,
+            'supplier_confirm_status': 0,
             'updated_at': datetime.now(),
         }
         if purchase_order.get('order_date') is None:

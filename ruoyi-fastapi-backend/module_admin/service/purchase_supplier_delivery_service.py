@@ -1,0 +1,449 @@
+from datetime import datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from common.vo import PageModel
+from module_admin.dao.material_inbound_dao import MaterialInboundDao
+from module_admin.dao.purchase_order_dao import PurchaseOrderDao
+from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
+from module_admin.dao.purchase_supplier_delivery_dao import (
+    PurchaseSupplierDeliveryDao,
+    PurchaseSupplierDeliveryDetailDao,
+)
+from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_supplier_delivery_do import (
+    PurchaseSupplierDelivery,
+    PurchaseSupplierDeliveryDetail,
+)
+from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
+from module_admin.entity.vo.material_inbound_vo import MaterialInboundModel, MaterialInboundPageQueryModel
+from module_admin.entity.vo.purchase_order_vo import PurchaseOrderPageQueryModel
+from module_admin.entity.vo.purchase_supplier_delivery_vo import (
+    DeletePurchaseSupplierDeliveryModel,
+    PurchaseSupplierDeliveryDetailModel,
+    PurchaseSupplierDeliveryModel,
+    PurchaseSupplierDeliveryPageQueryModel,
+    SupplierOrderConfirmModel,
+    SupplierOrderProgressModel,
+)
+
+
+class PurchaseSupplierDeliveryService:
+    """Supplier-side order acceptance, progress, shipment, and inbound visibility."""
+
+    SHIPPING = 'shipping'
+    PARTIAL_RECEIVED = 'partial_received'
+    RECEIVED = 'received'
+    CANCELLED = 'cancelled'
+
+    @staticmethod
+    def require_supplier_partner_id(partner_id: int | None) -> int:
+        if partner_id is None:
+            raise ValueError('当前账号未绑定物料供应商，不能使用供应商端功能')
+        return int(partner_id)
+
+    @classmethod
+    async def generate_delivery_no(cls, db: AsyncSession) -> str:
+        today = datetime.now().strftime('%Y%m%d')
+        prefix = f'PSD{today}'
+        max_no = await db.scalar(
+            select(func.max(PurchaseSupplierDelivery.delivery_no)).where(PurchaseSupplierDelivery.delivery_no.like(f'{prefix}%'))
+        )
+        sequence = 1
+        if max_no and len(max_no) >= len(prefix) + 4:
+            try:
+                sequence = int(max_no[-4:]) + 1
+            except ValueError:
+                sequence = 1
+        return f'{prefix}{sequence:04d}'
+
+    @staticmethod
+    async def _get_order_for_partner(db: AsyncSession, order_id: int, partner_id: int) -> dict:
+        purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
+        if not purchase_order:
+            raise ValueError('采购订单不存在')
+        if int(purchase_order.get('partner_id') or 0) != int(partner_id):
+            raise ValueError('无权访问该采购订单')
+        return purchase_order
+
+    @classmethod
+    async def get_supplier_order_list_services(
+        cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, partner_id: int, is_page: bool = False
+    ) -> PageModel:
+        query_object.partner_id = partner_id
+        return await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
+
+    @classmethod
+    async def get_supplier_order_detail_services(cls, db: AsyncSession, order_id: int, partner_id: int) -> dict:
+        purchase_order = await cls._get_order_for_partner(db, order_id, partner_id)
+        detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, order_id)
+        purchase_order['detail_list'] = detail_list
+        return purchase_order
+
+    @classmethod
+    async def accept_supplier_order_services(
+        cls,
+        db: AsyncSession,
+        order_id: int,
+        partner_id: int,
+        confirm_info: SupplierOrderConfirmModel,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> None:
+        purchase_order = await cls._get_order_for_partner(db, order_id, partner_id)
+        if int(purchase_order.get('status') or 0) == 4:
+            raise ValueError('采购订单已取消，供应商不能接单')
+        update_dict = {
+            'id': order_id,
+            'supplier_confirm_status': 1,
+            'supplier_confirm_time': datetime.now(),
+            'supplier_confirm_user_id': user_id,
+            'supplier_confirm_user_name': user_name,
+            'supplier_confirm_remark': confirm_info.remark,
+            'updated_at': datetime.now(),
+            'updated_by': user_id,
+        }
+        if int(purchase_order.get('status') or 0) == 0:
+            update_dict['status'] = 1
+        await PurchaseOrderDao.edit_purchase_order_dao(
+            db,
+            update_dict,
+        )
+        await db.commit()
+
+    @classmethod
+    async def reject_supplier_order_services(
+        cls,
+        db: AsyncSession,
+        order_id: int,
+        partner_id: int,
+        confirm_info: SupplierOrderConfirmModel,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> None:
+        await cls._get_order_for_partner(db, order_id, partner_id)
+        await PurchaseOrderDao.edit_purchase_order_dao(
+            db,
+            {
+                'id': order_id,
+                'supplier_confirm_status': 2,
+                'supplier_confirm_time': datetime.now(),
+                'supplier_confirm_user_id': user_id,
+                'supplier_confirm_user_name': user_name,
+                'supplier_confirm_remark': confirm_info.remark,
+                'updated_at': datetime.now(),
+                'updated_by': user_id,
+            },
+        )
+        await db.commit()
+
+    @classmethod
+    async def update_supplier_progress_services(
+        cls,
+        db: AsyncSession,
+        order_detail_id: int,
+        partner_id: int,
+        progress_info: SupplierOrderProgressModel,
+        user_id: int | None,
+    ) -> None:
+        order_detail = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(db, order_detail_id)
+        if not order_detail or order_detail.order_id is None:
+            raise ValueError('采购订单明细不存在')
+        purchase_order = await cls._get_order_for_partner(db, int(order_detail.order_id), partner_id)
+
+        latest_expected_date = progress_info.latest_expected_date
+        order_expected_date = purchase_order.get('expected_date')
+        delay_flag = 0
+        if latest_expected_date and order_expected_date and latest_expected_date > order_expected_date:
+            delay_flag = 1
+
+        update_dict = {
+            'id': order_detail_id,
+            'updated_at': datetime.now(),
+            'supplier_progress_percent': progress_info.supplier_progress_percent,
+            'supplier_est_finish_time': progress_info.supplier_est_finish_time,
+            'latest_expected_date': latest_expected_date,
+            'delay_flag': delay_flag,
+            'delay_reason': progress_info.delay_reason if delay_flag else None,
+            'remark': progress_info.remark if progress_info.remark is not None else order_detail.remark,
+        }
+        await PurchaseOrderDetailDao.edit_purchase_order_detail_dao(
+            db,
+            {key: value for key, value in update_dict.items() if value is not None},
+        )
+        await db.commit()
+
+    @classmethod
+    async def _get_delivered_quantity(cls, db: AsyncSession, order_detail_id: int, exclude_delivery_id: int | None = None) -> float:
+        return float(
+            await db.scalar(
+                select(func.coalesce(func.sum(PurchaseSupplierDeliveryDetail.delivery_qty), 0))
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+                .where(
+                    PurchaseSupplierDeliveryDetail.purchase_order_detail_id == order_detail_id,
+                    PurchaseSupplierDelivery.status != cls.CANCELLED,
+                    PurchaseSupplierDelivery.id != exclude_delivery_id if exclude_delivery_id is not None else True,
+                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
+                )
+            )
+            or 0
+        )
+
+    @classmethod
+    async def _fill_delivery_detail_snapshot(
+        cls,
+        db: AsyncSession,
+        delivery: PurchaseSupplierDeliveryModel,
+        detail: PurchaseSupplierDeliveryDetailModel,
+        purchase_order: dict,
+    ) -> PurchaseOrderDetail:
+        if detail.purchase_order_detail_id is None:
+            raise ValueError('发货明细必须选择采购订单明细')
+        order_detail = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(db, int(detail.purchase_order_detail_id))
+        if not order_detail:
+            raise ValueError('采购订单明细不存在')
+        if int(order_detail.order_id or 0) != int(delivery.purchase_order_id or 0):
+            raise ValueError('发货明细不属于当前采购订单')
+
+        delivery_qty = float(detail.delivery_qty or 0)
+        if delivery_qty <= 0:
+            raise ValueError('发货数量必须大于0')
+        delivered_qty = await cls._get_delivered_quantity(db, int(order_detail.id))
+        order_qty = float(order_detail.quantity or 0)
+        available_qty = max(order_qty - delivered_qty, 0)
+        if delivery_qty > available_qty:
+            material_name = order_detail.material_name or order_detail.material_no or order_detail.id
+            raise ValueError(f'物料[{material_name}]本次发货数量不能超过剩余可发数量 {available_qty:g}')
+
+        detail.purchase_order_id = int(delivery.purchase_order_id)
+        detail.purchase_order_no = purchase_order.get('order_no')
+        detail.material_id = order_detail.material_id
+        detail.material_no = order_detail.material_no
+        detail.material_name = order_detail.material_name
+        detail.specification = order_detail.specification
+        detail.unit = order_detail.unit
+        detail.received_qty = 0
+        return order_detail
+
+    @classmethod
+    async def add_delivery_services(
+        cls,
+        db: AsyncSession,
+        delivery: PurchaseSupplierDeliveryModel,
+        partner_id: int,
+        user_id: int | None,
+    ) -> PurchaseSupplierDelivery:
+        if delivery.purchase_order_id is None:
+            raise ValueError('发货单必须选择采购订单')
+        detail_list = delivery.detail_list or []
+        if not detail_list:
+            raise ValueError('发货单至少需要一条明细')
+
+        purchase_order = await cls._get_order_for_partner(db, int(delivery.purchase_order_id), partner_id)
+        if int(purchase_order.get('status') or 0) == 4:
+            raise ValueError('采购订单已取消，不能发货')
+        if int(purchase_order.get('supplier_confirm_status') or 0) != 1:
+            raise ValueError('供应商未确认接单，不能发货')
+
+        delivery.purchase_order_no = purchase_order.get('order_no')
+        delivery.partner_id = partner_id
+        delivery.partner_name = purchase_order.get('partner_name')
+        delivery.delivery_no = delivery.delivery_no or await cls.generate_delivery_no(db)
+        delivery.delivery_time = delivery.delivery_time or datetime.now()
+        delivery.status = cls.SHIPPING
+        delivery.received_qty = 0
+        delivery.is_deleted = 0
+        delivery.created_by = user_id
+
+        total_qty = 0.0
+        for detail in detail_list:
+            await cls._fill_delivery_detail_snapshot(db, delivery, detail, purchase_order)
+            total_qty += float(detail.delivery_qty or 0)
+        delivery.delivery_qty = round(total_qty, 3)
+
+        db_delivery = await PurchaseSupplierDeliveryDao.add(db, delivery)
+        delivery.id = int(db_delivery.id)
+        for detail in detail_list:
+            detail.delivery_id = int(db_delivery.id)
+            detail.delivery_no = db_delivery.delivery_no
+            await PurchaseSupplierDeliveryDetailDao.add(db, detail)
+        await db.commit()
+        return db_delivery
+
+    @classmethod
+    async def get_delivery_list_services(
+        cls,
+        db: AsyncSession,
+        query_object: PurchaseSupplierDeliveryPageQueryModel,
+        is_page: bool = False,
+    ) -> PageModel | list[PurchaseSupplierDeliveryModel]:
+        return await PurchaseSupplierDeliveryDao.get_list(db, query_object, is_page)
+
+    @classmethod
+    async def get_delivery_detail_services(cls, db: AsyncSession, delivery_id: int) -> PurchaseSupplierDelivery | None:
+        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+        if delivery:
+            delivery.detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
+        return delivery
+
+    @classmethod
+    async def get_supplier_delivery_detail_services(
+        cls, db: AsyncSession, delivery_id: int, partner_id: int
+    ) -> PurchaseSupplierDelivery | None:
+        delivery = await cls.get_delivery_detail_services(db, delivery_id)
+        if delivery and int(delivery.partner_id or 0) != int(partner_id):
+            raise ValueError('无权访问该发货单')
+        return delivery
+
+    @classmethod
+    async def cancel_delivery_services(cls, db: AsyncSession, delivery_id: int, partner_id: int | None, user_id: int | None) -> None:
+        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+        if not delivery:
+            raise ValueError('供应商发货单不存在')
+        if partner_id is not None and int(delivery.partner_id or 0) != int(partner_id):
+            raise ValueError('无权取消该发货单')
+        if float(delivery.received_qty or 0) > 0:
+            raise ValueError('已有入库数量的发货单不能取消')
+        await PurchaseSupplierDeliveryDao.edit(
+            db,
+            {
+                'id': delivery_id,
+                'status': cls.CANCELLED,
+                'updated_at': datetime.now(),
+                'updated_by': user_id,
+            },
+        )
+        await db.commit()
+
+    @classmethod
+    async def delete_delivery_services(cls, db: AsyncSession, delete_delivery: DeletePurchaseSupplierDeliveryModel) -> None:
+        delivery_ids = [int(item) for item in delete_delivery.ids.split(',') if item]
+        for delivery_id in delivery_ids:
+            delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+            if delivery and float(delivery.received_qty or 0) > 0:
+                raise ValueError('已有入库数量的发货单不能删除')
+        for delivery_id in delivery_ids:
+            await PurchaseSupplierDeliveryDetailDao.delete_by_delivery_id(db, delivery_id)
+        await PurchaseSupplierDeliveryDao.delete(db, delivery_ids)
+        await db.commit()
+
+    @classmethod
+    async def create_inbound_from_delivery_services(
+        cls,
+        db: AsyncSession,
+        delivery_id: int,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> None:
+        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+        if not delivery:
+            raise ValueError('供应商发货单不存在')
+        if delivery.status == cls.CANCELLED:
+            raise ValueError('已取消发货单不能入库')
+        detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
+        inbound_detail_list: list[MaterialInboundDetailModel] = []
+        for detail in detail_list:
+            remaining_qty = round(float(detail.delivery_qty or 0) - float(detail.received_qty or 0), 3)
+            if remaining_qty <= 0:
+                continue
+            inbound_detail_list.append(
+                MaterialInboundDetailModel(
+                    order_id=detail.purchase_order_id,
+                    order_no=detail.purchase_order_no,
+                    order_detail_id=detail.purchase_order_detail_id,
+                    supplier_delivery_id=int(delivery.id),
+                    supplier_delivery_detail_id=int(detail.id),
+                    material_id=detail.material_id,
+                    material_no=detail.material_no,
+                    material_name=detail.material_name,
+                    specification=detail.specification,
+                    unit=detail.unit,
+                    order_quantity=detail.delivery_qty,
+                    inbound_quantity=remaining_qty,
+                    qualified_quantity=remaining_qty,
+                    unqualified_quantity=0,
+                )
+            )
+        if not inbound_detail_list:
+            raise ValueError('该发货单没有剩余可入库数量')
+
+        inbound = MaterialInboundModel(
+            order_id=delivery.purchase_order_id,
+            order_no=delivery.purchase_order_no,
+            partner_id=delivery.partner_id,
+            partner_name=delivery.partner_name,
+            inbound_type=1,
+            status=0,
+            inspect_result=1,
+            inbound_date=datetime.now(),
+            remark=f'由供应商发货单 {delivery.delivery_no} 生成',
+            created_by=user_id,
+            created_at=datetime.now(),
+            detail_list=inbound_detail_list,
+        )
+        from module_admin.service.material_inbound_service import MaterialInboundService
+
+        await MaterialInboundService.add_material_inbound_services(db, inbound, user_name)
+
+    @classmethod
+    async def sync_delivery_tracking(cls, db: AsyncSession, delivery_ids: set[int]) -> None:
+        for delivery_id in {int(item) for item in delivery_ids if item is not None}:
+            delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+            if not delivery:
+                continue
+            detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
+            total_received_qty = 0.0
+            for detail in detail_list:
+                received_qty = float(
+                    await db.scalar(
+                        select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0))
+                        .select_from(MaterialInboundDetail)
+                        .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                        .where(
+                            MaterialInboundDetail.supplier_delivery_detail_id == int(detail.id),
+                            func.coalesce(MaterialInbound.status, 0) == 1,
+                            func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                        )
+                    )
+                    or 0
+                )
+                total_received_qty += received_qty
+                await PurchaseSupplierDeliveryDetailDao.edit(
+                    db,
+                    {
+                        'id': int(detail.id),
+                        'received_qty': round(received_qty, 3),
+                        'updated_at': datetime.now(),
+                    },
+                )
+
+            delivery_qty = float(delivery.delivery_qty or 0)
+            total_received_qty = round(total_received_qty, 3)
+            if total_received_qty <= 0:
+                status = cls.SHIPPING
+            elif total_received_qty < delivery_qty:
+                status = cls.PARTIAL_RECEIVED
+            else:
+                status = cls.RECEIVED
+            if delivery.status == cls.CANCELLED:
+                status = cls.CANCELLED
+            await PurchaseSupplierDeliveryDao.edit(
+                db,
+                {
+                    'id': delivery_id,
+                    'received_qty': total_received_qty,
+                    'status': status,
+                    'updated_at': datetime.now(),
+                },
+            )
+
+    @classmethod
+    async def get_supplier_inbound_list_services(
+        cls, db: AsyncSession, query_object: MaterialInboundPageQueryModel, partner_id: int, is_page: bool = False
+    ) -> PageModel:
+        query_object.partner_id = partner_id
+        return await MaterialInboundDao.get_material_inbound_list(db, query_object, is_page)
