@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -126,10 +127,21 @@ class WorkOrderCandidateQueryModel(BaseModel):
     part_name: str | None = Field(default=None, description="Part name")
 
 
+class GenerateWorkOrderTargetModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    target_type: Literal['project', 'mold', 'part'] = Field(description="Generate target type")
+    project_no: str | None = Field(default=None, description="Project number")
+    mold_id: int | None = Field(default=None, description="Mold ID")
+    part_id: int | None = Field(default=None, description="Part ID")
+
+
 class GenerateWorkOrderModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     part_ids: list[int] = Field(default_factory=list, description="Selected part IDs")
+    targets: list[GenerateWorkOrderTargetModel] = Field(default_factory=list, description="Generate targets")
+    candidate_query: WorkOrderCandidateQueryModel | None = Field(default=None, description="Candidate filters")
 
 
 class ScheduleWritebackItemModel(BaseModel):

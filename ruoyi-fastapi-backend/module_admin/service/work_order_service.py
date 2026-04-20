@@ -289,10 +289,11 @@ class WorkOrderService:
     async def generate_work_order_services(
         cls, db: AsyncSession, generate_model: GenerateWorkOrderModel, operator_id: int | None = None
     ) -> dict:
-        if not generate_model.part_ids:
+        part_ids = await cls._resolve_generate_part_ids(db, generate_model)
+        if not part_ids:
             raise ServiceException(message='请选择需要生成工单的零件')
 
-        part_list = await PartDao.get_part_list_by_ids(db, generate_model.part_ids)
+        part_list = await PartDao.get_part_list_by_ids(db, part_ids)
         if not part_list:
             raise ServiceException(message='未找到可生成工单的零件')
         part_bom_summary_map = await WorkOrderDao.get_part_bom_summary_by_part_ids(
@@ -387,6 +388,96 @@ class WorkOrderService:
             'generatedPartCount': generated_part_count,
             'generatedWorkOrderCount': len(work_order_models),
         }
+
+    @classmethod
+    async def _resolve_generate_part_ids(
+        cls, db: AsyncSession, generate_model: GenerateWorkOrderModel
+    ) -> list[int]:
+        explicit_part_ids = cls._unique_int_list(generate_model.part_ids)
+        if explicit_part_ids:
+            return explicit_part_ids
+
+        if not generate_model.targets:
+            return []
+
+        candidate_query = generate_model.candidate_query or WorkOrderCandidateQueryModel()
+        candidate_list = await cls.get_work_order_candidate_list_services(db, candidate_query)
+        selectable_candidates = [
+            item for item in candidate_list if getattr(item, 'selectable', False) and getattr(item, 'part_id', None) is not None
+        ]
+        if not selectable_candidates:
+            return []
+
+        project_part_map: dict[str, list[int]] = {}
+        mold_part_map: dict[int, list[int]] = {}
+        selectable_part_ids: set[int] = set()
+        for item in selectable_candidates:
+            normalized_part_id = int(item.part_id)
+            selectable_part_ids.add(normalized_part_id)
+
+            project_no = (getattr(item, 'project_no', None) or '').strip()
+            if project_no:
+                project_part_map.setdefault(project_no, []).append(normalized_part_id)
+
+            mold_id = getattr(item, 'mold_id', None)
+            if mold_id is not None:
+                mold_part_map.setdefault(int(mold_id), []).append(normalized_part_id)
+
+        resolved_part_ids: list[int] = []
+        seen_part_ids: set[int] = set()
+        for target in generate_model.targets:
+            target_type = getattr(target, 'target_type', None)
+            if target_type == 'part':
+                part_id = getattr(target, 'part_id', None)
+                if part_id is None:
+                    continue
+                normalized_part_id = int(part_id)
+                if normalized_part_id not in selectable_part_ids or normalized_part_id in seen_part_ids:
+                    continue
+                seen_part_ids.add(normalized_part_id)
+                resolved_part_ids.append(normalized_part_id)
+                continue
+
+            if target_type == 'mold':
+                mold_id = getattr(target, 'mold_id', None)
+                if mold_id is None:
+                    continue
+                for part_id in mold_part_map.get(int(mold_id), []):
+                    if part_id in seen_part_ids:
+                        continue
+                    seen_part_ids.add(part_id)
+                    resolved_part_ids.append(part_id)
+                continue
+
+            if target_type == 'project':
+                project_no = (getattr(target, 'project_no', None) or '').strip()
+                if not project_no:
+                    continue
+                for part_id in project_part_map.get(project_no, []):
+                    if part_id in seen_part_ids:
+                        continue
+                    seen_part_ids.add(part_id)
+                    resolved_part_ids.append(part_id)
+
+        return resolved_part_ids
+
+    @staticmethod
+    def _unique_int_list(values: list[int] | None) -> list[int]:
+        if not values:
+            return []
+
+        result: list[int] = []
+        seen: set[int] = set()
+        for value in values:
+            try:
+                normalized_value = int(value)
+            except (TypeError, ValueError):
+                continue
+            if normalized_value in seen:
+                continue
+            seen.add(normalized_value)
+            result.append(normalized_value)
+        return result
 
     @classmethod
     async def create_repair_order_from_work_order_services(
