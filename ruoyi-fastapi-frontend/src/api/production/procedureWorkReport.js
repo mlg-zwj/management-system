@@ -23,6 +23,30 @@ export function listProcedureWorkReportOrders(query) {
   })
 }
 
+export function listDashboardOrders(query) {
+  return request({
+    url: '/scheduling/api/dashboard/orders/',
+    method: 'get',
+    params: query
+  })
+}
+
+export function runDashboardOrderAction(data) {
+  return request({
+    url: '/scheduling/api/dashboard/order-action/',
+    method: 'post',
+    data
+  })
+}
+
+export function outsourceDashboardOrder(data) {
+  return request({
+    url: '/scheduling/api/machine-schedule/outsource/',
+    method: 'post',
+    data
+  })
+}
+
 export function addProcedureWorkReport(data) {
   return request({
     url: '/production/procedureWorkReport',

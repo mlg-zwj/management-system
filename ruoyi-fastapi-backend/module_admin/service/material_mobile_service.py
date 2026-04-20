@@ -221,10 +221,11 @@ class MaterialMobileService:
 
     @classmethod
     async def get_partner_options_services(
-        cls, db: AsyncSession, query: MobileMaterialOptionQueryModel
+        cls, db: AsyncSession, query: MobileMaterialOptionQueryModel, bound_partner_id: int | None = None
     ) -> list[dict[str, Any]]:
         limit = cls._normalize_limit(query.limit, 20, 100)
         keyword = cls._clean_text(query.q).lower()
+        partner_id = int(bound_partner_id) if bound_partner_id is not None else query.partner_id
         rows = (
             await db.execute(
                 text(
@@ -238,6 +239,7 @@ class MaterialMobileService:
                     FROM partner
                     WHERE COALESCE(is_deleted, 0) = 0
                       AND COALESCE(status, 'active') = 'active'
+                      AND (:partner_id IS NULL OR id = :partner_id)
                       AND (
                             :keyword = ''
                          OR LOWER(partner_code) LIKE :keyword_like
@@ -249,6 +251,128 @@ class MaterialMobileService:
                     """
                 ),
                 {
+                    'partner_id': partner_id,
+                    'keyword': keyword,
+                    'keyword_like': f'%{keyword}%',
+                    'limit': limit,
+                },
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def get_purchase_inbound_detail_options_services(
+        cls, db: AsyncSession, query: MobileMaterialOptionQueryModel, bound_partner_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        limit = cls._normalize_limit(query.limit, 50, 200)
+        keyword = cls._clean_text(query.q).lower()
+        partner_id = int(bound_partner_id) if bound_partner_id is not None else query.partner_id
+        if partner_id is None:
+            return []
+
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    WITH inbound_metrics AS (
+                        SELECT
+                            mid.order_detail_id,
+                            COALESCE(
+                                SUM(
+                                    CASE
+                                        WHEN COALESCE(mi.status, 0) = 1
+                                         AND COALESCE(mi.is_deleted, 0) != 1
+                                        THEN mid.inbound_quantity
+                                        ELSE 0
+                                    END
+                                ),
+                                0
+                            ) AS received_quantity,
+                            COALESCE(
+                                SUM(
+                                    CASE
+                                        WHEN COALESCE(mi.status, 0) != 2
+                                         AND COALESCE(mi.is_deleted, 0) != 1
+                                        THEN mid.inbound_quantity
+                                        ELSE 0
+                                    END
+                                ),
+                                0
+                            ) AS occupied_quantity
+                        FROM material_inbound_detail mid
+                        JOIN material_inbound mi ON mi.id = mid.inbound_id
+                        WHERE mid.order_detail_id IS NOT NULL
+                        GROUP BY mid.order_detail_id
+                    ),
+                    direct_metrics AS (
+                        SELECT
+                            purchase_order_detail_id AS order_detail_id,
+                            COALESCE(
+                                SUM(
+                                    CASE
+                                        WHEN status != 'cancelled'
+                                         AND COALESCE(is_deleted, 0) != 1
+                                        THEN delivery_qty
+                                        ELSE 0
+                                    END
+                                ),
+                                0
+                            ) AS direct_occupied_quantity
+                        FROM purchase_direct_delivery
+                        GROUP BY purchase_order_detail_id
+                    )
+                    SELECT
+                        po.id AS "orderId",
+                        po.order_no AS "orderNo",
+                        po.partner_id AS "partnerId",
+                        po.partner_name AS "partnerName",
+                        po.mold_id AS "moldId",
+                        po.mold_no AS "moldNo",
+                        pod.id AS "orderDetailId",
+                        pod.material_id AS "materialId",
+                        pod.material_no AS "materialNo",
+                        pod.material_name AS "materialName",
+                        pod.specification,
+                        pod.unit,
+                        pod.quantity AS "orderQuantity",
+                        COALESCE(im.received_quantity, 0) AS "receivedQuantity",
+                        COALESCE(im.occupied_quantity, 0) + COALESCE(dm.direct_occupied_quantity, 0) AS "occupiedQuantity",
+                        GREATEST(
+                            COALESCE(pod.quantity, 0)
+                            - COALESCE(im.occupied_quantity, 0)
+                            - COALESCE(dm.direct_occupied_quantity, 0),
+                            0
+                        ) AS "remainingQuantity",
+                        pod.unit_price AS "unitPrice",
+                        pod.part_id AS "partId",
+                        pod.part_name AS "partName"
+                    FROM purchase_order_detail pod
+                    JOIN purchase_order po ON po.id = pod.order_id
+                    LEFT JOIN inbound_metrics im ON im.order_detail_id = pod.id
+                    LEFT JOIN direct_metrics dm ON dm.order_detail_id = pod.id
+                    WHERE COALESCE(po.is_deleted, 0) = 0
+                      AND po.partner_id = :partner_id
+                      AND COALESCE(po.status, 0) IN (1, 2, 3)
+                      AND GREATEST(
+                            COALESCE(pod.quantity, 0)
+                            - COALESCE(im.occupied_quantity, 0)
+                            - COALESCE(dm.direct_occupied_quantity, 0),
+                            0
+                          ) > 0
+                      AND (
+                            :keyword = ''
+                         OR LOWER(COALESCE(po.order_no, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(pod.material_no, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(pod.material_name, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(pod.specification, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(po.mold_no, '')) LIKE :keyword_like
+                      )
+                    ORDER BY po.id DESC, pod.id ASC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    'partner_id': partner_id,
                     'keyword': keyword,
                     'keyword_like': f'%{keyword}%',
                     'limit': limit,
@@ -317,7 +441,7 @@ class MaterialMobileService:
 
     @classmethod
     async def get_recent_inbound_list_services(
-        cls, db: AsyncSession, query: MobileRecentRecordQueryModel
+        cls, db: AsyncSession, query: MobileRecentRecordQueryModel, bound_partner_id: int | None = None
     ) -> list[dict[str, Any]]:
         limit = cls._normalize_limit(query.limit, 10, 50)
         rows = (
@@ -347,12 +471,13 @@ class MaterialMobileService:
                     FROM material_inbound mi
                     LEFT JOIN material_inbound_detail mid ON mid.inbound_id = mi.id
                     WHERE COALESCE(mi.is_deleted, 0) = 0
+                      AND (:partner_id IS NULL OR mi.partner_id = :partner_id)
                     GROUP BY mi.id
                     ORDER BY mi.inbound_date DESC NULLS LAST, mi.id DESC
                     LIMIT :limit
                     """
                 ),
-                {'limit': limit},
+                {'limit': limit, 'partner_id': bound_partner_id},
             )
         ).mappings().all()
         return [dict(row) for row in rows]
@@ -364,6 +489,8 @@ class MaterialMobileService:
         payload: MobileMaterialInboundSaveModel,
         user_id: int | None,
         user_name: str | None,
+        bound_partner_id: int | None = None,
+        bound_partner_name: str | None = None,
     ) -> dict[str, Any]:
         warehouse = cls._clean_text(payload.warehouse)
         if not warehouse:
@@ -372,11 +499,34 @@ class MaterialMobileService:
             raise ServiceException(message='请至少选择一条入库明细')
 
         detail_list: list[MaterialInboundDetailModel] = []
-        supplier_name = cls._clean_text(payload.partner_name)
+        is_purchase_inbound = any(item.order_detail_id is not None for item in payload.detail_list)
+        if bound_partner_id is not None and not is_purchase_inbound:
+            raise ServiceException(message='供应商账号只能按采购订单明细提交入库')
+
+        supplier_name = cls._clean_text(bound_partner_name) or cls._clean_text(payload.partner_name)
+        partner_id = int(bound_partner_id) if bound_partner_id is not None else payload.partner_id
         for item in payload.detail_list:
             quantity = float(item.inbound_quantity or 0)
             if quantity <= 0:
                 raise ServiceException(message='入库数量必须大于 0')
+            if item.order_detail_id is not None:
+                await cls._assert_order_detail_access(db, int(item.order_detail_id), bound_partner_id)
+                detail_list.append(
+                    MaterialInboundDetailModel(
+                        order_detail_id=int(item.order_detail_id),
+                        inbound_quantity=quantity,
+                        qualified_quantity=0,
+                        unqualified_quantity=0,
+                        unit_price=item.unit_price,
+                        total_price=None,
+                        inspect_result=0,
+                        remark=cls._clean_text(item.remark) or None,
+                    )
+                )
+                continue
+
+            if item.material_id is None:
+                raise ServiceException(message='入库明细缺少物料或采购订单来源')
             material = await MaterialDao.get_by_id(db, int(item.material_id))
             if not material:
                 raise ServiceException(message=f'物料不存在: {item.material_id}')
@@ -402,11 +552,11 @@ class MaterialMobileService:
             )
 
         inbound_model = MaterialInboundModel(
-            inbound_type=3,
+            inbound_type=1 if is_purchase_inbound else 3,
             status=0,
             inbound_date=cls._parse_datetime_value(payload.inbound_date),
             warehouse=warehouse,
-            partner_id=payload.partner_id,
+            partner_id=partner_id,
             partner_name=supplier_name or None,
             inspect_result=0,
             remark=cls._clean_text(payload.remark) or None,
@@ -420,6 +570,30 @@ class MaterialMobileService:
             'id': inbound_model.id,
             'recordNo': inbound_model.inbound_no,
         }
+
+    @classmethod
+    async def _assert_order_detail_access(
+        cls, db: AsyncSession, order_detail_id: int, bound_partner_id: int | None
+    ) -> None:
+        if bound_partner_id is None:
+            return
+        row = (
+            await db.execute(
+                text(
+                    """
+                    SELECT po.partner_id
+                    FROM purchase_order_detail pod
+                    JOIN purchase_order po ON po.id = pod.order_id
+                    WHERE pod.id = :order_detail_id
+                    """
+                ),
+                {'order_detail_id': order_detail_id},
+            )
+        ).mappings().first()
+        if not row:
+            raise ServiceException(message=f'采购订单明细不存在: {order_detail_id}')
+        if int(row.get('partner_id') or 0) != int(bound_partner_id):
+            raise ServiceException(message='无权选择其他供应商的采购订单明细')
 
     @classmethod
     async def get_recent_outbound_list_services(
