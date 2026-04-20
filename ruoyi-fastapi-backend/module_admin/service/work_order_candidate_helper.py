@@ -19,6 +19,7 @@ def resolve_candidate_block(
     *,
     bom_count: int,
     shortage_item_count: int,
+    simulated_plan_quantity: int | float | None = None,
     process_id: int | str | None,
     operation_count: int,
     remaining_quantity: int | float | None = None,
@@ -28,7 +29,7 @@ def resolve_candidate_block(
 ) -> tuple[bool, str | None, str | None]:
     if bom_count <= 0:
         return False, 'missing_bom', '未配置BOM'
-    if shortage_item_count > 0:
+    if shortage_item_count > 0 and float(simulated_plan_quantity or 0) <= 0:
         return False, 'material_shortage', 'BOM存在缺料'
     if process_id in (None, ''):
         return False, 'missing_process', '未配置工艺'

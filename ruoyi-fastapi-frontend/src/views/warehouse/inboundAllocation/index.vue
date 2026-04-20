@@ -54,6 +54,39 @@
       </el-col>
     </el-row>
 
+    <el-card shadow="never" class="pending-card">
+      <template #header>
+        <div class="pending-card__header">
+          <span>待分配入库明细</span>
+          <span class="pending-card__tip">按筛选条件展示可分配入库明细，点击“入库分配”即可分配到模具/BOM</span>
+        </div>
+      </template>
+
+      <el-table v-loading="pendingLoading" :data="pendingDetailList" row-key="id">
+        <el-table-column label="入库单号" align="center" prop="inboundNo" width="150" />
+        <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
+        <el-table-column label="物料名称" align="center" prop="materialName" min-width="140" :show-overflow-tooltip="true" />
+        <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
+        <el-table-column label="批次号" align="center" prop="batchNo" width="170" />
+        <el-table-column label="入库数量" align="center" prop="inboundQuantity" width="100" />
+        <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
+        <el-table-column label="未分配" align="center" prop="unallocatedQuantity" width="90" />
+        <el-table-column label="操作" align="center" width="100">
+          <template #default="scope">
+            <el-button
+              link
+              type="primary"
+              @click="openAllocateDialog(scope.row)"
+              v-hasPermi="['inbound:allocation:add']"
+              :disabled="scope.row.unallocatedQuantity <= 0"
+            >
+              入库分配
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
     <el-table v-loading="loading" :data="allocationList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="入库单号" align="center" prop="inboundNo" width="150" />
@@ -94,13 +127,21 @@
       @pagination="getList"
     />
 
-    <el-dialog title="分配入库物料到模具" v-model="allocateOpen" width="800px" append-to-body>
+    <el-dialog title="分配入库物料到模具" v-model="allocateOpen" width="1120px" class="allocation-dialog" append-to-body>
       <el-descriptions :column="2" border class="mb20">
         <el-descriptions-item label="物料编号">{{ currentDetail.materialNo }}</el-descriptions-item>
         <el-descriptions-item label="物料名称">{{ currentDetail.materialName }}</el-descriptions-item>
         <el-descriptions-item label="规格型号">{{ currentDetail.specification }}</el-descriptions-item>
         <el-descriptions-item label="入库数量">{{ currentDetail.inboundQuantity }}</el-descriptions-item>
       </el-descriptions>
+
+      <div class="allocation-toolbar">
+        <span class="allocation-toolbar__hint">可分配数量：{{ getCurrentAvailableQuantity() }}</span>
+        <div class="allocation-toolbar__actions">
+          <el-button size="small" type="primary" plain @click="handleAutoAllocateByShortage">一键按缺口分配</el-button>
+          <el-button size="small" @click="clearAllocateQuantity">清空分配数量</el-button>
+        </div>
+      </div>
 
       <el-divider content-position="left">需要该物料的模具列表</el-divider>
 
@@ -138,6 +179,7 @@
 
 <script setup name="InboundAllocation">
 import { listInboundAllocation, getMaterialRequirements, allocateToMold, delInboundAllocation } from "@/api/warehouse/inboundAllocation";
+import { listMaterialInboundDetail } from "@/api/material/inboundDetail";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
 import { useRoute } from 'vue-router';
@@ -147,10 +189,12 @@ const { proxy } = getCurrentInstance();
 const route = useRoute();
 
 const allocationList = ref([]);
+const pendingDetailList = ref([]);
 const moldRequirements = ref([]);
 const selectedMolds = ref([]);
 const allocateOpen = ref(false);
 const loading = ref(true);
+const pendingLoading = ref(false);
 const showSearch = ref(true);
 const total = ref(0);
 const ids = ref([]);
@@ -170,15 +214,97 @@ const data = reactive({
 
 const { queryParams } = toRefs(data);
 
-function getList() {
+function toNumber(value) {
+  const numeric = Number(value ?? 0);
+  return Number.isFinite(numeric) ? numeric : 0;
+}
+
+async function loadAllAllocations() {
+  const pageSize = 200;
+  let pageNum = 1;
+  let totalCount = 0;
+  const rows = [];
+  while (pageNum === 1 || rows.length < totalCount) {
+    const response = await listInboundAllocation({
+      inboundNo: queryParams.value.inboundNo,
+      materialNo: queryParams.value.materialNo,
+      pageNum,
+      pageSize
+    });
+    const pageRows = response?.rows || [];
+    totalCount = Number(response?.total ?? pageRows.length);
+    rows.push(...pageRows);
+    if (!pageRows.length || rows.length >= totalCount) {
+      break;
+    }
+    pageNum += 1;
+    if (pageNum > 50) {
+      break;
+    }
+  }
+  return rows;
+}
+
+async function getPendingDetailList() {
+  pendingLoading.value = true;
+  try {
+    const [detailResponse, allAllocations] = await Promise.all([
+      listMaterialInboundDetail({
+        pageNum: 1,
+        pageSize: 500,
+        inboundNo: queryParams.value.inboundNo,
+        materialNo: queryParams.value.materialNo
+      }),
+      loadAllAllocations()
+    ]);
+
+    const allocationMap = new Map();
+    allAllocations.forEach((item) => {
+      const detailId = Number(item?.inboundDetailId);
+      if (!Number.isInteger(detailId) || detailId <= 0) {
+        return;
+      }
+      allocationMap.set(detailId, toNumber(allocationMap.get(detailId)) + toNumber(item?.allocatedQuantity));
+    });
+
+    const moldKeyword = String(queryParams.value.moldNo || "").trim().toLowerCase();
+    pendingDetailList.value = (detailResponse?.rows || [])
+      .map((item) => {
+        const detailId = Number(item?.id);
+        const inboundQuantity = toNumber(item?.qualifiedQuantity ?? item?.inboundQuantity);
+        const allocatedQuantity = allocationMap.get(detailId) ?? 0;
+        const unallocatedQuantity = Math.max(0, inboundQuantity - allocatedQuantity);
+        return {
+          ...item,
+          inboundQuantity,
+          allocatedQuantity: Number(allocatedQuantity.toFixed(3)),
+          unallocatedQuantity: Number(unallocatedQuantity.toFixed(3))
+        };
+      })
+      .filter((item) => {
+        if (item.unallocatedQuantity <= 0) {
+          return false;
+        }
+        if (!moldKeyword) {
+          return true;
+        }
+        return String(item.moldNo || "").toLowerCase().includes(moldKeyword);
+      });
+  } finally {
+    pendingLoading.value = false;
+  }
+}
+
+async function getList() {
   loading.value = true;
-  listInboundAllocation(queryParams.value).then(response => {
+  try {
+    const response = await listInboundAllocation(queryParams.value);
     allocationList.value = response.rows;
     total.value = response.total;
+  } finally {
     loading.value = false;
-  }).catch(() => {
-    loading.value = false;
-  });
+  }
+  await getPendingDetailList();
 }
 
 function handleQuery() {
@@ -200,7 +326,54 @@ function handleMoldSelectionChange(selection) {
   selectedMolds.value = selection;
 }
 
+function getCurrentAvailableQuantity() {
+  const availableByUnallocated = toNumber(currentDetail.value?.unallocatedQuantity);
+  if (availableByUnallocated > 0) {
+    return Number(availableByUnallocated.toFixed(3));
+  }
+  return Number(toNumber(currentDetail.value?.inboundQuantity).toFixed(3));
+}
+
+function clearAllocateQuantity() {
+  moldRequirements.value = moldRequirements.value.map((item) => ({
+    ...item,
+    allocateQuantity: 0
+  }));
+  selectedMolds.value = [];
+}
+
+function handleAutoAllocateByShortage() {
+  let remaining = getCurrentAvailableQuantity();
+  if (remaining <= 0) {
+    ElMessage.warning("当前可分配数量为0，无法自动分配");
+    return;
+  }
+
+  let allocatedTotal = 0;
+  const nextRows = moldRequirements.value.map((item) => {
+    if (remaining <= 0) {
+      return {
+        ...item,
+        allocateQuantity: 0
+      };
+    }
+    const shortage = Math.max(toNumber(item.shortageQuantity), 0);
+    const allocateQuantity = Math.min(shortage, remaining);
+    remaining = Number((remaining - allocateQuantity).toFixed(3));
+    allocatedTotal += allocateQuantity;
+    return {
+      ...item,
+      allocateQuantity: Number(allocateQuantity.toFixed(3))
+    };
+  });
+
+  moldRequirements.value = nextRows;
+  selectedMolds.value = nextRows.filter((item) => toNumber(item.allocateQuantity) > 0);
+  ElMessage.success(`已按缺口自动分配 ${Number(allocatedTotal.toFixed(3))}`);
+}
+
 function openAllocateDialog(detail) {
+  selectedMolds.value = [];
   currentDetail.value = detail;
   getMaterialRequirements(detail.materialId).then(response => {
     moldRequirements.value = (response.data || []).map(item => ({
@@ -212,19 +385,19 @@ function openAllocateDialog(detail) {
 }
 
 function submitAllocate() {
-  const allocations = selectedMolds.value
-    .filter(m => m.allocateQuantity > 0)
+  const allocations = moldRequirements.value
+    .filter(m => toNumber(m.allocateQuantity) > 0)
     .map(m => ({
       mold_id: m.moldId,
       mold_no: m.moldNo,
       mold_name: m.moldName,
       bom_id: m.bomId,
       bom_no: m.bomNo,
-      quantity: m.allocateQuantity
+      quantity: toNumber(m.allocateQuantity)
     }));
 
   if (allocations.length === 0) {
-    ElMessage.warning("请选择要分配的模具并填写分配数量");
+    ElMessage.warning("请先填写分配数量");
     return;
   }
 
@@ -236,6 +409,7 @@ function submitAllocate() {
   allocateToMold(data).then(() => {
     ElMessage.success("分配成功");
     allocateOpen.value = false;
+    selectedMolds.value = [];
     getList();
   });
 }
@@ -257,11 +431,53 @@ function handleDelete(row) {
 if (typeof route.query?.moldNo === 'string' && route.query.moldNo) {
   queryParams.value.moldNo = route.query.moldNo;
 }
+if (typeof route.query?.materialNo === 'string' && route.query.materialNo) {
+  queryParams.value.materialNo = route.query.materialNo;
+}
+if (typeof route.query?.inboundNo === 'string' && route.query.inboundNo) {
+  queryParams.value.inboundNo = route.query.inboundNo;
+}
 
 getList();
 </script>
 
 <style scoped>
+.pending-card {
+  margin-bottom: 12px;
+}
+
+.pending-card__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.pending-card__tip {
+  color: #667085;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.allocation-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.allocation-toolbar__hint {
+  color: #334155;
+  font-weight: 600;
+}
+
+.allocation-toolbar__actions {
+  display: flex;
+  gap: 8px;
+}
+
 .text-danger {
   color: #f56c6c;
 }
@@ -270,5 +486,9 @@ getList();
 }
 .mb20 {
   margin-bottom: 20px;
+}
+
+.allocation-dialog :deep(.el-dialog) {
+  width: min(1120px, 95vw);
 }
 </style>

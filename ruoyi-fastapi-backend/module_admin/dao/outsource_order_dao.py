@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -89,10 +90,14 @@ class OutsourceOrderDao:
 
     @classmethod
     async def update_status_dao(cls, db: AsyncSession, outsource_order_id: int, status: int, updated_by: int) -> None:
+        update_time = datetime.now()
+        update_values = {'status': status, 'updated_by': updated_by, 'updated_at': update_time}
+        if int(status) == 3:
+            update_values['outsource_end_time'] = update_time
         await db.execute(
             update(OutsourceOrder)
             .where(OutsourceOrder.id == outsource_order_id)
-            .values(status=status, updated_by=updated_by)
+            .values(**update_values)
         )
 
 

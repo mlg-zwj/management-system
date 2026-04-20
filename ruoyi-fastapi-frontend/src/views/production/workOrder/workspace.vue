@@ -105,6 +105,11 @@
             </el-table-column>
             <el-table-column label="BOM项数" align="center" prop="bomCount" width="72" />
             <el-table-column label="剩余数量" align="center" prop="remainingQuantity" width="78" />
+            <el-table-column label="预计到货" align="center" width="118">
+              <template #default="scope">
+                <span>{{ formatCandidateExpectedArrival(scope.row) }}</span>
+              </template>
+            </el-table-column>
             <el-table-column class-name="col-generate-status" label="生成状态" align="center" width="98">
               <template #default="scope">
                 <el-tag
@@ -174,7 +179,7 @@
               <div v-for="item in detailOverviewCards" :key="item.key" class="detail-stat-card">
                 <span class="detail-stat-card__label">{{ item.label }}</span>
                 <div class="detail-stat-card__main">
-                  <strong class="detail-stat-card__value">{{ item.value }}</strong>
+                  <strong class="detail-stat-card__value" :class="detailStatValueClass(item)">{{ item.value }}</strong>
                   <span class="detail-stat-card__foot">{{ item.foot }}</span>
                 </div>
               </div>
@@ -188,7 +193,12 @@
                   <el-table-column label="物料名称" align="center" prop="materialName" min-width="130" show-overflow-tooltip />
                   <el-table-column label="需求" align="center" prop="requiredQuantity" width="90" />
                   <el-table-column label="可用" align="center" prop="availableQuantity" width="90" />
-                  <el-table-column label="缺口" align="center" prop="shortageQuantity" width="90" />
+                  <el-table-column label="缺口" align="center" prop="shortageQuantity" width="90">
+                    <template #default="scope">
+                      <el-tag v-if="isQuantityAvailable(scope.row.shortageQuantity)" type="success" effect="light">可用</el-tag>
+                      <span v-else class="shortage-quantity shortage-quantity--danger">{{ formatQuantity(scope.row.shortageQuantity) }}</span>
+                    </template>
+                  </el-table-column>
                   <el-table-column label="已到库" align="center" prop="inboundQuantity" width="90" />
                   <el-table-column label="未分配" align="center" prop="unallocatedInboundQuantity" width="90" />
                   <el-table-column label="采购在途" align="center" prop="inTransitQuantity" width="100" />
@@ -215,7 +225,12 @@
                   <el-table-column label="已到库" align="center" prop="inboundQuantity" width="90" />
                   <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
                   <el-table-column label="未分配" align="center" prop="unallocatedInboundQuantity" width="90" />
-                  <el-table-column label="缺口" align="center" prop="shortageQuantity" width="90" />
+                  <el-table-column label="缺口" align="center" prop="shortageQuantity" width="90">
+                    <template #default="scope">
+                      <el-tag v-if="isQuantityAvailable(scope.row.shortageQuantity)" type="success" effect="light">可用</el-tag>
+                      <span v-else class="shortage-quantity shortage-quantity--danger">{{ formatQuantity(scope.row.shortageQuantity) }}</span>
+                    </template>
+                  </el-table-column>
                   <el-table-column label="待补采" align="center" prop="pendingPurchaseQuantity" width="90" />
                   <el-table-column label="采购状态" align="center" prop="purchaseStatus" width="100">
                     <template #default="scope">
@@ -232,7 +247,12 @@
                 <el-table :data="inTransitPurchaseList" size="small" border max-height="280">
                   <el-table-column label="模具" align="center" prop="moldNo" min-width="110" />
                   <el-table-column label="物料名称" align="center" prop="materialName" min-width="130" show-overflow-tooltip />
-                  <el-table-column label="缺口" align="center" prop="shortageQuantity" width="90" />
+                  <el-table-column label="缺口" align="center" prop="shortageQuantity" width="90">
+                    <template #default="scope">
+                      <el-tag v-if="isQuantityAvailable(scope.row.shortageQuantity)" type="success" effect="light">可用</el-tag>
+                      <span v-else class="shortage-quantity shortage-quantity--danger">{{ formatQuantity(scope.row.shortageQuantity) }}</span>
+                    </template>
+                  </el-table-column>
                   <el-table-column label="请购量" align="center" prop="requestedQuantity" width="90" />
                   <el-table-column label="下单量" align="center" prop="orderedQuantity" width="90" />
                   <el-table-column label="已到库" align="center" prop="inboundQuantity" width="90" />
@@ -351,6 +371,16 @@ function formatDate(value) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+function formatCandidateExpectedArrival(row = {}) {
+  if (row.rowType !== 'part') {
+    return '--'
+  }
+  if (Number(row.inTransitQuantity || 0) <= 0) {
+    return '--'
+  }
+  return formatDate(row.latestExpectedDate)
+}
+
 function toNumber(value) {
   const numeric = Number(value ?? 0)
   return Number.isFinite(numeric) ? numeric : 0
@@ -365,6 +395,17 @@ function formatQuantity(value) {
 
 function formatPercent(value) {
   return `${toNumber(value).toFixed(1)}%`
+}
+
+function isQuantityAvailable(value) {
+  return toNumber(value) <= 0
+}
+
+function detailStatValueClass(item) {
+  if (item?.key !== 'shortage') {
+    return ''
+  }
+  return isQuantityAvailable(detailTotalShortageQuantity.value) ? 'is-available' : 'is-shortage'
 }
 
 function dateValueOf(value) {
@@ -1074,7 +1115,17 @@ async function submitGenerate() {
         partName: candidateQuery.value.partName || undefined,
       }
     })
-    ElMessage.success(`生成成功，共生成 ${response.data.generatedWorkOrderCount} 张工单`)
+    const generatedWorkOrderCount = Number(response?.data?.generatedWorkOrderCount || 0)
+    const partialGeneratedPartCount = Number(response?.data?.partialGeneratedPartCount || 0)
+    const skippedPartCount = Number(response?.data?.skippedPartCount || 0)
+    let successText = `生成成功，共生成 ${generatedWorkOrderCount} 张工单`
+    if (partialGeneratedPartCount > 0) {
+      successText += `，部分齐套零件 ${partialGeneratedPartCount} 个`
+    }
+    if (skippedPartCount > 0) {
+      successText += `，未生成零件 ${skippedPartCount} 个`
+    }
+    ElMessage.success(successText)
     await getCandidateList()
     await loadFocusedDetails()
   } finally {
@@ -1151,9 +1202,20 @@ onMounted(async () => {
 
 .workspace-filter-card,
 .workspace-panel {
+  --el-card-bg-color: #fff;
   border: 1px solid var(--workspace-border);
   border-radius: var(--workspace-radius);
-  box-shadow: var(--workspace-shadow);
+  box-shadow: none !important;
+  background-color: #fff !important;
+}
+
+.workspace-panel :deep(.el-card) {
+  background-color: #fff !important;
+}
+
+.workspace-panel :deep(.el-card__header),
+.workspace-panel :deep(.el-card__body) {
+  background-color: #fff !important;
 }
 
 .detail-stat-card__label {
@@ -1168,6 +1230,22 @@ onMounted(async () => {
   line-height: 1;
   font-weight: 700;
   color: #102a43;
+}
+
+.detail-stat-card__value.is-shortage {
+  color: #f56c6c;
+}
+
+.detail-stat-card__value.is-available {
+  color: #67c23a;
+}
+
+.shortage-quantity {
+  font-weight: 600;
+}
+
+.shortage-quantity--danger {
+  color: #f56c6c;
 }
 
 .workspace-filter-card {
@@ -1276,6 +1354,14 @@ onMounted(async () => {
 .workspace-primary-panel :deep(.el-table) {
   flex: 1;
   min-height: 0;
+  background-color: #fff !important;
+}
+
+.workspace-primary-panel :deep(.el-table__inner-wrapper),
+.workspace-primary-panel :deep(.el-table__header-wrapper),
+.workspace-primary-panel :deep(.el-table__body-wrapper),
+.workspace-primary-panel :deep(.el-table__empty-block) {
+  background-color: #fff !important;
 }
 
 .workspace-primary-panel :deep(.workspace-candidate-table .el-table__header-wrapper th .cell),
@@ -1355,6 +1441,23 @@ onMounted(async () => {
 
 .focus-panel :deep(.focus-descriptions .el-descriptions__label) {
   font-weight: 600;
+  background-color: #fff !important;
+}
+
+.focus-panel :deep(.focus-descriptions .el-descriptions__content) {
+  background-color: #fff !important;
+}
+
+.focus-panel :deep(.focus-descriptions .el-descriptions__table) {
+  background-color: #fff !important;
+}
+
+.focus-panel :deep(.focus-descriptions .el-descriptions__body),
+.focus-panel :deep(.focus-descriptions .el-descriptions__table tr),
+.focus-panel :deep(.focus-descriptions .el-descriptions__table td),
+.focus-panel :deep(.focus-descriptions .el-descriptions__table th),
+.focus-panel :deep(.focus-descriptions .el-descriptions__cell.is-bordered-label) {
+  background-color: #fff !important;
 }
 
 .detail-panel {
@@ -1370,6 +1473,7 @@ onMounted(async () => {
   flex-direction: column;
   min-height: 0;
   overflow: auto;
+  background-color: #fff !important;
 }
 
 .detail-stat-grid {
@@ -1382,8 +1486,15 @@ onMounted(async () => {
 .detail-stat-card {
   padding: 10px 12px;
   border-radius: 10px;
-  background: #f8fbff;
+  background: #fff;
   border: 1px solid rgba(59, 130, 246, 0.12);
+  position: relative;
+}
+
+.detail-stat-card::before,
+.detail-stat-card::after {
+  display: none !important;
+  content: none !important;
 }
 
 .detail-stat-card__main {

@@ -71,16 +71,16 @@
 
     <el-table class="work-order-table" v-loading="loading" :data="filteredWorkOrderList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="工单号" align="center" prop="orderNo" width="180" />
-      <el-table-column label="项目编号" align="center" prop="projectNo" min-width="130" show-overflow-tooltip />
-      <el-table-column label="模具编号" align="center" prop="moldNo" min-width="130" show-overflow-tooltip />
-      <el-table-column label="零件编号" align="center" prop="partNo" min-width="100" show-overflow-tooltip />
-      <el-table-column label="零件名称" align="center" prop="partName" min-width="120" show-overflow-tooltip />
-      <el-table-column label="零件数量" align="center" prop="partQuantity" width="80" />
-      <el-table-column label="计划数量" align="center" prop="planQuantity" width="80" />
-      <el-table-column label="完成数量" align="center" prop="completedQuantity" width="80" />
-      <el-table-column label="合格数量" align="center" prop="qualifiedQuantity" width="80" />
-      <el-table-column label="执行状态" align="center" prop="status" width="100">
+      <el-table-column label="工单号" align="center" prop="orderNo" min-width="136" show-overflow-tooltip />
+      <el-table-column label="项目编号" align="center" prop="projectNo" min-width="92" show-overflow-tooltip />
+      <el-table-column label="模具编号" align="center" prop="moldNo" min-width="128" show-overflow-tooltip />
+      <el-table-column label="零件编号" align="center" prop="partNo" min-width="78" show-overflow-tooltip />
+      <el-table-column label="零件名称" align="center" prop="partName" min-width="92" show-overflow-tooltip />
+      <el-table-column label="零件数量" align="center" prop="partQuantity" width="88" />
+      <el-table-column label="计划数量" align="center" prop="planQuantity" width="88" />
+      <el-table-column label="完成数量" align="center" prop="completedQuantity" width="88" />
+      <el-table-column label="合格数量" align="center" prop="qualifiedQuantity" width="88" />
+      <el-table-column label="执行状态" align="center" prop="status" min-width="86">
         <template #default="scope">
           <el-tag v-if="scope.row.status === 0" type="info">待开工</el-tag>
           <el-tag v-else-if="scope.row.status === 1" type="primary">进行中</el-tag>
@@ -91,7 +91,7 @@
           <el-tag v-else type="info">未设置</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="异常状态" align="center" prop="abnormalStatus" width="100">
+      <el-table-column label="异常状态" align="center" prop="abnormalStatus" min-width="86">
         <template #default="scope">
           <el-tag v-if="scope.row.abnormalStatus === 1" type="danger">异常挂起</el-tag>
           <el-tag v-else-if="scope.row.abnormalStatus === 2" type="warning">返工中</el-tag>
@@ -100,13 +100,18 @@
           <el-tag v-else type="success">正常</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="整修单号" align="center" prop="repairOrderNo" width="140" />
-      <el-table-column label="实际开始" align="center" prop="actualStartTime" width="160">
+      <el-table-column label="整修单号" align="center" prop="repairOrderNo" min-width="104" show-overflow-tooltip />
+      <el-table-column label="计划开始" align="center" min-width="132">
+        <template #default="scope">
+          <span>{{ formatDateTime(resolvePlanStartTime(scope.row)) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="实际开始" align="center" prop="actualStartTime" min-width="132">
         <template #default="scope">
           <span>{{ parseTime(scope.row.actualStartTime) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="实际结束" align="center" prop="actualEndTime" width="160">
+      <el-table-column label="实际结束" align="center" prop="actualEndTime" min-width="132">
         <template #default="scope">
           <span>{{ parseTime(scope.row.actualEndTime) }}</span>
         </template>
@@ -238,7 +243,7 @@
             <span v-else-if="scope.row.rowType === 'project' && !scope.row.displayProjectNo">--</span>
           </template>
         </el-table-column>
-          <el-table-column class-name="candidate-mold-no-column" label="模具编号" align="center" width="112">
+          <el-table-column class-name="candidate-mold-no-column" label="模具编号" align="center" width="128">
             <template #default="scope">
               <el-tooltip v-if="scope.row.rowType === 'mold' && scope.row.moldNo" :content="scope.row.moldNo" placement="top">
                 <span>{{ scope.row.moldNo }}</span>
@@ -287,6 +292,11 @@
               <el-tag v-else-if="Number(scope.row.shortageItemCount || 0) === 0" type="success">已满足</el-tag>
               <el-tag v-else type="danger">有缺料</el-tag>
             </template>
+          </template>
+        </el-table-column>
+        <el-table-column label="预计到货" align="center" width="118">
+          <template #default="scope">
+            <span>{{ formatCandidateExpectedArrival(scope.row) }}</span>
           </template>
         </el-table-column>
         <el-table-column class-name="candidate-generate-status-column" label="生成状态" align="center" width="102">
@@ -1101,7 +1111,17 @@ function submitGenerate() {
     targets: candidateTargets.value,
     candidateQuery: { ...candidateQuery.value }
   }).then((response) => {
-    ElMessage.success(`生成成功，共生成 ${response.data.generatedWorkOrderCount} 张工单`)
+    const generatedWorkOrderCount = Number(response?.data?.generatedWorkOrderCount || 0)
+    const partialGeneratedPartCount = Number(response?.data?.partialGeneratedPartCount || 0)
+    const skippedPartCount = Number(response?.data?.skippedPartCount || 0)
+    let successText = `生成成功，共生成 ${generatedWorkOrderCount} 张工单`
+    if (partialGeneratedPartCount > 0) {
+      successText += `，部分齐套零件 ${partialGeneratedPartCount} 个`
+    }
+    if (skippedPartCount > 0) {
+      successText += `，未生成零件 ${skippedPartCount} 个`
+    }
+    ElMessage.success(successText)
     generateOpen.value = false
     refreshWorkOrderPage()
   })
@@ -1392,6 +1412,26 @@ function formatDisplayValue(value) {
 
 function formatDateTime(value) {
   return value ? parseTime(value) : '--'
+}
+
+function resolvePlanStartTime(row = {}) {
+  if (row.planStartTime) {
+    return row.planStartTime
+  }
+  if (Number(row.inTransitQuantity || 0) > 0 && row.latestExpectedDate) {
+    return row.latestExpectedDate
+  }
+  return undefined
+}
+
+function formatCandidateExpectedArrival(row = {}) {
+  if (row.rowType !== 'part') {
+    return '--'
+  }
+  if (Number(row.inTransitQuantity || 0) <= 0) {
+    return '--'
+  }
+  return formatDateTime(row.latestExpectedDate)
 }
 
 function formatProgress(value) {
