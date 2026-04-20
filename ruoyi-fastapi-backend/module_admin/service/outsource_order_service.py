@@ -46,16 +46,23 @@ class OutsourceOrderService:
             outsource_order.order_no = await cls.generate_order_no(db)
         if outsource_order.quantity and outsource_order.unit_price:
             outsource_order.total_amount = outsource_order.quantity * outsource_order.unit_price
-        return await OutsourceOrderDao.add_outsource_order_dao(db, outsource_order)
+        result = await OutsourceOrderDao.add_outsource_order_dao(db, outsource_order)
+        await db.commit()
+        return result
 
     @classmethod
     async def edit_outsource_order_services(
         cls, db: AsyncSession, outsource_order: OutsourceOrderModel, updated_by: int
     ) -> None:
         outsource_order.updated_by = updated_by
+        save_time = outsource_order.updated_at or datetime.now()
+        outsource_order.updated_at = save_time
+        if outsource_order.status is not None and int(outsource_order.status) == 3:
+            outsource_order.outsource_end_time = save_time
         if outsource_order.quantity and outsource_order.unit_price:
             outsource_order.total_amount = outsource_order.quantity * outsource_order.unit_price
         await OutsourceOrderDao.edit_outsource_order_dao(db, outsource_order.model_dump(exclude_none=True))
+        await db.commit()
 
     @classmethod
     async def delete_outsource_order_services(
@@ -63,28 +70,30 @@ class OutsourceOrderService:
     ) -> None:
         outsource_order_ids = [int(x) for x in delete_outsource_order.ids.split(',')]
         await OutsourceOrderDao.delete_outsource_order_dao(db, outsource_order_ids)
+        await db.commit()
 
     @classmethod
     async def update_status_services(
         cls, db: AsyncSession, outsource_order_id: int, status: int, updated_by: int
     ) -> None:
         await OutsourceOrderDao.update_status_dao(db, outsource_order_id, status, updated_by)
+        await db.commit()
 
     @classmethod
     async def send_order_services(cls, db: AsyncSession, outsource_order_id: int, updated_by: int) -> None:
-        await OutsourceOrderDao.update_status_dao(db, outsource_order_id, 1, updated_by)
+        await cls.update_status_services(db, outsource_order_id, 1, updated_by)
 
     @classmethod
     async def complete_order_services(
         cls, db: AsyncSession, outsource_order_id: int, updated_by: int
     ) -> None:
-        await OutsourceOrderDao.update_status_dao(db, outsource_order_id, 3, updated_by)
+        await cls.update_status_services(db, outsource_order_id, 3, updated_by)
 
     @classmethod
     async def cancel_order_services(
         cls, db: AsyncSession, outsource_order_id: int, updated_by: int
     ) -> None:
-        await OutsourceOrderDao.update_status_dao(db, outsource_order_id, 4, updated_by)
+        await cls.update_status_services(db, outsource_order_id, 4, updated_by)
 
     @classmethod
     async def generate_order_no(cls, db: AsyncSession) -> str:
@@ -115,4 +124,6 @@ class OutsourceOrderService:
         tracking.tracking_time = datetime.now()
         if not tracking.tracker_id:
             tracking.tracker_id = created_by
-        return await OutsourceTrackingDao.add_tracking_dao(db, tracking)
+        result = await OutsourceTrackingDao.add_tracking_dao(db, tracking)
+        await db.commit()
+        return result

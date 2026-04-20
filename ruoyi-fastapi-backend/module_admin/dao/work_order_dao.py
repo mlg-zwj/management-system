@@ -9,6 +9,9 @@ from module_admin.entity.do.material_do import Material
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.do.part_do import Part
 from module_admin.entity.do.process_operation_do import ProcessOperation
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.vo.work_order_vo import (
     WorkOrderCandidateQueryModel,
@@ -114,6 +117,140 @@ class WorkOrderDao:
         return query
 
     @classmethod
+    def _purchase_order_latest_expected_subquery(cls):
+        return (
+            select(
+                PurchaseOrderDetail.bom_id.label('bom_id'),
+                func.max(PurchaseOrderDetail.latest_expected_date).label('latest_expected_date'),
+            )
+            .where(PurchaseOrderDetail.bom_id.is_not(None))
+            .group_by(PurchaseOrderDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _supplier_delivery_subquery(cls):
+        return (
+            select(
+                PurchaseOrderDetail.bom_id.label('bom_id'),
+                func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.delivery_qty, 0)), 0).label(
+                    'supplier_delivery_quantity'
+                ),
+                func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.received_qty, 0)), 0).label(
+                    'supplier_received_quantity'
+                ),
+            )
+            .join(
+                PurchaseSupplierDeliveryDetail,
+                PurchaseSupplierDeliveryDetail.purchase_order_detail_id == PurchaseOrderDetail.id,
+            )
+            .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+            .where(PurchaseOrderDetail.bom_id.is_not(None))
+            .where(func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1)
+            .where(func.coalesce(PurchaseSupplierDelivery.status, '') != 'cancelled')
+            .group_by(PurchaseOrderDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _direct_delivery_subquery(cls):
+        return (
+            select(
+                PurchaseOrderDetail.bom_id.label('bom_id'),
+                func.coalesce(func.sum(func.coalesce(PurchaseDirectDelivery.delivery_qty, 0)), 0).label(
+                    'direct_delivery_quantity'
+                ),
+                func.coalesce(func.sum(func.coalesce(PurchaseDirectDelivery.company_confirmed_qty, 0)), 0).label(
+                    'direct_confirmed_quantity'
+                ),
+            )
+            .join(PurchaseDirectDelivery, PurchaseDirectDelivery.purchase_order_detail_id == PurchaseOrderDetail.id)
+            .where(PurchaseOrderDetail.bom_id.is_not(None))
+            .where(func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1)
+            .where(func.coalesce(PurchaseDirectDelivery.status, '') != 'cancelled')
+            .group_by(PurchaseOrderDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _build_bom_transit_rows_subquery(cls):
+        order_subquery = cls._purchase_order_latest_expected_subquery()
+        supplier_delivery_subquery = cls._supplier_delivery_subquery()
+        direct_delivery_subquery = cls._direct_delivery_subquery()
+
+        supplier_in_transit_expr = func.greatest(
+            0,
+            func.coalesce(supplier_delivery_subquery.c.supplier_delivery_quantity, 0)
+            - func.coalesce(supplier_delivery_subquery.c.supplier_received_quantity, 0),
+        )
+        direct_in_transit_expr = func.greatest(
+            0,
+            func.coalesce(direct_delivery_subquery.c.direct_delivery_quantity, 0)
+            - func.coalesce(direct_delivery_subquery.c.direct_confirmed_quantity, 0),
+        )
+        return (
+            select(
+                Bom.id.label('bom_id'),
+                Bom.part_id.label('part_id'),
+                Bom.mold_id.label('mold_id'),
+                func.coalesce(order_subquery.c.latest_expected_date, Bom.expected_date).label('latest_expected_date'),
+                (supplier_in_transit_expr + direct_in_transit_expr).label('in_transit_quantity'),
+            )
+            .select_from(Bom)
+            .outerjoin(order_subquery, order_subquery.c.bom_id == Bom.id)
+            .outerjoin(supplier_delivery_subquery, supplier_delivery_subquery.c.bom_id == Bom.id)
+            .outerjoin(direct_delivery_subquery, direct_delivery_subquery.c.bom_id == Bom.id)
+            .where(Bom.is_deleted == 0)
+            .subquery()
+        )
+
+    @classmethod
+    def _build_part_transit_summary_query(cls, part_ids: list[int] | None = None):
+        transit_rows_subquery = cls._build_bom_transit_rows_subquery()
+        query = (
+            select(
+                transit_rows_subquery.c.part_id.label('part_id'),
+                func.coalesce(func.sum(func.coalesce(transit_rows_subquery.c.in_transit_quantity, 0)), 0).label(
+                    'in_transit_quantity'
+                ),
+                func.max(
+                    case(
+                        (func.coalesce(transit_rows_subquery.c.in_transit_quantity, 0) > 0, transit_rows_subquery.c.latest_expected_date),
+                        else_=None,
+                    )
+                ).label('latest_expected_date'),
+            )
+            .where(transit_rows_subquery.c.part_id.is_not(None))
+            .group_by(transit_rows_subquery.c.part_id)
+        )
+        if part_ids is not None:
+            query = query.where(transit_rows_subquery.c.part_id.in_(part_ids))
+        return query
+
+    @classmethod
+    def _build_mold_common_transit_summary_query(cls, mold_ids: list[int] | None = None):
+        transit_rows_subquery = cls._build_bom_transit_rows_subquery()
+        query = (
+            select(
+                transit_rows_subquery.c.mold_id.label('mold_id'),
+                func.coalesce(func.sum(func.coalesce(transit_rows_subquery.c.in_transit_quantity, 0)), 0).label(
+                    'in_transit_quantity'
+                ),
+                func.max(
+                    case(
+                        (func.coalesce(transit_rows_subquery.c.in_transit_quantity, 0) > 0, transit_rows_subquery.c.latest_expected_date),
+                        else_=None,
+                    )
+                ).label('latest_expected_date'),
+            )
+            .where(transit_rows_subquery.c.mold_id.is_not(None), transit_rows_subquery.c.part_id.is_(None))
+            .group_by(transit_rows_subquery.c.mold_id)
+        )
+        if mold_ids is not None:
+            query = query.where(transit_rows_subquery.c.mold_id.in_(mold_ids))
+        return query
+
+    @classmethod
     async def get_work_order_by_id(cls, db: AsyncSession, work_order_id: int) -> WorkOrder | None:
         work_order_info = (
             await db.execute(select(WorkOrder).where(WorkOrder.id == work_order_id))
@@ -143,9 +280,16 @@ class WorkOrderDao:
         cls, db: AsyncSession, query_object: WorkOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
         work_order_columns = [getattr(WorkOrder, column.name) for column in WorkOrder.__table__.columns]
+        part_transit_subquery = cls._build_part_transit_summary_query().subquery()
         query = (
-            select(*work_order_columns, Part.quantity.label('part_quantity'))
+            select(
+                *work_order_columns,
+                Part.quantity.label('part_quantity'),
+                func.coalesce(part_transit_subquery.c.in_transit_quantity, 0).label('in_transit_quantity'),
+                part_transit_subquery.c.latest_expected_date.label('latest_expected_date'),
+            )
             .outerjoin(Part, Part.id == WorkOrder.part_id)
+            .outerjoin(part_transit_subquery, part_transit_subquery.c.part_id == WorkOrder.part_id)
             .where(
                 WorkOrder.order_no.like(f'%{query_object.order_no}%') if query_object.order_no else True,
                 WorkOrder.mold_id == query_object.mold_id if query_object.mold_id is not None else True,
@@ -265,6 +409,8 @@ class WorkOrderDao:
         )
         part_bom_summary_subquery = cls._build_part_bom_summary_query().subquery()
         mold_bom_summary_subquery = cls._build_mold_bom_summary_query().subquery()
+        part_transit_subquery = cls._build_part_transit_summary_query().subquery()
+        mold_common_transit_subquery = cls._build_mold_common_transit_summary_query().subquery()
         operation_count_subquery = (
             select(
                 Part.id.label('part_id'),
@@ -327,11 +473,22 @@ class WorkOrderDao:
                     (mold_bom_summary_subquery.c.mold_id.is_not(None), literal('模具公共BOM')),
                     else_=literal('未配置BOM'),
                 ).label('bom_scope_label'),
+                case(
+                    (part_transit_subquery.c.part_id.is_not(None), func.coalesce(part_transit_subquery.c.in_transit_quantity, 0)),
+                    else_=func.coalesce(mold_common_transit_subquery.c.in_transit_quantity, 0),
+                ).label('in_transit_quantity'),
+                case(
+                    (part_transit_subquery.c.part_id.is_not(None), part_transit_subquery.c.latest_expected_date),
+                    (mold_common_transit_subquery.c.mold_id.is_not(None), mold_common_transit_subquery.c.latest_expected_date),
+                    else_=None,
+                ).label('latest_expected_date'),
             )
             .join(Mold, Mold.id == Part.mold_id)
             .outerjoin(operation_count_subquery, operation_count_subquery.c.part_id == Part.id)
             .outerjoin(part_bom_summary_subquery, part_bom_summary_subquery.c.part_id == Part.id)
             .outerjoin(mold_bom_summary_subquery, mold_bom_summary_subquery.c.mold_id == Part.mold_id)
+            .outerjoin(part_transit_subquery, part_transit_subquery.c.part_id == Part.id)
+            .outerjoin(mold_common_transit_subquery, mold_common_transit_subquery.c.mold_id == Part.mold_id)
             .where(
                 Part.is_deleted == 0,
                 Mold.is_deleted == 0,

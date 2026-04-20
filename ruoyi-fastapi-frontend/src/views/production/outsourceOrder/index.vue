@@ -149,6 +149,17 @@
               </el-select>
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="状态" prop="status">
+              <el-select v-model="form.status" placeholder="请选择状态" style="width: 100%" :disabled="form.id == undefined">
+                <el-option label="待发单" :value="0" />
+                <el-option label="已发单" :value="1" />
+                <el-option label="生产中" :value="2" />
+                <el-option label="已完成" :value="3" />
+                <el-option label="已取消" :value="4" />
+              </el-select>
+            </el-form-item>
+          </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
@@ -300,7 +311,8 @@ const data = reactive({
   },
   rules: {
     supplierId: [{ required: true, message: "供应商不能为空", trigger: "change" }],
-    quantity: [{ required: true, message: "数量不能为空", trigger: "blur" }]
+    quantity: [{ required: true, message: "数量不能为空", trigger: "blur" }],
+    status: [{ required: true, message: "状态不能为空", trigger: "change" }]
   },
   trackingRules: {
     trackingType: [{ required: true, message: "跟踪类型不能为空", trigger: "change" }]
@@ -380,6 +392,7 @@ function reset() {
     actualDeliveryDate: undefined,
     outsourceStartTime: undefined,
     outsourceEndTime: undefined,
+    status: 0,
     priority: 0,
     contactPerson: undefined,
     contactPhone: undefined,
@@ -402,7 +415,7 @@ function handleAdd() {
 
 function handleUpdate(row) {
   reset();
-  const id = row.id || ids.value;
+  const id = row?.id || ids.value;
   getOutsourceOrder(id).then(response => {
     form.value = normalizeOutsourceOrder(response);
     open.value = true;
@@ -444,7 +457,7 @@ function submitForm() {
 }
 
 function handleDelete(row) {
-  const outsourceOrderIds = row.id || ids.value;
+  const outsourceOrderIds = row?.id || ids.value;
   ElMessageBox.confirm('是否确认删除委外工单编号为"' + outsourceOrderIds + '"的数据项？', '警告', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',

@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -258,21 +258,55 @@ class WorkOrderService:
         if not candidate_rows:
             return []
 
+        part_ids = [int(item.get('partId')) for item in candidate_rows if item.get('partId') is not None]
+        mold_ids = [int(item.get('moldId')) for item in candidate_rows if item.get('moldId') is not None]
+        part_boms = await BomDao.get_boms_by_part_ids(db, part_ids)
+        common_mold_boms = await BomDao.get_common_boms_by_mold_ids(db, mold_ids)
+        part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
+        material_stock_map = await cls._build_material_stock_map(
+            db, cls._collect_material_ids(part_boms, common_mold_boms)
+        )
+
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(
             db, [item.get('partId') for item in candidate_rows if item.get('partId')]
         )
         open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
+            part_id = int(item.get('partId')) if item.get('partId') is not None else None
+            mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
+            remaining_quantity = max(int(item.get('remainingQuantity') or 0), 0)
+            selected_boms = cls._select_boms_for_part(part_id, mold_id, part_bom_map, mold_bom_map)
+            simulated_plan_quantity = cls._calculate_simulated_plan_quantity(
+                remaining_quantity=remaining_quantity,
+                selected_boms=selected_boms,
+                material_stock_map=material_stock_map,
+            )
             selectable, block_code, block_reason = resolve_candidate_block(
                 bom_count=int(item.get('bomCount') or 0),
                 shortage_item_count=int(item.get('shortageItemCount') or 0),
+                simulated_plan_quantity=simulated_plan_quantity,
                 process_id=item.get('processId'),
                 operation_count=int(item.get('operationCount') or 0),
-                remaining_quantity=int(item.get('remainingQuantity') or 0),
-                part_id=item.get('partId'),
+                remaining_quantity=remaining_quantity,
+                part_id=part_id,
                 open_part_ids=open_part_ids,
             )
+            if selectable and remaining_quantity > 0 and simulated_plan_quantity <= 0:
+                selectable = False
+                block_code = 'material_shortage'
+                block_reason = '当前库存不足，无法生成'
+            simulated_block_reason = None
+            if remaining_quantity > 0:
+                if simulated_plan_quantity <= 0:
+                    simulated_block_reason = '当前库存不足，无法生成'
+                elif simulated_plan_quantity < remaining_quantity:
+                    simulated_block_reason = (
+                        f'部分齐套：可生成{simulated_plan_quantity}个，'
+                        f'剩余{remaining_quantity - simulated_plan_quantity}个待齐套'
+                    )
+            if selectable and not block_reason and simulated_block_reason:
+                block_reason = simulated_block_reason
             result.append(
                 WorkOrderCandidateModel.model_validate(
                     {
@@ -280,6 +314,9 @@ class WorkOrderService:
                         'selectable': selectable,
                         'blockCode': block_code,
                         'blockReason': block_reason,
+                        'simulatedPlanQuantity': simulated_plan_quantity,
+                        'simulatedSelectable': simulated_plan_quantity > 0,
+                        'simulatedBlockReason': simulated_block_reason,
                     }
                 )
             )
@@ -302,6 +339,19 @@ class WorkOrderService:
         mold_bom_summary_map = await WorkOrderDao.get_mold_bom_summary_by_mold_ids(
             db, [int(part.mold_id) for part in part_list if part.mold_id is not None]
         )
+        mold_ids = [int(part.mold_id) for part in part_list if part.mold_id is not None]
+        mold_map = {
+            int(mold.id): mold
+            for mold in await MoldDao.get_mold_list_by_ids(db, mold_ids)
+            if mold.id is not None
+        }
+        part_boms = await BomDao.get_boms_by_part_ids(db, [int(part.id) for part in part_list if part.id is not None])
+        common_mold_boms = await BomDao.get_common_boms_by_mold_ids(db, mold_ids)
+        part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
+        material_stock_map = await cls._build_material_stock_map(
+            db, cls._collect_material_ids(part_boms, common_mold_boms)
+        )
+        available_material_stock_map = {material_id: quantity for material_id, quantity in material_stock_map.items()}
 
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
         open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
@@ -310,11 +360,185 @@ class WorkOrderService:
             raise ServiceException(message=f'以下零件已存在未关闭工单：{",".join(duplicated_parts)}')
 
         work_order_models: list[WorkOrderModel] = []
+        generated_details: list[dict[str, Any]] = []
+        skipped_details: list[dict[str, Any]] = []
+        material_consumed_map: dict[int, Decimal] = {}
+        consumed_common_mold_ids: set[int] = set()
+        process_operations_cache: dict[int, list] = {}
+
+        sorted_parts = cls._sort_parts_for_generation(part_list, mold_map)
         date_prefix = datetime.now().strftime('%Y%m%d')
         current_seq = await WorkOrderDao.count_today_work_orders(db, date_prefix)
         generated_part_count = 0
 
-        for part in part_list:
+        for part in sorted_parts:
+            part_id = int(part.id) if part.id is not None else None
+            mold_id = int(part.mold_id) if part.mold_id is not None else None
+            if not part.process_id:
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'reason': '未绑定工艺',
+                    }
+                )
+                continue
+            try:
+                process_id = int(part.process_id)
+            except (TypeError, ValueError):
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'reason': '工艺配置无效',
+                    }
+                )
+                continue
+
+            bom_summary = resolve_effective_bom_summary(
+                part_id,
+                mold_id,
+                part_bom_summary_map,
+                mold_bom_summary_map,
+            )
+            if not bom_summary or int(bom_summary.get('bom_count') or 0) <= 0:
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'reason': '未配置有效BOM',
+                    }
+                )
+                continue
+
+            mold = mold_map.get(mold_id) if mold_id is not None else None
+            if not mold:
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'reason': '未关联有效模具',
+                    }
+                )
+                continue
+            process_operations = process_operations_cache.get(process_id)
+            if process_operations is None:
+                process_operations = await ProcessDao.get_process_operations(db, process_id)
+                process_operations_cache[process_id] = process_operations
+            if not process_operations:
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'reason': '工艺未配置工序',
+                    }
+                )
+                continue
+
+            remaining_quantity = max(int(part.quantity or 0) - int(part.completed_quantity or 0), 0)
+            if remaining_quantity <= 0:
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'reason': '零件已完成',
+                    }
+                )
+                continue
+
+            selected_boms = cls._select_boms_for_part(
+                part_id,
+                mold_id,
+                part_bom_map,
+                mold_bom_map,
+                consumed_common_mold_ids=consumed_common_mold_ids,
+            )
+            simulated_plan_quantity = cls._calculate_simulated_plan_quantity(
+                remaining_quantity=remaining_quantity,
+                selected_boms=selected_boms,
+                material_stock_map=available_material_stock_map,
+            )
+            if simulated_plan_quantity <= 0:
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'remainingQuantity': remaining_quantity,
+                        'reason': '物料不足，当前无法生成',
+                    }
+                )
+                continue
+
+            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
+            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
+
+            if selected_boms:
+                per_part_material_consumed = cls._calculate_material_consumption_by_plan(
+                    selected_boms=selected_boms,
+                    remaining_quantity=remaining_quantity,
+                    plan_quantity=simulated_plan_quantity,
+                )
+                for material_id, consumed_quantity in per_part_material_consumed.items():
+                    current_available = available_material_stock_map.get(material_id, Decimal('0'))
+                    next_available = current_available - consumed_quantity
+                    available_material_stock_map[material_id] = next_available if next_available > 0 else Decimal('0')
+                    material_consumed_map[material_id] = material_consumed_map.get(material_id, Decimal('0')) + consumed_quantity
+                if part_id is not None and part_id not in part_bom_map and mold_id is not None and selected_boms:
+                    consumed_common_mold_ids.add(mold_id)
+
+            generated_part_count += 1
+            current_seq += 1
+            order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
+            work_order_models.append(
+                WorkOrderModel(
+                    order_no=order_no,
+                    project_no=mold.project_no,
+                    mold_id=mold.id,
+                    mold_no=mold.mold_no,
+                    mold_name=mold.mold_name,
+                    part_id=part.id,
+                    part_no=part.part_no,
+                    part_name=part.part_name,
+                    process_id=process_id,
+                    process_name=part.process_name,
+                    plan_quantity=simulated_plan_quantity,
+                    completed_quantity=0,
+                    qualified_quantity=0,
+                    unqualified_quantity=0,
+                    status=0,
+                    priority=mold.priority or 3,
+                    plan_hours=total_plan_hours,
+                    reserve_hours=total_reserve_hours,
+                    required_end_time=mold.planned_end_time,
+                    progress=0,
+                    source_type='part_process',
+                    schedule_status=0,
+                    bom_version=bom_summary.get('bom_version'),
+                    created_by=operator_id,
+                    created_at=datetime.now(),
+                )
+            )
+            generated_details.append(
+                {
+                    'partId': part_id,
+                    'partNo': part.part_no,
+                    'partName': part.part_name,
+                    'remainingQuantity': remaining_quantity,
+                    'planQuantity': simulated_plan_quantity,
+                    'partial': simulated_plan_quantity < remaining_quantity,
+                    'pendingQuantity': max(remaining_quantity - simulated_plan_quantity, 0),
+                    'orderNo': order_no,
+                }
+            )
+
+        for part in []:  # legacy no-op branch
             if not part.process_id:
                 raise ServiceException(message=f'零件[{part.part_name or part.part_no}]未绑定工艺，不能生成工单')
             try:
@@ -379,14 +603,24 @@ class WorkOrderService:
             )
 
         if not work_order_models:
-            raise ServiceException(message='没有生成任何工单，请检查零件工艺配置')
+            reason_text = '、'.join(
+                sorted({item.get('reason') for item in skipped_details if item.get('reason')})
+            )
+            if reason_text:
+                raise ServiceException(message=f'没有生成任何工单：{reason_text}')
+            raise ServiceException(message='没有生成任何工单，请检查零件工艺和齐套情况')
 
-        await cls._deduct_material_stock_for_generated_work_orders(db, part_list, operator_id)
+        await cls._deduct_material_stock_by_map(db, material_consumed_map)
         await WorkOrderDao.batch_add_work_order_dao(db, work_order_models)
         await db.commit()
+        partial_generated_part_count = sum(1 for item in generated_details if item.get('partial'))
         return {
             'generatedPartCount': generated_part_count,
             'generatedWorkOrderCount': len(work_order_models),
+            'partialGeneratedPartCount': partial_generated_part_count,
+            'skippedPartCount': len(skipped_details),
+            'generatedDetails': generated_details,
+            'skippedDetails': skipped_details,
         }
 
     @classmethod
@@ -478,6 +712,164 @@ class WorkOrderService:
             seen.add(normalized_value)
             result.append(normalized_value)
         return result
+
+    @staticmethod
+    def _collect_material_ids(*bom_groups: list) -> list[int]:
+        material_ids: list[int] = []
+        for bom_group in bom_groups:
+            for bom in bom_group:
+                if getattr(bom, 'material_id', None) is None:
+                    continue
+                material_ids.append(int(bom.material_id))
+        return material_ids
+
+    @staticmethod
+    def _build_bom_maps_from_rows(part_boms: list, common_mold_boms: list) -> tuple[dict[int, list], dict[int, list]]:
+        part_bom_map: dict[int, list] = {}
+        for bom in part_boms:
+            if getattr(bom, 'part_id', None) is None or getattr(bom, 'material_id', None) is None:
+                continue
+            part_bom_map.setdefault(int(bom.part_id), []).append(bom)
+
+        mold_bom_map: dict[int, list] = {}
+        for bom in common_mold_boms:
+            if getattr(bom, 'mold_id', None) is None or getattr(bom, 'material_id', None) is None:
+                continue
+            mold_bom_map.setdefault(int(bom.mold_id), []).append(bom)
+        return part_bom_map, mold_bom_map
+
+    @classmethod
+    async def _build_material_stock_map(cls, db: AsyncSession, material_ids: list[int]) -> dict[int, Decimal]:
+        normalized_ids = cls._unique_int_list(material_ids)
+        if not normalized_ids:
+            return {}
+        materials = await MaterialDao.get_by_ids(db, normalized_ids)
+        return {
+            int(item.id): Decimal(str(item.stock_quantity or 0))
+            for item in materials
+            if item.id is not None and int(getattr(item, 'is_deleted', 0) or 0) != 1
+        }
+
+    @staticmethod
+    def _select_boms_for_part(
+        part_id: int | None,
+        mold_id: int | None,
+        part_bom_map: dict[int, list],
+        mold_bom_map: dict[int, list],
+        consumed_common_mold_ids: set[int] | None = None,
+    ) -> list:
+        selected_boms = part_bom_map.get(part_id, []) if part_id is not None else []
+        if selected_boms:
+            return selected_boms
+        if mold_id is None:
+            return []
+        if consumed_common_mold_ids is not None and mold_id in consumed_common_mold_ids:
+            return []
+        return mold_bom_map.get(mold_id, [])
+
+    @classmethod
+    def _calculate_simulated_plan_quantity(
+        cls,
+        *,
+        remaining_quantity: int,
+        selected_boms: list,
+        material_stock_map: dict[int, Decimal],
+    ) -> int:
+        if remaining_quantity <= 0:
+            return 0
+        if not selected_boms:
+            return 0
+
+        max_quantity = remaining_quantity
+        remaining_decimal = Decimal(str(remaining_quantity))
+        for bom in selected_boms:
+            if getattr(bom, 'material_id', None) is None:
+                continue
+            required_quantity = Decimal(str(getattr(bom, 'quantity', 0) or 0))
+            if required_quantity <= 0:
+                continue
+            available_quantity = material_stock_map.get(int(bom.material_id), Decimal('0'))
+            generatable = (available_quantity * remaining_decimal / required_quantity).to_integral_value(
+                rounding=ROUND_FLOOR
+            )
+            max_quantity = min(max_quantity, int(generatable))
+            if max_quantity <= 0:
+                return 0
+        return max_quantity if max_quantity > 0 else 0
+
+    @classmethod
+    def _calculate_material_consumption_by_plan(
+        cls,
+        *,
+        selected_boms: list,
+        remaining_quantity: int,
+        plan_quantity: int,
+    ) -> dict[int, Decimal]:
+        if remaining_quantity <= 0 or plan_quantity <= 0:
+            return {}
+        remaining_decimal = Decimal(str(remaining_quantity))
+        plan_decimal = Decimal(str(plan_quantity))
+
+        result: dict[int, Decimal] = {}
+        for bom in selected_boms:
+            if getattr(bom, 'material_id', None) is None:
+                continue
+            required_quantity = Decimal(str(getattr(bom, 'quantity', 0) or 0))
+            if required_quantity <= 0:
+                continue
+            consumed_quantity = (required_quantity * plan_decimal / remaining_decimal).quantize(
+                Decimal('0.001'),
+                rounding=ROUND_HALF_UP,
+            )
+            if consumed_quantity <= 0:
+                continue
+            material_id = int(bom.material_id)
+            result[material_id] = result.get(material_id, Decimal('0')) + consumed_quantity
+        return result
+
+    @staticmethod
+    def _sort_parts_for_generation(part_list: list, mold_map: dict[int, Any]) -> list:
+        def sort_key(part):
+            mold_id = int(part.mold_id) if getattr(part, 'mold_id', None) is not None else None
+            mold = mold_map.get(mold_id) if mold_id is not None else None
+            priority = int(getattr(mold, 'priority', 0) or 0)
+            planned_end_time = getattr(mold, 'planned_end_time', None)
+            part_no = getattr(part, 'part_no', None) or ''
+            part_id = int(getattr(part, 'id', 0) or 0)
+            return (-priority, planned_end_time or datetime.max, part_no, part_id)
+
+        return sorted(part_list, key=sort_key)
+
+    @classmethod
+    async def _deduct_material_stock_by_map(cls, db: AsyncSession, material_consumed_map: dict[int, Decimal]) -> None:
+        if not material_consumed_map:
+            return
+
+        material_ids = list(material_consumed_map.keys())
+        materials = await MaterialDao.get_by_ids(db, material_ids)
+        material_map = {int(item.id): item for item in materials if item.id is not None}
+
+        for material_id, deduction_quantity in material_consumed_map.items():
+            material = material_map.get(material_id)
+            if not material or int(getattr(material, 'is_deleted', 0) or 0) == 1:
+                raise ServiceException(message=f'物料ID[{material_id}]不存在，无法下达工单并扣减库存')
+            current_stock = Decimal(str(material.stock_quantity or 0))
+            if current_stock < deduction_quantity:
+                material_name = material.material_name or material.material_no or str(material_id)
+                raise ServiceException(
+                    message=f'物料[{material_name}]库存不足，当前库存{current_stock:g}，需扣减{deduction_quantity:g}'
+                )
+
+        for material_id, deduction_quantity in material_consumed_map.items():
+            material = material_map[material_id]
+            current_stock = Decimal(str(material.stock_quantity or 0))
+            await MaterialDao.edit(
+                db,
+                {
+                    'id': material_id,
+                    'stock_quantity': current_stock - deduction_quantity,
+                },
+            )
 
     @classmethod
     async def create_repair_order_from_work_order_services(

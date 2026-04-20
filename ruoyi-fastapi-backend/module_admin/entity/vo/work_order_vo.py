@@ -34,6 +34,8 @@ class WorkOrderModel(BaseModel):
     priority: int | None = Field(default=None, description="Priority")
     plan_start_time: datetime | None = Field(default=None, description="Planned start time")
     plan_end_time: datetime | None = Field(default=None, description="Planned end time")
+    latest_expected_date: datetime | None = Field(default=None, description="Latest expected arrival date")
+    in_transit_quantity: float | None = Field(default=None, description="In-transit quantity")
     actual_start_time: datetime | None = Field(default=None, description="Actual start time")
     actual_end_time: datetime | None = Field(default=None, description="Actual end time")
     plan_hours: float | None = Field(default=None, description="Planned processing hours")
@@ -114,9 +116,14 @@ class WorkOrderCandidateModel(BaseModel):
     total_shortage_quantity: float | None = Field(default=None, description="Total shortage quantity")
     bom_scope: str | None = Field(default=None, description="BOM scope")
     bom_scope_label: str | None = Field(default=None, description="BOM scope label")
+    in_transit_quantity: float | None = Field(default=None, description="In-transit quantity")
+    latest_expected_date: datetime | None = Field(default=None, description="Latest expected arrival date")
     selectable: bool | None = Field(default=None, description="Selectable")
     block_code: str | None = Field(default=None, description="Block code")
     block_reason: str | None = Field(default=None, description="Block reason")
+    simulated_plan_quantity: int | None = Field(default=None, description="Simulated generatable quantity")
+    simulated_selectable: bool | None = Field(default=None, description="Simulated selectable")
+    simulated_block_reason: str | None = Field(default=None, description="Simulated block reason")
 
 
 class WorkOrderCandidateQueryModel(BaseModel):
