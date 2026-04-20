@@ -37,7 +37,7 @@ class WorkReportService:
         now = datetime.now()
         work_report.order_no = work_order.order_no
 
-        report_type = work_report.report_type or 2
+        report_type = int(work_report.report_type or 1)
         report_quantity = Decimal(str(work_report.report_quantity or 0))
         qualified_quantity = Decimal(str(work_report.qualified_quantity or 0))
         unqualified_quantity = Decimal(str(work_report.unqualified_quantity or 0))
@@ -58,26 +58,12 @@ class WorkReportService:
         current_unqualified = Decimal(str(work_order.unqualified_quantity or 0))
         current_actual_hours = Decimal(str(work_order.actual_hours or 0))
         plan_quantity = Decimal(str(work_order.plan_quantity or 0))
-        remaining_quantity = plan_quantity - current_completed
-        if report_type in [2, 3]:
-            if plan_quantity <= 0:
-                raise ServiceException(message='计划数量必须大于0才可以报工')
-            if remaining_quantity <= 0:
-                raise ServiceException(message='当前工单已无剩余可报数量')
-            if report_quantity == 0:
-                report_quantity = remaining_quantity
-            quality_total = qualified_quantity + unqualified_quantity
-            if quality_total == 0:
-                qualified_quantity = report_quantity
-                quality_total = report_quantity
-            if report_quantity > remaining_quantity:
-                raise ServiceException(message='报工数量不能大于剩余可报数量')
-            if quality_total != report_quantity:
-                raise ServiceException(message='合格数量与不合格数量之和必须等于本次报工数量')
-            if report_type == 3 and report_quantity != remaining_quantity:
-                raise ServiceException(message='完工时，报工数量必须等于剩余可报数量')
+        remaining_finish_quantity = plan_quantity - current_completed
+        pending_quality_quantity = current_completed - current_qualified - current_unqualified
 
         if report_type == 1:
+            if int(work_order.status or 0) not in [0]:
+                raise ServiceException(message='当前工单状态不允许开工')
             work_report.start_time = now
             update_data.update(
                 {
@@ -86,6 +72,23 @@ class WorkReportService:
                 }
             )
         elif report_type == 2:
+            if int(work_order.status or 0) not in [1]:
+                raise ServiceException(message='当前工单状态不允许历史报工')
+            # 兼容历史“报工”记录，沿用旧逻辑处理，避免旧数据语义失真
+            if plan_quantity <= 0:
+                raise ServiceException(message='计划数量必须大于0才可以报工')
+            if remaining_finish_quantity <= 0:
+                raise ServiceException(message='当前工单已无剩余可报数量')
+            if report_quantity == 0:
+                report_quantity = remaining_finish_quantity
+            quality_total = qualified_quantity + unqualified_quantity
+            if quality_total == 0:
+                qualified_quantity = report_quantity
+                quality_total = report_quantity
+            if report_quantity > remaining_finish_quantity:
+                raise ServiceException(message='报工数量不能大于剩余可报数量')
+            if quality_total != report_quantity:
+                raise ServiceException(message='合格数量与不合格数量之和必须等于本次报工数量')
             new_completed_quantity = current_completed + report_quantity
             if new_completed_quantity > plan_quantity:
                 raise ServiceException(message='完成数量不能大于计划数量')
@@ -105,23 +108,64 @@ class WorkReportService:
             work_report.start_time = work_order.actual_start_time or now
             work_report.end_time = now
         elif report_type == 3:
+            if int(work_order.status or 0) not in [1]:
+                raise ServiceException(message='只有进行中的工单可以完工')
+            if plan_quantity <= 0:
+                raise ServiceException(message='计划数量必须大于0才可以完工')
+            if remaining_finish_quantity <= 0:
+                raise ServiceException(message='当前工单已无剩余可完工数量')
+            if report_quantity < 0:
+                raise ServiceException(message='完工数量不能小于0')
+            if report_quantity > remaining_finish_quantity:
+                raise ServiceException(message='完工数量不能大于剩余待完工数量')
+            # 新口径中，完工只负责登记加工完成数量，不再录入质检结果
+            work_report.qualified_quantity = 0
+            work_report.unqualified_quantity = 0
             new_completed_quantity = current_completed + report_quantity
             if new_completed_quantity > plan_quantity:
                 raise ServiceException(message='完成数量不能大于计划数量')
+            next_status = 5 if report_quantity > 0 else 3
+            next_progress = (
+                int(min(99, (new_completed_quantity / plan_quantity) * 100)) if plan_quantity > 0 else 0
+            )
             update_data.update({
-                'status': 3,
+                'status': next_status,
                 'actual_start_time': work_order.actual_start_time or now,
                 'actual_end_time': now,
                 'completed_quantity': new_completed_quantity,
-                'qualified_quantity': current_qualified + qualified_quantity,
-                'unqualified_quantity': current_unqualified + unqualified_quantity,
                 'actual_hours': current_actual_hours + work_hours,
-                'progress': 100,
+                'progress': next_progress,
             })
             work_report.start_time = work_order.actual_start_time or now
             work_report.end_time = now
         elif report_type == 4:
+            if int(work_order.status or 0) not in [1]:
+                raise ServiceException(message='只有进行中的工单可以暂停')
             update_data.update({'status': 2})
+            work_report.end_time = now
+        elif report_type == 5:
+            if int(work_order.status or 0) not in [5]:
+                raise ServiceException(message='只有待质检的工单可以质检')
+            if pending_quality_quantity <= 0:
+                raise ServiceException(message='当前工单已无待质检数量')
+            if report_quantity == 0:
+                report_quantity = pending_quality_quantity
+            if report_quantity <= 0:
+                raise ServiceException(message='质检数量必须大于0')
+            if report_quantity != pending_quality_quantity:
+                raise ServiceException(message='质检数量必须等于当前待质检数量')
+            quality_total = qualified_quantity + unqualified_quantity
+            if quality_total <= 0:
+                raise ServiceException(message='请录入合格数量或不合格数量')
+            if quality_total != report_quantity:
+                raise ServiceException(message='合格数量与不合格数量之和必须等于本次质检数量')
+            update_data.update({
+                'status': 3,
+                'qualified_quantity': current_qualified + qualified_quantity,
+                'unqualified_quantity': current_unqualified + unqualified_quantity,
+                'progress': 100,
+            })
+            work_report.start_time = now
             work_report.end_time = now
         else:
             raise ServiceException(message='不支持的报工类型')
@@ -277,22 +321,31 @@ class WorkReportService:
             Decimal(str(item.report_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
         )
         qualified_quantity = sum(
-            Decimal(str(item.qualified_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
+            Decimal(str(item.qualified_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3, 5]
         )
         unqualified_quantity = sum(
-            Decimal(str(item.unqualified_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
+            Decimal(str(item.unqualified_quantity or 0)) for item in reports if int(item.report_type or 0) in [2, 3, 5]
         )
         actual_hours = sum(
             Decimal(str(item.work_hours or 0)) for item in reports if int(item.report_type or 0) in [2, 3]
         )
         start_times = [item.start_time for item in reports if item.start_time]
+        finish_end_times = [item.end_time for item in reports if int(item.report_type or 0) in [2, 3] and item.end_time]
         latest_report = reports[-1]
         plan_quantity = Decimal(str(work_order.plan_quantity or 0))
         latest_report_type = int(latest_report.report_type or 0)
 
-        if latest_report_type == 3:
+        if latest_report_type == 5:
             status = 3
             progress = 100
+            actual_end_time = finish_end_times[-1] if finish_end_times else None
+        elif latest_report_type == 3:
+            latest_report_quantity = Decimal(str(latest_report.report_quantity or 0))
+            if latest_report_quantity <= 0:
+                status = 3
+            else:
+                status = 5
+            progress = int(min(99, (completed_quantity / plan_quantity) * 100)) if plan_quantity > 0 else 0
             actual_end_time = latest_report.end_time
         elif latest_report_type == 4:
             status = 2

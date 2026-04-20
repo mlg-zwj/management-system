@@ -230,16 +230,6 @@ const quickEntries = computed(() => {
       fallbackPath: '/workflow/myApplication'
     },
     {
-      key: 'productionDashboard',
-      label: '生产驾驶舱',
-      desc: '看生产域指标、异常和执行情况',
-      icon: DataAnalysis,
-      tone: 'navy',
-      permission: 'production:workOrder:list',
-      route: { name: 'ProductionDashboard' },
-      fallbackPath: '/production/dashboard'
-    },
-    {
       key: 'purchase',
       label: '采购申请',
       desc: '进入采购申请列表继续跟进审批后的业务动作',

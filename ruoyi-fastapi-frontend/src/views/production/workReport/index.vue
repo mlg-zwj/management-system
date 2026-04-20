@@ -10,12 +10,13 @@
           @keyup.enter="handleQuery"
         />
       </el-form-item>
-      <el-form-item label="报工类型" prop="reportType">
+      <el-form-item label="执行类型" prop="reportType">
         <el-select v-model="queryParams.reportType" placeholder="请选择" clearable style="width: 150px">
           <el-option label="开工" :value="1" />
-          <el-option label="报工" :value="2" />
           <el-option label="完工" :value="3" />
           <el-option label="暂停" :value="4" />
+          <el-option label="质检" :value="5" />
+          <el-option label="报工(旧)" :value="2" />
         </el-select>
       </el-form-item>
       <el-form-item>
@@ -44,15 +45,16 @@
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="工单号" align="center" prop="orderNo" width="150" />
       <el-table-column label="报工人" align="center" prop="workerName" width="100" />
-      <el-table-column label="报工类型" align="center" prop="reportType" width="100">
+      <el-table-column label="执行类型" align="center" prop="reportType" width="100">
         <template #default="scope">
           <el-tag v-if="scope.row.reportType === 1" type="success">开工</el-tag>
-          <el-tag v-else-if="scope.row.reportType === 2" type="primary">报工</el-tag>
+          <el-tag v-else-if="scope.row.reportType === 2" type="primary">报工(旧)</el-tag>
           <el-tag v-else-if="scope.row.reportType === 3" type="info">完工</el-tag>
-          <el-tag v-else type="warning">暂停</el-tag>
+          <el-tag v-else-if="scope.row.reportType === 4" type="warning">暂停</el-tag>
+          <el-tag v-else type="success">质检</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="报工数量" align="center" prop="reportQuantity" width="100" />
+      <el-table-column label="本次数量" align="center" prop="reportQuantity" width="100" />
       <el-table-column label="合格数量" align="center" prop="qualifiedQuantity" width="100" />
       <el-table-column label="不合格数量" align="center" prop="unqualifiedQuantity" width="100" />
       <el-table-column label="工时(小时)" align="center" prop="workHours" width="100" />
@@ -67,7 +69,7 @@
           <span>{{ parseTime(scope.row.endTime) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="报工时间" align="center" prop="createdAt" width="160">
+      <el-table-column label="记录时间" align="center" prop="createdAt" width="160">
         <template #default="scope">
           <span>{{ parseTime(scope.row.createdAt) }}</span>
         </template>

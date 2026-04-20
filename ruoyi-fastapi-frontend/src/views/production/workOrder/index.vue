@@ -1,70 +1,84 @@
 <template>
   <div class="app-container">
-    <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
-      <el-form-item label="工单号" prop="orderNo">
-        <el-input v-model="queryParams.orderNo" placeholder="请输入工单号" clearable style="width: 180px" @keyup.enter="handleQuery" />
-      </el-form-item>
-      <el-form-item label="模具编号" prop="moldNo">
-        <el-input v-model="queryParams.moldNo" placeholder="请输入模具编号" clearable style="width: 180px" @keyup.enter="handleQuery" />
-      </el-form-item>
-      <el-form-item label="执行状态" prop="status">
-        <el-select v-model="queryParams.status" clearable style="width: 150px">
-          <el-option label="全部" :value="undefined" />
-          <el-option label="待开工" :value="0" />
-          <el-option label="进行中" :value="1" />
-          <el-option label="暂停" :value="2" />
-          <el-option label="已完成" :value="3" />
-          <el-option label="已取消" :value="4" />
-        </el-select>
-      </el-form-item>
-      <el-form-item>
-        <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
-        <el-button icon="Refresh" @click="resetQuery">重置</el-button>
-      </el-form-item>
-    </el-form>
+    <el-card shadow="never" class="board-hero">
+      <div class="board-hero-content">
+        <div>
+          <div class="board-title">工单管理</div>
+          <div class="board-subtitle">聚焦工单状态、执行、异常与齐套情况，用于跟踪工单闭环和补单判断。</div>
+        </div>
+        <div class="board-actions">
+          <el-button type="primary" icon="Plus" @click="openGenerateDialog" v-hasPermi="['production:workOrder:add']">生成工单</el-button>
+          <el-button icon="Refresh" @click="refreshWorkOrderPage">刷新</el-button>
+        </div>
+      </div>
+    </el-card>
 
-    <el-row :gutter="10" class="mb8">
-      <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="openGenerateDialog" v-hasPermi="['production:workOrder:add']">生成工单</el-button>
+    <el-row :gutter="12" class="board-stat-row" v-loading="boardLoading">
+      <el-col :xs="24" :sm="12" :lg="6" v-for="item in workOrderBoardCards" :key="item.key">
+        <el-card shadow="never" class="board-stat-card">
+          <div class="board-stat-label">{{ item.label }}</div>
+          <div class="board-stat-value" :class="item.tone">{{ item.value }}</div>
+          <div class="board-stat-foot">{{ item.foot }}</div>
+        </el-card>
       </el-col>
-      <el-col :span="1.5">
-        <el-button type="danger" plain icon="Warning" :disabled="repairDisabled" @click="openRepairDialog()" v-hasPermi="['production:workOrder:edit']">发起整修</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="primary" plain icon="DataAnalysis" :disabled="impactDisabled" @click="openImpactDialog()" v-hasPermi="['production:workOrder:query']">设变影响</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="warning" plain icon="RefreshRight" :disabled="rescheduleApplyDisabled" @click="openRescheduleDialog()" v-hasPermi="['production:workOrder:edit']">重排申请</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="info" plain icon="DocumentCopy" :disabled="reworkDisabled" @click="openReworkDialog()" v-hasPermi="['production:workOrder:edit']">返工工单</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="primary" plain icon="Edit" :disabled="reportDisabled" @click="openReportDialog()" v-hasPermi="['production:workReport:add']">报工</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="success" plain icon="Edit" :disabled="updateDisabled" @click="handleUpdate()" v-hasPermi="['production:workOrder:edit']">修改</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()" v-hasPermi="['production:workOrder:remove']">删除</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="info" plain icon="View" :disabled="single" @click="openDetailDialog()" v-hasPermi="['production:workOrder:query']">详细</el-button>
-      </el-col>
-      <right-toolbar v-model:showSearch="showSearch" @queryTable="handleQuery" />
     </el-row>
 
-    <el-table class="work-order-table" v-loading="loading" :data="workOrderList" @selection-change="handleSelectionChange">
+    <div class="toolbar-bar mb8">
+      <div class="toolbar-actions-left">
+        <el-button type="primary" plain icon="Plus" @click="openGenerateDialog" v-hasPermi="['production:workOrder:add']">生成工单</el-button>
+        <el-button type="danger" plain icon="Warning" :disabled="repairDisabled" @click="openRepairDialog()" v-hasPermi="['production:workOrder:edit']">发起整修</el-button>
+        <el-button type="warning" plain icon="RefreshRight" :disabled="rescheduleApplyDisabled" @click="openRescheduleDialog()" v-hasPermi="['production:workOrder:edit']">重排申请</el-button>
+        <el-button type="primary" plain icon="Edit" :disabled="reportDisabled" @click="openReportDialog()" v-hasPermi="['production:workReport:add']">报工</el-button>
+        <el-button type="success" plain icon="Edit" :disabled="updateDisabled" @click="handleUpdate()" v-hasPermi="['production:workOrder:edit']">修改</el-button>
+        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()" v-hasPermi="['production:workOrder:remove']">删除</el-button>
+        <el-button type="info" plain icon="View" :disabled="single" @click="openDetailDialog()" v-hasPermi="['production:workOrder:query']">详细</el-button>
+      </div>
+      <div class="toolbar-actions-right">
+        <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" class="toolbar-search-form">
+          <el-form-item label="关键词" prop="orderNo">
+            <el-input v-model="queryParams.orderNo" placeholder="工单号 / 项目号 / 模具号 / 零件号" clearable style="width: 240px" @keyup.enter="handleQuery" />
+          </el-form-item>
+          <el-form-item label="事件类型" prop="eventType">
+            <el-select v-model="queryParams.eventType" clearable style="width: 140px" @change="handleQuery">
+              <el-option label="全部" :value="undefined" />
+              <el-option label="开工" value="start" />
+              <el-option label="完工" value="finish" />
+              <el-option label="质检" value="quality" />
+              <el-option label="暂停" value="pause" />
+              <el-option label="重排" value="reschedule" />
+              <el-option label="整修" value="repair" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="当前状态" prop="status">
+            <el-select v-model="queryParams.status" clearable style="width: 140px" @change="handleQuery">
+              <el-option label="全部" :value="undefined" />
+              <el-option label="待开工" :value="0" />
+              <el-option label="进行中" :value="1" />
+              <el-option label="暂停" :value="2" />
+              <el-option label="已完成" :value="3" />
+              <el-option label="已取消" :value="4" />
+              <el-option label="待质检" :value="5" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button icon="Refresh" @click="resetQuery">重置</el-button>
+          </el-form-item>
+        </el-form>
+        <right-toolbar v-model:showSearch="showSearch" @queryTable="handleQuery" />
+      </div>
+    </div>
+
+    <el-table class="work-order-table" v-loading="loading" :data="filteredWorkOrderList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="工单号" align="center" prop="orderNo" width="140" />
+      <el-table-column label="工单号" align="center" prop="orderNo" width="180" />
+      <el-table-column label="项目编号" align="center" prop="projectNo" min-width="130" show-overflow-tooltip />
       <el-table-column label="模具编号" align="center" prop="moldNo" min-width="130" show-overflow-tooltip />
-      <el-table-column label="零件编号" align="center" prop="partNo" min-width="120" show-overflow-tooltip />
-      <el-table-column label="零件名称" align="center" prop="partName" min-width="140" show-overflow-tooltip />
+      <el-table-column label="零件编号" align="center" prop="partNo" min-width="100" show-overflow-tooltip />
+      <el-table-column label="零件名称" align="center" prop="partName" min-width="120" show-overflow-tooltip />
       <el-table-column label="零件数量" align="center" prop="partQuantity" width="80" />
       <el-table-column label="计划数量" align="center" prop="planQuantity" width="80" />
       <el-table-column label="完成数量" align="center" prop="completedQuantity" width="80" />
       <el-table-column label="合格数量" align="center" prop="qualifiedQuantity" width="80" />
-      <el-table-column label="工艺" align="center" prop="processName" min-width="160" class-name="full-text-column" />
       <el-table-column label="执行状态" align="center" prop="status" width="100">
         <template #default="scope">
           <el-tag v-if="scope.row.status === 0" type="info">待开工</el-tag>
@@ -72,6 +86,7 @@
           <el-tag v-else-if="scope.row.status === 2" type="warning">暂停</el-tag>
           <el-tag v-else-if="scope.row.status === 3" type="success">已完成</el-tag>
           <el-tag v-else-if="scope.row.status === 4" type="danger">已取消</el-tag>
+          <el-tag v-else-if="scope.row.status === 5" type="warning">待质检</el-tag>
           <el-tag v-else type="info">未设置</el-tag>
         </template>
       </el-table-column>
@@ -95,15 +110,6 @@
           <span>{{ parseTime(scope.row.actualEndTime) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="预留时间" align="center" prop="reserveHours" width="90" />
-      <el-table-column label="计划工时" align="center" prop="planHours" width="90" />
-      <el-table-column label="要求完成" align="center" prop="requiredEndTime" width="160">
-        <template #default="scope">
-          <span>{{ parseTime(scope.row.requiredEndTime) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="优先级" align="center" prop="priority" width="80" />
-      <el-table-column label="冲突原因" align="center" prop="conflictReason" min-width="160" :show-overflow-tooltip="true" />
     </el-table>
 
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="handlePageChange" />
@@ -112,6 +118,7 @@
       <div v-loading="detailLoading" class="detail-dialog-body">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="工单号">{{ formatDisplayValue(detailForm.orderNo) }}</el-descriptions-item>
+          <el-descriptions-item label="项目编号">{{ formatDisplayValue(detailForm.projectNo) }}</el-descriptions-item>
           <el-descriptions-item label="来源类型">{{ formatDisplayValue(detailForm.sourceType) }}</el-descriptions-item>
           <el-descriptions-item label="模具编号">{{ formatDisplayValue(detailForm.moldNo) }}</el-descriptions-item>
           <el-descriptions-item label="模具名称">{{ formatDisplayValue(detailForm.moldName) }}</el-descriptions-item>
@@ -166,7 +173,8 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="生成工单（按零件 BOM 齐套）" v-model="generateOpen" width="1320px" append-to-body>
+    <el-dialog title="生成工单（按零件 BOM 齐套）" v-model="generateOpen" width="1460px" append-to-body>
+      <div class="generate-dialog-body">
       <el-form :model="candidateQuery" ref="candidateQueryRef" :inline="true">
         <el-form-item label="模具编号" prop="moldNo">
           <el-input v-model="candidateQuery.moldNo" clearable style="width: 180px" @keyup.enter="getCandidateList" />
@@ -211,30 +219,51 @@
 
       <el-table
         v-loading="candidateLoading"
-        :data="candidateList"
+        :data="groupedCandidateList"
         :empty-text="candidateLoading ? '加载中...' : '未查询到零件数据'"
-        row-key="partId"
+        row-key="rowKey"
+        :tree-props="{ children: 'children' }"
         @selection-change="handleCandidateSelectionChange"
       >
-        <el-table-column type="selection" width="55" align="center" :selectable="candidateSelectable" />
-        <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
-        <el-table-column label="模具名称" align="center" prop="moldName" min-width="120" />
-        <el-table-column label="零件编号" align="center" prop="partNo" width="120" />
-        <el-table-column label="零件名称" align="center" prop="partName" min-width="120" />
+          <el-table-column type="selection" width="55" align="center" :selectable="candidateSelectable" />
+        <el-table-column class-name="candidate-project-no-column" label="项目编号" align="center" min-width="160">
+          <template #default="scope">
+            <el-tooltip v-if="scope.row.rowType === 'project' && scope.row.displayProjectNo" :content="scope.row.displayProjectNo" placement="top">
+              <span>{{ scope.row.displayProjectNo }}</span>
+            </el-tooltip>
+            <span v-else-if="scope.row.rowType === 'project' && !scope.row.displayProjectNo">--</span>
+          </template>
+        </el-table-column>
+          <el-table-column label="模具编号" align="center" width="120">
+            <template #default="scope">
+              <el-tooltip v-if="['project', 'mold'].includes(scope.row.rowType) && scope.row.moldNo" :content="scope.row.moldNo" placement="top">
+                <span>{{ scope.row.moldNo }}</span>
+              </el-tooltip>
+              <span v-else-if="['project', 'mold'].includes(scope.row.rowType)">--</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="零件编号" align="center" prop="partNo" width="120" />
+          <el-table-column label="零件名称" align="center" prop="partName" min-width="120" />
         <el-table-column label="BOM来源" align="center" prop="bomScopeLabel" width="120" />
         <el-table-column label="BOM编号" align="center" prop="bomVersion" width="140">
           <template #default="scope">
-            <span>{{ scope.row.bomVersion || '--' }}</span>
+            <el-tooltip v-if="scope.row.bomVersion" :content="scope.row.bomVersion" placement="top">
+              <span>{{ firstBomVersion(scope.row.bomVersion) }}</span>
+            </el-tooltip>
+            <span v-else>--</span>
           </template>
         </el-table-column>
         <el-table-column label="BOM项数" align="center" prop="bomCount" width="90" />
-        <el-table-column label="工艺" align="center" prop="processName" width="120">
+        <el-table-column label="工艺路线" align="center" prop="processName" min-width="140">
           <template #default="scope">
-            <span>{{ scope.row.processName || '--' }}</span>
+            <el-tooltip v-if="scope.row.processName" :content="scope.row.processName" placement="top">
+              <span>{{ firstProcessName(scope.row.processName) }}</span>
+            </el-tooltip>
+            <span v-else>--</span>
           </template>
         </el-table-column>
         <el-table-column label="工序数" align="center" prop="operationCount" width="80" />
-        <el-table-column label="剩余数量" align="center" prop="remainingQuantity" width="90" />
+        <el-table-column label="零件数量" align="center" prop="remainingQuantity" width="90" />
         <el-table-column label="生成状态" align="center" width="100">
           <template #default="scope">
             <el-tag v-if="scope.row.selectable" type="success">可生成</el-tag>
@@ -254,6 +283,7 @@
           </template>
         </el-table-column>
       </el-table>
+      </div>
 
       <template #footer>
         <div class="dialog-footer">
@@ -288,7 +318,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="工单报工" v-model="reportOpen" width="560px" append-to-body>
+    <el-dialog title="工单执行" v-model="reportOpen" width="560px" append-to-body>
       <el-form ref="reportRef" :model="reportForm" :rules="reportRules" label-width="110px">
         <el-form-item label="工单号">
           <el-input v-model="reportForm.orderNo" disabled />
@@ -308,30 +338,36 @@
         <el-form-item label="计划数量">
           <el-input v-model="reportForm.planQuantity" disabled />
         </el-form-item>
-        <el-form-item label="已完成数量">
+        <el-form-item label="已完工数量">
           <el-input v-model="reportForm.completedQuantity" disabled />
         </el-form-item>
-        <el-form-item label="剩余数量">
+        <el-form-item label="待完工数量">
           <el-input v-model="reportForm.remainingQuantity" disabled />
         </el-form-item>
-        <el-form-item label="报工类型" prop="reportType">
+        <el-form-item label="待质检数量" v-if="reportForm.currentStatus === 5">
+          <el-input v-model="reportForm.pendingInspectionQuantity" disabled />
+        </el-form-item>
+        <el-form-item label="执行类型" prop="reportType">
           <el-radio-group v-model="reportForm.reportType">
-            <el-radio :label="1">开工</el-radio>
-            <el-radio :label="2">报工</el-radio>
-            <el-radio :label="3">完工</el-radio>
-            <el-radio :label="4">暂停</el-radio>
+            <el-radio :label="1" :disabled="isReportTypeDisabled(1)">开工</el-radio>
+            <el-radio :label="3" :disabled="isReportTypeDisabled(3)">完工</el-radio>
+            <el-radio :label="4" :disabled="isReportTypeDisabled(4)">暂停</el-radio>
+            <el-radio :label="5" :disabled="isReportTypeDisabled(5)">质检</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="报工数量" prop="reportQuantity" v-if="reportForm.reportType === 2 || reportForm.reportType === 3">
+        <el-form-item label="完工数量" prop="reportQuantity" v-if="reportForm.reportType === 3">
           <el-input-number v-model="reportForm.reportQuantity" :min="0" :max="reportForm.remainingQuantity || 0" :precision="0" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="合格数量" prop="qualifiedQuantity" v-if="reportForm.reportType === 2 || reportForm.reportType === 3">
+        <el-form-item label="质检数量" prop="reportQuantity" v-if="reportForm.reportType === 5">
+          <el-input-number v-model="reportForm.reportQuantity" :min="0" :max="reportForm.pendingInspectionQuantity || 0" :precision="0" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="合格数量" prop="qualifiedQuantity" v-if="reportForm.reportType === 5">
           <el-input-number v-model="reportForm.qualifiedQuantity" :min="0" :max="reportForm.reportQuantity || 0" :precision="0" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="不合格数量" prop="unqualifiedQuantity" v-if="reportForm.reportType === 2 || reportForm.reportType === 3">
+        <el-form-item label="不合格数量" prop="unqualifiedQuantity" v-if="reportForm.reportType === 5">
           <el-input-number v-model="reportForm.unqualifiedQuantity" :min="0" :max="reportForm.reportQuantity || 0" :precision="0" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="工时(小时)" prop="workHours" v-if="reportForm.reportType !== 1">
+        <el-form-item label="工时(小时)" prop="workHours" v-if="reportForm.reportType === 3">
           <el-input-number v-model="reportForm.workHours" :min="0" :precision="1" style="width: 100%" />
         </el-form-item>
         <el-form-item label="备注" prop="remark">
@@ -408,7 +444,7 @@
 import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { analyzeWorkOrderDesignImpact, createReworkWorkOrder, delWorkOrder, generateWorkOrder, getWorkOrder, listWorkOrder, listWorkOrderCandidates, markWorkOrderDesignImpact, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
+import { analyzeWorkOrderDesignImpact, createReworkWorkOrder, delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, markWorkOrderDesignImpact, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import { getMold } from '@/api/system/mold'
 import { parseTime } from '@/utils/ruoyi'
@@ -426,6 +462,7 @@ const selectedRows = ref([])
 const candidateIds = ref([])
 const workOrderList = ref([])
 const candidateList = ref([])
+const boardLoading = ref(false)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const generateOpen = ref(false)
@@ -441,11 +478,131 @@ const currentRescheduleOrderId = ref(undefined)
 const currentReworkOrderId = ref(undefined)
 let skipInitialActivated = true
 const impactData = ref(null)
+const summary = ref({})
+const execution = ref({})
+const abnormal = ref({})
+const bomOverview = ref({})
 const candidatePendingPoolTotal = ref(0)
+const workOrderBoardCards = computed(() => [
+  {
+    key: 'total',
+    label: '工单总数',
+    value: summary.value.totalWorkOrders || 0,
+    foot: `齐套模具 ${bomOverview.value.materialCompleteMolds || 0} / 缺料模具 ${bomOverview.value.shortageMolds || 0} / 阻塞 ${bomOverview.value.blockedParts || bomOverview.value.blockedWorkOrders || 0}`,
+    tone: 'primary'
+  },
+  {
+    key: 'running',
+    label: '进行中工单',
+    value: summary.value.inProgressWorkOrders || 0,
+    foot: `今日总工单 ${summary.value.totalWorkOrders || 0} / 今日开工 ${execution.value.todayStartedWorkOrders || 0}`,
+    tone: 'warning'
+  },
+  {
+    key: 'completed',
+    label: '已完成工单',
+    value: summary.value.completedWorkOrders || 0,
+    foot: `今日完工 ${execution.value.todayCompletedWorkOrders || 0} / 合格数量 ${sumQualifiedQuantity.value}`,
+    tone: 'success'
+  },
+  {
+    key: 'rate',
+    label: '工单完成率',
+    value: `${summary.value.completionRate || 0}%`,
+    foot: `异常 ${abnormal.value.abnormalWorkOrders || 0} / 重排 ${abnormal.value.pendingRescheduleRequests || 0}`,
+    tone: 'info'
+  },
+])
 const candidateSelectableCount = computed(() => candidateList.value.filter((item) => item.selectable).length)
 const candidateBlockedCount = computed(() => candidateList.value.filter((item) => !item.selectable).length)
 const candidateExpectedWorkOrderCount = computed(() => {
   return candidateList.value.filter((item) => item.selectable).length
+})
+const groupedCandidateList = computed(() => {
+  const projectMap = new Map()
+  candidateList.value.forEach((item, index) => {
+    const projectKey = item.projectNo || `NO_PROJECT_${index}`
+    if (!projectMap.has(projectKey)) {
+      projectMap.set(projectKey, new Map())
+    }
+    const moldMap = projectMap.get(projectKey)
+    const moldKey = item.moldNo || `NO_MOLD_${index}`
+    if (!moldMap.has(moldKey)) {
+      moldMap.set(moldKey, [])
+    }
+    moldMap.get(moldKey).push({
+      ...item,
+      rowKey: `${projectKey}_${moldKey}_${item.partId}_${index}`,
+      rowType: 'part',
+    })
+  })
+
+  function buildMoldRow(projectKey, moldKey, partRows, moldIndex, projectIndex) {
+    const [firstPart, ...restParts] = partRows
+    if (!firstPart) {
+      return null
+    }
+    return {
+      ...firstPart,
+      rowKey: `PROJECT_${projectKey}_MOLD_${moldKey}_${projectIndex}_${moldIndex}`,
+      rowType: 'mold',
+      displayProjectNo: '',
+      children: restParts.length ? restParts : undefined,
+    }
+  }
+
+  return Array.from(projectMap.entries()).map(([projectKey, moldMap], projectIndex) => {
+    const moldEntries = Array.from(moldMap.entries())
+    const [, firstMoldParts = []] = moldEntries[0] || []
+    const [firstPart] = firstMoldParts
+    if (!firstPart) {
+      return null
+    }
+
+    const moldRows = moldEntries.map(([moldKey, partRows], moldIndex) => {
+      return buildMoldRow(projectKey, moldKey, partRows, moldIndex, projectIndex)
+    }).filter(Boolean)
+
+    const onlyOneLeaf = moldRows.length === 1 && !moldRows[0].children?.length
+
+    return {
+      ...firstPart,
+      rowKey: `PROJECT_${projectKey}_${projectIndex}`,
+      rowType: 'project',
+      displayProjectNo: firstPart.projectNo || '',
+      children: onlyOneLeaf ? undefined : moldRows,
+    }
+  }).filter(Boolean)
+})
+const sumQualifiedQuantity = computed(() => {
+  return filteredWorkOrderList.value.reduce((sum, item) => sum + Number(item.qualifiedQuantity || 0), 0)
+})
+const filteredWorkOrderList = computed(() => {
+  const eventType = queryParams.value.eventType
+  if (!eventType) {
+    return workOrderList.value
+  }
+  return workOrderList.value.filter((item) => {
+    if (eventType === 'start') {
+      return !!item.actualStartTime
+    }
+    if (eventType === 'finish') {
+      return !!item.actualEndTime
+    }
+    if (eventType === 'quality') {
+      return Number(item.qualifiedQuantity || 0) > 0 || Number(item.unqualifiedQuantity || 0) > 0 || Number(item.status) === 3
+    }
+    if (eventType === 'pause') {
+      return Number(item.status) === 2
+    }
+    if (eventType === 'reschedule') {
+      return Number(item.rescheduleRequestStatus || 0) > 0 || Number(item.abnormalStatus || 0) === 4
+    }
+    if (eventType === 'repair') {
+      return !!item.repairOrderNo || Number(item.abnormalStatus || 0) === 1
+    }
+    return true
+  })
 })
 const candidateSelectedExpectedWorkOrderCount = computed(() => {
   const selectedSet = new Set(candidateIds.value)
@@ -474,7 +631,7 @@ const updateDisabled = computed(() => {
 })
 const reportDisabled = computed(() => {
   const status = Number(selectedWorkOrder.value?.status)
-  return !selectedWorkOrder.value || ![0, 1].includes(status)
+  return !selectedWorkOrder.value || ![0, 1, 5].includes(status)
 })
 const rescheduleApplyDisabled = computed(() => {
   if (!selectedWorkOrder.value || selectedWorkOrderPaused.value) {
@@ -570,33 +727,40 @@ function validatePlanQuantity(rule, value, callback) {
 }
 
 function validateReportQuantity(rule, value, callback) {
-  if (![2, 3].includes(Number(reportForm.value.reportType))) {
+  const reportType = Number(reportForm.value.reportType)
+  if (![3, 5].includes(reportType)) {
     callback()
     return
   }
   if (value === undefined || value === null || value === '') {
-    callback(new Error('报工数量不能为空'))
+    callback(new Error(reportType === 5 ? '质检数量不能为空' : '完工数量不能为空'))
     return
   }
   const reportQuantity = Number(value)
-  const remainingQuantity = Number(reportForm.value.remainingQuantity || 0)
-  if (reportQuantity <= 0) {
-    callback(new Error('报工数量必须大于0'))
+  const limitQuantity = reportType === 5
+    ? Number(reportForm.value.pendingInspectionQuantity || 0)
+    : Number(reportForm.value.remainingQuantity || 0)
+  if (reportQuantity < 0) {
+    callback(new Error(reportType === 5 ? '质检数量不能小于0' : '完工数量不能小于0'))
     return
   }
-  if (reportQuantity > remainingQuantity) {
-    callback(new Error(`报工数量不能大于剩余可报数量（${remainingQuantity}）`))
+  if (reportQuantity > limitQuantity) {
+    callback(new Error(reportType === 5 ? `质检数量不能大于待质检数量（${limitQuantity}）` : `完工数量不能大于待完工数量（${limitQuantity}）`))
     return
   }
-  if (Number(reportForm.value.reportType) === 3 && reportQuantity !== remainingQuantity) {
-    callback(new Error(`完工时，报工数量必须等于剩余可报数量（${remainingQuantity}）`))
+  if (reportType === 5 && reportQuantity !== limitQuantity) {
+    callback(new Error(`质检数量必须等于待质检数量（${limitQuantity}）`))
+    return
+  }
+  if (reportType === 5 && reportQuantity === 0) {
+    callback(new Error('质检数量必须大于0'))
     return
   }
   callback()
 }
 
 function validateQualifiedQuantity(rule, value, callback) {
-  if (![2, 3].includes(Number(reportForm.value.reportType))) {
+  if (Number(reportForm.value.reportType) !== 5) {
     callback()
     return
   }
@@ -604,14 +768,14 @@ function validateQualifiedQuantity(rule, value, callback) {
   const unqualifiedQuantity = Number(reportForm.value.unqualifiedQuantity ?? 0)
   const reportQuantity = Number(reportForm.value.reportQuantity || 0)
   if (qualifiedQuantity + unqualifiedQuantity !== reportQuantity) {
-    callback(new Error(`合格数量 + 不合格数量必须等于本次报工数量（${reportQuantity}）`))
+    callback(new Error(`合格数量 + 不合格数量必须等于本次质检数量（${reportQuantity}）`))
     return
   }
   callback()
 }
 
 function validateUnqualifiedQuantity(rule, value, callback) {
-  if (![2, 3].includes(Number(reportForm.value.reportType))) {
+  if (Number(reportForm.value.reportType) !== 5) {
     callback()
     return
   }
@@ -619,14 +783,14 @@ function validateUnqualifiedQuantity(rule, value, callback) {
   const unqualifiedQuantity = Number(value ?? 0)
   const reportQuantity = Number(reportForm.value.reportQuantity || 0)
   if (qualifiedQuantity + unqualifiedQuantity !== reportQuantity) {
-    callback(new Error(`合格数量 + 不合格数量必须等于本次报工数量（${reportQuantity}）`))
+    callback(new Error(`合格数量 + 不合格数量必须等于本次质检数量（${reportQuantity}）`))
     return
   }
   callback()
 }
 
 const data = reactive({
-  queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, moldNo: undefined, status: undefined },
+  queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, moldNo: undefined, eventType: undefined, status: undefined },
   candidateQuery: { moldNo: undefined, partNo: undefined, partName: undefined },
   form: {},
   reportForm: {},
@@ -635,7 +799,7 @@ const data = reactive({
   reworkForm: {},
   rules: { planQuantity: [{ required: true, validator: validatePlanQuantity, trigger: 'blur' }] },
   reportRules: {
-    reportType: [{ required: true, message: '报工类型不能为空', trigger: 'change' }],
+    reportType: [{ required: true, message: '执行类型不能为空', trigger: 'change' }],
     reportQuantity: [{ validator: validateReportQuantity, trigger: ['blur', 'change'] }],
     qualifiedQuantity: [{ validator: validateQualifiedQuantity, trigger: ['blur', 'change'] }],
     unqualifiedQuantity: [{ validator: validateUnqualifiedQuantity, trigger: ['blur', 'change'] }]
@@ -662,6 +826,28 @@ function getList() {
   }).catch(() => {
     loading.value = false
   })
+}
+
+function loadWorkOrderBoard() {
+  boardLoading.value = true
+  Promise.all([
+    getWorkOrderOverview({ periodType: 'month' }),
+    getWorkOrderBomOverview(),
+  ]).then(([overviewResponse, bomResponse]) => {
+    const overviewData = overviewResponse.data || {}
+    summary.value = overviewData.summary || {}
+    execution.value = overviewData.execution || {}
+    abnormal.value = overviewData.abnormal || {}
+    bomOverview.value = bomResponse.data || {}
+    boardLoading.value = false
+  }).catch(() => {
+    boardLoading.value = false
+  })
+}
+
+function refreshWorkOrderPage() {
+  loadWorkOrderBoard()
+  getList()
 }
 
 function getCandidateList() {
@@ -700,6 +886,7 @@ function applyDefaultQuery() {
   queryParams.value.pageNum = 1
   queryParams.value.orderNo = undefined
   queryParams.value.moldNo = undefined
+  queryParams.value.eventType = undefined
   queryParams.value.status = undefined
 }
 
@@ -722,7 +909,7 @@ function handleSelectionChange(selection) {
 }
 
 function handleCandidateSelectionChange(selection) {
-  candidateIds.value = selection.filter((item) => item.selectable).map((item) => item.partId)
+  candidateIds.value = [...new Set(selection.filter((item) => item.partId && item.selectable).map((item) => item.partId))]
 }
 
 function openGenerateDialog() {
@@ -732,7 +919,7 @@ function openGenerateDialog() {
 }
 
 function candidateSelectable(row) {
-  return !!row.selectable
+  return !!row.partId && !!row.selectable
 }
 
 function formatCandidateReasonSummary(summary) {
@@ -743,11 +930,25 @@ function formatCandidateReasonSummary(summary) {
   return entries.map(([reason, count]) => `${reason}${count > 1 ? `${count}个` : ''}`).join('，')
 }
 
+function firstProcessName(value) {
+  if (!value) {
+    return '--'
+  }
+  return String(value).split('->')[0]?.trim() || String(value)
+}
+
+function firstBomVersion(value) {
+  if (!value) {
+    return '--'
+  }
+  return String(value).split(',')[0]?.trim() || String(value)
+}
+
 function submitGenerate() {
   generateWorkOrder({ partIds: candidateIds.value }).then((response) => {
     ElMessage.success(`生成成功，共生成 ${response.data.generatedWorkOrderCount} 张工单`)
     generateOpen.value = false
-    handleQuery()
+    refreshWorkOrderPage()
   })
 }
 
@@ -769,8 +970,12 @@ function resetReportForm() {
     processName: undefined,
     planQuantity: 0,
     completedQuantity: 0,
+    qualifiedQuantityDone: 0,
+    unqualifiedQuantityDone: 0,
     remainingQuantity: 0,
-    reportType: 2,
+    pendingInspectionQuantity: 0,
+    currentStatus: undefined,
+    reportType: 1,
     reportQuantity: 0,
     qualifiedQuantity: 0,
     unqualifiedQuantity: 0,
@@ -781,15 +986,40 @@ function resetReportForm() {
 
 function applyReportQuantityDefaults() {
   const remainingQuantity = Number(reportForm.value.remainingQuantity || 0)
-  if (![2, 3].includes(Number(reportForm.value.reportType))) {
+  const pendingInspectionQuantity = Number(reportForm.value.pendingInspectionQuantity || 0)
+  const reportType = Number(reportForm.value.reportType)
+  if (![3, 5].includes(reportType)) {
     reportForm.value.reportQuantity = 0
     reportForm.value.qualifiedQuantity = 0
     reportForm.value.unqualifiedQuantity = 0
     return
   }
-  reportForm.value.reportQuantity = remainingQuantity
-  reportForm.value.qualifiedQuantity = remainingQuantity
+  if (reportType === 3) {
+    reportForm.value.reportQuantity = remainingQuantity
+    reportForm.value.qualifiedQuantity = 0
+    reportForm.value.unqualifiedQuantity = 0
+    return
+  }
+  reportForm.value.reportQuantity = pendingInspectionQuantity
+  reportForm.value.qualifiedQuantity = pendingInspectionQuantity
   reportForm.value.unqualifiedQuantity = 0
+}
+
+function isReportTypeDisabled(reportType) {
+  const currentStatus = Number(reportForm.value.currentStatus)
+  if (reportType === 1) {
+    return currentStatus !== 0
+  }
+  if (reportType === 3) {
+    return currentStatus !== 1 || Number(reportForm.value.remainingQuantity || 0) <= 0
+  }
+  if (reportType === 4) {
+    return currentStatus !== 1
+  }
+  if (reportType === 5) {
+    return currentStatus !== 5 || Number(reportForm.value.pendingInspectionQuantity || 0) <= 0
+  }
+  return true
 }
 
 function resetImpactForm() {
@@ -837,7 +1067,7 @@ function submitForm() {
     updateWorkOrder(form.value).then(() => {
       ElMessage.success('修改成功')
       editOpen.value = false
-      handleQuery()
+      refreshWorkOrderPage()
     })
   })
 }
@@ -849,7 +1079,7 @@ function handleDelete(row) {
   ElMessageBox.confirm(`是否确认删除工单编号为"${label}"的数据项？`, '提示', { type: 'warning' }).then(() => {
     delWorkOrder(label).then(() => {
       ElMessage.success('删除成功')
-      handleQuery()
+      refreshWorkOrderPage()
     })
   }).catch(() => {})
 }
@@ -877,8 +1107,9 @@ function openDetailDialog(row) {
 function openReportDialog(row) {
   const targetRow = row || selectedRows.value[0]
   if (!targetRow) return
-  if (![0, 1].includes(Number(targetRow.status))) {
-    ElMessage.warning('只有待开工或进行中的工单可以报工')
+  const status = Number(targetRow.status)
+  if (![0, 1, 5].includes(status)) {
+    ElMessage.warning('只有待开工、进行中或待质检的工单可以执行')
     return
   }
   resetReportForm()
@@ -890,9 +1121,29 @@ function openReportDialog(row) {
   reportForm.value.processName = targetRow.processName
   reportForm.value.planQuantity = Number(targetRow.planQuantity || 0)
   reportForm.value.completedQuantity = Number(targetRow.completedQuantity || 0)
+  reportForm.value.qualifiedQuantityDone = Number(targetRow.qualifiedQuantity || 0)
+  reportForm.value.unqualifiedQuantityDone = Number(targetRow.unqualifiedQuantity || 0)
   reportForm.value.remainingQuantity = Math.max(reportForm.value.planQuantity - reportForm.value.completedQuantity, 0)
-  if (reportForm.value.remainingQuantity <= 0) {
-    ElMessage.warning('当前工单已无剩余可报数量')
+  reportForm.value.pendingInspectionQuantity = Math.max(
+    reportForm.value.completedQuantity - reportForm.value.qualifiedQuantityDone - reportForm.value.unqualifiedQuantityDone,
+    0
+  )
+  reportForm.value.currentStatus = status
+  if (status === 0) {
+    reportForm.value.reportType = 1
+  } else if (status === 1) {
+    if (reportForm.value.remainingQuantity <= 0) {
+      ElMessage.warning('当前工单已无待完工数量')
+      return
+    }
+    reportForm.value.reportType = 3
+  } else if (status === 5) {
+    if (reportForm.value.pendingInspectionQuantity <= 0) {
+      ElMessage.warning('当前工单已无待质检数量')
+      return
+    }
+    reportForm.value.reportType = 5
+  } else {
     return
   }
   applyReportQuantityDefaults()
@@ -998,7 +1249,8 @@ function formatWorkOrderStatus(value) {
     1: '进行中',
     2: '暂停',
     3: '已完成',
-    4: '已取消'
+    4: '已取消',
+    5: '待质检'
   }
   return statusMap[value] || '未设置'
 }
@@ -1034,7 +1286,7 @@ function submitReport() {
   proxy.$refs.reportRef.validate((valid) => {
     if (!valid) return
     addWorkReport(reportForm.value).then(() => {
-      ElMessage.success('报工成功')
+      ElMessage.success('执行成功')
       reportOpen.value = false
       getList()
     })
@@ -1050,7 +1302,7 @@ function submitImpactMark() {
     }).then(() => {
       ElMessage.success('设变影响已标记')
       impactOpen.value = false
-      handleQuery()
+      refreshWorkOrderPage()
     })
   })
 }
@@ -1064,7 +1316,7 @@ function submitReschedule() {
     }).then(() => {
       ElMessage.success('重排申请已提交，工单已暂停')
       rescheduleOpen.value = false
-      handleQuery()
+      refreshWorkOrderPage()
     })
   })
 }
@@ -1080,14 +1332,14 @@ function submitRework() {
     }).then((response) => {
       ElMessage.success(`返工工单已创建：${response.data.reworkOrderNo}`)
       reworkOpen.value = false
-      handleQuery()
+      refreshWorkOrderPage()
     })
   })
 }
 
 onMounted(() => {
   applyDefaultQuery()
-  handleQuery()
+  refreshWorkOrderPage()
 })
 
 watch(
@@ -1104,7 +1356,7 @@ watch(
 watch(
   () => [reportForm.value.reportQuantity, reportForm.value.qualifiedQuantity, reportForm.value.unqualifiedQuantity],
   () => {
-    if (!reportOpen.value || ![2, 3].includes(Number(reportForm.value.reportType))) {
+    if (!reportOpen.value || ![3, 5].includes(Number(reportForm.value.reportType))) {
       return
     }
     proxy.$refs.reportRef?.validateField?.(['reportQuantity', 'qualifiedQuantity', 'unqualifiedQuantity'])
@@ -1117,11 +1369,155 @@ onActivated(() => {
     return
   }
   applyDefaultQuery()
-  handleQuery()
+  refreshWorkOrderPage()
 })
 </script>
 
 <style scoped>
+.toolbar-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.toolbar-actions-left {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.toolbar-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.toolbar-search-form {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.toolbar-search-form :deep(.el-form-item) {
+  margin-bottom: 0;
+  margin-right: 0;
+}
+
+.toolbar-search-form :deep(.el-form-item__label) {
+  padding-right: 6px;
+}
+
+.board-hero {
+  margin-bottom: 12px;
+  border-radius: 10px;
+}
+
+.board-hero-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.board-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 4px;
+}
+
+.board-subtitle {
+  color: #667085;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.board-stat-row {
+  margin-bottom: 12px;
+}
+
+.board-stat-card,
+.board-panel {
+  border-radius: 10px;
+}
+
+.board-hero :deep(.el-card__body),
+.board-stat-card :deep(.el-card__body),
+.board-panel :deep(.el-card__body) {
+  padding: 16px;
+}
+
+.board-stat-card {
+  min-height: 104px;
+}
+
+.board-stat-label {
+  color: #667085;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.board-stat-value {
+  font-size: 28px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.board-stat-value.primary {
+  color: #2563eb;
+}
+
+.board-stat-value.warning {
+  color: #f59e0b;
+}
+
+.board-stat-value.success {
+  color: #16a34a;
+}
+
+.board-stat-value.info {
+  color: #0f766e;
+}
+
+.board-stat-foot {
+  color: #98a2b3;
+  font-size: 14px;
+}
+
+.board-panel-row {
+  margin-bottom: 12px;
+}
+
+.board-panel-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 10px;
+}
+
+.board-kv-list {
+  display: grid;
+  gap: 8px;
+}
+
+.board-kv-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px dashed #e5e7eb;
+  color: #475467;
+}
+
+.board-kv-item strong {
+  font-size: 18px;
+  color: #111827;
+}
+
 .work-order-table :deep(.el-table__header .cell) {
   white-space: nowrap;
 }
@@ -1174,9 +1570,38 @@ onActivated(() => {
   font-size: 13px;
 }
 
+.generate-dialog-body {
+  max-height: 68vh;
+  overflow-y: auto;
+  padding-right: 8px;
+}
+
+.generate-dialog-body :deep(.candidate-project-no-column .cell) {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  text-align: left;
+  white-space: nowrap;
+  transform: translateX(-12px);
+}
+
 .detail-dialog-body {
   max-height: 68vh;
   overflow-y: auto;
   padding-right: 8px;
+}
+
+@media (max-width: 992px) {
+  .toolbar-bar,
+  .board-hero-content {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .toolbar-actions-right,
+  .toolbar-search-form {
+    width: 100%;
+    justify-content: flex-start;
+  }
 }
 </style>

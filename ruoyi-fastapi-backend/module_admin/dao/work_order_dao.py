@@ -79,7 +79,7 @@ class WorkOrderDao:
                     func.sum(func.coalesce(shortage_rows_subquery.c.shortage_quantity, 0)),
                     0,
                 ).label('total_shortage_quantity'),
-                func.max(shortage_rows_subquery.c.bom_no).label('bom_version'),
+                func.string_agg(func.distinct(shortage_rows_subquery.c.bom_no), ', ').label('bom_version'),
             )
             .where(part_id_column.is_not(None))
             .group_by(part_id_column)
@@ -104,7 +104,7 @@ class WorkOrderDao:
                     func.sum(func.coalesce(shortage_rows_subquery.c.shortage_quantity, 0)),
                     0,
                 ).label('total_shortage_quantity'),
-                func.max(shortage_rows_subquery.c.bom_no).label('bom_version'),
+                func.string_agg(func.distinct(shortage_rows_subquery.c.bom_no), ', ').label('bom_version'),
             )
             .where(mold_id_column.is_not(None), shortage_rows_subquery.c.part_id.is_(None))
             .group_by(mold_id_column)
@@ -202,13 +202,28 @@ class WorkOrderDao:
 
     @classmethod
     async def count_today_work_orders(cls, db: AsyncSession, date_prefix: str) -> int:
-        result = await db.execute(select(func.count('*')).where(WorkOrder.order_no.like(f'WO{date_prefix}%')))
-        return result.scalar() or 0
+        prefix = f'WO{date_prefix}'
+        result = await db.execute(select(func.max(WorkOrder.order_no)).where(WorkOrder.order_no.like(f'{prefix}%')))
+        max_order_no = result.scalar()
+        if not max_order_no:
+            return 0
+        suffix = str(max_order_no)[len(prefix):]
+        try:
+            return int(suffix or 0)
+        except (TypeError, ValueError):
+            return 0
 
     @classmethod
     async def count_order_by_prefix(cls, db: AsyncSession, prefix: str) -> int:
-        result = await db.execute(select(func.count('*')).where(WorkOrder.order_no.like(f'{prefix}%')))
-        return result.scalar() or 0
+        result = await db.execute(select(func.max(WorkOrder.order_no)).where(WorkOrder.order_no.like(f'{prefix}%')))
+        max_order_no = result.scalar()
+        if not max_order_no:
+            return 0
+        suffix = str(max_order_no)[len(prefix):]
+        try:
+            return int(suffix or 0)
+        except (TypeError, ValueError):
+            return 0
 
     @classmethod
     async def get_open_work_orders_by_part_ids(cls, db: AsyncSession, part_ids: list[int]) -> list[WorkOrder]:
@@ -269,6 +284,7 @@ class WorkOrderDao:
 
         query = (
             select(
+                Mold.project_no.label('project_no'),
                 Part.id.label('part_id'),
                 Part.part_no,
                 Part.part_name,

@@ -260,7 +260,6 @@ const entrySource = computed(() => String(route.query.from || 'default'))
 
 const backEntry = computed(() => {
   if (entrySource.value === 'workbench') return { label: '返回首页工作台', path: '/workbench/overview' }
-  if (entrySource.value === 'productionDashboard') return { label: '返回生产驾驶舱', path: '/production/dashboard' }
   if (entrySource.value === 'noticeAdmin') return { label: '返回公告管理', path: '/system/notice' }
   if (entrySource.value === 'repairDetail') return { label: '返回整修单', path: '/abnormal/repair' }
   return null
