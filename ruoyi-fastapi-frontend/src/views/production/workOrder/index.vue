@@ -264,10 +264,17 @@
         </el-table-column>
         <el-table-column label="工序数" align="center" prop="operationCount" width="80" />
         <el-table-column label="零件数量" align="center" prop="remainingQuantity" width="90" />
-        <el-table-column label="生成状态" align="center" width="100">
+        <el-table-column label="生成状态" align="center" width="120">
           <template #default="scope">
-            <el-tag v-if="scope.row.selectable" type="success">可生成</el-tag>
-            <el-tag v-else type="warning">不可生成</el-tag>
+            <el-tag
+              v-if="scope.row.rowType === 'part' ? scope.row.selectable : Number(scope.row.selectablePartCount || 0) > 0"
+              type="success"
+            >
+              {{ scope.row.rowType === 'part' ? '可生成' : `可生成${scope.row.selectablePartCount}个` }}
+            </el-tag>
+            <el-tag v-else type="warning">
+              {{ scope.row.rowType === 'part' ? '不可生成' : '无可生成零件' }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="不可生成原因" align="center" min-width="180" :show-overflow-tooltip="true">
@@ -275,11 +282,18 @@
             <span>{{ scope.row.blockReason || '--' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="物料状态" align="center" width="100">
+        <el-table-column label="物料状态" align="center" width="110">
           <template #default="scope">
-            <el-tag v-if="Number(scope.row.bomCount || 0) <= 0" type="info">未配置BOM</el-tag>
-            <el-tag v-else-if="Number(scope.row.shortageItemCount || 0) === 0" type="success">已满足</el-tag>
-            <el-tag v-else type="danger">有缺料</el-tag>
+            <template v-if="scope.row.rowType !== 'part'">
+              <el-tag v-if="Number(scope.row.blockedPartCount || 0) === 0" type="success">本组可生成</el-tag>
+              <el-tag v-else-if="Number(scope.row.selectablePartCount || 0) > 0" type="warning">部分可生成</el-tag>
+              <el-tag v-else type="info">查看子项</el-tag>
+            </template>
+            <template v-else>
+              <el-tag v-if="Number(scope.row.bomCount || 0) <= 0" type="info">未配置BOM</el-tag>
+              <el-tag v-else-if="Number(scope.row.shortageItemCount || 0) === 0" type="success">已满足</el-tag>
+              <el-tag v-else type="danger">有缺料</el-tag>
+            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -460,6 +474,7 @@ const multiple = ref(true)
 const ids = ref([])
 const selectedRows = ref([])
 const candidateIds = ref([])
+const candidateTargets = ref([])
 const workOrderList = ref([])
 const candidateList = ref([])
 const boardLoading = ref(false)
@@ -518,6 +533,46 @@ const candidateBlockedCount = computed(() => candidateList.value.filter((item) =
 const candidateExpectedWorkOrderCount = computed(() => {
   return candidateList.value.filter((item) => item.selectable).length
 })
+function uniqueNumberList(values = []) {
+  return [...new Set(values.map((item) => Number(item)).filter((item) => Number.isInteger(item) && item > 0))]
+}
+
+function selectablePartIdsOf(row) {
+  if (!row) {
+    return []
+  }
+  if (Array.isArray(row.selectablePartIds)) {
+    return uniqueNumberList(row.selectablePartIds)
+  }
+  if (row.rowType === 'part' && row.selectable && row.partId) {
+    return [Number(row.partId)]
+  }
+  return []
+}
+
+function summarizeGroupBlockReason(rows = []) {
+  const blockedSummary = {}
+  rows.forEach((item) => {
+    if (!item?.selectable && item?.blockReason) {
+      blockedSummary[item.blockReason] = (blockedSummary[item.blockReason] || 0) + 1
+    }
+  })
+  const blockedCount = rows.length - rows.filter((item) => item?.selectable).length
+  if (blockedCount <= 0) {
+    return ''
+  }
+  const reasonText = formatCandidateReasonSummary(blockedSummary)
+  const selectableCount = rows.length - blockedCount
+  if (selectableCount <= 0) {
+    return `共${blockedCount}个零件不可生成：${reasonText}`
+  }
+  return `可生成${selectableCount}个，阻塞${blockedCount}个：${reasonText}`
+}
+
+function sumBomCount(rows = []) {
+  return rows.reduce((sum, item) => sum + Number(item?.bomCount || 0), 0)
+}
+
 const groupedCandidateList = computed(() => {
   const projectMap = new Map()
   candidateList.value.forEach((item, index) => {
@@ -530,47 +585,94 @@ const groupedCandidateList = computed(() => {
     if (!moldMap.has(moldKey)) {
       moldMap.set(moldKey, [])
     }
-    moldMap.get(moldKey).push({
-      ...item,
-      rowKey: `${projectKey}_${moldKey}_${item.partId}_${index}`,
-      rowType: 'part',
-    })
+    moldMap.get(moldKey).push(item)
   })
 
-  function buildMoldRow(projectKey, moldKey, partRows, moldIndex, projectIndex) {
-    const [firstPart, ...restParts] = partRows
+  function createPartRow(item, projectKey, moldKey, index) {
+    const selectablePartIds = item.selectable && item.partId ? [Number(item.partId)] : []
+    return {
+      ...item,
+      rowKey: `${projectKey}_${moldKey}_${item.partId || 'NO_PART'}_${index}`,
+      rowType: 'part',
+      displayProjectNo: '',
+      totalPartCount: 1,
+      selectablePartCount: selectablePartIds.length,
+      blockedPartCount: selectablePartIds.length ? 0 : 1,
+      selectablePartIds,
+    }
+  }
+
+  function buildMoldRow(projectKey, moldKey, items, moldIndex, projectIndex) {
+    const partRows = items.map((item, partIndex) => createPartRow(item, projectKey, moldKey, `${moldIndex}_${partIndex}`))
+    const [firstPart] = partRows
     if (!firstPart) {
       return null
     }
+    const selectablePartIds = uniqueNumberList(partRows.flatMap((item) => selectablePartIdsOf(item)))
+    const blockedPartCount = Math.max(partRows.length - selectablePartIds.length, 0)
     return {
-      ...firstPart,
       rowKey: `PROJECT_${projectKey}_MOLD_${moldKey}_${projectIndex}_${moldIndex}`,
       rowType: 'mold',
       displayProjectNo: '',
-      children: restParts.length ? restParts : undefined,
+      projectNo: firstPart.projectNo,
+      moldId: firstPart.moldId,
+      moldNo: firstPart.moldNo,
+      moldName: firstPart.moldName,
+      partNo: '',
+      partName: '',
+      bomScopeLabel: '',
+      bomVersion: '',
+      bomCount: sumBomCount(partRows),
+      processName: '',
+      remainingQuantity: partRows.reduce((sum, item) => sum + Number(item.remainingQuantity || 0), 0),
+      totalPartCount: partRows.length,
+      selectablePartCount: selectablePartIds.length,
+      blockedPartCount,
+      selectablePartIds,
+      selectable: selectablePartIds.length > 0,
+      blockReason: summarizeGroupBlockReason(partRows),
+      children: partRows,
     }
   }
 
   return Array.from(projectMap.entries()).map(([projectKey, moldMap], projectIndex) => {
     const moldEntries = Array.from(moldMap.entries())
-    const [, firstMoldParts = []] = moldEntries[0] || []
-    const [firstPart] = firstMoldParts
+    const [, firstMoldItems = []] = moldEntries[0] || []
+    const [firstPart] = firstMoldItems
     if (!firstPart) {
       return null
     }
 
-    const moldRows = moldEntries.map(([moldKey, partRows], moldIndex) => {
-      return buildMoldRow(projectKey, moldKey, partRows, moldIndex, projectIndex)
+    const moldRows = moldEntries.map(([moldKey, items], moldIndex) => {
+      return buildMoldRow(projectKey, moldKey, items, moldIndex, projectIndex)
     }).filter(Boolean)
-
-    const onlyOneLeaf = moldRows.length === 1 && !moldRows[0].children?.length
+    const selectablePartIds = uniqueNumberList(moldRows.flatMap((item) => selectablePartIdsOf(item)))
+    const totalPartCount = moldRows.reduce((sum, item) => sum + Number(item.totalPartCount || 0), 0)
+    const blockedPartCount = Math.max(totalPartCount - selectablePartIds.length, 0)
+    const allPartRows = moldRows.flatMap((item) => item.children || [])
 
     return {
-      ...firstPart,
       rowKey: `PROJECT_${projectKey}_${projectIndex}`,
       rowType: 'project',
       displayProjectNo: firstPart.projectNo || '',
-      children: onlyOneLeaf ? undefined : moldRows,
+      projectNo: firstPart.projectNo,
+      moldId: undefined,
+      moldNo: '',
+      moldName: '',
+      partNo: '',
+      partName: '',
+      bomScopeLabel: '',
+      bomVersion: '',
+      bomCount: sumBomCount(allPartRows),
+      processName: '',
+      remainingQuantity: moldRows.reduce((sum, item) => sum + Number(item.remainingQuantity || 0), 0),
+      totalPartCount,
+      selectablePartCount: selectablePartIds.length,
+      blockedPartCount,
+      selectablePartIds,
+      selectable: selectablePartIds.length > 0,
+      blockReason: summarizeGroupBlockReason(allPartRows),
+      children: moldRows,
     }
   }).filter(Boolean)
 })
@@ -853,6 +955,7 @@ function refreshWorkOrderPage() {
 function getCandidateList() {
   candidateLoading.value = true
   candidateIds.value = []
+  candidateTargets.value = []
   candidatePendingPoolTotal.value = 0
   listWorkOrderCandidates(candidateQuery.value).then((response) => {
     candidateList.value = response.data || []
@@ -909,17 +1012,35 @@ function handleSelectionChange(selection) {
 }
 
 function handleCandidateSelectionChange(selection) {
-  candidateIds.value = [...new Set(selection.filter((item) => item.partId && item.selectable).map((item) => item.partId))]
+  candidateIds.value = uniqueNumberList(selection.flatMap((item) => selectablePartIdsOf(item)))
+  candidateTargets.value = selection.reduce((result, item) => {
+    if (item.rowType === 'project' && item.projectNo) {
+      result.push({ targetType: 'project', projectNo: item.projectNo })
+      return result
+    }
+    if (item.rowType === 'mold' && item.moldId) {
+      result.push({ targetType: 'mold', moldId: item.moldId })
+      return result
+    }
+    if (item.rowType === 'part' && item.partId) {
+      result.push({ targetType: 'part', partId: item.partId })
+    }
+    return result
+  }, [])
 }
 
 function openGenerateDialog() {
   candidateIds.value = []
+  candidateTargets.value = []
   generateOpen.value = true
   getCandidateList()
 }
 
 function candidateSelectable(row) {
-  return !!row.partId && !!row.selectable
+  if (row.rowType === 'part') {
+    return !!row.partId && !!row.selectable
+  }
+  return Number(row.selectablePartCount || 0) > 0
 }
 
 function formatCandidateReasonSummary(summary) {
@@ -945,7 +1066,11 @@ function firstBomVersion(value) {
 }
 
 function submitGenerate() {
-  generateWorkOrder({ partIds: candidateIds.value }).then((response) => {
+  generateWorkOrder({
+    partIds: candidateIds.value,
+    targets: candidateTargets.value,
+    candidateQuery: { ...candidateQuery.value }
+  }).then((response) => {
     ElMessage.success(`生成成功，共生成 ${response.data.generatedWorkOrderCount} 张工单`)
     generateOpen.value = false
     refreshWorkOrderPage()
