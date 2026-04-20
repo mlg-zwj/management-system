@@ -227,6 +227,20 @@ export const dynamicRoutes = [
         meta: { title: '合同详情', activeMenu: '/system/contract' }
       }
     ]
+  },
+  {
+    path: '/production/workOrder-workspace',
+    component: Layout,
+    hidden: true,
+    permissions: ['production:workOrder:query'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/workOrder/workspace'),
+        name: 'WorkOrderWorkspace',
+        meta: { title: '生成工单工作台', activeMenu: '/production/workOrder' }
+      }
+    ]
   }
 ]
 

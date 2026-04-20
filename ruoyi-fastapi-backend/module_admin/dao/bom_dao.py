@@ -8,12 +8,15 @@ from common.vo import PageModel
 from module_admin.entity.do.bom_do import Bom
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.do.part_do import Part
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel
 from utils.common_util import CamelCaseUtil
 from utils.page_util import PageUtil
@@ -72,6 +75,7 @@ class BomDao:
             select(
                 PurchaseOrderDetail.bom_id.label('bom_id'),
                 func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('ordered_quantity'),
+                func.max(PurchaseOrderDetail.latest_expected_date).label('latest_expected_date'),
             )
             .where(PurchaseOrderDetail.bom_id.is_not(None))
             .group_by(PurchaseOrderDetail.bom_id)
@@ -80,16 +84,61 @@ class BomDao:
 
     @classmethod
     def _material_inbound_subquery(cls):
+        inbound_quantity_expr = func.coalesce(MaterialInboundDetail.qualified_quantity, MaterialInboundDetail.inbound_quantity, 0)
         return (
             select(
                 MaterialInboundDetail.bom_id.label('bom_id'),
-                func.coalesce(
-                    func.sum(func.coalesce(MaterialInboundDetail.qualified_quantity, MaterialInboundDetail.inbound_quantity, 0)),
-                    0,
-                ).label('inbound_quantity'),
+                func.coalesce(func.sum(inbound_quantity_expr), 0).label('inbound_quantity'),
             )
+            .join(MaterialInbound, MaterialInboundDetail.inbound_id == MaterialInbound.id)
             .where(MaterialInboundDetail.bom_id.is_not(None))
+            .where(func.coalesce(MaterialInbound.status, 0) == 1)
+            .where(func.coalesce(MaterialInbound.is_deleted, 0) != 1)
             .group_by(MaterialInboundDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _supplier_delivery_subquery(cls):
+        return (
+            select(
+                PurchaseOrderDetail.bom_id.label('bom_id'),
+                func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.delivery_qty, 0)), 0).label(
+                    'supplier_delivery_quantity'
+                ),
+                func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.received_qty, 0)), 0).label(
+                    'supplier_received_quantity'
+                ),
+            )
+            .join(
+                PurchaseSupplierDeliveryDetail,
+                PurchaseSupplierDeliveryDetail.purchase_order_detail_id == PurchaseOrderDetail.id,
+            )
+            .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+            .where(PurchaseOrderDetail.bom_id.is_not(None))
+            .where(func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1)
+            .where(func.coalesce(PurchaseSupplierDelivery.status, '') != 'cancelled')
+            .group_by(PurchaseOrderDetail.bom_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _direct_delivery_subquery(cls):
+        return (
+            select(
+                PurchaseOrderDetail.bom_id.label('bom_id'),
+                func.coalesce(func.sum(func.coalesce(PurchaseDirectDelivery.delivery_qty, 0)), 0).label(
+                    'direct_delivery_quantity'
+                ),
+                func.coalesce(func.sum(func.coalesce(PurchaseDirectDelivery.company_confirmed_qty, 0)), 0).label(
+                    'direct_confirmed_quantity'
+                ),
+            )
+            .join(PurchaseDirectDelivery, PurchaseDirectDelivery.purchase_order_detail_id == PurchaseOrderDetail.id)
+            .where(PurchaseOrderDetail.bom_id.is_not(None))
+            .where(func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1)
+            .where(func.coalesce(PurchaseDirectDelivery.status, '') != 'cancelled')
+            .group_by(PurchaseOrderDetail.bom_id)
             .subquery()
         )
 
@@ -444,6 +493,8 @@ class BomDao:
         request_subquery = cls._purchase_request_subquery()
         order_subquery = cls._purchase_order_subquery()
         inbound_subquery = cls._material_inbound_subquery()
+        supplier_delivery_subquery = cls._supplier_delivery_subquery()
+        direct_delivery_subquery = cls._direct_delivery_subquery()
         material_name_expr = cls._material_name_expr()
         specification_expr = cls._specification_expr()
         unit_expr = cls._unit_expr()
@@ -471,7 +522,18 @@ class BomDao:
                 allocated_quantity_expr.label('allocated_quantity'),
                 func.coalesce(request_subquery.c.requested_quantity, 0).label('requested_quantity'),
                 func.coalesce(order_subquery.c.ordered_quantity, 0).label('ordered_quantity'),
+                order_subquery.c.latest_expected_date.label('latest_expected_date'),
                 func.coalesce(inbound_subquery.c.inbound_quantity, 0).label('inbound_quantity'),
+                func.coalesce(supplier_delivery_subquery.c.supplier_delivery_quantity, 0).label(
+                    'supplier_delivery_quantity'
+                ),
+                func.coalesce(supplier_delivery_subquery.c.supplier_received_quantity, 0).label(
+                    'supplier_received_quantity'
+                ),
+                func.coalesce(direct_delivery_subquery.c.direct_delivery_quantity, 0).label('direct_delivery_quantity'),
+                func.coalesce(direct_delivery_subquery.c.direct_confirmed_quantity, 0).label(
+                    'direct_confirmed_quantity'
+                ),
                 Bom.is_purchased,
                 Bom.expected_date,
             )
@@ -481,6 +543,8 @@ class BomDao:
             .outerjoin(request_subquery, request_subquery.c.bom_id == Bom.id)
             .outerjoin(order_subquery, order_subquery.c.bom_id == Bom.id)
             .outerjoin(inbound_subquery, inbound_subquery.c.bom_id == Bom.id)
+            .outerjoin(supplier_delivery_subquery, supplier_delivery_subquery.c.bom_id == Bom.id)
+            .outerjoin(direct_delivery_subquery, direct_delivery_subquery.c.bom_id == Bom.id)
         )
         query = cls._apply_common_filters(query, query_object, material_name_expr).order_by(Bom.id.desc())
         result = await db.execute(query)
