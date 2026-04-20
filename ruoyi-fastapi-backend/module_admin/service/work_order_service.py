@@ -9,6 +9,7 @@ from exceptions.exception import ServiceException
 from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.notice_dao import NoticeDao
+from module_admin.dao.work_order_material_reservation_dao import WorkOrderMaterialReservationDao
 from module_admin.entity.vo.notice_vo import NoticeModel
 from module_admin.entity.vo.repair_order_vo import RepairOrderModel
 from module_admin.dao.mold_dao import MoldDao
@@ -39,6 +40,7 @@ from module_admin.entity.vo.work_order_vo import (
     WorkOrderPageQueryModel,
     DeleteWorkOrderModel,
 )
+from module_admin.entity.vo.work_order_material_reservation_vo import WorkOrderMaterialReservationModel
 
 
 class WorkOrderService:
@@ -227,15 +229,53 @@ class WorkOrderService:
                 plan_quantity=work_order_dict.get('plan_quantity', db_work_order.plan_quantity),
                 completed_quantity=work_order_dict.get('completed_quantity', db_work_order.completed_quantity),
             )
+        should_release_reservation = False
+        incoming_status = work_order_dict.get('status')
+        if incoming_status is not None:
+            try:
+                normalized_status = int(incoming_status)
+            except (TypeError, ValueError):
+                normalized_status = None
+            current_status = int(getattr(db_work_order, 'status', 0) or 0)
+            should_release_reservation = normalized_status == 4 and current_status != 4
         await WorkOrderDao.edit_work_order_dao(db, work_order_dict)
+        if should_release_reservation and db_work_order.id is not None:
+            active_reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
+                db,
+                [int(db_work_order.id)],
+                include_released=False,
+            )
+            rollback_material_map = cls._build_material_rollback_map_from_reservations(active_reservations)
+            await cls._rollback_material_stock_by_map(db, rollback_material_map)
+            await WorkOrderMaterialReservationDao.release_active_by_work_order_ids(
+                db,
+                [int(db_work_order.id)],
+                released_by=work_order_dict.get('updated_by'),
+                release_reason='工单取消',
+            )
         await db.commit()
 
     @classmethod
-    async def delete_work_order_services(cls, db: AsyncSession, delete_work_order: DeleteWorkOrderModel) -> None:
+    async def delete_work_order_services(
+        cls, db: AsyncSession, delete_work_order: DeleteWorkOrderModel, operator_id: int | None = None
+    ) -> None:
         work_order_id_list = delete_work_order.ids.split(',') if delete_work_order.ids else []
         if work_order_id_list:
             order_ids = [int(work_order_id) for work_order_id in work_order_id_list]
             work_orders = await WorkOrderDao.get_work_order_list_by_ids(db, order_ids)
+            active_reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
+                db,
+                [int(item.id) for item in work_orders if item.id is not None],
+                include_released=False,
+            )
+            rollback_material_map = cls._build_material_rollback_map_from_reservations(active_reservations)
+            await cls._rollback_material_stock_by_map(db, rollback_material_map)
+            await WorkOrderMaterialReservationDao.release_active_by_work_order_ids(
+                db,
+                [int(item.id) for item in work_orders if item.id is not None],
+                released_by=operator_id,
+                release_reason='工单删除',
+            )
             await WorkOrderDao.delete_work_order_dao(db, order_ids)
             if work_orders:
                 from module_admin.service.work_report_service import WorkReportService
@@ -246,9 +286,34 @@ class WorkOrderService:
             await db.commit()
 
     @classmethod
-    async def get_work_order_detail_services(cls, db: AsyncSession, work_order_id: int) -> WorkOrder | None:
+    async def get_work_order_detail_services(cls, db: AsyncSession, work_order_id: int) -> dict[str, Any] | None:
         work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
-        return work_order
+        if not work_order:
+            return None
+        reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
+            db, [work_order_id], include_released=True
+        )
+        work_order_dict = {
+            column.name: getattr(work_order, column.name)
+            for column in WorkOrder.__table__.columns
+        }
+        work_order_dict['materialReservations'] = [
+            WorkOrderMaterialReservationModel.model_validate(item).model_dump(by_alias=True)
+            for item in reservations
+        ]
+        return work_order_dict
+
+    @classmethod
+    async def get_work_order_material_reservations_services(
+        cls, db: AsyncSession, work_order_id: int, include_released: bool = True
+    ) -> list[dict[str, Any]]:
+        reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
+            db, [work_order_id], include_released=include_released
+        )
+        return [
+            WorkOrderMaterialReservationModel.model_validate(item).model_dump(by_alias=True)
+            for item in reservations
+        ]
 
     @classmethod
     async def get_work_order_candidate_list_services(
@@ -363,6 +428,7 @@ class WorkOrderService:
         generated_details: list[dict[str, Any]] = []
         skipped_details: list[dict[str, Any]] = []
         material_consumed_map: dict[int, Decimal] = {}
+        order_material_consumed_map: dict[str, dict[int, Decimal]] = {}
         consumed_common_mold_ids: set[int] = set()
         process_operations_cache: dict[int, list] = {}
 
@@ -479,6 +545,7 @@ class WorkOrderService:
             total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
             total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
 
+            per_part_material_consumed: dict[int, Decimal] = {}
             if selected_boms:
                 per_part_material_consumed = cls._calculate_material_consumption_by_plan(
                     selected_boms=selected_boms,
@@ -496,6 +563,8 @@ class WorkOrderService:
             generated_part_count += 1
             current_seq += 1
             order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
+            if per_part_material_consumed:
+                order_material_consumed_map[order_no] = per_part_material_consumed
             work_order_models.append(
                 WorkOrderModel(
                     order_no=order_no,
@@ -535,71 +604,14 @@ class WorkOrderService:
                     'partial': simulated_plan_quantity < remaining_quantity,
                     'pendingQuantity': max(remaining_quantity - simulated_plan_quantity, 0),
                     'orderNo': order_no,
+                    'consumedMaterials': [
+                        {
+                            'materialId': material_id,
+                            'reservedQuantity': float(consumed_quantity),
+                        }
+                        for material_id, consumed_quantity in per_part_material_consumed.items()
+                    ],
                 }
-            )
-
-        for part in []:  # legacy no-op branch
-            if not part.process_id:
-                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]未绑定工艺，不能生成工单')
-            try:
-                process_id = int(part.process_id)
-            except (TypeError, ValueError) as exc:
-                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]的工艺ID无效') from exc
-
-            bom_summary = resolve_effective_bom_summary(
-                int(part.id) if part.id is not None else None,
-                int(part.mold_id) if part.mold_id is not None else None,
-                part_bom_summary_map,
-                mold_bom_summary_map,
-            )
-            if not bom_summary or int(bom_summary.get('bom_count') or 0) <= 0:
-                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]未配置有效 BOM，不能生成工单')
-            if int(bom_summary.get('shortage_item_count') or 0) > 0:
-                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]仍存在缺料，不能生成工单')
-
-            mold = await MoldDao.get_mold_by_id(db, part.mold_id) if part.mold_id else None
-            if not mold:
-                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]未关联有效模具')
-            process_operations = await ProcessDao.get_process_operations(db, process_id)
-            if not process_operations:
-                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]的工艺没有配置工序')
-            remaining_quantity = max(int(part.quantity or 0) - int(part.completed_quantity or 0), 0)
-            if remaining_quantity <= 0:
-                raise ServiceException(message=f'零件[{part.part_name or part.part_no}]已完成，不能重复生成工单')
-            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
-            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
-
-            generated_part_count += 1
-            current_seq += 1
-            order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
-            work_order_models.append(
-                WorkOrderModel(
-                    order_no=order_no,
-                    project_no=mold.project_no,
-                    mold_id=mold.id,
-                    mold_no=mold.mold_no,
-                    mold_name=mold.mold_name,
-                    part_id=part.id,
-                    part_no=part.part_no,
-                    part_name=part.part_name,
-                    process_id=process_id,
-                    process_name=part.process_name,
-                    plan_quantity=remaining_quantity or mold.quantity or 1,
-                    completed_quantity=0,
-                    qualified_quantity=0,
-                    unqualified_quantity=0,
-                    status=0,
-                    priority=mold.priority or 3,
-                    plan_hours=total_plan_hours,
-                    reserve_hours=total_reserve_hours,
-                    required_end_time=mold.planned_end_time,
-                    progress=0,
-                    source_type='part_process',
-                    schedule_status=0,
-                    bom_version=bom_summary.get('bom_version'),
-                    created_by=operator_id,
-                    created_at=datetime.now(),
-                )
             )
 
         if not work_order_models:
@@ -610,8 +622,16 @@ class WorkOrderService:
                 raise ServiceException(message=f'没有生成任何工单：{reason_text}')
             raise ServiceException(message='没有生成任何工单，请检查零件工艺和齐套情况')
 
-        await cls._deduct_material_stock_by_map(db, material_consumed_map)
-        await WorkOrderDao.batch_add_work_order_dao(db, work_order_models)
+        db_work_orders = await WorkOrderDao.batch_add_work_order_dao(db, work_order_models)
+        material_map = await cls._deduct_material_stock_by_map(db, material_consumed_map)
+        reservation_models = cls._build_work_order_material_reservations(
+            db_work_orders=db_work_orders,
+            order_material_consumed_map=order_material_consumed_map,
+            material_map=material_map,
+            operator_id=operator_id,
+        )
+        if reservation_models:
+            await WorkOrderMaterialReservationDao.batch_add(db, reservation_models)
         await db.commit()
         partial_generated_part_count = sum(1 for item in generated_details if item.get('partial'))
         return {
@@ -841,12 +861,103 @@ class WorkOrderService:
         return sorted(part_list, key=sort_key)
 
     @classmethod
-    async def _deduct_material_stock_by_map(cls, db: AsyncSession, material_consumed_map: dict[int, Decimal]) -> None:
-        if not material_consumed_map:
+    def _build_work_order_material_reservations(
+        cls,
+        *,
+        db_work_orders: list[WorkOrder],
+        order_material_consumed_map: dict[str, dict[int, Decimal]],
+        material_map: dict[int, Any],
+        operator_id: int | None = None,
+    ) -> list[WorkOrderMaterialReservationModel]:
+        if not db_work_orders or not order_material_consumed_map:
+            return []
+
+        reservation_models: list[WorkOrderMaterialReservationModel] = []
+        for work_order in db_work_orders:
+            order_no = getattr(work_order, 'order_no', None)
+            if not order_no:
+                continue
+            material_consumed_map = order_material_consumed_map.get(order_no)
+            if not material_consumed_map:
+                continue
+            work_order_id = getattr(work_order, 'id', None)
+            if work_order_id is None:
+                continue
+            for material_id, reserved_quantity in material_consumed_map.items():
+                if reserved_quantity <= 0:
+                    continue
+                material = material_map.get(material_id)
+                reservation_models.append(
+                    WorkOrderMaterialReservationModel(
+                        work_order_id=int(work_order_id),
+                        order_no=order_no,
+                        project_no=getattr(work_order, 'project_no', None),
+                        mold_id=getattr(work_order, 'mold_id', None),
+                        mold_no=getattr(work_order, 'mold_no', None),
+                        part_id=getattr(work_order, 'part_id', None),
+                        part_no=getattr(work_order, 'part_no', None),
+                        material_id=material_id,
+                        material_no=getattr(material, 'material_no', None) if material else None,
+                        material_name=getattr(material, 'material_name', None) if material else None,
+                        reserved_quantity=float(reserved_quantity),
+                        released_quantity=0,
+                        reservation_status=0,
+                        created_by=operator_id,
+                    )
+                )
+        return reservation_models
+
+    @classmethod
+    def _build_material_rollback_map_from_reservations(cls, reservations: list[Any]) -> dict[int, Decimal]:
+        if not reservations:
+            return {}
+        rollback_map: dict[int, Decimal] = {}
+        for reservation in reservations:
+            material_id = getattr(reservation, 'material_id', None)
+            if material_id is None:
+                continue
+            reserved_quantity = Decimal(str(getattr(reservation, 'reserved_quantity', 0) or 0))
+            released_quantity = Decimal(str(getattr(reservation, 'released_quantity', 0) or 0))
+            rollback_quantity = reserved_quantity - released_quantity
+            if rollback_quantity <= 0:
+                continue
+            normalized_material_id = int(material_id)
+            rollback_map[normalized_material_id] = (
+                rollback_map.get(normalized_material_id, Decimal('0')) + rollback_quantity
+            )
+        return rollback_map
+
+    @classmethod
+    async def _rollback_material_stock_by_map(cls, db: AsyncSession, material_rollback_map: dict[int, Decimal]) -> None:
+        if not material_rollback_map:
             return
 
+        material_ids = list(material_rollback_map.keys())
+        materials = await MaterialDao.get_by_ids_for_update(db, material_ids)
+        material_map = {int(item.id): item for item in materials if item.id is not None}
+
+        for material_id, rollback_quantity in material_rollback_map.items():
+            material = material_map.get(material_id)
+            if not material or int(getattr(material, 'is_deleted', 0) or 0) == 1:
+                raise ServiceException(message=f'物料ID[{material_id}]不存在，无法回退工单删除/取消库存')
+            current_stock = Decimal(str(material.stock_quantity or 0))
+            await MaterialDao.edit(
+                db,
+                {
+                    'id': material_id,
+                    'stock_quantity': current_stock + rollback_quantity,
+                },
+            )
+
+    @classmethod
+    async def _deduct_material_stock_by_map(
+        cls, db: AsyncSession, material_consumed_map: dict[int, Decimal]
+    ) -> dict[int, Any]:
+        if not material_consumed_map:
+            return {}
+
         material_ids = list(material_consumed_map.keys())
-        materials = await MaterialDao.get_by_ids(db, material_ids)
+        materials = await MaterialDao.get_by_ids_for_update(db, material_ids)
         material_map = {int(item.id): item for item in materials if item.id is not None}
 
         for material_id, deduction_quantity in material_consumed_map.items():
@@ -870,6 +981,7 @@ class WorkOrderService:
                     'stock_quantity': current_stock - deduction_quantity,
                 },
             )
+        return material_map
 
     @classmethod
     async def create_repair_order_from_work_order_services(

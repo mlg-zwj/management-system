@@ -22,6 +22,17 @@ class MaterialDao:
         return list(result.scalars().all())
 
     @classmethod
+    async def get_by_ids_for_update(cls, db: AsyncSession, material_ids: list[int]) -> list[Material]:
+        if not material_ids:
+            return []
+        result = await db.execute(
+            select(Material)
+            .where(Material.id.in_(material_ids), Material.is_deleted == 0)
+            .with_for_update()
+        )
+        return list(result.scalars().all())
+
+    @classmethod
     async def get_by_no(cls, db: AsyncSession, material_no: str) -> Material | None:
         result = (await db.execute(select(Material).where(Material.material_no == material_no))).scalars().first()
         return result

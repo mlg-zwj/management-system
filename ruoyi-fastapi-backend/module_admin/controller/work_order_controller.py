@@ -164,7 +164,7 @@ async def delete_work_order(
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
 ) -> Response:
     delete_work_order = DeleteWorkOrderModel(ids=work_order_ids)
-    await WorkOrderService.delete_work_order_services(query_db, delete_work_order)
+    await WorkOrderService.delete_work_order_services(query_db, delete_work_order, current_user.user.user_id)
     logger.info('删除工单成功')
     return ResponseUtil.success(msg='删除成功')
 
@@ -376,6 +376,26 @@ async def handle_reschedule_request(
     )
     logger.info('工单重排申请处理成功')
     return ResponseUtil.success(msg='重排申请已处理', data=result)
+
+
+@work_order_controller.get(
+    '/{work_order_id}/material-reservations',
+    summary='获取工单物料预占明细接口',
+    description='用于查看工单占用了哪些物料，以及是否已释放',
+    response_model=ResultModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:query')],
+)
+async def get_work_order_material_reservations(
+    request: Request,
+    work_order_id: Annotated[int, Path(description='工单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    include_released: Annotated[bool, Query(description='是否包含已释放记录')] = True,
+) -> Response:
+    result = await WorkOrderService.get_work_order_material_reservations_services(
+        query_db, work_order_id, include_released=include_released
+    )
+    logger.info('获取工单物料预占明细成功')
+    return ResultModel.ok(result)
 
 
 @work_order_controller.get(
