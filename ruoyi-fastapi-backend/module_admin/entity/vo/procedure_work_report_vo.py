@@ -58,6 +58,15 @@ class ProcedureWorkReportOrderQueryModel(BaseModel):
     limit: int = Field(default=12, description='返回工序节点条数')
 
 
+class ProcedureWorkProgressQueryModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    q: str | None = Field(default=None, description='关键字')
+    filter: str | None = Field(default='all', description='进度筛选')
+    page_num: int = Field(default=1, description='当前页码')
+    page_size: int = Field(default=20, description='每页条数')
+
+
 class ProcedureWorkReportSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 

@@ -7,6 +7,7 @@ class MobileMaterialOptionQueryModel(BaseModel):
 
     q: str | None = Field(default=None, description='search keyword')
     limit: int = Field(default=20, description='result limit')
+    partner_id: int | None = Field(default=None, description='partner id')
 
 
 class MobileBatchOptionQueryModel(MobileMaterialOptionQueryModel):
@@ -23,7 +24,8 @@ class MobileRecentRecordQueryModel(BaseModel):
 class MobileMaterialInboundDetailSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    material_id: int = Field(description='material id')
+    material_id: int | None = Field(default=None, description='material id')
+    order_detail_id: int | None = Field(default=None, description='purchase order detail id')
     inbound_quantity: float = Field(description='inbound quantity')
     unit_price: float | None = Field(default=None, description='unit price')
     remark: str | None = Field(default=None, description='remark')

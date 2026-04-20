@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,6 +7,7 @@ from exceptions.exception import ServiceException
 from module_admin.dao.procedure_work_report_dao import ProcedureWorkReportDao
 from module_admin.entity.vo.procedure_work_report_vo import (
     DeleteProcedureWorkReportModel,
+    ProcedureWorkProgressQueryModel,
     ProcedureWorkReportListQueryModel,
     ProcedureWorkReportModel,
     ProcedureWorkReportSaveModel,
@@ -18,7 +19,14 @@ class ProcedureWorkReportService:
     工序报工服务层
     """
 
-    REPORT_TYPES = {'start', 'progress', 'complete', 'pause'}
+    REPORT_TYPES = {'start', 'progress', 'complete', 'pause', 'sendback', 'cancel', 'outsource'}
+    DASHBOARD_ACTION_MAP = {
+        'start': 'start',
+        'sendback': 'sendback',
+        'finish': 'complete',
+        'cancel': 'cancel',
+        'pause': 'pause',
+    }
 
     @staticmethod
     def _clean_text(value: str | None) -> str:
@@ -44,7 +52,7 @@ class ProcedureWorkReportService:
     def _normalize_progress(cls, report_type: str, progress: int | None) -> int:
         if report_type == 'complete':
             return 100
-        if report_type == 'start':
+        if report_type in {'start', 'sendback', 'cancel', 'outsource'}:
             return 0
         numeric_progress = int(progress or 0)
         return max(0, min(99 if report_type == 'pause' else 100, numeric_progress))
@@ -81,11 +89,19 @@ class ProcedureWorkReportService:
         if cls._is_completed(raw_status, quantity, quantity_completed, report_type):
             return 'completed'
 
-        normalized_report_type = cls._normalize_report_type(report_type) if report_type else ''
+        normalized_report_type = cls._clean_text(report_type).lower()
+        if normalized_report_type not in cls.REPORT_TYPES:
+            normalized_report_type = ''
         if normalized_report_type == 'pause':
             return 'paused'
         if normalized_report_type in {'start', 'progress'}:
             return 'running'
+        if normalized_report_type == 'sendback':
+            return 'sendback'
+        if normalized_report_type == 'cancel':
+            return 'canceled'
+        if normalized_report_type == 'outsource':
+            return 'outsourced'
 
         normalized_status = cls._clean_text(raw_status).lower()
         if normalized_status == 'confirmed':
@@ -120,7 +136,7 @@ class ProcedureWorkReportService:
         if total_qty > 0 and done_qty > 0:
             return max(1, min(99, round((done_qty / total_qty) * 100)))
 
-        if report_type == 'start':
+        if report_type in {'start', 'sendback', 'cancel', 'outsource'}:
             return 0
         return 0
 
@@ -209,11 +225,11 @@ class ProcedureWorkReportService:
     async def get_order_options_services(
         cls, db: AsyncSession, query_text: str | None = None, limit: int = 12
     ) -> list[dict[str, Any]]:
-        normalized_limit = max(1, min(int(limit or 12), 100))
+        normalized_limit = max(1, min(int(limit or 12), 1000))
         rows = await ProcedureWorkReportDao.get_order_options(db, query_text, normalized_limit)
         result = []
         for row in rows:
-            decorated = cls._decorate_snapshot(row)
+            decorated = cls._decorate_snapshot(row, row.get('latest_report_type'))
             result.append(
                 {
                     'reference': row.get('reference'),
@@ -223,18 +239,237 @@ class ProcedureWorkReportService:
                     'workOrderNo': row.get('work_order_no'),
                     'projectCode': row.get('project_code'),
                     'moldCode': row.get('mold_code'),
+                    'faceDetail': row.get('face_detail'),
+                    'unit': row.get('unit') or '件',
                     'scheduledResource': row.get('scheduled_resource'),
                     'planHours': row.get('plan_hours'),
                     'quantity': row.get('quantity'),
                     'quantityCompleted': row.get('quantity_completed'),
                     'startTime': row.get('startdate'),
                     'endTime': row.get('enddate'),
+                    'actualStart': row.get('actual_start'),
+                    'actualEnd': row.get('actual_end'),
                     'operationplanStatus': row.get('operationplan_status'),
                     'operationStatus': decorated.get('operation_status'),
                     'progress': decorated.get('progress'),
+                    'isOutsourced': bool(row.get('is_outsourced')),
+                    'outsourceId': row.get('outsource_id'),
+                    'latestReportType': row.get('latest_report_type'),
+                    'latestReportTime': row.get('latest_report_time'),
                 }
             )
         return result
+
+    @classmethod
+    def _normalize_dashboard_filter(cls, value: str | None) -> str:
+        normalized = cls._clean_text(value).lower() or 'all'
+        supported = {
+            'all',
+            'not_started',
+            'running',
+            'due_3d',
+            'overdue',
+            'month_overdue_done',
+            'today_done',
+            'month_done',
+        }
+        return normalized if normalized in supported else 'all'
+
+    @classmethod
+    def _parse_datetime(cls, value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value
+        if not value:
+            return None
+        text_value = cls._clean_text(str(value))
+        if not text_value:
+            return None
+        iso_value = text_value.replace('Z', '+00:00')
+        try:
+            return datetime.fromisoformat(iso_value)
+        except ValueError:
+            return None
+
+    @classmethod
+    def _is_same_day(cls, left: datetime, right: datetime) -> bool:
+        return left.date() == right.date()
+
+    @classmethod
+    def _is_same_month(cls, left: datetime, right: datetime) -> bool:
+        return left.year == right.year and left.month == right.month
+
+    @classmethod
+    def _is_completed_status(cls, value: str | None) -> bool:
+        normalized = cls._clean_text(value).lower()
+        return normalized in {'completed', 'closed'}
+
+    @classmethod
+    def _build_dashboard_row(cls, raw_row: dict[str, Any]) -> dict[str, Any]:
+        latest_report_type = cls._clean_text(raw_row.get('latest_report_type')).lower()
+        decorated = cls._decorate_snapshot(raw_row, latest_report_type)
+        db_status = cls._clean_text(raw_row.get('operationplan_status')).lower()
+        business_status = cls._clean_text(decorated.get('operation_status')).lower() or 'pending'
+
+        is_outsourced = bool(raw_row.get('is_outsourced')) or latest_report_type in {'outsource', 'outsourced'}
+        status = 'outsourced' if is_outsourced else (business_status or db_status or 'pending')
+
+        process_name = cls._clean_text(raw_row.get('process_name'))
+        resource = cls._clean_text(raw_row.get('scheduled_resource'))
+
+        return {
+            'reference': cls._clean_text(raw_row.get('reference')),
+            'gongdan_id': cls._clean_text(raw_row.get('work_order_no')),
+            'project_code': cls._clean_text(raw_row.get('project_code')),
+            'mold_code': cls._clean_text(raw_row.get('mold_code')),
+            'part_code': cls._clean_text(raw_row.get('part_code')),
+            'process_label': process_name,
+            'process_name': process_name,
+            'face_detail': cls._clean_text(raw_row.get('face_detail')),
+            'unit': cls._clean_text(raw_row.get('unit')) or '件',
+            'resource': resource,
+            'scheduled_resource': resource,
+            'quantity': raw_row.get('quantity'),
+            'quantity_completed': raw_row.get('quantity_completed'),
+            'startdate': raw_row.get('startdate'),
+            'enddate': raw_row.get('enddate'),
+            'actual_start': raw_row.get('actual_start'),
+            'actual_end': raw_row.get('actual_end'),
+            'db_status': db_status,
+            'business_status': business_status,
+            'status': status,
+            'operationplan_status': db_status,
+            'operation_status': business_status,
+            'progress': decorated.get('progress'),
+            'is_outsourced': is_outsourced,
+            'outsource_id': cls._clean_text(raw_row.get('outsource_id')),
+            'latest_report_type': cls._clean_text(raw_row.get('latest_report_type')),
+            'latest_report_time': raw_row.get('latest_report_time'),
+        }
+
+    @classmethod
+    def _match_dashboard_filter(cls, row: dict[str, Any], active_filter: str, now: datetime) -> bool:
+        if active_filter == 'all':
+            return True
+
+        status = cls._clean_text(row.get('status')).lower()
+        completed = cls._is_completed_status(status)
+        end_date = cls._parse_datetime(row.get('enddate'))
+        actual_end = cls._parse_datetime(row.get('actual_end'))
+        three_days_later = now + timedelta(days=3)
+
+        if active_filter == 'not_started':
+            return status in {'pending', 'scheduled', 'approved', 'canceled', 'sendback'}
+        if active_filter == 'running':
+            return status in {'running', 'paused'}
+        if active_filter == 'due_3d':
+            return bool((not completed) and end_date and now <= end_date <= three_days_later)
+        if active_filter == 'overdue':
+            return bool((not completed) and end_date and end_date < now)
+        if active_filter == 'month_overdue_done':
+            return bool(completed and end_date and actual_end and actual_end > end_date and cls._is_same_month(actual_end, now))
+        if active_filter == 'today_done':
+            return bool(completed and actual_end and cls._is_same_day(actual_end, now))
+        if active_filter == 'month_done':
+            return bool(completed and actual_end and cls._is_same_month(actual_end, now))
+        return True
+
+    @classmethod
+    async def get_dashboard_orders_services(
+        cls,
+        db: AsyncSession,
+        query_text: str | None = None,
+        filter_value: str | None = 'all',
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        normalized_page = max(1, int(page or 1))
+        normalized_page_size = max(1, min(int(page_size or 20), 1000))
+        active_filter = cls._normalize_dashboard_filter(filter_value)
+
+        query_model = ProcedureWorkProgressQueryModel(
+            q=query_text,
+            filter=active_filter,
+            page_num=normalized_page,
+            page_size=normalized_page_size,
+        )
+        raw_rows = await ProcedureWorkReportDao.get_progress_rows(db, query_model)
+        rows = [cls._build_dashboard_row(item) for item in raw_rows]
+
+        now = datetime.now()
+        filtered_rows = [item for item in rows if cls._match_dashboard_filter(item, active_filter, now)]
+
+        start = (normalized_page - 1) * normalized_page_size
+        end = start + normalized_page_size
+
+        return {
+            'rows': filtered_rows[start:end],
+            'total': len(filtered_rows),
+            'page': normalized_page,
+            'page_size': normalized_page_size,
+        }
+
+    @classmethod
+    def _normalize_dashboard_action(cls, value: str | None) -> str:
+        action = cls._clean_text(value).lower()
+        if action not in cls.DASHBOARD_ACTION_MAP:
+            raise ServiceException(message='unsupported action')
+        return action
+
+    @classmethod
+    async def run_dashboard_order_action_services(
+        cls,
+        db: AsyncSession,
+        reference: str | None,
+        action: str | None,
+        user_id: int | None,
+        operator_name: str | None,
+        remark: str | None = None,
+    ) -> dict[str, Any]:
+        normalized_reference = cls._clean_text(reference)
+        if not normalized_reference:
+            raise ServiceException(message='reference is required')
+
+        normalized_action = cls._normalize_dashboard_action(action)
+        report_type = cls.DASHBOARD_ACTION_MAP[normalized_action]
+
+        payload = ProcedureWorkReportSaveModel(
+            report_type=report_type,
+            order_ref=normalized_reference,
+            operator=cls._clean_text(operator_name) or None,
+            remark=cls._clean_text(remark) or None,
+        )
+        await cls.add_procedure_work_report_services(db, payload, user_id, cls._clean_text(operator_name))
+        return {
+            'reference': normalized_reference,
+            'action': normalized_action,
+            'message': f'order {normalized_reference} {normalized_action} success',
+        }
+
+    @classmethod
+    async def run_dashboard_outsource_services(
+        cls,
+        db: AsyncSession,
+        reference: str | None,
+        user_id: int | None,
+        operator_name: str | None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        normalized_reference = cls._clean_text(reference)
+        if not normalized_reference:
+            raise ServiceException(message='reference is required')
+
+        payload = ProcedureWorkReportSaveModel(
+            report_type='outsource',
+            order_ref=normalized_reference,
+            operator=cls._clean_text(operator_name) or None,
+            remark=cls._clean_text(reason) or 'manual outsource',
+        )
+        await cls.add_procedure_work_report_services(db, payload, user_id, cls._clean_text(operator_name))
+        return {
+            'reference': normalized_reference,
+            'action': 'outsource',
+            'message': f'order {normalized_reference} outsource success',
+        }
 
     @classmethod
     async def add_procedure_work_report_services(

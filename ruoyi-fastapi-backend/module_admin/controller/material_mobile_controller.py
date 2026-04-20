@@ -42,6 +42,26 @@ async def get_mobile_material_options(
 
 
 @material_mobile_controller.get(
+    '/purchase-inbound-details',
+    summary='移动端采购入库可选明细接口',
+    description='按当前账号绑定供应商或指定供应商汇总可入库采购订单明细',
+)
+async def get_mobile_purchase_inbound_details(
+    request: Request,
+    query: Annotated[MobileMaterialOptionQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    rows = await MaterialMobileService.get_purchase_inbound_detail_options_services(
+        query_db,
+        query,
+        getattr(current_user.user, 'partner_id', None),
+    )
+    logger.info('获取移动端采购入库可选明细成功')
+    return ResponseUtil.success(rows=rows)
+
+
+@material_mobile_controller.get(
     '/warehouses',
     summary='移动端仓库选项列表接口',
     description='用于 uni-app 物料出入库页面选择仓库',
@@ -65,8 +85,13 @@ async def get_mobile_partner_options(
     request: Request,
     query: Annotated[MobileMaterialOptionQueryModel, Query()],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    rows = await MaterialMobileService.get_partner_options_services(query_db, query)
+    rows = await MaterialMobileService.get_partner_options_services(
+        query_db,
+        query,
+        getattr(current_user.user, 'partner_id', None),
+    )
     logger.info('获取移动端供应商选项列表成功')
     return ResponseUtil.success(rows=rows)
 
@@ -95,8 +120,13 @@ async def get_mobile_inbound_list(
     request: Request,
     query: Annotated[MobileRecentRecordQueryModel, Query()],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    rows = await MaterialMobileService.get_recent_inbound_list_services(query_db, query)
+    rows = await MaterialMobileService.get_recent_inbound_list_services(
+        query_db,
+        query,
+        getattr(current_user.user, 'partner_id', None),
+    )
     logger.info('获取移动端最近入库单列表成功')
     return ResponseUtil.success(rows=rows)
 
@@ -118,6 +148,8 @@ async def save_mobile_inbound(
             payload,
             current_user.user.user_id,
             current_user.user.nick_name or current_user.user.user_name,
+            getattr(current_user.user, 'partner_id', None),
+            getattr(current_user.user, 'partner_name', None),
         )
         logger.info('移动端提交入库单成功')
         return ResponseUtil.success(msg='入库单提交成功', dict_content=result)
