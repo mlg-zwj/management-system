@@ -7,6 +7,7 @@
           <div class="board-subtitle">聚焦工单状态、执行、异常与齐套情况，用于跟踪工单闭环和补单判断。</div>
         </div>
         <div class="board-actions">
+          <el-button icon="Grid" @click="openGenerateWorkspace" v-hasPermi="['production:workOrder:query']">生成工作台</el-button>
           <el-button type="primary" icon="Plus" @click="openGenerateDialog" v-hasPermi="['production:workOrder:add']">生成工单</el-button>
           <el-button icon="Refresh" @click="refreshWorkOrderPage">刷新</el-button>
         </div>
@@ -218,15 +219,18 @@
       <div v-if="candidateSummaryText" class="candidate-summary-note">{{ candidateSummaryText }}</div>
 
       <el-table
+        class="generate-candidate-table"
         v-loading="candidateLoading"
         :data="groupedCandidateList"
         :empty-text="candidateLoading ? '加载中...' : '未查询到零件数据'"
+        size="small"
         row-key="rowKey"
         :tree-props="{ children: 'children' }"
+        :indent="10"
         @selection-change="handleCandidateSelectionChange"
       >
-          <el-table-column type="selection" width="55" align="center" :selectable="candidateSelectable" />
-        <el-table-column class-name="candidate-project-no-column" label="项目编号" align="center" min-width="160">
+          <el-table-column type="selection" width="42" align="center" :selectable="candidateSelectable" />
+        <el-table-column class-name="candidate-project-no-column" label="项目编号" align="center" width="124">
           <template #default="scope">
             <el-tooltip v-if="scope.row.rowType === 'project' && scope.row.displayProjectNo" :content="scope.row.displayProjectNo" placement="top">
               <span>{{ scope.row.displayProjectNo }}</span>
@@ -234,37 +238,58 @@
             <span v-else-if="scope.row.rowType === 'project' && !scope.row.displayProjectNo">--</span>
           </template>
         </el-table-column>
-          <el-table-column label="模具编号" align="center" width="120">
+          <el-table-column class-name="candidate-mold-no-column" label="模具编号" align="center" width="112">
             <template #default="scope">
-              <el-tooltip v-if="['project', 'mold'].includes(scope.row.rowType) && scope.row.moldNo" :content="scope.row.moldNo" placement="top">
+              <el-tooltip v-if="scope.row.rowType === 'mold' && scope.row.moldNo" :content="scope.row.moldNo" placement="top">
                 <span>{{ scope.row.moldNo }}</span>
               </el-tooltip>
-              <span v-else-if="['project', 'mold'].includes(scope.row.rowType)">--</span>
+              <span v-else-if="scope.row.rowType === 'project'">--</span>
             </template>
           </el-table-column>
-          <el-table-column label="零件编号" align="center" prop="partNo" width="120" />
-          <el-table-column label="零件名称" align="center" prop="partName" min-width="120" />
-        <el-table-column label="BOM来源" align="center" prop="bomScopeLabel" width="120" />
-        <el-table-column label="BOM编号" align="center" prop="bomVersion" width="140">
+          <el-table-column class-name="candidate-part-no-column" label="零件编号" align="center" width="86">
+            <template #default="scope">
+              <span>{{ scope.row.rowType === 'part' ? scope.row.partNo : '' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column class-name="candidate-part-name-column" label="零件名称" align="center" width="92" show-overflow-tooltip>
+            <template #default="scope">
+              <span>{{ scope.row.rowType === 'part' ? scope.row.partName : '' }}</span>
+            </template>
+          </el-table-column>
+        <el-table-column label="BOM编号" align="center" prop="bomVersion" width="106">
           <template #default="scope">
-            <el-tooltip v-if="scope.row.bomVersion" :content="scope.row.bomVersion" placement="top">
+            <el-tooltip v-if="scope.row.rowType === 'part' && scope.row.bomVersion" :content="scope.row.bomVersion" placement="top">
               <span>{{ firstBomVersion(scope.row.bomVersion) }}</span>
             </el-tooltip>
-            <span v-else>--</span>
+            <span v-else>{{ scope.row.rowType === 'part' ? '--' : '' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="BOM项数" align="center" prop="bomCount" width="90" />
-        <el-table-column label="工艺路线" align="center" prop="processName" min-width="140">
+        <el-table-column label="BOM项数" align="center" prop="bomCount" width="72" />
+        <el-table-column label="工艺路线" align="center" prop="processName" width="96" show-overflow-tooltip>
           <template #default="scope">
-            <el-tooltip v-if="scope.row.processName" :content="scope.row.processName" placement="top">
+            <el-tooltip v-if="scope.row.rowType === 'part' && scope.row.processName" :content="scope.row.processName" placement="top">
               <span>{{ firstProcessName(scope.row.processName) }}</span>
             </el-tooltip>
-            <span v-else>--</span>
+            <span v-else>{{ scope.row.rowType === 'part' ? '--' : '' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="工序数" align="center" prop="operationCount" width="80" />
-        <el-table-column label="零件数量" align="center" prop="remainingQuantity" width="90" />
-        <el-table-column label="生成状态" align="center" width="120">
+        <el-table-column label="工序数" align="center" prop="operationCount" width="66" />
+        <el-table-column label="零件数量" align="center" prop="remainingQuantity" width="78" />
+        <el-table-column label="物料状态" align="center" width="92">
+          <template #default="scope">
+            <template v-if="scope.row.rowType !== 'part'">
+              <el-tag v-if="Number(scope.row.blockedPartCount || 0) === 0" type="success">本组可生成</el-tag>
+              <el-tag v-else-if="Number(scope.row.selectablePartCount || 0) > 0" type="warning">部分可生成</el-tag>
+              <el-tag v-else type="info">不可生成</el-tag>
+            </template>
+            <template v-else>
+              <el-tag v-if="Number(scope.row.bomCount || 0) <= 0" type="info">未配置BOM</el-tag>
+              <el-tag v-else-if="Number(scope.row.shortageItemCount || 0) === 0" type="success">已满足</el-tag>
+              <el-tag v-else type="danger">有缺料</el-tag>
+            </template>
+          </template>
+        </el-table-column>
+        <el-table-column class-name="candidate-generate-status-column" label="生成状态" align="center" width="102">
           <template #default="scope">
             <el-tag
               v-if="scope.row.rowType === 'part' ? scope.row.selectable : Number(scope.row.selectablePartCount || 0) > 0"
@@ -277,23 +302,9 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="不可生成原因" align="center" min-width="180" :show-overflow-tooltip="true">
+        <el-table-column label="不可生成原因" align="center" min-width="128" :show-overflow-tooltip="true">
           <template #default="scope">
             <span>{{ scope.row.blockReason || '--' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="物料状态" align="center" width="110">
-          <template #default="scope">
-            <template v-if="scope.row.rowType !== 'part'">
-              <el-tag v-if="Number(scope.row.blockedPartCount || 0) === 0" type="success">本组可生成</el-tag>
-              <el-tag v-else-if="Number(scope.row.selectablePartCount || 0) > 0" type="warning">部分可生成</el-tag>
-              <el-tag v-else type="info">查看子项</el-tag>
-            </template>
-            <template v-else>
-              <el-tag v-if="Number(scope.row.bomCount || 0) <= 0" type="info">未配置BOM</el-tag>
-              <el-tag v-else-if="Number(scope.row.shortageItemCount || 0) === 0" type="success">已满足</el-tag>
-              <el-tag v-else type="danger">有缺料</el-tag>
-            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -302,6 +313,7 @@
       <template #footer>
         <div class="dialog-footer">
           <el-button type="primary" :disabled="candidateIds.length === 0" @click="submitGenerate">生成工单</el-button>
+          <el-button @click="openGenerateWorkspace" v-hasPermi="['production:workOrder:query']">进入工作台</el-button>
           <el-button @click="generateOpen = false">取 消</el-button>
         </div>
       </template>
@@ -1036,6 +1048,24 @@ function openGenerateDialog() {
   getCandidateList()
 }
 
+function openGenerateWorkspace() {
+  const query = {}
+  if (candidateQuery.value.moldNo) {
+    query.moldNo = candidateQuery.value.moldNo
+  }
+  if (candidateQuery.value.partNo) {
+    query.partNo = candidateQuery.value.partNo
+  }
+  if (candidateQuery.value.partName) {
+    query.partName = candidateQuery.value.partName
+  }
+  generateOpen.value = false
+  router.push({
+    path: '/production/workOrder-workspace/index',
+    query
+  })
+}
+
 function candidateSelectable(row) {
   if (row.rowType === 'part') {
     return !!row.partId && !!row.selectable
@@ -1509,8 +1539,13 @@ onActivated(() => {
 .toolbar-actions-left {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
+  column-gap: 6px;
+  row-gap: 6px;
   flex-shrink: 0;
+}
+
+.toolbar-actions-left :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .toolbar-actions-right {
@@ -1701,13 +1736,45 @@ onActivated(() => {
   padding-right: 8px;
 }
 
+.generate-dialog-body :deep(.generate-candidate-table .el-table__header-wrapper th .cell),
+.generate-dialog-body :deep(.generate-candidate-table .el-table__body-wrapper td .cell) {
+  padding-left: 4px;
+  padding-right: 4px;
+  white-space: nowrap;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .el-table__header-wrapper th .cell) {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .el-table__body-wrapper td .cell) {
+  font-size: 14px;
+}
+
 .generate-dialog-body :deep(.candidate-project-no-column .cell) {
   width: fit-content;
   max-width: 100%;
   margin: 0 auto;
   text-align: left;
   white-space: nowrap;
-  transform: translateX(-12px);
+  transform: translateX(-8px);
+}
+
+.generate-dialog-body :deep(.candidate-mold-no-column .cell),
+.generate-dialog-body :deep(.candidate-part-no-column .cell),
+.generate-dialog-body :deep(.candidate-part-name-column .cell) {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+.generate-dialog-body :deep(.candidate-generate-status-column .el-tag) {
+  font-size: 12px;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .el-table__expand-icon) {
+  margin-left: -2px;
+  margin-right: 6px;
 }
 
 .detail-dialog-body {

@@ -157,18 +157,47 @@ class BomService:
         return '待采购'
 
     @classmethod
-    def _resolve_pending_purchase_quantity(cls, row: dict) -> Decimal:
-        shortage_quantity = cls._to_decimal(row.get('shortageQuantity') or row.get('shortage_quantity'))
+    def _resolve_open_purchase_quantity(cls, row: dict) -> Decimal:
         requested_quantity = cls._to_decimal(row.get('requestedQuantity') or row.get('requested_quantity'))
         ordered_quantity = cls._to_decimal(row.get('orderedQuantity') or row.get('ordered_quantity'))
         inbound_quantity = cls._to_decimal(row.get('inboundQuantity') or row.get('inbound_quantity'))
-        open_purchase_quantity = max(Decimal('0'), max(requested_quantity, ordered_quantity) - inbound_quantity)
+        return max(Decimal('0'), max(requested_quantity, ordered_quantity) - inbound_quantity)
+
+    @classmethod
+    def _resolve_unallocated_inbound_quantity(cls, row: dict) -> Decimal:
+        inbound_quantity = cls._to_decimal(row.get('inboundQuantity') or row.get('inbound_quantity'))
+        allocated_quantity = cls._to_decimal(row.get('allocatedQuantity') or row.get('allocated_quantity'))
+        return max(Decimal('0'), inbound_quantity - allocated_quantity)
+
+    @classmethod
+    def _resolve_in_transit_quantity(cls, row: dict) -> Decimal:
+        supplier_delivery_quantity = cls._to_decimal(
+            row.get('supplierDeliveryQuantity') or row.get('supplier_delivery_quantity')
+        )
+        supplier_received_quantity = cls._to_decimal(
+            row.get('supplierReceivedQuantity') or row.get('supplier_received_quantity')
+        )
+        direct_delivery_quantity = cls._to_decimal(row.get('directDeliveryQuantity') or row.get('direct_delivery_quantity'))
+        direct_confirmed_quantity = cls._to_decimal(
+            row.get('directConfirmedQuantity') or row.get('direct_confirmed_quantity')
+        )
+        supplier_in_transit_quantity = max(Decimal('0'), supplier_delivery_quantity - supplier_received_quantity)
+        direct_in_transit_quantity = max(Decimal('0'), direct_delivery_quantity - direct_confirmed_quantity)
+        return supplier_in_transit_quantity + direct_in_transit_quantity
+
+    @classmethod
+    def _resolve_pending_purchase_quantity(cls, row: dict) -> Decimal:
+        shortage_quantity = cls._to_decimal(row.get('shortageQuantity') or row.get('shortage_quantity'))
+        open_purchase_quantity = cls._resolve_open_purchase_quantity(row)
         return max(Decimal('0'), shortage_quantity - open_purchase_quantity)
 
     @classmethod
     def _decorate_purchase_status(cls, rows: list[dict]) -> list[dict]:
         for row in rows:
             row['purchaseStatus'] = cls._resolve_purchase_status(row)
+            row['openPurchaseQuantity'] = cls._resolve_open_purchase_quantity(row)
+            row['unallocatedInboundQuantity'] = cls._resolve_unallocated_inbound_quantity(row)
+            row['inTransitQuantity'] = cls._resolve_in_transit_quantity(row)
             row['pendingPurchaseQuantity'] = cls._resolve_pending_purchase_quantity(row)
         return rows
 
