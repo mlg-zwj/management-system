@@ -9,6 +9,7 @@ class WorkOrderModel(BaseModel):
 
     id: int | None = Field(default=None, description="ID")
     order_no: str | None = Field(default=None, description="Work order number")
+    project_no: str | None = Field(default=None, description="Project number")
     schedule_id: int | None = Field(default=None, description="Schedule ID")
     schedule_no: str | None = Field(default=None, description="Schedule number")
     mold_id: int | None = Field(default=None, description="Mold ID")
@@ -28,7 +29,7 @@ class WorkOrderModel(BaseModel):
     completed_quantity: float | None = Field(default=None, description="Completed quantity")
     qualified_quantity: float | None = Field(default=None, description="Qualified quantity")
     unqualified_quantity: float | None = Field(default=None, description="Unqualified quantity")
-    status: int | None = Field(default=None, description="执行状态：0-待开工，1-进行中，2-暂停，3-已完成，4-已取消")
+    status: int | None = Field(default=None, description="执行状态：0-待开工，1-进行中，2-暂停，3-已完成，4-已取消，5-待质检")
     priority: int | None = Field(default=None, description="Priority")
     plan_start_time: datetime | None = Field(default=None, description="Planned start time")
     plan_end_time: datetime | None = Field(default=None, description="Planned end time")
@@ -90,6 +91,7 @@ class WorkOrderCandidateModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     part_id: int = Field(description="Part ID")
+    project_no: str | None = Field(default=None, description="Project number")
     part_no: str | None = Field(default=None, description="Part number")
     part_name: str | None = Field(default=None, description="Part name")
     part_quantity: int | None = Field(default=None, description="Part quantity")

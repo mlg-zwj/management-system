@@ -13,6 +13,7 @@ class WorkOrder(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment="ID")
     order_no = Column(String(50), nullable=False, unique=True, comment="Work order number")
+    project_no = Column(String(50), nullable=True, comment="Project number")
     schedule_id = Column(BigInteger, nullable=True, comment="Schedule ID")
     schedule_no = Column(String(50), nullable=True, comment="Schedule number")
     mold_id = Column(BigInteger, nullable=True, comment="Mold ID")
@@ -31,7 +32,7 @@ class WorkOrder(Base):
     completed_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment="Completed quantity")
     qualified_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment="Qualified quantity")
     unqualified_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment="Unqualified quantity")
-    status = Column(SmallInteger, nullable=True, default=0, comment="Status")
+    status = Column(SmallInteger, nullable=True, default=0, comment="Execution status")
     priority = Column(SmallInteger, nullable=True, default=0, comment="Priority")
     plan_start_time = Column(DateTime, nullable=True, comment="Planned start time")
     plan_end_time = Column(DateTime, nullable=True, comment="Planned end time")

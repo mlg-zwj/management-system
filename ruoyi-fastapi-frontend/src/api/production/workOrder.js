@@ -8,6 +8,21 @@ export function listWorkOrder(query) {
   })
 }
 
+export function getWorkOrderOverview(params) {
+  return request({
+    url: '/production/workOrder/overview',
+    method: 'get',
+    params
+  })
+}
+
+export function getWorkOrderBomOverview() {
+  return request({
+    url: '/production/workOrder/bom-overview',
+    method: 'get'
+  })
+}
+
 export function getWorkOrder(id) {
   return request({
     url: '/production/workOrder/' + id,

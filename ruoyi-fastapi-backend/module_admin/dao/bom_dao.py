@@ -206,10 +206,26 @@ class BomDao:
         return result.scalars().all()
 
     @classmethod
+    async def get_boms_by_part_ids(cls, db: AsyncSession, part_ids: list[int]) -> list[Bom]:
+        if not part_ids:
+            return []
+        result = await db.execute(select(Bom).where(Bom.part_id.in_(part_ids), Bom.is_deleted == 0))
+        return result.scalars().all()
+
+    @classmethod
     async def get_boms_by_mold_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Bom]:
         if not mold_ids:
             return []
         result = await db.execute(select(Bom).where(Bom.mold_id.in_(mold_ids), Bom.is_deleted == 0))
+        return result.scalars().all()
+
+    @classmethod
+    async def get_common_boms_by_mold_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Bom]:
+        if not mold_ids:
+            return []
+        result = await db.execute(
+            select(Bom).where(Bom.mold_id.in_(mold_ids), Bom.part_id.is_(None), Bom.is_deleted == 0)
+        )
         return result.scalars().all()
 
     @classmethod

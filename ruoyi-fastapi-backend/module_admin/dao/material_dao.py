@@ -15,6 +15,13 @@ class MaterialDao:
         return result
 
     @classmethod
+    async def get_by_ids(cls, db: AsyncSession, material_ids: list[int]) -> list[Material]:
+        if not material_ids:
+            return []
+        result = await db.execute(select(Material).where(Material.id.in_(material_ids), Material.is_deleted == 0))
+        return list(result.scalars().all())
+
+    @classmethod
     async def get_by_no(cls, db: AsyncSession, material_no: str) -> Material | None:
         result = (await db.execute(select(Material).where(Material.material_no == material_no))).scalars().first()
         return result
