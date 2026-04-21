@@ -139,6 +139,7 @@ class WorkOrderDao:
                 func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.received_qty, 0)), 0).label(
                     'supplier_received_quantity'
                 ),
+                func.max(PurchaseSupplierDelivery.expected_arrival_time).label('supplier_latest_expected_date'),
             )
             .join(
                 PurchaseSupplierDeliveryDetail,
@@ -163,6 +164,7 @@ class WorkOrderDao:
                 func.coalesce(func.sum(func.coalesce(PurchaseDirectDelivery.company_confirmed_qty, 0)), 0).label(
                     'direct_confirmed_quantity'
                 ),
+                func.max(PurchaseDirectDelivery.supplier_delivery_time).label('direct_latest_expected_date'),
             )
             .join(PurchaseDirectDelivery, PurchaseDirectDelivery.purchase_order_detail_id == PurchaseOrderDetail.id)
             .where(PurchaseOrderDetail.bom_id.is_not(None))
@@ -188,12 +190,33 @@ class WorkOrderDao:
             func.coalesce(direct_delivery_subquery.c.direct_delivery_quantity, 0)
             - func.coalesce(direct_delivery_subquery.c.direct_confirmed_quantity, 0),
         )
+        supplier_expected_expr = case(
+            (
+                supplier_in_transit_expr > 0,
+                supplier_delivery_subquery.c.supplier_latest_expected_date,
+            ),
+            else_=None,
+        )
+        direct_expected_expr = case(
+            (
+                direct_in_transit_expr > 0,
+                direct_delivery_subquery.c.direct_latest_expected_date,
+            ),
+            else_=None,
+        )
+        latest_expected_expr = func.coalesce(
+            func.greatest(supplier_expected_expr, direct_expected_expr),
+            supplier_expected_expr,
+            direct_expected_expr,
+            order_subquery.c.latest_expected_date,
+            Bom.expected_date,
+        )
         return (
             select(
                 Bom.id.label('bom_id'),
                 Bom.part_id.label('part_id'),
                 Bom.mold_id.label('mold_id'),
-                func.coalesce(order_subquery.c.latest_expected_date, Bom.expected_date).label('latest_expected_date'),
+                latest_expected_expr.label('latest_expected_date'),
                 (supplier_in_transit_expr + direct_in_transit_expr).label('in_transit_quantity'),
             )
             .select_from(Bom)
