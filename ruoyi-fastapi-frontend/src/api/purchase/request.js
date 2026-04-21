@@ -54,10 +54,11 @@ export function listMoldForPurchase(query) {
   })
 }
 
-export function getMoldBomShortage(moldId) {
+export function getMoldBomShortage(moldId, query) {
   return request({
     url: '/system/bom/shortage/' + moldId,
-    method: 'get'
+    method: 'get',
+    params: query
   })
 }
 

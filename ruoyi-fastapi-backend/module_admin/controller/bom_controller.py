@@ -183,9 +183,10 @@ async def get_bom_shortage_by_mold(
     request: Request,
     mold_id: Annotated[int, Path(description='模具 ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    part_id: Annotated[int | None, Query(alias='partId', description='零件 ID')] = None,
 ) -> Response:
-    bom_list = await BomService.get_bom_shortage_by_mold_services(query_db, mold_id)
-    logger.info(f'获取模具 {mold_id} 的 BOM 缺料信息成功')
+    bom_list = await BomService.get_bom_shortage_by_mold_services(query_db, mold_id, part_id=part_id)
+    logger.info(f'获取模具 {mold_id} 的 BOM 缺料信息成功 part_id={part_id}')
     return ResponseUtil.success(data=bom_list)
 
 

@@ -23,6 +23,7 @@ class PurchaseOrderDetailModel(BaseModel):
     mold_id: int | None = Field(default=None, description='Mold ID')
     mold_no: str | None = Field(default=None, description='Mold no')
     part_id: int | None = Field(default=None, description='Part ID')
+    part_no: str | None = Field(default=None, description='Part no')
     part_name: str | None = Field(default=None, description='Part name')
     inbound_quantity: float | None = Field(default=None, description='Confirmed inbound quantity')
     received_quantity: float | None = Field(default=None, description='Confirmed inbound quantity')

@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.material_inbound_dao import MaterialInboundDao
+from module_admin.dao.part_dao import PartDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
@@ -69,18 +70,235 @@ class PurchaseSupplierDeliveryService:
             raise ValueError('无权访问该采购订单')
         return purchase_order
 
+    @staticmethod
+    def _merge_display_values(values: list[str | None]) -> str | None:
+        merged_values: list[str] = []
+        seen_values: set[str] = set()
+        for value in values:
+            normalized_value = str(value or '').strip()
+            if not normalized_value or normalized_value in seen_values:
+                continue
+            seen_values.add(normalized_value)
+            merged_values.append(normalized_value)
+        return ', '.join(merged_values) if merged_values else None
+
+    @classmethod
+    async def _get_part_no_map(cls, db: AsyncSession, part_ids: set[int]) -> dict[int, str | None]:
+        normalized_part_ids = sorted({int(part_id) for part_id in part_ids if part_id is not None})
+        if not normalized_part_ids:
+            return {}
+        part_list = await PartDao.get_part_list_by_ids(db, normalized_part_ids)
+        return {
+            int(part.id): part.part_no
+            for part in part_list
+            if getattr(part, 'id', None) is not None
+        }
+
+    @classmethod
+    async def _get_order_display_map(cls, db: AsyncSession, order_ids: list[int]) -> dict[int, dict[str, str | None]]:
+        normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
+        if not normalized_order_ids:
+            return {}
+        order_rows = (
+            await db.execute(
+                select(
+                    PurchaseOrderDetail.order_id.label('owner_id'),
+                    PurchaseOrderDetail.mold_no.label('mold_no'),
+                    PurchaseOrderDetail.part_id.label('part_id'),
+                )
+                .where(PurchaseOrderDetail.order_id.in_(normalized_order_ids))
+                .order_by(PurchaseOrderDetail.id.asc())
+            )
+        ).mappings().all()
+        part_no_map = await cls._get_part_no_map(
+            db,
+            {
+                int(row.get('part_id'))
+                for row in order_rows
+                if row.get('part_id') is not None
+            },
+        )
+        display_by_order_id: dict[int, dict[str, list[str | None]]] = {}
+        for row in order_rows:
+            owner_id = row.get('owner_id')
+            if owner_id is None:
+                continue
+            order_display = display_by_order_id.setdefault(int(owner_id), {'mold_values': [], 'part_values': []})
+            order_display['mold_values'].append(row.get('mold_no'))
+            order_display['part_values'].append(part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None)
+        return {
+            order_id: {
+                'mold_no': cls._merge_display_values(display.get('mold_values', [])),
+                'part_no': cls._merge_display_values(display.get('part_values', [])),
+            }
+            for order_id, display in display_by_order_id.items()
+        }
+
+    @classmethod
+    async def _get_delivery_display_map(cls, db: AsyncSession, delivery_ids: list[int]) -> dict[int, dict[str, str | None]]:
+        normalized_delivery_ids = sorted({int(delivery_id) for delivery_id in delivery_ids if delivery_id is not None})
+        if not normalized_delivery_ids:
+            return {}
+        delivery_rows = (
+            await db.execute(
+                select(
+                    PurchaseSupplierDeliveryDetail.delivery_id.label('owner_id'),
+                    PurchaseSupplierDeliveryDetail.mold_no.label('detail_mold_no'),
+                    PurchaseSupplierDeliveryDetail.part_no.label('detail_part_no'),
+                    PurchaseOrderDetail.mold_no.label('order_mold_no'),
+                    PurchaseOrderDetail.part_id.label('part_id'),
+                )
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .outerjoin(
+                    PurchaseOrderDetail,
+                    PurchaseOrderDetail.id == PurchaseSupplierDeliveryDetail.purchase_order_detail_id,
+                )
+                .where(PurchaseSupplierDeliveryDetail.delivery_id.in_(normalized_delivery_ids))
+                .order_by(PurchaseSupplierDeliveryDetail.id.asc())
+            )
+        ).mappings().all()
+        part_no_map = await cls._get_part_no_map(
+            db,
+            {
+                int(row.get('part_id'))
+                for row in delivery_rows
+                if row.get('part_id') is not None
+            },
+        )
+        display_by_delivery_id: dict[int, dict[str, list[str | None]]] = {}
+        for row in delivery_rows:
+            owner_id = row.get('owner_id')
+            if owner_id is None:
+                continue
+            delivery_display = display_by_delivery_id.setdefault(int(owner_id), {'mold_values': [], 'part_values': []})
+            delivery_display['mold_values'].append(row.get('detail_mold_no') or row.get('order_mold_no'))
+            delivery_display['part_values'].append(
+                row.get('detail_part_no')
+                or (part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None)
+            )
+        return {
+            delivery_id: {
+                'mold_no': cls._merge_display_values(display.get('mold_values', [])),
+                'part_no': cls._merge_display_values(display.get('part_values', [])),
+            }
+            for delivery_id, display in display_by_delivery_id.items()
+        }
+
+    @classmethod
+    async def _get_inbound_display_map(cls, db: AsyncSession, inbound_ids: list[int]) -> dict[int, dict[str, str | None]]:
+        normalized_inbound_ids = sorted({int(inbound_id) for inbound_id in inbound_ids if inbound_id is not None})
+        if not normalized_inbound_ids:
+            return {}
+        inbound_rows = (
+            await db.execute(
+                select(
+                    MaterialInboundDetail.inbound_id.label('owner_id'),
+                    MaterialInboundDetail.mold_no.label('mold_no'),
+                    MaterialInboundDetail.part_id.label('part_id'),
+                )
+                .where(MaterialInboundDetail.inbound_id.in_(normalized_inbound_ids))
+                .order_by(MaterialInboundDetail.id.asc())
+            )
+        ).mappings().all()
+        part_no_map = await cls._get_part_no_map(
+            db,
+            {
+                int(row.get('part_id'))
+                for row in inbound_rows
+                if row.get('part_id') is not None
+            },
+        )
+        display_by_inbound_id: dict[int, dict[str, list[str | None]]] = {}
+        for row in inbound_rows:
+            owner_id = row.get('owner_id')
+            if owner_id is None:
+                continue
+            inbound_display = display_by_inbound_id.setdefault(int(owner_id), {'mold_values': [], 'part_values': []})
+            inbound_display['mold_values'].append(row.get('mold_no'))
+            inbound_display['part_values'].append(part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None)
+        return {
+            inbound_id: {
+                'mold_no': cls._merge_display_values(display.get('mold_values', [])),
+                'part_no': cls._merge_display_values(display.get('part_values', [])),
+            }
+            for inbound_id, display in display_by_inbound_id.items()
+        }
+
+    @classmethod
+    async def _enrich_delivery_detail_list(
+        cls, db: AsyncSession, detail_list: list[PurchaseSupplierDeliveryDetail]
+    ) -> list[PurchaseSupplierDeliveryDetailModel]:
+        if not detail_list:
+            return []
+        order_detail_ids = sorted(
+            {
+                int(detail.purchase_order_detail_id)
+                for detail in detail_list
+                if detail.purchase_order_detail_id is not None
+            }
+        )
+        order_detail_map: dict[int, PurchaseOrderDetail] = {}
+        part_ids: set[int] = set()
+        if order_detail_ids:
+            order_detail_rows = (
+                await db.execute(select(PurchaseOrderDetail).where(PurchaseOrderDetail.id.in_(order_detail_ids)))
+            ).scalars().all()
+            order_detail_map = {
+                int(order_detail.id): order_detail
+                for order_detail in order_detail_rows
+                if getattr(order_detail, 'id', None) is not None
+            }
+            part_ids = {
+                int(order_detail.part_id)
+                for order_detail in order_detail_rows
+                if getattr(order_detail, 'part_id', None) is not None
+            }
+        part_no_map = await cls._get_part_no_map(db, part_ids)
+        enriched_detail_list: list[PurchaseSupplierDeliveryDetailModel] = []
+        for detail in detail_list:
+            detail_model = PurchaseSupplierDeliveryDetailModel.model_validate(detail, from_attributes=True)
+            order_detail = (
+                order_detail_map.get(int(detail.purchase_order_detail_id))
+                if detail.purchase_order_detail_id is not None
+                else None
+            )
+            if not detail_model.mold_no and order_detail is not None:
+                detail_model.mold_no = order_detail.mold_no
+            if not detail_model.part_no and order_detail is not None and order_detail.part_id is not None:
+                detail_model.part_no = part_no_map.get(int(order_detail.part_id))
+            enriched_detail_list.append(detail_model)
+        return enriched_detail_list
+
     @classmethod
     async def get_supplier_order_list_services(
         cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, partner_id: int, is_page: bool = False
     ) -> PageModel:
         query_object.partner_id = partner_id
-        return await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
+        result = await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
+        rows = result.rows if is_page else result
+        order_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
+        order_display_map = await cls._get_order_display_map(db, order_ids)
+        for row in rows:
+            order_id = row.get('id')
+            if order_id is None:
+                continue
+            display = order_display_map.get(int(order_id), {})
+            if not row.get('moldNo') and display.get('mold_no'):
+                row['moldNo'] = display.get('mold_no')
+            if display.get('part_no'):
+                row['partNo'] = display.get('part_no')
+        return result
 
     @classmethod
     async def get_supplier_order_detail_services(cls, db: AsyncSession, order_id: int, partner_id: int) -> dict:
         purchase_order = await cls._get_order_for_partner(db, order_id, partner_id)
-        detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, order_id)
-        purchase_order['detail_list'] = detail_list
+        from module_admin.service.purchase_order_service import PurchaseOrderService
+
+        purchase_order['detail_list'] = await PurchaseOrderService.get_purchase_order_detail_list_services(db, order_id)
+        order_display_map = await cls._get_order_display_map(db, [order_id])
+        display = order_display_map.get(int(order_id), {})
+        if display.get('part_no'):
+            purchase_order['part_no'] = display.get('part_no')
         return purchase_order
 
     @classmethod
@@ -226,6 +444,10 @@ class PurchaseSupplierDeliveryService:
         detail.material_name = order_detail.material_name
         detail.specification = order_detail.specification
         detail.unit = order_detail.unit
+        detail.mold_no = order_detail.mold_no
+        if order_detail.part_id is not None:
+            part_no_map = await cls._get_part_no_map(db, {int(order_detail.part_id)})
+            detail.part_no = part_no_map.get(int(order_detail.part_id))
         detail.received_qty = 0
         return order_detail
 
@@ -281,13 +503,31 @@ class PurchaseSupplierDeliveryService:
         query_object: PurchaseSupplierDeliveryPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[PurchaseSupplierDeliveryModel]:
-        return await PurchaseSupplierDeliveryDao.get_list(db, query_object, is_page)
+        result = await PurchaseSupplierDeliveryDao.get_list(db, query_object, is_page)
+        rows = result.rows if is_page else result
+        delivery_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
+        delivery_display_map = await cls._get_delivery_display_map(db, delivery_ids)
+        for row in rows:
+            delivery_id = row.get('id')
+            if delivery_id is None:
+                continue
+            display = delivery_display_map.get(int(delivery_id), {})
+            if display.get('mold_no'):
+                row['moldNo'] = display.get('mold_no')
+            if display.get('part_no'):
+                row['partNo'] = display.get('part_no')
+        return result
 
     @classmethod
     async def get_delivery_detail_services(cls, db: AsyncSession, delivery_id: int) -> PurchaseSupplierDelivery | None:
         delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
         if delivery:
-            delivery.detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
+            detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
+            delivery.detail_list = await cls._enrich_delivery_detail_list(db, detail_list)
+            delivery_display_map = await cls._get_delivery_display_map(db, [delivery_id])
+            display = delivery_display_map.get(int(delivery_id), {})
+            delivery.mold_no = display.get('mold_no')
+            delivery.part_no = display.get('part_no')
         return delivery
 
     @classmethod
@@ -522,4 +762,17 @@ class PurchaseSupplierDeliveryService:
         cls, db: AsyncSession, query_object: MaterialInboundPageQueryModel, partner_id: int, is_page: bool = False
     ) -> PageModel:
         query_object.partner_id = partner_id
-        return await MaterialInboundDao.get_material_inbound_list(db, query_object, is_page)
+        result = await MaterialInboundDao.get_material_inbound_list(db, query_object, is_page)
+        rows = result.rows if is_page else result
+        inbound_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
+        inbound_display_map = await cls._get_inbound_display_map(db, inbound_ids)
+        for row in rows:
+            inbound_id = row.get('id')
+            if inbound_id is None:
+                continue
+            display = inbound_display_map.get(int(inbound_id), {})
+            if display.get('mold_no'):
+                row['moldNo'] = display.get('mold_no')
+            if display.get('part_no'):
+                row['partNo'] = display.get('part_no')
+        return result

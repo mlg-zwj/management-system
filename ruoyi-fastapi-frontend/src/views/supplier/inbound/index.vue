@@ -20,6 +20,8 @@
     <el-table v-loading="loading" :data="inboundList">
       <el-table-column label="入库单号" align="center" prop="inboundNo" width="170" />
       <el-table-column label="采购订单" align="center" prop="orderNo" width="170" />
+      <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
+      <el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip />
       <el-table-column label="总数量" align="center" prop="totalQuantity" width="100" />
       <el-table-column label="入库日期" align="center" prop="inboundDate" width="150">
         <template #default="scope">{{ parseTime(scope.row.inboundDate, "{y}-{m}-{d} {h}:{i}") }}</template>
@@ -41,7 +43,13 @@
       <el-table-column label="异常/备注" align="center" prop="remark" min-width="220" show-overflow-tooltip />
     </el-table>
 
-    <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+    <pagination
+      v-show="total > 0"
+      :total="total"
+      v-model:page="queryParams.pageNum"
+      v-model:limit="queryParams.pageSize"
+      @pagination="getList"
+    />
   </div>
 </template>
 

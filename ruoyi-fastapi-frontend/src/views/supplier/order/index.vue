@@ -21,6 +21,7 @@
       <el-table-column label="订单号" align="center" prop="orderNo" width="170" />
       <el-table-column label="项目号" align="center" prop="projectNo" width="140" show-overflow-tooltip />
       <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
+      <el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip />
       <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
         <template #default="scope">{{ parseTime(scope.row.expectedDate, "{y}-{m}-{d}") }}</template>
       </el-table-column>
@@ -42,7 +43,13 @@
       </el-table-column>
     </el-table>
 
-    <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+    <pagination
+      v-show="total > 0"
+      :total="total"
+      v-model:page="queryParams.pageNum"
+      v-model:limit="queryParams.pageSize"
+      @pagination="getList"
+    />
 
     <el-dialog title="采购订单详情" v-model="detailOpen" width="1120px" append-to-body>
       <el-descriptions :column="3" border>
@@ -51,6 +58,8 @@
         <el-descriptions-item label="预计到货">{{ parseTime(detailForm.expectedDate, "{y}-{m}-{d}") }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="detailList" border style="margin-top: 16px">
+        <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
+        <el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip />
         <el-table-column label="物料" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
         <el-table-column label="规格" align="center" prop="specification" width="140" show-overflow-tooltip />
         <el-table-column label="数量" align="center" prop="quantity" width="90" />
@@ -65,7 +74,10 @@
           <template #default="scope">{{ parseTime(scope.row.latestExpectedDate, "{y}-{m}-{d}") }}</template>
         </el-table-column>
         <el-table-column label="延期" align="center" prop="delayFlag" width="80">
-          <template #default="scope"><el-tag v-if="scope.row.delayFlag === 1" type="danger">延期</el-tag><span v-else>-</span></template>
+          <template #default="scope">
+            <el-tag v-if="scope.row.delayFlag === 1" type="danger">延期</el-tag>
+            <span v-else>-</span>
+          </template>
         </el-table-column>
         <el-table-column label="操作" align="center" width="120">
           <template #default="scope">
@@ -130,6 +142,8 @@ const queryParams = ref({ pageNum: 1, pageSize: 10, orderNo: undefined, supplier
 function normalizeDetail(source = {}) {
   return {
     ...source,
+    moldNo: source.moldNo ?? source.mold_no,
+    partNo: source.partNo ?? source.part_no,
     receivedQuantity: source.receivedQuantity ?? source.received_quantity ?? source.inboundQuantity ?? source.inbound_quantity,
     supplierProgressPercent: source.supplierProgressPercent ?? source.supplier_progress_percent,
     supplierEstFinishTime: source.supplierEstFinishTime ?? source.supplier_est_finish_time,
@@ -157,7 +171,7 @@ async function openDetail(row) {
 }
 
 async function handleAccept(row) {
-  await ElMessageBox.confirm(`确认接单 "${row.orderNo}"？`, "提示", { type: "warning" });
+  await ElMessageBox.confirm(`确认接单 "${row.orderNo}" 吗？`, "提示", { type: "warning" });
   await acceptSupplierPurchaseOrder(row.id, { remark: "" });
   ElMessage.success("接单成功");
   getList();

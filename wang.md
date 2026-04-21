@@ -235,6 +235,16 @@
 
 
 # 2026-04-20
+1. 完成 `uniappApp` 移动端改造：
+   - 工序报工改版：列表页聚焦筛选与检索，新增工序详情页（`pages/work-report/order-detail.vue`），支持开始/派回/完成/取消/暂停/委外动作。
+   - 工单报工改版：工单列表页改为“先选工单再执行”，新增工单执行页（`pages/work-order-report/detail.vue`），覆盖开工、完工、暂停、质检等动作。
+   - 入库流程优化：物料入库按供应商自动加载可入库采购订单明细；新增 API `listPurchaseInboundDetails`，并在草稿中按 `orderDetailId` 维度去重与追溯。
+   - 权限与登录治理：新增统一权限判断 `hasAnyPermission` 与 `authGuard(requiredPermissions)`，首页菜单按权限显示；登录后统一通过 `userStore.getProfile()` 拉取用户角色与权限。
+2. 完成“工序报工 & 工单报工”功能改造：
+   - 后端：补齐 `procedure_work_report` 相关 DAO/Service/VO 与调度看板接口能力。
+   - 前端：新增报工 API（`procedureWorkReport.js`）并完善报工页面（`procedureWorkReport/index.vue`）。
+
+
 
 
 
