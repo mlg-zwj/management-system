@@ -43,6 +43,24 @@ export function delMold(moldId) {
   })
 }
 
+// 模具ZIP批次导入
+export function importMoldZip(file, projectId) {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (projectId !== undefined && projectId !== null && projectId !== '') {
+    formData.append('project_id', projectId)
+  }
+  return request({
+    url: '/system/mold/import-zip',
+    method: 'post',
+    data: formData,
+    timeout: 10 * 60 * 1000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
 // 查询模具金额信息
 export function getMoldAmount(moldId) {
   return request({

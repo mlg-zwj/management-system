@@ -382,11 +382,28 @@ class PartService:
         file,
         current_user_id: int,
     ) -> dict[str, Any]:
-        if not str(getattr(file, 'filename', '') or '').lower().endswith('.json'):
-            raise ServiceException('仅支持导入 JSON 文件')
-
         contents = await file.read()
         await file.close()
+        return await cls.import_part_json_bytes_services(
+            db,
+            filename=getattr(file, 'filename', None),
+            contents=contents,
+            current_user_id=current_user_id,
+        )
+
+    @classmethod
+    async def import_part_json_bytes_services(
+        cls,
+        db: AsyncSession,
+        *,
+        filename: str | None,
+        contents: bytes,
+        current_user_id: int,
+        program_sheet_root: str | None = None,
+        program_nc_root: str | None = None,
+    ) -> dict[str, Any]:
+        if not str(filename or '').lower().endswith('.json'):
+            raise ServiceException('仅支持导入 JSON 文件')
         if not contents:
             raise ServiceException('JSON 文件内容为空')
 
@@ -395,7 +412,7 @@ class PartService:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ServiceException('JSON 文件格式不正确，请检查编码和内容') from exc
 
-        part_no, import_mold_no = cls._parse_json_filename(file.filename)
+        part_no, import_mold_no = cls._parse_json_filename(filename)
         mold = await cls._resolve_mold_by_import_no(db, import_mold_no)
         processing = cls._clean(((payload.get('meta_data') or {}).get('processing')))
         if not processing:
@@ -406,7 +423,7 @@ class PartService:
         width = cls._parse_decimal(volume_data.get('width_mm'))
         height = cls._parse_decimal(volume_data.get('height_mm'))
         dimension = cls._build_dimension(length, width, height)
-        workpiece_name = cls._resolve_json_part_name(file.filename, payload, part_no)
+        workpiece_name = cls._resolve_json_part_name(filename, payload, part_no)
         external_hours_result = await ExternalHoursLookupService.get_part_operation_hours(
             getattr(mold, 'mold_no', None),
             part_no,
@@ -423,7 +440,13 @@ class PartService:
             external_hours_result.heat_treatment
         )
         workbook_summary = ProgramSheetCheckService.get_workbook_summary(
-            {'part_no': part_no, 'mold_no': getattr(mold, 'mold_no', None), 'part_name': resolved_part_name}
+            {
+                'part_no': part_no,
+                'mold_no': getattr(mold, 'mold_no', None),
+                'part_name': resolved_part_name,
+                'program_sheet_root': program_sheet_root,
+                'program_nc_root': program_nc_root,
+            }
         )
         process, process_created, created_operation_names = await cls._get_or_create_process_by_json_route(
             db,
