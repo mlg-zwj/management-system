@@ -16,6 +16,7 @@ from module_admin.dao.part_dao import PartDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.vo.mold_vo import DeleteMoldModel, MoldAmountModel, MoldModel, MoldPageQueryModel
+from module_admin.service.material_requirement_service import MaterialRequirementService
 from module_admin.service.part_service import PartService
 
 
@@ -136,6 +137,24 @@ class MoldService:
                         }
                     )
 
+            shared_requirement_sync = None
+            if mold_snapshot.get('id') and (created_part_count > 0 or updated_part_count > 0):
+                try:
+                    shared_requirement_sync = (
+                        await MaterialRequirementService.sync_shared_group_requirements_by_mold_services(
+                            db,
+                            int(mold_snapshot.get('id')),
+                            current_user_id,
+                        )
+                    ).model_dump(by_alias=True)
+                except Exception as exc:
+                    await db.rollback()
+                    shared_requirement_sync = {
+                        'moldId': mold_snapshot.get('id'),
+                        'moldNo': mold_snapshot.get('mold_no'),
+                        'message': f'共料需求同步失败: {exc}',
+                    }
+
             return {
                 'moldId': mold_snapshot.get('id'),
                 'moldNo': mold_snapshot.get('mold_no'),
@@ -150,6 +169,7 @@ class MoldService:
                 'updatedPartCount': updated_part_count,
                 'failedCount': failed_count,
                 'partResults': part_results,
+                'sharedRequirementSync': shared_requirement_sync,
             }
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
