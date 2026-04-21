@@ -68,6 +68,7 @@
               <div class="legend-item"><span class="legend-dot is-white"></span><span>零件</span></div>
               <div class="legend-item"><span class="legend-dot is-danger"></span><span>物料缺料 / 阻塞</span></div>
               <div class="legend-item"><span class="legend-dot is-success"></span><span>物料已满足</span></div>
+              <div class="legend-item"><span class="legend-dot is-shared"></span><span>共料板</span></div>
             </div>
           </div>
           <div class="selection-pill selection-pill--overlay">
@@ -108,6 +109,13 @@
             >
               <span v-if="node.cornerLabel" class="node-card__corner" :class="`is-${node.cornerTone}`">
                 {{ node.cornerLabel }}
+              </span>
+              <span
+                v-if="node.cornerBottomLabel"
+                class="node-card__corner-bottom"
+                :class="`is-${node.cornerBottomTone}`"
+              >
+                {{ node.cornerBottomLabel }}
               </span>
               <div class="node-card__compact">
                 <span class="node-card__compact-text">{{ node.compactLabel }}</span>
@@ -181,6 +189,12 @@
                 <el-button link size="small" type="success" @click="$emit('bom-generate-purchase')">
                   申请采购
                 </el-button>
+              </div>
+              <div v-else-if="selectedNode.type === 'shared'" class="structure-sidebar__header-actions">
+                <el-button link size="small" type="primary" @click="$emit('shared-detail', selectedSharedRequirement)">
+                  共料视图
+                </el-button>
+                <el-tag type="primary" size="small">共料板</el-tag>
               </div>
             </div>
             <div class="structure-sidebar__subtitle">{{ sidebarSubtitle }}</div>
@@ -258,6 +272,42 @@
 
         </div>
 
+        <div v-else-if="selectedNode.type === 'shared'" class="sidebar-content">
+          <section class="sidebar-section">
+            <div class="sidebar-section__title">共料板信息</div>
+            <el-descriptions :column="1" border size="small" class="sidebar-descriptions sidebar-descriptions--bom">
+              <el-descriptions-item label="共料组编码">{{ selectedSharedRequirement?.sharedGroupCode || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="拼料板编码">{{ selectedSharedRequirement?.boardPartCode || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="拼料板名称">{{ selectedSharedRequirement?.boardPartName || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="材质">{{ selectedSharedRequirement?.materialName || '-' }}</el-descriptions-item>
+              <el-descriptions-item label="尺寸">{{ formatSharedDimension(selectedSharedRequirement) }}</el-descriptions-item>
+              <el-descriptions-item label="重量">{{ selectedSharedRequirement?.weight ?? '-' }}</el-descriptions-item>
+              <el-descriptions-item label="数量">{{ selectedSharedRequirement?.quantity ?? '-' }}</el-descriptions-item>
+              <el-descriptions-item label="关联零件数">{{ selectedSharedParts.length }}</el-descriptions-item>
+              <el-descriptions-item label="远端job">{{ selectedSharedRequirement?.sourceJobId || '-' }}</el-descriptions-item>
+            </el-descriptions>
+          </section>
+
+          <section class="sidebar-section">
+            <div class="sidebar-section__title">共用零件</div>
+            <div v-if="selectedSharedParts.length" class="shared-part-list">
+              <div
+                v-for="item in selectedSharedParts"
+                :key="item.id || item.partId || item.sourcePartCode"
+                class="shared-part-item"
+              >
+                <div class="shared-part-item__title">{{ item.partNo || item.sourcePartCode || '-' }}</div>
+                <div class="shared-part-item__desc">{{ item.partName || item.sourcePartName || '-' }}</div>
+                <div class="shared-part-item__meta">
+                  <span>分摊：{{ item.shareRatio ?? '-' }}</span>
+                  <span>需求：{{ item.requiredQuantity ?? '-' }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-else class="shared-part-empty">暂无共用零件数据</div>
+          </section>
+        </div>
+
         <div v-else class="sidebar-content">
           <section class="sidebar-section">
             <div class="sidebar-section__title">物料信息</div>
@@ -298,6 +348,7 @@ const props = defineProps({
   mold: { type: Object, default: () => ({}) },
   partList: { type: Array, default: () => [] },
   bomList: { type: Array, default: () => [] },
+  sharedRequirementList: { type: Array, default: () => [] },
   amountList: { type: Array, default: () => [] },
   displayProjectLabel: { type: String, default: '' },
   displayProjectNo: { type: String, default: '' },
@@ -341,6 +392,7 @@ const emit = defineEmits([
   'bom-detail',
   'bom-edit',
   'bom-generate-purchase',
+  'shared-detail',
 ])
 
 const selectedNode = ref({ type: 'mold', id: null, sectionKey: null })
@@ -358,7 +410,8 @@ const nodePositionOverrides = ref({})
 const ROOT_SIZE = { width: 240, height: 72 }
 const PART_SIZE = { width: 232, height: 64 }
 const MATERIAL_SIZE = { width: 224, height: 60 }
-const LANE_X = { mold: 72, part: 390, material: 690 }
+const SHARED_SIZE = { width: 236, height: 68 }
+const LANE_X = { mold: 72, part: 390, material: 690, shared: 680 }
 const ROW_GAP = 54
 const MATERIAL_GAP = 14
 
@@ -448,6 +501,13 @@ const selectedBom = computed(() => {
   return props.bomList.find((item) => String(item.id) === String(selectedNode.value.id)) || null
 })
 
+const selectedSharedRequirement = computed(() => {
+  if (selectedNode.value.type !== 'shared') return null
+  return props.sharedRequirementList.find((item) => String(item.id) === String(selectedNode.value.id)) || null
+})
+
+const selectedSharedParts = computed(() => selectedSharedRequirement.value?.linkedParts || [])
+
 const selectedBomSection = computed(() => {
   if (selectedNode.value.type !== 'bom') return null
   return partSections.value.find((section) => section.key === selectedNode.value.sectionKey) || null
@@ -487,6 +547,51 @@ const selectedBomGuide = computed(() => {
   }
 })
 
+const sharedRequirementRows = computed(() => {
+  const partKeyToCenterY = new Map()
+  visiblePartSections.value.forEach((section, index) => {
+    const materials = section.materials || []
+    const materialHeight = materials.length
+      ? materials.length * MATERIAL_SIZE.height + Math.max(0, materials.length - 1) * MATERIAL_GAP
+      : MATERIAL_SIZE.height
+    const rowHeight = Math.max(PART_SIZE.height + 22, materialHeight + 12)
+    const rowTop = 120 + visiblePartSections.value.slice(0, index).reduce((sum, currentSection) => {
+      const currentMaterials = currentSection.materials || []
+      const currentMaterialHeight = currentMaterials.length
+        ? currentMaterials.length * MATERIAL_SIZE.height + Math.max(0, currentMaterials.length - 1) * MATERIAL_GAP
+        : MATERIAL_SIZE.height
+      return sum + Math.max(PART_SIZE.height + 22, currentMaterialHeight + 12) + ROW_GAP
+    }, 0)
+    partKeyToCenterY.set(String(section.part.id ?? section.key), rowTop + rowHeight / 2)
+  })
+
+  const rows = (props.sharedRequirementList || [])
+    .filter((item) => item.scopeType === 'shared_group')
+    .map((item) => {
+      const linkedParts = item.linkedParts || []
+      const centers = linkedParts
+        .map((link) => partKeyToCenterY.get(String(link.partId ?? link.part_id ?? link.id)))
+        .filter((value) => typeof value === 'number')
+      const preferredCenterY = centers.length ? centers.reduce((sum, value) => sum + value, 0) / centers.length : 180
+      return {
+        key: `shared-${item.id}`,
+        requirement: item,
+        x: LANE_X.shared,
+        y: preferredCenterY - SHARED_SIZE.height / 2,
+        width: SHARED_SIZE.width,
+        height: SHARED_SIZE.height,
+      }
+    })
+    .sort((a, b) => a.y - b.y)
+
+  let lastY = 120 - (SHARED_SIZE.height + MATERIAL_GAP)
+  return rows.map((row) => {
+    const nextY = Math.max(row.y, lastY + SHARED_SIZE.height + MATERIAL_GAP)
+    lastY = nextY
+    return { ...row, y: nextY }
+  })
+})
+
 const visiblePartSections = computed(() => {
   const filterMaterial = (material) => {
     if (materialFocus.value === 'all') return true
@@ -522,6 +627,7 @@ const selectedMoldGuide = computed(() => {
 const sidebarTitle = computed(() => {
   if (selectedNode.value.type === 'part') return '零件侧栏'
   if (selectedNode.value.type === 'bom') return '物料侧栏'
+  if (selectedNode.value.type === 'shared') return '共料侧栏'
   return '模具侧栏'
 })
 
@@ -532,18 +638,23 @@ const sidebarSubtitle = computed(() => {
   if (selectedNode.value.type === 'bom') {
     return selectedBom.value?.materialName || '查看当前物料的采购与 BOM 信息'
   }
+  if (selectedNode.value.type === 'shared') {
+    return selectedSharedRequirement.value?.boardPartName || '查看共料板信息与共用零件'
+  }
   return '查看模具的检查、金额、风险和快捷动作'
 })
 
 const sidebarTagLabel = computed(() => {
   if (selectedNode.value.type === 'part') return partStatusLabel(selectedPart.value?.status)
   if (selectedNode.value.type === 'bom') return resolvePurchaseStatus(selectedBom.value)
+  if (selectedNode.value.type === 'shared') return `${selectedSharedParts.value.length}个零件`
   return props.statusLabel
 })
 
 const sidebarTagType = computed(() => {
   if (selectedNode.value.type === 'part') return partStatusTag(selectedPart.value?.status)
   if (selectedNode.value.type === 'bom') return purchaseStatusTag(resolvePurchaseStatus(selectedBom.value))
+  if (selectedNode.value.type === 'shared') return 'shared'
   return props.statusTagType
 })
 
@@ -560,9 +671,15 @@ const selectedSummary = computed(() => {
       desc: `采购状态 ${resolvePurchaseStatus(selectedBom.value)}`,
     }
   }
+  if (selectedNode.value.type === 'shared') {
+    return {
+      title: selectedSharedRequirement.value?.boardPartName || selectedSharedRequirement.value?.sharedGroupCode || '共料板节点',
+      desc: `共用零件 ${selectedSharedParts.value.length} 个`,
+    }
+  }
   return {
     title: props.mold?.moldName || props.mold?.moldNo || '模具节点',
-    desc: `零件 ${props.partList.length} / 物料 ${props.bomList.length}`,
+    desc: `零件 ${props.partList.length} / 物料 ${props.bomList.length} / 共料 ${props.sharedRequirementList.length}`,
   }
 })
 
@@ -602,7 +719,10 @@ const canvasLayout = computed(() => {
     return row
   })
 
-  const totalHeight = Math.max(cursorY, 420)
+  const sharedBottom = sharedRequirementRows.value.length
+    ? Math.max(...sharedRequirementRows.value.map((item) => item.y + item.height))
+    : 0
+  const totalHeight = Math.max(cursorY, sharedBottom + 80, 420)
   const rootY = totalHeight / 2 - ROOT_SIZE.height / 2
   return {
     root: {
@@ -613,7 +733,8 @@ const canvasLayout = computed(() => {
       height: ROOT_SIZE.height,
     },
     partRows,
-    width: 980,
+    sharedRows: sharedRequirementRows.value,
+    width: 1180,
     height: totalHeight + 80,
   }
 })
@@ -627,6 +748,9 @@ const canvasNodes = computed(() => {
     row.materialNodes.forEach((materialNode) => {
       nodes.push(buildCanvasNode('bom', materialNode.key, materialNode, materialNode.material, row.section))
     })
+  })
+  canvasLayout.value.sharedRows.forEach((row) => {
+    nodes.push(buildCanvasNode('shared', row.key, row, row.requirement, null))
   })
   return nodes
 })
@@ -664,6 +788,29 @@ const canvasEdges = computed(() => {
           materialNode.actualX,
           materialNode.actualY + materialNode.height / 2
         ),
+      })
+    })
+  canvasNodes.value
+    .filter((node) => node.type === 'shared')
+    .forEach((sharedNode) => {
+      const linkedParts = sharedNode.raw?.linkedParts || []
+      linkedParts.forEach((link) => {
+        const parentNode = canvasNodes.value.find(
+          (node) =>
+            node.type === 'part' &&
+            String(node.raw?.id ?? node.rawSection?.key) === String(link.partId ?? link.part_id ?? link.id)
+        )
+        if (!parentNode) return
+        edges.push({
+          key: `${parentNode.key}-${sharedNode.key}`,
+          kind: 'shared',
+          path: createConnectorPath(
+            parentNode.actualX + parentNode.width,
+            parentNode.actualY + parentNode.height / 2,
+            sharedNode.actualX,
+            sharedNode.actualY + sharedNode.height / 2
+          ),
+        })
       })
     })
   return edges
@@ -736,12 +883,47 @@ function buildCanvasNode(type, key, layoutNode, raw, rawSection) {
       statusPill: { label: partStatusLabel(raw?.status), tone: pillTone(partStatusTag(raw?.status)) },
       cornerLabel: null,
       cornerTone: null,
+      cornerBottomLabel: raw?.quantity !== undefined && raw?.quantity !== null && raw?.quantity !== '' ? `${raw.quantity}件` : null,
+      cornerBottomTone: 'muted',
       compactLabel: `${raw?.partNo || '-'} ${raw?.partName || ''}`.trim(),
       title: raw?.partNo || '未关联零件',
       name: raw?.partName || '模具公共物料',
       meta: [
         { label: '数量', value: raw?.quantity ?? '-' },
         { label: '物料', value: rawSection?.materials?.length ?? 0 },
+      ],
+      tags: [],
+      shortage: 0,
+    }
+  }
+
+  if (type === 'shared') {
+    const linkedParts = raw?.linkedParts || []
+    return {
+      key,
+      type,
+      raw,
+      rawSection,
+      width: layoutNode.width,
+      height: layoutNode.height,
+      actualX,
+      actualY,
+      style: buildNodeStyle(actualX, actualY, layoutNode.width, layoutNode.height),
+      cardClass: ['node-card--shared', { 'is-active': selectedNode.value.type === 'shared' && String(selectedNode.value.id) === String(raw?.id) }],
+      eyebrow: '共料板节点',
+      tagType: 'shared',
+      tagLabel: `${linkedParts.length}个零件`,
+      statusPill: null,
+      cornerLabel: raw?.materialId ? '已绑定' : '缺料',
+      cornerTone: raw?.materialId ? 'success' : 'danger',
+      cornerBottomLabel: `${linkedParts.length}个零件`,
+      cornerBottomTone: 'shared',
+      compactLabel: `${raw?.boardPartCode || raw?.sharedGroupCode || '-'} ${raw?.boardPartName || ''}`.trim(),
+      title: raw?.boardPartCode || raw?.sharedGroupCode || '-',
+      name: [raw?.boardPartName || '共料板', raw?.materialName || ''].filter(Boolean).join(' / '),
+      meta: [
+        { label: '尺寸', value: formatSharedDimension(raw) },
+        { label: '重量', value: raw?.weight ?? '-' },
       ],
       tags: [],
       shortage: 0,
@@ -766,6 +948,8 @@ function buildCanvasNode(type, key, layoutNode, raw, rawSection) {
     statusPill: null,
     cornerLabel: resolvePurchaseStatus(raw),
     cornerTone: pillTone(purchaseStatusTag(resolvePurchaseStatus(raw))),
+    cornerBottomLabel: null,
+    cornerBottomTone: null,
     compactLabel: `${raw?.materialNo || '-'} ${raw?.materialName || ''}`.trim(),
     title: raw?.materialNo || '-',
     name: raw?.materialName || '-',
@@ -795,6 +979,7 @@ function createConnectorPath(startX, startY, endX, endY) {
 function isNodeSelected(node) {
   if (node.type === 'mold') return selectedNode.value.type === 'mold'
   if (node.type === 'part') return selectedNode.value.type === 'part' && String(selectedNode.value.id) === String(node.raw?.id ?? node.rawSection?.key)
+  if (node.type === 'shared') return selectedNode.value.type === 'shared' && String(selectedNode.value.id) === String(node.raw?.id)
   return selectedNode.value.type === 'bom' && String(selectedNode.value.id) === String(node.raw?.id)
 }
 
@@ -809,6 +994,10 @@ function handleNodeSelect(node) {
   }
   if (node.type === 'part') {
     selectPart(node.rawSection)
+    return
+  }
+  if (node.type === 'shared') {
+    selectShared(node.raw)
     return
   }
   selectBom(node.raw, node.rawSection)
@@ -938,7 +1127,7 @@ watch(
 )
 
 watch(
-  () => [props.partList.length, props.bomList.length],
+  () => [props.partList.length, props.bomList.length, props.sharedRequirementList.length],
   () => {
     if (selectedNode.value.type === 'part') {
       const exists = partSections.value.some((section) => String(section.part.id ?? section.key) === String(selectedNode.value.id))
@@ -948,11 +1137,15 @@ watch(
       const exists = props.bomList.some((item) => String(item.id) === String(selectedNode.value.id))
       if (!exists) selectMold()
     }
+    if (selectedNode.value.type === 'shared') {
+      const exists = props.sharedRequirementList.some((item) => String(item.id) === String(selectedNode.value.id))
+      if (!exists) selectMold()
+    }
   }
 )
 
 watch(
-  () => [props.mold?.id, props.partList.length, props.bomList.length],
+  () => [props.mold?.id, props.partList.length, props.bomList.length, props.sharedRequirementList.length],
   async () => {
     await nextTick()
     applyDefaultViewport()
@@ -979,6 +1172,10 @@ function selectPart(section) {
 
 function selectBom(material, section) {
   selectedNode.value = { type: 'bom', id: material.id, sectionKey: section.key }
+}
+
+function selectShared(requirement) {
+  selectedNode.value = { type: 'shared', id: requirement.id, sectionKey: null }
 }
 
 function formatDate(value) {
@@ -1030,6 +1227,7 @@ function pillTone(type) {
   return (
     {
       primary: 'primary',
+      shared: 'shared',
       warning: 'warning',
       success: 'success',
       danger: 'danger',
@@ -1053,6 +1251,12 @@ function materialNodeStatusClass(row = {}) {
   if (['已满足', '库存充足'].includes(resolvePurchaseStatus(row))) return 'is-success'
   if (['已请购', '已下单', '部分到货'].includes(resolvePurchaseStatus(row))) return 'is-warning'
   return 'is-muted'
+}
+
+function formatSharedDimension(row = {}) {
+  const values = [row.length, row.width, row.height].filter((item) => item !== undefined && item !== null && item !== '')
+  if (!values.length) return '-'
+  return values.join(' × ')
 }
 
 function nextStepLabel(row = {}) {
@@ -1135,6 +1339,10 @@ function nextStepTagType(row = {}) {
 
 .legend-dot.is-success {
   background: #22c55e;
+}
+
+.legend-dot.is-shared {
+  background: #0f766e;
 }
 
 .selection-pill {
@@ -1396,6 +1604,11 @@ function nextStepTagType(row = {}) {
   stroke: rgba(239, 68, 68, 0.52);
 }
 
+.canvas-edge.is-shared {
+  stroke: rgba(15, 118, 110, 0.62);
+  stroke-dasharray: 6 6;
+}
+
 .scene-node {
   position: absolute;
   left: 0;
@@ -1560,7 +1773,7 @@ function nextStepTagType(row = {}) {
 
 .node-card {
   width: 100%;
-  border: 1px solid rgba(148, 163, 184, 0.3);
+  border: 1px solid rgba(15, 23, 42, 0.72);
   background: #ffffff;
   border-radius: var(--mold-detail-radius, 15px);
   padding: 7px 10px;
@@ -1660,6 +1873,11 @@ function nextStepTagType(row = {}) {
   background: linear-gradient(180deg, rgba(240, 253, 244, 0.96), rgba(255, 255, 255, 0.94));
 }
 
+.node-card--shared {
+  border-color: rgba(15, 118, 110, 0.42);
+  background: linear-gradient(180deg, rgba(240, 253, 250, 0.98), rgba(255, 255, 255, 0.95));
+}
+
 .node-card__header {
   display: flex;
   align-items: flex-start;
@@ -1689,6 +1907,18 @@ function nextStepTagType(row = {}) {
   position: absolute;
   top: 6px;
   right: 8px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid transparent;
+}
+
+.node-card__corner-bottom {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
   padding: 2px 6px;
   border-radius: 999px;
   font-size: 9px;
@@ -1757,10 +1987,19 @@ function nextStepTagType(row = {}) {
 }
 
 .node-card__status.is-primary,
-.node-card__corner.is-primary {
-  background: rgba(59, 130, 246, 0.1);
-  color: #2563eb;
-  border-color: rgba(59, 130, 246, 0.16);
+.node-card__corner.is-primary,
+.node-card__corner-bottom.is-primary {
+  background: #dbeafe;
+  color: #1d4ed8;
+  border-color: #93c5fd;
+}
+
+.node-card__status.is-shared,
+.node-card__corner.is-shared,
+.node-card__corner-bottom.is-shared {
+  background: #ccfbf1;
+  color: #0f766e;
+  border-color: #5eead4;
 }
 
 .node-card--mold .node-card__compact-pill,
@@ -1769,31 +2008,35 @@ function nextStepTagType(row = {}) {
 }
 
 .node-card__status.is-warning,
-.node-card__corner.is-warning {
-  background: rgba(245, 158, 11, 0.12);
-  color: #d97706;
-  border-color: rgba(245, 158, 11, 0.18);
+.node-card__corner.is-warning,
+.node-card__corner-bottom.is-warning {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fbbf24;
 }
 
 .node-card__status.is-success,
-.node-card__corner.is-success {
-  background: rgba(34, 197, 94, 0.1);
-  color: #16a34a;
-  border-color: rgba(34, 197, 94, 0.18);
+.node-card__corner.is-success,
+.node-card__corner-bottom.is-success {
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
 }
 
 .node-card__status.is-danger,
-.node-card__corner.is-danger {
-  background: rgba(239, 68, 68, 0.1);
-  color: #dc2626;
-  border-color: rgba(239, 68, 68, 0.18);
+.node-card__corner.is-danger,
+.node-card__corner-bottom.is-danger {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #fca5a5;
 }
 
 .node-card__status.is-muted,
-.node-card__corner.is-muted {
-  background: rgba(148, 163, 184, 0.12);
-  color: #64748b;
-  border-color: rgba(148, 163, 184, 0.18);
+.node-card__corner.is-muted,
+.node-card__corner-bottom.is-muted {
+  background: #e2e8f0;
+  color: #334155;
+  border-color: #94a3b8;
 }
 
 .structure-sidebar {
@@ -2080,6 +2323,44 @@ function nextStepTagType(row = {}) {
   font-size: 14px;
   line-height: 1.8;
   color: #6b7d92;
+}
+
+.shared-part-list {
+  display: grid;
+  gap: 10px;
+}
+
+.shared-part-item {
+  padding: 10px 12px;
+  border: 1px solid rgba(37, 99, 235, 0.12);
+  border-radius: var(--mold-detail-radius, 15px);
+  background: rgba(239, 246, 255, 0.55);
+}
+
+.shared-part-item__title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #10233b;
+}
+
+.shared-part-item__desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.shared-part-item__meta {
+  margin-top: 6px;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #475569;
+}
+
+.shared-part-empty {
+  color: #7b8ea4;
+  font-size: 13px;
 }
 
 @media (max-width: 1380px) {

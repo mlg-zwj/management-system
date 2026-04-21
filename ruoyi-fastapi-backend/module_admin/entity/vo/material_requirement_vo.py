@@ -59,3 +59,11 @@ class MaterialRequirementSyncResultModel(BaseModel):
     synced_requirement_count: int = Field(default=0, description='同步成功的需求数量')
     linked_part_count: int = Field(default=0, description='关联零件数量')
     message: str | None = Field(default=None, description='提示信息')
+
+
+class MaterialRequirementQueryModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    mold_id: int | None = Field(default=None, description='模具ID')
+    material_name: str | None = Field(default=None, description='材质/物料名称')
+    shared_group_code: str | None = Field(default=None, description='共料组编码')

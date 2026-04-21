@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.material_requirement_do import MaterialRequirement, MaterialRequirementPartLink
 from module_admin.entity.do.part_do import Part
+from module_admin.entity.do.mold_do import Mold
 
 
 class MaterialRequirementDao:
@@ -32,6 +33,74 @@ class MaterialRequirementDao:
             )
         )
         return list(result.scalars().all())
+
+    @classmethod
+    async def list_requirements(
+        cls,
+        db: AsyncSession,
+        *,
+        mold_id: int | None = None,
+        material_name: str | None = None,
+        shared_group_code: str | None = None,
+    ) -> list[dict]:
+        query = (
+            select(
+                MaterialRequirement,
+                Mold.mold_no.label('mold_no'),
+                Mold.mold_name.label('mold_name'),
+            )
+            .outerjoin(Mold, MaterialRequirement.mold_id == Mold.id)
+            .where(MaterialRequirement.is_deleted == 0)
+        )
+        if mold_id is not None:
+            query = query.where(MaterialRequirement.mold_id == mold_id)
+        if material_name:
+            like_value = f'%{material_name}%'
+            query = query.where(MaterialRequirement.material_name.like(like_value))
+        if shared_group_code:
+            like_value = f'%{shared_group_code}%'
+            query = query.where(
+                MaterialRequirement.shared_group_code.like(like_value)
+                | MaterialRequirement.board_part_code.like(like_value)
+            )
+        query = query.order_by(
+            MaterialRequirement.mold_id.asc(),
+            MaterialRequirement.scope_type.asc(),
+            MaterialRequirement.shared_group_code.asc().nullslast(),
+            MaterialRequirement.id.asc(),
+        )
+        result = await db.execute(query)
+        rows: list[dict] = []
+        for requirement, mold_no, mold_name in result.all():
+            payload = {
+                **requirement.__dict__,
+                'mold_no': mold_no,
+                'mold_name': mold_name,
+            }
+            payload.pop('_sa_instance_state', None)
+            rows.append(payload)
+        return rows
+
+    @classmethod
+    async def list_requirements_by_part_id(cls, db: AsyncSession, part_id: int) -> list[MaterialRequirement]:
+        result = await db.execute(
+            select(MaterialRequirement)
+            .join(
+                MaterialRequirementPartLink,
+                MaterialRequirementPartLink.requirement_id == MaterialRequirement.id,
+            )
+            .where(
+                MaterialRequirementPartLink.part_id == part_id,
+                MaterialRequirementPartLink.is_deleted == 0,
+                MaterialRequirement.is_deleted == 0,
+            )
+            .order_by(
+                MaterialRequirement.scope_type.asc(),
+                MaterialRequirement.shared_group_code.asc().nullslast(),
+                MaterialRequirement.id.asc(),
+            )
+        )
+        return list(result.scalars().unique().all())
 
     @classmethod
     async def list_links_by_requirement_ids(cls, db: AsyncSession, requirement_ids: list[int]) -> list[dict]:

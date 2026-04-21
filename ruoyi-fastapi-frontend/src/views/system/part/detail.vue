@@ -335,6 +335,59 @@
           </el-table>
           <el-empty v-if="!bomList.length" description="暂无BOM数据" />
         </el-tab-pane>
+        <el-tab-pane label="物料需求" name="shared">
+          <div class="shared-panel">
+            <el-table :data="sharedRequirementList" border stripe>
+              <el-table-column type="expand" width="48">
+                <template #default="scope">
+                  <div class="shared-panel__detail">
+                    <el-descriptions :column="4" border size="small">
+                      <el-descriptions-item label="需求类型">{{ scope.row.scopeType === 'shared_group' ? '共料板' : '零件独占料' }}</el-descriptions-item>
+                      <el-descriptions-item label="共料组编码">{{ scope.row.sharedGroupCode || '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="拼料板编码">{{ scope.row.boardPartCode || '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="拼料板名称">{{ scope.row.boardPartName || '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="材质">{{ scope.row.materialName || '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="长度">{{ scope.row.length ?? '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="宽度">{{ scope.row.width ?? '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="高度">{{ scope.row.height ?? '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="重量">{{ scope.row.weight ?? '-' }}</el-descriptions-item>
+                    </el-descriptions>
+                    <div class="shared-panel__member-title">{{ scope.row.scopeType === 'shared_group' ? '共用零件' : '关联零件' }}</div>
+                    <el-table :data="scope.row.linkedParts || []" border size="small">
+                      <el-table-column label="零件编号" prop="partNo" min-width="140" />
+                      <el-table-column label="零件名称" prop="partName" min-width="160" />
+                      <el-table-column label="分摊比例" prop="shareRatio" width="120" />
+                      <el-table-column label="需求数量" prop="requiredQuantity" width="120" />
+                    </el-table>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="需求类型" width="110">
+                <template #default="scope">
+                  <el-tag :type="scope.row.scopeType === 'shared_group' ? 'primary' : 'success'" effect="light">
+                    {{ scope.row.scopeType === 'shared_group' ? '共料板' : '独占料' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="共料组编码" prop="sharedGroupCode" min-width="140" />
+              <el-table-column align="center" label="拼料板编码" prop="boardPartCode" min-width="140" />
+              <el-table-column align="center" label="拼料板名称" prop="boardPartName" min-width="180" show-overflow-tooltip />
+              <el-table-column align="center" label="材质" prop="materialName" min-width="100" />
+              <el-table-column align="center" label="尺寸(mm)" min-width="200">
+                <template #default="scope">
+                  <span>{{ formatSharedDimension(scope.row) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="重量(KG)" prop="weight" width="120" />
+              <el-table-column align="center" label="关联零件数" width="120">
+                <template #default="scope">
+                  <span>{{ Array.isArray(scope.row.linkedParts) ? scope.row.linkedParts.length : 0 }}</span>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-if="!sharedRequirementList.length" description="当前零件暂无物料需求数据" />
+          </div>
+        </el-tab-pane>
       </el-tabs>
       <div class="tabs-actions">
         <el-button v-if="activeTab === 'bom'" class="tabs-action" link type="primary" :icon="Plus" @click="handleAddBom">
@@ -706,7 +759,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { parseTime } from '@/utils/ruoyi'
-import { getPart, getPartProcessOperations, updatePart } from '@/api/system/part'
+import { getPart, getPartProcessOperations, listMaterialRequirementByPart, updatePart } from '@/api/system/part'
 import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
 import { listProcess, updateProcessOperations } from '@/api/system/process'
 import { listMold } from '@/api/system/mold'
@@ -719,6 +772,7 @@ const loading = ref(true)
 const part = ref({})
 const activeTab = ref('operation')
 const bomList = ref([])
+const sharedRequirementList = ref([])
 const operationList = ref([])
 const operationTableRef = ref()
 const materialOptions = ref([])
@@ -773,6 +827,10 @@ const completionProgress = computed(() => {
   }
   return 0
 })
+
+const sharedGroupRequirementList = computed(() =>
+  sharedRequirementList.value.filter((item) => item.scopeType === 'shared_group')
+)
 
 const currentProcessId = computed(() => {
   return part.value?.processId ?? part.value?.process_id ?? undefined
@@ -931,6 +989,14 @@ function formatDate(value) {
     return '-'
   }
   return parseTime(value, '{y}-{m}-{d}') || '-'
+}
+
+function formatSharedDimension(row = {}) {
+  const values = [row.length, row.width, row.height].filter((item) => item !== undefined && item !== null && item !== '')
+  if (!values.length) {
+    return '-'
+  }
+  return values.join(' × ')
 }
 
 function formatHours(value) {
@@ -1677,7 +1743,7 @@ async function getDetail() {
   try {
     const response = await getPart(route.params.partId)
     part.value = dataOf(response)
-    await Promise.all([getBomList(), getOperationList()])
+    await Promise.all([getBomList(), getOperationList(), getSharedRequirementList()])
   } finally {
     loading.value = false
   }
@@ -1711,9 +1777,23 @@ async function getOperationList() {
   }
 }
 
+async function getSharedRequirementList() {
+  try {
+    const response = await listMaterialRequirementByPart(route.params.partId)
+    sharedRequirementList.value = response?.data ?? []
+  } catch (error) {
+    console.error('获取共料板列表失败:', error)
+    sharedRequirementList.value = []
+  }
+}
+
 function handleRefreshCurrentTab() {
   if (activeTab.value === 'bom') {
     getBomList()
+    return
+  }
+  if (activeTab.value === 'shared') {
+    getSharedRequirementList()
     return
   }
   if (activeTab.value === 'operation') {
@@ -1945,6 +2025,23 @@ onMounted(() => {
   margin-bottom: 12px;
   color: var(--el-text-color-secondary);
   font-size: 13px;
+}
+
+.shared-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.shared-panel__detail {
+  display: grid;
+  gap: 12px;
+  padding: 6px 8px;
+}
+
+.shared-panel__member-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
 }
 
 .el-row {
