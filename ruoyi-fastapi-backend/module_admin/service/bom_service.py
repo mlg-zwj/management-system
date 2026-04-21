@@ -326,11 +326,13 @@ class BomService:
         return cls._decorate_purchase_status([detail])[0]
 
     @classmethod
-    async def get_bom_shortage_by_mold_services(cls, db: AsyncSession, mold_id: int) -> list[dict]:
+    async def get_bom_shortage_by_mold_services(
+        cls, db: AsyncSession, mold_id: int, part_id: int | None = None
+    ) -> list[dict]:
         """
         根据模具 ID 获取 BOM 缺料信息
         """
-        rows = await BomDao.get_bom_shortage_by_mold_id(db, mold_id)
+        rows = await BomDao.get_bom_shortage_by_mold_id(db, mold_id, part_id=part_id)
         return cls._decorate_purchase_status(rows)
 
     @classmethod

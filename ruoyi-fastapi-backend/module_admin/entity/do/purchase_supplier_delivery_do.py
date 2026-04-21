@@ -48,6 +48,8 @@ class PurchaseSupplierDeliveryDetail(Base):
     material_name = Column(String(200), nullable=True, comment='material name')
     specification = Column(String(200), nullable=True, comment='specification')
     unit = Column(String(20), nullable=True, comment='unit')
+    mold_no = Column(String(50), nullable=True, comment='mold no')
+    part_no = Column(String(50), nullable=True, comment='part no')
     delivery_qty = Column(Numeric(10, 3), nullable=True, default=0, comment='delivery quantity')
     received_qty = Column(Numeric(10, 3), nullable=True, default=0, comment='received quantity')
     remark = Column(String(500), nullable=True, comment='remark')

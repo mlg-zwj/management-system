@@ -26,6 +26,8 @@
     <el-table v-loading="loading" :data="deliveryList">
       <el-table-column label="发货单号" align="center" prop="deliveryNo" width="170" />
       <el-table-column label="采购订单" align="center" prop="purchaseOrderNo" width="170" />
+      <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
+      <el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip />
       <el-table-column label="发货数量" align="center" prop="deliveryQty" width="100" />
       <el-table-column label="已入库" align="center" prop="receivedQty" width="100" />
       <el-table-column label="物流单号" align="center" prop="logisticsNo" min-width="140" show-overflow-tooltip />
@@ -45,12 +47,25 @@
       </el-table-column>
       <el-table-column label="操作" align="center" width="120">
         <template #default="scope">
-          <el-button v-if="Number(scope.row.receivedQty || 0) <= 0 && scope.row.status !== 'cancelled'" link type="danger" @click="handleCancel(scope.row)">取消</el-button>
+          <el-button
+            v-if="Number(scope.row.receivedQty || 0) <= 0 && scope.row.status !== 'cancelled'"
+            link
+            type="danger"
+            @click="handleCancel(scope.row)"
+          >
+            取消
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+    <pagination
+      v-show="total > 0"
+      :total="total"
+      v-model:page="queryParams.pageNum"
+      v-model:limit="queryParams.pageSize"
+      @pagination="getList"
+    />
 
     <el-dialog title="新增发货单" v-model="open" width="980px" append-to-body>
       <el-form ref="deliveryRef" :model="form" :rules="rules" label-width="100px">
@@ -74,13 +89,21 @@
           </el-col>
         </el-row>
         <el-table :data="detailList" border>
+          <el-table-column label="模具号" prop="moldNo" width="140" show-overflow-tooltip />
+          <el-table-column label="零件号" prop="partNo" min-width="180" show-overflow-tooltip />
           <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
           <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
           <el-table-column label="订单数量" prop="quantity" width="100" />
           <el-table-column label="剩余可发" prop="remainingQuantity" width="100" />
           <el-table-column label="本次发货" width="160">
             <template #default="scope">
-              <el-input-number v-model="scope.row.deliveryQty" :precision="3" :min="0" :max="Number(scope.row.remainingQuantity || scope.row.quantity || 0)" style="width: 100%" />
+              <el-input-number
+                v-model="scope.row.deliveryQty"
+                :precision="3"
+                :min="0"
+                :max="Number(scope.row.remainingQuantity || scope.row.quantity || 0)"
+                style="width: 100%"
+              />
             </template>
           </el-table-column>
         </el-table>
@@ -137,6 +160,8 @@ async function handleOrderChange(orderId) {
   const order = response.data || {};
   detailList.value = (order.detailList || order.detail_list || []).map(item => ({
     id: item.id,
+    moldNo: item.moldNo ?? item.mold_no,
+    partNo: item.partNo ?? item.part_no,
     materialName: item.materialName ?? item.material_name,
     specification: item.specification,
     quantity: Number(item.quantity || 0),
@@ -153,7 +178,11 @@ async function handleAdd() {
 }
 
 async function submitForm() {
-  try { await proxy.$refs.deliveryRef.validate(); } catch { return; }
+  try {
+    await proxy.$refs.deliveryRef.validate();
+  } catch {
+    return;
+  }
   const selectedDetails = detailList.value.filter(item => Number(item.deliveryQty || 0) > 0);
   if (!selectedDetails.length) return ElMessage.warning("请填写本次发货数量");
   await addSupplierDelivery({

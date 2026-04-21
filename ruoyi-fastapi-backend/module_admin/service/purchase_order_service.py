@@ -10,6 +10,7 @@ from module_admin.dao.contract_dao import ContractDao
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.part_dao import PartDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
@@ -50,6 +51,21 @@ class PurchaseOrderService:
             return []
 
         detail_ids = [int(detail.id) for detail in detail_list if getattr(detail, 'id', None) is not None]
+        part_ids = sorted(
+            {
+                int(detail.part_id)
+                for detail in detail_list
+                if getattr(detail, 'part_id', None) is not None
+            }
+        )
+        part_no_by_id: dict[int, str | None] = {}
+        if part_ids:
+            part_list = await PartDao.get_part_list_by_ids(db, part_ids)
+            part_no_by_id = {
+                int(part.id): part.part_no
+                for part in part_list
+                if getattr(part, 'id', None) is not None
+            }
         metrics_by_detail_id: dict[int, dict[str, float]] = {}
         if detail_ids:
             metrics_result = await db.execute(
@@ -165,6 +181,8 @@ class PurchaseOrderService:
             remaining_quantity = round(max(order_quantity - occupied_quantity, 0), 3)
 
             detail_model = PurchaseOrderDetailModel.model_validate(detail, from_attributes=True)
+            if detail_model.part_id is not None:
+                detail_model.part_no = part_no_by_id.get(int(detail_model.part_id))
             detail_model.inbound_quantity = received_quantity
             detail_model.received_quantity = received_quantity
             detail_model.warehouse_inbound_quantity = warehouse_received_quantity

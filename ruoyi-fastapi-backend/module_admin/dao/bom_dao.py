@@ -357,11 +357,13 @@ class BomDao:
         await db.execute(delete(Bom).where(Bom.id.in_(bom_ids)))
 
     @classmethod
-    async def get_bom_shortage_by_mold_id(cls, db: AsyncSession, mold_id: int) -> list[dict[str, Any]]:
+    async def get_bom_shortage_by_mold_id(
+        cls, db: AsyncSession, mold_id: int, part_id: int | None = None
+    ) -> list[dict[str, Any]]:
         """
         根据模具ID获取BOM缺料信息
         """
-        report_query = BomReportQueryModel(mold_id=mold_id)
+        report_query = BomReportQueryModel(mold_id=mold_id, part_id=part_id)
         return await cls.get_purchase_progress_report(db, report_query)
 
     @classmethod
