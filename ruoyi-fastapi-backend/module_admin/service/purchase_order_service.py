@@ -23,6 +23,7 @@ from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import (
     DeletePurchaseOrderModel,
@@ -42,6 +43,65 @@ from module_admin.service.purchase_request_service import PurchaseRequestService
 
 class PurchaseOrderService:
     """Purchase order service."""
+
+    @classmethod
+    async def _validate_detail_rebuild_allowed(cls, db: AsyncSession, detail_list: list[PurchaseOrderDetail]) -> None:
+        if not detail_list:
+            return
+
+        detail_ids = [int(detail.id) for detail in detail_list if getattr(detail, 'id', None) is not None]
+        if not detail_ids:
+            return
+
+        if any(float(detail.inbound_quantity or 0) > 0 for detail in detail_list):
+            raise ValueError('当前采购订单已发生入库，暂不支持直接修改明细')
+
+        pending_inbound_count = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(MaterialInboundDetail)
+                .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .where(
+                    MaterialInboundDetail.order_detail_id.in_(detail_ids),
+                    func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                    func.coalesce(MaterialInbound.status, 0) != 2,
+                )
+            )
+            or 0
+        )
+        if pending_inbound_count > 0:
+            raise ValueError('当前采购订单已被入库单引用，不能重建明细')
+
+        supplier_delivery_count = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+                .where(
+                    PurchaseSupplierDeliveryDetail.purchase_order_detail_id.in_(detail_ids),
+                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
+                    func.coalesce(PurchaseSupplierDelivery.status, '') != 'cancelled',
+                )
+            )
+            or 0
+        )
+        if supplier_delivery_count > 0:
+            raise ValueError('当前采购订单已被供应商发货单引用，不能重建明细')
+
+        direct_delivery_count = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(PurchaseDirectDelivery)
+                .where(
+                    PurchaseDirectDelivery.purchase_order_detail_id.in_(detail_ids),
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    PurchaseDirectDelivery.status != 'cancelled',
+                )
+            )
+            or 0
+        )
+        if direct_delivery_count > 0:
+            raise ValueError('当前采购订单已被直送发货记录引用，不能重建明细')
 
     @classmethod
     async def _fill_detail_inbound_metrics(
@@ -963,8 +1023,7 @@ class PurchaseOrderService:
             await cls._sync_request_order_relation_snapshot(db, purchase_order)
 
         original_detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order.id)
-        if any(float(detail.inbound_quantity or 0) > 0 for detail in original_detail_list):
-            raise ValueError('当前采购订单已发生入库，暂不支持直接修改明细')
+        await cls._validate_detail_rebuild_allowed(db, original_detail_list)
 
         purchase_order_dict = purchase_order.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at', 'detail_list'})
         await PurchaseOrderDao.edit_purchase_order_dao(db, purchase_order_dict)

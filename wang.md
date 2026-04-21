@@ -245,7 +245,12 @@
    - 前端：新增报工 API（`procedureWorkReport.js`）并完善报工页面（`procedureWorkReport/index.vue`）。
 
 
-
-
+# 2026-04-21
+- 1. 排查和修复“工单工作台齐套联动详情预计到货时间不准确”的问题。
+    - 确认 `/production/workOrder-workspace/index` 中“生成范围选择”已显示 `2026-04-25`，但“齐套联动详情 -> BOM汇总”未显示。 
+    - 在 `bom_dao.py`、`work_order_dao.py` 中补充“预计到货时间”聚合口径：  
+    - 将供应商发货单 `expected_arrival_time` 纳入 `latest_expected_date` 计算。  
+    - 对在途数量（供应商发货/直送）场景按在途口径优先取预计到货。  
+    - 稳定性加固：在 `purchase_order_service.py` 增加保护：采购单明细若已被入库单/供应商发货单/直送记录引用，禁止“删旧重建明细”，避免再次出现断链问题。
 
 

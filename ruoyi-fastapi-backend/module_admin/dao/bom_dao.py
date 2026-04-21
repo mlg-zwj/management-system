@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -109,6 +109,7 @@ class BomDao:
                 func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.received_qty, 0)), 0).label(
                     'supplier_received_quantity'
                 ),
+                func.max(PurchaseSupplierDelivery.expected_arrival_time).label('supplier_latest_expected_date'),
             )
             .join(
                 PurchaseSupplierDeliveryDetail,
@@ -133,6 +134,7 @@ class BomDao:
                 func.coalesce(func.sum(func.coalesce(PurchaseDirectDelivery.company_confirmed_qty, 0)), 0).label(
                     'direct_confirmed_quantity'
                 ),
+                func.max(PurchaseDirectDelivery.supplier_delivery_time).label('direct_latest_expected_date'),
             )
             .join(PurchaseDirectDelivery, PurchaseDirectDelivery.purchase_order_detail_id == PurchaseOrderDetail.id)
             .where(PurchaseOrderDetail.bom_id.is_not(None))
@@ -503,6 +505,37 @@ class BomDao:
         stock_quantity_expr = cls._stock_quantity_expr()
         shortage_quantity_expr = cls._shortage_quantity_expr(stock_quantity_expr)
         allocated_quantity_expr = cls._allocated_quantity_expr()
+        supplier_in_transit_expr = func.greatest(
+            0,
+            func.coalesce(supplier_delivery_subquery.c.supplier_delivery_quantity, 0)
+            - func.coalesce(supplier_delivery_subquery.c.supplier_received_quantity, 0),
+        )
+        direct_in_transit_expr = func.greatest(
+            0,
+            func.coalesce(direct_delivery_subquery.c.direct_delivery_quantity, 0)
+            - func.coalesce(direct_delivery_subquery.c.direct_confirmed_quantity, 0),
+        )
+        supplier_expected_expr = case(
+            (
+                supplier_in_transit_expr > 0,
+                supplier_delivery_subquery.c.supplier_latest_expected_date,
+            ),
+            else_=None,
+        )
+        direct_expected_expr = case(
+            (
+                direct_in_transit_expr > 0,
+                direct_delivery_subquery.c.direct_latest_expected_date,
+            ),
+            else_=None,
+        )
+        latest_expected_expr = func.coalesce(
+            func.greatest(supplier_expected_expr, direct_expected_expr),
+            supplier_expected_expr,
+            direct_expected_expr,
+            order_subquery.c.latest_expected_date,
+            Bom.expected_date,
+        )
 
         query = (
             select(
@@ -524,7 +557,7 @@ class BomDao:
                 allocated_quantity_expr.label('allocated_quantity'),
                 func.coalesce(request_subquery.c.requested_quantity, 0).label('requested_quantity'),
                 func.coalesce(order_subquery.c.ordered_quantity, 0).label('ordered_quantity'),
-                order_subquery.c.latest_expected_date.label('latest_expected_date'),
+                latest_expected_expr.label('latest_expected_date'),
                 func.coalesce(inbound_subquery.c.inbound_quantity, 0).label('inbound_quantity'),
                 func.coalesce(supplier_delivery_subquery.c.supplier_delivery_quantity, 0).label(
                     'supplier_delivery_quantity'
