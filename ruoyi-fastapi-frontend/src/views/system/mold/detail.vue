@@ -129,6 +129,7 @@
       :mold="mold"
       :part-list="partList"
       :bom-list="bomList"
+      :shared-requirement-list="sharedRequirementList"
       :amount-list="amountTableData"
       :display-project-label="displayProjectLabel"
       :display-project-no="displayProjectNo"
@@ -170,7 +171,88 @@
       @bom-detail="handleBomDetail"
       @bom-edit="handleBomEdit"
       @bom-generate-purchase="handleGeneratePurchaseRequest"
+      @shared-detail="handleSharedRequirementDetail"
     />
+
+    <el-card class="mb20" shadow="hover">
+      <template #header>
+        <div class="card-header">
+          <span>物料需求</span>
+          <div class="card-header-actions">
+            <el-button link type="primary" :loading="sharedRequirementLoading" @click="handleSyncSharedRequirements">
+              同步物料需求
+            </el-button>
+          </div>
+        </div>
+      </template>
+      <el-table
+        :data="sharedRequirementList"
+        v-loading="sharedRequirementLoading"
+        border
+        stripe
+        empty-text="当前暂无物料需求记录"
+      >
+        <el-table-column type="expand">
+          <template #default="scope">
+            <div class="shared-detail-panel">
+              <div class="shared-detail-panel__block">
+                <div class="shared-detail-panel__title">{{ scope.row.scopeType === 'shared_group' ? '拼料板信息' : '物料需求信息' }}</div>
+                <el-descriptions :column="4" border size="small">
+                  <el-descriptions-item label="需求类型">{{ scope.row.scopeType === 'shared_group' ? '共料板' : '独占料' }}</el-descriptions-item>
+                  <el-descriptions-item label="板子编码">{{ scope.row.boardPartCode || '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="板子名称">{{ scope.row.boardPartName || '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="材质">{{ scope.row.materialName || '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="数量">{{ scope.row.quantity ?? '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="长度">{{ scope.row.length ?? '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="宽度">{{ scope.row.width ?? '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="高度">{{ scope.row.height ?? '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="重量">{{ scope.row.weight ?? '-' }}</el-descriptions-item>
+                </el-descriptions>
+              </div>
+              <div class="shared-detail-panel__block">
+                <div class="shared-detail-panel__title">{{ scope.row.scopeType === 'shared_group' ? '关联零件' : '使用零件' }}</div>
+                <el-table :data="scope.row.linkedParts || []" border size="small">
+                  <el-table-column label="零件编号" prop="partNo" min-width="140" />
+                  <el-table-column label="零件名称" prop="partName" min-width="160" />
+                  <el-table-column label="来源零件编号" prop="sourcePartCode" min-width="140" />
+                  <el-table-column label="来源零件名称" prop="sourcePartName" min-width="160" />
+                  <el-table-column label="分摊比例" prop="shareRatio" width="110" />
+                  <el-table-column label="需求数量" prop="requiredQuantity" width="110" />
+                </el-table>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="需求类型" align="center" width="110">
+          <template #default="scope">
+            <el-tag :type="scope.row.scopeType === 'shared_group' ? 'primary' : 'success'" effect="light">
+              {{ scope.row.scopeType === 'shared_group' ? '共料板' : '独占料' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="共料组编码" prop="sharedGroupCode" min-width="140" />
+        <el-table-column label="拼料板编码" prop="boardPartCode" min-width="140" />
+        <el-table-column label="拼料板名称" prop="boardPartName" min-width="180" show-overflow-tooltip />
+        <el-table-column label="材质" prop="materialName" min-width="110" />
+        <el-table-column label="尺寸(mm)" min-width="200">
+          <template #default="scope">
+            <span>{{ formatRequirementDimension(scope.row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="重量(KG)" prop="weight" width="110" />
+        <el-table-column label="关联零件数" min-width="100">
+          <template #default="scope">
+            <span>{{ Array.isArray(scope.row.linkedParts) ? scope.row.linkedParts.length : 0 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="远端job" prop="sourceJobId" min-width="150" show-overflow-tooltip />
+        <el-table-column label="操作" align="center" width="120">
+          <template #default="scope">
+            <el-button link type="primary" @click="handleSharedRequirementDetail(scope.row)">共料视图</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
 
     <div class="tabs-section mb20">
       <el-button class="tabs-add-amount" link type="primary" :icon="Plus" @click="handleAddAmount">
@@ -666,6 +748,7 @@ import { addPurchaseRequest, addPurchaseRequestDetail } from '@/api/purchase/req
 import { listMaterialCheckRecord, executeMaterialCheck } from '@/api/warehouse/materialCheck'
 import { listPartCheckRecord, executePartCheck } from '@/api/production/partCheck'
 import { listWorkOrder } from '@/api/production/workOrder'
+import { listMaterialRequirementByMold, syncMaterialRequirementByMold } from '@/api/system/materialRequirement'
 import { parseTime } from '@/utils/ruoyi'
 import PartDrawer from './components/PartDrawer.vue'
 import MoldStructureWorkspace from './components/MoldStructureWorkspace.vue'
@@ -690,11 +773,13 @@ const bomList = ref([])
 const bomSummaryList = ref([])
 const purchaseProgressList = ref([])
 const recentInboundList = ref([])
+const sharedRequirementList = ref([])
 const materialOptions = ref([])
 const latestMaterialCheckRecord = ref(null)
 const latestPartCheckRecord = ref(null)
 const materialCheckLoading = ref(false)
 const partCheckLoading = ref(false)
+const sharedRequirementLoading = ref(false)
 
 const partDrawerVisible = ref(false)
 const partDrawerRef = ref()
@@ -825,6 +910,10 @@ const estimatedMaterialCompleteDate = computed(() => {
 const bomAllocationMap = computed(() => {
   return new Map(bomList.value.map((item) => [String(item.id), Number(item.allocatedQuantity || 0)]))
 })
+
+const sharedGroupRequirementList = computed(() =>
+  sharedRequirementList.value.filter((item) => item.scopeType === 'shared_group')
+)
 
 const mergedPurchaseProgressList = computed(() => {
   return purchaseProgressList.value.map((item) => ({
@@ -1538,13 +1627,14 @@ async function submitEditForm() {
 
 async function getRelatedData() {
   const moldId = mold.value?.id || route.params.moldId
-  const [partResponse, bomResponse, bomSummaryResponse, purchaseProgressResponse, recentInboundResponse, workOrderResponse] = await Promise.allSettled([
+  const [partResponse, bomResponse, bomSummaryResponse, purchaseProgressResponse, recentInboundResponse, workOrderResponse, sharedRequirementResponse] = await Promise.allSettled([
     listPart({ moldId }),
     listBom({ moldId }),
     getBomMoldSummaryReport({ moldId }),
     getBomPurchaseProgressReport({ moldId }),
     loadRecentInboundRecords(moldId),
     listWorkOrder({ pageNum: 1, pageSize: 1, moldId }),
+    listMaterialRequirementByMold(moldId),
   ])
 
   partList.value = partResponse.status === 'fulfilled' ? rowsOf(partResponse.value) : []
@@ -1556,6 +1646,37 @@ async function getRelatedData() {
     workOrderResponse.status === 'fulfilled'
       ? Number(workOrderResponse.value?.total ?? rowsOf(workOrderResponse.value).length ?? 0)
       : 0
+  sharedRequirementList.value =
+    sharedRequirementResponse.status === 'fulfilled' ? (sharedRequirementResponse.value?.data ?? []) : []
+}
+
+async function handleSyncSharedRequirements() {
+  if (!mold.value?.id) {
+    ElMessage.warning('当前模具信息不存在，无法同步共料需求')
+    return
+  }
+  sharedRequirementLoading.value = true
+  try {
+    const response = await syncMaterialRequirementByMold(mold.value.id)
+    const result = response?.data || {}
+    ElMessage.success(
+      `同步成功：共料组 ${result.totalGroupCount || 0} 个，需求 ${result.syncedRequirementCount || 0} 条，关联零件 ${result.linkedPartCount || 0} 个`
+    )
+    const listResponse = await listMaterialRequirementByMold(mold.value.id)
+    sharedRequirementList.value = listResponse?.data ?? []
+  } catch (error) {
+    ElMessage.error(`同步失败：${error.message || '未知错误'}`)
+  } finally {
+    sharedRequirementLoading.value = false
+  }
+}
+
+function formatRequirementDimension(row = {}) {
+  const values = [row.length, row.width, row.height].filter((item) => item !== undefined && item !== null && item !== '')
+  if (!values.length) {
+    return '-'
+  }
+  return values.join(' × ')
 }
 
 async function loadRecentInboundRecords(moldId) {
@@ -1843,6 +1964,19 @@ function handleBomDetail(row) {
       moldId: String(mold.value?.id ?? ''),
       materialNo: row?.materialNo || row?.material_no || undefined,
       activeTab: 'detail',
+      t: String(Date.now())
+    }
+  })
+}
+
+function handleSharedRequirementDetail(row) {
+  if (!row) return
+  router.push({
+    name: 'Bom',
+    query: {
+      moldId: String(mold.value?.id ?? ''),
+      materialNo: row?.sharedGroupCode || row?.boardPartCode || undefined,
+      activeTab: 'sharedRequirement',
       t: String(Date.now())
     }
   })
@@ -2252,6 +2386,29 @@ watch(
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.card-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shared-detail-panel {
+  display: grid;
+  gap: 14px;
+  padding: 6px 8px;
+}
+
+.shared-detail-panel__block {
+  display: grid;
+  gap: 10px;
+}
+
+.shared-detail-panel__title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
 }
 
 .readiness-group {
