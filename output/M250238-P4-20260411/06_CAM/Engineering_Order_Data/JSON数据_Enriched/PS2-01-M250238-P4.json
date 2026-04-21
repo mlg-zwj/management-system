@@ -1,0 +1,709 @@
+{
+  "meta_data": {
+    "export_time": "2026-04-16 19:56:16",
+    "workpiece_name": "PS2-01-M250238-P4",
+    "total_operations": 23,
+    "total_parameters": 92,
+    "processing": "CNC开粗(侧壁0.8mm 底面0.5mm)->钻孔->热处理->大水磨->中丝->CNC精铣->质检"
+  },
+  "operations": [
+    {
+      "operation_name": "A_ZXZ",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A001"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 0.8919263419318251
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 2200.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 0.8919263419318251
+        }
+      ]
+    },
+    {
+      "operation_name": "A_M2_A8.5",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A002"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 6.490142857142843
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 800.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 6.490142857142843
+        }
+      ]
+    },
+    {
+      "operation_name": "A_C1_A10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A003"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 4.596295496775698
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 700.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 4.596295496775698
+        }
+      ]
+    },
+    {
+      "operation_name": "A_M3_A14",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A004"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 2.8029263994909646
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 1500.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 2.8029263994909646
+        }
+      ]
+    },
+    {
+      "operation_name": "A_X_M3_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A005"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 1.1127194749027518
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 1.1127194749027518
+        }
+      ]
+    },
+    {
+      "operation_name": "A_X_C1_D26",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A006"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 2.74046101221063
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 1500.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 2.74046101221063
+        }
+      ]
+    },
+    {
+      "operation_name": "开粗_110_行腔_SIMPLE_32R0.8",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A011"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 51.009425565605554
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 1500.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 51.009425565605554
+        }
+      ]
+    },
+    {
+      "operation_name": "B_ZXZ",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B001"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 0.5801399054017498
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 2200.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 0.5801399054017498
+        }
+      ]
+    },
+    {
+      "operation_name": "B_L1_A6",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B002"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 8.738243332797694
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 1000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 8.738243332797694
+        }
+      ]
+    },
+    {
+      "operation_name": "B_M4_A17",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B003"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 4.578892529590696
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 1200.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 4.578892529590696
+        }
+      ]
+    },
+    {
+      "operation_name": "B_X_L1_D6",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B004"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 4.710954465858418
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3800.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 4.710954465858418
+        }
+      ]
+    },
+    {
+      "operation_name": "B_X_C1_D26",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B005"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 5.717958012586035
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 1500.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 5.717958012586035
+        }
+      ]
+    },
+    {
+      "operation_name": "半精_170_D4-螺旋_SIMPLE_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX001"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 98.94406070489423
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 98.94406070489423
+        }
+      ]
+    },
+    {
+      "operation_name": "半精_170_MIAN1_SIMPLE_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX002"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 5.514107458992347
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 5.514107458992347
+        }
+      ]
+    },
+    {
+      "operation_name": "半精_170_MIAN1_SIMPLE_D10_1",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX003"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 24.215441012699426
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 24.215441012699426
+        }
+      ]
+    },
+    {
+      "operation_name": "全精_170_D4-螺旋_SIMPLE_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX004"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 1.7538522659053062
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 1.7538522659053062
+        }
+      ]
+    },
+    {
+      "operation_name": "全精_170_开加刀补_SIMPLE_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX005"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 1.7763705781070587
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 1.7763705781070587
+        }
+      ]
+    },
+    {
+      "operation_name": "全精_170_MIAN1_SIMPLE_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX006"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 0.7186310494925083
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 0.7186310494925083
+        }
+      ]
+    },
+    {
+      "operation_name": "全精_170_MIAN1_SIMPLE_D10_1",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX007"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 2.5601011561803757
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 2.5601011561803757
+        }
+      ]
+    },
+    {
+      "operation_name": "A_X_C1_D10_精铣",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "A_JX008"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 1.2315010044993717
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 1.2315010044993717
+        }
+      ]
+    },
+    {
+      "operation_name": "半精_220_MIAN1_SIMPLE_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B_JX001"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 6.380329124655062
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 6.380329124655062
+        }
+      ]
+    },
+    {
+      "operation_name": "全精_220_MIAN1_SIMPLE_D10",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B_JX002"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 0.8155882423700176
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 0.8155882423700176
+        }
+      ]
+    },
+    {
+      "operation_name": "B_X_C1_D10_精铣",
+      "total_params": 4,
+      "parameters": [
+        {
+          "id": "parent_group",
+          "display_name": "Parent Group",
+          "type": "String",
+          "value": "B_JX003"
+        },
+        {
+          "id": 124,
+          "display_name": "Toolpath Time",
+          "type": "Double",
+          "value": 1.3907817910077174
+        },
+        {
+          "id": 4005,
+          "display_name": "Spindle RPM",
+          "type": "Double",
+          "value": 3000.0
+        },
+        {
+          "id": 142,
+          "display_name": "Toolpath Cutting Time",
+          "type": "Double",
+          "value": 1.3907817910077174
+        }
+      ]
+    }
+  ],
+  "batch_meta": {
+    "volume_data": {
+      "length_mm": 583.128,
+      "width_mm": 582.594,
+      "height_mm": 66.904,
+      "volume_mm3": 21350468.504
+    }
+  }
+}

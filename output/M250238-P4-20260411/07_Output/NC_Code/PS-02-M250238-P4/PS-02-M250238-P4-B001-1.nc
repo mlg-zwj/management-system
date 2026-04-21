@@ -1,0 +1,27 @@
+%
+(Date=2026-04-16)
+(NAME: PS-02-M250238-P4-B001)
+G40 G17 G49 G80 G90
+G91 G28 Z0.
+(ToolName=ZXZ D.=1.00 R.=0.00)
+G00 G90 G54 X0. Y0.
+S2200 M03
+M07
+G0 X-8.5 Y8.5
+Z50.
+G98 G81 X-8.5 Y8.5 Z-1. R1. F150.
+X-22. Y16.
+X-47.
+X-79.
+Y47.
+Y72.
+G80
+M05
+M09
+G91 G28 Z0.0
+G28 Y0.0
+M30
+%
+(Tool name: ZXZ)
+(Zmin: -1.00)
+(Total time : 0)
