@@ -118,6 +118,8 @@ class WorkOrderCandidateModel(BaseModel):
     bom_scope_label: str | None = Field(default=None, description="BOM scope label")
     in_transit_quantity: float | None = Field(default=None, description="In-transit quantity")
     latest_expected_date: datetime | None = Field(default=None, description="Latest expected arrival date")
+    nc_program_status: str | None = Field(default=None, description="NC program status")
+    nc_program_status_label: str | None = Field(default=None, description="NC program status label")
     selectable: bool | None = Field(default=None, description="Selectable")
     block_code: str | None = Field(default=None, description="Block code")
     block_reason: str | None = Field(default=None, description="Block reason")

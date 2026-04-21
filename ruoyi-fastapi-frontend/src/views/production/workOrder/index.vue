@@ -179,7 +179,13 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="生成工单（按零件 BOM 齐套）" v-model="generateOpen" width="1460px" append-to-body>
+    <el-dialog
+      title="生成工单（零件BOM校验和NC程序校验）"
+      v-model="generateOpen"
+      width="90vw"
+      append-to-body
+      class="generate-work-order-dialog"
+    >
       <div class="generate-dialog-body">
       <el-form :model="candidateQuery" ref="candidateQueryRef" :inline="true">
         <el-form-item label="模具编号" prop="moldNo">
@@ -280,6 +286,13 @@
         </el-table-column>
         <el-table-column label="工序数" align="center" prop="operationCount" width="66" />
         <el-table-column label="零件数量" align="center" prop="remainingQuantity" width="78" />
+        <el-table-column label="NC程序状态" align="center" width="104">
+          <template #default="scope">
+            <el-tag :type="candidateNcProgramTagType(scope.row)">
+              {{ candidateNcProgramLabel(scope.row) }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="物料状态" align="center" width="92">
           <template #default="scope">
             <template v-if="scope.row.rowType !== 'part'">
@@ -312,7 +325,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="不可生成原因" align="center" min-width="128" :show-overflow-tooltip="true">
+        <el-table-column class-name="candidate-block-reason-column" label="不可生成原因" align="center" :show-overflow-tooltip="true">
           <template #default="scope">
             <span>{{ scope.row.blockReason || '--' }}</span>
           </template>
@@ -570,6 +583,59 @@ function selectablePartIdsOf(row) {
     return [Number(row.partId)]
   }
   return []
+}
+
+function candidateNcProgramPartRows(row) {
+  if (!row) {
+    return []
+  }
+  if (row.rowType === 'part') {
+    return [row]
+  }
+  if (!Array.isArray(row.children)) {
+    return []
+  }
+  return row.children.flatMap((item) => candidateNcProgramPartRows(item))
+}
+
+function candidateNcProgramSummary(row) {
+  const partRows = candidateNcProgramPartRows(row)
+  if (!partRows.length) {
+    return { label: '--', tagType: 'info' }
+  }
+  if (row?.rowType === 'part') {
+    const status = row.ncProgramStatus
+    if (status === 'missing_program') {
+      return { label: row.ncProgramStatusLabel || '缺失', tagType: 'danger' }
+    }
+    if (status === 'ready') {
+      return { label: row.ncProgramStatusLabel || '齐全', tagType: 'success' }
+    }
+    if (status === 'not_required') {
+      return { label: row.ncProgramStatusLabel || '不涉及', tagType: 'info' }
+    }
+    return { label: row.ncProgramStatusLabel || '--', tagType: 'info' }
+  }
+
+  const missingCount = partRows.filter((item) => item.ncProgramStatus === 'missing_program').length
+  const readyCount = partRows.filter((item) => item.ncProgramStatus === 'ready').length
+  const requiredCount = partRows.filter((item) => ['missing_program', 'ready'].includes(item.ncProgramStatus)).length
+
+  if (missingCount > 0) {
+    return { label: `缺失${missingCount}个`, tagType: readyCount > 0 ? 'warning' : 'danger' }
+  }
+  if (requiredCount > 0) {
+    return { label: readyCount === partRows.length ? '齐全' : `齐全${readyCount}个`, tagType: 'success' }
+  }
+  return { label: '不涉及', tagType: 'info' }
+}
+
+function candidateNcProgramLabel(row) {
+  return candidateNcProgramSummary(row).label
+}
+
+function candidateNcProgramTagType(row) {
+  return candidateNcProgramSummary(row).tagType
 }
 
 function summarizeGroupBlockReason(rows = []) {
@@ -1773,7 +1839,16 @@ onActivated(() => {
 .generate-dialog-body {
   max-height: 68vh;
   overflow-y: auto;
-  padding-right: 8px;
+  padding-right: 0;
+}
+
+:deep(.generate-work-order-dialog) {
+  max-width: 90vw;
+}
+
+:deep(.generate-work-order-dialog .el-dialog__body) {
+  padding-right: 16px;
+  padding-left: 16px;
 }
 
 .generate-dialog-body :deep(.generate-candidate-table .el-table__header-wrapper th .cell),
@@ -1810,6 +1885,12 @@ onActivated(() => {
 
 .generate-dialog-body :deep(.candidate-generate-status-column .el-tag) {
   font-size: 12px;
+}
+
+.generate-dialog-body :deep(.candidate-block-reason-column .cell) {
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.4;
 }
 
 .generate-dialog-body :deep(.generate-candidate-table .el-table__expand-icon) {

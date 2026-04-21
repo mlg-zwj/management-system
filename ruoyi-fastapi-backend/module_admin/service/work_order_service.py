@@ -21,6 +21,7 @@ from module_admin.entity.do.mold_do import Mold as MoldEntity
 from module_admin.entity.do.notice_do import SysNotice
 from module_admin.entity.do.workflow_do import TodoTask
 from module_admin.service.design_change_service import DesignChangeService
+from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
 from module_admin.service.repair_order_service import RepairOrderService
 from module_admin.service.work_order_candidate_helper import resolve_candidate_block, resolve_effective_bom_summary
 from module_admin.entity.do.work_order_do import WorkOrder
@@ -336,11 +337,26 @@ class WorkOrderService:
             db, [item.get('partId') for item in candidate_rows if item.get('partId')]
         )
         open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
+        process_operations_cache: dict[int, list] = {}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
             part_id = int(item.get('partId')) if item.get('partId') is not None else None
             mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
             remaining_quantity = max(int(item.get('remainingQuantity') or 0), 0)
+            process_id = item.get('processId')
+            try:
+                normalized_process_id = int(process_id) if process_id not in (None, '') else None
+            except (TypeError, ValueError):
+                normalized_process_id = None
+            process_operations = []
+            if normalized_process_id is not None:
+                if normalized_process_id in process_operations_cache:
+                    process_operations = process_operations_cache[normalized_process_id]
+                else:
+                    process_operations = await ProcessDao.get_process_operations(db, normalized_process_id)
+                    process_operations_cache[normalized_process_id] = process_operations
+            nc_program_status, nc_program_status_label = cls._resolve_nc_program_status(item, process_operations)
+            has_missing_nc_program = nc_program_status == 'missing_program'
             selected_boms = cls._select_boms_for_part(part_id, mold_id, part_bom_map, mold_bom_map)
             simulated_plan_quantity = cls._calculate_simulated_plan_quantity(
                 remaining_quantity=remaining_quantity,
@@ -351,8 +367,9 @@ class WorkOrderService:
                 bom_count=int(item.get('bomCount') or 0),
                 shortage_item_count=int(item.get('shortageItemCount') or 0),
                 simulated_plan_quantity=simulated_plan_quantity,
-                process_id=item.get('processId'),
+                process_id=process_id,
                 operation_count=int(item.get('operationCount') or 0),
+                has_missing_nc_program=has_missing_nc_program,
                 remaining_quantity=remaining_quantity,
                 part_id=part_id,
                 open_part_ids=open_part_ids,
@@ -376,6 +393,8 @@ class WorkOrderService:
                 WorkOrderCandidateModel.model_validate(
                     {
                         **item,
+                        'ncProgramStatus': nc_program_status,
+                        'ncProgramStatusLabel': nc_program_status_label,
                         'selectable': selectable,
                         'blockCode': block_code,
                         'blockReason': block_reason,
@@ -514,6 +533,18 @@ class WorkOrderService:
                         'partNo': part.part_no,
                         'partName': part.part_name,
                         'reason': '零件已完成',
+                    }
+                )
+                continue
+            nc_program_status, _ = cls._resolve_nc_program_status(part, process_operations)
+            if nc_program_status == 'missing_program':
+                skipped_details.append(
+                    {
+                        'partId': part_id,
+                        'partNo': part.part_no,
+                        'partName': part.part_name,
+                        'remainingQuantity': remaining_quantity,
+                        'reason': '缺NC程序',
                     }
                 )
                 continue
@@ -757,6 +788,23 @@ class WorkOrderService:
                 continue
             mold_bom_map.setdefault(int(bom.mold_id), []).append(bom)
         return part_bom_map, mold_bom_map
+
+    @staticmethod
+    def _resolve_nc_program_status(part: Any, process_operations: list | None) -> tuple[str, str]:
+        if not process_operations:
+            return 'unknown', '--'
+        enriched_operations = ProgramSheetCheckService.enrich_operations(part, process_operations)
+        should_check_program_sheet = any(
+            int(getattr(item, 'requires_program_sheet', 0) or 0) == 1
+            and (getattr(item, 'program_sheet_type', None) or '') == 'nc_program'
+            and (getattr(item, 'program_check_mode', None) or 'by_requirement') == 'by_requirement'
+            for item in enriched_operations
+        )
+        if not should_check_program_sheet:
+            return 'not_required', '不涉及'
+        if any((getattr(item, 'operation_status', None) or '') == 'missing_program' for item in enriched_operations):
+            return 'missing_program', '缺失'
+        return 'ready', '齐全'
 
     @classmethod
     async def _build_material_stock_map(cls, db: AsyncSession, material_ids: list[int]) -> dict[int, Decimal]:
