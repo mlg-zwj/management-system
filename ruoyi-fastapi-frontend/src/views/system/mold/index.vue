@@ -57,6 +57,9 @@
         <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:mold:add']">新增</el-button>
       </el-col>
       <el-col :span="1.5">
+        <el-button type="warning" plain icon="Upload" @click="handleOpenImport" v-hasPermi="['system:mold:add']">ZIP导入</el-button>
+      </el-col>
+      <el-col :span="1.5">
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['system:mold:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
@@ -284,14 +287,61 @@
       </template>
     </el-dialog>
 
+    <el-dialog title="模具ZIP导入" v-model="importOpen" width="620px" append-to-body>
+      <el-form ref="importRef" :model="importForm" label-width="100px">
+        <el-form-item label="关联项目">
+          <el-select
+            v-model="importForm.projectId"
+            placeholder="可选，不选则不绑定项目"
+            clearable
+            filterable
+            style="width: 100%"
+          >
+            <el-option v-for="item in projectOptions" :key="item.id" :label="projectOptionLabel(item)" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="ZIP文件">
+          <el-upload
+            ref="importUploadRef"
+            drag
+            :auto-upload="false"
+            :show-file-list="true"
+            :limit="1"
+            accept=".zip,application/zip,application/x-zip-compressed"
+            :on-change="handleImportFileChange"
+            :on-exceed="handleImportFileExceed"
+            :file-list="importFileList"
+          >
+            <div class="el-upload__text">将 ZIP 文件拖到这里，或 <em>点击选择文件</em></div>
+            <template #tip>
+              <div class="el-upload__tip">ZIP 内需包含 `06_CAM/Engineering_Order_Data/JSON数据_Enriched`、`07_Output/Engineering_Sheets` 和 `07_Output/NC_Code`。</div>
+            </template>
+          </el-upload>
+          <div v-if="importFileName" class="import-tip">当前文件：{{ importFileName }}</div>
+        </el-form-item>
+        <el-alert
+          title="导入时会自动识别模具目录、创建或更新模具、批量导入零件 JSON，并在当前 ZIP 路径下执行工程表与 NC 校验。"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :loading="importLoading" @click="submitImport">上传并导入</el-button>
+          <el-button @click="cancelImport">取消</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
 <script setup name="Mold">
-import { computed, onMounted, ref,reactive,toRefs } from "vue";
+import { computed, getCurrentInstance, onMounted, ref, reactive, toRefs } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addMold, delMold, getMold, listMold, updateMold } from "@/api/system/mold";
+import { addMold, delMold, getMold, importMoldZip, listMold, updateMold } from "@/api/system/mold";
 import { listProject } from "@/api/system/project";
 import { parseTime } from "@/utils/ruoyi";
 
@@ -300,7 +350,9 @@ const { proxy } = getCurrentInstance();
 const moldList = ref([]);
 const projectOptions = ref([]);
 const open = ref(false);
+const importOpen = ref(false);
 const loading = ref(true);
+const importLoading = ref(false);
 const showSearch = ref(true);
 const ids = ref([]);
 const rows = ref([]);
@@ -312,9 +364,15 @@ const router = useRouter();
 
 const queryRef = ref();
 const moldRef = ref();
+const importRef = ref();
+const importUploadRef = ref();
 
 const queryParams = ref(newQuery());
 const form = ref(newForm());
+const importForm = ref(newImportForm());
+const importRawFile = ref(null);
+const importFileName = ref("");
+const importFileList = ref([]);
 
 const statusOptions = [
   { label: "设计中", value: "designing" },
@@ -374,6 +432,12 @@ function newForm() {
     outsourceSupplierName: undefined,
     outsourceId: undefined,
     description: undefined,
+  };
+}
+
+function newImportForm() {
+  return {
+    projectId: undefined,
   };
 }
 /** 查询模具列表 */
@@ -662,6 +726,15 @@ function resetForm() {
   form.value = newForm();
 }
 
+function resetImportForm() {
+  importRef.value?.resetFields();
+  importForm.value = newImportForm();
+  importRawFile.value = null;
+  importFileName.value = "";
+  importFileList.value = [];
+  importUploadRef.value?.clearFiles();
+}
+
 // function handleAdd() {
 //   reset();
 //   open.value = true;
@@ -672,6 +745,12 @@ async function handleAdd() {
   await loadProjectOptions();
   title.value = "新增模具";
   open.value = true;
+}
+
+async function handleOpenImport() {
+  resetImportForm();
+  await loadProjectOptions();
+  importOpen.value = true;
 }
 
 async function handleDetail(row) {
@@ -756,6 +835,63 @@ function handleDelete(row) {
 function cancel() {
   open.value = false;
   resetForm();
+}
+
+function cancelImport() {
+  importOpen.value = false;
+  resetImportForm();
+}
+
+function isZipFile(file) {
+  const fileName = file?.name || "";
+  return fileName.toLowerCase().endsWith(".zip");
+}
+
+function handleImportFileChange(uploadFile, uploadFiles) {
+  if (!isZipFile(uploadFile)) {
+    ElMessage.warning("仅支持 ZIP 文件");
+    resetImportForm();
+    return;
+  }
+  importRawFile.value = uploadFile.raw || uploadFile;
+  importFileName.value = uploadFile.name;
+  importFileList.value = uploadFiles.slice(-1);
+}
+
+function handleImportFileExceed(files) {
+  importUploadRef.value?.clearFiles();
+  const file = files[0];
+  if (!isZipFile(file)) {
+    ElMessage.warning("仅支持 ZIP 文件");
+    resetImportForm();
+    return;
+  }
+  importRawFile.value = file;
+  importFileName.value = file.name;
+  importFileList.value = [{ name: file.name, raw: file }];
+}
+
+async function submitImport() {
+  if (!importRawFile.value) {
+    ElMessage.warning("请先选择 ZIP 文件");
+    return;
+  }
+  importLoading.value = true;
+  try {
+    const response = await importMoldZip(importRawFile.value, importForm.value.projectId);
+    const result = response?.data || {};
+    const moldActionLabel = result.moldAction === "updated" ? "更新" : "创建";
+    ElMessage.success(
+      `导入成功：已${moldActionLabel}模具 ${result.moldNo || "-"}，JSON ${result.totalJsonFiles || 0} 个，新增零件 ${result.createdPartCount || 0} 个，更新零件 ${result.updatedPartCount || 0} 个，失败 ${result.failedCount || 0} 个`
+    );
+    importOpen.value = false;
+    resetImportForm();
+    await getList();
+  } catch (error) {
+    ElMessage.error(`导入失败：${error.message || "未知错误"}`);
+  } finally {
+    importLoading.value = false;
+  }
 }
 
 /** 查询项目选项 */

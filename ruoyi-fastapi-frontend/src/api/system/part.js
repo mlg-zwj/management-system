@@ -59,6 +59,7 @@ export function importPartJson(file) {
     url: '/system/part/import-json',
     method: 'post',
     data: formData,
+    timeout: 10 * 60 * 1000,
     headers: {
       'Content-Type': 'multipart/form-data'
     }

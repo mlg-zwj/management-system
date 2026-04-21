@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import Path, Query, Request, Response
+from fastapi import File, Form, Path, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -56,6 +56,35 @@ async def add_system_mold(
     await MoldService.add_mold_services(query_db, add_mold)
     logger.info('新增模具成功')
     return ResponseUtil.success(msg='新增成功')
+
+
+@mold_controller.post(
+    '/import-zip',
+    summary='模具ZIP批次导入接口',
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency('system:mold:add')],
+)
+@Log(title='模具管理', business_type=BusinessType.IMPORT)
+async def import_system_mold_zip(
+    request: Request,
+    file: UploadFile = File(..., description='ZIP文件'),
+    project_id: Annotated[int | None, Form(description='关联项目ID')] = None,
+    query_db: Annotated[AsyncSession, DBSessionDependency()] = None,
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()] = None,
+) -> Response:
+    try:
+        result = await MoldService.import_mold_zip_services(
+            query_db,
+            file,
+            current_user.user.user_id,
+            project_id=project_id,
+        )
+        logger.info(f'用户 {current_user.user.user_name} 导入模具 ZIP 成功')
+        return ResponseUtil.success(data=result, msg='导入成功')
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'导入模具 ZIP 失败: {e}')
+        return ResponseUtil.error(msg=f'导入失败: {str(e)}')
 
 
 @mold_controller.put(

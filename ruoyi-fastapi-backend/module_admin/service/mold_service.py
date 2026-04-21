@@ -1,4 +1,11 @@
 from collections import defaultdict
+from datetime import datetime
+from io import BytesIO
+from pathlib import Path
+import re
+import shutil
+from uuid import uuid4
+from zipfile import ZipFile
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +20,8 @@ from module_admin.service.part_service import PartService
 
 
 class MoldService:
+    ZIP_MOLD_NO_PATTERN = re.compile(r'(M[^-\\\/]+-P\d+)', re.IGNORECASE)
+
     @classmethod
     async def get_mold_list_services(
         cls, db: AsyncSession, query_object: MoldPageQueryModel, is_page: bool = False
@@ -27,6 +36,123 @@ class MoldService:
         await cls.sync_relation_fields(db, mold)
         await MoldDao.add_mold_dao(db, mold)
         await db.commit()
+
+    @classmethod
+    async def import_mold_zip_services(
+        cls,
+        db: AsyncSession,
+        file,
+        current_user_id: int,
+        project_id: int | None = None,
+    ) -> dict:
+        filename = str(getattr(file, 'filename', '') or '').strip()
+        if not filename.lower().endswith('.zip'):
+            raise ServiceException('仅支持导入 ZIP 文件')
+
+        contents = await file.read()
+        await file.close()
+        if not contents:
+            raise ServiceException('ZIP 文件内容为空')
+
+        repo_root = Path(__file__).resolve().parents[3]
+        output_root = repo_root / 'output'
+        temp_root = output_root / '.temp' / f'mold_zip_import_{datetime.now().strftime("%Y%m%d%H%M%S")}_{uuid4().hex[:8]}'
+        temp_root.mkdir(parents=True, exist_ok=True)
+
+        try:
+            with ZipFile(BytesIO(contents)) as zip_file:
+                cls._safe_extract_zip(zip_file, temp_root)
+
+            workspace_root = cls._detect_workspace_root(temp_root)
+            if workspace_root is None:
+                raise ServiceException('ZIP 中未识别到包含 06_CAM 和 07_Output 的模具目录')
+
+            mold_no = cls._extract_mold_no_from_workspace(workspace_root)
+            if not mold_no:
+                raise ServiceException('未能从 ZIP 目录或 JSON 文件名中识别模具编号')
+
+            persisted_root = output_root / workspace_root.name
+            cls._merge_directory_tree(workspace_root, persisted_root)
+
+            json_root = persisted_root / '06_CAM' / 'Engineering_Order_Data' / 'JSON数据_Enriched'
+            sheet_root = persisted_root / '07_Output' / 'Engineering_Sheets'
+            nc_root = persisted_root / '07_Output' / 'NC_Code'
+
+            if not json_root.exists():
+                raise ServiceException('ZIP 中未找到 JSON数据_Enriched 目录，无法批量导入零件')
+
+            mold_snapshot, mold_action = await cls._upsert_import_mold(
+                db,
+                mold_no=mold_no,
+                project_id=project_id,
+                current_user_id=current_user_id,
+            )
+
+            json_files = cls._collect_json_files(json_root)
+            if not json_files:
+                raise ServiceException('JSON数据_Enriched 目录下未找到 JSON 文件')
+
+            created_part_count = 0
+            updated_part_count = 0
+            failed_count = 0
+            part_results: list[dict] = []
+
+            for json_file in json_files:
+                try:
+                    result = await PartService.import_part_json_bytes_services(
+                        db,
+                        filename=json_file.name,
+                        contents=json_file.read_bytes(),
+                        current_user_id=current_user_id,
+                        program_sheet_root=str(sheet_root) if sheet_root.exists() else None,
+                        program_nc_root=str(nc_root) if nc_root.exists() else None,
+                    )
+                    if result.get('action') == 'updated':
+                        updated_part_count += 1
+                    else:
+                        created_part_count += 1
+                    part_results.append(
+                        {
+                            'filename': json_file.name,
+                            'success': True,
+                            'action': result.get('action'),
+                            'partId': result.get('partId'),
+                            'partNo': result.get('partNo'),
+                            'partName': result.get('partName'),
+                            'processId': result.get('processId'),
+                            'processName': result.get('processName'),
+                            'processCreated': result.get('processCreated'),
+                            'createdOperations': result.get('createdOperations') or [],
+                        }
+                    )
+                except Exception as exc:
+                    await db.rollback()
+                    failed_count += 1
+                    part_results.append(
+                        {
+                            'filename': json_file.name,
+                            'success': False,
+                            'message': str(exc),
+                        }
+                    )
+
+            return {
+                'moldId': mold_snapshot.get('id'),
+                'moldNo': mold_snapshot.get('mold_no'),
+                'moldName': mold_snapshot.get('mold_name'),
+                'moldAction': mold_action,
+                'workspaceRoot': str(persisted_root),
+                'jsonRoot': str(json_root),
+                'sheetRoot': str(sheet_root) if sheet_root.exists() else None,
+                'ncRoot': str(nc_root) if nc_root.exists() else None,
+                'totalJsonFiles': len(json_files),
+                'createdPartCount': created_part_count,
+                'updatedPartCount': updated_part_count,
+                'failedCount': failed_count,
+                'partResults': part_results,
+            }
+        finally:
+            shutil.rmtree(temp_root, ignore_errors=True)
 
     @classmethod
     async def edit_mold_services(cls, db: AsyncSession, mold: MoldModel) -> None:
@@ -178,3 +304,127 @@ class MoldService:
         if any(status == 'missing_program' for status in part_statuses):
             return 'missing_program'
         return raw_status or 'designing'
+
+    @classmethod
+    async def _upsert_import_mold(
+        cls,
+        db: AsyncSession,
+        *,
+        mold_no: str,
+        project_id: int | None,
+        current_user_id: int,
+    ):
+        existing_mold = await MoldDao.get_mold_by_mold_no(db, mold_no)
+        if existing_mold:
+            mold_id = int(existing_mold.id)
+            update_payload = MoldModel(
+                id=mold_id,
+                moldNo=getattr(existing_mold, 'mold_no', None) or mold_no,
+                moldName=getattr(existing_mold, 'mold_name', None) or mold_no,
+                projectId=project_id if project_id is not None else getattr(existing_mold, 'project_id', None),
+                status=getattr(existing_mold, 'status', None) or 'designing',
+                quantity=getattr(existing_mold, 'quantity', None) or 1,
+                updatedBy=current_user_id,
+                updatedAt=datetime.now(),
+            )
+            await cls.sync_relation_fields(db, update_payload)
+            await MoldDao.edit_mold_dao(
+                db,
+                update_payload.model_dump(exclude_unset=True, exclude={'created_at'}),
+            )
+            mold_snapshot = {
+                'id': mold_id,
+                'mold_no': update_payload.mold_no or mold_no,
+                'mold_name': update_payload.mold_name or mold_no,
+            }
+            await db.commit()
+            return mold_snapshot, 'updated'
+
+        mold_model = MoldModel(
+            moldNo=mold_no,
+            moldName=mold_no,
+            projectId=project_id,
+            status='designing',
+            quantity=1,
+            createdBy=current_user_id,
+            createdAt=datetime.now(),
+        )
+        await cls.sync_relation_fields(db, mold_model)
+        db_mold = await MoldDao.add_mold_dao(db, mold_model)
+        mold_snapshot = {
+            'id': getattr(db_mold, 'id', None),
+            'mold_no': mold_model.mold_no or mold_no,
+            'mold_name': mold_model.mold_name or mold_no,
+        }
+        await db.commit()
+        return mold_snapshot, 'created'
+
+    @classmethod
+    def _safe_extract_zip(cls, zip_file: ZipFile, target_root: Path) -> None:
+        target_root = target_root.resolve()
+        for member in zip_file.infolist():
+            member_path = target_root / member.filename
+            resolved_path = member_path.resolve()
+            if not str(resolved_path).startswith(str(target_root)):
+                raise ServiceException('ZIP 文件包含非法路径，已拒绝解压')
+        zip_file.extractall(target_root)
+
+    @classmethod
+    def _detect_workspace_root(cls, temp_root: Path) -> Path | None:
+        candidates: list[Path] = []
+        for path in [temp_root, *[item for item in temp_root.rglob('*') if item.is_dir()]]:
+            child_names = {child.name for child in path.iterdir() if child.is_dir()} if path.exists() else set()
+            if {'06_CAM', '07_Output'}.issubset(child_names):
+                candidates.append(path)
+        if not candidates:
+            return None
+        return sorted(candidates, key=lambda item: (len(item.parts), str(item)))[0]
+
+    @classmethod
+    def _extract_mold_no_from_workspace(cls, workspace_root: Path) -> str | None:
+        mold_no = cls._extract_mold_no_from_text(workspace_root.name)
+        if mold_no:
+            return mold_no
+        json_root = workspace_root / '06_CAM' / 'Engineering_Order_Data' / 'JSON数据_Enriched'
+        for json_file in cls._collect_json_files(json_root):
+            try:
+                _, parsed_mold_no = PartService._parse_json_filename(json_file.name)
+                if parsed_mold_no:
+                    return parsed_mold_no
+            except Exception:
+                continue
+        return None
+
+    @classmethod
+    def _extract_mold_no_from_text(cls, text: str | None) -> str | None:
+        normalized = str(text or '').strip()
+        matched = cls.ZIP_MOLD_NO_PATTERN.search(normalized)
+        return matched.group(1).upper() if matched else None
+
+    @classmethod
+    def _merge_directory_tree(cls, source_root: Path, target_root: Path) -> None:
+        target_root.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source_root, target_root, dirs_exist_ok=True)
+
+    @classmethod
+    def _collect_json_files(cls, json_root: Path) -> list[Path]:
+        if not json_root.exists():
+            return []
+        return sorted(
+            [path for path in json_root.rglob('*.json') if path.is_file()],
+            key=lambda item: (str(item.parent), item.name),
+        )
+
+    @classmethod
+    def _build_mold_snapshot(cls, mold, *, fallback_mold_no: str | None = None) -> dict:
+        if mold is None:
+            return {
+                'id': None,
+                'mold_no': fallback_mold_no,
+                'mold_name': fallback_mold_no,
+            }
+        return {
+            'id': getattr(mold, 'id', None),
+            'mold_no': getattr(mold, 'mold_no', None) or fallback_mold_no,
+            'mold_name': getattr(mold, 'mold_name', None) or fallback_mold_no,
+        }

@@ -226,8 +226,12 @@ class ProgramSheetCheckService:
                 message='当前程序单存储源暂未实现校验',
             )
 
-        local_root = cls._resolve_config_root('program_sheet_local_root')
-        if local_root is None or not local_root.exists():
+        local_roots = cls._resolve_search_roots(
+            part,
+            default_field_name='program_sheet_local_root',
+            override_names=('program_sheet_local_root_override', 'program_sheet_root'),
+        )
+        if not local_roots:
             return ProgramSheetWorkbookSummary(
                 file_name=None,
                 file_path=None,
@@ -235,7 +239,13 @@ class ProgramSheetCheckService:
                 message='程序单目录不存在',
             )
 
-        workbook_path = cls._resolve_workbook_path(local_root, part)
+        workbook_path: Path | None = None
+        for local_root in local_roots:
+            if local_root is None or not local_root.exists():
+                continue
+            workbook_path = cls._resolve_workbook_path(local_root, part)
+            if workbook_path is not None:
+                break
         if workbook_path is None:
             return ProgramSheetWorkbookSummary(
                 file_name=None,
@@ -264,25 +274,34 @@ class ProgramSheetCheckService:
         finally:
             workbook.close()
 
-        nc_root = cls._resolve_config_root('program_nc_local_root')
-        nc_root_path = str(nc_root) if nc_root else None
+        nc_roots = cls._resolve_search_roots(
+            part,
+            default_field_name='program_nc_local_root',
+            override_names=('program_nc_local_root_override', 'program_nc_root'),
+        )
+        nc_root_path = str(nc_roots[0]) if nc_roots else None
         nc_directory_path: str | None = None
         nc_program_lookup: dict[str, str] = {}
         nc_message: str | None = None
 
-        if nc_root is None:
+        if not nc_roots:
             nc_message = '未配置NC程序目录'
-        elif not nc_root.exists():
-            nc_message = 'NC程序目录不存在'
         else:
-            nc_directory = cls._resolve_nc_directory(nc_root, workbook_path, part)
-            if nc_directory is None:
-                nc_message = f'未找到零件[{workbook_path.stem}]对应的NC程序目录'
-            else:
+            matched_nc_root: Path | None = None
+            for nc_root in nc_roots:
+                if nc_root is None or not nc_root.exists():
+                    continue
+                nc_directory = cls._resolve_nc_directory(nc_root, workbook_path, part)
+                if nc_directory is None:
+                    continue
+                matched_nc_root = nc_root
                 nc_directory_path = str(nc_directory)
                 nc_program_lookup = cls._build_nc_program_lookup(nc_directory)
                 if not nc_program_lookup:
                     nc_message = f'NC目录[{nc_directory.name}]下未找到.nc程序'
+                break
+            if matched_nc_root is None and not nc_message:
+                nc_message = f'未找到零件[{workbook_path.stem}]对应的NC程序目录'
 
         return ProgramSheetWorkbookSummary(
             file_name=workbook_path.name,
@@ -306,6 +325,41 @@ class ProgramSheetCheckService:
             return None
         backend_root = Path(__file__).resolve().parents[2]
         target_root = Path(raw_root).expanduser()
+        if not target_root.is_absolute():
+            target_root = backend_root / target_root
+        return target_root.resolve()
+
+    @classmethod
+    def _resolve_search_roots(
+        cls,
+        part: Any,
+        *,
+        default_field_name: str,
+        override_names: tuple[str, ...] = (),
+    ) -> list[Path]:
+        roots: list[Path] = []
+        for override_name in override_names:
+            override_value = cls._read_attr(part, override_name)
+            override_root = cls._resolve_runtime_root(override_value)
+            if override_root and override_root not in roots:
+                roots.append(override_root)
+
+        default_root = cls._resolve_config_root(default_field_name)
+        if default_root and default_root not in roots:
+            roots.append(default_root)
+
+        fallback_output_root = cls._resolve_runtime_root('../output')
+        if fallback_output_root and fallback_output_root not in roots:
+            roots.append(fallback_output_root)
+        return roots
+
+    @classmethod
+    def _resolve_runtime_root(cls, raw_root: Any) -> Path | None:
+        raw_text = str(raw_root or '').strip()
+        if not raw_text:
+            return None
+        backend_root = Path(__file__).resolve().parents[2]
+        target_root = Path(raw_text).expanduser()
         if not target_root.is_absolute():
             target_root = backend_root / target_root
         return target_root.resolve()
