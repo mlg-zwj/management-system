@@ -54,8 +54,8 @@
       <el-table-column label="关联模具" align="center" prop="moldNo" width="150" />
       <el-table-column label="申请类型" align="center" prop="requestType" width="100">
         <template #default="scope">
-          <el-tag :type="scope.row.requestType === 1 ? 'primary' : 'info'" size="small">
-            {{ scope.row.requestType === 1 ? 'BOM驱动' : '手动申请' }}
+          <el-tag :type="getRequestTypeTag(scope.row.requestType)" size="small">
+            {{ getRequestTypeLabel(scope.row.requestType) }}
           </el-tag>
         </template>
       </el-table-column>
@@ -110,7 +110,7 @@
       @pagination="getList"
     />
 
-    <el-dialog :title="title" v-model="open" width="900px" append-to-body>
+    <el-dialog :title="title" v-model="open" width="1380px" append-to-body>
       <el-steps :active="currentStep" finish-status="success" simple class="mb20">
         <el-step title="选择模具" />
         <el-step title="选择零件" />
@@ -395,7 +395,8 @@ const data = reactive({
     pageNum: 1,
     pageSize: 10,
     requestNo: undefined,
-    status: undefined
+    status: undefined,
+    requestTypeList: '1,2'
   },
   moldQueryParams: {
     pageNum: 1,
@@ -450,6 +451,24 @@ function getList() {
   }).catch(() => {
     loading.value = false;
   });
+}
+
+function getRequestTypeLabel(requestType) {
+  const typeMap = {
+    1: 'BOM驱动',
+    2: '手动申请',
+    3: '板料采购'
+  };
+  return typeMap[Number(requestType)] || '未知类型';
+}
+
+function getRequestTypeTag(requestType) {
+  const tagMap = {
+    1: 'primary',
+    2: 'info',
+    3: 'success'
+  };
+  return tagMap[Number(requestType)] || 'info';
 }
 
 async function getMoldList() {
@@ -813,7 +832,7 @@ function handleAdd() {
   resetPartAndBomState();
   originalRequestDetailIds.value = [];
   open.value = true;
-  title.value = "新建采购申请";
+  title.value = "新建物料采购";
   getMoldList();
 }
 
@@ -892,16 +911,16 @@ async function openRequestDialog(row, mode = "edit") {
     await loadRequestDetails(requestId);
     currentStep.value = 3;
     open.value = true;
-    title.value = dialogMode.value === "view" ? "查看采购申请" : "修改采购申请";
+    title.value = dialogMode.value === "view" ? "查看物料采购" : "修改物料采购";
   } catch (error) {
-    console.error('加载采购申请失败:', error);
+    console.error('加载物料采购失败:', error);
   }
 }
 
 async function handleUpdate(row) {
   const requestId = row?.id || ids.value[0];
   if (!requestId) {
-    ElMessage.warning("请选择一条采购申请");
+    ElMessage.warning("请选择一条物料采购");
     return;
   }
   const selectedRow = findSelectedRequestRow(row, requestId);
@@ -927,7 +946,7 @@ async function handleRouteAutoOpen() {
     const mode = Number(detail?.status ?? -1) === 0 ? "edit" : "view"
     await openRequestDialog({ id: requestId, status: detail?.status }, mode)
   } catch (error) {
-    console.error('自动打开采购申请失败:', error)
+    console.error('自动打开物料采购失败:', error)
   }
   const nextQuery = { ...route.query }
   delete nextQuery.requestId
@@ -1065,11 +1084,11 @@ function handleDelete(row) {
   const requestIds = row?.id ?? ids.value;
   const normalizedIds = Array.isArray(requestIds) ? requestIds.filter(item => item !== undefined && item !== null) : [requestIds];
   if (!normalizedIds.length) {
-    ElMessage.warning("请选择需要删除的采购申请");
+    ElMessage.warning("请选择需要删除的物料采购");
     return;
   }
   const requestIdText = normalizedIds.join(",");
-  ElMessageBox.confirm('是否确认删除采购申请编号为"' + requestIds + '"的数据项？', '提示', {
+  ElMessageBox.confirm('是否确认删除物料采购编号为"' + requestIds + '"的数据项？', '提示', {
     type: 'warning'
   }).then(function() {
     return delPurchaseRequest(requestIdText);
@@ -1082,20 +1101,20 @@ function handleDelete(row) {
 async function handleApprove(row) {
   const requestId = row?.id || ids.value[0];
   if (!requestId) {
-    ElMessage.warning("请选择一条采购申请");
+    ElMessage.warning("请选择一条物料采购");
     return;
   }
   const selectedRow = findSelectedRequestRow(row, requestId);
   if (!selectedRow) {
-    ElMessage.warning("未找到选中的采购申请");
+    ElMessage.warning("未找到选中的物料采购");
     return;
   }
   if (getRequestRowStatus(selectedRow) !== 0) {
-    ElMessage.warning("只有待审批状态的采购申请才能审批");
+    ElMessage.warning("只有待审批状态的物料采购才能审批");
     return;
   }
   try {
-    await ElMessageBox.confirm('是否确认审批通过该采购申请？', '提示', {
+    await ElMessageBox.confirm('是否确认审批通过该物料采购？', '提示', {
       type: 'warning'
     });
     await approvePurchaseRequest(requestId);
@@ -1109,21 +1128,21 @@ async function handleApprove(row) {
 async function handleCancel(row) {
   const requestId = row?.id || ids.value[0];
   if (!requestId) {
-    ElMessage.warning("请选择一条采购申请");
+    ElMessage.warning("请选择一条物料采购");
     return;
   }
   const selectedRow = findSelectedRequestRow(row, requestId);
   if (!selectedRow) {
-    ElMessage.warning("未找到选中的采购申请");
+    ElMessage.warning("未找到选中的物料采购");
     return;
   }
   const status = getRequestRowStatus(selectedRow);
   if (status !== 0 && status !== 1) {
-    ElMessage.warning("只有待审批或已审批状态的采购申请才能取消");
+    ElMessage.warning("只有待审批或已审批状态的物料采购才能取消");
     return;
   }
   try {
-    await ElMessageBox.confirm('是否确认取消该采购申请？', '提示', {
+    await ElMessageBox.confirm('是否确认取消该物料采购？', '提示', {
       type: 'warning'
     });
     await cancelPurchaseRequest(requestId);
@@ -1137,12 +1156,12 @@ async function handleCancel(row) {
 async function handleConvertToOrder(row) {
   const selectedRows = getSelectedRequestRows(row);
   if (!selectedRows.length) {
-    ElMessage.warning("请至少选择一条采购申请");
+    ElMessage.warning("请至少选择一条物料采购");
     return;
   }
   const invalidRow = selectedRows.find(item => ![1, 2].includes(getRequestRowStatus(item)));
   if (invalidRow) {
-    ElMessage.warning("只有已审批或采购中的采购申请才能转采购订单");
+    ElMessage.warning("只有已审批或采购中的物料采购才能转采购订单");
     return;
   }
   const requestIds = selectedRows

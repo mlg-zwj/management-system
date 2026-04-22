@@ -231,8 +231,8 @@ const quickEntries = computed(() => {
     },
     {
       key: 'purchase',
-      label: '采购申请',
-      desc: '进入采购申请列表继续跟进审批后的业务动作',
+      label: '物料采购',
+      desc: '进入物料采购列表继续跟进审批后的业务动作',
       icon: Promotion,
       tone: 'purple',
       permission: 'purchase:request:list',
