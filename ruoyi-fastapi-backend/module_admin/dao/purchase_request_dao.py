@@ -12,7 +12,7 @@ from utils.page_util import PageUtil
 
 class PurchaseRequestDao:
     """
-    采购申请单数据库操作层
+    采购申请数据库操作层
     """
 
     @classmethod
@@ -26,6 +26,19 @@ class PurchaseRequestDao:
     async def get_purchase_request_list(
         cls, db: AsyncSession, query_object: PurchaseRequestPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
+        request_types: set[int] = set()
+        if query_object.request_type is not None:
+            request_types.add(int(query_object.request_type))
+        if query_object.request_type_list:
+            for value in str(query_object.request_type_list).split(','):
+                value = value.strip()
+                if not value:
+                    continue
+                try:
+                    request_types.add(int(value))
+                except ValueError:
+                    continue
+
         detail_subquery = (
             select(
                 PurchaseRequestDetail.request_id,
@@ -62,6 +75,7 @@ class PurchaseRequestDao:
                 PurchaseRequest.request_no.like(f'%{query_object.request_no}%') if query_object.request_no else True,
                 PurchaseRequest.title.like(f'%{query_object.title}%') if query_object.title else True,
                 PurchaseRequest.status == query_object.status if query_object.status is not None else True,
+                PurchaseRequest.request_type.in_(sorted(request_types)) if request_types else True,
                 PurchaseRequest.applicant_id == query_object.applicant_id if query_object.applicant_id is not None else True,
                 PurchaseRequest.is_deleted == 0,
             )

@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.mold_do import Mold, MoldAmount
+from module_admin.entity.do.project_do import Project
 from module_admin.entity.vo.mold_vo import MoldAmountModel, MoldModel, MoldPageQueryModel
 from utils.page_util import PageUtil
 
@@ -56,9 +57,17 @@ class MoldDao:
             Mold.created_at,
         )
         mold_sequence_order = cls._build_mold_sequence_order()
+        delivery_date_expr = func.coalesce(Project.end_date, Project.production_end_date, Mold.planned_end_time).label(
+            'delivery_date'
+        )
         query = (
-            select(Mold)
+            select(
+                *Mold.__table__.c,
+                Project.project_name.label('project_name'),
+                delivery_date_expr,
+            )
             .outerjoin(latest_project_mold_activity, Mold.project_id == latest_project_mold_activity.c.project_id)
+            .outerjoin(Project, Mold.project_id == Project.id)
             .where(
                 Mold.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 Mold.mold_name.like(f'%{query_object.mold_name}%') if query_object.mold_name else True,

@@ -187,7 +187,7 @@
                   编辑
                 </el-button>
                 <el-button link size="small" type="success" @click="$emit('bom-generate-purchase')">
-                  申请采购
+                  申请物料采购
                 </el-button>
               </div>
               <div v-else-if="selectedNode.type === 'shared'" class="structure-sidebar__header-actions">
@@ -216,7 +216,8 @@
               <div class="status-card__meta">齐套率：{{ latestMaterialCheckRate }}%</div>
               <div class="status-card__actions">
                 <el-button size="small" type="primary" @click="$emit('mold-material-check')">执行检查</el-button>
-                <el-button size="small" type="success" @click="$emit('bom-generate-purchase')">生成采购申请</el-button>
+                <el-button size="small" type="success" @click="$emit('bom-generate-purchase')">生成物料采购</el-button>
+                <el-button size="small" type="warning" @click="$emit('mold-generate-plate-purchase')">生成板料采购</el-button>
                 <el-button size="small" @click="$emit('mold-material-history')">查看记录</el-button>
               </div>
             </div>
@@ -381,6 +382,7 @@ const emit = defineEmits([
   'mold-part-history',
   'mold-view-purchase',
   'mold-view-allocation',
+  'mold-generate-plate-purchase',
   'mold-amount-add',
   'mold-amount-detail',
   'mold-amount-edit',
@@ -1267,7 +1269,7 @@ function nextStepLabel(row = {}) {
   if (shortageQuantity <= 0) return '物料已满足'
   if (inboundQuantity > 0 && allocatedQuantity <= 0) return '执行入库分配'
   if (['已请购', '已下单', '部分到货'].includes(purchaseStatus)) return '跟进采购进度'
-  return '生成采购申请'
+  return '生成物料采购'
 }
 
 function nextStepTagType(row = {}) {
@@ -1276,7 +1278,7 @@ function nextStepTagType(row = {}) {
       物料已满足: 'success',
       执行入库分配: 'primary',
       跟进采购进度: 'warning',
-      生成采购申请: 'danger',
+      生成物料采购: 'danger',
     }[nextStepLabel(row)] || 'info'
   )
 }

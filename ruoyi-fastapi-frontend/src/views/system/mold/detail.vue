@@ -170,7 +170,8 @@
       @bom-add="handleAddBom"
       @bom-detail="handleBomDetail"
       @bom-edit="handleBomEdit"
-      @bom-generate-purchase="handleGeneratePurchaseRequest"
+      @bom-generate-purchase="handleGenerateMaterialPurchaseRequest"
+      @mold-generate-plate-purchase="handleGeneratePlatePurchaseRequest"
       @shared-detail="handleSharedRequirementDetail"
     />
 
@@ -1595,8 +1596,23 @@ async function handleExecutePartCheck() {
 }
 
 async function handleGenerateMaterialPurchaseRequest() {
-  // 直接调用现有的 BOM 采购申请生成函数
+  // 直接调用现有的 BOM 物料采购生成函数
   await handleGeneratePurchaseRequest()
+}
+
+function handleGeneratePlatePurchaseRequest() {
+  if (!mold.value?.id) {
+    ElMessage.warning('当前模具信息不存在，无法生成板料采购')
+    return
+  }
+  router.push({
+    path: '/purchase/plate',
+    query: {
+      moldId: String(mold.value.id),
+      autoOpen: '1',
+      t: String(Date.now())
+    }
+  })
 }
 
 function handleOpenMaterialCheckHistory() {
@@ -1921,7 +1937,7 @@ async function handleGeneratePurchaseRequest() {
   }
   
   try {
-    // 生成采购申请单号
+    // 生成物料采购单号
     const now = new Date()
     const year = now.getFullYear()
     const month = String(now.getMonth() + 1).padStart(2, '0')
@@ -1931,19 +1947,19 @@ async function handleGeneratePurchaseRequest() {
     const seconds = String(now.getSeconds()).padStart(2, '0')
     const requestNo = `PR${year}${month}${day}${hours}${minutes}${seconds}`
     
-    // 创建采购申请单
+    // 创建物料采购单
     const purchaseRequest = {
       requestNo: requestNo,
       requestType: 1, // 1-BOM驱动
-      title: `模具${mold.value.moldNo}采购申请`,
+      title: `模具${mold.value.moldNo}物料采购`,
       expectedDate: new Date().toISOString().split('T')[0],
-      remark: `由模具${mold.value.moldNo}的BOM清单自动生成`
+      remark: `由模具${mold.value.moldNo}的BOM清单自动生成物料采购`
     }
     
     const requestResponse = await addPurchaseRequest(purchaseRequest)
     const requestId = requestResponse.data.id
     
-    // 为每个需要采购的物料创建采购申请详情
+    // 为每个需要采购的物料创建物料采购详情
     const detailPromises = needPurchaseItems.map(item => {
       return addPurchaseRequestDetail({
         requestId: requestId,
@@ -1966,7 +1982,7 @@ async function handleGeneratePurchaseRequest() {
     await getRelatedData()
 
     await ElMessageBox.confirm(
-      '采购申请生成成功，是否立即跳转到提交界面？',
+      '物料采购生成成功，是否立即跳转到提交界面？',
       '系统提示',
       {
         confirmButtonText: '立即跳转',
@@ -1988,11 +2004,11 @@ async function handleGeneratePurchaseRequest() {
     })
   } catch (error) {
     if (error === 'cancel' || error === 'close') {
-      ElMessage.success('采购申请生成成功')
+      ElMessage.success('物料采购生成成功')
       return
     }
-    console.error('生成采购申请失败:', error)
-    ElMessage.error('生成采购申请失败，请重试')
+    console.error('生成物料采购失败:', error)
+    ElMessage.error('生成物料采购失败，请重试')
   }
 }
 
