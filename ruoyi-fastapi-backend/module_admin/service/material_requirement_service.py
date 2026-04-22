@@ -57,8 +57,11 @@ class MaterialRequirementService:
         }
         part_nos = list(part_map.keys())
 
-        await MaterialRequirementDao.soft_delete_by_mold_source(db, mold_id, cls.REMOTE_SHARED_GROUP_SOURCE)
-        await MaterialRequirementDao.soft_delete_by_mold_source(db, mold_id, cls.REMOTE_PART_SOURCE)
+        await MaterialRequirementDao.hard_delete_by_mold_source_types(
+            db,
+            mold_id,
+            [cls.REMOTE_SHARED_GROUP_SOURCE, cls.REMOTE_PART_SOURCE],
+        )
 
         if not part_nos:
             await db.commit()
@@ -107,10 +110,24 @@ class MaterialRequirementService:
         for row in remote_rows:
             group_code = cls._clean(row.get('shared_group_code'))
             part_code = cls._clean(row.get('part_code'))
-            if not group_code or group_code.upper() not in groups:
+            if not part_code:
                 continue
-            if part_code and part_code.upper() == group_code.upper():
-                groups[group_code.upper()]['board'] = row
+            normalized_part_code = part_code.upper()
+            if normalized_part_code in groups:
+                current_board = groups[normalized_part_code].get('board')
+                if current_board is None:
+                    groups[normalized_part_code]['board'] = row
+                    continue
+                current_score = cls._score_board_candidate(current_board)
+                next_score = cls._score_board_candidate(row)
+                if next_score > current_score:
+                    groups[normalized_part_code]['board'] = row
+
+        board_part_codes = {
+            cls._clean((group_data.get('board') or {}).get('part_code')).upper()
+            for group_data in groups.values()
+            if cls._clean((group_data.get('board') or {}).get('part_code'))
+        }
 
         requirement_count = 0
         part_requirement_count = 0
@@ -119,6 +136,8 @@ class MaterialRequirementService:
 
         for row in part_rows:
             part_code = cls._clean(row.get('part_code'))
+            if (part_code or '').upper() in board_part_codes:
+                continue
             local_part = part_map.get((part_code or '').upper())
             if not local_part:
                 continue
@@ -193,10 +212,33 @@ class MaterialRequirementService:
             requirement_id = int(requirement.id)
             member_count = len(members)
             default_ratio = (Decimal('1') / Decimal(str(member_count))).quantize(Decimal('0.0001')) if member_count else None
+            linked_part_codes: set[str] = set()
+
+            board_part_code = cls._clean(board_row.get('part_code'))
+            board_local_part = part_map.get((board_part_code or '').upper())
+            if board_local_part and board_part_code:
+                await MaterialRequirementDao.add_requirement_part_link_dao(
+                    db,
+                    {
+                        'requirement_id': requirement_id,
+                        'part_id': int(getattr(board_local_part, 'id')),
+                        'source_part_code': board_part_code,
+                        'source_part_name': cls._clean(board_row.get('part_name')),
+                        'share_ratio': None,
+                        'required_quantity': cls._parse_decimal(board_row.get('quantity')),
+                        'created_by': current_user_id,
+                    },
+                )
+                linked_part_count += 1
+                linked_part_codes.add(board_part_code.upper())
+
             for member in members:
                 part_code = cls._clean(member.get('part_code'))
                 local_part = part_map.get((part_code or '').upper())
                 if not local_part:
+                    continue
+                normalized_part_code = (part_code or '').upper()
+                if normalized_part_code in linked_part_codes:
                     continue
                 await MaterialRequirementDao.add_requirement_part_link_dao(
                     db,
@@ -211,6 +253,7 @@ class MaterialRequirementService:
                     },
                 )
                 linked_part_count += 1
+                linked_part_codes.add(normalized_part_code)
 
         await db.commit()
         return MaterialRequirementSyncResultModel(
@@ -245,7 +288,7 @@ class MaterialRequirementService:
             payload.pop('_sa_instance_state', None)
             payload['linked_parts'] = link_map.get(int(row.id), [])
             result.append(MaterialRequirementModel.model_validate(payload))
-        return result
+        return cls._dedupe_requirement_models(result)
 
     @classmethod
     async def get_requirement_list_services(
@@ -258,6 +301,7 @@ class MaterialRequirementService:
             mold_id=query_object.mold_id,
             material_name=query_object.material_name,
             shared_group_code=query_object.shared_group_code,
+            scope_type=query_object.scope_type,
         )
         if not requirement_rows:
             return []
@@ -272,7 +316,7 @@ class MaterialRequirementService:
         for row in requirement_rows:
             row['linked_parts'] = link_map.get(int(row['id']), [])
             result.append(MaterialRequirementModel.model_validate(row))
-        return result
+        return cls._dedupe_requirement_models(result)
 
     @classmethod
     async def get_requirement_list_by_part_id_services(
@@ -296,7 +340,7 @@ class MaterialRequirementService:
             payload.pop('_sa_instance_state', None)
             payload['linked_parts'] = link_map.get(int(row.id), [])
             result.append(MaterialRequirementModel.model_validate(payload))
-        return result
+        return cls._dedupe_requirement_models(result)
 
     @classmethod
     def _select_best_remote_job(cls, mold_no: str, part_nos: list[str]) -> RemoteJobSelectionResult:
@@ -366,7 +410,7 @@ class MaterialRequirementService:
                 cursor.execute(
                     """
                     SELECT
-                        f.job_id::text AS job_id,
+                        s.job_id::text AS job_id,
                         s.subgraph_id,
                         s.part_code,
                         s.part_name,
@@ -376,15 +420,32 @@ class MaterialRequirementService:
                         f.length_mm,
                         f.width_mm,
                         f.thickness_mm,
-                        f.calculated_weight_kg
-                    FROM public.features f
-                    JOIN public.subgraphs s
-                      ON s.job_id = f.job_id
-                     AND s.subgraph_id = f.subgraph_id
-                    WHERE f.job_id::text = %s
-                      AND f.has_material_preparation IS NOT NULL
-                      AND BTRIM(f.has_material_preparation) <> ''
-                    ORDER BY f.has_material_preparation, s.part_code, s.subgraph_id
+                        COALESCE(f.calculated_weight_kg, s.weight_kg) AS calculated_weight_kg
+                    FROM public.subgraphs s
+                    LEFT JOIN LATERAL (
+                        SELECT
+                            ft.has_material_preparation,
+                            ft.material,
+                            ft.quantity,
+                            ft.length_mm,
+                            ft.width_mm,
+                            ft.thickness_mm,
+                            ft.calculated_weight_kg
+                        FROM public.features ft
+                        WHERE ft.job_id = s.job_id
+                          AND ft.subgraph_id = s.subgraph_id
+                        ORDER BY
+                            COALESCE(ft.version, 0) DESC,
+                            COALESCE(ft.created_at, TIMESTAMP 'epoch') DESC,
+                            ft.feature_id DESC
+                        LIMIT 1
+                    ) f ON TRUE
+                    WHERE s.job_id::text = %s
+                    ORDER BY
+                        CASE WHEN f.has_material_preparation IS NOT NULL AND BTRIM(f.has_material_preparation) <> '' THEN 0 ELSE 1 END,
+                        f.has_material_preparation NULLS LAST,
+                        s.part_code,
+                        s.subgraph_id
                     """,
                     (job_id,),
                 )
@@ -437,6 +498,91 @@ class MaterialRequirementService:
         if row.get('part_code'):
             remark_parts.append(f'part={row.get("part_code")}')
         return '; '.join(remark_parts) if remark_parts else 'remote_cost_db_part'
+
+    @classmethod
+    def _dedupe_requirement_models(
+        cls,
+        rows: list[MaterialRequirementModel],
+    ) -> list[MaterialRequirementModel]:
+        grouped: dict[str, MaterialRequirementModel] = {}
+        for row in rows:
+            key = '|'.join(
+                [
+                    str(row.mold_id or ''),
+                    str(row.scope_type or ''),
+                    str(row.source_job_id or ''),
+                    str(row.shared_group_code or ''),
+                    str(row.board_part_code or ''),
+                    str(row.part_id or ''),
+                ]
+            )
+            existing = grouped.get(key)
+            if existing is None:
+                grouped[key] = row
+                continue
+
+            existing_score = cls._score_requirement_model(existing)
+            next_score = cls._score_requirement_model(row)
+            merged_links = cls._merge_requirement_links(existing.linked_parts, row.linked_parts)
+            chosen = row if next_score > existing_score else existing
+            grouped[key] = chosen.model_copy(update={'linked_parts': merged_links})
+
+        return list(grouped.values())
+
+    @classmethod
+    def _score_requirement_model(cls, row: MaterialRequirementModel) -> int:
+        score = 0
+        if row.mold_no or row.mold_name:
+            score += 1
+        if row.board_part_name:
+            score += 1
+        if row.material_name:
+            score += 1
+        if row.length is not None:
+            score += 1
+        if row.width is not None:
+            score += 1
+        if row.height is not None:
+            score += 1
+        if row.weight is not None:
+            score += 1
+        return score
+
+    @classmethod
+    def _merge_requirement_links(
+        cls,
+        left: list[MaterialRequirementPartLinkModel] | None,
+        right: list[MaterialRequirementPartLinkModel] | None,
+    ) -> list[MaterialRequirementPartLinkModel]:
+        result: dict[str, MaterialRequirementPartLinkModel] = {}
+        for item in [*(left or []), *(right or [])]:
+            key = '|'.join(
+                [
+                    str(item.part_id or ''),
+                    str(item.part_no or item.source_part_code or ''),
+                    str(item.part_name or item.source_part_name or ''),
+                ]
+            )
+            if key not in result:
+                result[key] = item
+        return list(result.values())
+
+    @classmethod
+    def _score_board_candidate(cls, row: dict[str, Any]) -> int:
+        score = 0
+        if cls._clean(row.get('part_name')):
+            score += 1
+        if cls._clean(row.get('material')):
+            score += 1
+        if cls._parse_decimal(row.get('length_mm')) is not None:
+            score += 1
+        if cls._parse_decimal(row.get('width_mm')) is not None:
+            score += 1
+        if cls._parse_decimal(row.get('thickness_mm')) is not None:
+            score += 1
+        if cls._parse_decimal(row.get('calculated_weight_kg')) is not None:
+            score += 1
+        return score
 
     @staticmethod
     def _clean(value: Any) -> str | None:

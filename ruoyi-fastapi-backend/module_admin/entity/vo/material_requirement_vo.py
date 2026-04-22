@@ -24,6 +24,8 @@ class MaterialRequirementModel(BaseModel):
 
     id: int | None = Field(default=None, description='主键')
     mold_id: int | None = Field(default=None, description='模具ID')
+    mold_no: str | None = Field(default=None, description='模具编号')
+    mold_name: str | None = Field(default=None, description='模具名称')
     part_id: int | None = Field(default=None, description='零件ID')
     scope_type: str | None = Field(default=None, description='需求范围')
     shared_group_code: str | None = Field(default=None, description='共料组编码')
@@ -67,3 +69,4 @@ class MaterialRequirementQueryModel(BaseModel):
     mold_id: int | None = Field(default=None, description='模具ID')
     material_name: str | None = Field(default=None, description='材质/物料名称')
     shared_group_code: str | None = Field(default=None, description='共料组编码')
+    scope_type: str | None = Field(default=None, description='需求类型')
