@@ -6,9 +6,9 @@
       </el-form-item>
       <el-form-item label="状态" prop="status">
         <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 160px">
-          <el-option label="已发货" value="shipping" />
-          <el-option label="部分入库" value="partial_received" />
-          <el-option label="全部入库" value="received" />
+          <el-option label="待处理" value="shipping" />
+          <el-option label="部分处理" value="partial_received" />
+          <el-option label="全部处理" value="received" />
           <el-option label="已取消" value="cancelled" />
         </el-select>
       </el-form-item>
@@ -25,11 +25,12 @@
 
     <el-table v-loading="loading" :data="deliveryList">
       <el-table-column label="发货单号" align="center" prop="deliveryNo" width="170" />
-      <el-table-column label="采购订单" align="center" prop="purchaseOrderNo" width="170" />
+      <el-table-column label="采购来源" align="center" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
       <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
       <el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip />
       <el-table-column label="发货数量" align="center" prop="deliveryQty" width="100" />
       <el-table-column label="已入库" align="center" prop="receivedQty" width="100" />
+      <el-table-column label="已退回" align="center" prop="returnQty" width="100" />
       <el-table-column label="物流单号" align="center" prop="logisticsNo" min-width="140" show-overflow-tooltip />
       <el-table-column label="发货时间" align="center" prop="deliveryTime" width="150">
         <template #default="scope">{{ parseTime(scope.row.deliveryTime, "{y}-{m}-{d} {h}:{i}") }}</template>
@@ -39,16 +40,17 @@
       </el-table-column>
       <el-table-column label="状态" align="center" prop="status" width="110">
         <template #default="scope">
-          <el-tag v-if="scope.row.status === 'received'" type="success">全部入库</el-tag>
-          <el-tag v-else-if="scope.row.status === 'partial_received'" type="warning">部分入库</el-tag>
+          <el-tag v-if="scope.row.status === 'received'" type="success">全部处理</el-tag>
+          <el-tag v-else-if="scope.row.status === 'partial_received'" type="warning">部分处理</el-tag>
           <el-tag v-else-if="scope.row.status === 'cancelled'" type="info">已取消</el-tag>
-          <el-tag v-else type="primary">已发货</el-tag>
+          <el-tag v-else type="primary">待处理</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="120">
+      <el-table-column label="操作" align="center" width="180">
         <template #default="scope">
+          <el-button link type="primary" @click="openDetail(scope.row)">详情</el-button>
           <el-button
-            v-if="Number(scope.row.receivedQty || 0) <= 0 && scope.row.status !== 'cancelled'"
+            v-if="Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0 && scope.row.status !== 'cancelled'"
             link
             type="danger"
             @click="handleCancel(scope.row)"
@@ -67,16 +69,38 @@
       @pagination="getList"
     />
 
-    <el-dialog title="新增发货单" v-model="open" width="980px" append-to-body>
+    <el-dialog title="发货详情" v-model="detailOpen" width="980px" append-to-body>
+      <el-descriptions :column="3" border>
+        <el-descriptions-item label="发货单号">{{ detailForm.deliveryNo }}</el-descriptions-item>
+        <el-descriptions-item label="采购来源">{{ detailForm.purchaseOrderNo }}</el-descriptions-item>
+        <el-descriptions-item label="物流单号">{{ detailForm.logisticsNo }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table :data="historyDetailList" border style="margin-top: 16px">
+        <el-table-column label="采购单号" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
+        <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
+        <el-table-column label="发货数量" prop="deliveryQty" width="100" />
+        <el-table-column label="已入库" prop="receivedQty" width="100" />
+        <el-table-column label="已退回" prop="returnQty" width="100" />
+        <el-table-column label="待处理" prop="pendingQty" width="100" />
+      </el-table>
+      <div v-if="historyExceptionList.length" class="detail-section-title">退回/异常记录</div>
+      <el-table v-if="historyExceptionList.length" :data="historyExceptionList" border style="margin-top: 12px">
+        <el-table-column label="采购单号" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
+        <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="退回数量" prop="exceptionQty" width="100" />
+        <el-table-column label="异常类型" prop="exceptionType" width="140" />
+        <el-table-column label="异常说明" prop="remark" min-width="220" show-overflow-tooltip />
+        <el-table-column label="记录时间" prop="createdAt" width="170">
+          <template #default="scope">{{ parseTime(scope.row.createdAt, "{y}-{m}-{d} {h}:{i}") }}</template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-else description="当前没有退回或异常记录" style="margin-top: 16px" />
+    </el-dialog>
+
+    <el-dialog title="新增发货单" v-model="open" width="1180px" append-to-body>
       <el-form ref="deliveryRef" :model="form" :rules="rules" label-width="100px">
         <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="采购订单" prop="purchaseOrderId">
-              <el-select v-model="form.purchaseOrderId" placeholder="请选择已接单采购订单" filterable style="width: 100%" @change="handleOrderChange">
-                <el-option v-for="item in orderOptions" :key="item.id" :label="item.orderNo" :value="item.id" />
-              </el-select>
-            </el-form-item>
-          </el-col>
           <el-col :span="12">
             <el-form-item label="物流单号" prop="logisticsNo">
               <el-input v-model="form.logisticsNo" placeholder="请输入物流单号或送货单号" />
@@ -87,13 +111,33 @@
               <el-date-picker v-model="form.expectedArrivalTime" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="24">
+            <el-form-item label="可发明细">
+              <div class="delivery-query-bar">
+                <el-input
+                  v-model="availableQuery.q"
+                  placeholder="搜索采购单号 / 物料 / 模具 / 零件"
+                  clearable
+                  @keyup.enter="loadAvailableDetails"
+                />
+                <el-button type="primary" icon="Search" @click="loadAvailableDetails">搜索</el-button>
+                <el-button icon="Refresh" @click="resetAvailableDetails">重置</el-button>
+              </div>
+              <div class="delivery-query-tip">
+                默认展示当前供应商全部可发货采购明细，按“本次发货数量 &gt; 0”的行生成一张发货单。
+              </div>
+            </el-form-item>
+          </el-col>
         </el-row>
-        <el-table :data="detailList" border>
+        <el-table :data="detailList" border max-height="480">
+          <el-table-column label="采购单号" prop="orderNo" width="170" show-overflow-tooltip />
           <el-table-column label="模具号" prop="moldNo" width="140" show-overflow-tooltip />
           <el-table-column label="零件号" prop="partNo" min-width="180" show-overflow-tooltip />
           <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
           <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
           <el-table-column label="订单数量" prop="quantity" width="100" />
+          <el-table-column label="已发数量" prop="deliveredQuantity" width="100" />
+          <el-table-column label="已退回" prop="returnedQuantity" width="100" />
           <el-table-column label="剩余可发" prop="remainingQuantity" width="100" />
           <el-table-column label="本次发货" width="160">
             <template #default="scope">
@@ -120,22 +164,29 @@
 import { getCurrentInstance, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
-import { getSupplierPurchaseOrder, listSupplierPurchaseOrder } from "@/api/supplier/order";
-import { addSupplierDelivery, cancelSupplierDelivery, listSupplierDelivery } from "@/api/supplier/delivery";
+import {
+  addSupplierDelivery,
+  cancelSupplierDelivery,
+  getSupplierDelivery,
+  listSupplierDelivery,
+  listSupplierDeliveryAvailableDetails,
+} from "@/api/supplier/delivery";
 
 const { proxy } = getCurrentInstance();
 const loading = ref(false);
 const showSearch = ref(true);
 const open = ref(false);
+const detailOpen = ref(false);
 const total = ref(0);
 const deliveryList = ref([]);
-const orderOptions = ref([]);
 const detailList = ref([]);
+const detailForm = ref({});
+const historyDetailList = ref([]);
+const historyExceptionList = ref([]);
+const availableQuery = ref({ q: undefined, limit: 500 });
 const queryParams = ref({ pageNum: 1, pageSize: 10, deliveryNo: undefined, status: undefined });
 const form = ref({});
-const rules = {
-  purchaseOrderId: [{ required: true, message: "请选择采购订单", trigger: "change" }],
-};
+const rules = {};
 
 async function getList() {
   loading.value = true;
@@ -148,32 +199,66 @@ async function getList() {
   }
 }
 
-async function loadOrderOptions() {
-  const response = await listSupplierPurchaseOrder({ pageNum: 1, pageSize: 1000, supplierConfirmStatus: 1 });
-  orderOptions.value = response.rows || [];
-}
-
-async function handleOrderChange(orderId) {
-  detailList.value = [];
-  if (!orderId) return;
-  const response = await getSupplierPurchaseOrder(orderId);
-  const order = response.data || {};
-  detailList.value = (order.detailList || order.detail_list || []).map(item => ({
-    id: item.id,
+function normalizeAvailableDetail(item, currentDetail = undefined) {
+  const remainingQuantity = Number(item.remainingQuantity ?? item.remaining_quantity ?? 0);
+  return {
+    id: item.orderDetailId ?? item.order_detail_id,
+    orderId: item.orderId ?? item.order_id,
+    orderNo: item.orderNo ?? item.order_no,
     moldNo: item.moldNo ?? item.mold_no,
     partNo: item.partNo ?? item.part_no,
     materialName: item.materialName ?? item.material_name,
     specification: item.specification,
     quantity: Number(item.quantity || 0),
-    remainingQuantity: Number(item.remainingQuantity ?? item.remaining_quantity ?? item.quantity ?? 0),
-    deliveryQty: Number(item.remainingQuantity ?? item.remaining_quantity ?? item.quantity ?? 0),
-  }));
+    deliveredQuantity: Number(item.deliveredQuantity ?? item.delivered_quantity ?? 0),
+    returnedQuantity: Number(item.returnedQuantity ?? item.returned_quantity ?? 0),
+    remainingQuantity,
+    deliveryQty: currentDetail ? Number(currentDetail.deliveryQty || 0) : 0,
+  };
+}
+
+function normalizeDeliveryDetail(item = {}) {
+  const deliveryQty = Number(item.deliveryQty ?? item.delivery_qty ?? 0);
+  const receivedQty = Number(item.receivedQty ?? item.received_qty ?? 0);
+  const returnQty = Number(item.returnQty ?? item.return_qty ?? 0);
+  return {
+    id: item.id,
+    purchaseOrderNo: item.purchaseOrderNo ?? item.purchase_order_no,
+    materialName: item.materialName ?? item.material_name,
+    specification: item.specification,
+    deliveryQty,
+    receivedQty,
+    returnQty,
+    pendingQty: Math.max(deliveryQty - receivedQty - returnQty, 0),
+  };
+}
+
+async function loadAvailableDetails() {
+  const currentDetailMap = new Map(detailList.value.map(item => [String(item.id), item]));
+  const response = await listSupplierDeliveryAvailableDetails(availableQuery.value);
+  detailList.value = (response.rows || []).map(item =>
+    normalizeAvailableDetail(item, currentDetailMap.get(String(item.orderDetailId ?? item.order_detail_id)))
+  );
+}
+
+async function resetAvailableDetails() {
+  availableQuery.value.q = undefined;
+  await loadAvailableDetails();
+}
+
+async function openDetail(row) {
+  const response = await getSupplierDelivery(row.id);
+  detailForm.value = response.data || {};
+  historyDetailList.value = (detailForm.value.detailList || detailForm.value.detail_list || []).map(item => normalizeDeliveryDetail(item));
+  historyExceptionList.value = detailForm.value.exceptionList || detailForm.value.exception_list || [];
+  detailOpen.value = true;
 }
 
 async function handleAdd() {
-  form.value = { purchaseOrderId: undefined, logisticsNo: undefined, expectedArrivalTime: undefined };
+  form.value = { logisticsNo: undefined, expectedArrivalTime: undefined };
+  availableQuery.value = { q: undefined, limit: 500 };
   detailList.value = [];
-  await loadOrderOptions();
+  await loadAvailableDetails();
   open.value = true;
 }
 
@@ -188,6 +273,7 @@ async function submitForm() {
   await addSupplierDelivery({
     ...form.value,
     detailList: selectedDetails.map(item => ({
+      purchaseOrderId: item.orderId,
       purchaseOrderDetailId: item.id,
       deliveryQty: Number(item.deliveryQty || 0),
     })),
@@ -198,7 +284,7 @@ async function submitForm() {
 }
 
 async function handleCancel(row) {
-  await ElMessageBox.confirm(`是否取消发货单 "${row.deliveryNo}"？`, "提示", { type: "warning" });
+  await ElMessageBox.confirm(`是否取消发货单"${row.deliveryNo}"？`, "提示", { type: "warning" });
   await cancelSupplierDelivery(row.id);
   ElMessage.success("取消成功");
   getList();
@@ -216,3 +302,25 @@ function resetQuery() {
 
 getList();
 </script>
+
+<style scoped>
+.delivery-query-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  width: 100%;
+}
+
+.delivery-query-tip {
+  margin-top: 8px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.detail-section-title {
+  margin-top: 16px;
+  font-weight: 600;
+  color: #303133;
+}
+</style>

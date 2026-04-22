@@ -64,6 +64,9 @@
         <el-table-column label="规格" align="center" prop="specification" width="140" show-overflow-tooltip />
         <el-table-column label="数量" align="center" prop="quantity" width="90" />
         <el-table-column label="已入库" align="center" prop="receivedQuantity" width="90" />
+        <el-table-column label="已发" align="center" prop="supplierDeliveryQuantity" width="90" />
+        <el-table-column label="已退回" align="center" prop="supplierReturnQuantity" width="90" />
+        <el-table-column label="待供" align="center" prop="supplyRemainingQuantity" width="90" />
         <el-table-column label="完成度" align="center" prop="supplierProgressPercent" width="100">
           <template #default="scope">{{ Number(scope.row.supplierProgressPercent || 0) }}%</template>
         </el-table-column>
@@ -145,6 +148,9 @@ function normalizeDetail(source = {}) {
     moldNo: source.moldNo ?? source.mold_no,
     partNo: source.partNo ?? source.part_no,
     receivedQuantity: source.receivedQuantity ?? source.received_quantity ?? source.inboundQuantity ?? source.inbound_quantity,
+    supplierDeliveryQuantity: source.supplierDeliveryQuantity ?? source.supplier_delivery_quantity ?? 0,
+    supplierReturnQuantity: source.supplierReturnQuantity ?? source.supplier_return_quantity ?? 0,
+    supplyRemainingQuantity: source.supplyRemainingQuantity ?? source.supply_remaining_quantity ?? 0,
     supplierProgressPercent: source.supplierProgressPercent ?? source.supplier_progress_percent,
     supplierEstFinishTime: source.supplierEstFinishTime ?? source.supplier_est_finish_time,
     latestExpectedDate: source.latestExpectedDate ?? source.latest_expected_date,

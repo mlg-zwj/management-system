@@ -160,6 +160,16 @@
               <span>{{ scope.row.materialName || '-' }}</span>
             </template>
           </el-table-column>
+          <el-table-column label="物料分类" align="center" width="120">
+            <template #default="scope">
+              <span>{{ scope.row.materialCategoryLabel || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="采购策略" align="center" width="120">
+            <template #default="scope">
+              <span>{{ scope.row.procurementStrategyLabel || '-' }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="模具编号" align="center" min-width="140" show-overflow-tooltip>
             <template #default="scope">
               <span>{{ scope.row.moldNo || selectedMold?.moldNo || '-' }}</span>
@@ -220,6 +230,16 @@
               <el-table-column label="材质" align="center" min-width="160" show-overflow-tooltip>
                 <template #default="scope">
                   <span>{{ scope.row.materialName || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="物料分类" align="center" width="120">
+                <template #default="scope">
+                  <span>{{ scope.row.materialCategoryLabel || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="采购策略" align="center" width="120">
+                <template #default="scope">
+                  <span>{{ scope.row.procurementStrategyLabel || '-' }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="模具编号" align="center" min-width="140" show-overflow-tooltip>
@@ -418,9 +438,31 @@ function getRequirementQuantity(row = {}) {
   return quantity === undefined || quantity === null || quantity === '' ? 1 : quantity
 }
 
+const PROCUREMENT_META_LABELS = {
+  hardware_standard: '五金',
+  steel_plate: '钢料/板材',
+  auxiliary: '辅材',
+  project_custom: '项目非标',
+  outsource_supply: '委外供料'
+}
+
+function resolvePlateProcurementMeta(row = {}) {
+  const materialCategory = String(row.materialCategory ?? row.material_category ?? 'steel_plate').trim().toLowerCase() || 'steel_plate'
+  const procurementStrategy =
+    String(row.procurementStrategy ?? row.procurement_strategy ?? materialCategory).trim().toLowerCase() || materialCategory
+  return {
+    materialCategory,
+    procurementStrategy,
+    materialCategoryLabel: PROCUREMENT_META_LABELS[materialCategory] || materialCategory || '-',
+    procurementStrategyLabel: PROCUREMENT_META_LABELS[procurementStrategy] || procurementStrategy || '-'
+  }
+}
+
 function normalizeRequirementRow(row = {}) {
+  const procurementMeta = resolvePlateProcurementMeta(row)
   return {
     ...row,
+    ...procurementMeta,
     displayTypeLabel: getScopeLabel(row),
     partSummary: getRequirementPartSummary(row),
     partNoText: getRequirementPartNo(row),
@@ -638,7 +680,9 @@ async function loadRequestDetails(requestId) {
     moldNo: item.moldNo ?? item.mold_no,
     partId: item.partId ?? item.part_id,
     partNo: item.partNo ?? item.part_no,
-    partName: item.partName ?? item.part_name
+    partName: item.partName ?? item.part_name,
+    materialCategory: item.materialCategory ?? item.material_category,
+    procurementStrategy: item.procurementStrategy ?? item.procurement_strategy
   }))
   if (!details.length) {
     return
@@ -763,6 +807,8 @@ async function createRequestDetails(requestId) {
       weight: item.weight,
       materialId: item.materialId,
       materialName: item.materialName,
+      materialCategory: item.materialCategory,
+      procurementStrategy: item.procurementStrategy,
       specification: item.materialSpecification,
       unit: '张',
       quantity: Number(item.quantity ?? 1),

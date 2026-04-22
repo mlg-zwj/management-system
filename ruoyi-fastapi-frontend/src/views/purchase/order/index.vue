@@ -718,6 +718,8 @@ async function openOrderFromRequests(requestIds = []) {
         "",
         "自动拆单：按供应商 + 模具生成多张订单。",
         "不拆单：要求所选明细属于同一个供应商、同一个模具。",
+        "",
+        "提示：第一阶段仅放开采购申请时供应商可留空；转采购订单前，相关明细仍需要先确认供应商。",
       ].join("<br/>"),
       "生成采购订单",
       {
@@ -788,7 +790,12 @@ async function openOrderFromRequests(requestIds = []) {
       return;
     }
     console.error("拆单生成采购订单失败:", error);
-    ElMessage.error(error?.message || "拆单生成采购订单失败");
+    const rawMessage = String(error?.message || "");
+    if (rawMessage.includes("未维护供应商")) {
+      ElMessage.error("当前阶段，未确认供应商的采购申请明细还不能直接生成采购订单，请先补充或确认供应商。");
+    } else {
+      ElMessage.error(error?.message || "拆单生成采购订单失败");
+    }
     router.replace({ path: "/purchase/order" });
   }
 }

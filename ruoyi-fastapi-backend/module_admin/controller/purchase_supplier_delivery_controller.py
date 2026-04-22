@@ -12,8 +12,12 @@ from common.router import APIRouterPro
 from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     DeletePurchaseSupplierDeliveryModel,
+    PurchaseSupplierDeliveryExceptionActionModel,
     PurchaseSupplierDeliveryModel,
+    PurchaseSupplierDeliveryExceptionModel,
+    PurchaseSupplierDeliveryExceptionPageQueryModel,
     PurchaseSupplierDeliveryPageQueryModel,
+    PurchaseSupplierDeliveryProcessModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
@@ -61,6 +65,46 @@ async def get_purchase_supplier_delivery_detail(
     return ResponseUtil.success(data=model)
 
 
+@purchase_supplier_delivery_controller.get(
+    '/exception/list',
+    summary='Get supplier delivery exception list',
+    response_model=PageResponseModel[PurchaseSupplierDeliveryExceptionModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:supplierDelivery:list')],
+)
+async def get_purchase_supplier_delivery_exception_list(
+    request: Request,
+    query: Annotated[PurchaseSupplierDeliveryExceptionPageQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.get_delivery_exception_list_services(query_db, query, is_page=True)
+    logger.info('Get purchase supplier delivery exception list successfully')
+    return ResponseUtil.success(model_content=result)
+
+
+@purchase_supplier_delivery_controller.put(
+    '/exception/{exception_id}/action',
+    summary='Update supplier delivery exception status',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:supplierDeliveryException:handle')],
+)
+@Log(title='Supplier Delivery Exception', business_type=BusinessType.UPDATE)
+async def action_purchase_supplier_delivery_exception(
+    request: Request,
+    exception_id: Annotated[int, Path(description='Exception ID')],
+    payload: PurchaseSupplierDeliveryExceptionActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseSupplierDeliveryService.action_delivery_exception_services(
+        query_db,
+        exception_id,
+        payload,
+        current_user.user.user_id,
+    )
+    logger.info('Action purchase supplier delivery exception successfully')
+    return ResponseUtil.success(msg='处理成功')
+
+
 @purchase_supplier_delivery_controller.post(
     '/{delivery_id}/inbound',
     summary='Create inbound from supplier delivery',
@@ -82,6 +126,31 @@ async def create_inbound_from_supplier_delivery(
     )
     logger.info('Create inbound from supplier delivery successfully')
     return ResponseUtil.success(msg='已生成入库单')
+
+
+@purchase_supplier_delivery_controller.post(
+    '/{delivery_id}/process',
+    summary='Process supplier delivery',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:supplierDelivery:inbound')],
+)
+@Log(title='Supplier Delivery Process', business_type=BusinessType.INSERT)
+async def process_purchase_supplier_delivery(
+    request: Request,
+    delivery_id: Annotated[int, Path(description='Delivery ID')],
+    payload: PurchaseSupplierDeliveryProcessModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.process_delivery_services(
+        query_db,
+        delivery_id,
+        payload,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('Process purchase supplier delivery successfully')
+    return ResponseUtil.success(msg='澶勭悊鎴愬姛', dict_content=result)
 
 
 @purchase_supplier_delivery_controller.put(
