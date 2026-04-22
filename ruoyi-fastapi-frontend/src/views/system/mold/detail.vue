@@ -196,16 +196,16 @@
         :loading="sharedRequirementLoading"
         @click="handleSyncSharedRequirements"
       >
-        同步物料需求
+        同步板料需求
       </el-button>
       <el-tabs class="project-tabs" v-model="materialTabValue">
-        <el-tab-pane label="物料需求" name="requirement">
+        <el-tab-pane label="板料需求" name="requirement">
           <el-table
             :data="displayRequirementRows"
             v-loading="sharedRequirementLoading"
             border
             stripe
-            empty-text="当前暂无物料需求记录"
+            empty-text="当前暂无板料需求记录"
           >
             <el-table-column type="expand">
               <template #default="scope">

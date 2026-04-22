@@ -82,8 +82,8 @@
         <div class="card-header">
           <span>业务视图</span>
           <el-radio-group v-model="activeTab" @change="handleTabChange">
-            <el-radio-button label="detail">BOM明细</el-radio-button>
-            <el-radio-button label="sharedRequirement">物料需求视图</el-radio-button>
+            <el-radio-button label="detail">物料需求视图</el-radio-button>
+            <el-radio-button label="sharedRequirement">板料需求视图</el-radio-button>
             <el-radio-button label="moldSummary">按模具汇总</el-radio-button>
             <el-radio-button label="materialSummary">按物料汇总</el-radio-button>
             <el-radio-button label="purchaseProgress">采购进度</el-radio-button>
@@ -479,10 +479,10 @@ const summaryCards = computed(() => {
     const partCount = rows.filter((item) => item.scopeType === 'part').length
     const unboundCount = rows.filter((item) => !item.materialId).length
     return [
-      { label: '当前物料需求数', value: totalItems, type: '' },
+      { label: '当前板料需求数', value: totalItems, type: '' },
       { label: '关联零件总数', value: linkedPartCount, type: 'primary' },
       { label: '共料组数 / 独占料数', value: `${sharedCount} / ${partCount}`, type: 'primary' },
-      { label: '未绑定本地物料', value: unboundCount, type: 'danger' }
+      { label: '未绑定本地板料', value: unboundCount, type: 'danger' }
     ]
   }
   const totalItems = rows.length
