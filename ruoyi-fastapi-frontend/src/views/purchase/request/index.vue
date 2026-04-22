@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="app-container">
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
       <el-form-item label="申请单号" prop="requestNo">
@@ -44,6 +44,9 @@
       <el-col :span="1.5">
         <el-button type="warning" plain icon="ShoppingCart" :disabled="multiple" @click="handleConvertToOrder()" v-hasPermi="['purchase:order:add']">转采购订单</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="info" plain icon="Connection" :disabled="multiple" @click="handleMatchRequest()" v-hasPermi="['purchase:request:edit']">匹配供应商</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
 
@@ -81,7 +84,7 @@
           <span>{{ parseTime(scope.row.createdAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="260" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="320" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
@@ -97,6 +100,9 @@
           </el-tooltip>
           <el-tooltip content="转采购订单" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
             <el-button link type="warning" icon="ShoppingCart" @click="handleConvertToOrder(scope.row)" v-hasPermi="['purchase:order:add']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="匹配供应商" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
+            <el-button link type="info" icon="Connection" @click="handleMatchRequest(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -278,11 +284,21 @@
           <el-form-item label="采购明细">
             <el-table :data="selectedBomList" size="small" max-height="200px">
               <el-table-column label="物料名称" align="center" prop="materialName" />
-              <el-table-column label="供应商" align="center" min-width="180">
+              <el-table-column label="物料分类" align="center" width="120">
+                <template #default="scope">
+                  <span>{{ scope.row.materialCategoryLabel || "-" }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="采购策略" align="center" width="120">
+                <template #default="scope">
+                  <span>{{ scope.row.procurementStrategyLabel || "-" }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="供应商/待确认" align="center" min-width="180">
                 <template #default="scope">
                   <el-select
                     v-model="scope.row.supplierId"
-                    placeholder="请选择供应商"
+                    placeholder="可留空，后续再确认"
                     filterable
                     clearable
                     size="small"
@@ -312,7 +328,36 @@
                 </template>
               </el-table-column>
               <el-table-column label="单位" align="center" prop="unit" width="60" />
+              <el-table-column label="供应商候选" align="center" width="160">
+                <template #default="scope">
+                  <div class="candidate-actions">
+                    <el-button
+                      v-if="scope.row.id"
+                      link
+                      type="info"
+                      size="small"
+                      @click="handleMatchDetail(scope.row)"
+                      :disabled="isReadOnly"
+                    >
+                      匹配
+                    </el-button>
+                    <el-button
+                      v-if="scope.row.id"
+                      link
+                      type="primary"
+                      size="small"
+                      @click="openCandidateDialog(scope.row)"
+                    >
+                      查看候选
+                    </el-button>
+                    <span v-if="!scope.row.id" class="candidate-tip-inline">保存后可匹配</span>
+                  </div>
+                </template>
+              </el-table-column>
             </el-table>
+            <div class="request-detail-tip">
+              供应商在第一阶段允许留空。系统如果存在默认供应商会自动带出，也可以在后续采购决策阶段再确认。
+            </div>
           </el-form-item>
         </el-form>
       </div>
@@ -325,6 +370,18 @@
           <el-button @click="cancel">{{ isReadOnly ? '关 闭' : '取 消' }}</el-button>
         </div>
       </template>
+    </el-dialog>
+
+    <el-dialog title="供应商候选列表" v-model="candidateOpen" width="920px" append-to-body>
+      <el-table v-loading="candidateLoading" :data="candidateList" max-height="420">
+        <el-table-column label="排名" align="center" prop="rankNo" width="80" />
+        <el-table-column label="供应商" align="center" prop="partnerName" min-width="220" show-overflow-tooltip />
+        <el-table-column label="匹配分" align="center" prop="matchScore" width="100" />
+        <el-table-column label="总分" align="center" prop="totalScore" width="100" />
+        <el-table-column label="来源" align="center" prop="sourceType" width="140" show-overflow-tooltip />
+        <el-table-column label="匹配原因" align="center" prop="matchReason" min-width="260" show-overflow-tooltip />
+      </el-table>
+      <el-empty v-if="!candidateLoading && !candidateList.length" description="当前还没有候选供应商" />
     </el-dialog>
   </div>
 </template>
@@ -342,7 +399,10 @@ import {
   listMoldForPurchase,
   getMoldBomShortage,
   approvePurchaseRequest,
-  cancelPurchaseRequest
+  cancelPurchaseRequest,
+  matchPurchaseRequestSuppliers,
+  matchPurchaseRequestDetailSuppliers,
+  listPurchaseRequestDetailSupplierCandidates
 } from "@/api/purchase/request";
 import { getMold } from "@/api/system/mold";
 import { listPart } from "@/api/system/part";
@@ -388,6 +448,9 @@ const bomLoading = ref(false);
 const selectedBomList = ref([]);
 const originalRequestDetailIds = ref([]);
 const materialSupplierOptionsMap = ref({});
+const candidateOpen = ref(false);
+const candidateLoading = ref(false);
+const candidateList = ref([]);
 
 const data = reactive({
   form: {},
@@ -541,9 +604,85 @@ function normalizeRequestFormPayload(source = {}) {
   };
 }
 
+const PROCUREMENT_META_LABELS = {
+  hardware_standard: "五金",
+  steel_plate: "钢料/板材",
+  auxiliary: "辅材",
+  project_custom: "项目非标",
+  outsource_supply: "委外供料",
+};
+
+function normalizeMaterialCategory(value, fallbackRequestType = 1, materialId = undefined) {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (PROCUREMENT_META_LABELS[normalized]) {
+    return normalized;
+  }
+  if (fallbackRequestType === 3) {
+    return "steel_plate";
+  }
+  if (!materialId) {
+    return "project_custom";
+  }
+  if (normalized.includes("辅") || normalized.includes("aux")) {
+    return "auxiliary";
+  }
+  if (
+    normalized.includes("钢") ||
+    normalized.includes("板") ||
+    normalized.includes("steel") ||
+    normalized.includes("plate") ||
+    normalized.includes("模架")
+  ) {
+    return "steel_plate";
+  }
+  if (normalized.includes("委外") || normalized.includes("outsource") || normalized.includes("直送")) {
+    return "outsource_supply";
+  }
+  if (normalized.includes("项目") || normalized.includes("非标") || normalized.includes("custom") || normalized.includes("project")) {
+    return "project_custom";
+  }
+  return "hardware_standard";
+}
+
+function normalizeProcurementStrategy(value, materialCategory) {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (PROCUREMENT_META_LABELS[normalized]) {
+    return normalized;
+  }
+  return normalizeMaterialCategory(materialCategory);
+}
+
+function resolveProcurementMeta(source = {}, fallbackRequestType = 1) {
+  const materialId = source.materialId ?? source.material_id;
+  const materialCategory = normalizeMaterialCategory(
+    source.materialCategory ?? source.material_category ?? source.category,
+    fallbackRequestType,
+    materialId
+  );
+  const procurementStrategy = normalizeProcurementStrategy(
+    source.procurementStrategy ?? source.procurement_strategy,
+    materialCategory
+  );
+  return {
+    materialCategory,
+    procurementStrategy,
+    materialCategoryLabel: PROCUREMENT_META_LABELS[materialCategory] || materialCategory || "-",
+    procurementStrategyLabel: PROCUREMENT_META_LABELS[procurementStrategy] || procurementStrategy || "-",
+  };
+}
+
 function mergeBomRowWithSelected(row, selectedMap) {
   const existing = selectedMap.get(getBomRowId(row)) || {};
   const pendingPurchaseQuantity = getPendingPurchaseQuantity(row);
+  const procurementMeta = resolveProcurementMeta(
+    {
+      ...row,
+      ...existing,
+      materialCategory: existing.materialCategory ?? existing.material_category ?? row.materialCategory ?? row.material_category ?? row.category,
+      procurementStrategy: existing.procurementStrategy ?? existing.procurement_strategy ?? row.procurementStrategy ?? row.procurement_strategy,
+    },
+    1
+  );
   return {
     ...existing,
     ...row,
@@ -556,6 +695,10 @@ function mergeBomRowWithSelected(row, selectedMap) {
     unit: row.unit || existing.unit,
     partId: row.partId ?? row.part_id ?? existing.partId ?? existing.part_id,
     partName: row.partName || row.part_name || existing.partName || existing.part_name,
+    materialCategory: procurementMeta.materialCategory,
+    procurementStrategy: procurementMeta.procurementStrategy,
+    materialCategoryLabel: procurementMeta.materialCategoryLabel,
+    procurementStrategyLabel: procurementMeta.procurementStrategyLabel,
     supplierId: existing.supplierId ?? existing.supplier_id ?? row.supplierId ?? row.supplier_id,
     supplierName: existing.supplierName || existing.supplier_name || row.supplierName || row.supplier_name,
     pendingPurchaseQuantity: pendingPurchaseQuantity,
@@ -822,6 +965,69 @@ function getSelectedRequestRows(row) {
   return selectedRequestRows.value.slice();
 }
 
+function normalizeCandidate(source = {}) {
+  return {
+    id: source.id,
+    requestDetailId: source.requestDetailId ?? source.request_detail_id,
+    partnerId: source.partnerId ?? source.partner_id,
+    partnerName: source.partnerName ?? source.partner_name,
+    matchScore: Number(source.matchScore ?? source.match_score ?? 0),
+    rankScore: Number(source.rankScore ?? source.rank_score ?? 0),
+    totalScore: Number(source.totalScore ?? source.total_score ?? 0),
+    matchReason: source.matchReason ?? source.match_reason,
+    sourceType: source.sourceType ?? source.source_type,
+    rankNo: source.rankNo ?? source.rank_no,
+  };
+}
+
+async function openCandidateDialog(row) {
+  if (!row?.id) {
+    ElMessage.warning("请先保存采购明细，再查看候选供应商");
+    return;
+  }
+  candidateOpen.value = true;
+  candidateLoading.value = true;
+  try {
+    const response = await listPurchaseRequestDetailSupplierCandidates(row.id);
+    candidateList.value = (response.data || response.rows || []).map(item => normalizeCandidate(item));
+  } finally {
+    candidateLoading.value = false;
+  }
+}
+
+async function handleMatchDetail(row) {
+  if (!row?.id) {
+    ElMessage.warning("请先保存采购明细，再匹配供应商");
+    return;
+  }
+  await matchPurchaseRequestDetailSuppliers(row.id);
+  ElMessage.success("该明细的供应商候选已更新");
+  await openCandidateDialog(row);
+}
+
+async function handleMatchRequest(row) {
+  const selectedRows = getSelectedRequestRows(row);
+  if (!selectedRows.length) {
+    ElMessage.warning("请至少选择一条采购申请");
+    return;
+  }
+  const normalizedRows = selectedRows.filter(item => [0, 1, 2].includes(getRequestRowStatus(item)));
+  if (!normalizedRows.length) {
+    ElMessage.warning("只有待审批、已审批或采购中的申请可执行供应商匹配");
+    return;
+  }
+  const requestIds = normalizedRows
+    .map(item => Number(item.id))
+    .filter(item => Number.isInteger(item) && item > 0);
+  let totalCandidateCount = 0;
+  for (const requestId of requestIds) {
+    const response = await matchPurchaseRequestSuppliers(requestId);
+    const payload = response.data || {};
+    totalCandidateCount += Number(payload.totalCandidateCount ?? payload.total_candidate_count ?? 0);
+  }
+  ElMessage.success(`供应商匹配完成，共更新 ${totalCandidateCount} 条候选记录`);
+}
+
 function handleAdd() {
   reset();
   isEdit.value = false;
@@ -854,6 +1060,7 @@ async function loadRequestDetails(requestId) {
   originalRequestDetailIds.value = details.map(item => item.id).filter(item => item !== undefined && item !== null);
   selectedBomList.value = details.map(item => ({
     ...item,
+    ...resolveProcurementMeta(item, Number(form.value.requestType || item.requestType || item.request_type || 1)),
     supplierId: item.supplierId ?? item.supplier_id,
     supplierName: item.supplierName ?? item.supplier_name,
     purchaseQuantity: item.quantity
@@ -995,6 +1202,8 @@ async function createRequestDetails(requestId) {
     specification: item.specification,
     unit: item.unit,
     quantity: item.purchaseQuantity,
+    materialCategory: item.materialCategory,
+    procurementStrategy: item.procurementStrategy,
     supplierId: item.supplierId,
     supplierName: item.supplierName,
     moldId: selectedMoldId.value,
@@ -1020,14 +1229,6 @@ async function submitForm() {
   });
   if (invalidQuantityRows.length > 0) {
     ElMessage.warning("采购数量必须大于 0，且不能超过可补采量");
-    return;
-  }
-  const missingSupplierRows = selectedBomList.value.filter(item => !item.supplierId);
-  if (missingSupplierRows.length > 0) {
-    const names = missingSupplierRows
-      .map(item => item.materialName || item.material_name || item.materialNo || item.material_no || item.id)
-      .join("、");
-    ElMessage.warning(`请先选择供应商：${names}`);
     return;
   }
   submitting.value = true;
@@ -1201,5 +1402,21 @@ onMounted(async () => {
 .text-danger {
   color: #f56c6c;
   font-weight: bold;
+}
+.request-detail-tip {
+  margin-top: 8px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.candidate-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.candidate-tip-inline {
+  color: #909399;
+  font-size: 12px;
 }
 </style>

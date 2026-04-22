@@ -15,7 +15,10 @@ from module_admin.entity.vo.material_inbound_vo import MaterialInboundModel, Mat
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderPageQueryModel
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryModel,
+    PurchaseSupplierDeliveryExceptionModel,
+    PurchaseSupplierDeliveryExceptionPageQueryModel,
     PurchaseSupplierDeliveryPageQueryModel,
+    SupplierDeliveryAvailableDetailQueryModel,
     SupplierOrderConfirmModel,
     SupplierOrderProgressModel,
 )
@@ -165,6 +168,26 @@ async def get_supplier_delivery_list(
     return ResponseUtil.success(model_content=result)
 
 
+@supplier_portal_controller.get(
+    '/delivery/available-details',
+    summary='Supplier available delivery details',
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:add')],
+)
+async def get_supplier_delivery_available_details(
+    request: Request,
+    query: Annotated[SupplierDeliveryAvailableDetailQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    rows = await PurchaseSupplierDeliveryService.get_supplier_available_delivery_detail_services(
+        query_db,
+        _current_partner_id(current_user),
+        query,
+    )
+    logger.info('Get supplier available delivery details successfully')
+    return ResponseUtil.success(rows=rows)
+
+
 @supplier_portal_controller.post(
     '/delivery',
     summary='Supplier creates delivery',
@@ -204,6 +227,24 @@ async def get_supplier_delivery_detail(
     model = PurchaseSupplierDeliveryModel.model_validate(result, from_attributes=True) if result else None
     logger.info('Get supplier delivery detail successfully')
     return ResponseUtil.success(data=model)
+
+
+@supplier_portal_controller.get(
+    '/delivery-exception/list',
+    summary='Supplier delivery exception list',
+    response_model=PageResponseModel[PurchaseSupplierDeliveryExceptionModel],
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:list')],
+)
+async def get_supplier_delivery_exception_list(
+    request: Request,
+    query: Annotated[PurchaseSupplierDeliveryExceptionPageQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    query.partner_id = _current_partner_id(current_user)
+    result = await PurchaseSupplierDeliveryService.get_delivery_exception_list_services(query_db, query, is_page=True)
+    logger.info('Get supplier delivery exception list successfully')
+    return ResponseUtil.success(model_content=result)
 
 
 @supplier_portal_controller.put(

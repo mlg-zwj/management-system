@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -11,11 +11,31 @@ from utils.page_util import PageUtil
 
 class PurchaseRequestDetailDao:
     """
-    采购申请明细数据库操作层
+    閲囪喘鐢宠鏄庣粏鏁版嵁搴撴搷浣滃眰
     """
 
     @classmethod
+    async def _ensure_stage2_schema(cls, db: AsyncSession) -> None:
+        await db.execute(
+            text(
+                """
+                ALTER TABLE purchase_request_detail
+                ADD COLUMN IF NOT EXISTS material_category VARCHAR(50)
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                ALTER TABLE purchase_request_detail
+                ADD COLUMN IF NOT EXISTS procurement_strategy VARCHAR(50)
+                """
+            )
+        )
+
+    @classmethod
     async def get_purchase_request_detail_by_id(cls, db: AsyncSession, purchase_request_detail_id: int) -> PurchaseRequestDetail | None:
+        await cls._ensure_stage2_schema(db)
         purchase_request_detail_info = (
             await db.execute(select(PurchaseRequestDetail).where(PurchaseRequestDetail.id == purchase_request_detail_id))
         ).scalars().first()
@@ -27,6 +47,7 @@ class PurchaseRequestDetailDao:
     ) -> list[PurchaseRequestDetail]:
         if not purchase_request_detail_ids:
             return []
+        await cls._ensure_stage2_schema(db)
         result = await db.execute(
             select(PurchaseRequestDetail).where(PurchaseRequestDetail.id.in_(purchase_request_detail_ids))
         )
@@ -36,6 +57,7 @@ class PurchaseRequestDetailDao:
     async def get_purchase_request_detail_list_by_request_id(
         cls, db: AsyncSession, request_id: int
     ) -> list[PurchaseRequestDetail]:
+        await cls._ensure_stage2_schema(db)
         result = await db.execute(
             select(PurchaseRequestDetail).where(PurchaseRequestDetail.request_id == request_id).order_by(PurchaseRequestDetail.id.asc())
         )
@@ -45,6 +67,7 @@ class PurchaseRequestDetailDao:
     async def get_purchase_request_detail_list(
         cls, db: AsyncSession, query_object: PurchaseRequestDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
+        await cls._ensure_stage2_schema(db)
         query = (
             select(PurchaseRequestDetail)
             .where(
@@ -69,6 +92,7 @@ class PurchaseRequestDetailDao:
 
     @classmethod
     async def add_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail: PurchaseRequestDetailModel) -> PurchaseRequestDetail:
+        await cls._ensure_stage2_schema(db)
         db_purchase_request_detail = PurchaseRequestDetail(
             **purchase_request_detail.model_dump(exclude={'id'}, exclude_none=True)
         )
@@ -78,10 +102,12 @@ class PurchaseRequestDetailDao:
 
     @classmethod
     async def edit_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail: dict) -> None:
+        await cls._ensure_stage2_schema(db)
         await db.execute(
             update(PurchaseRequestDetail).where(PurchaseRequestDetail.id == purchase_request_detail.get('id')).values(**purchase_request_detail)
         )
 
     @classmethod
     async def delete_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail_ids: list[int]) -> None:
+        await cls._ensure_stage2_schema(db)
         await db.execute(delete(PurchaseRequestDetail).where(PurchaseRequestDetail.id.in_(purchase_request_detail_ids)))

@@ -15,11 +15,27 @@ export function getSupplierDelivery(id) {
   })
 }
 
+export function listSupplierDeliveryAvailableDetails(query) {
+  return request({
+    url: '/supplier/delivery/available-details',
+    method: 'get',
+    params: query
+  })
+}
+
 export function addSupplierDelivery(data) {
   return request({
     url: '/supplier/delivery',
     method: 'post',
     data
+  })
+}
+
+export function listSupplierDeliveryException(query) {
+  return request({
+    url: '/supplier/delivery-exception/list',
+    method: 'get',
+    params: query
   })
 }
 

@@ -2,41 +2,48 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
-from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.vo.purchase_request_detail_vo import (
+    DeletePurchaseRequestDetailModel,
     PurchaseRequestDetailModel,
     PurchaseRequestDetailPageQueryModel,
-    DeletePurchaseRequestDetailModel,
 )
 from module_admin.service.material_supplier_service import MaterialSupplierService
 
 
 class PurchaseRequestDetailService:
     """
-    采购申请明细服务层
+    Purchase request detail service.
     """
+
+    MATERIAL_CATEGORY_HARDWARE = 'hardware_standard'
+    MATERIAL_CATEGORY_STEEL = 'steel_plate'
+    MATERIAL_CATEGORY_AUXILIARY = 'auxiliary'
+    MATERIAL_CATEGORY_PROJECT = 'project_custom'
+    MATERIAL_CATEGORY_OUTSOURCE = 'outsource_supply'
 
     @classmethod
     async def get_purchase_request_detail_list_services(
         cls, db: AsyncSession, query_object: PurchaseRequestDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PurchaseRequestDetailModel]:
-        purchase_request_detail_list_result = await PurchaseRequestDetailDao.get_purchase_request_detail_list(db, query_object, is_page)
-        return purchase_request_detail_list_result
+        return await PurchaseRequestDetailDao.get_purchase_request_detail_list(db, query_object, is_page)
 
     @classmethod
-    async def _fill_request_snapshot(cls, db: AsyncSession, purchase_request_detail: PurchaseRequestDetailModel) -> None:
+    async def _fill_request_snapshot(cls, db: AsyncSession, purchase_request_detail: PurchaseRequestDetailModel):
         if not purchase_request_detail.request_id:
-            return
+            return None
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, purchase_request_detail.request_id)
         if not purchase_request:
-            return
+            return None
         purchase_request_detail.request_no = purchase_request.request_no
+        return purchase_request
 
     @staticmethod
     async def _fill_supplier_snapshot_by_material(
@@ -46,7 +53,6 @@ class PurchaseRequestDetailService:
             return supplier_id, supplier_name
         if supplier_id is not None and supplier_name:
             return supplier_id, supplier_name
-
         return await MaterialSupplierService.resolve_supplier_for_material(db, material_id, supplier_id, supplier_name)
 
     @staticmethod
@@ -58,6 +64,90 @@ class PurchaseRequestDetailService:
 
         await PurchaseOrderService._sync_bom_purchase_state(db, valid_bom_ids)
 
+    @staticmethod
+    def _clean_text(value: str | None) -> str:
+        return str(value or '').strip()
+
+    @classmethod
+    def _normalize_material_category(cls, raw_value: str | None) -> str | None:
+        normalized = cls._clean_text(raw_value)
+        if not normalized:
+            return None
+        lowered = normalized.lower()
+        if lowered in {
+            cls.MATERIAL_CATEGORY_HARDWARE,
+            cls.MATERIAL_CATEGORY_STEEL,
+            cls.MATERIAL_CATEGORY_AUXILIARY,
+            cls.MATERIAL_CATEGORY_PROJECT,
+            cls.MATERIAL_CATEGORY_OUTSOURCE,
+        }:
+            return lowered
+        if '辅' in normalized or 'aux' in lowered:
+            return cls.MATERIAL_CATEGORY_AUXILIARY
+        if '钢' in normalized or '板' in normalized or 'steel' in lowered or 'plate' in lowered or '模架' in normalized:
+            return cls.MATERIAL_CATEGORY_STEEL
+        if '委外' in normalized or 'outsource' in lowered or '直送' in normalized:
+            return cls.MATERIAL_CATEGORY_OUTSOURCE
+        if '项目' in normalized or '非标' in normalized or 'custom' in lowered or 'project' in lowered:
+            return cls.MATERIAL_CATEGORY_PROJECT
+        if '五金' in normalized or 'hardware' in lowered or '标准' in normalized:
+            return cls.MATERIAL_CATEGORY_HARDWARE
+        return cls.MATERIAL_CATEGORY_HARDWARE
+
+    @classmethod
+    def _derive_material_category(cls, request_type: int | None, material_id: int | None) -> str:
+        if int(request_type or 0) == 3:
+            return cls.MATERIAL_CATEGORY_STEEL
+        if material_id is None:
+            return cls.MATERIAL_CATEGORY_PROJECT
+        return cls.MATERIAL_CATEGORY_HARDWARE
+
+    @classmethod
+    def _normalize_procurement_strategy(cls, raw_value: str | None) -> str | None:
+        normalized = cls._clean_text(raw_value)
+        if not normalized:
+            return None
+        lowered = normalized.lower()
+        if lowered in {
+            cls.MATERIAL_CATEGORY_HARDWARE,
+            cls.MATERIAL_CATEGORY_STEEL,
+            cls.MATERIAL_CATEGORY_AUXILIARY,
+            cls.MATERIAL_CATEGORY_PROJECT,
+            cls.MATERIAL_CATEGORY_OUTSOURCE,
+        }:
+            return lowered
+        return cls._normalize_material_category(normalized)
+
+    @classmethod
+    def _derive_procurement_strategy(cls, material_category: str | None) -> str:
+        normalized_category = cls._normalize_material_category(material_category)
+        if normalized_category:
+            return normalized_category
+        return cls.MATERIAL_CATEGORY_HARDWARE
+
+    @classmethod
+    async def _resolve_material_category_and_strategy(
+        cls,
+        db: AsyncSession,
+        *,
+        material_id: int | None,
+        request_type: int | None,
+        material_category: str | None,
+        procurement_strategy: str | None,
+    ) -> tuple[str, str]:
+        normalized_category = cls._normalize_material_category(material_category)
+        if not normalized_category and material_id is not None:
+            material = await MaterialDao.get_by_id(db, int(material_id))
+            normalized_category = cls._normalize_material_category(getattr(material, 'category', None) if material else None)
+        if not normalized_category:
+            normalized_category = cls._derive_material_category(request_type, material_id)
+
+        normalized_strategy = cls._normalize_procurement_strategy(procurement_strategy)
+        if not normalized_strategy:
+            normalized_strategy = cls._derive_procurement_strategy(normalized_category)
+
+        return normalized_category, normalized_strategy
+
     @classmethod
     async def assert_no_related_order_details(cls, db: AsyncSession, purchase_request_detail_ids: list[int]) -> None:
         if not purchase_request_detail_ids:
@@ -68,7 +158,7 @@ class PurchaseRequestDetailService:
             )
         )
         if (related_count or 0) > 0:
-            raise ValueError('采购申请明细已生成采购订单，无法删除或重建')
+            raise ValueError('Purchase request details already generated purchase orders and cannot be deleted or rebuilt')
 
     @classmethod
     async def sync_tracking_for_request_details(cls, db: AsyncSession, request_detail_ids: set[int]) -> None:
@@ -151,7 +241,18 @@ class PurchaseRequestDetailService:
 
     @classmethod
     async def add_purchase_request_detail_services(cls, db: AsyncSession, purchase_request_detail: PurchaseRequestDetailModel) -> None:
-        await cls._fill_request_snapshot(db, purchase_request_detail)
+        purchase_request = await cls._fill_request_snapshot(db, purchase_request_detail)
+        request_type = int(getattr(purchase_request, 'request_type', 0) or 0) if purchase_request else None
+        material_category, procurement_strategy = await cls._resolve_material_category_and_strategy(
+            db,
+            material_id=purchase_request_detail.material_id,
+            request_type=request_type,
+            material_category=purchase_request_detail.material_category,
+            procurement_strategy=purchase_request_detail.procurement_strategy,
+        )
+        purchase_request_detail.material_category = material_category
+        purchase_request_detail.procurement_strategy = procurement_strategy
+
         supplier_id, supplier_name = await cls._fill_supplier_snapshot_by_material(
             db,
             purchase_request_detail.material_id,
@@ -163,8 +264,12 @@ class PurchaseRequestDetailService:
         purchase_request_detail.ordered_quantity = purchase_request_detail.ordered_quantity or 0
         purchase_request_detail.inbound_quantity = purchase_request_detail.inbound_quantity or 0
         purchase_request_detail.status = purchase_request_detail.status if purchase_request_detail.status is not None else 0
+
         await PurchaseRequestDetailDao.add_purchase_request_detail_dao(db, purchase_request_detail)
-        await cls._sync_bom_purchase_state(db, {purchase_request_detail.bom_id} if purchase_request_detail.bom_id is not None else set())
+        await cls._sync_bom_purchase_state(
+            db,
+            {purchase_request_detail.bom_id} if purchase_request_detail.bom_id is not None else set(),
+        )
         await db.commit()
 
     @classmethod
@@ -174,11 +279,33 @@ class PurchaseRequestDetailService:
             if purchase_request_detail.id is not None
             else None
         )
-        await cls._fill_request_snapshot(db, purchase_request_detail)
+        purchase_request = await cls._fill_request_snapshot(db, purchase_request_detail)
+        request_type = int(getattr(purchase_request, 'request_type', 0) or 0) if purchase_request else None
+        if request_type is None and original_detail and original_detail.request_id is not None:
+            original_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(original_detail.request_id))
+            request_type = int(getattr(original_request, 'request_type', 0) or 0) if original_request else None
+
         purchase_request_detail_dict = purchase_request_detail.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         effective_material_id = purchase_request_detail_dict.get('material_id')
         if effective_material_id is None and original_detail and original_detail.material_id is not None:
             effective_material_id = int(original_detail.material_id)
+
+        material_category, procurement_strategy = await cls._resolve_material_category_and_strategy(
+            db,
+            material_id=effective_material_id,
+            request_type=request_type,
+            material_category=purchase_request_detail_dict.get(
+                'material_category',
+                getattr(original_detail, 'material_category', None) if original_detail else None,
+            ),
+            procurement_strategy=purchase_request_detail_dict.get(
+                'procurement_strategy',
+                getattr(original_detail, 'procurement_strategy', None) if original_detail else None,
+            ),
+        )
+        purchase_request_detail_dict['material_category'] = material_category
+        purchase_request_detail_dict['procurement_strategy'] = procurement_strategy
+
         original_supplier_id = int(original_detail.supplier_id) if original_detail and original_detail.supplier_id is not None else None
         original_supplier_name = original_detail.supplier_name if original_detail else None
         supplier_id, supplier_name = await cls._fill_supplier_snapshot_by_material(
@@ -191,10 +318,13 @@ class PurchaseRequestDetailService:
             purchase_request_detail_dict['supplier_id'] = int(supplier_id)
         if not purchase_request_detail_dict.get('supplier_name') and supplier_name:
             purchase_request_detail_dict['supplier_name'] = supplier_name
+
         await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(db, purchase_request_detail_dict)
+
         request_detail_ids = {int(purchase_request_detail.id)} if purchase_request_detail.id is not None else set()
         if request_detail_ids:
             await cls.sync_tracking_for_request_details(db, request_detail_ids)
+
         bom_ids: set[int] = set()
         if original_detail and original_detail.bom_id is not None:
             bom_ids.add(int(original_detail.bom_id))
@@ -217,5 +347,4 @@ class PurchaseRequestDetailService:
 
     @classmethod
     async def get_purchase_request_detail_detail_services(cls, db: AsyncSession, purchase_request_detail_id: int) -> PurchaseRequestDetail | None:
-        purchase_request_detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, purchase_request_detail_id)
-        return purchase_request_detail
+        return await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, purchase_request_detail_id)

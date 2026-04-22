@@ -246,11 +246,84 @@
 
 
 # 2026-04-21
-- 1. 排查和修复“工单工作台齐套联动详情预计到货时间不准确”的问题。
-    - 确认 `/production/workOrder-workspace/index` 中“生成范围选择”已显示 `2026-04-25`，但“齐套联动详情 -> BOM汇总”未显示。 
-    - 在 `bom_dao.py`、`work_order_dao.py` 中补充“预计到货时间”聚合口径：  
-    - 将供应商发货单 `expected_arrival_time` 纳入 `latest_expected_date` 计算。  
-    - 对在途数量（供应商发货/直送）场景按在途口径优先取预计到货。  
-    - 稳定性加固：在 `purchase_order_service.py` 增加保护：采购单明细若已被入库单/供应商发货单/直送记录引用，禁止“删旧重建明细”，避免再次出现断链问题。
+1. 排查和修复“工单工作台齐套联动详情预计到货时间不准确”的问题。
+   - 确认 `/production/workOrder-workspace/index` 中“生成范围选择”已显示 `2026-04-25`，但“齐套联动详情 -> BOM汇总”未显示。
+   - 在 `bom_dao.py`、`work_order_dao.py` 中补充“预计到货时间”聚合口径。
+   - 将供应商发货单 `expected_arrival_time` 纳入 `latest_expected_date` 计算。
+   - 对在途数量（供应商发货/直送）场景按在途口径优先取预计到货。
+   - 稳定性加固：在 `purchase_order_service.py` 增加保护，采购单明细若已被入库单/供应商发货单/直送记录引用，禁止“删旧重建明细”，避免再次出现断链问题。
+2. 完成“供应商采购增加零件相关逻辑”改造。
+   - 采购申请流程新增“选择零件”步骤，支持按“模具 -> 零件 -> 物料”筛选 BOM 缺料，并兼容模具公共物料的选择、编辑回显和提交。
+   - 后端 BOM 缺料接口新增 `partId` 参数，补充 `bom`、`part` 相关索引 SQL，优化按零件筛选时的查询性能。
+   - 采购订单、供应商发货单、供应商入库单补齐 `moldNo`、`partNo` 展示字段，打通供应商侧订单、发货、入库链路的零件信息展示。
+   - 发货明细新增 `mold_no`、`part_no` 快照字段和历史回填 SQL，避免订单明细后续变化影响供应商发货单展示与追溯。
+   - 服务层补充采购订单详情、供应商发货详情、入库列表的零件编号聚合与回填逻辑，完善前后端字段透传。
+
+# 2026-04-22
+1. 启动第三版改造，先落“供应商一车多单发货”这条链路。
+2. 补后端供应商可发货明细池能力。
+   - 在 `purchase_supplier_delivery_vo.py` 新增“可发货明细池”查询模型和返回模型。
+   - 在 `supplier_portal_controller.py` 新增 `GET /supplier/delivery/available-details` 接口。
+   - 在 `purchase_supplier_delivery_service.py` 新增 `get_supplier_available_delivery_detail_services`，按当前供应商汇总全部已接单且仍可发货的采购明细，返回订单号、物料、模具、零件、已发数量、剩余可发数量。
+3. 改造供应商发货服务，放开单采购单限制。
+   - `add_delivery_services` 由“必须先选一张采购订单”改为“按明细里的采购订单明细自动归属订单”。
+   - 新增同一张发货单内采购明细去重校验，避免重复发同一条采购明细。
+   - 保持“同一供应商”边界不变，但允许同一张发货单覆盖多张采购订单。
+   - 发货单头的 `purchase_order_id` 先兼容保留第一张订单，`purchase_order_no` 改为汇总摘要，例如“POxxxx 等3单”，便于现有列表页先兼容展示。
+4. 改供应商发货页面为第三版入口形态。
+   - 取消“先选采购订单再带明细”的旧交互。
+   - 改为打开弹窗时默认加载当前供应商全部可发货明细。
+   - 支持按“采购单号 / 物料 / 模具 / 零件”搜索可发明细。
+   - 按“本次发货数量 > 0”的多行生成一张发货单，正式支持跨单发货。
+5.  在 `purchase/supplierDelivery/index.vue` 的发货详情表格中新增“采购单号”列，方便后台查看多单发货时逐行追溯来源订单。
+6. 第三版仓库侧处理链路改造。
+   - 在 `purchase_supplier_delivery_do.py` 给发货单头和发货明细补了 `return_qty` 字段，并新增 `purchase_supplier_delivery_exception` 实体，作为第三版轻量退回/异常记录落点。
+   - 在 `purchase_supplier_delivery_dao.py` 增加异常记录 DAO，支持按发货单查询、写入和删除。
+   - 在 `purchase_supplier_delivery_vo.py` 增加退回数量字段、异常记录模型，以及“发货处理”提交模型，供后台逐行处理发货单使用。
+7. 打通后台“处理发货单”接口和页面。
+   - 在 `purchase_supplier_delivery_controller.py` 新增 `POST /purchase/supplier-delivery/{id}/process`。
+   - 在 `purchase_supplier_delivery_service.py` 增加第三版自动补列/建表逻辑，避免库里还没有 `return_qty` 和异常表时直接报错。
+   - 新增 `process_delivery_services`：支持按发货单逐行提交“合格入库数量 + 退回数量 + 异常类型”，合格部分自动生成并确认入库单，退回部分写入异常记录。
+   - `sync_delivery_tracking` 现在同时汇总已入库数量和已退回数量，发货单状态按“已入库 + 已退回”统一回写。
+   - 后台 `purchase/supplierDelivery/index.vue` 改成第三版处理页：从“生成入库单”切到“处理发货”，支持逐行填合格入库、退回数量、异常类型和异常说明。
+9. 补第三版异常查询与供应商只读查看能力。
+    - 在 `purchase_supplier_delivery_vo.py` 增加发货异常分页查询模型，并给发货单详情模型补 `exception_list` 字段。
+    - 在 `purchase_supplier_delivery_dao.py` 增加异常记录分页查询，支持按发货单、供应商、采购单号、异常类型等条件检索。
+    - 在 `purchase_supplier_delivery_service.py` 增加异常列表查询服务，并在发货单详情里一并带出异常记录。
+    - 在 `purchase_supplier_delivery_controller.py` 新增 `GET /purchase/supplier-delivery/exception/list`。
+    - 在 `supplier_portal_controller.py` 新增 `GET /supplier/delivery-exception/list`，供应商侧按当前 `partner_id` 自动过滤。
+10. 供应商端和后台都补了只读异常展示。
+    - `supplier/delivery/index.vue` 改成第三版只读视角：列表显示已退回数量，详情弹窗显示每条明细的“已入库 / 已退回 / 待处理”，并展示退回/异常记录。
+    - `purchase/supplierDelivery/index.vue` 详情弹窗补了异常记录区，采购和仓库可以直接看到这张发货单的退回明细。
+    - 前端 API 补了 `listPurchaseSupplierDeliveryException` 和 `listSupplierDeliveryException`，给后续单独异常列表页复用。
+11. 补第三版独立异常页和菜单接入。
+    - 新增后台异常记录独立列表页 `purchase/supplierDeliveryException/index.vue`，支持按发货单号、采购单号、供应商、异常类型、处理状态筛选。
+    - 新增供应商侧异常结果独立列表页 `supplier/deliveryException/index.vue`，只读展示本供应商的退回/异常记录。
+    - 前端 API 补充了异常列表查询函数，后台和供应商侧都能单独调异常列表接口。
+12. 菜单与权限脚本补齐。
+    - 新增 SQL `20260422_add_supplier_delivery_exception_menu.sql`。
+    - 脚本里补了后台菜单 `purchase:supplierDeliveryException:list / query`。
+    - 也补了供应商侧菜单 `supplier:deliveryException:list / query`，并把它授权给 `material_supplier` 角色。
+13. 补第三版“退回后补发联动提示”。
+    - 后端把发货占用口径从“累计发货数量”修正为“累计发货数量 - 已退回数量”，避免退回后仍被当作已占满、无法再次补发。
+    - `purchase_supplier_delivery_service.py` 新增按采购明细汇总的供货指标计算，统一输出：
+      - 已发数量
+      - 已退回数量
+      - 当前占用数量
+      - 剩余待供数量
+    - 供应商可发货明细池现在按“剩余待供数量”决定是否还能继续发货，并补充返回“已退回数量”字段。
+14. 供应商侧展示一起跟着修正。
+    - `supplier/order/index.vue` 详情表格补了“已发、已退回、待供”三列，让供应商直接看到补发缺口。
+    - `supplier/delivery/index.vue` 新增发货可选明细的“已退回”列，发货时能看出哪些数量是退回后重新打开的。
+15. 补第三版异常记录状态流转。
+    - 在 `purchase_supplier_delivery_exception` 上补了 `process_remark`、`updated_by`、`updated_at` 字段，状态口径从只读的 `created` 扩展为最小闭环：`created -> processing -> closed`。
+    - 在 `purchase_supplier_delivery_dao.py` 增加异常记录按 ID 查询和更新能力。
+    - 在 `purchase_supplier_delivery_service.py` 增加异常状态更新服务，后台可将异常记录推进到“处理中”或“已关闭”。
+    - 在 `purchase_supplier_delivery_controller.py` 新增后台异常状态更新接口。
+16. 前端异常页改成可处理闭环。
+    - `purchase/supplierDeliveryException/index.vue` 从只读列表升级为可操作页，支持筛选状态、查看处理说明，并对未关闭记录执行“处理/关闭”动作。
+    - `supplier/deliveryException/index.vue` 同步显示新的处理状态和处理说明，但仍然保持供应商端只读。
+    - 菜单 SQL `20260422_add_supplier_delivery_exception_menu.sql` 补了后台按钮权限 `purchase:supplierDeliveryException:handle`。
+
 
 
