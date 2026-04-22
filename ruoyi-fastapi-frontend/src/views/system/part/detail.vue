@@ -335,7 +335,7 @@
           </el-table>
           <el-empty v-if="!bomList.length" description="暂无BOM数据" />
         </el-tab-pane>
-        <el-tab-pane label="物料需求" name="shared">
+        <el-tab-pane label="板料需求" name="shared">
           <div class="shared-panel">
             <el-table :data="sharedRequirementList" border stripe>
               <el-table-column type="expand" width="48">
