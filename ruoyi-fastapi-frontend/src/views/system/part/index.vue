@@ -56,15 +56,16 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
-    <el-table v-loading="loading" :data="partList" @selection-change="handleSelectionChange">
+    <el-table class="part-table" v-loading="loading" :data="partList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="模具编号" align="center" prop="moldNo" width="150" />
-      <el-table-column label="零件编号" align="center" prop="partNo" min-width="180" class-name="part-no-column" />
-      <el-table-column label="零件名称" align="center" prop="partName" min-width="180" :show-overflow-tooltip="true" />
-      <el-table-column label="材质" align="center" prop="material" width="110" />
-      <el-table-column label="图号" align="center" prop="drawingNo" min-width="180" :show-overflow-tooltip="true" />
-      <el-table-column label="数量" align="center" prop="quantity" width="70" />
-      <el-table-column label="硬度" align="center" prop="hardness" width="90" />
+      <el-table-column label="模具编号" align="center" prop="moldNo" width="120" class-name="mold-no-column" />
+      <el-table-column label="零件编号" align="center" prop="partNo" min-width="120" class-name="part-no-column" />
+      <el-table-column label="零件名称" align="center" prop="partName" min-width="120" class-name="part-name-column" :show-overflow-tooltip="true" />
+      <el-table-column label="材质" align="center" prop="material" width="100" class-name="material-column" />
+      <el-table-column label="长宽高" align="center" prop="dimension" min-width="220" :show-overflow-tooltip="true" />
+      <el-table-column label="重量" align="center" prop="weight" width="100" />
+      <el-table-column label="数量" align="center" prop="quantity" width="80" />
+      <el-table-column label="硬度" align="center" prop="hardness" width="150" />
       <el-table-column label="状态" align="center" width="100">
         <template #default="scope">
           <el-tag :type="getPartStatusTagType(scope.row)">{{ getPartStatusLabel(scope.row) }}</el-tag>
@@ -720,9 +721,28 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.part-table :deep(.cell) {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
 .part-no-column :deep(.cell) {
   white-space: nowrap;
   word-break: keep-all;
+}
+
+.mold-no-column :deep(.cell),
+.part-no-column :deep(.cell),
+.part-name-column :deep(.cell) {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.material-column :deep(.cell) {
+  white-space: nowrap;
+  word-break: keep-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-tag-group {

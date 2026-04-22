@@ -74,7 +74,7 @@
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
-    <el-table class="mold-table" v-loading="loading" :data="moldList" size="small" table-layout="fixed" @selection-change="handleSelectionChange">
+    <el-table class="mold-table" v-loading="loading" :data="moldList" table-layout="fixed" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="48" align="center" />
       <el-table-column class-name="mold-project-no-column" label="项目编号" align="center" prop="projectNo" min-width="116" show-overflow-tooltip />
       <el-table-column class-name="mold-no-column" label="模具编号" align="center" prop="moldNo" min-width="132" show-overflow-tooltip />

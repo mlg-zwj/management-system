@@ -1,4 +1,4 @@
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.material_requirement_do import MaterialRequirement, MaterialRequirementPartLink
@@ -42,6 +42,7 @@ class MaterialRequirementDao:
         mold_id: int | None = None,
         material_name: str | None = None,
         shared_group_code: str | None = None,
+        scope_type: str | None = None,
     ) -> list[dict]:
         query = (
             select(
@@ -63,6 +64,8 @@ class MaterialRequirementDao:
                 MaterialRequirement.shared_group_code.like(like_value)
                 | MaterialRequirement.board_part_code.like(like_value)
             )
+        if scope_type:
+            query = query.where(MaterialRequirement.scope_type == scope_type)
         query = query.order_by(
             MaterialRequirement.mold_id.asc(),
             MaterialRequirement.scope_type.asc(),
@@ -157,4 +160,33 @@ class MaterialRequirementDao:
                 MaterialRequirement.is_deleted == 0,
             )
             .values(is_deleted=1)
+        )
+
+    @classmethod
+    async def hard_delete_by_mold_source_types(
+        cls,
+        db: AsyncSession,
+        mold_id: int,
+        source_types: list[str],
+    ) -> None:
+        if not source_types:
+            return
+        result = await db.execute(
+            select(MaterialRequirement.id).where(
+                MaterialRequirement.mold_id == mold_id,
+                MaterialRequirement.source_type.in_(source_types),
+            )
+        )
+        requirement_ids = [int(item) for item in result.scalars().all()]
+        if requirement_ids:
+            await db.execute(
+                delete(MaterialRequirementPartLink).where(
+                    MaterialRequirementPartLink.requirement_id.in_(requirement_ids)
+                )
+            )
+        await db.execute(
+            delete(MaterialRequirement).where(
+                MaterialRequirement.mold_id == mold_id,
+                MaterialRequirement.source_type.in_(source_types),
+            )
         )
