@@ -299,6 +299,35 @@ class WorkOrderDao:
         return list(result.scalars().all())
 
     @classmethod
+    async def exists_other_active_for_bridge_item(
+        cls,
+        db: AsyncSession,
+        *,
+        exclude_ids: list[int] | None = None,
+        mold_no: str | None = None,
+        part_no: str | None = None,
+        part_id: int | None = None,
+    ) -> bool:
+        conditions = [WorkOrder.is_deleted == 0]
+        normalized_exclude_ids = [int(item) for item in (exclude_ids or []) if item is not None]
+        if normalized_exclude_ids:
+            conditions.append(WorkOrder.id.not_in(normalized_exclude_ids))
+
+        normalized_mold_no = str(mold_no or '').strip()
+        normalized_part_no = str(part_no or '').strip()
+        if normalized_mold_no and normalized_part_no:
+            conditions.extend([WorkOrder.mold_no == normalized_mold_no, WorkOrder.part_no == normalized_part_no])
+        elif normalized_part_no:
+            conditions.append(WorkOrder.part_no == normalized_part_no)
+        elif part_id is not None:
+            conditions.append(WorkOrder.part_id == int(part_id))
+        else:
+            return False
+
+        result = await db.execute(select(WorkOrder.id).where(*conditions).limit(1))
+        return result.scalar_one_or_none() is not None
+
+    @classmethod
     async def get_work_order_list(
         cls, db: AsyncSession, query_object: WorkOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

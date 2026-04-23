@@ -265,6 +265,28 @@ class WorkOrderService:
         if work_order_id_list:
             order_ids = [int(work_order_id) for work_order_id in work_order_id_list]
             work_orders = await WorkOrderDao.get_work_order_list_by_ids(db, order_ids)
+            in_progress_orders = [
+                str(item.order_no or item.id)
+                for item in work_orders
+                if int(getattr(item, 'status', 0) or 0) == 1
+            ]
+            if in_progress_orders:
+                raise ServiceException(message=f'工单已开工，不能删除：{", ".join(in_progress_orders)}')
+
+            remote_delete_targets = await cls._build_remote_delete_targets(db, work_orders, order_ids)
+            remote_delete_result = await WorkOrderDbBridgeService.delete_work_orders(remote_delete_targets)
+            if remote_delete_result.get('enabled') is True and remote_delete_result.get('success') is False:
+                failed_orders = remote_delete_result.get('failedOrders') or []
+                failed_message = '; '.join(
+                    f"{item.get('orderNo') or item.get('orderId')}: {item.get('error')}"
+                    for item in failed_orders
+                    if item.get('error')
+                )
+                message = remote_delete_result.get('message') or '远端桥接数据删除失败'
+                if failed_message:
+                    message = f'{message}，{failed_message}'
+                raise ServiceException(message=message)
+
             active_reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
                 db,
                 [int(item.id) for item in work_orders if item.id is not None],
@@ -286,6 +308,64 @@ class WorkOrderService:
                     await WorkReportService._refresh_part_and_mold_status(db, work_order.part_id, work_order.mold_id)
                     await WorkReportService._refresh_parent_work_order_by_rework(db, work_order)
             await db.commit()
+
+    @classmethod
+    async def _build_remote_delete_targets(
+        cls,
+        db: AsyncSession,
+        work_orders: list[WorkOrder],
+        deleting_order_ids: list[int],
+    ) -> list[dict[str, Any]]:
+        delete_targets: list[dict[str, Any]] = []
+        item_delete_cache: dict[str, bool] = {}
+        normalized_delete_ids = [int(item) for item in deleting_order_ids if item is not None]
+
+        for work_order in work_orders:
+            order_id = getattr(work_order, 'id', None)
+            order_no = str(getattr(work_order, 'order_no', None) or '').strip()
+            if order_id is None or not order_no:
+                continue
+
+            bridge_item_name = cls._build_bridge_item_name(work_order)
+            delete_item_master = False
+            if bridge_item_name:
+                if bridge_item_name in item_delete_cache:
+                    delete_item_master = item_delete_cache[bridge_item_name]
+                else:
+                    delete_item_master = not await WorkOrderDao.exists_other_active_for_bridge_item(
+                        db,
+                        exclude_ids=normalized_delete_ids,
+                        mold_no=getattr(work_order, 'mold_no', None),
+                        part_no=getattr(work_order, 'part_no', None),
+                        part_id=getattr(work_order, 'part_id', None),
+                    )
+                    item_delete_cache[bridge_item_name] = delete_item_master
+
+            delete_targets.append(
+                {
+                    'orderId': int(order_id),
+                    'orderNo': order_no,
+                    'localOrderId': int(order_id),
+                    'itemName': bridge_item_name,
+                    'deleteItemMaster': delete_item_master,
+                }
+            )
+        return delete_targets
+
+    @staticmethod
+    def _build_bridge_item_name(work_order: WorkOrder) -> str | None:
+        mold_no = str(getattr(work_order, 'mold_no', None) or '').strip()
+        part_no = str(getattr(work_order, 'part_no', None) or '').strip()
+        part_id = getattr(work_order, 'part_id', None)
+        order_no = str(getattr(work_order, 'order_no', None) or '').strip()
+
+        if mold_no and part_no:
+            return f'{mold_no}-{part_no}'
+        if part_no:
+            return part_no
+        if part_id is not None:
+            return str(part_id)
+        return order_no or None
 
     @classmethod
     async def get_work_order_detail_services(cls, db: AsyncSession, work_order_id: int) -> dict[str, Any] | None:

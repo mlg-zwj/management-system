@@ -1244,6 +1244,171 @@ def replace_remote_operationplans(
     return len(filtered_rows)
 
 
+def delete_remote_work_order_artifacts(
+    remote_conn,
+    *,
+    order_no: str,
+    local_order_id: int | str | None = None,
+    item_name: str | None = None,
+    delete_item_master: bool = False,
+) -> dict[str, int]:
+    normalized_order_no = str(order_no or '').strip()
+    if not normalized_order_no:
+        raise ValueError('order_no is required when deleting remote work-order artifacts.')
+
+    normalized_local_order_id = str(local_order_id or '').strip()
+    normalized_item_name = str(item_name or '').strip()
+    remote_work_order_columns = fetch_table_columns(remote_conn, 'work_order')
+    remote_demand_columns = fetch_table_columns(remote_conn, 'demand')
+    remote_operation_p_columns = fetch_table_columns(remote_conn, 'operation_p')
+    remote_operationplan_columns = fetch_table_columns(remote_conn, 'operationplan')
+    remote_item_columns = fetch_table_columns(remote_conn, 'item')
+
+    deleted_counts = {
+        'workOrderDeleted': 0,
+        'demandDeleted': 0,
+        'operationPDeleted': 0,
+        'operationplanDeleted': 0,
+        'itemDeleted': 0,
+    }
+
+    with remote_conn.cursor() as cur:
+        if remote_work_order_columns:
+            if 'work_id' in remote_work_order_columns:
+                cur.execute(
+                    """
+                    DELETE FROM public.work_order
+                    WHERE work_id = %s
+                    """,
+                    (normalized_order_no,),
+                )
+                deleted_counts['workOrderDeleted'] = cur.rowcount or 0
+            elif 'order_no' in remote_work_order_columns:
+                cur.execute(
+                    """
+                    DELETE FROM public.work_order
+                    WHERE order_no = %s
+                    """,
+                    (normalized_order_no,),
+                )
+                deleted_counts['workOrderDeleted'] = cur.rowcount or 0
+
+        if remote_demand_columns and 'name' in remote_demand_columns:
+            demand_names = [normalized_order_no]
+            if normalized_local_order_id and normalized_local_order_id != normalized_order_no:
+                demand_names.append(normalized_local_order_id)
+            if 'source' in remote_demand_columns:
+                cur.execute(
+                    """
+                    DELETE FROM public.demand
+                    WHERE name = ANY(%s)
+                      AND source = 'ruoyi_bridge'
+                    """,
+                    (demand_names,),
+                )
+            else:
+                cur.execute(
+                    """
+                    DELETE FROM public.demand
+                    WHERE name = ANY(%s)
+                    """,
+                    (demand_names,),
+                )
+            deleted_counts['demandDeleted'] = cur.rowcount or 0
+
+        if remote_operationplan_columns:
+            if 'gongdan_id' in remote_operationplan_columns:
+                if 'source' in remote_operationplan_columns:
+                    cur.execute(
+                        """
+                        DELETE FROM public.operationplan
+                        WHERE gongdan_id = %s
+                          AND source = 'ruoyi_bridge'
+                        """,
+                        (normalized_order_no,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        DELETE FROM public.operationplan
+                        WHERE gongdan_id = %s
+                        """,
+                        (normalized_order_no,),
+                    )
+                deleted_counts['operationplanDeleted'] = cur.rowcount or 0
+            elif 'reference' in remote_operationplan_columns:
+                if 'source' in remote_operationplan_columns:
+                    cur.execute(
+                        """
+                        DELETE FROM public.operationplan
+                        WHERE reference LIKE %s
+                          AND source = 'ruoyi_bridge'
+                        """,
+                        (f'MO-{normalized_order_no}-%',),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        DELETE FROM public.operationplan
+                        WHERE reference LIKE %s
+                        """,
+                        (f'MO-{normalized_order_no}-%',),
+                    )
+                deleted_counts['operationplanDeleted'] = cur.rowcount or 0
+
+        if (
+            delete_item_master
+            and normalized_item_name
+            and remote_operation_p_columns
+            and 'item_id' in remote_operation_p_columns
+        ):
+            if 'source' in remote_operation_p_columns:
+                cur.execute(
+                    """
+                    DELETE FROM public.operation_p
+                    WHERE item_id = %s
+                      AND source = 'ruoyi_bridge'
+                    """,
+                    (normalized_item_name,),
+                )
+            else:
+                cur.execute(
+                    """
+                    DELETE FROM public.operation_p
+                    WHERE item_id = %s
+                    """,
+                    (normalized_item_name,),
+                )
+            deleted_counts['operationPDeleted'] = cur.rowcount or 0
+
+        if (
+            delete_item_master
+            and normalized_item_name
+            and remote_item_columns
+            and 'name' in remote_item_columns
+        ):
+            if 'source' in remote_item_columns:
+                cur.execute(
+                    """
+                    DELETE FROM public.item
+                    WHERE name = %s
+                      AND source = 'ruoyi_bridge'
+                    """,
+                    (normalized_item_name,),
+                )
+            else:
+                cur.execute(
+                    """
+                    DELETE FROM public.item
+                    WHERE name = %s
+                    """,
+                    (normalized_item_name,),
+                )
+            deleted_counts['itemDeleted'] = cur.rowcount or 0
+
+    return deleted_counts
+
+
 def sync_by_order_id(local_conn, remote_conn, order_id: int, dry_run: bool = False) -> SyncResult:
     work_order = fetch_work_order_by_id(local_conn, order_id)
     if not work_order:
