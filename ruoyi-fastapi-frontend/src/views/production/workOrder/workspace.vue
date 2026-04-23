@@ -70,17 +70,19 @@
             class="workspace-candidate-table"
             ref="candidateTableRef"
             v-loading="candidateLoading"
-            :data="groupedCandidateList"
+            :data="candidateTreeRoots"
             height="100%"
             size="small"
             row-key="rowKey"
-            :tree-props="{ children: 'children' }"
+            lazy
+            :load="loadCandidateNode"
+            :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
             :indent="10"
             highlight-current-row
-            default-expand-all
             :empty-text="candidateLoading ? '加载中...' : '未查询到可分析的零件数据'"
             @selection-change="handleCandidateSelectionChange"
             @current-change="handleCurrentRowChange"
+            @expand-change="handleCandidateExpandChange"
           >
             <el-table-column type="selection" width="42" align="center" :selectable="candidateSelectable" />
             <el-table-column label="项目编号" align="center" width="124" show-overflow-tooltip>
@@ -103,7 +105,7 @@
                 <span>{{ scope.row.rowType === 'part' ? formatDisplayValue(scope.row.partName) : '' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="BOM项数" align="center" prop="bomCount" width="72" />
+            <el-table-column label="物料种类" align="center" prop="bomCount" width="72" />
             <el-table-column label="剩余数量" align="center" prop="remainingQuantity" width="78" />
             <el-table-column label="预计到货" align="center" width="118">
               <template #default="scope">
@@ -154,7 +156,7 @@
               <el-descriptions-item label="模具编号">{{ formatDisplayValue(focusedRow.moldNo) }}</el-descriptions-item>
               <el-descriptions-item label="零件编号">{{ formatDisplayValue(focusedRow.partNo) }}</el-descriptions-item>
               <el-descriptions-item label="零件名称">{{ formatDisplayValue(focusedRow.partName) }}</el-descriptions-item>
-              <el-descriptions-item label="BOM项数">{{ focusedRow.bomCount ?? 0 }}</el-descriptions-item>
+              <el-descriptions-item label="物料种类">{{ focusedRow.bomCount ?? 0 }}</el-descriptions-item>
               <el-descriptions-item label="总零件数">{{ focusedRow.totalPartCount ?? 1 }}</el-descriptions-item>
               <el-descriptions-item label="可生成零件">{{ focusedRow.selectablePartCount ?? (focusedRow.selectable ? 1 : 0) }}</el-descriptions-item>
               <el-descriptions-item label="阻塞零件">{{ focusedRow.blockedPartCount ?? (focusedRow.selectable ? 0 : 1) }}</el-descriptions-item>
@@ -300,12 +302,17 @@
 </template>
 
 <script setup name="WorkOrderWorkspace">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { generateWorkOrder, listWorkOrder, listWorkOrderCandidates } from '@/api/production/workOrder'
 import { listBom, getBomMoldSummaryReport, getBomPurchaseProgressReport } from '@/api/system/bom'
 import { getMaterialInbound, listMaterialInbound } from '@/api/material/inbound'
+import { loadViewState, markViewStateDirty, saveViewState } from '@/utils/viewStateCache'
+
+const VIEW_CACHE_KEY = 'production:workOrder:workspace'
+const WORK_ORDER_VIEW_CACHE_KEY = 'production:workOrder:index'
+const VIEW_CACHE_TTL = 2 * 60 * 1000
 
 const router = useRouter()
 const route = useRoute()
@@ -330,6 +337,61 @@ const detailBomSummaryList = ref([])
 const detailPurchaseProgressList = ref([])
 const detailRecentInboundList = ref([])
 let detailRequestKey = 0
+let skipNextFocusedDetailLoad = false
+const detailOverviewCache = new Map()
+const detailBomCache = new Map()
+const detailInboundCache = new Map()
+const candidateTreeChildrenCache = new Map()
+const candidateExpandedRowKeys = ref([])
+
+function buildRouteCandidateQuery() {
+  return {
+    moldNo: typeof route.query.moldNo === 'string' ? route.query.moldNo : '',
+    partNo: typeof route.query.partNo === 'string' ? route.query.partNo : '',
+    partName: typeof route.query.partName === 'string' ? route.query.partName : '',
+  }
+}
+
+function sameCandidateQuery(left = {}, right = {}) {
+  return ['moldNo', 'partNo', 'partName'].every((key) => (left?.[key] ?? '') === (right?.[key] ?? ''))
+}
+
+function persistViewState() {
+  saveViewState(VIEW_CACHE_KEY, {
+    candidateQuery: { ...candidateQuery.value },
+    candidateList: candidateList.value,
+    candidatePendingPoolTotal: candidatePendingPoolTotal.value,
+    focusedRowKey: focusedRow.value?.rowKey ?? '',
+    detailTab: detailTab.value,
+    detailBomList: detailBomList.value,
+    detailBomSummaryList: detailBomSummaryList.value,
+    detailPurchaseProgressList: detailPurchaseProgressList.value,
+    detailRecentInboundList: detailRecentInboundList.value,
+  })
+}
+
+function detailKeyOf(moldIds = []) {
+  return uniqueNumberList(moldIds).sort((left, right) => left - right).join(',')
+}
+
+async function restoreViewState(expectedQuery = buildRouteCandidateQuery()) {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  if (!cached || !sameCandidateQuery(cached.candidateQuery || {}, expectedQuery)) {
+    return false
+  }
+  candidateQuery.value = { ...buildRouteCandidateQuery(), ...(cached.candidateQuery || {}) }
+  candidateList.value = Array.isArray(cached.candidateList) ? cached.candidateList : []
+  candidatePendingPoolTotal.value = Number(cached.candidatePendingPoolTotal ?? 0)
+  detailTab.value = cached.detailTab || 'summary'
+  detailBomList.value = Array.isArray(cached.detailBomList) ? cached.detailBomList : []
+  detailBomSummaryList.value = Array.isArray(cached.detailBomSummaryList) ? cached.detailBomSummaryList : []
+  detailPurchaseProgressList.value = Array.isArray(cached.detailPurchaseProgressList) ? cached.detailPurchaseProgressList : []
+  detailRecentInboundList.value = Array.isArray(cached.detailRecentInboundList) ? cached.detailRecentInboundList : []
+  skipNextFocusedDetailLoad = true
+  focusedRow.value = cached.focusedRowKey ? { rowKey: cached.focusedRowKey } : null
+  await syncFocusedRow(candidateTreeRoots.value)
+  return true
+}
 
 function dataOf(res) {
   return res?.data ?? res?.result ?? res ?? []
@@ -486,7 +548,7 @@ const moldMetaMap = computed(() => {
   return map
 })
 
-const groupedCandidateList = computed(() => {
+const candidateHierarchy = computed(() => {
   const projectMap = new Map()
   candidateList.value.forEach((item, index) => {
     const projectKey = item.projectNo || `NO_PROJECT_${index}`
@@ -512,8 +574,13 @@ const groupedCandidateList = computed(() => {
       selectablePartCount: selectablePartIds.length,
       blockedPartCount: selectablePartIds.length ? 0 : 1,
       selectablePartIds,
+      hasChildren: false,
     }
   }
+
+  const projectRows = []
+  const moldRowsByProjectKey = new Map()
+  const partRowsByMoldRowKey = new Map()
 
   function buildMoldRow(projectKey, moldKey, items, moldIndex, projectIndex) {
     const partRows = items.map((item, partIndex) => createPartRow(item, projectKey, moldKey, `${moldIndex}_${partIndex}`))
@@ -543,29 +610,39 @@ const groupedCandidateList = computed(() => {
       selectablePartIds,
       selectable: selectablePartIds.length > 0,
       blockReason: summarizeGroupBlockReason(partRows),
-      children: partRows,
+      hasChildren: partRows.length > 0,
     }
   }
 
-  return Array.from(projectMap.entries()).map(([projectKey, moldMap], projectIndex) => {
+  Array.from(projectMap.entries()).forEach(([projectKey, moldMap], projectIndex) => {
     const moldEntries = Array.from(moldMap.entries())
     const [, firstMoldItems = []] = moldEntries[0] || []
     const [firstPart] = firstMoldItems
     if (!firstPart) {
-      return null
+      return
     }
 
     const moldRows = moldEntries.map(([moldKey, items], moldIndex) => buildMoldRow(projectKey, moldKey, items, moldIndex, projectIndex)).filter(Boolean)
+    moldRows.forEach((row, moldIndex) => {
+      const moldItems = moldEntries[moldIndex]?.[1] || []
+      partRowsByMoldRowKey.set(
+        row.rowKey,
+        moldItems.map((item, partIndex) => createPartRow(item, projectKey, moldEntries[moldIndex]?.[0], `${moldIndex}_${partIndex}`))
+      )
+    })
     const selectablePartIds = uniqueNumberList(moldRows.flatMap((item) => selectablePartIdsOf(item)))
     const totalPartCount = moldRows.reduce((sum, item) => sum + Number(item.totalPartCount || 0), 0)
     const blockedPartCount = Math.max(totalPartCount - selectablePartIds.length, 0)
-    const allPartRows = moldRows.flatMap((item) => item.children || [])
+    const allPartRows = moldRows.flatMap((item) => partRowsByMoldRowKey.get(item.rowKey) || [])
+    const projectRowKey = `PROJECT_${projectKey}_${projectIndex}`
 
-    return {
-      rowKey: `PROJECT_${projectKey}_${projectIndex}`,
+    moldRowsByProjectKey.set(projectRowKey, moldRows)
+    projectRows.push({
+      rowKey: projectRowKey,
       rowType: 'project',
       displayProjectNo: firstPart.projectNo || '',
       projectNo: firstPart.projectNo,
+      moldIds: uniqueNumberList(moldRows.map((item) => item.moldId)),
       moldId: undefined,
       moldNo: '',
       moldName: '',
@@ -581,10 +658,18 @@ const groupedCandidateList = computed(() => {
       selectablePartIds,
       selectable: selectablePartIds.length > 0,
       blockReason: summarizeGroupBlockReason(allPartRows),
-      children: moldRows,
-    }
-  }).filter(Boolean)
+      hasChildren: moldRows.length > 0,
+    })
+  })
+
+  return {
+    projectRows,
+    moldRowsByProjectKey,
+    partRowsByMoldRowKey,
+  }
 })
+
+const candidateTreeRoots = computed(() => candidateHierarchy.value.projectRows)
 
 const candidateSelectableCount = computed(() => candidateList.value.filter((item) => item.selectable).length)
 const candidateBlockedCount = computed(() => candidateList.value.filter((item) => !item.selectable).length)
@@ -643,13 +728,14 @@ const focusedMoldIds = computed(() => {
     return []
   }
   if (row.rowType === 'project') {
-    return uniqueNumberList((row.children || []).map((item) => item.moldId))
+    return uniqueNumberList(row.moldIds || [])
   }
   if (row.moldId) {
     return [Number(row.moldId)]
   }
   return []
 })
+const focusedDetailKey = computed(() => detailKeyOf(focusedMoldIds.value))
 const focusedPartId = computed(() => {
   if (focusedRow.value?.rowType !== 'part' || !focusedRow.value?.partId) {
     return undefined
@@ -874,6 +960,55 @@ const detailOverviewCards = computed(() => [
   },
 ])
 
+function resetCandidateTreeState() {
+  candidateTreeChildrenCache.clear()
+  candidateExpandedRowKeys.value = []
+}
+
+function isCandidateRowExpanded(rowKey) {
+  return candidateExpandedRowKeys.value.includes(rowKey)
+}
+
+function getCandidateLoadedChildren(rowKey) {
+  return candidateTreeChildrenCache.get(rowKey) || []
+}
+
+function loadCandidateNode(row, treeNode, resolve) {
+  let children = []
+  if (row.rowType === 'project') {
+    children = candidateHierarchy.value.moldRowsByProjectKey.get(row.rowKey) || []
+  } else if (row.rowType === 'mold') {
+    children = candidateHierarchy.value.partRowsByMoldRowKey.get(row.rowKey) || []
+  }
+  candidateTreeChildrenCache.set(row.rowKey, children)
+  resolve(children)
+}
+
+function handleCandidateExpandChange(row, expandedRows) {
+  const rowKey = row?.rowKey
+  if (!rowKey) {
+    return
+  }
+  const expanded = Array.isArray(expandedRows)
+    ? expandedRows.some((item) => item?.rowKey === rowKey)
+    : !!expandedRows
+  if (expanded) {
+    if (!candidateExpandedRowKeys.value.includes(rowKey)) {
+      candidateExpandedRowKeys.value = [...candidateExpandedRowKeys.value, rowKey]
+    }
+    return
+  }
+  candidateExpandedRowKeys.value = candidateExpandedRowKeys.value.filter((item) => item !== rowKey)
+  nextTick(() => {
+    const visibleRow = flattenVisibleCandidateRows(candidateTreeRoots.value).find((item) => item.rowKey === focusedRow.value?.rowKey)
+    if (visibleRow || !row) {
+      return
+    }
+    focusedRow.value = row
+    candidateTableRef.value?.setCurrentRow?.(row)
+  })
+}
+
 function candidateSelectable(row) {
   if (row.rowType === 'part') {
     return !!row.partId && !!row.selectable
@@ -1002,34 +1137,119 @@ async function loadRecentInboundRecords(moldIds) {
   return rows.sort((a, b) => new Date(b.inboundDate || 0).getTime() - new Date(a.inboundDate || 0).getTime())
 }
 
+function applyEmptyFocusedDetails() {
+  detailBomList.value = []
+  detailBomSummaryList.value = []
+  detailPurchaseProgressList.value = []
+  detailRecentInboundList.value = []
+}
+
+function applyFocusedOverview(payload = {}) {
+  detailBomSummaryList.value = Array.isArray(payload.bomSummaryRows) ? payload.bomSummaryRows : []
+  detailPurchaseProgressList.value = Array.isArray(payload.purchaseRows) ? payload.purchaseRows : []
+}
+
+async function ensureFocusedOverviewLoaded(moldIds, requestKey) {
+  const cacheKey = detailKeyOf(moldIds)
+  const cached = detailOverviewCache.get(cacheKey)
+  if (cached) {
+    if (requestKey === detailRequestKey) {
+      applyFocusedOverview(cached)
+    }
+    return
+  }
+
+  const [bomSummaryRows, purchaseRows] = await Promise.all([
+    loadMultiMoldRows(moldIds, (moldId) => getBomMoldSummaryReport({ moldId }), (response) => dataOf(response) || []),
+    loadMultiMoldRows(moldIds, (moldId) => getBomPurchaseProgressReport({ moldId }), (response) => dataOf(response) || []),
+  ])
+  const payload = { bomSummaryRows, purchaseRows }
+  detailOverviewCache.set(cacheKey, payload)
+  if (requestKey === detailRequestKey) {
+    applyFocusedOverview(payload)
+  }
+}
+
+async function ensureFocusedBomLoaded(moldIds, requestKey) {
+  const cacheKey = detailKeyOf(moldIds)
+  const cached = detailBomCache.get(cacheKey)
+  if (cached) {
+    if (requestKey === detailRequestKey) {
+      detailBomList.value = cached
+    }
+    return
+  }
+
+  const bomRows = await loadMultiMoldRows(moldIds, (moldId) => listBom({ moldId }), rowsOf)
+  detailBomCache.set(cacheKey, bomRows)
+  if (requestKey === detailRequestKey) {
+    detailBomList.value = bomRows
+  }
+}
+
+async function ensureFocusedInboundLoaded(moldIds, requestKey) {
+  const cacheKey = detailKeyOf(moldIds)
+  const cached = detailInboundCache.get(cacheKey)
+  if (cached) {
+    if (requestKey === detailRequestKey) {
+      detailRecentInboundList.value = cached
+    }
+    return
+  }
+
+  const inboundRows = await loadRecentInboundRecords(moldIds)
+  detailInboundCache.set(cacheKey, inboundRows)
+  if (requestKey === detailRequestKey) {
+    detailRecentInboundList.value = inboundRows
+  }
+}
+
 async function loadFocusedDetails() {
   const moldIds = focusedMoldIds.value
   const requestKey = ++detailRequestKey
   if (!moldIds.length) {
-    detailBomList.value = []
-    detailBomSummaryList.value = []
-    detailPurchaseProgressList.value = []
-    detailRecentInboundList.value = []
+    applyEmptyFocusedDetails()
     return
   }
 
   detailLoading.value = true
   try {
-    const [bomRows, bomSummaryRows, purchaseRows, inboundRows] = await Promise.all([
-      loadMultiMoldRows(moldIds, (moldId) => listBom({ moldId }), rowsOf),
-      loadMultiMoldRows(moldIds, (moldId) => getBomMoldSummaryReport({ moldId }), (response) => dataOf(response) || []),
-      loadMultiMoldRows(moldIds, (moldId) => getBomPurchaseProgressReport({ moldId }), (response) => dataOf(response) || []),
-      loadRecentInboundRecords(moldIds),
-    ])
+    const cacheKey = detailKeyOf(moldIds)
+    const cachedBomRows = detailBomCache.get(cacheKey)
+    const cachedInboundRows = detailInboundCache.get(cacheKey)
 
+    if (cachedBomRows) {
+      detailBomList.value = cachedBomRows
+    } else if (detailTab.value !== 'bom') {
+      detailBomList.value = []
+    }
+
+    if (cachedInboundRows) {
+      detailRecentInboundList.value = cachedInboundRows
+    } else if (detailTab.value !== 'inbound') {
+      detailRecentInboundList.value = []
+    }
+
+    await ensureFocusedOverviewLoaded(moldIds, requestKey)
     if (requestKey !== detailRequestKey) {
       return
     }
 
-    detailBomList.value = bomRows
-    detailBomSummaryList.value = bomSummaryRows
-    detailPurchaseProgressList.value = purchaseRows
-    detailRecentInboundList.value = inboundRows
+    if (detailTab.value === 'bom') {
+      await ensureFocusedBomLoaded(moldIds, requestKey)
+    }
+    if (requestKey !== detailRequestKey) {
+      return
+    }
+
+    if (detailTab.value === 'inbound') {
+      await ensureFocusedInboundLoaded(moldIds, requestKey)
+    }
+    if (requestKey !== detailRequestKey) {
+      return
+    }
+
+    persistViewState()
   } finally {
     if (requestKey === detailRequestKey) {
       detailLoading.value = false
@@ -1044,19 +1264,23 @@ async function syncFocusedRow(rows) {
   }
   const currentKey = focusedRow.value?.rowKey
   const nextRow = currentKey
-    ? flattenGroupedRows(rows).find((item) => item.rowKey === currentKey) || rows[0]
+    ? flattenVisibleCandidateRows(rows).find((item) => item.rowKey === currentKey) || rows[0]
     : rows[0]
   focusedRow.value = nextRow
   await nextTick()
   candidateTableRef.value?.setCurrentRow?.(nextRow)
 }
 
-function flattenGroupedRows(rows = []) {
+function flattenVisibleCandidateRows(rows = []) {
   const result = []
   rows.forEach((item) => {
     result.push(item)
-    if (Array.isArray(item.children) && item.children.length) {
-      result.push(...flattenGroupedRows(item.children))
+    if (!isCandidateRowExpanded(item.rowKey)) {
+      return
+    }
+    const children = getCandidateLoadedChildren(item.rowKey)
+    if (children.length) {
+      result.push(...flattenVisibleCandidateRows(children))
     }
   })
   return result
@@ -1080,7 +1304,9 @@ async function getCandidateList() {
     ])
     candidateList.value = dataOf(candidateResponse) || []
     candidatePendingPoolTotal.value = Number(workOrderResponse?.total ?? 0)
-    await syncFocusedRow(groupedCandidateList.value)
+    resetCandidateTreeState()
+    await syncFocusedRow(candidateTreeRoots.value)
+    persistViewState()
   } finally {
     candidateLoading.value = false
   }
@@ -1093,14 +1319,6 @@ function resetCandidateQuery() {
     partName: ''
   }
   getCandidateList()
-}
-
-function applyRouteQuery() {
-  candidateQuery.value = {
-    moldNo: typeof route.query.moldNo === 'string' ? route.query.moldNo : '',
-    partNo: typeof route.query.partNo === 'string' ? route.query.partNo : '',
-    partName: typeof route.query.partName === 'string' ? route.query.partName : '',
-  }
 }
 
 async function submitGenerate() {
@@ -1118,6 +1336,7 @@ async function submitGenerate() {
     const generatedWorkOrderCount = Number(response?.data?.generatedWorkOrderCount || 0)
     const partialGeneratedPartCount = Number(response?.data?.partialGeneratedPartCount || 0)
     const skippedPartCount = Number(response?.data?.skippedPartCount || 0)
+    const remoteSync = response?.data?.remoteSync || {}
     let successText = `生成成功，共生成 ${generatedWorkOrderCount} 张工单`
     if (partialGeneratedPartCount > 0) {
       successText += `，部分齐套零件 ${partialGeneratedPartCount} 个`
@@ -1125,7 +1344,18 @@ async function submitGenerate() {
     if (skippedPartCount > 0) {
       successText += `，未生成零件 ${skippedPartCount} 个`
     }
-    ElMessage.success(successText)
+    if (remoteSync?.enabled === false && remoteSync?.message) {
+      ElMessage.warning(`${successText}；${remoteSync.message}`)
+    } else if (remoteSync?.attemptedCount > 0 && remoteSync?.message) {
+      if (remoteSync?.success) {
+        ElMessage.success(`${successText}；${remoteSync.message}`)
+      } else {
+        ElMessage.warning(`${successText}；${remoteSync.message}`)
+      }
+    } else {
+      ElMessage.success(successText)
+    }
+    markViewStateDirty(WORK_ORDER_VIEW_CACHE_KEY)
     await getCandidateList()
     await loadFocusedDetails()
   } finally {
@@ -1152,21 +1382,59 @@ function goBack() {
 }
 
 watch(
-  () => groupedCandidateList.value,
+  () => candidateTreeRoots.value,
   (rows) => {
     syncFocusedRow(rows)
   }
 )
 
 watch(
-  () => focusedRow.value?.rowKey,
+  () => focusedDetailKey.value,
   () => {
+    if (skipNextFocusedDetailLoad) {
+      skipNextFocusedDetailLoad = false
+      return
+    }
+    loadFocusedDetails()
+  }
+)
+
+watch(
+  () => detailTab.value,
+  () => {
+    if (!focusedDetailKey.value) {
+      return
+    }
     loadFocusedDetails()
   }
 )
 
 onMounted(async () => {
-  applyRouteQuery()
+  const nextQuery = buildRouteCandidateQuery()
+  candidateQuery.value = nextQuery
+  if (await restoreViewState(nextQuery)) {
+    candidateLoading.value = false
+    detailLoading.value = false
+    return
+  }
+  await getCandidateList()
+})
+
+onActivated(async () => {
+  const nextQuery = buildRouteCandidateQuery()
+  if (sameCandidateQuery(nextQuery, candidateQuery.value)) {
+    const hasFreshCache = !!loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+    if (!hasFreshCache && !candidateLoading.value) {
+      await getCandidateList()
+    }
+    return
+  }
+  candidateQuery.value = nextQuery
+  if (await restoreViewState(nextQuery)) {
+    candidateLoading.value = false
+    detailLoading.value = false
+    return
+  }
   await getCandidateList()
 })
 </script>

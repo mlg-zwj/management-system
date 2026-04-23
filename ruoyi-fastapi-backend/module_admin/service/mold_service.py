@@ -22,6 +22,7 @@ from module_admin.service.part_service import PartService
 
 class MoldService:
     ZIP_MOLD_NO_PATTERN = re.compile(r'(M[^-\\\/]+-P\d+)', re.IGNORECASE)
+    STANDARD_JSON_DIR_NAME = 'JSON数据_Enriched'
 
     @classmethod
     async def get_mold_list_services(
@@ -75,12 +76,12 @@ class MoldService:
             persisted_root = output_root / workspace_root.name
             cls._merge_directory_tree(workspace_root, persisted_root)
 
-            json_root = persisted_root / '06_CAM' / 'Engineering_Order_Data' / 'JSON数据_Enriched'
+            json_root = cls._resolve_json_root(persisted_root)
             sheet_root = persisted_root / '07_Output' / 'Engineering_Sheets'
             nc_root = persisted_root / '07_Output' / 'NC_Code'
 
-            if not json_root.exists():
-                raise ServiceException('ZIP 中未找到 JSON数据_Enriched 目录，无法批量导入零件')
+            if json_root is None or not json_root.exists():
+                raise ServiceException(cls._build_missing_json_root_message(persisted_root))
 
             mold_snapshot, mold_action = await cls._upsert_import_mold(
                 db,
@@ -91,7 +92,7 @@ class MoldService:
 
             json_files = cls._collect_json_files(json_root)
             if not json_files:
-                raise ServiceException('JSON数据_Enriched 目录下未找到 JSON 文件')
+                raise ServiceException(f'{json_root.name} 目录下未找到 JSON 文件')
 
             created_part_count = 0
             updated_part_count = 0
@@ -405,7 +406,9 @@ class MoldService:
         mold_no = cls._extract_mold_no_from_text(workspace_root.name)
         if mold_no:
             return mold_no
-        json_root = workspace_root / '06_CAM' / 'Engineering_Order_Data' / 'JSON数据_Enriched'
+        json_root = cls._resolve_json_root(workspace_root)
+        if json_root is None:
+            return None
         for json_file in cls._collect_json_files(json_root):
             try:
                 _, parsed_mold_no = PartService._parse_json_filename(json_file.name)
@@ -420,6 +423,88 @@ class MoldService:
         normalized = str(text or '').strip()
         matched = cls.ZIP_MOLD_NO_PATTERN.search(normalized)
         return matched.group(1).upper() if matched else None
+
+    @classmethod
+    def _resolve_json_root(cls, workspace_root: Path) -> Path | None:
+        engineering_root = workspace_root / '06_CAM' / 'Engineering_Order_Data'
+        if not engineering_root.exists() or not engineering_root.is_dir():
+            return None
+
+        direct_candidates: list[tuple] = []
+        for child in engineering_root.iterdir():
+            if not child.is_dir():
+                continue
+            json_count = cls._count_json_files(child)
+            normalized_name = cls._normalize_path_name(child.name)
+            if json_count <= 0 and not normalized_name.startswith('json') and 'enriched' not in normalized_name:
+                continue
+            direct_candidates.append(
+                (
+                    0 if json_count > 0 else 1,
+                    0 if child.name == cls.STANDARD_JSON_DIR_NAME else 1,
+                    0 if normalized_name.startswith('json') else 1,
+                    0 if 'enriched' in normalized_name else 1,
+                    -json_count,
+                    len(child.name),
+                    str(child),
+                    child,
+                )
+            )
+
+        if direct_candidates:
+            return sorted(direct_candidates)[0][-1]
+
+        nested_candidates: list[tuple] = []
+        for child in engineering_root.rglob('*'):
+            if not child.is_dir():
+                continue
+            json_count = cls._count_json_files(child)
+            if json_count <= 0:
+                continue
+            normalized_name = cls._normalize_path_name(child.name)
+            nested_candidates.append(
+                (
+                    0 if child.name == cls.STANDARD_JSON_DIR_NAME else 1,
+                    0 if child.parent == engineering_root else 1,
+                    0 if normalized_name.startswith('json') else 1,
+                    0 if 'enriched' in normalized_name else 1,
+                    -json_count,
+                    len(child.parts),
+                    str(child),
+                    child,
+                )
+            )
+
+        if nested_candidates:
+            return sorted(nested_candidates)[0][-1]
+        return None
+
+    @classmethod
+    def _build_missing_json_root_message(cls, workspace_root: Path) -> str:
+        engineering_root = workspace_root / '06_CAM' / 'Engineering_Order_Data'
+        if not engineering_root.exists() or not engineering_root.is_dir():
+            return 'ZIP 中未找到 06_CAM/Engineering_Order_Data 目录，无法批量导入零件'
+
+        child_dirs = sorted(child.name for child in engineering_root.iterdir() if child.is_dir())
+        if not child_dirs:
+            return 'ZIP 中未找到可导入的 JSON Enriched 目录，Engineering_Order_Data 下没有子目录'
+
+        preview = '、'.join(child_dirs[:5])
+        suffix = ' 等' if len(child_dirs) > 5 else ''
+        return (
+            'ZIP 中未找到可导入的 JSON Enriched 目录，'
+            f'Engineering_Order_Data 下现有目录: {preview}{suffix}'
+        )
+
+    @classmethod
+    def _normalize_path_name(cls, name: str | None) -> str:
+        return re.sub(r'[^a-z0-9]+', '', str(name or '').lower())
+
+    @classmethod
+    def _count_json_files(cls, root: Path) -> int:
+        if not root.exists() or not root.is_dir():
+            return 0
+        return sum(1 for path in root.rglob('*.json') if path.is_file())
 
     @classmethod
     def _merge_directory_tree(cls, source_root: Path, target_root: Path) -> None:

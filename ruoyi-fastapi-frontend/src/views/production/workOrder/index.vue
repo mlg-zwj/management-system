@@ -275,7 +275,7 @@
             <span v-else>{{ scope.row.rowType === 'part' ? '--' : '' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="BOM项数" align="center" prop="bomCount" width="72" />
+        <el-table-column label="物料种类" align="center" prop="bomCount" width="72" />
         <el-table-column label="工艺路线" align="center" prop="processName" width="96" show-overflow-tooltip>
           <template #default="scope">
             <el-tooltip v-if="scope.row.rowType === 'part' && scope.row.processName" :content="scope.row.processName" placement="top">
@@ -497,6 +497,10 @@ import { analyzeWorkOrderDesignImpact, createReworkWorkOrder, delWorkOrder, gene
 import { addWorkReport } from '@/api/production/workReport'
 import { getMold } from '@/api/system/mold'
 import { parseTime } from '@/utils/ruoyi'
+import { isViewStateDirty, loadViewState, saveViewState } from '@/utils/viewStateCache'
+
+const VIEW_CACHE_KEY = 'production:workOrder:index'
+const VIEW_CACHE_TTL = 2 * 60 * 1000
 
 const { proxy } = getCurrentInstance()
 const router = useRouter()
@@ -1007,20 +1011,71 @@ const data = reactive({
 
 const { queryParams, candidateQuery, form, reportForm, impactForm, rescheduleForm, reworkForm, rules, reportRules, impactRules, rescheduleRules, reworkRules } = toRefs(data)
 
+function sameCandidateQuery(left = {}, right = {}) {
+  return ['moldNo', 'partNo', 'partName'].every((key) => (left?.[key] ?? undefined) === (right?.[key] ?? undefined))
+}
+
+function hasUsableCandidateCache(cached) {
+  if (!cached || !Array.isArray(cached.candidateList)) {
+    return false
+  }
+  if (cached.candidateList.length > 0) {
+    return true
+  }
+  const hasActiveQuery = ['moldNo', 'partNo', 'partName'].some((key) => {
+    const value = cached.candidateQuery?.[key]
+    return value !== undefined && value !== null && value !== ''
+  })
+  return hasActiveQuery
+}
+
+function restoreViewState() {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  if (!cached) {
+    return false
+  }
+  Object.assign(queryParams.value, cached.queryParams || {})
+  Object.assign(candidateQuery.value, cached.candidateQuery || {})
+  workOrderList.value = Array.isArray(cached.workOrderList) ? cached.workOrderList : []
+  total.value = Number(cached.total ?? 0)
+  summary.value = cached.summary || {}
+  execution.value = cached.execution || {}
+  abnormal.value = cached.abnormal || {}
+  bomOverview.value = cached.bomOverview || {}
+  candidateList.value = Array.isArray(cached.candidateList) ? cached.candidateList : []
+  candidatePendingPoolTotal.value = Number(cached.candidatePendingPoolTotal ?? 0)
+  return true
+}
+
+function persistViewState() {
+  saveViewState(VIEW_CACHE_KEY, {
+    queryParams: { ...queryParams.value },
+    candidateQuery: { ...candidateQuery.value },
+    workOrderList: workOrderList.value,
+    total: total.value,
+    summary: summary.value,
+    execution: execution.value,
+    abnormal: abnormal.value,
+    bomOverview: bomOverview.value,
+    candidateList: candidateList.value,
+    candidatePendingPoolTotal: candidatePendingPoolTotal.value,
+  })
+}
+
 function getList() {
   loading.value = true
-  listWorkOrder(queryParams.value).then((response) => {
+  return listWorkOrder(queryParams.value).then((response) => {
     workOrderList.value = response.rows || []
     total.value = response.total || 0
-    loading.value = false
-  }).catch(() => {
+    persistViewState()
+  }).finally(() => {
     loading.value = false
   })
 }
 
 function loadWorkOrderBoard() {
   boardLoading.value = true
-  Promise.all([
+  return Promise.all([
     getWorkOrderOverview({ periodType: 'month' }),
     getWorkOrderBomOverview(),
   ]).then(([overviewResponse, bomResponse]) => {
@@ -1029,15 +1084,17 @@ function loadWorkOrderBoard() {
     execution.value = overviewData.execution || {}
     abnormal.value = overviewData.abnormal || {}
     bomOverview.value = bomResponse.data || {}
-    boardLoading.value = false
-  }).catch(() => {
+    persistViewState()
+  }).finally(() => {
     boardLoading.value = false
   })
 }
 
 function refreshWorkOrderPage() {
-  loadWorkOrderBoard()
-  getList()
+  return Promise.all([
+    loadWorkOrderBoard(),
+    getList()
+  ])
 }
 
 function getCandidateList() {
@@ -1045,13 +1102,10 @@ function getCandidateList() {
   candidateIds.value = []
   candidateTargets.value = []
   candidatePendingPoolTotal.value = 0
-  listWorkOrderCandidates(candidateQuery.value).then((response) => {
+  const candidateRequest = listWorkOrderCandidates(candidateQuery.value).then((response) => {
     candidateList.value = response.data || []
-    candidateLoading.value = false
-  }).catch(() => {
-    candidateLoading.value = false
   })
-  listWorkOrder({
+  const pendingRequest = listWorkOrder({
     pageNum: 1,
     pageSize: 1,
     moldNo: candidateQuery.value.moldNo,
@@ -1062,6 +1116,26 @@ function getCandidateList() {
   }).catch(() => {
     candidatePendingPoolTotal.value = 0
   })
+  return Promise.all([candidateRequest, pendingRequest]).then(() => {
+    persistViewState()
+  }).finally(() => {
+    candidateLoading.value = false
+  })
+}
+
+function ensureCandidateListLoaded(force = false) {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  if (
+    !force &&
+    cached &&
+    sameCandidateQuery(cached.candidateQuery || {}, candidateQuery.value) &&
+    hasUsableCandidateCache(cached)
+  ) {
+    candidateList.value = cached.candidateList
+    candidatePendingPoolTotal.value = Number(cached.candidatePendingPoolTotal ?? 0)
+    return Promise.resolve()
+  }
+  return getCandidateList()
 }
 
 function handleQuery() {
@@ -1121,7 +1195,7 @@ function openGenerateDialog() {
   candidateIds.value = []
   candidateTargets.value = []
   generateOpen.value = true
-  getCandidateList()
+  ensureCandidateListLoaded()
 }
 
 function openGenerateWorkspace() {
@@ -1599,7 +1673,11 @@ function submitRework() {
 }
 
 onMounted(() => {
-  applyDefaultQuery()
+  if (restoreViewState()) {
+    loading.value = false
+    boardLoading.value = false
+    return
+  }
   refreshWorkOrderPage()
 })
 
@@ -1629,8 +1707,10 @@ onActivated(() => {
     skipInitialActivated = false
     return
   }
-  applyDefaultQuery()
-  refreshWorkOrderPage()
+  const hasFreshCache = !!loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  if (isViewStateDirty(VIEW_CACHE_KEY) || !hasFreshCache) {
+    refreshWorkOrderPage()
+  }
 })
 </script>
 

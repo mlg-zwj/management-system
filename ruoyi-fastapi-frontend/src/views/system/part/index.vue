@@ -282,6 +282,10 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { addPart, delPart, getPart, importPartJson, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
 import { listProcess } from "@/api/system/process";
+import { loadViewState, saveViewState } from "@/utils/viewStateCache";
+
+const VIEW_CACHE_KEY = "system:part:index";
+const VIEW_CACHE_TTL = 2 * 60 * 1000;
 
 const queryRef = ref();
 const partRef = ref();
@@ -457,12 +461,35 @@ function handleProcessChange(value) {
   }
 }
 
+function restoreViewState() {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL });
+  if (!cached) {
+    return false;
+  }
+  queryParams.value = {
+    ...newQuery(),
+    ...(cached.queryParams || {}),
+  };
+  partList.value = Array.isArray(cached.partList) ? cached.partList : [];
+  total.value = Number(cached.total ?? 0);
+  return true;
+}
+
+function persistViewState() {
+  saveViewState(VIEW_CACHE_KEY, {
+    queryParams: { ...queryParams.value },
+    partList: partList.value,
+    total: total.value,
+  });
+}
+
 async function getList() {
   loading.value = true;
   try {
     const res = await listPart(queryParams.value);
     partList.value = (res?.rows ?? []).map((item) => normalize(item));
     total.value = res?.total ?? 0;
+    persistViewState();
   } finally {
     loading.value = false;
   }
@@ -712,7 +739,11 @@ function submitImport() {
 }
 
 onMounted(async () => {
-  await getList();
+  if (!restoreViewState()) {
+    await getList();
+  } else {
+    loading.value = false;
+  }
   const editId = route.query.editId ? String(route.query.editId) : undefined;
   if (editId) {
     await handleUpdate({ id: editId });

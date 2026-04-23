@@ -344,6 +344,10 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { addMold, delMold, getMold, importMoldZip, listMold, updateMold } from "@/api/system/mold";
 import { listProject } from "@/api/system/project";
 import { parseTime } from "@/utils/ruoyi";
+import { loadViewState, saveViewState } from "@/utils/viewStateCache";
+
+const VIEW_CACHE_KEY = "system:mold:index";
+const VIEW_CACHE_TTL = 2 * 60 * 1000;
 
 const { proxy } = getCurrentInstance();
 
@@ -351,7 +355,7 @@ const moldList = ref([]);
 const projectOptions = ref([]);
 const open = ref(false);
 const importOpen = ref(false);
-const loading = ref(true);
+const loading = ref(false);
 const importLoading = ref(false);
 const showSearch = ref(true);
 const ids = ref([]);
@@ -451,12 +455,37 @@ function newImportForm() {
 //     loading.value = false;
 //   });
 // }
+function restoreViewState() {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL });
+  if (!cached) {
+    return false;
+  }
+  queryParams.value = {
+    ...newQuery(),
+    ...(cached.queryParams || {}),
+  };
+  moldList.value = Array.isArray(cached.moldList) ? cached.moldList : [];
+  total.value = Number(cached.total ?? 0);
+  projectOptions.value = Array.isArray(cached.projectOptions) ? cached.projectOptions : [];
+  return true;
+}
+
+function persistViewState() {
+  saveViewState(VIEW_CACHE_KEY, {
+    queryParams: { ...queryParams.value },
+    moldList: moldList.value,
+    total: total.value,
+    projectOptions: projectOptions.value,
+  });
+}
+
 async function getList() {
   loading.value = true;
   try {
     const res = await listMold(queryParams.value);
     moldList.value = res?.rows ?? [];
     total.value = res?.total ?? 0;
+    persistViewState();
   } finally {
     loading.value = false;
   }
@@ -717,8 +746,13 @@ function handleLaunchDesignChange() {
 }
 
 async function loadProjectOptions() {
+  if (projectOptions.value.length > 0) {
+    return projectOptions.value;
+  }
   const res = await listProject({ pageNum: 1, pageSize: 1000 });
   projectOptions.value = res?.rows ?? [];
+  persistViewState();
+  return projectOptions.value;
 }
 
 function resetForm() {
@@ -895,15 +929,16 @@ async function submitImport() {
 }
 
 /** 查询项目选项 */
-function getProjectOptions() {
-  listProject({ pageSize: 1000 }).then(response => {
-    projectOptions.value = response.rows;
-  });
-}
+const hasInitialCache = restoreViewState();
 
-getProjectOptions();
-
-onMounted(getList);
+onMounted(() => {
+  if (!hasInitialCache) {
+    getList();
+  }
+  if (!projectOptions.value.length) {
+    loadProjectOptions();
+  }
+});
 </script>
 
 <style scoped>
