@@ -23,8 +23,8 @@ class PurchaseRequestService:
 
     PROCUREMENT_META_LABELS = {
         'hardware_standard': '五金',
-        'steel_plate': '钢料/板材',
-        'auxiliary': '辅材',
+        'steel_plate': '钢料',
+        'auxiliary': '辅料',
         'project_custom': '项目非标',
         'outsource_supply': '委外供料',
     }

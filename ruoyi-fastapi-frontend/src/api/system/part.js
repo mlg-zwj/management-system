@@ -25,7 +25,7 @@ export function getPartProcessOperations(partId) {
   })
 }
 
-// 查询零件关联的物料需求
+// 查询零件关联的钢料需求
 export function listMaterialRequirementByPart(partId) {
   return request({
     url: '/system/materialRequirement/part/' + partId,

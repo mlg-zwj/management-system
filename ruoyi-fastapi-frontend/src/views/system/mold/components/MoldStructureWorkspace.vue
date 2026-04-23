@@ -194,6 +194,9 @@
                 <el-button link size="small" type="primary" @click="$emit('shared-detail', selectedSharedRequirement)">
                   共料视图
                 </el-button>
+                <el-button link size="small" type="warning" @click="$emit('mold-generate-plate-purchase')">
+                  钢料采购
+                </el-button>
                 <el-tag type="primary" size="small">共料板</el-tag>
               </div>
             </div>
@@ -216,8 +219,8 @@
               <div class="status-card__meta">齐套率：{{ latestMaterialCheckRate }}%</div>
               <div class="status-card__actions status-card__actions--material">
                 <el-button size="small" type="primary" @click="$emit('mold-material-check')">执行检查</el-button>
-                <el-button size="small" type="success" @click="$emit('bom-generate-purchase')">生成物料采购</el-button>
-                <el-button size="small" type="warning" @click="$emit('mold-generate-plate-purchase')">生成板料采购</el-button>
+                <el-button size="small" type="success" @click="$emit('bom-generate-purchase')">生成BOM物料采购</el-button>
+                <el-button size="small" type="warning" @click="$emit('mold-generate-plate-purchase')">进入钢料采购</el-button>
                 <el-button size="small" @click="$emit('mold-material-history')">查看记录</el-button>
               </div>
             </div>
@@ -525,7 +528,7 @@ const selectedBomGuide = computed(() => {
     return {
       tagType: 'success',
       tagLabel: '已满足',
-      description: '当前物料需求已满足，建议核对库存、到货和分配数据是否一致。',
+      description: '当前五金/辅料需求已满足，建议核对库存、到货和分配数据是否一致。',
     }
   }
   if (inboundQuantity > 0 && allocatedQuantity <= 0) {
@@ -681,7 +684,7 @@ const selectedSummary = computed(() => {
   }
   return {
     title: props.mold?.moldName || props.mold?.moldNo || '模具节点',
-    desc: `零件 ${props.partList.length} / 物料 ${props.bomList.length} / 板料 ${props.sharedRequirementList.length}`,
+    desc: `零件 ${props.partList.length} / BOM物料 ${props.bomList.length} / 钢料需求 ${props.sharedRequirementList.length}`,
   }
 })
 

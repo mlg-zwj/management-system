@@ -29,7 +29,7 @@
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
         <el-button
-          v-if="activeTab === 'detail'"
+          v-if="activeTab === 'demand'"
           type="primary"
           plain
           icon="Plus"
@@ -41,7 +41,7 @@
       </el-col>
       <el-col :span="1.5">
         <el-button
-          v-if="activeTab === 'detail'"
+          v-if="activeTab === 'demand'"
           type="success"
           plain
           icon="Edit"
@@ -54,7 +54,7 @@
       </el-col>
       <el-col :span="1.5">
         <el-button
-          v-if="activeTab === 'detail'"
+          v-if="activeTab === 'demand'"
           type="danger"
           plain
           icon="Delete"
@@ -82,8 +82,7 @@
         <div class="card-header">
           <span>业务视图</span>
           <el-radio-group v-model="activeTab" @change="handleTabChange">
-            <el-radio-button label="detail">物料需求视图</el-radio-button>
-            <el-radio-button label="sharedRequirement">板料需求视图</el-radio-button>
+            <el-radio-button label="demand">物料需求视图</el-radio-button>
             <el-radio-button label="moldSummary">按模具汇总</el-radio-button>
             <el-radio-button label="materialSummary">按物料汇总</el-radio-button>
             <el-radio-button label="purchaseProgress">采购进度</el-radio-button>
@@ -93,27 +92,40 @@
       </template>
 
       <el-table
-        v-if="activeTab === 'detail'"
+        v-if="activeTab === 'demand'"
         v-loading="loading"
-        :data="detailRows"
+        :data="materialDemandRows"
         border
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="55" align="center" />
-        <el-table-column label="BOM编号" align="center" prop="bomNo" min-width="140" />
+        <el-table-column type="selection" width="55" align="center" :selectable="isDemandRowSelectable" />
+        <el-table-column label="需求类型" align="center" prop="demandTypeLabel" width="110" />
         <el-table-column label="模具" align="center" prop="moldName" min-width="140" show-overflow-tooltip />
-        <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
-        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" show-overflow-tooltip />
-        <el-table-column label="物料名称" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
-        <el-table-column label="规格型号" align="center" prop="specification" min-width="160" show-overflow-tooltip />
-        <el-table-column label="需求量" align="center" prop="quantity" width="90" />
-        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
-        <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90">
+        <el-table-column label="零件编号" align="center" prop="partNo" min-width="140" show-overflow-tooltip />
+        <el-table-column label="零件名称" align="center" prop="partName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="物料种类" align="center" prop="materialCategoryLabel" width="110" />
+        <el-table-column label="物料/材质" align="center" prop="materialDisplay" min-width="160" show-overflow-tooltip />
+        <el-table-column label="规格/尺寸" align="center" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
-            <span :class="row.shortageQuantity > 0 ? 'text-danger' : 'text-success'">{{ row.shortageQuantity }}</span>
+            <span>{{ row.sourceType === 'steel_requirement' ? row.dimensionText : row.specificationText }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
+        <el-table-column label="数量" align="center" width="90">
+          <template #default="{ row }">
+            <span>{{ row.quantityText }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="单位" align="center" prop="unit" width="80" />
+        <el-table-column label="库存" align="center" width="90">
+          <template #default="{ row }">
+            <span>{{ row.stockQuantity ?? '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="缺口" align="center" width="90">
+          <template #default="{ row }">
+            <span :class="Number(row.shortageQuantity || 0) > 0 ? 'text-danger' : 'text-success'">{{ row.shortageQuantity ?? '-' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="采购状态" align="center" min-width="110">
           <template #default="{ row }">
             <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
@@ -126,79 +138,11 @@
         </el-table-column>
         <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
           <template #default="{ row }">
-            <el-button link type="primary" icon="Edit" @click="handleUpdate(row)" v-hasPermi="['system:bom:edit']">修改</el-button>
-            <el-button link type="danger" icon="Delete" @click="handleDelete(row)" v-hasPermi="['system:bom:remove']">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-table v-else-if="activeTab === 'sharedRequirement'" v-loading="loading" :data="displayRequirementRows" border>
-        <el-table-column type="expand" width="48">
-          <template #default="scope">
-            <div class="shared-group-detail">
-              <el-descriptions :column="4" border size="small">
-                <el-descriptions-item label="需求类型">{{ scope.row.displayTypeLabel }}</el-descriptions-item>
-                <el-descriptions-item label="模具编号">{{ scope.row.moldNo || scope.row.moldName || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="共料组编码">{{ scope.row.sharedGroupCode || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="主板编码">{{ scope.row.boardPartCode || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="主板名称">{{ scope.row.boardPartName || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="材质">{{ scope.row.materialName || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="长度">{{ scope.row.length ?? '-' }}</el-descriptions-item>
-                <el-descriptions-item label="宽度">{{ scope.row.width ?? '-' }}</el-descriptions-item>
-                <el-descriptions-item label="高度">{{ scope.row.height ?? '-' }}</el-descriptions-item>
-                <el-descriptions-item label="重量">{{ scope.row.weight ?? '-' }}</el-descriptions-item>
-              </el-descriptions>
-              <div class="shared-group-detail__title">{{ scope.row.scopeType === 'shared_group' ? '共用零件' : '关联零件' }}</div>
-              <el-table :data="scope.row.linkedParts || []" border size="small">
-                <el-table-column label="零件编号" prop="partNo" min-width="140" />
-                <el-table-column label="零件名称" prop="partName" min-width="160" />
-                <el-table-column label="分摊比例" prop="shareRatio" width="110" />
-                <el-table-column label="需求数量" prop="requiredQuantity" width="110" />
-              </el-table>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="需求类型" align="center" width="110">
-          <template #default="{ row }">
-            <el-tag :type="row.scopeType === 'shared_group' ? 'primary' : 'success'" effect="light">
-              {{ row.displayTypeLabel }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="模具编号" align="center" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span>{{ row.moldNo || row.moldName || (row.sourceJobId ? row.sourceJobId.slice(0, 8) : '-') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="共料组编码" align="center" prop="sharedGroupCode" min-width="140" />
-        <el-table-column label="零件编号" align="center" min-width="140">
-          <template #default="{ row }">
-            <span>{{ row.scopeType === 'shared_group' ? row.displayPartCode : row.boardPartCode || '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="零件名称" align="center" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span>{{ row.scopeType === 'shared_group' ? row.displayPartName : row.boardPartName || '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="材质" align="center" min-width="120">
-          <template #default="{ row }">
-            <span>{{ row.scopeType === 'shared_group' ? (isSharedBoardRow(row) ? (row.materialName || '-') : '-') : (row.materialName || '-') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="尺寸(mm)" align="center" min-width="200">
-          <template #default="{ row }">
-            <span>{{ row.scopeType === 'shared_group' ? (isSharedBoardRow(row) ? formatRequirementDimension(row) : '-') : formatRequirementDimension(row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="重量(KG)" align="center" width="110">
-          <template #default="{ row }">
-            <span>{{ row.scopeType === 'shared_group' ? (isSharedBoardRow(row) ? (row.weight ?? '-') : '-') : (row.weight ?? '-') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="关联零件数" align="center" width="110">
-          <template #default="{ row }">
-            <span>{{ row.scopeType === 'shared_group' ? (isSharedBoardRow(row) ? (Array.isArray(row.linkedParts) ? row.linkedParts.length : 0) : '-') : 1 }}</span>
+            <template v-if="row.sourceType === 'bom'">
+              <el-button link type="primary" icon="Edit" @click="handleUpdate(row)" v-hasPermi="['system:bom:edit']">修改</el-button>
+              <el-button link type="danger" icon="Delete" @click="handleDelete(row)" v-hasPermi="['system:bom:remove']">删除</el-button>
+            </template>
+            <span v-else>-</span>
           </template>
         </el-table-column>
       </el-table>
@@ -274,7 +218,7 @@
       </el-table>
 
       <pagination
-        v-if="activeTab === 'detail'"
+        v-if="activeTab === 'demand'"
         v-show="total > 0"
         :total="total"
         v-model:page="queryParams.pageNum"
@@ -418,6 +362,8 @@ import { listPart } from '@/api/system/part'
 import { listMaterial } from '@/api/master/material'
 import { listMaterialRequirement } from '@/api/system/materialRequirement'
 import { parseTime } from '@/utils/ruoyi'
+import { enrichProcurementCategory } from '@/utils/procurementMeta'
+import { mergeMaterialDemandRows } from '@/utils/materialDemand'
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
@@ -426,7 +372,7 @@ const showSearch = ref(true)
 const loading = ref(false)
 const open = ref(false)
 const title = ref('')
-const activeTab = ref('detail')
+const activeTab = ref('demand')
 const queryRef = ref()
 const bomRef = ref()
 const ids = ref([])
@@ -465,24 +411,27 @@ const data = reactive({
 
 const { form, queryParams, rules } = toRefs(data)
 
+const materialDemandRows = computed(() => mergeMaterialDemandRows({
+  bomRows: detailRows.value,
+  requirementRows: sharedRequirementRows.value,
+}))
+
 const summaryCards = computed(() => {
   const rows =
-    activeTab.value === 'detail'
-      ? detailRows.value
-      : activeTab.value === 'sharedRequirement'
-        ? sharedRequirementRows.value
-        : reportRows.value
-  if (activeTab.value === 'sharedRequirement') {
+    activeTab.value === 'demand'
+      ? materialDemandRows.value
+      : reportRows.value
+  if (activeTab.value === 'demand') {
     const totalItems = rows.length
-    const linkedPartCount = rows.reduce((sum, item) => sum + (Array.isArray(item.linkedParts) ? item.linkedParts.length : 0), 0)
-    const sharedCount = rows.filter((item) => item.scopeType === 'shared_group').length
-    const partCount = rows.filter((item) => item.scopeType === 'part').length
-    const unboundCount = rows.filter((item) => !item.materialId).length
+    const steelCount = rows.filter((item) => item.materialCategory === 'steel_plate').length
+    const hardwareCount = rows.filter((item) => item.materialCategory === 'hardware_standard').length
+    const auxiliaryCount = rows.filter((item) => item.materialCategory === 'auxiliary').length
+    const unboundCount = rows.filter((item) => item.sourceType === 'steel_requirement' && !item.materialId).length
     return [
-      { label: '当前板料需求数', value: totalItems, type: '' },
-      { label: '关联零件总数', value: linkedPartCount, type: 'primary' },
-      { label: '共料组数 / 独占料数', value: `${sharedCount} / ${partCount}`, type: 'primary' },
-      { label: '未绑定本地板料', value: unboundCount, type: 'danger' }
+      { label: '当前物料需求数', value: totalItems, type: '' },
+      { label: '钢料 / 五金', value: `${steelCount} / ${hardwareCount}`, type: 'primary' },
+      { label: '辅料需求数', value: auxiliaryCount, type: 'primary' },
+      { label: '未绑定本地钢料', value: unboundCount, type: 'danger' }
     ]
   }
   const totalItems = rows.length
@@ -616,7 +565,7 @@ async function getDetailList() {
   loading.value = true
   try {
     const response = await listBom(queryParams.value)
-    detailRows.value = rowsOf(response)
+    detailRows.value = rowsOf(response).map((row) => enrichProcurementCategory(row, 'hardware_standard'))
     total.value = Number(response?.total || 0)
   } finally {
     loading.value = false
@@ -661,12 +610,8 @@ async function getSharedRequirementList() {
 }
 
 async function loadActiveTab() {
-  if (activeTab.value === 'detail') {
-    await getDetailList()
-    return
-  }
-  if (activeTab.value === 'sharedRequirement') {
-    await getSharedRequirementList()
+  if (activeTab.value === 'demand') {
+    await Promise.all([getDetailList(), getSharedRequirementList()])
     return
   }
   await getReportList()
@@ -676,6 +621,10 @@ function handleSelectionChange(selection) {
   ids.value = selection.map(item => item.id)
   single.value = selection.length !== 1
   multiple.value = !selection.length
+}
+
+function isDemandRowSelectable(row = {}) {
+  return row.sourceType === 'bom'
 }
 
 function handleMaterialChange(materialId) {
@@ -793,10 +742,10 @@ function isSharedBoardRow(row = {}) {
 function normalizeSharedRequirementRows(rows = []) {
   const partRows = rows
     .filter((row) => row.scopeType !== 'shared_group')
-    .map((row) => ({
+    .map((row) => enrichProcurementCategory({
       ...row,
       linkedParts: normalizeLinkedParts(row.linkedParts || [])
-    }))
+    }, 'steel_plate'))
   const grouped = new Map()
 
   rows
@@ -811,7 +760,7 @@ function normalizeSharedRequirementRows(rows = []) {
     const existing = grouped.get(key)
     if (!existing) {
       grouped.set(key, {
-        ...row,
+        ...enrichProcurementCategory(row, 'steel_plate'),
         linkedParts: normalizeLinkedParts(row.linkedParts || [])
       })
       return
@@ -823,7 +772,7 @@ function normalizeSharedRequirementRows(rows = []) {
 
     if (nextScore > existingScore) {
       grouped.set(key, {
-        ...row,
+        ...enrichProcurementCategory(row, 'steel_plate'),
         linkedParts: mergedLinkedParts
       })
       return
@@ -896,9 +845,9 @@ function applyRouteQuery() {
   }
   if (
     typeof activeTabQuery === 'string' &&
-    ['detail', 'sharedRequirement', 'moldSummary', 'materialSummary', 'purchaseProgress', 'pendingPurchase'].includes(activeTabQuery)
+    ['demand', 'detail', 'sharedRequirement', 'moldSummary', 'materialSummary', 'purchaseProgress', 'pendingPurchase'].includes(activeTabQuery)
   ) {
-    activeTab.value = activeTabQuery
+    activeTab.value = ['detail', 'sharedRequirement'].includes(activeTabQuery) ? 'demand' : activeTabQuery
   }
 }
 
