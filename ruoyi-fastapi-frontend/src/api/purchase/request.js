@@ -111,3 +111,18 @@ export function listPurchaseRequestDetailSupplierCandidates(id) {
     method: 'get'
   })
 }
+
+export function listPurchaseRequestDetailSupplierDecisions(id) {
+  return request({
+    url: '/purchase/request/detail/' + id + '/supplier-decision/list',
+    method: 'get'
+  })
+}
+
+export function confirmPurchaseRequestDetailSupplier(id, data) {
+  return request({
+    url: '/purchase/request/detail/' + id + '/supplier-confirm',
+    method: 'post',
+    data
+  })
+}

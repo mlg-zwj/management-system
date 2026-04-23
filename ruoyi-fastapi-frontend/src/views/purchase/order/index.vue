@@ -703,6 +703,10 @@ async function handleAddFromRequest(requestId) {
   await openOrderFromRequests([requestId]);
 }
 
+function getSplitReceiveModeLabel(receiveMode) {
+  return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
+}
+
 async function openOrderFromRequests(requestIds = []) {
   try {
     const normalizedRequestIds = [...new Set(requestIds.map(item => Number(item)).filter(item => Number.isInteger(item) && item > 0))];
@@ -716,10 +720,10 @@ async function openOrderFromRequests(requestIds = []) {
       [
         "请选择采购订单生成方式。",
         "",
-        "自动拆单：按供应商 + 模具生成多张订单。",
-        "不拆单：要求所选明细属于同一个供应商、同一个模具。",
+        "自动拆单：按供应商 + 模具 + 收货方式生成多张订单。",
+        "不拆单：要求所选明细属于同一个供应商、同一个模具、同一种收货方式。",
         "",
-        "提示：第一阶段仅放开采购申请时供应商可留空；转采购订单前，相关明细仍需要先确认供应商。",
+        "提示：只有已确认最终供应商的采购申请明细才能生成采购订单。",
       ].join("<br/>"),
       "生成采购订单",
       {
@@ -736,7 +740,7 @@ async function openOrderFromRequests(requestIds = []) {
     }
     const splitMode = modeAction === "confirm" ? "auto_split" : "no_split";
     const isAutoSplit = splitMode === "auto_split";
-    const payload = { requestIds: normalizedRequestIds, splitMode };
+    const payload = { requestIds: normalizedRequestIds, splitMode, receiveMode: "company_warehouse" };
     const previewResponse = await previewPurchaseOrderSplit(payload);
     const previewData = previewResponse.data || previewResponse || {};
     const previewGroups = previewData.groups || previewData.group_list || [];
@@ -754,13 +758,14 @@ async function openOrderFromRequests(requestIds = []) {
     const previewLines = previewGroups.slice(0, 10).map((group, index) => {
       const supplierName = group.supplierName ?? group.supplier_name ?? "-";
       const moldNo = group.moldNo ?? group.mold_no ?? "-";
+      const receiveModeLabel = getSplitReceiveModeLabel(group.receiveMode ?? group.receive_mode);
       const detailCount = Number(group.detailCount ?? group.detail_count ?? 0);
       const amount = Number(group.totalAmount ?? group.total_amount ?? 0).toFixed(2);
-      return `${index + 1}. 供应商: ${supplierName}，模具: ${moldNo}，明细: ${detailCount} 条，金额: ${amount}`;
+      return `${index + 1}. 供应商: ${supplierName}，模具: ${moldNo}，收货: ${receiveModeLabel}，明细: ${detailCount} 条，金额: ${amount}`;
     });
     const hasMoreGroups = previewGroups.length > 10;
     const previewMessage = [
-      isAutoSplit ? `将按“供应商 + 模具”拆成 ${groupCount} 张订单。` : "将按“不拆单”生成 1 张订单。",
+      isAutoSplit ? `将按“供应商 + 模具 + 收货方式”拆成 ${groupCount} 张订单。` : "将按“不拆单”生成 1 张订单。",
       `总明细 ${totalDetailCount} 条，总数量 ${totalQuantity}，总金额 ${totalAmount.toFixed(2)}。`,
       "",
       ...previewLines,
@@ -791,8 +796,12 @@ async function openOrderFromRequests(requestIds = []) {
     }
     console.error("拆单生成采购订单失败:", error);
     const rawMessage = String(error?.message || "");
-    if (rawMessage.includes("未维护供应商")) {
-      ElMessage.error("当前阶段，未确认供应商的采购申请明细还不能直接生成采购订单，请先补充或确认供应商。");
+    if (
+      rawMessage.includes("未确认最终供应商") ||
+      rawMessage.includes("尚未确认最终供应商") ||
+      rawMessage.includes("缺少最终供应商")
+    ) {
+      ElMessage.error("当前阶段，只有已确认最终供应商的采购申请明细才能生成采购订单，请先回到采购申请中完成供应商确认。");
     } else {
       ElMessage.error(error?.message || "拆单生成采购订单失败");
     }

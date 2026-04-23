@@ -36,13 +36,19 @@ from module_admin.entity.vo.purchase_order_vo import (
     PurchaseOrderSplitPreviewResultModel,
     PurchaseOrderSplitRequestModel,
 )
-from module_admin.service.material_supplier_service import MaterialSupplierService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class PurchaseOrderService:
     """Purchase order service."""
+
+    @staticmethod
+    def _normalize_split_receive_mode(receive_mode: str | None) -> str:
+        normalized = (receive_mode or 'company_warehouse').strip()
+        if normalized not in ('company_warehouse', 'direct_to_outsource'):
+            raise ValueError('采购订单收货方式不正确，仅支持 company_warehouse 或 direct_to_outsource')
+        return normalized
 
     @classmethod
     async def _validate_detail_rebuild_allowed(cls, db: AsyncSession, detail_list: list[PurchaseOrderDetail]) -> None:
@@ -449,6 +455,7 @@ class PurchaseOrderService:
         bom_ids: set[int] = set()
         request_ids: set[int] = set()
         payload_request_quantities: dict[int, float] = {}
+        request_detail_supplier_ids: set[int] = set()
 
         for detail in purchase_order.detail_list or []:
             if detail.request_detail_id:
@@ -456,7 +463,12 @@ class PurchaseOrderService:
                 request_detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
                 if not request_detail:
                     raise ValueError('采购申请明细不存在')
+                if int(getattr(request_detail, 'supplier_confirmed_flag', 0) or 0) != 1:
+                    raise ValueError(f'采购申请明细 {request_detail_id} 尚未确认最终供应商，不能生成采购订单')
+                if getattr(request_detail, 'supplier_id', None) is None:
+                    raise ValueError(f'采购申请明细 {request_detail_id} 缺少最终供应商，不能生成采购订单')
                 request_detail_ids.add(request_detail_id)
+                request_detail_supplier_ids.add(int(request_detail.supplier_id))
                 if request_detail.request_id is not None:
                     request_ids.add(int(request_detail.request_id))
                 if detail.bom_id is None:
@@ -479,6 +491,12 @@ class PurchaseOrderService:
                     detail.part_id = request_detail.part_id
                 if not detail.part_name:
                     detail.part_name = request_detail.part_name
+                if purchase_order.partner_id is None:
+                    purchase_order.partner_id = int(request_detail.supplier_id)
+                elif int(purchase_order.partner_id) != int(request_detail.supplier_id):
+                    raise ValueError(f'采购申请明细 {request_detail_id} 的最终供应商与订单头供应商不一致')
+                if not purchase_order.partner_name and getattr(request_detail, 'supplier_name', None):
+                    purchase_order.partner_name = request_detail.supplier_name
 
                 other_ordered_quantity = float(
                     await db.scalar(
@@ -516,6 +534,8 @@ class PurchaseOrderService:
             raise ValueError('订单头上的采购申请与明细来源申请不一致')
         if purchase_order.request_id is None and len(request_ids) == 1:
             purchase_order.request_id = next(iter(request_ids))
+        if len(request_detail_supplier_ids) > 1:
+            raise ValueError('同一张采购订单只能包含同一个最终供应商的采购申请明细')
 
         request_ids_to_validate = {int(purchase_order.request_id)} if purchase_order.request_id is not None else request_ids
         request_no_by_id: dict[int, str | None] = {}
@@ -622,6 +642,7 @@ class PurchaseOrderService:
     ) -> list[dict[str, Any]]:
         request_ids = cls._normalize_positive_ids(split_request.request_ids)
         request_detail_ids = cls._normalize_positive_ids(split_request.request_detail_ids)
+        receive_mode = cls._normalize_split_receive_mode(split_request.receive_mode)
         if not request_ids and not request_detail_ids:
             raise ValueError('请至少传入 request_ids 或 request_detail_ids')
 
@@ -680,7 +701,7 @@ class PurchaseOrderService:
         ordered_map = {int(row[0]): float(row[1] or 0) for row in ordered_rows.all() if row[0] is not None}
 
         candidates: list[dict[str, Any]] = []
-        missing_supplier_ids: list[int] = []
+        unconfirmed_supplier_ids: list[int] = []
         missing_mold_ids: list[int] = []
         for detail_id in sorted(all_detail_ids):
             detail = detail_map[detail_id]
@@ -691,23 +712,8 @@ class PurchaseOrderService:
             remaining_qty = max(request_qty - ordered_qty, 0)
             if remaining_qty <= 1e-6:
                 continue
-            if getattr(detail, 'supplier_id', None) is None and getattr(detail, 'material_id', None) is not None:
-                supplier_id, supplier_name = await MaterialSupplierService.resolve_supplier_for_material(
-                    db, int(detail.material_id), detail.supplier_id, detail.supplier_name
-                )
-                if supplier_id is not None:
-                    detail.supplier_id = supplier_id
-                    detail.supplier_name = supplier_name
-                    await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(
-                        db,
-                        {
-                            'id': detail_id,
-                            'supplier_id': detail.supplier_id,
-                            'supplier_name': detail.supplier_name,
-                        },
-                    )
-            if getattr(detail, 'supplier_id', None) is None:
-                missing_supplier_ids.append(detail_id)
+            if int(getattr(detail, 'supplier_confirmed_flag', 0) or 0) != 1 or getattr(detail, 'supplier_id', None) is None:
+                unconfirmed_supplier_ids.append(detail_id)
                 continue
             if getattr(detail, 'mold_id', None) is None:
                 missing_mold_ids.append(detail_id)
@@ -724,6 +730,10 @@ class PurchaseOrderService:
                     'supplier_name': detail.supplier_name,
                     'mold_id': int(detail.mold_id),
                     'mold_no': detail.mold_no,
+                    'receive_mode': receive_mode,
+                    'receive_party_type': split_request.receive_party_type,
+                    'receive_party_id': split_request.receive_party_id,
+                    'receive_party_name': split_request.receive_party_name,
                     'material_id': detail.material_id,
                     'material_no': detail.material_no,
                     'material_name': detail.material_name,
@@ -739,9 +749,9 @@ class PurchaseOrderService:
                 }
             )
 
-        if missing_supplier_ids:
+        if unconfirmed_supplier_ids:
             raise ValueError(
-                f'以下采购申请明细未维护供应商: {",".join(str(item) for item in sorted(missing_supplier_ids))}'
+                f'以下采购申请明细尚未确认最终供应商: {",".join(str(item) for item in sorted(unconfirmed_supplier_ids))}'
             )
         if missing_mold_ids:
             raise ValueError(
@@ -754,9 +764,13 @@ class PurchaseOrderService:
 
     @staticmethod
     def _build_split_groups(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        grouped: dict[tuple[int, int], dict[str, Any]] = {}
+        grouped: dict[tuple[int, int, str], dict[str, Any]] = {}
         for item in candidates:
-            key = (int(item['supplier_id']), int(item['mold_id']))
+            key = (
+                int(item['supplier_id']),
+                int(item['mold_id']),
+                str(item.get('receive_mode') or 'company_warehouse'),
+            )
             group = grouped.get(key)
             if not group:
                 group = {
@@ -764,6 +778,10 @@ class PurchaseOrderService:
                     'supplier_name': item.get('supplier_name'),
                     'mold_id': int(item['mold_id']),
                     'mold_no': item.get('mold_no'),
+                    'receive_mode': item.get('receive_mode') or 'company_warehouse',
+                    'receive_party_type': item.get('receive_party_type'),
+                    'receive_party_id': item.get('receive_party_id'),
+                    'receive_party_name': item.get('receive_party_name'),
                     'request_ids': set(),
                     'request_nos': set(),
                     'request_expected_dates': set(),
@@ -806,6 +824,7 @@ class PurchaseOrderService:
             key=lambda item: (
                 item.get('supplier_name') or '',
                 item.get('mold_no') or '',
+                item.get('receive_mode') or '',
                 int(item.get('supplier_id') or 0),
                 int(item.get('mold_id') or 0),
             )
@@ -823,10 +842,13 @@ class PurchaseOrderService:
     def _build_no_split_group(cls, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         supplier_ids = {int(item['supplier_id']) for item in candidates if item.get('supplier_id') is not None}
         mold_ids = {int(item['mold_id']) for item in candidates if item.get('mold_id') is not None}
+        receive_modes = {str(item.get('receive_mode') or 'company_warehouse') for item in candidates}
         if len(supplier_ids) != 1:
             raise ValueError('不拆单模式要求所有采购明细属于同一个供应商，请改用自动拆单')
         if len(mold_ids) != 1:
             raise ValueError('不拆单模式要求所有采购明细属于同一个模具，请改用自动拆单')
+        if len(receive_modes) != 1:
+            raise ValueError('不拆单模式要求所有采购明细的收货方式一致，请改用自动拆单')
         return cls._build_split_groups(candidates)
 
     @classmethod
@@ -853,6 +875,10 @@ class PurchaseOrderService:
                     supplier_name=group.get('supplier_name'),
                     mold_id=group['mold_id'],
                     mold_no=group.get('mold_no'),
+                    receive_mode=group.get('receive_mode'),
+                    receive_party_type=group.get('receive_party_type'),
+                    receive_party_id=group.get('receive_party_id'),
+                    receive_party_name=group.get('receive_party_name'),
                     request_ids=group['request_ids'],
                     request_nos=group['request_nos'],
                     detail_count=group['detail_count'],
@@ -939,6 +965,10 @@ class PurchaseOrderService:
                     partner_name=group.get('supplier_name'),
                     mold_id=group['mold_id'],
                     mold_no=group.get('mold_no'),
+                    receive_mode=group.get('receive_mode') or 'company_warehouse',
+                    receive_party_type=group.get('receive_party_type'),
+                    receive_party_id=group.get('receive_party_id'),
+                    receive_party_name=group.get('receive_party_name'),
                     expected_date=expected_date,
                     buyer_id=resolved_buyer_id,
                     buyer_name=resolved_buyer_name,
@@ -956,6 +986,10 @@ class PurchaseOrderService:
                         supplier_name=group.get('supplier_name'),
                         mold_id=group['mold_id'],
                         mold_no=group.get('mold_no'),
+                        receive_mode=group.get('receive_mode'),
+                        receive_party_type=group.get('receive_party_type'),
+                        receive_party_id=group.get('receive_party_id'),
+                        receive_party_name=group.get('receive_party_name'),
                         request_ids=group['request_ids'],
                         request_nos=group['request_nos'],
                         detail_count=group['detail_count'],

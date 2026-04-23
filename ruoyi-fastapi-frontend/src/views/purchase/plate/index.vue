@@ -41,6 +41,12 @@
       <el-col :span="1.5">
         <el-button type="info" plain icon="Close" :disabled="single" @click="handleCancel()" v-hasPermi="['purchase:request:cancel']">取消</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="ShoppingCart" :disabled="multiple" @click="handleConvertToOrder()" v-hasPermi="['purchase:order:add']">转采购订单</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="info" plain icon="Connection" :disabled="single" @click="handleSupplierDecision()" v-hasPermi="['purchase:request:edit']">供应商决策</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
 
@@ -51,9 +57,19 @@
       <el-table-column label="模具" align="center" prop="moldNo" width="150" />
       <el-table-column label="申请类型" align="center" width="110">
         <template #default>
-          <el-tag type="success" size="small">板料采购</el-tag>
+          <el-tag type="success" size="small">板材采购</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="物料分类" align="center" prop="materialCategorySummary" min-width="150" show-overflow-tooltip />
+      <el-table-column label="采购策略" align="center" prop="procurementStrategySummary" min-width="150" show-overflow-tooltip />
+      <el-table-column label="决策状态" align="center" prop="decisionStatus" width="110">
+        <template #default="scope">
+          <el-tag :type="getDecisionStatusTag(scope.row.decisionStatus)" size="small">
+            {{ scope.row.decisionStatusLabel || '-' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="最终供应商" align="center" prop="finalSupplierSummary" min-width="180" show-overflow-tooltip />
       <el-table-column label="申请人" align="center" prop="applicantName" width="120" />
       <el-table-column label="申请部门" align="center" prop="department" width="140" />
       <el-table-column label="期望到货日期" align="center" prop="expectedDate" width="140">
@@ -75,7 +91,7 @@
           <span>{{ parseTime(scope.row.createdAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="320" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
@@ -88,6 +104,12 @@
           </el-tooltip>
           <el-tooltip content="取消" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1">
             <el-button link type="info" icon="Close" @click="handleCancel(scope.row)" v-hasPermi="['purchase:request:cancel']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="转采购订单" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
+            <el-button link type="warning" icon="ShoppingCart" @click="handleConvertToOrder(scope.row)" v-hasPermi="['purchase:order:add']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="供应商决策" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
+            <el-button link type="info" icon="Connection" @click="handleSupplierDecision(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -104,8 +126,8 @@
     <el-dialog :title="title" v-model="open" width="1380px" append-to-body>
       <el-steps :active="currentStep" finish-status="success" simple class="mb20">
         <el-step title="选择模具" />
-        <el-step title="选择板料需求" />
-        <el-step title="采购信息" />
+        <el-step title="选择板材需求" />
+        <el-step title="申请信息" />
       </el-steps>
 
       <div v-show="currentStep === 0">
@@ -186,7 +208,7 @@
           <el-table-column label="重量(KG)" align="center" prop="weight" width="110" />
         </el-table>
         <div class="mt10">
-          <el-tag type="info">共 {{ requirementList.length }} 条板料需求，已选择 {{ selectedRequirementList.length }} 条</el-tag>
+          <el-tag type="info">共 {{ requirementList.length }} 条板材需求，已选择 {{ selectedRequirementList.length }} 条</el-tag>
         </div>
       </div>
 
@@ -201,8 +223,8 @@
         <el-form ref="requestRef" :model="form" :rules="rules" label-width="110px">
           <el-row :gutter="20">
             <el-col :span="12">
-              <el-form-item label="采购标题" prop="title">
-                <el-input v-model="form.title" placeholder="请输入板料采购标题" :disabled="isReadOnly" />
+              <el-form-item label="申请标题" prop="title">
+                <el-input v-model="form.title" placeholder="请输入板材采购申请标题" :disabled="isReadOnly" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -225,7 +247,7 @@
           <el-form-item label="备注" prop="remark">
             <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" :disabled="isReadOnly" />
           </el-form-item>
-          <el-form-item label="板料明细">
+          <el-form-item label="板材明细">
             <el-table :data="selectedRequirementList" size="small" max-height="360px">
               <el-table-column label="材质" align="center" min-width="160" show-overflow-tooltip>
                 <template #default="scope">
@@ -340,7 +362,7 @@ const data = reactive({
     moldName: undefined
   },
   rules: {
-    title: [{ required: true, message: '采购标题不能为空', trigger: 'blur' }],
+    title: [{ required: true, message: '申请标题不能为空', trigger: 'blur' }],
     expectedDate: [{ required: true, message: '期望到货日期不能为空', trigger: 'change' }]
   }
 })
@@ -358,6 +380,16 @@ const canNextStep = computed(() => {
   }
   return true
 })
+
+function getDecisionStatusTag(status) {
+  const tagMap = {
+    pending: 'warning',
+    partial_confirmed: 'info',
+    confirmed: 'success',
+    cancelled: 'danger'
+  }
+  return tagMap[status] || 'info'
+}
 
 function getList() {
   loading.value = true
@@ -500,7 +532,7 @@ function handleMoldSelect(row, options = {}) {
   if (changed && !options.preserveSelection) {
     resetRequirementState()
     if (!form.value.title) {
-      form.value.title = `模具${row.moldNo}板料采购`
+      form.value.title = `模具${row.moldNo}板材采购申请`
     }
   }
 }
@@ -641,7 +673,7 @@ async function ensureSelectedMold(moldId, options = {}) {
 async function openCreateDialog(options = {}) {
   reset()
   open.value = true
-  title.value = '新建板料采购'
+  title.value = '新建板材采购申请'
   await getMoldList()
   if (options.moldId) {
     await ensureSelectedMold(options.moldId)
@@ -711,16 +743,16 @@ async function openRequestDialog(row, mode = 'edit') {
     await loadRequestDetails(requestId)
     currentStep.value = 2
     open.value = true
-    title.value = dialogMode.value === 'view' ? '查看板料采购' : '修改板料采购'
+    title.value = dialogMode.value === 'view' ? '查看板材采购申请' : '修改板材采购申请'
   } catch (error) {
-    console.error('加载板料采购失败:', error)
+    console.error('加载板材采购申请失败:', error)
   }
 }
 
 async function handleUpdate(row) {
   const requestId = row?.id || ids.value[0]
   if (!requestId) {
-    ElMessage.warning('请选择一条板料采购')
+    ElMessage.warning('请选择一条板材采购申请')
     return
   }
   const selectedRow = findSelectedRequestRow(row, requestId)
@@ -750,7 +782,7 @@ async function handleRouteAutoOpen() {
       await openCreateDialog({ moldId })
     }
   } catch (error) {
-    console.error('自动打开板料采购失败:', error)
+    console.error('自动打开板材采购申请失败:', error)
   }
 
   const nextQuery = { ...route.query }
@@ -770,17 +802,17 @@ async function nextStep() {
       return
     }
     if (!form.value.title && selectedMold.value?.moldNo) {
-      form.value.title = `模具${selectedMold.value.moldNo}板料采购`
+      form.value.title = `模具${selectedMold.value.moldNo}板材采购申请`
     }
     await loadRequirementList()
     if (!requirementList.value.length) {
-      ElMessage.warning('当前模具下没有板料需求')
+      ElMessage.warning('当前模具下没有板材需求')
       return
     }
   }
 
   if (currentStep.value === 1 && !selectedRequirementList.value.length) {
-    ElMessage.warning('请选择板料需求')
+    ElMessage.warning('请选择板材需求')
     return
   }
 
@@ -832,7 +864,7 @@ async function submitForm() {
   }
 
   if (!selectedRequirementList.value.length) {
-    ElMessage.warning('请选择板料需求')
+    ElMessage.warning('请选择板材需求')
     return
   }
 
@@ -870,11 +902,11 @@ function handleDelete(row) {
   const requestIds = row?.id ?? ids.value
   const normalizedIds = Array.isArray(requestIds) ? requestIds.filter((item) => item !== undefined && item !== null) : [requestIds]
   if (!normalizedIds.length) {
-    ElMessage.warning('请选择需要删除的板料采购')
+    ElMessage.warning('请选择需要删除的板材采购申请')
     return
   }
   const requestIdText = normalizedIds.join(',')
-  ElMessageBox.confirm(`是否确认删除板料采购编号为"${requestIds}"的数据项？`, '提示', {
+  ElMessageBox.confirm(`是否确认删除板材采购申请编号为"${requestIds}"的数据项？`, '提示', {
     type: 'warning'
   })
     .then(() => delPurchaseRequest(requestIdText))
@@ -888,20 +920,20 @@ function handleDelete(row) {
 async function handleApprove(row) {
   const requestId = row?.id || ids.value[0]
   if (!requestId) {
-    ElMessage.warning('请选择一条板料采购')
+    ElMessage.warning('请选择一条板材采购申请')
     return
   }
   const selectedRow = findSelectedRequestRow(row, requestId)
   if (!selectedRow) {
-    ElMessage.warning('未找到选中的板料采购')
+    ElMessage.warning('未找到选中的板材采购申请')
     return
   }
   if (getRequestRowStatus(selectedRow) !== 0) {
-    ElMessage.warning('只有待审批状态的板料采购才能审批')
+    ElMessage.warning('只有待审批状态的板材采购申请才能审批')
     return
   }
   try {
-    await ElMessageBox.confirm('是否确认审批通过该板料采购？', '提示', { type: 'warning' })
+    await ElMessageBox.confirm('是否确认审批通过该板材采购申请？', '提示', { type: 'warning' })
     await approvePurchaseRequest(requestId)
     ElMessage.success('审批成功')
     getList()
@@ -913,27 +945,66 @@ async function handleApprove(row) {
 async function handleCancel(row) {
   const requestId = row?.id || ids.value[0]
   if (!requestId) {
-    ElMessage.warning('请选择一条板料采购')
+    ElMessage.warning('请选择一条板材采购申请')
     return
   }
   const selectedRow = findSelectedRequestRow(row, requestId)
   if (!selectedRow) {
-    ElMessage.warning('未找到选中的板料采购')
+    ElMessage.warning('未找到选中的板材采购申请')
     return
   }
   const status = getRequestRowStatus(selectedRow)
   if (status !== 0 && status !== 1) {
-    ElMessage.warning('只有待审批或已审批状态的板料采购才能取消')
+    ElMessage.warning('只有待审批或已审批状态的板材采购申请才能取消')
     return
   }
   try {
-    await ElMessageBox.confirm('是否确认取消该板料采购？', '提示', { type: 'warning' })
+    await ElMessageBox.confirm('是否确认取消该板材采购申请？', '提示', { type: 'warning' })
     await cancelPurchaseRequest(requestId)
     ElMessage.success('取消成功')
     getList()
   } catch {
     // 用户取消
   }
+}
+
+async function handleConvertToOrder(row) {
+  const selectedRows = row ? [row] : selectedRequestRows.value.slice()
+  if (!selectedRows.length) {
+    ElMessage.warning('请至少选择一条板材采购申请')
+    return
+  }
+  const invalidRow = selectedRows.find((item) => ![1, 2].includes(getRequestRowStatus(item)))
+  if (invalidRow) {
+    ElMessage.warning('只有已审批或采购中的板材采购申请才能转采购订单')
+    return
+  }
+  const requestIds = selectedRows
+    .map((item) => item.id)
+    .filter((item) => item !== undefined && item !== null)
+  router.push({
+    path: '/purchase/order',
+    query: {
+      fromRequest: '1',
+      requestId: requestIds.length === 1 ? String(requestIds[0]) : undefined,
+      requestIds: requestIds.length > 1 ? requestIds.join(',') : undefined
+    }
+  })
+}
+
+function handleSupplierDecision(row) {
+  const requestId = row?.id || ids.value[0]
+  if (!requestId) {
+    ElMessage.warning('请选择一条板材采购申请')
+    return
+  }
+  router.push({
+    path: '/purchase/request',
+    query: {
+      requestId: String(requestId),
+      autoOpenDecision: '1'
+    }
+  })
 }
 
 function cancel() {

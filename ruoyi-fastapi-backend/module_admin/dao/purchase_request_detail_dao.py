@@ -15,7 +15,7 @@ class PurchaseRequestDetailDao:
     """
 
     @classmethod
-    async def _ensure_stage2_schema(cls, db: AsyncSession) -> None:
+    async def _ensure_stage4_schema(cls, db: AsyncSession) -> None:
         await db.execute(
             text(
                 """
@@ -32,10 +32,50 @@ class PurchaseRequestDetailDao:
                 """
             )
         )
+        await db.execute(
+            text(
+                """
+                ALTER TABLE purchase_request_detail
+                ADD COLUMN IF NOT EXISTS supplier_source VARCHAR(50)
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                ALTER TABLE purchase_request_detail
+                ADD COLUMN IF NOT EXISTS supplier_confirmed_flag SMALLINT DEFAULT 0
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                ALTER TABLE purchase_request_detail
+                ADD COLUMN IF NOT EXISTS need_supplier_ranking SMALLINT DEFAULT 1
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                ALTER TABLE purchase_request_detail
+                ADD COLUMN IF NOT EXISTS selection_rule_version VARCHAR(50)
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                ALTER TABLE purchase_request_detail
+                ADD COLUMN IF NOT EXISTS final_price_source VARCHAR(50)
+                """
+            )
+        )
 
     @classmethod
     async def get_purchase_request_detail_by_id(cls, db: AsyncSession, purchase_request_detail_id: int) -> PurchaseRequestDetail | None:
-        await cls._ensure_stage2_schema(db)
+        await cls._ensure_stage4_schema(db)
         purchase_request_detail_info = (
             await db.execute(select(PurchaseRequestDetail).where(PurchaseRequestDetail.id == purchase_request_detail_id))
         ).scalars().first()
@@ -47,7 +87,7 @@ class PurchaseRequestDetailDao:
     ) -> list[PurchaseRequestDetail]:
         if not purchase_request_detail_ids:
             return []
-        await cls._ensure_stage2_schema(db)
+        await cls._ensure_stage4_schema(db)
         result = await db.execute(
             select(PurchaseRequestDetail).where(PurchaseRequestDetail.id.in_(purchase_request_detail_ids))
         )
@@ -57,9 +97,24 @@ class PurchaseRequestDetailDao:
     async def get_purchase_request_detail_list_by_request_id(
         cls, db: AsyncSession, request_id: int
     ) -> list[PurchaseRequestDetail]:
-        await cls._ensure_stage2_schema(db)
+        await cls._ensure_stage4_schema(db)
         result = await db.execute(
             select(PurchaseRequestDetail).where(PurchaseRequestDetail.request_id == request_id).order_by(PurchaseRequestDetail.id.asc())
+        )
+        return result.scalars().all()
+
+    @classmethod
+    async def get_purchase_request_detail_list_by_request_ids(
+        cls, db: AsyncSession, request_ids: list[int] | set[int]
+    ) -> list[PurchaseRequestDetail]:
+        normalized_ids = [int(request_id) for request_id in request_ids if request_id is not None]
+        if not normalized_ids:
+            return []
+        await cls._ensure_stage4_schema(db)
+        result = await db.execute(
+            select(PurchaseRequestDetail)
+            .where(PurchaseRequestDetail.request_id.in_(normalized_ids))
+            .order_by(PurchaseRequestDetail.request_id.asc(), PurchaseRequestDetail.id.asc())
         )
         return result.scalars().all()
 
@@ -67,7 +122,7 @@ class PurchaseRequestDetailDao:
     async def get_purchase_request_detail_list(
         cls, db: AsyncSession, query_object: PurchaseRequestDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
-        await cls._ensure_stage2_schema(db)
+        await cls._ensure_stage4_schema(db)
         query = (
             select(PurchaseRequestDetail)
             .where(
@@ -92,7 +147,7 @@ class PurchaseRequestDetailDao:
 
     @classmethod
     async def add_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail: PurchaseRequestDetailModel) -> PurchaseRequestDetail:
-        await cls._ensure_stage2_schema(db)
+        await cls._ensure_stage4_schema(db)
         db_purchase_request_detail = PurchaseRequestDetail(
             **purchase_request_detail.model_dump(exclude={'id'}, exclude_none=True)
         )
@@ -102,12 +157,12 @@ class PurchaseRequestDetailDao:
 
     @classmethod
     async def edit_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail: dict) -> None:
-        await cls._ensure_stage2_schema(db)
+        await cls._ensure_stage4_schema(db)
         await db.execute(
             update(PurchaseRequestDetail).where(PurchaseRequestDetail.id == purchase_request_detail.get('id')).values(**purchase_request_detail)
         )
 
     @classmethod
     async def delete_purchase_request_detail_dao(cls, db: AsyncSession, purchase_request_detail_ids: list[int]) -> None:
-        await cls._ensure_stage2_schema(db)
+        await cls._ensure_stage4_schema(db)
         await db.execute(delete(PurchaseRequestDetail).where(PurchaseRequestDetail.id.in_(purchase_request_detail_ids)))

@@ -18,6 +18,9 @@ from module_admin.entity.vo.purchase_request_detail_vo import (
 )
 from module_admin.entity.vo.purchase_request_supplier_candidate_vo import (
     PurchaseRequestSupplierCandidateModel,
+    PurchaseRequestSupplierDecisionConfirmModel,
+    PurchaseRequestSupplierDecisionModel,
+    PurchaseRequestSupplierDecisionResultModel,
     PurchaseRequestSupplierMatchResultModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
@@ -167,3 +170,44 @@ async def list_purchase_request_detail_supplier_candidates(
     )
     logger.info('List purchase request detail supplier candidates successfully')
     return ResponseUtil.success(data=rows)
+
+
+@purchase_request_detail_controller.get(
+    '/{purchase_request_detail_id}/supplier-decision/list',
+    summary='Get supplier decision history for purchase request detail',
+    response_model=DataResponseModel[list[PurchaseRequestSupplierDecisionModel]],
+    dependencies=[UserInterfaceAuthDependency('purchase:request:detail:query')],
+)
+async def list_purchase_request_detail_supplier_decisions(
+    request: Request,
+    purchase_request_detail_id: Annotated[int, Path(description='Purchase request detail ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await PurchaseRequestSupplierMatchService.list_decisions_by_detail_services(query_db, purchase_request_detail_id)
+    logger.info('List purchase request detail supplier decisions successfully')
+    return ResponseUtil.success(data=rows)
+
+
+@purchase_request_detail_controller.post(
+    '/{purchase_request_detail_id}/supplier-confirm',
+    summary='Confirm final supplier for purchase request detail',
+    response_model=DataResponseModel[PurchaseRequestSupplierDecisionResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:request:detail:edit')],
+)
+@Log(title='Purchase Request Detail Supplier Decision', business_type=BusinessType.UPDATE)
+async def confirm_purchase_request_detail_supplier(
+    request: Request,
+    purchase_request_detail_id: Annotated[int, Path(description='Purchase request detail ID')],
+    confirm_model: PurchaseRequestSupplierDecisionConfirmModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseRequestSupplierMatchService.confirm_request_detail_supplier_services(
+        query_db,
+        purchase_request_detail_id,
+        confirm_model,
+        operator_id=current_user.user.user_id,
+        operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+    )
+    logger.info('Confirm purchase request detail supplier successfully')
+    return ResponseUtil.success(msg='供应商确认成功', data=result)
