@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -161,6 +161,25 @@ class BomDao:
             Bom.is_deleted == 0,
         )
 
+    @staticmethod
+    def _active_mold_join_condition():
+        return and_(Bom.mold_id == Mold.id, Mold.is_deleted == 0)
+
+    @staticmethod
+    def _active_part_join_condition():
+        return and_(Bom.part_id == Part.id, Part.is_deleted == 0)
+
+    @staticmethod
+    def _active_material_join_condition():
+        return and_(Bom.material_id == Material.id, Material.is_deleted == 0)
+
+    @staticmethod
+    def _valid_bom_reference_condition(include_part: bool = False):
+        condition = Mold.id.is_not(None)
+        if include_part:
+            condition = and_(condition, or_(Bom.part_id.is_(None), Part.id.is_not(None)))
+        return condition
+
     @classmethod
     def _build_detail_query(cls, query_object: BomPageQueryModel | BomReportQueryModel | None = None):
         material_name_expr = cls._material_name_expr()
@@ -175,8 +194,10 @@ class BomDao:
                 Bom.id,
                 Bom.bom_no,
                 Bom.mold_id,
+                Mold.mold_no.label('mold_no'),
                 Mold.mold_name.label('mold_name'),
                 Bom.part_id,
+                Part.part_no.label('part_no'),
                 Part.part_name.label('part_name'),
                 Bom.material_id,
                 Material.material_no.label('material_no'),
@@ -197,9 +218,10 @@ class BomDao:
                 Bom.created_by,
                 Bom.updated_by,
             )
-            .outerjoin(Mold, Bom.mold_id == Mold.id)
-            .outerjoin(Part, Bom.part_id == Part.id)
-            .outerjoin(Material, Bom.material_id == Material.id)
+            .outerjoin(Mold, cls._active_mold_join_condition())
+            .outerjoin(Part, cls._active_part_join_condition())
+            .outerjoin(Material, cls._active_material_join_condition())
+            .where(cls._valid_bom_reference_condition(include_part=True))
         )
         if query_object is not None:
             query = cls._apply_common_filters(query, query_object, material_name_expr)
@@ -359,6 +381,18 @@ class BomDao:
         await db.execute(delete(Bom).where(Bom.id.in_(bom_ids)))
 
     @classmethod
+    async def delete_boms_by_mold_ids_hard(cls, db: AsyncSession, mold_ids: list[int]) -> None:
+        if not mold_ids:
+            return
+        await db.execute(delete(Bom).where(Bom.mold_id.in_(mold_ids)))
+
+    @classmethod
+    async def delete_boms_by_part_ids_hard(cls, db: AsyncSession, part_ids: list[int]) -> None:
+        if not part_ids:
+            return
+        await db.execute(delete(Bom).where(Bom.part_id.in_(part_ids)))
+
+    @classmethod
     async def get_bom_shortage_by_mold_id(
         cls, db: AsyncSession, mold_id: int, part_id: int | None = None
     ) -> list[dict[str, Any]]:
@@ -428,8 +462,9 @@ class BomDao:
                 func.max(Bom.is_purchased).label('is_purchased'),
                 func.max(Bom.expected_date).label('expected_date'),
             )
-            .outerjoin(Mold, Bom.mold_id == Mold.id)
-            .outerjoin(Material, Bom.material_id == Material.id)
+            .outerjoin(Mold, cls._active_mold_join_condition())
+            .outerjoin(Material, cls._active_material_join_condition())
+            .where(cls._valid_bom_reference_condition())
         )
         query = cls._apply_common_filters(query, query_object, material_name_expr)
         query = query.group_by(
@@ -462,30 +497,30 @@ class BomDao:
 
         query = (
             select(
-                Bom.material_id,
-                Material.material_no.label('material_no'),
+                func.max(Bom.material_id).label('material_id'),
+                func.max(Material.material_no).label('material_no'),
+                func.max(Material.category).label('material_category'),
                 material_name_expr.label('material_name'),
                 specification_expr.label('specification'),
                 unit_expr.label('unit'),
                 func.count(Bom.id).label('bom_count'),
                 func.count(func.distinct(Bom.mold_id)).label('mold_count'),
                 quantity_sum_expr.label('total_quantity'),
-                stock_quantity_expr.label('stock_quantity'),
-                shortage_quantity_expr.label('shortage_quantity'),
+                func.max(stock_quantity_expr).label('stock_quantity'),
+                cls._base_shortage_quantity_expr(quantity_sum_expr, func.max(stock_quantity_expr)).label('shortage_quantity'),
                 func.coalesce(func.sum(allocated_quantity_expr), 0).label('allocated_quantity'),
                 func.max(Bom.is_purchased).label('is_purchased'),
                 func.max(Bom.expected_date).label('expected_date'),
             )
-            .outerjoin(Material, Bom.material_id == Material.id)
+            .outerjoin(Mold, cls._active_mold_join_condition())
+            .outerjoin(Material, cls._active_material_join_condition())
+            .where(cls._valid_bom_reference_condition())
         )
         query = cls._apply_common_filters(query, query_object, material_name_expr)
         query = query.group_by(
-            Bom.material_id,
-            Material.material_no,
             material_name_expr,
             specification_expr,
             unit_expr,
-            stock_quantity_expr,
         ).order_by(material_name_expr.asc())
 
         result = await db.execute(query)
@@ -547,6 +582,7 @@ class BomDao:
                 Bom.mold_id,
                 Mold.mold_name.label('mold_name'),
                 Bom.part_id,
+                Part.part_no.label('part_no'),
                 Part.part_name.label('part_name'),
                 Bom.material_id,
                 Material.material_no.label('material_no'),
@@ -574,14 +610,15 @@ class BomDao:
                 Bom.is_purchased,
                 Bom.expected_date,
             )
-            .outerjoin(Mold, Bom.mold_id == Mold.id)
-            .outerjoin(Part, Bom.part_id == Part.id)
-            .outerjoin(Material, Bom.material_id == Material.id)
+            .outerjoin(Mold, cls._active_mold_join_condition())
+            .outerjoin(Part, cls._active_part_join_condition())
+            .outerjoin(Material, cls._active_material_join_condition())
             .outerjoin(request_subquery, request_subquery.c.bom_id == Bom.id)
             .outerjoin(order_subquery, order_subquery.c.bom_id == Bom.id)
             .outerjoin(inbound_subquery, inbound_subquery.c.bom_id == Bom.id)
             .outerjoin(supplier_delivery_subquery, supplier_delivery_subquery.c.bom_id == Bom.id)
             .outerjoin(direct_delivery_subquery, direct_delivery_subquery.c.bom_id == Bom.id)
+            .where(cls._valid_bom_reference_condition(include_part=True))
         )
         query = cls._apply_common_filters(query, query_object, material_name_expr).order_by(Bom.id.desc())
         result = await db.execute(query)

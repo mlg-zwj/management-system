@@ -24,7 +24,9 @@ export function getMaterialDemandRowKey(row = {}) {
 export function mapBomToMaterialDemandRow(row = {}, options = {}) {
   const enriched = enrichProcurementCategory(row, 'hardware_standard')
   const partId = row.partId ?? row.part_id
+  const moldId = row.moldId ?? row.mold_id
   const partMeta = options.partMap?.[String(partId ?? '')] || {}
+  const moldMeta = options.moldMap?.[String(moldId ?? '')] || {}
   const partNo = row.partNo ?? row.part_no ?? partMeta.partNo ?? options.partNo
   const partName = row.partName ?? row.part_name ?? partMeta.partName ?? options.partName
   return {
@@ -33,9 +35,9 @@ export function mapBomToMaterialDemandRow(row = {}, options = {}) {
     sourceId: row.id ?? row.bomId ?? row.bom_id,
     rowKey: getMaterialDemandRowKey({ sourceType: 'bom', sourceId: row.id ?? row.bomId ?? row.bom_id }),
     demandTypeLabel: '标准需求',
-    moldId: row.moldId ?? row.mold_id ?? options.moldId,
-    moldNo: row.moldNo ?? row.mold_no ?? options.moldNo,
-    moldName: row.moldName ?? row.mold_name ?? options.moldName,
+    moldId: moldId ?? options.moldId,
+    moldNo: row.moldNo ?? row.mold_no ?? moldMeta.moldNo ?? options.moldNo,
+    moldName: row.moldName ?? row.mold_name ?? moldMeta.moldName ?? options.moldName,
     partId,
     partNo: safeText(partNo, row.partId ?? row.part_id ? '-' : '模具公共'),
     partName: safeText(partName, row.partId ?? row.part_id ? '-' : '模具公共物料'),
@@ -66,15 +68,17 @@ export function mapRequirementToMaterialDemandRow(row = {}, options = {}) {
   )
   const linkedParts = Array.isArray(row.linkedParts) ? row.linkedParts : Array.isArray(row.linked_parts) ? row.linked_parts : []
   const firstLinkedPart = linkedParts[0] || {}
+  const moldId = row.moldId ?? row.mold_id
+  const moldMeta = options.moldMap?.[String(moldId ?? '')] || {}
   return {
     ...enriched,
     sourceType: 'steel_requirement',
     sourceId: row.id,
     rowKey: getMaterialDemandRowKey({ sourceType: 'steel_requirement', sourceId: row.id }),
     demandTypeLabel: row.scopeType === 'shared_group' ? '共料板' : '独占料',
-    moldId: row.moldId ?? row.mold_id ?? options.moldId,
-    moldNo: row.moldNo ?? row.mold_no ?? options.moldNo,
-    moldName: row.moldName ?? row.mold_name ?? options.moldName,
+    moldId: moldId ?? options.moldId,
+    moldNo: row.moldNo ?? row.mold_no ?? moldMeta.moldNo ?? options.moldNo,
+    moldName: row.moldName ?? row.mold_name ?? moldMeta.moldName ?? options.moldName,
     partId: row.partId ?? row.part_id ?? firstLinkedPart.partId,
     partNo: safeText(row.partNo ?? row.part_no ?? firstLinkedPart.partNo ?? firstLinkedPart.sourcePartCode ?? row.boardPartCode),
     partName: safeText(row.partName ?? row.part_name ?? firstLinkedPart.partName ?? firstLinkedPart.sourcePartName ?? row.boardPartName),

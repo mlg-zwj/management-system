@@ -57,6 +57,14 @@
           >
             取消
           </el-button>
+          <el-button
+            v-if="Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0"
+            link
+            type="danger"
+            @click="handleDelete(scope.row)"
+          >
+            删除
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -167,6 +175,7 @@ import { parseTime } from "@/utils/ruoyi";
 import {
   addSupplierDelivery,
   cancelSupplierDelivery,
+  deleteSupplierDelivery,
   getSupplierDelivery,
   listSupplierDelivery,
   listSupplierDeliveryAvailableDetails,
@@ -287,6 +296,15 @@ async function handleCancel(row) {
   await ElMessageBox.confirm(`是否取消发货单"${row.deliveryNo}"？`, "提示", { type: "warning" });
   await cancelSupplierDelivery(row.id);
   ElMessage.success("取消成功");
+  getList();
+}
+
+async function handleDelete(row) {
+  await ElMessageBox.confirm(`是否删除发货单 "${row.deliveryNo}"？已入库或已退回的发货单不能删除。`, "提示", {
+    type: "warning",
+  });
+  await deleteSupplierDelivery(row.id);
+  ElMessage.success("删除成功");
   getList();
 }
 

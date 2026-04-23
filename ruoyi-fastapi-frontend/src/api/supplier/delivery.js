@@ -46,6 +46,13 @@ export function cancelSupplierDelivery(id) {
   })
 }
 
+export function deleteSupplierDelivery(id) {
+  return request({
+    url: '/supplier/delivery/' + id,
+    method: 'delete'
+  })
+}
+
 export function listSupplierInbound(query) {
   return request({
     url: '/supplier/inbound/list',

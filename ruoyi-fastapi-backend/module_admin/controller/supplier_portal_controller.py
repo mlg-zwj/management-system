@@ -267,6 +267,28 @@ async def cancel_supplier_delivery(
     return ResponseUtil.success(msg='取消成功')
 
 
+@supplier_portal_controller.delete(
+    '/delivery/{delivery_id}',
+    summary='Supplier deletes delivery',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:edit')],
+)
+@Log(title='Supplier Delivery', business_type=BusinessType.DELETE)
+async def delete_supplier_delivery(
+    request: Request,
+    delivery_id: Annotated[int, Path(description='Delivery ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseSupplierDeliveryService.delete_supplier_delivery_services(
+        query_db,
+        delivery_id,
+        _current_partner_id(current_user),
+    )
+    logger.info('Supplier deleted delivery successfully')
+    return ResponseUtil.success(msg='删除成功')
+
+
 @supplier_portal_controller.get(
     '/inbound/list',
     summary='Supplier inbound result list',

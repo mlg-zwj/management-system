@@ -53,6 +53,13 @@ export function listMaterialSupplierOptions(materialId) {
   })
 }
 
+export function listMaterialRequirementSupplierOptions(requirementId) {
+  return request({
+    url: '/system/material/supplier/requirement-options/' + requirementId,
+    method: 'get'
+  })
+}
+
 export function listSupplierPartnerOptions() {
   return request({
     url: '/system/material/supplier/partner-options',

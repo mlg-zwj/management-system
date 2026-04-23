@@ -11,8 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from exceptions.exception import ServiceException
+from module_admin.dao.bom_dao import BomDao
+from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.dao.part_nc_requirement_dao import PartNcRequirementDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.vo.mold_vo import DeleteMoldModel, MoldAmountModel, MoldModel, MoldPageQueryModel
@@ -38,6 +41,26 @@ class MoldService:
         await cls.sync_relation_fields(db, mold)
         await MoldDao.add_mold_dao(db, mold)
         await db.commit()
+
+    @classmethod
+    async def cascade_delete_molds(cls, db: AsyncSession, mold_ids: list[int]) -> None:
+        normalized_mold_ids = [int(mold_id) for mold_id in mold_ids if mold_id is not None]
+        if not normalized_mold_ids:
+            return
+
+        parts = await PartDao.get_parts_by_mold_ids(db, normalized_mold_ids)
+        part_ids = [int(part.id) for part in parts if getattr(part, 'id', None) is not None]
+
+        await BomDao.delete_boms_by_mold_ids_hard(db, normalized_mold_ids)
+        if part_ids:
+            await BomDao.delete_boms_by_part_ids_hard(db, part_ids)
+            await PartNcRequirementDao.soft_delete_by_part_ids(db, part_ids)
+            await MaterialRequirementDao.hard_delete_by_part_ids(db, part_ids)
+
+        await MaterialRequirementDao.hard_delete_by_mold_ids(db, normalized_mold_ids)
+        await PartDao.delete_parts_by_mold_ids_hard(db, normalized_mold_ids)
+        await MoldDao.delete_mold_amounts_by_relation_ids(db, mold_ids=normalized_mold_ids)
+        await MoldDao.delete_mold_dao(db, normalized_mold_ids)
 
     @classmethod
     async def import_mold_zip_services(
@@ -199,9 +222,7 @@ class MoldService:
         mold_id_list = delete_mold.ids.split(',') if delete_mold.ids else []
         if mold_id_list:
             mold_ids = [int(mold_id) for mold_id in mold_id_list]
-            await PartDao.delete_parts_by_mold_ids_hard(db, mold_ids)
-            await MoldDao.delete_mold_amounts_by_relation_ids(db, mold_ids=mold_ids)
-            await MoldDao.delete_mold_dao(db, mold_ids)
+            await cls.cascade_delete_molds(db, mold_ids)
             await db.commit()
 
     @classmethod

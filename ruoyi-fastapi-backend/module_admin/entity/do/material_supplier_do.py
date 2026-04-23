@@ -10,7 +10,8 @@ class MaterialSupplier(Base):
     __table_args__ = {'comment': 'material supplier relation'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='id')
-    material_id = Column(BigInteger, nullable=False, comment='material id')
+    material_id = Column(BigInteger, nullable=True, comment='material id')
+    material_requirement_id = Column(BigInteger, nullable=True, comment='material requirement id')
     material_no = Column(String(50), nullable=True, comment='material no')
     material_name = Column(String(200), nullable=True, comment='material name')
     supplier_id = Column(BigInteger, nullable=False, comment='supplier id')

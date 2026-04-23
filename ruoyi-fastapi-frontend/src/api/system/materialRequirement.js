@@ -1,6 +1,5 @@
 import request from '@/utils/request'
 
-// 查询钢料需求列表
 export function listMaterialRequirement(query) {
   return request({
     url: '/system/materialRequirement/list',
@@ -9,7 +8,6 @@ export function listMaterialRequirement(query) {
   })
 }
 
-// 查询模具下的钢料需求
 export function listMaterialRequirementByMold(moldId) {
   return request({
     url: '/system/materialRequirement/mold/' + moldId,
@@ -17,7 +15,36 @@ export function listMaterialRequirementByMold(moldId) {
   })
 }
 
-// 手动同步模具共料需求
+export function getMaterialRequirement(id) {
+  return request({
+    url: '/system/materialRequirement/' + id,
+    method: 'get'
+  })
+}
+
+export function addMaterialRequirement(data) {
+  return request({
+    url: '/system/materialRequirement',
+    method: 'post',
+    data: data
+  })
+}
+
+export function updateMaterialRequirement(data) {
+  return request({
+    url: '/system/materialRequirement',
+    method: 'put',
+    data: data
+  })
+}
+
+export function delMaterialRequirement(id) {
+  return request({
+    url: '/system/materialRequirement/' + id,
+    method: 'delete'
+  })
+}
+
 export function syncMaterialRequirementByMold(moldId) {
   return request({
     url: '/system/materialRequirement/sync/mold/' + moldId,

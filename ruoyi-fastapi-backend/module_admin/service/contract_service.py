@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.dao.contract_dao import ContractDao
 from module_admin.dao.mold_dao import MoldDao
-from module_admin.dao.part_dao import PartDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.do.contract_do import Contract
+from module_admin.service.mold_service import MoldService
 from module_admin.entity.vo.contract_vo import (
     ContractChangeModel,
     ContractExportModel,
@@ -62,16 +62,14 @@ class ContractService:
             molds = await MoldDao.get_molds_by_project_ids(db, project_ids)
             mold_ids = [int(mold.id) for mold in molds if getattr(mold, 'id', None) is not None]
 
-            await PartDao.delete_parts_by_mold_ids_hard(db, mold_ids)
+            if mold_ids:
+                await MoldService.cascade_delete_molds(db, mold_ids)
             await MoldDao.delete_mold_amounts_by_relation_ids(
                 db,
                 contract_ids=contract_ids,
                 project_ids=project_ids,
                 mold_ids=mold_ids,
             )
-
-            if mold_ids:
-                await MoldDao.delete_mold_dao(db, mold_ids)
             if project_ids:
                 await ProjectDao.delete_project_dao(db, project_ids)
 

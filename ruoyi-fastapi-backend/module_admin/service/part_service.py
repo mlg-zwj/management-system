@@ -14,9 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from config.env import ProgramSheetConfig
 from exceptions.exception import ServiceException
+from module_admin.dao.bom_dao import BomDao
+from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.operation_dao import OperationDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.dao.part_nc_requirement_dao import PartNcRequirementDao
 from module_admin.dao.process_dao import ProcessDao
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.entity.do.part_do import Part
@@ -135,7 +138,11 @@ class PartService:
     async def delete_part_services(cls, db: AsyncSession, delete_part: DeletePartModel) -> None:
         part_id_list = delete_part.ids.split(',') if delete_part.ids else []
         if part_id_list:
-            await PartDao.delete_part_dao(db, [int(part_id) for part_id in part_id_list])
+            part_ids = [int(part_id) for part_id in part_id_list]
+            await BomDao.delete_boms_by_part_ids_hard(db, part_ids)
+            await MaterialRequirementDao.hard_delete_by_part_ids(db, part_ids)
+            await PartNcRequirementDao.soft_delete_by_part_ids(db, part_ids)
+            await PartDao.delete_part_dao(db, part_ids)
             await db.commit()
 
     @classmethod
