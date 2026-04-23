@@ -1,5 +1,6 @@
 from datetime import date, datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.material_supplier_dao import MaterialSupplierDao
@@ -102,6 +103,19 @@ class PurchaseRequestSupplierMatchService:
         if int(getattr(supplier, 'partner_type', 0) or 0) != 2:
             return None
         return supplier
+
+    @classmethod
+    async def _list_active_suppliers(cls, db: AsyncSession) -> list[Partner]:
+        rows = await db.execute(
+            select(Partner)
+            .where(
+                Partner.partner_type == 2,
+                Partner.status == 'active',
+                Partner.is_deleted == 0,
+            )
+            .order_by(Partner.partner_code.asc(), Partner.id.asc())
+        )
+        return list(rows.scalars().all())
 
     @classmethod
     def _build_empty_candidate(
@@ -316,6 +330,21 @@ class PurchaseRequestSupplierMatchService:
             )
 
         cls._apply_rank_scores(candidate_map)
+        if candidate_map:
+            return candidate_map
+
+        active_suppliers = await cls._list_active_suppliers(db)
+        for index, supplier in enumerate(active_suppliers, start=1):
+            supplier_id = int(supplier.id)
+            append_candidate(
+                supplier_id,
+                getattr(supplier, 'partner_name', None),
+                source_type='supplier_master',
+                score=max(1.0, 15.0 - (index - 1) * 0.1),
+                reason='供应商主数据兜底候选',
+                best_priority=900 + index,
+            )
+        cls._apply_rank_scores(candidate_map)
         return candidate_map
 
     @classmethod
@@ -397,13 +426,14 @@ class PurchaseRequestSupplierMatchService:
                 },
             )
 
-        await db.commit()
-        return PurchaseRequestSupplierMatchResultModel(
+        result = PurchaseRequestSupplierMatchResultModel(
             request_id=int(detail.request_id) if getattr(detail, 'request_id', None) is not None else None,
             request_detail_id=request_detail_id,
             matched_count=len(sorted_candidates),
             message='Matched supplier candidates successfully' if sorted_candidates else 'No supplier candidates matched',
         )
+        await db.commit()
+        return result
 
     @classmethod
     async def match_request_services(
@@ -414,20 +444,19 @@ class PurchaseRequestSupplierMatchService:
     ) -> PurchaseRequestSupplierBatchMatchResultModel:
         await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
         detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
+        detail_id_list = [int(detail.id) for detail in detail_list if getattr(detail, 'id', None) is not None]
         results: list[PurchaseRequestSupplierMatchResultModel] = []
         matched_detail_count = 0
         total_candidate_count = 0
-        for detail in detail_list:
-            if getattr(detail, 'id', None) is None:
-                continue
-            result = await cls.match_request_detail_services(db, int(detail.id), operator_id=operator_id)
+        for detail_id in detail_id_list:
+            result = await cls.match_request_detail_services(db, detail_id, operator_id=operator_id)
             results.append(result)
             if result.matched_count > 0:
                 matched_detail_count += 1
             total_candidate_count += int(result.matched_count or 0)
         return PurchaseRequestSupplierBatchMatchResultModel(
             request_id=request_id,
-            detail_count=len([detail for detail in detail_list if getattr(detail, 'id', None) is not None]),
+            detail_count=len(detail_id_list),
             matched_detail_count=matched_detail_count,
             total_candidate_count=total_candidate_count,
             results=results,
@@ -439,7 +468,11 @@ class PurchaseRequestSupplierMatchService:
         db: AsyncSession,
         request_detail_id: int,
     ) -> list[PurchaseRequestSupplierCandidateModel]:
+        await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
         rows = await PurchaseRequestSupplierCandidateDao.list_candidates_by_detail_id(db, request_detail_id)
+        if not rows:
+            await cls.match_request_detail_services(db, request_detail_id)
+            rows = await PurchaseRequestSupplierCandidateDao.list_candidates_by_detail_id(db, request_detail_id)
         return [PurchaseRequestSupplierCandidateModel.model_validate(row) for row in rows]
 
     @classmethod
@@ -587,8 +620,7 @@ class PurchaseRequestSupplierMatchService:
                 message_type='business',
             )
 
-        await db.commit()
-        return PurchaseRequestSupplierDecisionResultModel(
+        result = PurchaseRequestSupplierDecisionResultModel(
             request_id=int(detail.request_id) if getattr(detail, 'request_id', None) is not None else None,
             request_detail_id=request_detail_id,
             partner_id=int(selected_candidate.partner_id),
@@ -597,3 +629,5 @@ class PurchaseRequestSupplierMatchService:
             supplier_confirmed_flag=1,
             decision_type=decision_type,
         )
+        await db.commit()
+        return result
