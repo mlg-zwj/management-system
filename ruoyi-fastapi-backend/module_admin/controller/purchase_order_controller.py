@@ -121,7 +121,7 @@ async def delete_purchase_order(
 @purchase_order_controller.post(
     '/split/preview',
     summary='Preview grouped purchase orders from purchase requests',
-    description='Preview split result by (supplier_id, mold_id)',
+    description='Preview split result by (final_supplier_id, mold_id, receive_mode)',
     response_model=DataResponseModel[PurchaseOrderSplitPreviewResultModel],
     dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
 )
@@ -138,7 +138,7 @@ async def preview_split_purchase_orders(
 @purchase_order_controller.post(
     '/split/create',
     summary='Create grouped purchase orders from purchase requests',
-    description='Batch create purchase orders by (supplier_id, mold_id)',
+    description='Batch create purchase orders by (final_supplier_id, mold_id, receive_mode)',
     response_model=DataResponseModel[PurchaseOrderBatchCreateResultModel],
     dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
 )

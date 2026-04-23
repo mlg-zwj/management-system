@@ -45,7 +45,7 @@
         <el-button type="warning" plain icon="ShoppingCart" :disabled="multiple" @click="handleConvertToOrder()" v-hasPermi="['purchase:order:add']">转采购订单</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="info" plain icon="Connection" :disabled="multiple" @click="handleMatchRequest()" v-hasPermi="['purchase:request:edit']">匹配供应商</el-button>
+        <el-button type="info" plain icon="Connection" :disabled="single" @click="handleOpenDecision()" v-hasPermi="['purchase:request:edit']">供应商决策</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
@@ -62,6 +62,16 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="物料分类" align="center" prop="materialCategorySummary" min-width="150" show-overflow-tooltip />
+      <el-table-column label="采购策略" align="center" prop="procurementStrategySummary" min-width="150" show-overflow-tooltip />
+      <el-table-column label="决策状态" align="center" prop="decisionStatus" width="110">
+        <template #default="scope">
+          <el-tag :type="getDecisionStatusTag(scope.row.decisionStatus)" size="small">
+            {{ scope.row.decisionStatusLabel || "-" }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="最终供应商" align="center" prop="finalSupplierSummary" min-width="180" show-overflow-tooltip />
       <el-table-column label="预估金额" align="center" prop="totalAmount" width="120" />
       <el-table-column label="申请人" align="center" prop="applicantName" width="100" />
       <el-table-column label="申请部门" align="center" prop="department" width="120" />
@@ -84,7 +94,7 @@
           <span>{{ parseTime(scope.row.createdAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="320" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="360" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
@@ -101,8 +111,8 @@
           <el-tooltip content="转采购订单" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
             <el-button link type="warning" icon="ShoppingCart" @click="handleConvertToOrder(scope.row)" v-hasPermi="['purchase:order:add']"></el-button>
           </el-tooltip>
-          <el-tooltip content="匹配供应商" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
-            <el-button link type="info" icon="Connection" @click="handleMatchRequest(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
+          <el-tooltip content="供应商决策" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
+            <el-button link type="info" icon="Connection" @click="handleOpenDecision(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -296,14 +306,19 @@
               </el-table-column>
               <el-table-column label="供应商/待确认" align="center" min-width="180">
                 <template #default="scope">
+                  <div v-if="isReadOnly" class="supplier-readonly">
+                    <span>{{ scope.row.supplierName || "待确认" }}</span>
+                    <el-tag v-if="Number(scope.row.supplierConfirmedFlag || 0) === 1" type="success" size="small">已确认</el-tag>
+                    <el-tag v-else type="info" size="small">待确认</el-tag>
+                  </div>
                   <el-select
+                    v-else
                     v-model="scope.row.supplierId"
                     placeholder="可留空，后续再确认"
                     filterable
                     clearable
                     size="small"
                     style="width: 100%"
-                    :disabled="isReadOnly"
                     @change="(value) => handleRequestDetailSupplierChange(scope.row, value)"
                   >
                     <el-option
@@ -313,6 +328,12 @@
                       :value="item.supplierId"
                     />
                   </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="确认状态" align="center" width="110">
+                <template #default="scope">
+                  <el-tag v-if="Number(scope.row.supplierConfirmedFlag || 0) === 1" type="success" size="small">已确认</el-tag>
+                  <el-tag v-else type="warning" size="small">待确认</el-tag>
                 </template>
               </el-table-column>
               <el-table-column label="规格型号" align="center" prop="specification" width="120" />
@@ -328,7 +349,7 @@
                 </template>
               </el-table-column>
               <el-table-column label="单位" align="center" prop="unit" width="60" />
-              <el-table-column label="供应商候选" align="center" width="160">
+              <el-table-column label="供应商候选" align="center" width="180">
                 <template #default="scope">
                   <div class="candidate-actions">
                     <el-button
@@ -348,7 +369,7 @@
                       size="small"
                       @click="openCandidateDialog(scope.row)"
                     >
-                      查看候选
+                      候选/确认
                     </el-button>
                     <span v-if="!scope.row.id" class="candidate-tip-inline">保存后可匹配</span>
                   </div>
@@ -372,16 +393,141 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="供应商候选列表" v-model="candidateOpen" width="920px" append-to-body>
+    <el-dialog title="供应商决策" v-model="decisionOpen" width="1280px" append-to-body>
+      <el-alert
+        v-if="decisionRequestRow"
+        class="mb10"
+        type="info"
+        :closable="false"
+        :title="buildDecisionDialogTitle()"
+      />
+      <div class="decision-toolbar">
+        <el-button
+          type="primary"
+          icon="Connection"
+          @click="handleDecisionMatchAll"
+          :disabled="!canManageDecisionRequest"
+        >
+          批量匹配候选供应商
+        </el-button>
+        <el-tag type="info">
+          共 {{ decisionDetailList.length }} 条明细，已确认 {{ decisionConfirmedCount }} 条
+        </el-tag>
+      </div>
+      <el-table v-loading="decisionDialogLoading" :data="decisionDetailList" max-height="520">
+        <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" show-overflow-tooltip />
+        <el-table-column label="物料分类" align="center" prop="materialCategoryLabel" width="120" />
+        <el-table-column label="采购策略" align="center" prop="procurementStrategyLabel" width="120" />
+        <el-table-column label="模具" align="center" prop="moldNo" width="130" show-overflow-tooltip />
+        <el-table-column label="零件" align="center" prop="partName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="数量" align="center" width="90">
+          <template #default="scope">
+            <span>{{ scope.row.quantity ?? "-" }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="决策状态" align="center" width="110">
+          <template #default="scope">
+            <el-tag :type="getDetailDecisionStatusTag(scope.row)" size="small">
+              {{ Number(scope.row.supplierConfirmedFlag || 0) === 1 ? "已确认" : "待确认" }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="最终供应商" align="center" min-width="180" show-overflow-tooltip>
+          <template #default="scope">
+            <span>{{ scope.row.supplierName || "待确认" }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" align="center" width="160" fixed="right">
+          <template #default="scope">
+            <div class="candidate-actions">
+              <el-button
+                link
+                type="info"
+                size="small"
+                @click="handleMatchDetail(scope.row)"
+                :disabled="!canManageDecisionRequest"
+              >
+                匹配
+              </el-button>
+              <el-button link type="primary" size="small" @click="openCandidateDialog(scope.row)">
+                候选/确认
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!decisionDialogLoading && !decisionDetailList.length" description="当前申请还没有采购明细" />
+    </el-dialog>
+
+    <el-dialog title="供应商候选列表" v-model="candidateOpen" width="1100px" append-to-body>
+      <el-alert
+        v-if="currentCandidateRow"
+        class="mb10"
+        type="info"
+        :closable="false"
+        :title="buildCandidateDialogTitle()"
+      />
       <el-table v-loading="candidateLoading" :data="candidateList" max-height="420">
         <el-table-column label="排名" align="center" prop="rankNo" width="80" />
         <el-table-column label="供应商" align="center" prop="partnerName" min-width="220" show-overflow-tooltip />
         <el-table-column label="匹配分" align="center" prop="matchScore" width="100" />
+        <el-table-column label="排序分" align="center" prop="rankScore" width="100" />
         <el-table-column label="总分" align="center" prop="totalScore" width="100" />
+        <el-table-column label="评分拆解" align="center" min-width="220">
+          <template #default="scope">
+            <div class="candidate-score-lines">
+              <span>价格 {{ scope.row.priceScore }}</span>
+              <span>交期 {{ scope.row.deliveryScore }}</span>
+              <span>质量 {{ scope.row.qualityScore }}</span>
+              <span>合作 {{ scope.row.cooperationScore }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="来源" align="center" prop="sourceType" width="140" show-overflow-tooltip />
         <el-table-column label="匹配原因" align="center" prop="matchReason" min-width="260" show-overflow-tooltip />
+        <el-table-column label="状态" align="center" width="100">
+          <template #default="scope">
+            <el-tag v-if="Number(scope.row.isFinal || 0) === 1" type="success" size="small">最终供应商</el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canConfirmSupplierDecision" label="操作" align="center" width="120">
+          <template #default="scope">
+            <el-button
+              v-if="Number(scope.row.isFinal || 0) !== 1"
+              link
+              type="primary"
+              size="small"
+              @click="handleConfirmCandidate(scope.row)"
+            >
+              确认
+            </el-button>
+            <span v-else class="candidate-final-tip">当前最终</span>
+          </template>
+        </el-table-column>
       </el-table>
       <el-empty v-if="!candidateLoading && !candidateList.length" description="当前还没有候选供应商" />
+      <div class="candidate-history">
+        <div class="candidate-history-title">确认记录</div>
+        <el-table v-loading="decisionLoading" :data="decisionList" size="small" max-height="220">
+          <el-table-column label="时间" align="center" width="160">
+            <template #default="scope">
+              <span>{{ parseTime(scope.row.confirmedAt) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="供应商" align="center" prop="partnerName" min-width="180" show-overflow-tooltip />
+          <el-table-column label="决策类型" align="center" width="120">
+            <template #default="scope">
+              <el-tag :type="scope.row.decisionType === 'confirm_top' ? 'success' : 'warning'" size="small">
+                {{ scope.row.decisionTypeLabel }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="来源" align="center" prop="supplierSourceLabel" width="120" />
+          <el-table-column label="说明" align="center" prop="decisionRemark" min-width="260" show-overflow-tooltip />
+        </el-table>
+        <el-empty v-if="!decisionLoading && !decisionList.length" description="还没有确认记录" />
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -402,7 +548,9 @@ import {
   cancelPurchaseRequest,
   matchPurchaseRequestSuppliers,
   matchPurchaseRequestDetailSuppliers,
-  listPurchaseRequestDetailSupplierCandidates
+  listPurchaseRequestDetailSupplierCandidates,
+  listPurchaseRequestDetailSupplierDecisions,
+  confirmPurchaseRequestDetailSupplier
 } from "@/api/purchase/request";
 import { getMold } from "@/api/system/mold";
 import { listPart } from "@/api/system/part";
@@ -448,9 +596,17 @@ const bomLoading = ref(false);
 const selectedBomList = ref([]);
 const originalRequestDetailIds = ref([]);
 const materialSupplierOptionsMap = ref({});
+const decisionOpen = ref(false);
+const decisionDialogLoading = ref(false);
+const decisionRequestRow = ref(null);
+const decisionDetailList = ref([]);
 const candidateOpen = ref(false);
 const candidateLoading = ref(false);
 const candidateList = ref([]);
+const currentCandidateRow = ref(null);
+const decisionLoading = ref(false);
+const decisionList = ref([]);
+const currentRequestStatus = ref(-1);
 
 const data = reactive({
   form: {},
@@ -487,6 +643,11 @@ const shortageCount = computed(() => {
 });
 
 const isReadOnly = computed(() => dialogMode.value === "view");
+const canConfirmSupplierDecision = computed(() => !!currentCandidateRow.value?.id && [0, 1, 2].includes(currentRequestStatus.value));
+const canManageDecisionRequest = computed(() => [0, 1, 2].includes(getRequestRowStatus(decisionRequestRow.value)));
+const decisionConfirmedCount = computed(() => {
+  return decisionDetailList.value.filter(item => Number(item.supplierConfirmedFlag || 0) === 1).length;
+});
 
 const selectedPartDisplayName = computed(() => {
   return selectedPart.value ? resolvePartLabel(selectedPart.value) : "";
@@ -532,6 +693,20 @@ function getRequestTypeTag(requestType) {
     3: 'success'
   };
   return tagMap[Number(requestType)] || 'info';
+}
+
+function getDecisionStatusTag(status) {
+  const tagMap = {
+    pending: 'warning',
+    partial_confirmed: 'info',
+    confirmed: 'success',
+    cancelled: 'danger',
+  };
+  return tagMap[status] || 'info';
+}
+
+function getDetailDecisionStatusTag(row = {}) {
+  return Number(row.supplierConfirmedFlag || 0) === 1 ? 'success' : 'warning';
 }
 
 async function getMoldList() {
@@ -671,6 +846,58 @@ function resolveProcurementMeta(source = {}, fallbackRequestType = 1) {
   };
 }
 
+function normalizeDecisionDetail(source = {}, fallbackRequestType = 1) {
+  const procurementMeta = resolveProcurementMeta(source, fallbackRequestType);
+  return {
+    ...source,
+    ...procurementMeta,
+    id: source.id,
+    requestId: source.requestId ?? source.request_id,
+    materialName: source.materialName || source.material_name || "-",
+    moldNo: source.moldNo ?? source.mold_no,
+    partName: source.partName ?? source.part_name,
+    quantity: source.quantity,
+    supplierId: source.supplierId ?? source.supplier_id,
+    supplierName: source.supplierName ?? source.supplier_name,
+    supplierConfirmedFlag: Number(source.supplierConfirmedFlag ?? source.supplier_confirmed_flag ?? 0),
+  };
+}
+
+function buildDecisionDialogTitle() {
+  if (!decisionRequestRow.value) {
+    return "供应商决策";
+  }
+  const requestNo = decisionRequestRow.value.requestNo || "-";
+  const decisionLabel = decisionRequestRow.value.decisionStatusLabel || "待决策";
+  const finalSupplier = decisionRequestRow.value.finalSupplierSummary || "待确认";
+  return `申请单号：${requestNo}，当前决策：${decisionLabel}，最终供应商：${finalSupplier}`;
+}
+
+function refreshDecisionRequestSummary() {
+  if (!decisionRequestRow.value) {
+    return;
+  }
+  const confirmedRows = decisionDetailList.value.filter(item => Number(item.supplierConfirmedFlag || 0) === 1);
+  let decisionStatus = "pending";
+  if (getRequestRowStatus(decisionRequestRow.value) === 4) {
+    decisionStatus = "cancelled";
+  } else if (decisionDetailList.value.length && confirmedRows.length === decisionDetailList.value.length) {
+    decisionStatus = "confirmed";
+  } else if (confirmedRows.length > 0) {
+    decisionStatus = "partial_confirmed";
+  }
+  const decisionLabelMap = {
+    pending: "待决策",
+    partial_confirmed: "部分确认",
+    confirmed: "已确认",
+    cancelled: "已取消",
+  };
+  const supplierNames = [...new Set(confirmedRows.map(item => item.supplierName).filter(Boolean))];
+  decisionRequestRow.value.decisionStatus = decisionStatus;
+  decisionRequestRow.value.decisionStatusLabel = decisionLabelMap[decisionStatus] || decisionStatus;
+  decisionRequestRow.value.finalSupplierSummary = supplierNames.length ? supplierNames.join("、") : "待确认";
+}
+
 function mergeBomRowWithSelected(row, selectedMap) {
   const existing = selectedMap.get(getBomRowId(row)) || {};
   const pendingPurchaseQuantity = getPendingPurchaseQuantity(row);
@@ -701,6 +928,8 @@ function mergeBomRowWithSelected(row, selectedMap) {
     procurementStrategyLabel: procurementMeta.procurementStrategyLabel,
     supplierId: existing.supplierId ?? existing.supplier_id ?? row.supplierId ?? row.supplier_id,
     supplierName: existing.supplierName || existing.supplier_name || row.supplierName || row.supplier_name,
+    supplierSource: existing.supplierSource ?? existing.supplier_source ?? row.supplierSource ?? row.supplier_source,
+    supplierConfirmedFlag: Number(existing.supplierConfirmedFlag ?? existing.supplier_confirmed_flag ?? row.supplierConfirmedFlag ?? row.supplier_confirmed_flag ?? 0),
     pendingPurchaseQuantity: pendingPurchaseQuantity,
     purchaseQuantity: existing.purchaseQuantity ?? row.purchaseQuantity ?? pendingPurchaseQuantity
   };
@@ -775,6 +1004,8 @@ async function loadSupplierOptionsForRows(rows) {
 function handleRequestDetailSupplierChange(row, value) {
   const picked = getMaterialSupplierOptions(row).find(item => String(item.supplierId) === String(value));
   row.supplierName = picked?.supplierName;
+  row.supplierConfirmedFlag = 0;
+  row.supplierSource = value ? "manual_assign" : undefined;
 }
 
 function buildPartOptions(partRows = [], bomRows = []) {
@@ -965,6 +1196,51 @@ function getSelectedRequestRows(row) {
   return selectedRequestRows.value.slice();
 }
 
+async function loadDecisionDetails(requestId, requestType = 1) {
+  decisionDialogLoading.value = true;
+  try {
+    const detailResponse = await listPurchaseRequestDetail({
+      requestId,
+      pageNum: 1,
+      pageSize: 1000
+    });
+    decisionDetailList.value = (detailResponse.rows || []).map(item => normalizeDecisionDetail(item, requestType));
+    refreshDecisionRequestSummary();
+  } finally {
+    decisionDialogLoading.value = false;
+  }
+}
+
+async function openDecisionDialog(row) {
+  const requestId = row?.id || ids.value[0];
+  if (!requestId) {
+    ElMessage.warning("请选择一条采购申请");
+    return;
+  }
+  const selectedRow = findSelectedRequestRow(row, requestId);
+  if (!selectedRow) {
+    ElMessage.warning("未找到对应的采购申请");
+    return;
+  }
+  decisionRequestRow.value = selectedRow;
+  decisionOpen.value = true;
+  currentRequestStatus.value = getRequestRowStatus(selectedRow);
+  await loadDecisionDetails(requestId, Number(selectedRow.requestType || 1));
+}
+
+async function handleOpenDecision(row) {
+  await openDecisionDialog(row);
+}
+
+async function handleDecisionMatchAll() {
+  if (!decisionRequestRow.value?.id) {
+    return;
+  }
+  await handleMatchRequest(decisionRequestRow.value);
+  await loadDecisionDetails(decisionRequestRow.value.id, Number(decisionRequestRow.value.requestType || 1));
+  getList();
+}
+
 function normalizeCandidate(source = {}) {
   return {
     id: source.id,
@@ -972,12 +1248,69 @@ function normalizeCandidate(source = {}) {
     partnerId: source.partnerId ?? source.partner_id,
     partnerName: source.partnerName ?? source.partner_name,
     matchScore: Number(source.matchScore ?? source.match_score ?? 0),
+    priceScore: Number(source.priceScore ?? source.price_score ?? 0),
+    deliveryScore: Number(source.deliveryScore ?? source.delivery_score ?? 0),
+    qualityScore: Number(source.qualityScore ?? source.quality_score ?? 0),
+    cooperationScore: Number(source.cooperationScore ?? source.cooperation_score ?? 0),
+    manualAdjustScore: Number(source.manualAdjustScore ?? source.manual_adjust_score ?? 0),
     rankScore: Number(source.rankScore ?? source.rank_score ?? 0),
     totalScore: Number(source.totalScore ?? source.total_score ?? 0),
     matchReason: source.matchReason ?? source.match_reason,
     sourceType: source.sourceType ?? source.source_type,
     rankNo: source.rankNo ?? source.rank_no,
+    isFinal: Number(source.isFinal ?? source.is_final ?? 0),
   };
+}
+
+function normalizeDecision(source = {}) {
+  const decisionType = source.decisionType ?? source.decision_type;
+  const supplierSource = source.supplierSource ?? source.supplier_source;
+  const decisionTypeLabelMap = {
+    confirm_top: "确认首选",
+    manual_override: "人工改选",
+  };
+  const supplierSourceLabelMap = {
+    default_material: "默认供应商",
+    rule_match: "规则命中",
+    ranking_first: "排名第一",
+    manual_assign: "人工指定",
+  };
+  return {
+    id: source.id,
+    partnerName: source.partnerName ?? source.partner_name,
+    decisionType,
+    decisionTypeLabel: decisionTypeLabelMap[decisionType] || decisionType || "-",
+    supplierSource,
+    supplierSourceLabel: supplierSourceLabelMap[supplierSource] || supplierSource || "-",
+    decisionRemark: source.decisionRemark ?? source.decision_remark,
+    confirmedAt: source.confirmedAt ?? source.confirmed_at,
+  };
+}
+
+function buildCandidateDialogTitle() {
+  if (!currentCandidateRow.value) {
+    return "供应商候选列表";
+  }
+  const supplierText = currentCandidateRow.value.supplierName || "待确认";
+  const confirmText = Number(currentCandidateRow.value.supplierConfirmedFlag || 0) === 1 ? "已确认最终供应商" : "尚未确认最终供应商";
+  return `${currentCandidateRow.value.materialName || currentCandidateRow.value.material_name || "当前明细"}，当前供应商：${supplierText}，${confirmText}`;
+}
+
+async function loadCandidateDialogData(row) {
+  currentCandidateRow.value = row;
+  candidateLoading.value = true;
+  decisionLoading.value = true;
+  try {
+    const [candidateResponse, decisionResponse] = await Promise.all([
+      listPurchaseRequestDetailSupplierCandidates(row.id),
+      listPurchaseRequestDetailSupplierDecisions(row.id),
+    ]);
+    candidateList.value = (candidateResponse.data || candidateResponse.rows || []).map(item => normalizeCandidate(item));
+    decisionList.value = (decisionResponse.data || decisionResponse.rows || []).map(item => normalizeDecision(item));
+  } finally {
+    candidateLoading.value = false;
+    decisionLoading.value = false;
+  }
 }
 
 async function openCandidateDialog(row) {
@@ -986,13 +1319,7 @@ async function openCandidateDialog(row) {
     return;
   }
   candidateOpen.value = true;
-  candidateLoading.value = true;
-  try {
-    const response = await listPurchaseRequestDetailSupplierCandidates(row.id);
-    candidateList.value = (response.data || response.rows || []).map(item => normalizeCandidate(item));
-  } finally {
-    candidateLoading.value = false;
-  }
+  await loadCandidateDialogData(row);
 }
 
 async function handleMatchDetail(row) {
@@ -1002,7 +1329,56 @@ async function handleMatchDetail(row) {
   }
   await matchPurchaseRequestDetailSuppliers(row.id);
   ElMessage.success("该明细的供应商候选已更新");
+  if (decisionOpen.value && decisionRequestRow.value?.id) {
+    await loadDecisionDetails(decisionRequestRow.value.id, Number(decisionRequestRow.value.requestType || 1));
+  }
+  getList();
   await openCandidateDialog(row);
+}
+
+async function handleConfirmCandidate(candidate) {
+  if (!currentCandidateRow.value?.id) {
+    return;
+  }
+  const needReason = Number(candidate.rankNo || 0) > 1;
+  let decisionRemark = "";
+  try {
+    const promptResult = await ElMessageBox.prompt(
+      needReason ? "当前不是排名第一的供应商，请填写改选原因" : "可填写确认说明，直接确定也可以留空",
+      "确认最终供应商",
+      {
+        confirmButtonText: "确认",
+        cancelButtonText: "取消",
+        inputType: "textarea",
+        inputPlaceholder: "请输入确认说明",
+        inputValue: "",
+        inputValidator: (value) => {
+          if (needReason && !String(value || "").trim()) {
+            return "改选非首选供应商时必须填写原因";
+          }
+          return true;
+        },
+      }
+    );
+    decisionRemark = String(promptResult.value || "").trim();
+  } catch {
+    return;
+  }
+  const response = await confirmPurchaseRequestDetailSupplier(currentCandidateRow.value.id, {
+    partnerId: candidate.partnerId,
+    decisionRemark,
+  });
+  const result = response.data || {};
+  currentCandidateRow.value.supplierId = candidate.partnerId;
+  currentCandidateRow.value.supplierName = candidate.partnerName;
+  currentCandidateRow.value.supplierConfirmedFlag = Number(result.supplierConfirmedFlag ?? result.supplier_confirmed_flag ?? 1);
+  currentCandidateRow.value.supplierSource = result.supplierSource ?? result.supplier_source;
+  ElMessage.success("最终供应商已确认");
+  if (decisionOpen.value && decisionRequestRow.value?.id) {
+    await loadDecisionDetails(decisionRequestRow.value.id, Number(decisionRequestRow.value.requestType || 1));
+  }
+  getList();
+  await loadCandidateDialogData(currentCandidateRow.value);
 }
 
 async function handleMatchRequest(row) {
@@ -1026,6 +1402,7 @@ async function handleMatchRequest(row) {
     totalCandidateCount += Number(payload.totalCandidateCount ?? payload.total_candidate_count ?? 0);
   }
   ElMessage.success(`供应商匹配完成，共更新 ${totalCandidateCount} 条候选记录`);
+  getList();
 }
 
 function handleAdd() {
@@ -1063,6 +1440,8 @@ async function loadRequestDetails(requestId) {
     ...resolveProcurementMeta(item, Number(form.value.requestType || item.requestType || item.request_type || 1)),
     supplierId: item.supplierId ?? item.supplier_id,
     supplierName: item.supplierName ?? item.supplier_name,
+    supplierSource: item.supplierSource ?? item.supplier_source,
+    supplierConfirmedFlag: Number(item.supplierConfirmedFlag ?? item.supplier_confirmed_flag ?? 0),
     purchaseQuantity: item.quantity
   }));
   selectedPartKey.value = resolveDetailPartKey(details);
@@ -1101,6 +1480,7 @@ async function openRequestDialog(row, mode = "edit") {
   const requestId = row?.id || ids.value[0];
   const selectedRow = findSelectedRequestRow(row, requestId);
   const currentStatus = getRequestRowStatus(selectedRow);
+  currentRequestStatus.value = currentStatus;
   dialogMode.value = mode === "view" || currentStatus !== 0 ? "view" : "edit";
   isEdit.value = dialogMode.value === "edit";
   selectedMoldId.value = null;
@@ -1140,7 +1520,7 @@ async function handleUpdate(row) {
 }
 
 async function handleRouteAutoOpen() {
-  if (route.query.autoOpen !== '1') {
+  if (route.query.autoOpen !== '1' && route.query.autoOpenDecision !== '1') {
     return
   }
   const requestId = Number(route.query.requestId)
@@ -1150,14 +1530,29 @@ async function handleRouteAutoOpen() {
   try {
     const detailResponse = await getPurchaseRequest(requestId)
     const detail = detailResponse?.data || detailResponse || {}
-    const mode = Number(detail?.status ?? -1) === 0 ? "edit" : "view"
-    await openRequestDialog({ id: requestId, status: detail?.status }, mode)
+    const requestRow = {
+      ...detail,
+      id: requestId,
+      status: detail?.status,
+      requestType: detail?.requestType ?? detail?.request_type ?? 1,
+      requestNo: detail?.requestNo ?? detail?.request_no,
+      decisionStatus: detail?.decisionStatus ?? detail?.decision_status,
+      decisionStatusLabel: detail?.decisionStatusLabel ?? detail?.decision_status_label,
+      finalSupplierSummary: detail?.finalSupplierSummary ?? detail?.final_supplier_summary,
+    }
+    if (route.query.autoOpenDecision === '1') {
+      await openDecisionDialog(requestRow)
+    } else {
+      const mode = Number(detail?.status ?? -1) === 0 ? "edit" : "view"
+      await openRequestDialog(requestRow, mode)
+    }
   } catch (error) {
     console.error('自动打开物料采购失败:', error)
   }
   const nextQuery = { ...route.query }
   delete nextQuery.requestId
   delete nextQuery.autoOpen
+  delete nextQuery.autoOpenDecision
   await router.replace({
     path: route.path,
     query: nextQuery
@@ -1206,6 +1601,8 @@ async function createRequestDetails(requestId) {
     procurementStrategy: item.procurementStrategy,
     supplierId: item.supplierId,
     supplierName: item.supplierName,
+    supplierSource: item.supplierSource,
+    supplierConfirmedFlag: item.supplierConfirmedFlag,
     moldId: selectedMoldId.value,
     moldNo: selectedMold.value?.moldNo,
     partId: item.partId,
@@ -1278,6 +1675,12 @@ function reset() {
   selectedMold.value = null;
   resetPartAndBomState();
   originalRequestDetailIds.value = [];
+  currentRequestStatus.value = -1;
+  decisionRequestRow.value = null;
+  decisionDetailList.value = [];
+  currentCandidateRow.value = null;
+  candidateList.value = [];
+  decisionList.value = [];
   proxy.resetForm("requestRef");
 }
 
@@ -1409,11 +1812,44 @@ onMounted(async () => {
   font-size: 12px;
   line-height: 1.6;
 }
+.supplier-readonly {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
 .candidate-actions {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+}
+.candidate-score-lines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  font-size: 12px;
+  color: #606266;
+}
+.candidate-history {
+  margin-top: 16px;
+}
+.decision-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.candidate-history-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+.candidate-final-tip {
+  color: #67c23a;
+  font-size: 12px;
 }
 .candidate-tip-inline {
   color: #909399;

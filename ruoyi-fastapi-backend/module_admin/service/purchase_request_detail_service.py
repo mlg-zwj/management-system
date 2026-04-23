@@ -55,6 +55,32 @@ class PurchaseRequestDetailService:
             return supplier_id, supplier_name
         return await MaterialSupplierService.resolve_supplier_for_material(db, material_id, supplier_id, supplier_name)
 
+    @classmethod
+    async def _resolve_supplier_snapshot(
+        cls,
+        db: AsyncSession,
+        *,
+        material_id: int | None,
+        supplier_id: int | None,
+        supplier_name: str | None,
+        supplier_source: str | None,
+        original_supplier_id: int | None = None,
+    ) -> tuple[int | None, str | None, str | None]:
+        normalized_source = cls._clean_text(supplier_source).lower() or None
+        explicit_supplier = supplier_id is not None
+        resolved_supplier_id, resolved_supplier_name = await cls._fill_supplier_snapshot_by_material(
+            db, material_id, supplier_id, supplier_name
+        )
+        if resolved_supplier_id is None:
+            return None, None, normalized_source
+        if normalized_source:
+            return resolved_supplier_id, resolved_supplier_name, normalized_source
+        if explicit_supplier:
+            if original_supplier_id is not None and int(original_supplier_id) == int(resolved_supplier_id):
+                return resolved_supplier_id, resolved_supplier_name, 'manual_assign'
+            return resolved_supplier_id, resolved_supplier_name, 'manual_assign'
+        return resolved_supplier_id, resolved_supplier_name, 'default_material'
+
     @staticmethod
     async def _sync_bom_purchase_state(db: AsyncSession, bom_ids: set[int]) -> None:
         valid_bom_ids = {int(bom_id) for bom_id in bom_ids if bom_id is not None}
@@ -253,14 +279,21 @@ class PurchaseRequestDetailService:
         purchase_request_detail.material_category = material_category
         purchase_request_detail.procurement_strategy = procurement_strategy
 
-        supplier_id, supplier_name = await cls._fill_supplier_snapshot_by_material(
+        supplier_id, supplier_name, supplier_source = await cls._resolve_supplier_snapshot(
             db,
-            purchase_request_detail.material_id,
-            purchase_request_detail.supplier_id,
-            purchase_request_detail.supplier_name,
+            material_id=purchase_request_detail.material_id,
+            supplier_id=purchase_request_detail.supplier_id,
+            supplier_name=purchase_request_detail.supplier_name,
+            supplier_source=purchase_request_detail.supplier_source,
         )
         purchase_request_detail.supplier_id = supplier_id
         purchase_request_detail.supplier_name = supplier_name
+        purchase_request_detail.supplier_source = supplier_source
+        purchase_request_detail.supplier_confirmed_flag = int(purchase_request_detail.supplier_confirmed_flag or 0)
+        if purchase_request_detail.need_supplier_ranking is None:
+            purchase_request_detail.need_supplier_ranking = 1
+        if not purchase_request_detail.selection_rule_version:
+            purchase_request_detail.selection_rule_version = None
         purchase_request_detail.ordered_quantity = purchase_request_detail.ordered_quantity or 0
         purchase_request_detail.inbound_quantity = purchase_request_detail.inbound_quantity or 0
         purchase_request_detail.status = purchase_request_detail.status if purchase_request_detail.status is not None else 0
@@ -308,16 +341,27 @@ class PurchaseRequestDetailService:
 
         original_supplier_id = int(original_detail.supplier_id) if original_detail and original_detail.supplier_id is not None else None
         original_supplier_name = original_detail.supplier_name if original_detail else None
-        supplier_id, supplier_name = await cls._fill_supplier_snapshot_by_material(
+        supplier_id, supplier_name, supplier_source = await cls._resolve_supplier_snapshot(
             db,
-            effective_material_id,
-            purchase_request_detail_dict.get('supplier_id', original_supplier_id),
-            purchase_request_detail_dict.get('supplier_name', original_supplier_name),
+            material_id=effective_material_id,
+            supplier_id=purchase_request_detail_dict.get('supplier_id', original_supplier_id),
+            supplier_name=purchase_request_detail_dict.get('supplier_name', original_supplier_name),
+            supplier_source=purchase_request_detail_dict.get(
+                'supplier_source',
+                getattr(original_detail, 'supplier_source', None) if original_detail else None,
+            ),
+            original_supplier_id=original_supplier_id,
         )
         if purchase_request_detail_dict.get('supplier_id') is None and supplier_id is not None:
             purchase_request_detail_dict['supplier_id'] = int(supplier_id)
         if not purchase_request_detail_dict.get('supplier_name') and supplier_name:
             purchase_request_detail_dict['supplier_name'] = supplier_name
+        if purchase_request_detail_dict.get('supplier_source') is None and supplier_source:
+            purchase_request_detail_dict['supplier_source'] = supplier_source
+        if purchase_request_detail_dict.get('supplier_confirmed_flag') is None and original_detail:
+            purchase_request_detail_dict['supplier_confirmed_flag'] = int(getattr(original_detail, 'supplier_confirmed_flag', 0) or 0)
+        if purchase_request_detail_dict.get('need_supplier_ranking') is None and original_detail:
+            purchase_request_detail_dict['need_supplier_ranking'] = int(getattr(original_detail, 'need_supplier_ranking', 1) or 1)
 
         await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(db, purchase_request_detail_dict)
 

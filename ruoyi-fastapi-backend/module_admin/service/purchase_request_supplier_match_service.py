@@ -1,26 +1,94 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.material_supplier_dao import MaterialSupplierDao
 from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
+from module_admin.dao.purchase_request_supplier_decision_dao import PurchaseRequestSupplierDecisionDao
 from module_admin.entity.do.partner_do import Partner
 from module_admin.entity.vo.purchase_request_supplier_candidate_vo import (
     PurchaseRequestSupplierBatchMatchResultModel,
     PurchaseRequestSupplierCandidateModel,
+    PurchaseRequestSupplierDecisionConfirmModel,
+    PurchaseRequestSupplierDecisionModel,
+    PurchaseRequestSupplierDecisionResultModel,
     PurchaseRequestSupplierMatchResultModel,
 )
+from module_admin.service.message_center_service import MessageCenterService
 
 
 class PurchaseRequestSupplierMatchService:
-    RULE_VERSION = 'stage3_v1'
+    RULE_VERSION = 'stage4_v2'
 
     @staticmethod
     def _clean_text(value: str | None) -> str:
         return str(value or '').strip()
+
+    @classmethod
+    def _split_rule_keywords(cls, value: str | None) -> list[str]:
+        text = cls._clean_text(value)
+        if not text:
+            return []
+        normalized = (
+            text.replace('，', ',')
+            .replace('；', ',')
+            .replace(';', ',')
+            .replace('\n', ',')
+            .replace('\r', ',')
+            .replace('\t', ',')
+        )
+        result: list[str] = []
+        for item in normalized.split(','):
+            keyword = cls._clean_text(item)
+            if keyword and keyword not in result:
+                result.append(keyword)
+        return result
+
+    @classmethod
+    def _build_detail_search_fields(cls, detail) -> list[str]:
+        fields = [
+            getattr(detail, 'material_no', None),
+            getattr(detail, 'material_name', None),
+            getattr(detail, 'specification', None),
+            getattr(detail, 'part_name', None),
+            getattr(detail, 'remark', None),
+            getattr(detail, 'mold_no', None),
+        ]
+        return [field for field in (cls._clean_text(item) for item in fields) if field]
+
+    @classmethod
+    def _match_rule_keywords(cls, detail, rule) -> list[str]:
+        keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+        if not keywords:
+            return []
+        detail_fields = cls._build_detail_search_fields(detail)
+        if not detail_fields:
+            return []
+        is_exact = int(getattr(rule, 'is_exact', 0) or 0) == 1
+        detail_text = ' | '.join(detail_fields).lower()
+        matched: list[str] = []
+        for keyword in keywords:
+            keyword_text = keyword.lower()
+            if is_exact:
+                if any(field.lower() == keyword_text for field in detail_fields):
+                    matched.append(keyword)
+            elif keyword_text in detail_text:
+                matched.append(keyword)
+        return matched
+
+    @classmethod
+    def _rule_is_active_on_date(cls, rule, today: date | None = None) -> bool:
+        effective_day = today or date.today()
+        start_date = getattr(rule, 'start_date', None)
+        end_date = getattr(rule, 'end_date', None)
+        if start_date and start_date > effective_day:
+            return False
+        if end_date and end_date < effective_day:
+            return False
+        return True
 
     @classmethod
     async def _get_active_supplier(cls, db: AsyncSession, supplier_id: int) -> Partner | None:
@@ -36,6 +104,88 @@ class PurchaseRequestSupplierMatchService:
         return supplier
 
     @classmethod
+    def _build_empty_candidate(
+        cls,
+        *,
+        detail,
+        request_id: int | None,
+        material_id: int | None,
+        material_category: str | None,
+        supplier_id: int,
+        supplier_name: str | None,
+    ) -> dict:
+        return {
+            'request_id': request_id,
+            'request_detail_id': int(detail.id),
+            'material_id': material_id,
+            'material_category': material_category,
+            'partner_id': supplier_id,
+            'partner_name': supplier_name,
+            'match_score': 0.0,
+            'price_score': 0.0,
+            'delivery_score': 0.0,
+            'quality_score': 0.0,
+            'cooperation_score': 0.0,
+            'manual_adjust_score': 0.0,
+            'rank_score': 0.0,
+            'total_score': 0.0,
+            'match_reason_list': [],
+            'source_type_list': [],
+            'is_final': 0,
+            'rule_version': cls.RULE_VERSION,
+            'existing_detail_flag': False,
+            'material_supplier_flag': False,
+            'default_relation_flag': False,
+            'rule_hit_flag': False,
+            'best_priority': None,
+        }
+
+    @classmethod
+    def _apply_rank_scores(cls, candidate_map: dict[int, dict]) -> None:
+        for candidate in candidate_map.values():
+            best_priority = int(candidate.get('best_priority') or 100)
+            priority_bonus = max(0.0, 20.0 - min(best_priority, 100) / 5)
+
+            price_score = 0.0
+            delivery_score = 0.0
+            quality_score = 0.0
+            cooperation_score = 0.0
+            manual_adjust_score = float(candidate.get('manual_adjust_score') or 0)
+
+            if candidate.get('existing_detail_flag'):
+                cooperation_score += 35
+                delivery_score += 12
+            if candidate.get('material_supplier_flag'):
+                quality_score += 18
+                cooperation_score += 15
+                delivery_score += 10
+            if candidate.get('default_relation_flag'):
+                price_score += 16
+                delivery_score += 10
+            if candidate.get('rule_hit_flag'):
+                price_score += 8
+                quality_score += 8
+                cooperation_score += 5
+
+            price_score += round(priority_bonus * 0.45, 2)
+            delivery_score += round(priority_bonus * 0.35, 2)
+            cooperation_score += round(priority_bonus * 0.2, 2)
+
+            candidate['price_score'] = round(price_score, 2)
+            candidate['delivery_score'] = round(delivery_score, 2)
+            candidate['quality_score'] = round(quality_score, 2)
+            candidate['cooperation_score'] = round(cooperation_score, 2)
+            candidate['manual_adjust_score'] = round(manual_adjust_score, 2)
+            candidate['rank_score'] = round(
+                price_score + delivery_score + quality_score + cooperation_score + manual_adjust_score,
+                2,
+            )
+            candidate['total_score'] = round(
+                float(candidate.get('match_score') or 0) + float(candidate.get('rank_score') or 0),
+                2,
+            )
+
+    @classmethod
     async def _build_candidate_map(cls, db: AsyncSession, detail) -> dict[int, dict]:
         candidate_map: dict[int, dict] = {}
         material_category = cls._clean_text(getattr(detail, 'material_category', None)).lower() or None
@@ -49,28 +199,36 @@ class PurchaseRequestSupplierMatchService:
             source_type: str,
             score: float,
             reason: str,
+            best_priority: int | None = None,
+            existing_detail_flag: bool = False,
+            material_supplier_flag: bool = False,
+            default_relation_flag: bool = False,
+            rule_hit_flag: bool = False,
         ) -> None:
             current = candidate_map.get(supplier_id)
             if not current:
-                current = {
-                    'request_id': request_id,
-                    'request_detail_id': int(detail.id),
-                    'material_id': material_id,
-                    'material_category': material_category,
-                    'partner_id': supplier_id,
-                    'partner_name': supplier_name,
-                    'match_score': 0.0,
-                    'rank_score': 0.0,
-                    'total_score': 0.0,
-                    'match_reason_list': [],
-                    'source_type_list': [],
-                    'is_final': 0,
-                    'rule_version': cls.RULE_VERSION,
-                }
+                current = cls._build_empty_candidate(
+                    detail=detail,
+                    request_id=request_id,
+                    material_id=material_id,
+                    material_category=material_category,
+                    supplier_id=supplier_id,
+                    supplier_name=supplier_name,
+                )
                 candidate_map[supplier_id] = current
             current['partner_name'] = current.get('partner_name') or supplier_name
             current['match_score'] = round(float(current.get('match_score') or 0) + score, 2)
-            current['total_score'] = round(float(current.get('match_score') or 0) + float(current.get('rank_score') or 0), 2)
+            current['existing_detail_flag'] = bool(current.get('existing_detail_flag') or existing_detail_flag)
+            current['material_supplier_flag'] = bool(current.get('material_supplier_flag') or material_supplier_flag)
+            current['default_relation_flag'] = bool(current.get('default_relation_flag') or default_relation_flag)
+            current['rule_hit_flag'] = bool(current.get('rule_hit_flag') or rule_hit_flag)
+            if best_priority is not None:
+                current_priority = current.get('best_priority')
+                current['best_priority'] = (
+                    best_priority
+                    if current_priority is None
+                    else min(int(current_priority), int(best_priority))
+                )
             if reason and reason not in current['match_reason_list']:
                 current['match_reason_list'].append(reason)
             if source_type and source_type not in current['source_type_list']:
@@ -85,7 +243,9 @@ class PurchaseRequestSupplierMatchService:
                     getattr(supplier, 'partner_name', None),
                     source_type='existing_detail',
                     score=120,
-                    reason='申请明细已指定供应商',
+                    reason='采购明细当前已带出供应商',
+                    existing_detail_flag=True,
+                    best_priority=1,
                 )
 
         if material_id is not None:
@@ -97,7 +257,8 @@ class PurchaseRequestSupplierMatchService:
                     continue
                 score = 80.0
                 reason_list = ['物料已维护供应商关系']
-                if int(getattr(relation, 'is_default', 0) or 0) == 1:
+                is_default = int(getattr(relation, 'is_default', 0) or 0) == 1
+                if is_default:
                     score += 20
                     reason_list.append('默认供应商')
                 priority = int(getattr(relation, 'priority', 100) or 100)
@@ -108,13 +269,22 @@ class PurchaseRequestSupplierMatchService:
                     source_type='material_supplier',
                     score=score,
                     reason='；'.join(reason_list),
+                    best_priority=priority,
+                    material_supplier_flag=True,
+                    default_relation_flag=is_default,
                 )
 
         rules = await PurchaseRequestSupplierCandidateDao.list_rules(db, material_category, material_id)
         for rule in rules:
+            if not cls._rule_is_active_on_date(rule):
+                continue
             supplier_id = int(rule.supplier_id)
             supplier = await cls._get_active_supplier(db, supplier_id)
             if not supplier:
+                continue
+            matched_keywords = cls._match_rule_keywords(detail, rule)
+            rule_keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+            if rule_keywords and not matched_keywords:
                 continue
             score = 60.0
             reason_list = ['命中供应商匹配规则']
@@ -124,6 +294,15 @@ class PurchaseRequestSupplierMatchService:
             if material_id is not None and getattr(rule, 'material_id', None) is not None and int(rule.material_id) == material_id:
                 score += 20
                 reason_list.append('物料精确匹配')
+            if matched_keywords:
+                score += min(20, 8 + len(matched_keywords) * 4)
+                keyword_preview = '、'.join(matched_keywords[:3])
+                if len(matched_keywords) > 3:
+                    keyword_preview = f'{keyword_preview}等{len(matched_keywords)}项'
+                reason_list.append(f'关键词命中:{keyword_preview}')
+            if int(getattr(rule, 'force_split', 0) or 0) == 1:
+                score += 3
+                reason_list.append('规则要求独立拆分')
             priority = int(getattr(rule, 'priority', 100) or 100)
             score += max(0, 10 - min(priority, 100) / 10)
             append_candidate(
@@ -132,9 +311,34 @@ class PurchaseRequestSupplierMatchService:
                 source_type='match_rule',
                 score=score,
                 reason='；'.join(reason_list),
+                best_priority=priority,
+                rule_hit_flag=True,
             )
 
+        cls._apply_rank_scores(candidate_map)
         return candidate_map
+
+    @classmethod
+    def _resolve_supplier_source(
+        cls,
+        candidate,
+        *,
+        manual_outside_list: bool = False,
+    ) -> str:
+        source_type = cls._clean_text(getattr(candidate, 'source_type', None))
+        rank_no = int(getattr(candidate, 'rank_no', 0) or 0)
+        if manual_outside_list:
+            return 'manual_assign'
+        if rank_no > 1:
+            return 'manual_assign'
+        source_set = {item.strip() for item in source_type.split(',') if item.strip()}
+        if 'existing_detail' in source_set:
+            return 'manual_assign'
+        if 'material_supplier' in source_set and 'match_rule' not in source_set:
+            return 'default_material'
+        if 'match_rule' in source_set and 'material_supplier' not in source_set:
+            return 'rule_match'
+        return 'ranking_first'
 
     @classmethod
     async def match_request_detail_services(
@@ -155,11 +359,15 @@ class PurchaseRequestSupplierMatchService:
             candidate_map.values(),
             key=lambda item: (
                 -float(item.get('total_score') or 0),
+                -float(item.get('match_score') or 0),
                 str(item.get('partner_name') or ''),
                 int(item.get('partner_id') or 0),
             ),
         )
+        confirmed_supplier_id = int(detail.supplier_id) if getattr(detail, 'supplier_id', None) is not None else None
+        confirmed_flag = int(getattr(detail, 'supplier_confirmed_flag', 0) or 0)
         for index, candidate in enumerate(sorted_candidates, start=1):
+            is_final = 1 if confirmed_flag == 1 and confirmed_supplier_id == int(candidate.get('partner_id') or 0) else 0
             await PurchaseRequestSupplierCandidateDao.add_candidate(
                 db,
                 {
@@ -170,15 +378,21 @@ class PurchaseRequestSupplierMatchService:
                     'partner_id': candidate.get('partner_id'),
                     'partner_name': candidate.get('partner_name'),
                     'match_score': candidate.get('match_score'),
+                    'price_score': candidate.get('price_score'),
+                    'delivery_score': candidate.get('delivery_score'),
+                    'quality_score': candidate.get('quality_score'),
+                    'cooperation_score': candidate.get('cooperation_score'),
+                    'manual_adjust_score': candidate.get('manual_adjust_score'),
                     'rank_score': candidate.get('rank_score'),
                     'total_score': candidate.get('total_score'),
                     'match_reason': '；'.join(candidate.get('match_reason_list') or []),
                     'source_type': ','.join(candidate.get('source_type_list') or []),
                     'rank_no': index,
-                    'is_final': 0,
+                    'is_final': is_final,
                     'rule_version': cls.RULE_VERSION,
                     'created_by': operator_id,
                     'created_at': datetime.now(),
+                    'updated_by': operator_id,
                     'updated_at': datetime.now(),
                 },
             )
@@ -227,3 +441,159 @@ class PurchaseRequestSupplierMatchService:
     ) -> list[PurchaseRequestSupplierCandidateModel]:
         rows = await PurchaseRequestSupplierCandidateDao.list_candidates_by_detail_id(db, request_detail_id)
         return [PurchaseRequestSupplierCandidateModel.model_validate(row) for row in rows]
+
+    @classmethod
+    async def list_decisions_by_detail_services(
+        cls,
+        db: AsyncSession,
+        request_detail_id: int,
+    ) -> list[PurchaseRequestSupplierDecisionModel]:
+        rows = await PurchaseRequestSupplierDecisionDao.list_by_detail_id(db, request_detail_id)
+        return [PurchaseRequestSupplierDecisionModel.model_validate(row) for row in rows]
+
+    @classmethod
+    async def confirm_request_detail_supplier_services(
+        cls,
+        db: AsyncSession,
+        request_detail_id: int,
+        payload: PurchaseRequestSupplierDecisionConfirmModel,
+        *,
+        operator_id: int,
+        operator_name: str | None = None,
+    ) -> PurchaseRequestSupplierDecisionResultModel:
+        await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
+        await PurchaseRequestSupplierDecisionDao.ensure_schema(db)
+
+        detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
+        if not detail:
+            raise ValueError('Purchase request detail does not exist')
+
+        purchase_request = (
+            await PurchaseRequestDao.get_purchase_request_by_id(db, int(detail.request_id))
+            if getattr(detail, 'request_id', None) is not None
+            else None
+        )
+        if purchase_request and int(getattr(purchase_request, 'status', 0) or 0) in (3, 4):
+            raise ValueError('Closed or cancelled purchase request does not support supplier confirmation')
+
+        selected_candidate = await PurchaseRequestSupplierCandidateDao.get_candidate_by_detail_partner(
+            db, request_detail_id, int(payload.partner_id)
+        )
+        manual_outside_list = False
+        if not selected_candidate:
+            supplier = await cls._get_active_supplier(db, int(payload.partner_id))
+            if not supplier:
+                raise ValueError('Supplier does not exist or is inactive')
+            candidate_rows = await PurchaseRequestSupplierCandidateDao.list_candidates_by_detail_id(db, request_detail_id)
+            next_rank_no = len(candidate_rows) + 1
+            selected_candidate = await PurchaseRequestSupplierCandidateDao.add_candidate(
+                db,
+                {
+                    'request_id': int(detail.request_id) if getattr(detail, 'request_id', None) is not None else None,
+                    'request_detail_id': request_detail_id,
+                    'material_id': int(detail.material_id) if getattr(detail, 'material_id', None) is not None else None,
+                    'material_category': getattr(detail, 'material_category', None),
+                    'partner_id': int(supplier.id),
+                    'partner_name': getattr(supplier, 'partner_name', None),
+                    'match_score': 0,
+                    'price_score': 0,
+                    'delivery_score': 0,
+                    'quality_score': 0,
+                    'cooperation_score': 0,
+                    'manual_adjust_score': 0,
+                    'rank_score': 0,
+                    'total_score': 0,
+                    'match_reason': '采购人工指定供应商',
+                    'source_type': 'manual_assign',
+                    'rank_no': next_rank_no,
+                    'is_final': 0,
+                    'rule_version': cls.RULE_VERSION,
+                    'created_by': operator_id,
+                    'created_at': datetime.now(),
+                    'updated_by': operator_id,
+                    'updated_at': datetime.now(),
+                },
+            )
+            manual_outside_list = True
+
+        await PurchaseRequestSupplierCandidateDao.clear_final_flags_by_detail_id(db, request_detail_id)
+        await PurchaseRequestSupplierCandidateDao.update_candidate(
+            db,
+            int(selected_candidate.id),
+            {
+                'is_final': 1,
+                'updated_by': operator_id,
+                'updated_at': datetime.now(),
+            },
+        )
+
+        supplier_source = cls._resolve_supplier_source(selected_candidate, manual_outside_list=manual_outside_list)
+        decision_type = 'manual_override' if manual_outside_list or int(getattr(selected_candidate, 'rank_no', 0) or 0) > 1 else 'confirm_top'
+        await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(
+            db,
+            {
+                'id': request_detail_id,
+                'supplier_id': int(selected_candidate.partner_id),
+                'supplier_name': getattr(selected_candidate, 'partner_name', None),
+                'supplier_source': supplier_source,
+                'supplier_confirmed_flag': 1,
+                'selection_rule_version': getattr(selected_candidate, 'rule_version', None) or cls.RULE_VERSION,
+                'updated_by': operator_id,
+                'updated_at': datetime.now(),
+            },
+        )
+
+        decision_remark = cls._clean_text(payload.decision_remark) or None
+        await PurchaseRequestSupplierDecisionDao.add_decision(
+            db,
+            {
+                'request_id': int(detail.request_id) if getattr(detail, 'request_id', None) is not None else None,
+                'request_detail_id': request_detail_id,
+                'candidate_id': int(selected_candidate.id) if getattr(selected_candidate, 'id', None) is not None else None,
+                'partner_id': int(selected_candidate.partner_id),
+                'partner_name': getattr(selected_candidate, 'partner_name', None),
+                'decision_type': decision_type,
+                'supplier_source': supplier_source,
+                'source_type': getattr(selected_candidate, 'source_type', None),
+                'rank_no': int(getattr(selected_candidate, 'rank_no', 0) or 0) or None,
+                'match_score': float(getattr(selected_candidate, 'match_score', 0) or 0),
+                'rank_score': float(getattr(selected_candidate, 'rank_score', 0) or 0),
+                'total_score': float(getattr(selected_candidate, 'total_score', 0) or 0),
+                'decision_remark': decision_remark,
+                'confirmed_by': operator_id,
+                'confirmed_at': datetime.now(),
+                'created_at': datetime.now(),
+            },
+        )
+
+        if purchase_request:
+            trace_operator_name = operator_name or str(operator_id)
+            material_name = cls._clean_text(getattr(detail, 'material_name', None)) or f'明细#{request_detail_id}'
+            supplier_name = cls._clean_text(getattr(selected_candidate, 'partner_name', None)) or str(payload.partner_id)
+            remark_text = f'，说明：{decision_remark}' if decision_remark else ''
+            await MessageCenterService.create_business_trace(
+                db,
+                title=f'采购申请供应商确认-{getattr(purchase_request, "request_no", "")}',
+                content=f'{trace_operator_name} 已为采购申请明细 {material_name} 确认最终供应商为 {supplier_name}{remark_text}。',
+                module_name='采购申请',
+                business_type='purchase_request',
+                business_id=int(purchase_request.id),
+                business_no=getattr(purchase_request, 'request_no', None),
+                operator_name=trace_operator_name,
+                operation_type='supplier_confirm',
+                operation_type_label='确认最终供应商',
+                operation_status='confirmed',
+                operation_status_label='已确认供应商',
+                message_type='business',
+            )
+
+        await db.commit()
+        return PurchaseRequestSupplierDecisionResultModel(
+            request_id=int(detail.request_id) if getattr(detail, 'request_id', None) is not None else None,
+            request_detail_id=request_detail_id,
+            partner_id=int(selected_candidate.partner_id),
+            partner_name=getattr(selected_candidate, 'partner_name', None),
+            supplier_source=supplier_source,
+            supplier_confirmed_flag=1,
+            decision_type=decision_type,
+        )

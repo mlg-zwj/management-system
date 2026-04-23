@@ -21,11 +21,124 @@ class PurchaseRequestService:
     采购申请单服务层
     """
 
+    PROCUREMENT_META_LABELS = {
+        'hardware_standard': '五金',
+        'steel_plate': '钢料/板材',
+        'auxiliary': '辅材',
+        'project_custom': '项目非标',
+        'outsource_supply': '委外供料',
+    }
+
+    DECISION_STATUS_LABELS = {
+        'pending': '待决策',
+        'partial_confirmed': '部分确认',
+        'confirmed': '已确认',
+        'cancelled': '已取消',
+    }
+
+    @classmethod
+    def _label_procurement_meta(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        normalized = str(value).strip().lower()
+        if not normalized:
+            return None
+        return cls.PROCUREMENT_META_LABELS.get(normalized, value)
+
+    @classmethod
+    def _join_summary_values(cls, values: list[str]) -> str | None:
+        summary_values: list[str] = []
+        for value in values:
+            text = str(value or '').strip()
+            if text and text not in summary_values:
+                summary_values.append(text)
+        if not summary_values:
+            return None
+        if len(summary_values) <= 3:
+            return '、'.join(summary_values)
+        return f"{'、'.join(summary_values[:3])}等{len(summary_values)}项"
+
+    @classmethod
+    def _build_request_summary(cls, request_row: dict, request_details: list) -> dict:
+        detail_count = len(request_details)
+        confirmed_detail_count = sum(
+            1 for detail in request_details if int(getattr(detail, 'supplier_confirmed_flag', 0) or 0) == 1
+        )
+
+        material_category_values: list[str] = []
+        procurement_strategy_values: list[str] = []
+        final_supplier_values: list[str] = []
+        for detail in request_details:
+            material_category = PurchaseRequestDetailService._normalize_material_category(
+                getattr(detail, 'material_category', None)
+            )
+            procurement_strategy = PurchaseRequestDetailService._normalize_procurement_strategy(
+                getattr(detail, 'procurement_strategy', None)
+            )
+            category_label = cls._label_procurement_meta(material_category)
+            strategy_label = cls._label_procurement_meta(procurement_strategy)
+            if category_label:
+                material_category_values.append(category_label)
+            if strategy_label:
+                procurement_strategy_values.append(strategy_label)
+            if int(getattr(detail, 'supplier_confirmed_flag', 0) or 0) == 1:
+                supplier_name = str(getattr(detail, 'supplier_name', '') or '').strip()
+                if supplier_name:
+                    final_supplier_values.append(supplier_name)
+
+        request_status = int(request_row.get('status') or 0)
+        if request_status == 4:
+            decision_status = 'cancelled'
+        elif detail_count == 0 or confirmed_detail_count == 0:
+            decision_status = 'pending'
+        elif confirmed_detail_count < detail_count:
+            decision_status = 'partial_confirmed'
+        else:
+            decision_status = 'confirmed'
+
+        return {
+            'materialCategorySummary': cls._join_summary_values(material_category_values) or '-',
+            'procurementStrategySummary': cls._join_summary_values(procurement_strategy_values) or '-',
+            'decisionStatus': decision_status,
+            'decisionStatusLabel': cls.DECISION_STATUS_LABELS.get(decision_status, decision_status),
+            'finalSupplierSummary': cls._join_summary_values(final_supplier_values) or '待确认',
+            'detailCount': detail_count,
+            'confirmedDetailCount': confirmed_detail_count,
+        }
+
+    @classmethod
+    async def _enrich_purchase_request_rows(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
+        request_ids = [int(item.get('id')) for item in rows if item.get('id') is not None]
+        detail_map: dict[int, list] = {request_id: [] for request_id in request_ids}
+        detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_ids(db, request_ids)
+        for detail in detail_list:
+            request_id = int(getattr(detail, 'request_id', 0) or 0)
+            if request_id <= 0:
+                continue
+            detail_map.setdefault(request_id, []).append(detail)
+
+        enriched_rows: list[dict] = []
+        for row in rows:
+            request_id = int(row.get('id') or 0)
+            enriched_rows.append(
+                {
+                    **row,
+                    **cls._build_request_summary(row, detail_map.get(request_id, [])),
+                }
+            )
+        return enriched_rows
+
     @classmethod
     async def get_purchase_request_list_services(
         cls, db: AsyncSession, query_object: PurchaseRequestPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PurchaseRequestModel]:
         purchase_request_list_result = await PurchaseRequestDao.get_purchase_request_list(db, query_object, is_page)
+        if isinstance(purchase_request_list_result, PageModel):
+            purchase_request_list_result.rows = await cls._enrich_purchase_request_rows(
+                db, list(purchase_request_list_result.rows or [])
+            )
+        elif isinstance(purchase_request_list_result, list):
+            purchase_request_list_result = await cls._enrich_purchase_request_rows(db, purchase_request_list_result)
         return purchase_request_list_result
 
     @classmethod
