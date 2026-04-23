@@ -205,7 +205,7 @@
 
       <el-scrollbar height="100%">
         <div v-if="selectedNode.type === 'mold'" class="sidebar-content">
-          <section class="sidebar-section">
+          <section class="sidebar-section sidebar-section--plain">
             <div class="sidebar-section__title">检查动作</div>
             <div class="status-card status-card--check">
               <div class="status-card__row">
@@ -214,7 +214,7 @@
               </div>
               <div class="status-card__meta">最近检查：{{ latestMaterialCheckTime }}</div>
               <div class="status-card__meta">齐套率：{{ latestMaterialCheckRate }}%</div>
-              <div class="status-card__actions">
+              <div class="status-card__actions status-card__actions--material">
                 <el-button size="small" type="primary" @click="$emit('mold-material-check')">执行检查</el-button>
                 <el-button size="small" type="success" @click="$emit('bom-generate-purchase')">生成物料采购</el-button>
                 <el-button size="small" type="warning" @click="$emit('mold-generate-plate-purchase')">生成板料采购</el-button>
@@ -235,7 +235,7 @@
             </div>
           </section>
 
-          <section class="sidebar-section">
+          <section class="sidebar-section sidebar-section--plain">
             <div class="sidebar-guide">
               <div class="sidebar-guide__header">
                 <div class="sidebar-section__title sidebar-guide__title">推进建议</div>
@@ -681,7 +681,7 @@ const selectedSummary = computed(() => {
   }
   return {
     title: props.mold?.moldName || props.mold?.moldNo || '模具节点',
-    desc: `零件 ${props.partList.length} / 物料 ${props.bomList.length} / 共料 ${props.sharedRequirementList.length}`,
+    desc: `零件 ${props.partList.length} / 物料 ${props.bomList.length} / 板料 ${props.sharedRequirementList.length}`,
   }
 })
 
@@ -2130,6 +2130,18 @@ function nextStepTagType(row = {}) {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.95));
 }
 
+.sidebar-section--plain {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.sidebar-section--plain + .sidebar-section--plain {
+  padding-top: 16px;
+  border-top: 1px solid rgba(226, 232, 240, 0.9);
+}
+
 .sidebar-section__title {
   margin-bottom: 12px;
   font-size: 14px;
@@ -2138,7 +2150,7 @@ function nextStepTagType(row = {}) {
 }
 
 .status-card + .status-card {
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .status-card {
@@ -2148,8 +2160,15 @@ function nextStepTagType(row = {}) {
 }
 
 .status-card--check {
-  background: #fff;
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+}
+
+.status-card--check + .status-card--check {
+  padding-top: 14px;
+  border-top: 1px solid rgba(226, 232, 240, 0.9);
 }
 
 .status-card__row,
@@ -2176,6 +2195,19 @@ function nextStepTagType(row = {}) {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.status-card__actions--material {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.status-card__actions--material :deep(.el-button) {
+  margin-left: 0;
+  padding-left: 10px;
+  padding-right: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .guide-card {

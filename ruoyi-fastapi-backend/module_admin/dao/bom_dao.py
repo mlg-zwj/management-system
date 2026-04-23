@@ -437,6 +437,7 @@ class BomDao:
             Mold.mold_name,
             Bom.material_id,
             Material.material_no,
+            Material.category,
             material_name_expr,
             specification_expr,
             unit_expr,

@@ -1953,7 +1953,7 @@ async function handleGeneratePurchaseRequest() {
       requestType: 1, // 1-BOM驱动
       title: `模具${mold.value.moldNo}物料采购`,
       expectedDate: new Date().toISOString().split('T')[0],
-      remark: `由模具${mold.value.moldNo}的BOM清单自动生成物料采购`
+      remark: `由模具${mold.value.moldNo}的物料管理自动生成物料采购`
     }
     
     const requestResponse = await addPurchaseRequest(purchaseRequest)

@@ -115,7 +115,7 @@
           <div class="operation-panel">
             <div class="operation-panel__header">
               <div>
-                <div class="operation-panel__title">工艺路线工序</div>
+                <div class="operation-panel__title">工艺路线</div>
                 <div class="operation-panel__subtitle">
                   当前工艺：
                   <span>{{ displayProcessName || '未绑定工艺路线' }}</span>
@@ -295,7 +295,7 @@
             <el-empty v-if="currentProcessId && !operationLoading && !operationList.length" description="当前工艺路线暂无关联工序" />
           </div>
         </el-tab-pane>
-        <el-tab-pane label="BOM清单" name="bom">
+        <el-tab-pane label="物料管理" name="bom">
           <el-table :data="bomList" border stripe>
             <el-table-column align="center" label="物料名称" min-width="180" prop="materialName" show-overflow-tooltip />
             <el-table-column align="center" label="规格型号" min-width="180" prop="specification" show-overflow-tooltip />
