@@ -1242,6 +1242,14 @@ async function handleDecisionMatchAll() {
 }
 
 function normalizeCandidate(source = {}) {
+  const rawSourceType = source.sourceType ?? source.source_type;
+  const sourceTypeLabelMap = {
+    existing_detail: "明细已选",
+    material_supplier: "物料供应商",
+    match_rule: "匹配规则",
+    manual_assign: "人工指定",
+    supplier_master: "供应商主数据",
+  };
   return {
     id: source.id,
     requestDetailId: source.requestDetailId ?? source.request_detail_id,
@@ -1256,7 +1264,7 @@ function normalizeCandidate(source = {}) {
     rankScore: Number(source.rankScore ?? source.rank_score ?? 0),
     totalScore: Number(source.totalScore ?? source.total_score ?? 0),
     matchReason: source.matchReason ?? source.match_reason,
-    sourceType: source.sourceType ?? source.source_type,
+    sourceType: sourceTypeLabelMap[rawSourceType] || rawSourceType,
     rankNo: source.rankNo ?? source.rank_no,
     isFinal: Number(source.isFinal ?? source.is_final ?? 0),
   };
