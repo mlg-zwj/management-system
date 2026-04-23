@@ -1,10 +1,7 @@
 <template>
   <div class="app-container">
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch" class="query-form">
-      <el-form-item label="BOM编号" prop="bomNo">
-        <el-input v-model="queryParams.bomNo" placeholder="请输入 BOM 编号" clearable style="width: 180px" @keyup.enter="handleQuery" />
-      </el-form-item>
-      <el-form-item label="模具" prop="moldId">
+      <el-form-item label="模具编号" prop="moldId">
         <el-select v-model="queryParams.moldId" placeholder="请选择模具" clearable filterable style="width: 220px">
           <el-option v-for="item in moldOptions" :key="item.id" :label="item.moldName" :value="item.id" />
         </el-select>
@@ -81,13 +78,13 @@
       <template #header>
         <div class="card-header">
           <span>业务视图</span>
-          <el-radio-group v-model="activeTab" @change="handleTabChange">
-            <el-radio-button label="demand">物料需求视图</el-radio-button>
-            <el-radio-button label="moldSummary">按模具汇总</el-radio-button>
-            <el-radio-button label="materialSummary">按物料汇总</el-radio-button>
-            <el-radio-button label="purchaseProgress">采购进度</el-radio-button>
-            <el-radio-button label="pendingPurchase">待采购</el-radio-button>
-          </el-radio-group>
+          <div class="header-actions">
+            <el-radio-group v-model="activeTab" @change="handleTabChange">
+              <el-radio-button label="demand">物料需求</el-radio-button>
+              <el-radio-button label="summary">汇总分析</el-radio-button>
+              <el-radio-button label="purchase">采购跟踪</el-radio-button>
+            </el-radio-group>
+          </div>
         </div>
       </template>
 
@@ -99,11 +96,29 @@
         @selection-change="handleSelectionChange"
       >
         <el-table-column type="selection" width="55" align="center" :selectable="isDemandRowSelectable" />
-        <el-table-column label="需求类型" align="center" prop="demandTypeLabel" width="110" />
-        <el-table-column label="模具" align="center" prop="moldName" min-width="140" show-overflow-tooltip />
-        <el-table-column label="零件编号" align="center" prop="partNo" min-width="140" show-overflow-tooltip />
-        <el-table-column label="零件名称" align="center" prop="partName" min-width="160" show-overflow-tooltip />
-        <el-table-column label="物料种类" align="center" prop="materialCategoryLabel" width="110" />
+        <el-table-column key="bom-mold-column" label="模具编号" align="center" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ formatMoldDisplay(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column key="bom-part-code-column" label="零件编号" align="center" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ formatPartNoDisplay(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column key="bom-part-name-column" label="零件名称" align="center" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ formatPartNameDisplay(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column key="bom-category-column" label="物料种类" align="center" prop="materialCategoryLabel" width="110" />
+        <el-table-column key="bom-demand-type-column" label="需求类型" align="center" width="110">
+          <template #default="{ row }">
+            <span :class="['demand-type-badge', demandTypeBadgeClass(row)]">
+              {{ demandTypeBadgeLabel(row) }}
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column label="物料/材质" align="center" prop="materialDisplay" min-width="160" show-overflow-tooltip />
         <el-table-column label="规格/尺寸" align="center" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
@@ -147,29 +162,12 @@
         </el-table-column>
       </el-table>
 
-      <el-table v-else-if="activeTab === 'moldSummary'" v-loading="loading" :data="reportRows" border>
-        <el-table-column label="模具" align="center" prop="moldName" min-width="150" show-overflow-tooltip />
-        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
-        <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" show-overflow-tooltip />
-        <el-table-column label="规格型号" align="center" prop="specification" min-width="160" show-overflow-tooltip />
-        <el-table-column label="BOM条目数" align="center" prop="bomCount" width="100" />
-        <el-table-column label="总需求量" align="center" prop="totalQuantity" width="100" />
-        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
-        <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
-        <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
-        <el-table-column label="采购状态" align="center" min-width="110">
-          <template #default="{ row }">
-            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-table v-else-if="activeTab === 'materialSummary'" v-loading="loading" :data="reportRows" border>
+      <el-table v-else-if="activeTab === 'summary'" v-loading="loading" :data="materialSummaryRows" border>
         <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
         <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" show-overflow-tooltip />
         <el-table-column label="规格型号" align="center" prop="specification" min-width="160" show-overflow-tooltip />
         <el-table-column label="关联模具数" align="center" prop="moldCount" width="110" />
-        <el-table-column label="BOM条目数" align="center" prop="bomCount" width="100" />
+        <el-table-column label="关联零件数" align="center" prop="bomCount" width="100" />
         <el-table-column label="总需求量" align="center" prop="totalQuantity" width="100" />
         <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
         <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
@@ -181,32 +179,28 @@
         </el-table-column>
       </el-table>
 
-      <el-table v-else-if="activeTab === 'purchaseProgress'" v-loading="loading" :data="reportRows" border>
-        <el-table-column label="BOM编号" align="center" prop="bomNo" min-width="140" />
-        <el-table-column label="模具" align="center" prop="moldName" min-width="140" show-overflow-tooltip />
-        <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
+      <el-table v-else-if="activeTab === 'purchase'" v-loading="loading" :data="purchaseRows" border>
+        <el-table-column label="模具编号" align="center" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ formatMoldDisplay(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="零件编号" align="center" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ formatPartNoDisplay(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="零件名称" align="center" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ formatPartNameDisplay(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
         <el-table-column label="物料" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
         <el-table-column label="需求量" align="center" prop="requiredQuantity" width="90" />
         <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
         <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
-        <el-table-column label="请购量" align="center" prop="requestedQuantity" width="90" />
-        <el-table-column label="下单量" align="center" prop="orderedQuantity" width="90" />
-        <el-table-column label="到货量" align="center" prop="inboundQuantity" width="90" />
-        <el-table-column label="采购状态" align="center" min-width="110">
-          <template #default="{ row }">
-            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-table v-else v-loading="loading" :data="reportRows" border>
-        <el-table-column label="BOM编号" align="center" prop="bomNo" min-width="140" />
-        <el-table-column label="模具" align="center" prop="moldName" min-width="140" show-overflow-tooltip />
-        <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
-        <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
-        <el-table-column label="物料名称" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
-        <el-table-column label="需求量" align="center" prop="requiredQuantity" width="90" />
-        <el-table-column label="缺料量" align="center" prop="pendingPurchaseQuantity" width="100" />
+        <el-table-column label="待采购量" align="center" prop="pendingPurchaseQuantity" width="100" />
         <el-table-column label="请购量" align="center" prop="requestedQuantity" width="90" />
         <el-table-column label="下单量" align="center" prop="orderedQuantity" width="90" />
         <el-table-column label="到货量" align="center" prop="inboundQuantity" width="90" />
@@ -231,26 +225,31 @@
       <el-form ref="bomRef" :model="form" :rules="rules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="BOM编号" prop="bomNo">
-              <el-input v-model="form.bomNo" placeholder="请输入 BOM 编号" />
+            <el-form-item label="模具编号" prop="moldId">
+              <el-select v-model="form.moldId" placeholder="请选择模具" style="width: 100%" filterable @change="handleMoldChange">
+                <el-option
+                  v-for="item in moldOptions"
+                  :key="item.id"
+                  :label="item.moldNo || item.moldName"
+                  :value="item.id"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="模具" prop="moldId">
-              <el-select v-model="form.moldId" placeholder="请选择模具" style="width: 100%" filterable @change="handleMoldChange">
-                <el-option v-for="item in moldOptions" :key="item.id" :label="item.moldName" :value="item.id" />
+            <el-form-item label="零件" prop="partId">
+              <el-select v-model="form.partId" placeholder="请选择零件，可为空" clearable style="width: 100%" filterable>
+                <el-option
+                  v-for="item in currentPartOptions"
+                  :key="item.id"
+                  :label="`${item.partNo || '-'} / ${item.partName || '-'}`"
+                  :value="item.id"
+                />
               </el-select>
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="关联零件" prop="partId">
-              <el-select v-model="form.partId" placeholder="请选择零件，可为空" clearable style="width: 100%" filterable>
-                <el-option v-for="item in currentPartOptions" :key="item.id" :label="item.partName" :value="item.id" />
-              </el-select>
-            </el-form-item>
-          </el-col>
           <el-col :span="12">
             <el-form-item label="物料" prop="materialId">
               <el-select
@@ -351,8 +350,6 @@ import {
   delBom,
   getBom,
   getBomMaterialSummaryReport,
-  getBomMoldSummaryReport,
-  getBomPendingPurchaseReport,
   getBomPurchaseProgressReport,
   listBom,
   updateBom
@@ -381,7 +378,8 @@ const multiple = ref(true)
 const total = ref(0)
 
 const detailRows = ref([])
-const reportRows = ref([])
+const materialSummaryRows = ref([])
+const purchaseRows = ref([])
 const sharedRequirementRows = ref([])
 const moldOptions = ref([])
 const allPartOptions = ref([])
@@ -395,14 +393,12 @@ const data = reactive({
   queryParams: {
     pageNum: 1,
     pageSize: 10,
-    bomNo: undefined,
     moldId: undefined,
     materialNo: undefined,
     materialName: undefined,
     purchaseStatus: undefined
   },
   rules: {
-    bomNo: [{ required: true, message: 'BOM 编号不能为空', trigger: 'blur' }],
     moldId: [{ required: true, message: '请选择模具', trigger: 'change' }],
     materialId: [{ required: true, message: '请选择物料', trigger: 'change' }],
     quantity: [{ required: true, message: '需求数量不能为空', trigger: 'blur' }]
@@ -411,16 +407,35 @@ const data = reactive({
 
 const { form, queryParams, rules } = toRefs(data)
 
+const moldOptionMap = computed(() =>
+  Object.fromEntries((moldOptions.value || []).map((item) => [String(item.id), item]))
+)
+
+const partOptionMap = computed(() =>
+  Object.fromEntries((allPartOptions.value || []).map((item) => [String(item.id), item]))
+)
+
 const materialDemandRows = computed(() => mergeMaterialDemandRows({
   bomRows: detailRows.value,
   requirementRows: sharedRequirementRows.value,
+  options: {
+    moldMap: moldOptionMap.value,
+    partMap: partOptionMap.value,
+  }
 }))
 
+const summaryCardRows = computed(() => {
+  if (activeTab.value === 'summary') {
+    return materialSummaryRows.value
+  }
+  if (activeTab.value === 'purchase') {
+    return purchaseRows.value
+  }
+  return materialDemandRows.value
+})
+
 const summaryCards = computed(() => {
-  const rows =
-    activeTab.value === 'demand'
-      ? materialDemandRows.value
-      : reportRows.value
+  const rows = summaryCardRows.value
   if (activeTab.value === 'demand') {
     const totalItems = rows.length
     const steelCount = rows.filter((item) => item.materialCategory === 'steel_plate').length
@@ -500,7 +515,6 @@ function purchaseStatusTag(status) {
 function newForm() {
   return {
     id: undefined,
-    bomNo: undefined,
     moldId: undefined,
     partId: undefined,
     materialId: undefined,
@@ -531,6 +545,9 @@ function detailOf(response) {
   if (!response || typeof response !== 'object') {
     return {}
   }
+  if (response.data && typeof response.data === 'object' && !Array.isArray(response.data)) {
+    return response.data
+  }
   const {
     code,
     msg,
@@ -544,6 +561,94 @@ function detailOf(response) {
     ...detail
   } = response
   return detail
+}
+
+function toNumber(value) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : 0
+}
+
+function formatMoldDisplay(row = {}) {
+  return row.moldNo || row.mold_no || row.moldName || row.mold_name || '-'
+}
+
+function formatPartNoDisplay(row = {}) {
+  return row.partNo || row.part_no || '-'
+}
+
+function formatPartNameDisplay(row = {}) {
+  return row.partName || row.part_name || '-'
+}
+
+function findPartOption(row = {}, moldId) {
+  const partId = row.partId ?? row.part_id
+  if (partId !== undefined && partId !== null && partId !== '') {
+    return partOptionMap.value[String(partId)] || {}
+  }
+
+  const partNo = String(row.partNo ?? row.part_no ?? '').trim()
+  const partName = String(row.partName ?? row.part_name ?? '').trim()
+  const normalizedMoldId = moldId !== undefined && moldId !== null && moldId !== '' ? String(moldId) : ''
+
+  return (allPartOptions.value || []).find((item) => {
+    const itemMoldId = String(item.moldId ?? item.mold_id ?? '')
+    if (normalizedMoldId && itemMoldId && itemMoldId !== normalizedMoldId) {
+      return false
+    }
+    if (partNo && String(item.partNo ?? item.part_no ?? '').trim() === partNo) {
+      return true
+    }
+    if (partName && String(item.partName ?? item.part_name ?? '').trim() === partName) {
+      return true
+    }
+    return false
+  }) || {}
+}
+
+function normalizeBomDetailRow(row = {}) {
+  const moldId = row.moldId ?? row.mold_id ?? queryParams.value.moldId
+  const moldMeta = moldOptionMap.value[String(moldId ?? '')] || {}
+  const partMeta = findPartOption(row, moldId)
+  const partId = row.partId ?? row.part_id ?? partMeta.id
+
+  return enrichProcurementCategory({
+    ...row,
+    moldId,
+    moldNo: row.moldNo ?? row.mold_no ?? moldMeta.moldNo ?? moldMeta.mold_no,
+    moldName: row.moldName ?? row.mold_name ?? moldMeta.moldName ?? moldMeta.mold_name,
+    partId,
+    partNo: row.partNo ?? row.part_no ?? partMeta.partNo ?? partMeta.part_no,
+    partName: row.partName ?? row.part_name ?? partMeta.partName ?? partMeta.part_name
+  }, 'hardware_standard')
+}
+
+function isBomRowMissingRelation(row = {}) {
+  const moldText = row.moldNo ?? row.mold_no ?? row.moldName ?? row.mold_name
+  const partNoText = row.partNo ?? row.part_no
+  const partNameText = row.partName ?? row.part_name
+  return !moldText || (!partNoText && !partNameText)
+}
+
+async function hydrateIncompleteBomRows(rows = []) {
+  const fallbackRows = await Promise.all(
+    rows.map(async (row) => {
+      if (!row?.id || !isBomRowMissingRelation(row)) {
+        return row
+      }
+
+      try {
+        const response = await getBom(row.id)
+        return {
+          ...row,
+          ...detailOf(response),
+        }
+      } catch (error) {
+        return row
+      }
+    })
+  )
+
+  return fallbackRows
 }
 
 async function getMoldOptions() {
@@ -565,7 +670,8 @@ async function getDetailList() {
   loading.value = true
   try {
     const response = await listBom(queryParams.value)
-    detailRows.value = rowsOf(response).map((row) => enrichProcurementCategory(row, 'hardware_standard'))
+    const hydratedRows = await hydrateIncompleteBomRows(rowsOf(response))
+    detailRows.value = hydratedRows.map((row) => normalizeBomDetailRow(row))
     total.value = Number(response?.total || 0)
   } finally {
     loading.value = false
@@ -576,20 +682,34 @@ async function getReportList() {
   loading.value = true
   try {
     const reportQuery = {
-      bomNo: queryParams.value.bomNo,
       moldId: queryParams.value.moldId,
       materialNo: queryParams.value.materialNo,
       materialName: queryParams.value.materialName,
       purchaseStatus: queryParams.value.purchaseStatus
     }
-    const requestMap = {
-      moldSummary: getBomMoldSummaryReport,
-      materialSummary: getBomMaterialSummaryReport,
-      purchaseProgress: getBomPurchaseProgressReport,
-      pendingPurchase: getBomPendingPurchaseReport
+
+    if (activeTab.value === 'summary') {
+      const materialResponse = await getBomMaterialSummaryReport(reportQuery)
+      materialSummaryRows.value = dataOf(materialResponse)
+      return
     }
-    const response = await requestMap[activeTab.value](reportQuery)
-    reportRows.value = dataOf(response)
+
+    const response = await getBomPurchaseProgressReport(reportQuery)
+    purchaseRows.value = dataOf(response).map((row) => {
+      const requestedQuantity = toNumber(row.requestedQuantity)
+      const orderedQuantity = toNumber(row.orderedQuantity)
+      const inboundQuantity = toNumber(row.inboundQuantity)
+      const shortageQuantity = toNumber(row.shortageQuantity)
+      const pendingPurchaseQuantity =
+        row.pendingPurchaseQuantity !== undefined && row.pendingPurchaseQuantity !== null
+          ? row.pendingPurchaseQuantity
+          : Math.max(shortageQuantity - Math.max(requestedQuantity, orderedQuantity, inboundQuantity), 0)
+
+      return {
+        ...row,
+        pendingPurchaseQuantity
+      }
+    })
   } finally {
     loading.value = false
   }
@@ -653,25 +773,10 @@ function reset() {
   proxy?.resetForm('bomRef')
 }
 
-function generateBomNo() {
-  const sourceRows = detailRows.value
-  let maxNo = 0
-  sourceRows.forEach(item => {
-    if (item.bomNo && item.bomNo.startsWith('BOM')) {
-      const value = Number.parseInt(item.bomNo.slice(3), 10)
-      if (!Number.isNaN(value)) {
-        maxNo = Math.max(maxNo, value)
-      }
-    }
-  })
-  form.value.bomNo = `BOM${String(maxNo + 1).padStart(3, '0')}`
-}
-
 async function handleAdd() {
   reset()
-  generateBomNo()
   open.value = true
-  title.value = '新增 BOM'
+  title.value = '新增物料需求'
 }
 
 async function handleUpdate(row) {
@@ -684,7 +789,7 @@ async function handleUpdate(row) {
   form.value = { ...newForm(), ...detailOf(response) }
   handleMoldChange(form.value.moldId)
   open.value = true
-  title.value = '修改 BOM'
+  title.value = '修改物料需求'
 }
 
 async function submitForm() {
@@ -728,6 +833,26 @@ function formatRequirementDimension(row = {}) {
     return '-'
   }
   return values.join(' × ')
+}
+
+function demandTypeBadgeLabel(row = {}) {
+  if (row.sourceType === 'bom') {
+    return '标准需求'
+  }
+  if (row.scopeType === 'shared_group') {
+    return '共料板'
+  }
+  return '独占料'
+}
+
+function demandTypeBadgeClass(row = {}) {
+  if (row.sourceType === 'bom') {
+    return 'is-standard'
+  }
+  if (row.scopeType === 'shared_group') {
+    return 'is-shared'
+  }
+  return 'is-exclusive'
 }
 
 function isSharedBoardRow(row = {}) {
@@ -847,7 +972,15 @@ function applyRouteQuery() {
     typeof activeTabQuery === 'string' &&
     ['demand', 'detail', 'sharedRequirement', 'moldSummary', 'materialSummary', 'purchaseProgress', 'pendingPurchase'].includes(activeTabQuery)
   ) {
-    activeTab.value = ['detail', 'sharedRequirement'].includes(activeTabQuery) ? 'demand' : activeTabQuery
+    if (['detail', 'sharedRequirement', 'demand'].includes(activeTabQuery)) {
+      activeTab.value = 'demand'
+      return
+    }
+    if (['moldSummary', 'materialSummary'].includes(activeTabQuery)) {
+      activeTab.value = 'summary'
+      return
+    }
+    activeTab.value = 'purchase'
   }
 }
 
@@ -919,6 +1052,13 @@ init()
   flex-wrap: wrap;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .shared-group-detail {
   display: grid;
   gap: 12px;
@@ -939,5 +1079,38 @@ init()
 .text-success {
   color: #67c23a;
   font-weight: 600;
+}
+
+.demand-type-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.demand-type-badge.is-standard {
+  color: #4f87ff;
+  background: #edf4ff;
+  border-color: #d9e7ff;
+}
+
+.demand-type-badge.is-exclusive {
+  color: #79b64a;
+  background: #eff8ea;
+  border-color: #daeecb;
+}
+
+.demand-type-badge.is-shared {
+  color: #84b94a;
+  background: #f3f9e9;
+  border-color: #dfedcb;
 }
 </style>

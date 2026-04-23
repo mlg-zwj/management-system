@@ -164,7 +164,10 @@ class PurchaseRequestDetailService:
         normalized_category = cls._normalize_material_category(material_category)
         if not normalized_category and material_id is not None:
             material = await MaterialDao.get_by_id(db, int(material_id))
-            normalized_category = cls._normalize_material_category(getattr(material, 'category', None) if material else None)
+            material_category_value = None
+            if material:
+                material_category_value = getattr(material, 'material_category', None) or getattr(material, 'category', None)
+            normalized_category = cls._normalize_material_category(material_category_value)
         if not normalized_category:
             normalized_category = cls._derive_material_category(request_type, material_id)
 

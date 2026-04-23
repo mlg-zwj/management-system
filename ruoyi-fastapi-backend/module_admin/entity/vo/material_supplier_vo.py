@@ -10,6 +10,7 @@ class MaterialSupplierModel(BaseModel):
 
     id: int | None = Field(default=None, description='id')
     material_id: int | None = Field(default=None, description='material id')
+    material_requirement_id: int | None = Field(default=None, description='material requirement id')
     material_no: str | None = Field(default=None, description='material no')
     material_name: str | None = Field(default=None, description='material name')
     supplier_id: int | None = Field(default=None, description='supplier id')

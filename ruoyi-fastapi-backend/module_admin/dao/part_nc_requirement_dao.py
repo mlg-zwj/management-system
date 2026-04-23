@@ -109,6 +109,16 @@ class PartNcRequirementDao:
         )
 
     @classmethod
+    async def soft_delete_by_part_ids(cls, db: AsyncSession, part_ids: list[int]) -> None:
+        if not part_ids:
+            return
+        await db.execute(
+            update(PartNcRequirement)
+            .where(PartNcRequirement.part_id.in_(part_ids), PartNcRequirement.is_deleted == 0)
+            .values(is_deleted=1)
+        )
+
+    @classmethod
     async def soft_delete_by_part_source(
         cls,
         db: AsyncSession,

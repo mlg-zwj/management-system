@@ -59,6 +59,20 @@ async def get_material_supplier_options(
 
 
 @material_supplier_controller.get(
+    '/requirement-options/{requirement_id}',
+    response_model=DataResponseModel[list[MaterialSupplierModel]],
+    summary='Get active suppliers for material requirement',
+    dependencies=[UserInterfaceAuthDependency('system:material:list')],
+)
+async def get_material_requirement_supplier_options(
+    requirement_id: Annotated[int, Path(description='material requirement id')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await MaterialSupplierService.get_options_by_requirement_services(query_db, requirement_id)
+    return ResponseUtil.success(data=result)
+
+
+@material_supplier_controller.get(
     '/partner-options',
     response_model=DataResponseModel[list[PartnerModel]],
     summary='Get supplier partner options',

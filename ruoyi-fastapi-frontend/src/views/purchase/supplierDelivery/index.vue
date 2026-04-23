@@ -53,6 +53,14 @@
           >
             处理发货
           </el-button>
+          <el-button
+            v-if="Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0"
+            link
+            type="danger"
+            @click="handleDelete(scope.row)"
+          >
+            删除
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -181,6 +189,7 @@ import { parseTime } from "@/utils/ruoyi";
 import { listPartner } from "@/api/system/partner";
 import { listWarehouse } from "@/api/master/warehouse";
 import {
+  delPurchaseSupplierDelivery,
   getPurchaseSupplierDelivery,
   listPurchaseSupplierDelivery,
   processPurchaseSupplierDelivery,
@@ -325,6 +334,15 @@ async function submitProcess() {
   const exceptionCount = response?.data?.exceptionCount ?? response?.exceptionCount ?? 0;
   ElMessage.success(inboundNo ? `处理成功，已生成并确认入库单 ${inboundNo}${exceptionCount ? `，退回 ${exceptionCount} 条异常` : ""}` : "处理成功");
   processOpen.value = false;
+  getList();
+}
+
+async function handleDelete(row) {
+  await ElMessageBox.confirm(`是否删除发货单 "${row.deliveryNo}"？已入库或已退回的发货单不能删除。`, "提示", {
+    type: "warning",
+  });
+  await delPurchaseSupplierDelivery(row.id);
+  ElMessage.success("删除成功");
   getList();
 }
 

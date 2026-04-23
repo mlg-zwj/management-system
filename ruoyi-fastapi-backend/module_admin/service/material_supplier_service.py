@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.material_dao import MaterialDao
+from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.material_supplier_dao import MaterialSupplierDao
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.entity.do.material_do import Material
@@ -40,6 +41,11 @@ class MaterialSupplierService:
         return [MaterialSupplierModel.model_validate(row) for row in rows]
 
     @classmethod
+    async def get_options_by_requirement_services(cls, db: AsyncSession, requirement_id: int) -> list[MaterialSupplierModel]:
+        rows = await MaterialSupplierDao.get_active_by_requirement_id(db, requirement_id)
+        return [MaterialSupplierModel.model_validate(row) for row in rows]
+
+    @classmethod
     async def get_partner_options_services(cls, db: AsyncSession) -> list[Partner]:
         rows = await db.execute(
             select(Partner)
@@ -53,15 +59,26 @@ class MaterialSupplierService:
         return list(rows.scalars().all())
 
     @classmethod
-    async def _prepare_model(cls, db: AsyncSession, model: MaterialSupplierModel) -> tuple[Material, Partner]:
-        if model.material_id is None:
+    async def _prepare_model(cls, db: AsyncSession, model: MaterialSupplierModel) -> tuple[Material | None, Partner]:
+        if model.material_id is None and model.material_requirement_id is None:
             raise ServiceException(message='物料不能为空')
         if model.supplier_id is None:
             raise ServiceException(message='供应商不能为空')
 
-        material = await MaterialDao.get_by_id(db, int(model.material_id))
-        if not material or int(material.is_deleted or 0) == 1:
-            raise ServiceException(message='物料不存在')
+        material = None
+        if model.material_requirement_id is not None:
+            requirement = await MaterialRequirementDao.get_requirement_by_id(db, int(model.material_requirement_id))
+            if not requirement or int(getattr(requirement, 'is_deleted', 0) or 0) == 1:
+                raise ServiceException(message='钢料需求不存在')
+            model.material_no = getattr(requirement, 'material_no', None)
+            model.material_name = getattr(requirement, 'material_name', None)
+            model.material_id = None
+        else:
+            material = await MaterialDao.get_by_id(db, int(model.material_id))
+            if not material or int(material.is_deleted or 0) == 1:
+                raise ServiceException(message='物料不存在')
+            model.material_no = material.material_no
+            model.material_name = material.material_name
 
         supplier = await PartnerDao.get_partner_by_id(db, int(model.supplier_id))
         if not supplier or int(supplier.is_deleted or 0) == 1 or int(supplier.partner_type or 0) != 2:
@@ -69,8 +86,6 @@ class MaterialSupplierService:
         if supplier.status != 'active':
             raise ServiceException(message='供应商已停用')
 
-        model.material_no = material.material_no
-        model.material_name = material.material_name
         model.supplier_name = supplier.partner_name
         model.status = model.status or 'active'
         model.priority = model.priority if model.priority is not None else 100
@@ -94,14 +109,22 @@ class MaterialSupplierService:
     @classmethod
     async def add_services(cls, db: AsyncSession, model: MaterialSupplierModel) -> MaterialSupplier:
         await cls._prepare_model(db, model)
-        duplicate = await MaterialSupplierDao.get_duplicate(db, int(model.material_id), int(model.supplier_id))
+        duplicate = await MaterialSupplierDao.get_duplicate(
+            db,
+            int(model.supplier_id),
+            material_id=int(model.material_id) if model.material_id is not None else None,
+            material_requirement_id=int(model.material_requirement_id) if model.material_requirement_id is not None else None,
+        )
         if duplicate:
             raise ServiceException(message='当前物料已维护该供应商')
 
         db_obj = await MaterialSupplierDao.add(db, model)
         if cls._is_default(db_obj.is_default):
-            await MaterialSupplierDao.clear_default_by_material_id(db, int(db_obj.material_id), exclude_id=int(db_obj.id))
-            await cls._sync_material_default(db, int(db_obj.material_id), int(db_obj.supplier_id), db_obj.supplier_name)
+            if db_obj.material_requirement_id is not None:
+                await MaterialSupplierDao.clear_default_by_requirement_id(db, int(db_obj.material_requirement_id), exclude_id=int(db_obj.id))
+            elif db_obj.material_id is not None:
+                await MaterialSupplierDao.clear_default_by_material_id(db, int(db_obj.material_id), exclude_id=int(db_obj.id))
+                await cls._sync_material_default(db, int(db_obj.material_id), int(db_obj.supplier_id), db_obj.supplier_name)
         await db.commit()
         return db_obj
 
@@ -120,7 +143,11 @@ class MaterialSupplierService:
 
         await cls._prepare_model(db, effective)
         duplicate = await MaterialSupplierDao.get_duplicate(
-            db, int(effective.material_id), int(effective.supplier_id), exclude_id=int(effective.id)
+            db,
+            int(effective.supplier_id),
+            material_id=int(effective.material_id) if effective.material_id is not None else None,
+            material_requirement_id=int(effective.material_requirement_id) if effective.material_requirement_id is not None else None,
+            exclude_id=int(effective.id)
         )
         if duplicate:
             raise ServiceException(message='当前物料已维护该供应商')
@@ -130,9 +157,12 @@ class MaterialSupplierService:
         await MaterialSupplierDao.edit(db, data)
 
         if cls._is_default(effective.is_default):
-            await MaterialSupplierDao.clear_default_by_material_id(db, int(effective.material_id), exclude_id=int(effective.id))
-            await cls._sync_material_default(db, int(effective.material_id), int(effective.supplier_id), effective.supplier_name)
-        elif cls._is_default(original.is_default):
+            if effective.material_requirement_id is not None:
+                await MaterialSupplierDao.clear_default_by_requirement_id(db, int(effective.material_requirement_id), exclude_id=int(effective.id))
+            elif effective.material_id is not None:
+                await MaterialSupplierDao.clear_default_by_material_id(db, int(effective.material_id), exclude_id=int(effective.id))
+                await cls._sync_material_default(db, int(effective.material_id), int(effective.supplier_id), effective.supplier_name)
+        elif cls._is_default(original.is_default) and effective.material_id is not None and effective.material_requirement_id is None:
             await cls._sync_material_default(db, int(effective.material_id), None, None)
         await db.commit()
 
@@ -144,7 +174,7 @@ class MaterialSupplierService:
         rows = [row for row in [await MaterialSupplierDao.get_by_id(db, item) for item in id_list] if row]
         await MaterialSupplierDao.delete(db, id_list)
         for row in rows:
-            if cls._is_default(row.is_default):
+            if cls._is_default(row.is_default) and row.material_id is not None and row.material_requirement_id is None:
                 await cls._sync_material_default(db, int(row.material_id), None, None)
         await db.commit()
 

@@ -1007,6 +1007,28 @@ class PurchaseSupplierDeliveryService:
         await db.commit()
 
     @classmethod
+    async def delete_supplier_delivery_services(
+        cls,
+        db: AsyncSession,
+        delivery_id: int,
+        partner_id: int,
+    ) -> None:
+        await cls._ensure_third_version_schema(db)
+        await cls.sync_delivery_tracking(db, {delivery_id})
+        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+        if not delivery:
+            raise ValueError('供应商发货单不存在')
+        if int(delivery.partner_id or 0) != int(partner_id):
+            raise ValueError('无权删除该供应商发货单')
+        if float(delivery.received_qty or 0) > 0 or float(delivery.return_qty or 0) > 0:
+            raise ValueError('已入库或已退回的供应商发货单不能删除')
+
+        await PurchaseSupplierDeliveryDetailDao.delete_by_delivery_id(db, delivery_id)
+        await PurchaseSupplierDeliveryExceptionDao.delete_by_delivery_id(db, delivery_id)
+        await PurchaseSupplierDeliveryDao.delete(db, [delivery_id])
+        await db.commit()
+
+    @classmethod
     async def process_delivery_services(
         cls,
         db: AsyncSession,
@@ -1134,9 +1156,11 @@ class PurchaseSupplierDeliveryService:
                 created_at=datetime.now(),
                 detail_list=inbound_detail_list,
             )
-            db_inbound = await MaterialInboundService.add_material_inbound_services(db, inbound, user_name)
-            inbound_id = int(db_inbound.id) if getattr(db_inbound, 'id', None) is not None else None
-            inbound_no = getattr(db_inbound, 'inbound_no', None)
+            await MaterialInboundService.add_material_inbound_services(db, inbound, user_name)
+            # add_material_inbound_services() commits internally, so its returned ORM instance may
+            # be expired. Reuse the mutable input model snapshot to avoid async lazy-loading here.
+            inbound_id = int(inbound.id) if inbound.id is not None else None
+            inbound_no = inbound.inbound_no
             if inbound_id is not None:
                 await MaterialInboundService.confirm_material_inbound_services(db, inbound_id, user_id, user_name)
 

@@ -9,10 +9,10 @@ from common.vo import PageModel
 from exceptions.exception import ModelValidatorException
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.outsource_package_order_dao import OutsourcePackageOrderDao
-from module_admin.dao.part_dao import PartDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.do.project_do import Project
 from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.mold_service import MoldService
 from module_admin.service.outsource_package_order_service import OutsourcePackageOrderService
 from module_admin.entity.vo.project_vo import (
     DeleteProjectModel,
@@ -115,11 +115,9 @@ class ProjectService:
             molds = await MoldDao.get_molds_by_project_ids(db, project_ids)
             mold_ids = [int(mold.id) for mold in molds if getattr(mold, 'id', None) is not None]
 
-            await PartDao.delete_parts_by_mold_ids_hard(db, mold_ids)
-            await MoldDao.delete_mold_amounts_by_relation_ids(db, project_ids=project_ids, mold_ids=mold_ids)
-
             if mold_ids:
-                await MoldDao.delete_mold_dao(db, mold_ids)
+                await MoldService.cascade_delete_molds(db, mold_ids)
+            await MoldDao.delete_mold_amounts_by_relation_ids(db, project_ids=project_ids, mold_ids=mold_ids)
 
             await OutsourcePackageOrderDao.delete_outsource_packages_by_project_ids(db, project_ids)
             await ProjectDao.delete_project_dao(db, project_ids)
