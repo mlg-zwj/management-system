@@ -45,6 +45,32 @@ class WorkOrderDbBridgeService:
         return await asyncio.to_thread(cls._sync_work_orders_sync, normalized_order_ids)
 
     @classmethod
+    async def delete_work_orders(cls, delete_targets: list[dict[str, Any]]) -> dict[str, Any]:
+        normalized_targets = cls._normalize_delete_targets(delete_targets)
+        if not normalized_targets:
+            return cls._build_result(
+                enabled=True,
+                attempted_count=0,
+                succeeded_count=0,
+                failed_count=0,
+                success=True,
+                message='本次没有需要删除的远端工单桥接数据',
+            )
+
+        if DataBaseConfig.db_type != 'postgresql':
+            logger.warning('当前本地数据库类型不是 PostgreSQL，跳过工单远端删除')
+            return cls._build_result(
+                enabled=False,
+                attempted_count=len(normalized_targets),
+                succeeded_count=0,
+                failed_count=0,
+                success=False,
+                message='当前本地数据库不是 PostgreSQL，已跳过远端删除',
+            )
+
+        return await asyncio.to_thread(cls._delete_work_orders_sync, normalized_targets)
+
+    @classmethod
     def _sync_work_orders_sync(cls, order_ids: list[int]) -> dict[str, Any]:
         bridge = cls._load_bridge_module()
         args = cls._build_bridge_args(bridge)
@@ -108,6 +134,64 @@ class WorkOrderDbBridgeService:
         )
 
     @classmethod
+    def _delete_work_orders_sync(cls, delete_targets: list[dict[str, Any]]) -> dict[str, Any]:
+        bridge = cls._load_bridge_module()
+        args = cls._build_bridge_args(bridge)
+        succeeded_orders: list[dict[str, Any]] = []
+
+        try:
+            with bridge.db_conn(bridge.remote_conn_kwargs(args)) as remote_conn:
+                for target in delete_targets:
+                    result = bridge.delete_remote_work_order_artifacts(
+                        remote_conn,
+                        order_no=target['orderNo'],
+                        local_order_id=target.get('localOrderId'),
+                        item_name=target.get('itemName'),
+                        delete_item_master=bool(target.get('deleteItemMaster')),
+                    )
+                    succeeded_orders.append(
+                        {
+                            'orderId': target.get('orderId'),
+                            'orderNo': target['orderNo'],
+                            'workOrderDeleted': result.get('workOrderDeleted', 0),
+                            'demandDeleted': result.get('demandDeleted', 0),
+                            'operationPDeleted': result.get('operationPDeleted', 0),
+                            'operationplanDeleted': result.get('operationplanDeleted', 0),
+                            'itemDeleted': result.get('itemDeleted', 0),
+                        }
+                    )
+                remote_conn.commit()
+        except Exception as exc:
+            logger.exception('工单远端删除执行异常: {}', exc)
+            return cls._build_result(
+                enabled=True,
+                attempted_count=len(delete_targets),
+                succeeded_count=0,
+                failed_count=len(delete_targets),
+                success=False,
+                message=f'远端删除执行异常：{exc}',
+                failed_orders=[
+                    {
+                        'orderId': target.get('orderId'),
+                        'orderNo': target.get('orderNo'),
+                        'error': str(exc),
+                    }
+                    for target in delete_targets
+                ],
+            )
+
+        return cls._build_result(
+            enabled=True,
+            attempted_count=len(delete_targets),
+            succeeded_count=len(succeeded_orders),
+            failed_count=0,
+            success=True,
+            message=f'远端桥接数据删除成功，共处理 {len(succeeded_orders)} 张工单',
+            succeeded_orders=succeeded_orders,
+            failed_orders=[],
+        )
+
+    @classmethod
     def _normalize_order_ids(cls, order_ids: list[int]) -> list[int]:
         normalized_order_ids: list[int] = []
         seen_order_ids: set[int] = set()
@@ -121,6 +205,28 @@ class WorkOrderDbBridgeService:
             seen_order_ids.add(normalized_order_id)
             normalized_order_ids.append(normalized_order_id)
         return normalized_order_ids
+
+    @classmethod
+    def _normalize_delete_targets(cls, delete_targets: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        normalized_targets: list[dict[str, Any]] = []
+        seen_order_nos: set[str] = set()
+        for item in delete_targets or []:
+            if not isinstance(item, dict):
+                continue
+            order_no = str(item.get('orderNo') or '').strip()
+            if not order_no or order_no in seen_order_nos:
+                continue
+            seen_order_nos.add(order_no)
+            normalized_targets.append(
+                {
+                    'orderId': item.get('orderId'),
+                    'orderNo': order_no,
+                    'localOrderId': item.get('localOrderId'),
+                    'itemName': str(item.get('itemName') or '').strip() or None,
+                    'deleteItemMaster': bool(item.get('deleteItemMaster')),
+                }
+            )
+        return normalized_targets
 
     @classmethod
     def _load_bridge_module(cls) -> ModuleType:

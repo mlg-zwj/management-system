@@ -14,7 +14,7 @@
       </div>
     </el-card>
 
-    <el-row :gutter="12" class="board-stat-row" v-loading="boardLoading">
+    <el-row :gutter="12" class="board-stat-row" v-loading="boardLoading && !hasBoardSnapshot">
       <el-col :xs="24" :sm="12" :lg="6" v-for="item in workOrderBoardCards" :key="item.key">
         <el-card shadow="never" class="board-stat-card">
           <div class="board-stat-label">{{ item.label }}</div>
@@ -536,6 +536,9 @@ const summary = ref({})
 const execution = ref({})
 const abnormal = ref({})
 const bomOverview = ref({})
+const hasBoardSnapshot = computed(() => {
+  return Object.keys(summary.value || {}).length > 0 || Object.keys(bomOverview.value || {}).length > 0
+})
 const candidatePendingPoolTotal = ref(0)
 const workOrderBoardCards = computed(() => [
   {
@@ -1073,26 +1076,63 @@ function getList() {
   })
 }
 
-function loadWorkOrderBoard() {
-  boardLoading.value = true
-  return Promise.all([
-    getWorkOrderOverview({ periodType: 'month' }),
-    getWorkOrderBomOverview(),
-  ]).then(([overviewResponse, bomResponse]) => {
+function loadWorkOrderOverview(options = {}) {
+  const {
+    silent = false,
+  } = options
+  if (!silent) {
+    boardLoading.value = true
+  }
+  return getWorkOrderOverview({ periodType: 'month' }).then((overviewResponse) => {
     const overviewData = overviewResponse.data || {}
     summary.value = overviewData.summary || {}
     execution.value = overviewData.execution || {}
     abnormal.value = overviewData.abnormal || {}
-    bomOverview.value = bomResponse.data || {}
     persistViewState()
   }).finally(() => {
-    boardLoading.value = false
+    if (!silent) {
+      boardLoading.value = false
+    }
   })
 }
 
-function refreshWorkOrderPage() {
+function loadWorkOrderBomOverview(options = {}) {
+  const { silent = true } = options
+  if (!silent && !hasBoardSnapshot.value) {
+    boardLoading.value = true
+  }
+  return getWorkOrderBomOverview().then((bomResponse) => {
+    bomOverview.value = bomResponse?.data || {}
+    persistViewState()
+  }).finally(() => {
+    if (!silent) {
+      boardLoading.value = false
+    }
+  })
+}
+
+function loadWorkOrderBoard(options = {}) {
+  const {
+    silent = false,
+    includeBomOverview = true,
+    awaitBomOverview = false,
+  } = options
+  const overviewRequest = loadWorkOrderOverview({ silent })
+  if (!includeBomOverview) {
+    return overviewRequest
+  }
+  if (awaitBomOverview) {
+    return Promise.all([overviewRequest, loadWorkOrderBomOverview({ silent })])
+  }
+  return overviewRequest.then((result) => {
+    void loadWorkOrderBomOverview({ silent: true })
+    return result
+  })
+}
+
+function refreshWorkOrderPage(options = {}) {
   return Promise.all([
-    loadWorkOrderBoard(),
+    loadWorkOrderBoard(options),
     getList()
   ])
 }
@@ -1676,9 +1716,11 @@ onMounted(() => {
   if (restoreViewState()) {
     loading.value = false
     boardLoading.value = false
+    loadWorkOrderBoard({ silent: true, includeBomOverview: false })
     return
   }
-  refreshWorkOrderPage()
+  refreshWorkOrderPage({ includeBomOverview: false })
+  loadWorkOrderBomOverview({ silent: true })
 })
 
 watch(
@@ -1708,8 +1750,13 @@ onActivated(() => {
     return
   }
   const hasFreshCache = !!loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  const shouldRefreshFullBoard = isViewStateDirty(VIEW_CACHE_KEY) || !hasFreshCache
+  loadWorkOrderBoard({ silent: true, includeBomOverview: false })
+  if (shouldRefreshFullBoard) {
+    loadWorkOrderBomOverview({ silent: true })
+  }
   if (isViewStateDirty(VIEW_CACHE_KEY) || !hasFreshCache) {
-    refreshWorkOrderPage()
+    getList()
   }
 })
 </script>
