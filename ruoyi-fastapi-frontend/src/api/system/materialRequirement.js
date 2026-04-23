@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 
-// 查询物料需求列表
+// 查询钢料需求列表
 export function listMaterialRequirement(query) {
   return request({
     url: '/system/materialRequirement/list',
@@ -9,7 +9,7 @@ export function listMaterialRequirement(query) {
   })
 }
 
-// 查询模具下的物料需求
+// 查询模具下的钢料需求
 export function listMaterialRequirementByMold(moldId) {
   return request({
     url: '/system/materialRequirement/mold/' + moldId,

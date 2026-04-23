@@ -15,7 +15,7 @@ class PurchaseRequest(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='主键')
     request_no = Column(String(50), nullable=False, unique=True, comment='采购申请单号')
-    request_type = Column(SmallInteger, nullable=True, default=1, comment='申请类型：1-BOM驱动，2-手动申请，3-板料采购')
+    request_type = Column(SmallInteger, nullable=True, default=1, comment='申请类型：1-BOM驱动，2-手动申请，3-钢料需求')
     title = Column(String(200), nullable=True, comment='采购申请标题')
     total_amount = Column(Numeric(12, 2), nullable=True, default=0, comment='总金额')
     status = Column(SmallInteger, nullable=True, default=0, comment='状态：0-待审批 1-已审批 2-采购中 3-已完成 4-已取消')

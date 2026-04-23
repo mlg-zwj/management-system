@@ -295,64 +295,23 @@
             <el-empty v-if="currentProcessId && !operationLoading && !operationList.length" description="当前工艺路线暂无关联工序" />
           </div>
         </el-tab-pane>
-        <el-tab-pane label="物料管理" name="bom">
-          <el-table :data="bomList" border stripe>
-            <el-table-column align="center" label="物料名称" min-width="180" prop="materialName" show-overflow-tooltip />
-            <el-table-column align="center" label="规格型号" min-width="180" prop="specification" show-overflow-tooltip />
-            <el-table-column align="center" label="需求数量" min-width="90" prop="quantity" />
-            <el-table-column align="center" label="单位" min-width="80" prop="unit" />
-            <el-table-column align="center" label="库存数量" min-width="100" prop="stockQuantity" />
-            <el-table-column align="center" label="缺料数量" min-width="100">
-              <template #default="scope">
-                <span :style="{ color: scope.row.shortageQuantity > 0 ? 'red' : 'green' }">
-                  {{ scope.row.shortageQuantity }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column align="center" label="采购状态" min-width="110">
-              <template #default="scope">
-                <el-tag :type="scope.row.isPurchased === 1 ? 'success' : 'danger'">
-                  {{ scope.row.isPurchased === 1 ? '已采购' : '未采购' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column align="center" label="预计到货" min-width="120">
-              <template #default="scope">{{ formatDate(scope.row.expectedDate) }}</template>
-            </el-table-column>
-            <el-table-column align="center" fixed="right" label="操作" width="180">
-              <template #default="scope">
-                <el-tooltip content="详情" placement="top">
-                  <el-button link type="primary" icon="View" @click.stop="handleBomDetail(scope.row)"></el-button>
-                </el-tooltip>
-                <el-tooltip content="编辑" placement="top">
-                  <el-button link type="primary" icon="Edit" @click.stop="handleBomEdit(scope.row)"></el-button>
-                </el-tooltip>
-                <el-tooltip content="删除" placement="top">
-                  <el-button link type="primary" icon="Delete" @click.stop="handleBomDelete(scope.row)"></el-button>
-                </el-tooltip>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-empty v-if="!bomList.length" description="暂无BOM数据" />
-        </el-tab-pane>
-        <el-tab-pane label="板料需求" name="shared">
+        <el-tab-pane label="物料需求" name="demand">
           <div class="shared-panel">
-            <el-table :data="sharedRequirementList" border stripe>
+            <el-table :data="materialDemandRows" border stripe>
               <el-table-column type="expand" width="48">
                 <template #default="scope">
-                  <div class="shared-panel__detail">
+                  <div class="shared-panel__detail" v-if="scope.row.sourceType === 'steel_requirement'">
                     <el-descriptions :column="4" border size="small">
-                      <el-descriptions-item label="需求类型">{{ scope.row.scopeType === 'shared_group' ? '共料板' : '零件独占料' }}</el-descriptions-item>
+                      <el-descriptions-item label="需求类型">{{ scope.row.demandTypeLabel }}</el-descriptions-item>
                       <el-descriptions-item label="共料组编码">{{ scope.row.sharedGroupCode || '-' }}</el-descriptions-item>
                       <el-descriptions-item label="拼料板编码">{{ scope.row.boardPartCode || '-' }}</el-descriptions-item>
                       <el-descriptions-item label="拼料板名称">{{ scope.row.boardPartName || '-' }}</el-descriptions-item>
-                      <el-descriptions-item label="材质">{{ scope.row.materialName || '-' }}</el-descriptions-item>
-                      <el-descriptions-item label="长度">{{ scope.row.length ?? '-' }}</el-descriptions-item>
-                      <el-descriptions-item label="宽度">{{ scope.row.width ?? '-' }}</el-descriptions-item>
-                      <el-descriptions-item label="高度">{{ scope.row.height ?? '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="材质">{{ scope.row.materialDisplay || '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="尺寸">{{ scope.row.dimensionText || '-' }}</el-descriptions-item>
                       <el-descriptions-item label="重量">{{ scope.row.weight ?? '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="关联零件数">{{ scope.row.linkedPartCount ?? '-' }}</el-descriptions-item>
                     </el-descriptions>
-                    <div class="shared-panel__member-title">{{ scope.row.scopeType === 'shared_group' ? '共用零件' : '关联零件' }}</div>
+                    <div class="shared-panel__member-title">关联零件</div>
                     <el-table :data="scope.row.linkedParts || []" border size="small">
                       <el-table-column label="零件编号" prop="partNo" min-width="140" />
                       <el-table-column label="零件名称" prop="partName" min-width="160" />
@@ -360,37 +319,71 @@
                       <el-table-column label="需求数量" prop="requiredQuantity" width="120" />
                     </el-table>
                   </div>
+                  <div v-else class="shared-panel__detail-tip">五金/辅料需求直接按 BOM 维护，无额外展开信息。</div>
                 </template>
               </el-table-column>
               <el-table-column align="center" label="需求类型" width="110">
                 <template #default="scope">
-                  <el-tag :type="scope.row.scopeType === 'shared_group' ? 'primary' : 'success'" effect="light">
-                    {{ scope.row.scopeType === 'shared_group' ? '共料板' : '独占料' }}
+                  <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" effect="light">
+                    {{ scope.row.demandTypeLabel }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="共料组编码" prop="sharedGroupCode" min-width="140" />
-              <el-table-column align="center" label="拼料板编码" prop="boardPartCode" min-width="140" />
-              <el-table-column align="center" label="拼料板名称" prop="boardPartName" min-width="180" show-overflow-tooltip />
-              <el-table-column align="center" label="材质" prop="materialName" min-width="100" />
-              <el-table-column align="center" label="尺寸(mm)" min-width="200">
+              <el-table-column align="center" label="物料种类" prop="materialCategoryLabel" width="110" />
+              <el-table-column align="center" label="零件编号" prop="partNo" min-width="140" show-overflow-tooltip />
+              <el-table-column align="center" label="零件名称" prop="partName" min-width="180" show-overflow-tooltip />
+              <el-table-column align="center" label="物料/材质" prop="materialDisplay" min-width="140" show-overflow-tooltip />
+              <el-table-column align="center" label="规格/尺寸" min-width="200" show-overflow-tooltip>
                 <template #default="scope">
-                  <span>{{ formatSharedDimension(scope.row) }}</span>
+                  <span>{{ scope.row.sourceType === 'steel_requirement' ? scope.row.dimensionText : scope.row.specificationText }}</span>
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="重量(KG)" prop="weight" width="120" />
-              <el-table-column align="center" label="关联零件数" width="120">
+              <el-table-column align="center" label="数量" min-width="90">
                 <template #default="scope">
-                  <span>{{ Array.isArray(scope.row.linkedParts) ? scope.row.linkedParts.length : 0 }}</span>
+                  <span>{{ scope.row.quantityText }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="单位" prop="unit" width="80" />
+              <el-table-column align="center" label="库存" width="100">
+                <template #default="scope">
+                  <span>{{ scope.row.stockQuantity ?? '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="缺口" width="100">
+                <template #default="scope">
+                  <span>{{ scope.row.shortageQuantity ?? '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="采购状态" min-width="110">
+                <template #default="scope">
+                  <el-tag :type="scope.row.sourceType === 'bom' ? (scope.row.purchaseStatus === '库存充足' ? 'success' : 'warning') : 'info'">
+                    {{ scope.row.purchaseStatus || '-' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column align="center" label="操作" width="180" fixed="right">
+                <template #default="scope">
+                  <template v-if="scope.row.sourceType === 'bom'">
+                    <el-tooltip content="详情" placement="top">
+                      <el-button link type="primary" icon="View" @click.stop="handleBomDetail(scope.row)"></el-button>
+                    </el-tooltip>
+                    <el-tooltip content="编辑" placement="top">
+                      <el-button link type="primary" icon="Edit" @click.stop="handleBomEdit(scope.row)"></el-button>
+                    </el-tooltip>
+                    <el-tooltip content="删除" placement="top">
+                      <el-button link type="primary" icon="Delete" @click.stop="handleBomDelete(scope.row)"></el-button>
+                    </el-tooltip>
+                  </template>
+                  <el-button v-else link type="primary" @click="handleSharedRequirementDetail(scope.row)">钢料视图</el-button>
                 </template>
               </el-table-column>
             </el-table>
-            <el-empty v-if="!sharedRequirementList.length" description="当前零件暂无物料需求数据" />
+            <el-empty v-if="!materialDemandRows.length" description="当前零件暂无物料需求数据" />
           </div>
         </el-tab-pane>
       </el-tabs>
       <div class="tabs-actions">
-        <el-button v-if="activeTab === 'bom'" class="tabs-action" link type="primary" :icon="Plus" @click="handleAddBom">
+        <el-button v-if="activeTab === 'demand'" class="tabs-action" link type="primary" :icon="Plus" @click="handleAddBom">
           新增物料
         </el-button>
         <el-button class="tabs-action" link type="primary" :icon="RefreshRight" @click="handleRefreshCurrentTab">
@@ -764,6 +757,7 @@ import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
 import { listProcess, updateProcessOperations } from '@/api/system/process'
 import { listMold } from '@/api/system/mold'
 import { listMaterial } from '@/api/master/material'
+import { mergeMaterialDemandRows } from '@/utils/materialDemand'
 
 const route = useRoute()
 const router = useRouter()
@@ -831,6 +825,18 @@ const completionProgress = computed(() => {
 const sharedGroupRequirementList = computed(() =>
   sharedRequirementList.value.filter((item) => item.scopeType === 'shared_group')
 )
+
+const materialDemandRows = computed(() => mergeMaterialDemandRows({
+  bomRows: bomList.value,
+  requirementRows: sharedRequirementList.value,
+  options: {
+    partId: part.value?.id,
+    partNo: part.value?.partNo ?? part.value?.part_no,
+    partName: part.value?.partName ?? part.value?.part_name,
+    moldId: part.value?.moldId ?? part.value?.mold_id,
+    moldNo: part.value?.moldNo ?? part.value?.mold_no,
+  },
+}))
 
 const currentProcessId = computed(() => {
   return part.value?.processId ?? part.value?.process_id ?? undefined
@@ -1788,11 +1794,8 @@ async function getSharedRequirementList() {
 }
 
 function handleRefreshCurrentTab() {
-  if (activeTab.value === 'bom') {
+  if (activeTab.value === 'demand') {
     getBomList()
-    return
-  }
-  if (activeTab.value === 'shared') {
     getSharedRequirementList()
     return
   }

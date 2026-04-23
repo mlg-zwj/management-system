@@ -176,6 +176,8 @@
     />
 
     <div class="tabs-section mb20">
+      <div class="tabs-section__title">物料管理</div>
+      <div class="tabs-section__subtitle">第一阶段先统一入口，当前按需求种类查看钢料需求，BOM 物料可在结构区继续维护与发起采购。</div>
       <el-button
         v-if="materialTabValue === 'amount'"
         class="tabs-add-amount"
@@ -190,35 +192,35 @@
         刷新
       </el-button>
       <el-button
-        v-if="materialTabValue === 'requirement'"
+        v-if="materialTabValue === 'demand'"
         class="tabs-sync-requirement"
         link
         type="primary"
         :loading="sharedRequirementLoading"
         @click="handleSyncSharedRequirements"
       >
-        同步板料需求
+        同步钢料需求
       </el-button>
       <el-tabs class="project-tabs" v-model="materialTabValue">
-        <el-tab-pane label="板料需求" name="requirement">
+        <el-tab-pane label="物料需求" name="demand">
           <el-table
-            :data="displayRequirementRows"
-            v-loading="sharedRequirementLoading"
+            :data="materialDemandRows"
+            v-loading="sharedRequirementLoading || loading"
             border
             stripe
-            empty-text="当前暂无板料需求记录"
+            empty-text="当前暂无物料需求记录"
           >
             <el-table-column type="expand">
               <template #default="scope">
-                <div class="shared-detail-panel">
+                <div class="shared-detail-panel" v-if="scope.row.sourceType === 'steel_requirement'">
                   <div class="shared-detail-panel__block">
-                    <div class="shared-detail-panel__title">{{ scope.row.scopeType === 'shared_group' ? '拼料板信息' : '物料需求信息' }}</div>
+                    <div class="shared-detail-panel__title">{{ scope.row.scopeType === 'shared_group' ? '拼料板信息' : '钢料需求信息' }}</div>
                     <el-descriptions :column="4" border size="small">
-                      <el-descriptions-item label="需求类型">{{ scope.row.scopeType === 'shared_group' ? '共料板' : '独占料' }}</el-descriptions-item>
+                      <el-descriptions-item label="需求类型">{{ scope.row.demandTypeLabel }}</el-descriptions-item>
                       <el-descriptions-item label="主板编码">{{ scope.row.boardPartCode || '-' }}</el-descriptions-item>
                       <el-descriptions-item label="主板名称">{{ scope.row.boardPartName || '-' }}</el-descriptions-item>
-                      <el-descriptions-item label="材质">{{ scope.row.materialName || '-' }}</el-descriptions-item>
-                      <el-descriptions-item label="数量">{{ scope.row.quantity ?? '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="材质">{{ scope.row.materialDisplay || '-' }}</el-descriptions-item>
+                      <el-descriptions-item label="数量">{{ scope.row.quantityText ?? '-' }}</el-descriptions-item>
                       <el-descriptions-item label="长度">{{ scope.row.length ?? '-' }}</el-descriptions-item>
                       <el-descriptions-item label="宽度">{{ scope.row.width ?? '-' }}</el-descriptions-item>
                       <el-descriptions-item label="高度">{{ scope.row.height ?? '-' }}</el-descriptions-item>
@@ -237,55 +239,84 @@
                     </el-table>
                   </div>
                 </div>
+                <div v-else class="shared-detail-panel__tip">五金/辅料需求沿用 BOM 维护方式，可在结构区继续新增、编辑和发起采购。</div>
               </template>
             </el-table-column>
             <el-table-column label="需求类型" align="center" width="110">
               <template #default="scope">
-                <el-tag :type="scope.row.scopeType === 'shared_group' ? 'primary' : 'success'" effect="light">
-                  {{ scope.row.displayTypeLabel }}
+                <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" effect="light">
+                  {{ scope.row.demandTypeLabel }}
                 </el-tag>
               </template>
             </el-table-column>
-        <el-table-column label="模具编号" min-width="140" show-overflow-tooltip>
-          <template #default="scope">
-            <span>{{ scope.row.moldNo || scope.row.moldName || mold.moldNo || '-' }}</span>
-          </template>
-        </el-table-column>
+            <el-table-column label="模具编号" min-width="140" show-overflow-tooltip>
+              <template #default="scope">
+                <span>{{ scope.row.moldNo || scope.row.moldName || mold.moldNo || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="需求种类" width="110">
+              <template #default="scope">
+                <span>{{ scope.row.materialCategoryLabel || '-' }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="共料组编码" prop="sharedGroupCode" min-width="140" />
             <el-table-column label="零件编号" min-width="140">
               <template #default="scope">
-                <span>{{ scope.row.scopeType === 'shared_group' ? scope.row.displayPartCode : scope.row.boardPartCode || '-' }}</span>
+                <span>{{ scope.row.partNo || '-' }}</span>
               </template>
             </el-table-column>
             <el-table-column label="零件名称" min-width="180" show-overflow-tooltip>
               <template #default="scope">
-                <span>{{ scope.row.scopeType === 'shared_group' ? scope.row.displayPartName : scope.row.boardPartName || '-' }}</span>
+                <span>{{ scope.row.partName || '-' }}</span>
               </template>
             </el-table-column>
-        <el-table-column label="材质" min-width="110">
-          <template #default="scope">
-            <span>{{ scope.row.scopeType === 'shared_group' ? (isSharedBoardRow(scope.row) ? (scope.row.materialName || '-') : '-') : (scope.row.materialName || '-') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="尺寸(mm)" min-width="200">
-          <template #default="scope">
-            <span>{{ scope.row.scopeType === 'shared_group' ? (isSharedBoardRow(scope.row) ? formatRequirementDimension(scope.row) : '-') : formatRequirementDimension(scope.row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="重量(KG)" width="110">
-          <template #default="scope">
-            <span>{{ scope.row.scopeType === 'shared_group' ? (isSharedBoardRow(scope.row) ? (scope.row.weight ?? '-') : '-') : (scope.row.weight ?? '-') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="关联零件数" min-width="100">
-          <template #default="scope">
-            <span>{{ scope.row.scopeType === 'shared_group' ? (isSharedBoardRow(scope.row) ? (Array.isArray(scope.row.linkedParts) ? scope.row.linkedParts.length : 0) : '-') : 1 }}</span>
-          </template>
-        </el-table-column>
-            <el-table-column label="远端job" prop="sourceJobId" min-width="150" show-overflow-tooltip />
+            <el-table-column label="物料/材质" min-width="130">
+              <template #default="scope">
+                <span>{{ scope.row.materialDisplay || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="规格/尺寸" min-width="200">
+              <template #default="scope">
+                <span>{{ scope.row.sourceType === 'steel_requirement' ? scope.row.dimensionText : scope.row.specificationText }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="数量" min-width="90">
+              <template #default="scope">
+                <span>{{ scope.row.quantityText }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="单位" prop="unit" width="80" />
+            <el-table-column label="库存" width="90">
+              <template #default="scope">
+                <span>{{ scope.row.stockQuantity ?? '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="缺口" width="90">
+              <template #default="scope">
+                <span>{{ scope.row.shortageQuantity ?? '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="重量(KG)" width="110">
+              <template #default="scope">
+                <span>{{ scope.row.weight ?? '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="关联零件数" min-width="100">
+              <template #default="scope">
+                <span>{{ scope.row.linkedPartCount ?? '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="采购状态" min-width="110">
+              <template #default="scope">
+                <el-tag :type="scope.row.sourceType === 'bom' ? purchaseStatusTag(scope.row.purchaseStatus) : 'info'">
+                  {{ scope.row.purchaseStatus || '-' }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" align="center" width="120">
               <template #default="scope">
-                <el-button link type="primary" @click="handleSharedRequirementDetail(scope.row)">共料视图</el-button>
+                <el-button v-if="scope.row.sourceType === 'steel_requirement'" link type="primary" @click="handleSharedRequirementDetail(scope.row)">钢料视图</el-button>
+                <span v-else>-</span>
               </template>
             </el-table-column>
           </el-table>
@@ -778,6 +809,8 @@ import { listPartCheckRecord, executePartCheck } from '@/api/production/partChec
 import { listWorkOrder } from '@/api/production/workOrder'
 import { listMaterialRequirementByMold, syncMaterialRequirementByMold } from '@/api/system/materialRequirement'
 import { parseTime } from '@/utils/ruoyi'
+import { enrichProcurementCategory } from '@/utils/procurementMeta'
+import { mergeMaterialDemandRows } from '@/utils/materialDemand'
 import PartDrawer from './components/PartDrawer.vue'
 import MoldStructureWorkspace from './components/MoldStructureWorkspace.vue'
 
@@ -787,7 +820,7 @@ const router = useRouter()
 const loading = ref(true)
 const amountLoading = ref(false)
 const amountSaving = ref(false)
-const materialTabValue = ref('requirement')
+const materialTabValue = ref('demand')
 const activeTab = ref('parts')
 const bomViewMode = ref('summary')
 const bomBusinessView = ref('all')
@@ -943,6 +976,16 @@ const bomAllocationMap = computed(() => {
 const sharedGroupRequirementList = computed(() =>
   sharedRequirementList.value.filter((item) => item.scopeType === 'shared_group')
 )
+
+const materialDemandRows = computed(() => mergeMaterialDemandRows({
+  bomRows: bomList.value,
+  requirementRows: sharedRequirementList.value,
+  options: {
+    moldId: mold.value?.id,
+    moldNo: mold.value?.moldNo ?? mold.value?.mold_no,
+    moldName: mold.value?.moldName ?? mold.value?.mold_name,
+  },
+}))
 
 const displayRequirementRows = computed(() => {
   const rows = []
@@ -1602,13 +1645,15 @@ async function handleGenerateMaterialPurchaseRequest() {
 
 function handleGeneratePlatePurchaseRequest() {
   if (!mold.value?.id) {
-    ElMessage.warning('当前模具信息不存在，无法生成板料采购')
+    ElMessage.warning('当前模具信息不存在，无法进入钢料采购')
     return
   }
   router.push({
-    path: '/purchase/plate',
+    path: '/purchase/request',
     query: {
       moldId: String(mold.value.id),
+      sourceMode: 'plate',
+      sourceType: 'plate',
       autoOpen: '1',
       t: String(Date.now())
     }
@@ -1717,7 +1762,10 @@ async function getRelatedData() {
   ])
 
   partList.value = partResponse.status === 'fulfilled' ? rowsOf(partResponse.value) : []
-  bomList.value = bomResponse.status === 'fulfilled' ? rowsOf(bomResponse.value) : []
+  bomList.value =
+    bomResponse.status === 'fulfilled'
+      ? rowsOf(bomResponse.value).map((row) => enrichProcurementCategory(row, 'hardware_standard'))
+      : []
   bomSummaryList.value = bomSummaryResponse.status === 'fulfilled' ? dataOf(bomSummaryResponse.value) : []
   purchaseProgressList.value = purchaseProgressResponse.status === 'fulfilled' ? dataOf(purchaseProgressResponse.value) : []
   recentInboundList.value = recentInboundResponse.status === 'fulfilled' ? recentInboundResponse.value : []
@@ -1726,12 +1774,14 @@ async function getRelatedData() {
       ? Number(workOrderResponse.value?.total ?? rowsOf(workOrderResponse.value).length ?? 0)
       : 0
   sharedRequirementList.value =
-    sharedRequirementResponse.status === 'fulfilled' ? (sharedRequirementResponse.value?.data ?? []) : []
+    sharedRequirementResponse.status === 'fulfilled'
+      ? (sharedRequirementResponse.value?.data ?? []).map((row) => enrichProcurementCategory(row, 'steel_plate'))
+      : []
 }
 
 async function handleSyncSharedRequirements() {
   if (!mold.value?.id) {
-    ElMessage.warning('当前模具信息不存在，无法同步共料需求')
+    ElMessage.warning('当前模具信息不存在，无法同步钢料需求')
     return
   }
   sharedRequirementLoading.value = true
@@ -1739,10 +1789,10 @@ async function handleSyncSharedRequirements() {
     const response = await syncMaterialRequirementByMold(mold.value.id)
     const result = response?.data || {}
     ElMessage.success(
-      `同步成功：共料组 ${result.totalGroupCount || 0} 个，需求 ${result.syncedRequirementCount || 0} 条，关联零件 ${result.linkedPartCount || 0} 个`
+      `同步成功：共料组 ${result.totalGroupCount || 0} 个，钢料需求 ${result.syncedRequirementCount || 0} 条，关联零件 ${result.linkedPartCount || 0} 个`
     )
     const listResponse = await listMaterialRequirementByMold(mold.value.id)
-    sharedRequirementList.value = listResponse?.data ?? []
+    sharedRequirementList.value = (listResponse?.data ?? []).map((row) => enrichProcurementCategory(row, 'steel_plate'))
   } catch (error) {
     ElMessage.error(`同步失败：${error.message || '未知错误'}`)
   } finally {
@@ -1836,7 +1886,7 @@ async function getAmountDetail() {
 }
 
 function handleRefreshMaterialSection() {
-  if (materialTabValue.value === 'requirement') {
+  if (materialTabValue.value === 'demand') {
     getRelatedData()
     return
   }
@@ -2408,11 +2458,26 @@ watch(
 
 .tabs-section {
   position: relative;
+  padding-top: 36px;
+}
+
+.tabs-section__title {
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.tabs-section__subtitle {
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #606266;
 }
 
 .tabs-add-amount {
   position: absolute;
-  top: 6px;
+  top: 0;
   right: 80px;
   z-index: 2;
   height: 40px;
@@ -2421,7 +2486,7 @@ watch(
 
 .tabs-refresh {
   position: absolute;
-  top: 6px;
+  top: 0;
   right: 0;
   z-index: 2;
   height: 40px;
@@ -2430,7 +2495,7 @@ watch(
 
 .tabs-sync-requirement {
   position: absolute;
-  top: 6px;
+  top: 0;
   right: 80px;
   z-index: 2;
   height: 40px;

@@ -55,15 +55,11 @@
       <el-table-column label="申请单号" align="center" prop="requestNo" width="170" />
       <el-table-column label="申请标题" align="center" prop="title" :show-overflow-tooltip="true" />
       <el-table-column label="关联模具" align="center" prop="moldNo" width="150" />
-      <el-table-column label="申请类型" align="center" prop="requestType" width="100">
+      <el-table-column label="物料种类" align="center" prop="materialCategorySummary" width="120">
         <template #default="scope">
-          <el-tag :type="getRequestTypeTag(scope.row.requestType)" size="small">
-            {{ getRequestTypeLabel(scope.row.requestType) }}
-          </el-tag>
+          <span>{{ scope.row.materialCategorySummary || "-" }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="物料分类" align="center" prop="materialCategorySummary" min-width="150" show-overflow-tooltip />
-      <el-table-column label="采购策略" align="center" prop="procurementStrategySummary" min-width="150" show-overflow-tooltip />
       <el-table-column label="决策状态" align="center" prop="decisionStatus" width="110">
         <template #default="scope">
           <el-tag :type="getDecisionStatusTag(scope.row.decisionStatus)" size="small">
@@ -128,10 +124,7 @@
 
     <el-dialog :title="title" v-model="open" width="1380px" append-to-body>
       <el-steps :active="currentStep" finish-status="success" simple class="mb20">
-        <el-step title="选择模具" />
-        <el-step title="选择零件" />
-        <el-step title="物料需求" />
-        <el-step title="申请信息" />
+        <el-step v-for="step in currentStepTitles" :key="step" :title="step" />
       </el-steps>
 
       <div v-show="currentStep === 0">
@@ -152,15 +145,15 @@
               <el-radio :label="scope.row.id" v-model="selectedMoldId" :disabled="isReadOnly">&nbsp;</el-radio>
             </template>
           </el-table-column>
-          <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
-          <el-table-column label="模具名称" align="center" prop="moldName" />
-          <el-table-column label="所属项目" align="center" prop="projectName" width="150" />
-          <el-table-column label="交期" align="center" prop="deliveryDate" width="120">
+          <el-table-column label="模具编号" align="center" prop="moldNo" min-width="150" show-overflow-tooltip />
+          <el-table-column label="模具名称" align="center" prop="moldName" min-width="220" show-overflow-tooltip />
+          <el-table-column label="所属项目" align="center" prop="projectName" min-width="220" show-overflow-tooltip />
+          <el-table-column label="交期" align="center" prop="deliveryDate" min-width="120">
             <template #default="scope">
               <span>{{ parseTime(scope.row.deliveryDate, '{y}-{m}-{d}') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="物料齐套" align="center" prop="materialComplete" width="100">
+          <el-table-column label="物料齐套" align="center" prop="materialComplete" min-width="110">
             <template #default="scope">
               <el-tag :type="scope.row.materialComplete === 1 || scope.row.materialComplete === true ? 'success' : 'danger'" size="small">
                 {{ scope.row.materialComplete === 1 || scope.row.materialComplete === true ? '已齐套' : '未齐套' }}
@@ -186,33 +179,59 @@
           class="mb10"
           :closable="false"
         />
-        <el-table v-loading="partLoading" :data="partList" highlight-current-row @current-change="(row) => handlePartSelect(row)" height="350px">
-          <el-table-column label="选择" width="60" align="center">
+        <el-table ref="demandTableRef" v-loading="demandLoading" :data="materialDemandRows" height="420px" @selection-change="handleBomSelectionChange">
+          <el-table-column type="selection" width="55" align="center" :selectable="checkDemandSelectable" />
+          <el-table-column label="需求类型" align="center" width="110">
             <template #default="scope">
-              <el-radio :label="String(scope.row.id)" v-model="selectedPartKey" :disabled="isReadOnly">&nbsp;</el-radio>
+              <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" size="small">
+                {{ scope.row.demandTypeLabel }}
+              </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="零件编号" align="center" min-width="140">
+          <el-table-column label="物料种类" align="center" width="110">
             <template #default="scope">
-              <span>{{ scope.row.partNo || scope.row.part_no || (scope.row.isVirtual ? '公共物料' : '-') }}</span>
+              <span>{{ scope.row.materialCategoryLabel || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="零件名称" align="center" min-width="220">
+          <el-table-column label="零件编号" align="center" prop="partNo" min-width="100" show-overflow-tooltip />
+          <el-table-column label="零件名称" align="center" prop="partName" min-width="130" show-overflow-tooltip />
+          <el-table-column label="物料/材质" align="center" min-width="120" show-overflow-tooltip>
             <template #default="scope">
-              <span>{{ scope.row.partName || scope.row.part_name || '-' }}</span>
+              <span>{{ scope.row.materialDisplay || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="图号" align="center" min-width="160">
+          <el-table-column label="规格/尺寸" align="center" min-width="140" show-overflow-tooltip>
             <template #default="scope">
-              <span>{{ scope.row.drawingNo || scope.row.drawing_no || '-' }}</span>
+              <span>{{ scope.row.sourceType === 'steel_requirement' ? scope.row.dimensionText : scope.row.specificationText }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="分类" align="center" min-width="120">
+          <el-table-column label="数量" align="center" width="70">
             <template #default="scope">
-              <span>{{ scope.row.category || (scope.row.isVirtual ? '模具公共' : '-') }}</span>
+              <span>{{ scope.row.quantityText }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="单位" align="center" prop="unit" width="60" />
+          <el-table-column label="库存" align="center" width="70">
+            <template #default="scope">
+              <span>{{ scope.row.stockQuantity ?? '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="缺口" align="center" width="70">
+            <template #default="scope">
+              <span>{{ scope.row.shortageQuantity ?? '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="采购状态" align="center" width="90">
+            <template #default="scope">
+              <el-tag :type="scope.row.sourceType === 'bom' ? purchaseDemandStatusTag(scope.row) : 'info'" size="small">
+                {{ scope.row.purchaseStatus || '-' }}
+              </el-tag>
             </template>
           </el-table-column>
         </el-table>
+        <div class="mt10">
+          <el-tag type="info">共 {{ materialDemandRows.length }} 条物料需求，已选择 {{ selectedDemandList.length }} 条</el-tag>
+        </div>
       </div>
 
       <div v-show="currentStep === 2">
@@ -223,46 +242,6 @@
           class="mb10"
           :closable="false"
         />
-        <el-alert v-if="selectedPartDisplayName" :title="'零件: ' + selectedPartDisplayName" type="success" class="mb10" :closable="false" />
-        <el-table ref="bomTableRef" v-loading="bomLoading" :data="bomList" height="350px" @selection-change="handleBomSelectionChange">
-          <el-table-column type="selection" width="55" align="center" :selectable="checkBomSelectable" />
-          <el-table-column label="物料名称" align="center" prop="materialName" />
-          <el-table-column label="规格型号" align="center" prop="specification" width="120" />
-          <el-table-column label="需求量" align="center" prop="quantity" width="80" />
-          <el-table-column label="单位" align="center" prop="unit" width="60" />
-          <el-table-column label="库存量" align="center" prop="stockQuantity" width="80" />
-          <el-table-column label="缺料量" align="center" prop="shortageQuantity" width="80">
-            <template #default="scope">
-              <span :class="{ 'text-danger': scope.row.shortageQuantity > 0 }">{{ scope.row.shortageQuantity }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="可补采量" align="center" width="90">
-            <template #default="scope">
-              <span :class="{ 'text-danger': getPendingPurchaseQuantity(scope.row) > 0 }">{{ getPendingPurchaseQuantity(scope.row) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" align="center" width="100">
-            <template #default="scope">
-              <el-tag :type="purchaseDemandStatusTag(scope.row)" size="small">
-                {{ resolvePurchaseDemandStatus(scope.row) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div class="mt10">
-          <el-tag type="info">共 {{ bomList.length }} 种物料，缺料 {{ shortageCount }} 种</el-tag>
-        </div>
-      </div>
-
-      <div v-show="currentStep === 3">
-        <el-alert
-          v-if="selectedMold"
-          :title="'模具: ' + selectedMold.moldNo + (selectedMold.moldName ? ' - ' + selectedMold.moldName : '')"
-          type="info"
-          class="mb10"
-          :closable="false"
-        />
-        <el-alert v-if="selectedPartDisplayName" :title="'零件: ' + selectedPartDisplayName" type="success" class="mb10" :closable="false" />
         <el-form ref="requestRef" :model="form" :rules="rules" label-width="120px">
           <el-row :gutter="20">
             <el-col :span="12">
@@ -292,16 +271,24 @@
             <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" :disabled="isReadOnly" />
           </el-form-item>
           <el-form-item label="采购明细">
-            <el-table :data="selectedBomList" size="small" max-height="200px">
-              <el-table-column label="物料名称" align="center" prop="materialName" />
-              <el-table-column label="物料分类" align="center" width="120">
+            <el-table :data="selectedDemandList" size="small" max-height="260px">
+              <el-table-column label="需求类型" align="center" width="110">
+                <template #default="scope">
+                  <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" size="small">
+                    {{ scope.row.demandTypeLabel }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="物料种类" align="center" width="120">
                 <template #default="scope">
                   <span>{{ scope.row.materialCategoryLabel || "-" }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="采购策略" align="center" width="120">
+              <el-table-column label="零件编号" align="center" prop="partNo" min-width="140" show-overflow-tooltip />
+              <el-table-column label="零件名称" align="center" prop="partName" min-width="160" show-overflow-tooltip />
+              <el-table-column label="物料/材质" align="center" min-width="150" show-overflow-tooltip>
                 <template #default="scope">
-                  <span>{{ scope.row.procurementStrategyLabel || "-" }}</span>
+                  <span>{{ scope.row.materialDisplay || "-" }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="供应商/待确认" align="center" min-width="180">
@@ -336,7 +323,11 @@
                   <el-tag v-else type="warning" size="small">待确认</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="规格型号" align="center" prop="specification" width="120" />
+              <el-table-column label="规格/尺寸" align="center" min-width="160">
+                <template #default="scope">
+                  <span>{{ scope.row.sourceType === 'steel_requirement' ? scope.row.dimensionText : scope.row.specificationText }}</span>
+                </template>
+              </el-table-column>
               <el-table-column label="设变影响" align="center" width="100">
                 <template #default="scope">
                   <el-tag v-if="Number(scope.row.designChangeImpactFlag || 0) === 1" type="danger" size="small">待复核</el-tag>
@@ -345,7 +336,15 @@
               </el-table-column>
               <el-table-column label="采购数量" align="center" prop="purchaseQuantity" width="100">
                 <template #default="scope">
-                  <el-input-number v-model="scope.row.purchaseQuantity" :min="0" :max="getPendingPurchaseQuantity(scope.row)" :precision="2" size="small" style="width: 90px" :disabled="isReadOnly" />
+                  <el-input-number
+                    v-model="scope.row.purchaseQuantity"
+                    :min="0"
+                    :max="scope.row.sourceType === 'bom' ? getPendingPurchaseQuantity(scope.row) : undefined"
+                    :precision="2"
+                    size="small"
+                    style="width: 90px"
+                    :disabled="isReadOnly"
+                  />
                 </template>
               </el-table-column>
               <el-table-column label="单位" align="center" prop="unit" width="60" />
@@ -386,8 +385,8 @@
       <template #footer>
         <div class="dialog-footer">
           <el-button v-if="!isReadOnly && currentStep > 0" @click="prevStep">上一步</el-button>
-          <el-button v-if="!isReadOnly && currentStep < 3" type="primary" @click="nextStep" :disabled="!canNextStep">下一步</el-button>
-          <el-button v-if="!isReadOnly && currentStep === 3" type="primary" @click="submitForm" :loading="submitting">提 交</el-button>
+          <el-button v-if="!isReadOnly && currentStep < finalStepIndex" type="primary" @click="nextStep" :disabled="!canNextStep">下一步</el-button>
+          <el-button v-if="!isReadOnly && currentStep === finalStepIndex" type="primary" @click="submitForm" :loading="submitting">提 交</el-button>
           <el-button @click="cancel">{{ isReadOnly ? '关 闭' : '取 消' }}</el-button>
         </div>
       </template>
@@ -416,8 +415,11 @@
       </div>
       <el-table v-loading="decisionDialogLoading" :data="decisionDetailList" max-height="520">
         <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" show-overflow-tooltip />
-        <el-table-column label="物料分类" align="center" prop="materialCategoryLabel" width="120" />
-        <el-table-column label="采购策略" align="center" prop="procurementStrategyLabel" width="120" />
+        <el-table-column label="物料种类" align="center" width="120">
+          <template #default="scope">
+            <span>{{ scope.row.materialCategoryLabel || "-" }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="模具" align="center" prop="moldNo" width="130" show-overflow-tooltip />
         <el-table-column label="零件" align="center" prop="partName" min-width="160" show-overflow-tooltip />
         <el-table-column label="数量" align="center" width="90">
@@ -555,7 +557,9 @@ import {
 import { getMold } from "@/api/system/mold";
 import { listPart } from "@/api/system/part";
 import { listMaterialSupplierOptions } from "@/api/master/material";
+import { listMaterialRequirementByMold } from "@/api/system/materialRequirement";
 import { parseTime } from "@/utils/ruoyi";
+import { mergeMaterialDemandRows } from "@/utils/materialDemand";
 import { ref, reactive, toRefs, computed, getCurrentInstance, nextTick, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRoute, useRouter } from 'vue-router';
@@ -587,13 +591,13 @@ const selectedMoldId = ref(null);
 const selectedMold = ref(null);
 const partList = ref([]);
 const partLoading = ref(false);
-const selectedPartKey = ref(null);
-const selectedPart = ref(null);
-const bomTableRef = ref(null);
+const demandTableRef = ref(null);
 
 const allBomList = ref([]);
 const bomLoading = ref(false);
-const selectedBomList = ref([]);
+const requirementList = ref([]);
+const requirementLoading = ref(false);
+const selectedDemandList = ref([]);
 const originalRequestDetailIds = ref([]);
 const materialSupplierOptionsMap = ref({});
 const decisionOpen = ref(false);
@@ -607,6 +611,8 @@ const currentCandidateRow = ref(null);
 const decisionLoading = ref(false);
 const decisionList = ref([]);
 const currentRequestStatus = ref(-1);
+const requestRef = ref();
+const moldQueryRef = ref();
 
 const data = reactive({
   form: {},
@@ -615,7 +621,7 @@ const data = reactive({
     pageSize: 10,
     requestNo: undefined,
     status: undefined,
-    requestTypeList: '1,2'
+    requestTypeList: '1,2,3'
   },
   moldQueryParams: {
     pageNum: 1,
@@ -631,26 +637,39 @@ const data = reactive({
 
 const { queryParams, form, rules, moldQueryParams } = toRefs(data);
 
-const bomList = computed(() => {
-  if (!selectedPartKey.value) {
-    return [];
-  }
-  return allBomList.value.filter(item => resolvePartKey(item) === selectedPartKey.value);
-});
-
-const shortageCount = computed(() => {
-  return bomList.value.filter(item => item.shortageQuantity > 0).length;
-});
+function ensureArray(value) {
+  return Array.isArray(value) ? value : [];
+}
 
 const isReadOnly = computed(() => dialogMode.value === "view");
+const currentStepTitles = ["选择模具", "物料需求", "申请信息"];
+const finalStepIndex = 2;
+const partMap = computed(() => Object.fromEntries(
+  partList.value.map(item => [
+    String(item.id),
+    {
+      partNo: item.partNo ?? item.part_no,
+      partName: item.partName ?? item.part_name,
+    },
+  ])
+));
+const materialDemandRows = computed(() => {
+  return mergeMaterialDemandRows({
+    bomRows: allBomList.value,
+    requirementRows: requirementList.value,
+    options: {
+      moldId: selectedMold.value?.id,
+      moldNo: selectedMold.value?.moldNo,
+      moldName: selectedMold.value?.moldName,
+      partMap: partMap.value,
+    },
+  });
+});
+const demandLoading = computed(() => bomLoading.value || requirementLoading.value || partLoading.value);
 const canConfirmSupplierDecision = computed(() => !!currentCandidateRow.value?.id && [0, 1, 2].includes(currentRequestStatus.value));
 const canManageDecisionRequest = computed(() => [0, 1, 2].includes(getRequestRowStatus(decisionRequestRow.value)));
 const decisionConfirmedCount = computed(() => {
   return decisionDetailList.value.filter(item => Number(item.supplierConfirmedFlag || 0) === 1).length;
-});
-
-const selectedPartDisplayName = computed(() => {
-  return selectedPart.value ? resolvePartLabel(selectedPart.value) : "";
 });
 
 const canNextStep = computed(() => {
@@ -658,10 +677,7 @@ const canNextStep = computed(() => {
     return selectedMoldId.value !== null;
   }
   if (currentStep.value === 1) {
-    return !!selectedPartKey.value;
-  }
-  if (currentStep.value === 2) {
-    return selectedBomList.value.length > 0;
+    return ensureArray(selectedDemandList.value).length > 0;
   }
   return true;
 });
@@ -681,7 +697,7 @@ function getRequestTypeLabel(requestType) {
   const typeMap = {
     1: 'BOM驱动',
     2: '手动申请',
-    3: '板料采购'
+    3: '钢料需求'
   };
   return typeMap[Number(requestType)] || '未知类型';
 }
@@ -693,6 +709,12 @@ function getRequestTypeTag(requestType) {
     3: 'success'
   };
   return tagMap[Number(requestType)] || 'info';
+}
+
+function resetDemandState() {
+  requirementList.value = [];
+  requirementLoading.value = false;
+  selectedDemandList.value = [];
 }
 
 function getDecisionStatusTag(status) {
@@ -725,13 +747,6 @@ function resolvePartKey(row = {}) {
   return partId === undefined || partId === null || partId === "" ? PUBLIC_PART_KEY : String(partId);
 }
 
-function resolvePartLabel(row = {}) {
-  if (row.isVirtual) {
-    return row.partName || row.part_name || "模具公共物料";
-  }
-  return row.partName || row.part_name || row.partNo || row.part_no || `零件#${row.id}`;
-}
-
 function getBomRowId(row = {}) {
   return row.bomId ?? row.bom_id ?? row.id;
 }
@@ -739,10 +754,7 @@ function getBomRowId(row = {}) {
 function resetPartAndBomState() {
   partList.value = [];
   partLoading.value = false;
-  selectedPartKey.value = null;
-  selectedPart.value = null;
   allBomList.value = [];
-  selectedBomList.value = [];
 }
 
 function handleMoldSelect(row) {
@@ -752,14 +764,9 @@ function handleMoldSelect(row) {
     selectedMold.value = row;
     if (changed) {
       resetPartAndBomState();
+      resetDemandState();
     }
   }
-}
-
-function buildSelectedBomMap() {
-  return new Map(
-    selectedBomList.value.map(item => [getBomRowId(item), item])
-  );
 }
 
 function normalizeExpectedDate(value) {
@@ -781,8 +788,8 @@ function normalizeRequestFormPayload(source = {}) {
 
 const PROCUREMENT_META_LABELS = {
   hardware_standard: "五金",
-  steel_plate: "钢料/板材",
-  auxiliary: "辅材",
+  steel_plate: "钢料",
+  auxiliary: "辅料",
   project_custom: "项目非标",
   outsource_supply: "委外供料",
 };
@@ -843,6 +850,74 @@ function resolveProcurementMeta(source = {}, fallbackRequestType = 1) {
     procurementStrategy,
     materialCategoryLabel: PROCUREMENT_META_LABELS[materialCategory] || materialCategory || "-",
     procurementStrategyLabel: PROCUREMENT_META_LABELS[procurementStrategy] || procurementStrategy || "-",
+  };
+}
+
+function formatRequirementDimension(row = {}) {
+  const values = [row.length, row.width, row.height].filter(item => item !== undefined && item !== null && item !== "");
+  return values.length ? values.join(" × ") : "-";
+}
+
+function getRequirementScopeLabel(row = {}) {
+  return row.scopeType === "shared_group" ? "共料板" : "独占料";
+}
+
+function getRequirementPartNo(row = {}) {
+  const linkedParts = Array.isArray(row.linkedParts) ? row.linkedParts : [];
+  if (linkedParts.length) {
+    return linkedParts
+      .map(item => item.partNo || item.sourcePartCode)
+      .filter(Boolean)
+      .join("、") || row.boardPartCode || "-";
+  }
+  return row.partNo || row.part_no || row.boardPartCode || "-";
+}
+
+function getRequirementPartName(row = {}) {
+  const linkedParts = Array.isArray(row.linkedParts) ? row.linkedParts : [];
+  if (linkedParts.length) {
+    return linkedParts
+      .map(item => item.partName || item.sourcePartName)
+      .filter(Boolean)
+      .join("、") || row.boardPartName || "-";
+  }
+  return row.partName || row.part_name || row.boardPartName || "-";
+}
+
+function getRequirementQuantity(row = {}) {
+  const quantity = row.quantity ?? row.requiredQuantity ?? row.required_quantity;
+  return quantity === undefined || quantity === null || quantity === "" ? 1 : quantity;
+}
+
+function normalizeRequirementRow(row = {}) {
+  const procurementMeta = resolveProcurementMeta(row, 3);
+  return {
+    ...row,
+    ...procurementMeta,
+    displayTypeLabel: getRequirementScopeLabel(row),
+    partNoText: getRequirementPartNo(row),
+    partNameText: getRequirementPartName(row),
+    displayQuantity: getRequirementQuantity(row),
+    dimensionText: formatRequirementDimension(row),
+  };
+}
+
+function resolveDemandDefaultPurchaseQuantity(row = {}) {
+  if (row.sourceType === "bom") {
+    return getPendingPurchaseQuantity(row);
+  }
+  return Number(row.quantity || 0);
+}
+
+function mergeDemandRowWithSelected(row = {}, selectedMap = new Map()) {
+  const current = selectedMap.get(row.rowKey) || {};
+  return {
+    ...row,
+    supplierId: current.supplierId ?? row.supplierId,
+    supplierName: current.supplierName ?? row.supplierName,
+    supplierSource: current.supplierSource ?? row.supplierSource,
+    supplierConfirmedFlag: Number(current.supplierConfirmedFlag ?? row.supplierConfirmedFlag ?? 0),
+    purchaseQuantity: current.purchaseQuantity ?? resolveDemandDefaultPurchaseQuantity(row),
   };
 }
 
@@ -1029,24 +1104,13 @@ function buildPartOptions(partRows = [], bomRows = []) {
   return options;
 }
 
-function syncSelectedPartFromKey() {
-  selectedPart.value = partList.value.find(item => String(item.id) === String(selectedPartKey.value)) || null;
-  if (!selectedPart.value) {
-    selectedPartKey.value = null;
-  }
-}
-
-async function restoreBomSelection() {
+async function restoreDemandSelection() {
   await nextTick();
-  bomTableRef.value?.clearSelection?.();
-  const selectedIds = new Set(
-    selectedBomList.value
-      .map(item => getBomRowId(item))
-      .filter(item => item !== undefined && item !== null)
-  );
-  bomList.value.forEach(row => {
-    if (selectedIds.has(getBomRowId(row))) {
-      bomTableRef.value?.toggleRowSelection(row, true);
+  demandTableRef.value?.clearSelection?.();
+  const selectedIds = new Set(ensureArray(selectedDemandList.value).map(item => item.rowKey));
+  materialDemandRows.value.forEach(row => {
+    if (selectedIds.has(row.rowKey)) {
+      demandTableRef.value?.toggleRowSelection(row, true);
     }
   });
 }
@@ -1064,7 +1128,6 @@ async function loadPartList() {
       pageSize: 1000,
     });
     partList.value = buildPartOptions(response.rows || [], allBomList.value);
-    syncSelectedPartFromKey();
   } finally {
     partLoading.value = false;
   }
@@ -1075,35 +1138,24 @@ async function loadBomData() {
   bomLoading.value = true;
   try {
     const response = await getMoldBomShortage(selectedMoldId.value);
-    const selectedMap = buildSelectedBomMap();
-    allBomList.value = (response.data || []).map(row => mergeBomRowWithSelected(row, selectedMap));
-    await loadSupplierOptionsForRows(allBomList.value);
-    await restoreBomSelection();
+    allBomList.value = response.data || [];
   } finally {
     bomLoading.value = false;
   }
 }
 
-async function handlePartSelect(row, options = {}) {
-  if (!row) {
+async function loadRequirementList() {
+  if (!selectedMoldId.value) {
+    requirementList.value = [];
     return;
   }
-  selectedPartKey.value = String(row.id);
-  selectedPart.value = row;
-  if (options.preserveSelection) {
-    await restoreBomSelection();
-    return;
+  requirementLoading.value = true;
+  try {
+    const response = await listMaterialRequirementByMold(selectedMoldId.value);
+    requirementList.value = (response?.data || []).map(item => normalizeRequirementRow(item));
+  } finally {
+    requirementLoading.value = false;
   }
-  selectedBomList.value = [];
-  await nextTick();
-  bomTableRef.value?.clearSelection?.();
-}
-
-function checkBomSelectable(row) {
-  if (isReadOnly.value) {
-    return false;
-  }
-  return getPendingPurchaseQuantity(row) > 0;
 }
 
 function toQuantity(value) {
@@ -1150,9 +1202,19 @@ function purchaseDemandStatusTag(row = {}) {
 }
 
 async function handleBomSelectionChange(selection) {
-  const selectedMap = buildSelectedBomMap();
-  selectedBomList.value = selection.map(item => mergeBomRowWithSelected(item, selectedMap));
-  await loadSupplierOptionsForRows(selectedBomList.value);
+  const selectedMap = new Map(ensureArray(selectedDemandList.value).map((item) => [item.rowKey, item]));
+  selectedDemandList.value = ensureArray(selection).map((item) => mergeDemandRowWithSelected(item, selectedMap));
+  await loadSupplierOptionsForRows(selectedDemandList.value);
+}
+
+function checkDemandSelectable(row = {}) {
+  if (isReadOnly.value) {
+    return false;
+  }
+  if (row.sourceType === "bom") {
+    return getPendingPurchaseQuantity(row) > 0;
+  }
+  return true;
 }
 
 function handleQuery() {
@@ -1162,6 +1224,7 @@ function handleQuery() {
 
 function resetQuery() {
   proxy.resetForm("queryRef");
+  queryParams.value.requestTypeList = "1,2,3";
   handleQuery();
 }
 
@@ -1413,26 +1476,42 @@ async function handleMatchRequest(row) {
   getList();
 }
 
-function handleAdd() {
-  reset();
-  isEdit.value = false;
-  dialogMode.value = "edit";
-  currentStep.value = 0;
-  selectedMoldId.value = null;
-  selectedMold.value = null;
-  resetPartAndBomState();
-  originalRequestDetailIds.value = [];
-  open.value = true;
-  title.value = "新建物料采购";
-  getMoldList();
+async function ensureSelectedMold(moldId) {
+  if (!moldId) {
+    return;
+  }
+  const matched = moldList.value.find(item => String(item.id) === String(moldId));
+  if (matched) {
+    handleMoldSelect(matched);
+    return;
+  }
+  const response = await getMold(moldId);
+  const mold = response?.data || response || {};
+  handleMoldSelect(mold);
 }
 
-function resolveDetailPartKey(details = []) {
-  const firstDetail = details.find(item => item);
-  if (!firstDetail) {
-    return null;
+async function loadMoldDemandData() {
+  if (!selectedMoldId.value) {
+    return;
   }
-  return resolvePartKey(firstDetail);
+  await Promise.all([loadBomData(), loadPartList(), loadRequirementList()]);
+  await restoreDemandSelection();
+}
+
+async function openCreateDialog(options = {}) {
+  reset();
+  open.value = true;
+  title.value = "新建物料采购";
+  await getMoldList();
+  if (options.moldId) {
+    await ensureSelectedMold(options.moldId);
+    await loadMoldDemandData();
+    currentStep.value = 1;
+  }
+}
+
+function handleAdd() {
+  openCreateDialog();
 }
 
 async function loadRequestDetails(requestId) {
@@ -1443,17 +1522,50 @@ async function loadRequestDetails(requestId) {
   });
   const details = detailResponse.rows || [];
   originalRequestDetailIds.value = details.map(item => item.id).filter(item => item !== undefined && item !== null);
-  selectedBomList.value = details.map(item => ({
-    ...item,
-    ...resolveProcurementMeta(item, Number(form.value.requestType || item.requestType || item.request_type || 1)),
-    supplierId: item.supplierId ?? item.supplier_id,
-    supplierName: item.supplierName ?? item.supplier_name,
-    supplierSource: item.supplierSource ?? item.supplier_source,
-    supplierConfirmedFlag: Number(item.supplierConfirmedFlag ?? item.supplier_confirmed_flag ?? 0),
-    purchaseQuantity: item.quantity
-  }));
-  selectedPartKey.value = resolveDetailPartKey(details);
-  await loadSupplierOptionsForRows(selectedBomList.value);
+  selectedDemandList.value = ensureArray(details).map((item) => {
+    const isSteelRequirement = item.materialRequirementId ?? item.material_requirement_id;
+    const procurementMeta = resolveProcurementMeta(item, isSteelRequirement ? 3 : 1);
+    return {
+      ...item,
+      ...procurementMeta,
+      sourceType: isSteelRequirement ? "steel_requirement" : "bom",
+      sourceId: isSteelRequirement ? (item.materialRequirementId ?? item.material_requirement_id) : (item.bomId ?? item.bom_id ?? item.id),
+      rowKey: `${isSteelRequirement ? "steel_requirement" : "bom"}:${isSteelRequirement ? (item.materialRequirementId ?? item.material_requirement_id) : (item.bomId ?? item.bom_id ?? item.id)}`,
+      demandTypeLabel: isSteelRequirement
+        ? ((item.scopeType ?? item.scope_type) === "shared_group" ? "共料板" : "独占料")
+        : "标准需求",
+      moldId: item.moldId ?? item.mold_id,
+      moldNo: item.moldNo ?? item.mold_no,
+      partId: item.partId ?? item.part_id,
+      partNo: item.partNo ?? item.part_no,
+      partName: item.partName ?? item.part_name,
+      materialDisplay: item.materialName ?? item.material_name,
+      specificationText: item.specification || "-",
+      dimensionText: formatRequirementDimension(item),
+      quantityText: item.quantity ?? "-",
+      unit: item.unit || (isSteelRequirement ? "张" : "-"),
+      stockQuantity: item.stockQuantity ?? item.stock_quantity,
+      shortageQuantity: item.shortageQuantity ?? item.shortage_quantity,
+      purchaseStatus: item.purchaseStatus ?? item.purchase_status ?? (Number(item.isPurchased ?? item.is_purchased ?? 0) === 1 ? "已请购" : "待采购"),
+      supplierId: item.supplierId ?? item.supplier_id,
+      supplierName: item.supplierName ?? item.supplier_name,
+      supplierSource: item.supplierSource ?? item.supplier_source,
+      supplierConfirmedFlag: Number(item.supplierConfirmedFlag ?? item.supplier_confirmed_flag ?? 0),
+      purchaseQuantity: Number(item.quantity ?? 0),
+      materialRequirementId: item.materialRequirementId ?? item.material_requirement_id,
+      bomId: item.bomId ?? item.bom_id,
+      scopeType: item.scopeType ?? item.scope_type,
+      sharedGroupCode: item.sharedGroupCode ?? item.shared_group_code,
+      boardPartCode: item.boardPartCode ?? item.board_part_code,
+      boardPartName: item.boardPartName ?? item.board_part_name,
+      length: item.length,
+      width: item.width,
+      height: item.height,
+      weight: item.weight,
+      linkedParts: item.linkedParts ?? item.linked_parts ?? [],
+    };
+  });
+  await loadSupplierOptionsForRows(selectedDemandList.value);
   if (!details.length) {
     return;
   }
@@ -1476,11 +1588,7 @@ async function loadRequestDetails(requestId) {
       moldName: ''
     };
   }
-  await loadBomData();
-  await loadPartList();
-  if (selectedPartKey.value) {
-    await handlePartSelect(selectedPart.value, { preserveSelection: true });
-  }
+  await loadMoldDemandData();
 }
 
 async function openRequestDialog(row, mode = "edit") {
@@ -1504,7 +1612,7 @@ async function openRequestDialog(row, mode = "edit") {
       ...normalizeRequestFormPayload(payload)
     };
     await loadRequestDetails(requestId);
-    currentStep.value = 3;
+    currentStep.value = finalStepIndex;
     open.value = true;
     title.value = dialogMode.value === "view" ? "查看物料采购" : "修改物料采购";
   } catch (error) {
@@ -1532,6 +1640,22 @@ async function handleRouteAutoOpen() {
     return
   }
   const requestId = Number(route.query.requestId)
+  const moldId = Number(route.query.moldId)
+  if (!requestId && moldId) {
+    await openCreateDialog({ moldId })
+    const nextQuery = { ...route.query }
+    delete nextQuery.requestId
+    delete nextQuery.moldId
+    delete nextQuery.sourceMode
+    delete nextQuery.sourceType
+    delete nextQuery.autoOpen
+    delete nextQuery.autoOpenDecision
+    await router.replace({
+      path: route.path,
+      query: nextQuery
+    })
+    return
+  }
   if (!requestId) {
     return
   }
@@ -1559,6 +1683,9 @@ async function handleRouteAutoOpen() {
   }
   const nextQuery = { ...route.query }
   delete nextQuery.requestId
+  delete nextQuery.moldId
+  delete nextQuery.sourceMode
+  delete nextQuery.sourceType
   delete nextQuery.autoOpen
   delete nextQuery.autoOpenDecision
   await router.replace({
@@ -1573,19 +1700,18 @@ async function nextStep() {
       ElMessage.warning("请选择模具");
       return;
     }
-    await loadBomData();
-    await loadPartList();
-    if (!partList.value.length) {
-      ElMessage.warning("当前模具下没有可选零件");
+    await loadMoldDemandData();
+    if (!materialDemandRows.value.length) {
+      ElMessage.warning("当前模具下没有可选物料需求");
       return;
     }
   }
-  if (currentStep.value === 1 && !selectedPartKey.value) {
-    ElMessage.warning("请选择零件");
-    return;
-  }
-  if (currentStep.value === 2 && selectedBomList.value.length === 0) {
-    ElMessage.warning("请选择需要采购的物料");
+  if (currentStep.value === 1) {
+    if (!ensureArray(selectedDemandList.value).length) {
+      ElMessage.warning("请选择需要采购的物料需求");
+      return;
+    }
+    currentStep.value++;
     return;
   }
   currentStep.value++;
@@ -1596,13 +1722,15 @@ function prevStep() {
 }
 
 async function createRequestDetails(requestId) {
-  const detailRequests = selectedBomList.value.map(item => addPurchaseRequestDetail({
+  const detailRequests = ensureArray(selectedDemandList.value)
+    .filter(item => item.sourceType === "bom")
+    .map(item => addPurchaseRequestDetail({
     requestId,
     bomId: getBomRowId(item),
     materialId: item.materialId,
-    materialNo: item.materialNo,
-    materialName: item.materialName || item.material_name,
-    specification: item.specification,
+    materialNo: item.materialNo ?? item.material_no,
+    materialName: item.materialName || item.material_name || item.materialDisplay,
+    specification: item.specification || item.specificationText,
     unit: item.unit,
     quantity: item.purchaseQuantity,
     materialCategory: item.materialCategory,
@@ -1619,48 +1747,105 @@ async function createRequestDetails(requestId) {
   await Promise.all(detailRequests);
 }
 
-async function submitForm() {
-  if (isReadOnly.value) {
-    return;
-  }
-  const valid = await proxy.$refs["requestRef"].validate().catch(() => false);
-  if (!valid) {
-    return;
-  }
-  const invalidQuantityRows = selectedBomList.value.filter(item => {
-    const purchaseQuantity = toQuantity(item.purchaseQuantity);
-    const pendingPurchaseQuantity = getPendingPurchaseQuantity(item);
-    return purchaseQuantity <= 0 || purchaseQuantity > pendingPurchaseQuantity;
-  });
-  if (invalidQuantityRows.length > 0) {
-    ElMessage.warning("采购数量必须大于 0，且不能超过可补采量");
-    return;
-  }
-  submitting.value = true;
-  const data = {
-    ...form.value,
-    requestType: 1
+function resolveRequirementPartSnapshot(item = {}) {
+  return {
+    partId: item.partId ?? item.part_id,
+    partName: item.partName || item.part_name || item.boardPartName || item.boardPartCode || "-",
   };
+}
+
+async function createRequirementRequestDetails(requestId) {
+  const detailRequests = ensureArray(selectedDemandList.value)
+    .filter(item => item.sourceType === "steel_requirement")
+    .map(item => {
+    const partSnapshot = resolveRequirementPartSnapshot(item);
+    return addPurchaseRequestDetail({
+      requestId,
+      materialRequirementId: item.materialRequirementId ?? item.id ?? item.sourceId,
+      scopeType: item.scopeType,
+      sharedGroupCode: item.sharedGroupCode,
+      boardPartCode: item.boardPartCode,
+      boardPartName: item.boardPartName,
+      length: item.length,
+      width: item.width,
+      height: item.height,
+      weight: item.weight,
+      materialId: item.materialId,
+      materialName: item.materialName || item.materialDisplay,
+      materialCategory: item.materialCategory,
+      procurementStrategy: item.procurementStrategy,
+      specification: item.materialSpecification || item.specificationText,
+      unit: "张",
+      quantity: Number(item.purchaseQuantity ?? item.quantity ?? item.displayQuantity ?? 1),
+      moldId: selectedMoldId.value,
+      moldNo: selectedMold.value?.moldNo,
+      partId: partSnapshot.partId,
+      partName: partSnapshot.partName,
+    });
+  });
+  await Promise.all(detailRequests);
+}
+
+async function submitForm() {
   try {
+    if (isReadOnly.value) {
+      return;
+    }
+    const valid = await requestRef.value?.validate?.().catch(() => false);
+    if (!valid) {
+      ElMessage.warning("请先完善申请信息");
+      return;
+    }
+    if (!ensureArray(selectedDemandList.value).length) {
+      ElMessage.warning("请选择需要采购的物料需求");
+      return;
+    }
+    const demandList = ensureArray(selectedDemandList.value);
+    const bomDemandList = demandList.filter(item => item.sourceType === "bom");
+    const steelDemandList = demandList.filter(item => item.sourceType === "steel_requirement");
+    const invalidBomQuantityRows = bomDemandList.filter(item => {
+      const purchaseQuantity = toQuantity(item.purchaseQuantity);
+      const pendingPurchaseQuantity = getPendingPurchaseQuantity(item);
+      return purchaseQuantity <= 0 || purchaseQuantity > pendingPurchaseQuantity;
+    });
+    const invalidSteelQuantityRows = steelDemandList.filter(item => toQuantity(item.purchaseQuantity) <= 0);
+    if (invalidBomQuantityRows.length > 0 || invalidSteelQuantityRows.length > 0) {
+      ElMessage.warning("采购数量必须大于 0，且 BOM 行不能超过可补采量");
+      return;
+    }
+    submitting.value = true;
+    const data = {
+      ...form.value,
+      requestType: bomDemandList.length === 0 && steelDemandList.length > 0 ? 3 : 1
+    };
     if (isEdit.value && form.value.id) {
       await updatePurchaseRequest(data);
       if (originalRequestDetailIds.value.length > 0) {
         await delPurchaseRequestDetail(originalRequestDetailIds.value.join(','));
       }
-      if (selectedBomList.value.length > 0) {
+      if (steelDemandList.length > 0) {
+        await createRequirementRequestDetails(form.value.id);
+      }
+      if (bomDemandList.length > 0) {
         await createRequestDetails(form.value.id);
       }
       ElMessage.success("修改成功");
     } else {
       const response = await addPurchaseRequest(data);
       const requestId = response.data?.id;
-      if (requestId && selectedBomList.value.length > 0) {
+      if (requestId && steelDemandList.length > 0) {
+        await createRequirementRequestDetails(requestId);
+      }
+      if (requestId && bomDemandList.length > 0) {
         await createRequestDetails(requestId);
       }
       ElMessage.success("新增成功");
     }
     open.value = false;
     getList();
+  } catch (error) {
+    console.error("提交物料采购失败:", error);
+    ElMessage.error(error?.message || "提交失败，请查看控制台或后端日志");
   } finally {
     submitting.value = false;
   }
@@ -1682,6 +1867,7 @@ function reset() {
   selectedMoldId.value = null;
   selectedMold.value = null;
   resetPartAndBomState();
+  resetDemandState();
   originalRequestDetailIds.value = [];
   currentRequestStatus.value = -1;
   decisionRequestRow.value = null;
@@ -1689,7 +1875,7 @@ function reset() {
   currentCandidateRow.value = null;
   candidateList.value = [];
   decisionList.value = [];
-  proxy.resetForm("requestRef");
+  requestRef.value?.resetFields?.();
 }
 
 function handleDelete(row) {
