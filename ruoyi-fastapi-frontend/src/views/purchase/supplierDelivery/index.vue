@@ -26,6 +26,8 @@
     <el-table v-loading="loading" :data="deliveryList">
       <el-table-column label="发货单号" align="center" prop="deliveryNo" width="170" />
       <el-table-column label="采购来源" align="center" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
+      <el-table-column label="模具号" align="center" prop="moldNo" min-width="140" show-overflow-tooltip />
+      <el-table-column label="零件号" align="center" prop="partNo" min-width="140" show-overflow-tooltip />
       <el-table-column label="供应商" align="center" prop="partnerName" min-width="160" show-overflow-tooltip />
       <el-table-column label="发货数量" align="center" prop="deliveryQty" width="100" />
       <el-table-column label="已入库" align="center" prop="receivedQty" width="100" />
@@ -75,6 +77,8 @@
       </el-descriptions>
       <el-table :data="detailList" border style="margin-top: 16px">
         <el-table-column label="采购单号" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
+        <el-table-column label="模具号" prop="moldNo" width="150" show-overflow-tooltip />
+        <el-table-column label="零件号" prop="partNo" width="150" show-overflow-tooltip />
         <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
         <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
         <el-table-column label="发货数量" prop="deliveryQty" width="100" />
@@ -132,6 +136,8 @@
 
         <el-table :data="processDetailList" border max-height="460">
           <el-table-column label="采购单号" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
+          <el-table-column label="模具号" prop="moldNo" width="150" show-overflow-tooltip />
+          <el-table-column label="零件号" prop="partNo" width="150" show-overflow-tooltip />
           <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
           <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
           <el-table-column label="发货数量" prop="deliveryQty" width="100" />
@@ -231,6 +237,8 @@ function normalizeDeliveryDetail(item = {}) {
     id: item.id,
     purchaseOrderNo: item.purchaseOrderNo ?? item.purchase_order_no,
     purchaseOrderDetailId: item.purchaseOrderDetailId ?? item.purchase_order_detail_id,
+    moldNo: item.moldNo ?? item.mold_no,
+    partNo: item.partNo ?? item.part_no,
     materialName: item.materialName ?? item.material_name,
     specification: item.specification,
     deliveryQty,
