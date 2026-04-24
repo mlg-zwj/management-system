@@ -8,6 +8,7 @@ from module_admin.dao.material_inbound_dao import MaterialInboundDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
+from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
     PurchaseSupplierDeliveryDao,
     PurchaseSupplierDeliveryDetailDao,
@@ -262,6 +263,20 @@ class PurchaseSupplierDeliveryService:
         }
 
     @classmethod
+    async def _get_request_detail_board_part_code_map(
+        cls, db: AsyncSession, request_detail_ids: set[int] | list[int]
+    ) -> dict[int, str | None]:
+        normalized_request_detail_ids = sorted({int(item) for item in request_detail_ids if item is not None})
+        if not normalized_request_detail_ids:
+            return {}
+        request_detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, normalized_request_detail_ids)
+        return {
+            int(detail.id): str(getattr(detail, 'board_part_code', None) or '').strip() or None
+            for detail in request_detail_list
+            if getattr(detail, 'id', None) is not None
+        }
+
+    @classmethod
     async def _get_order_display_map(cls, db: AsyncSession, order_ids: list[int]) -> dict[int, dict[str, str | None]]:
         normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
         if not normalized_order_ids:
@@ -272,6 +287,7 @@ class PurchaseSupplierDeliveryService:
                     PurchaseOrderDetail.order_id.label('owner_id'),
                     PurchaseOrderDetail.mold_no.label('mold_no'),
                     PurchaseOrderDetail.part_id.label('part_id'),
+                    PurchaseOrderDetail.request_detail_id.label('request_detail_id'),
                 )
                 .where(PurchaseOrderDetail.order_id.in_(normalized_order_ids))
                 .order_by(PurchaseOrderDetail.id.asc())
@@ -285,6 +301,14 @@ class PurchaseSupplierDeliveryService:
                 if row.get('part_id') is not None
             },
         )
+        board_part_code_by_request_detail_id = await cls._get_request_detail_board_part_code_map(
+            db,
+            {
+                int(row.get('request_detail_id'))
+                for row in order_rows
+                if row.get('request_detail_id') is not None
+            },
+        )
         display_by_order_id: dict[int, dict[str, list[str | None]]] = {}
         for row in order_rows:
             owner_id = row.get('owner_id')
@@ -292,7 +316,10 @@ class PurchaseSupplierDeliveryService:
                 continue
             order_display = display_by_order_id.setdefault(int(owner_id), {'mold_values': [], 'part_values': []})
             order_display['mold_values'].append(row.get('mold_no'))
-            order_display['part_values'].append(part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None)
+            part_no = part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None
+            if not part_no and row.get('request_detail_id') is not None:
+                part_no = board_part_code_by_request_detail_id.get(int(row.get('request_detail_id')))
+            order_display['part_values'].append(part_no)
         return {
             order_id: {
                 'mold_no': cls._merge_display_values(display.get('mold_values', [])),
@@ -362,6 +389,15 @@ class PurchaseSupplierDeliveryService:
                     MaterialInboundDetail.inbound_id.label('owner_id'),
                     MaterialInboundDetail.mold_no.label('mold_no'),
                     MaterialInboundDetail.part_id.label('part_id'),
+                    MaterialInboundDetail.supplier_delivery_detail_id.label('supplier_delivery_detail_id'),
+                    PurchaseOrderDetail.request_detail_id.label('request_detail_id'),
+                    PurchaseSupplierDeliveryDetail.part_no.label('delivery_part_no'),
+                )
+                .select_from(MaterialInboundDetail)
+                .outerjoin(PurchaseOrderDetail, PurchaseOrderDetail.id == MaterialInboundDetail.order_detail_id)
+                .outerjoin(
+                    PurchaseSupplierDeliveryDetail,
+                    PurchaseSupplierDeliveryDetail.id == MaterialInboundDetail.supplier_delivery_detail_id,
                 )
                 .where(MaterialInboundDetail.inbound_id.in_(normalized_inbound_ids))
                 .order_by(MaterialInboundDetail.id.asc())
@@ -375,6 +411,14 @@ class PurchaseSupplierDeliveryService:
                 if row.get('part_id') is not None
             },
         )
+        board_part_code_by_request_detail_id = await cls._get_request_detail_board_part_code_map(
+            db,
+            {
+                int(row.get('request_detail_id'))
+                for row in inbound_rows
+                if row.get('request_detail_id') is not None
+            },
+        )
         display_by_inbound_id: dict[int, dict[str, list[str | None]]] = {}
         for row in inbound_rows:
             owner_id = row.get('owner_id')
@@ -382,7 +426,12 @@ class PurchaseSupplierDeliveryService:
                 continue
             inbound_display = display_by_inbound_id.setdefault(int(owner_id), {'mold_values': [], 'part_values': []})
             inbound_display['mold_values'].append(row.get('mold_no'))
-            inbound_display['part_values'].append(part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None)
+            part_no = part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None
+            if not part_no:
+                part_no = row.get('delivery_part_no')
+            if not part_no and row.get('request_detail_id') is not None:
+                part_no = board_part_code_by_request_detail_id.get(int(row.get('request_detail_id')))
+            inbound_display['part_values'].append(part_no)
         return {
             inbound_id: {
                 'mold_no': cls._merge_display_values(display.get('mold_values', [])),

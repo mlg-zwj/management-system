@@ -44,6 +44,20 @@ class PurchaseOrderService:
     """Purchase order service."""
 
     @staticmethod
+    async def _get_request_detail_board_part_code_map(
+        db: AsyncSession, request_detail_ids: set[int] | list[int]
+    ) -> dict[int, str | None]:
+        normalized_request_detail_ids = sorted({int(item) for item in request_detail_ids if item is not None})
+        if not normalized_request_detail_ids:
+            return {}
+        request_detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, normalized_request_detail_ids)
+        return {
+            int(detail.id): str(getattr(detail, 'board_part_code', None) or '').strip() or None
+            for detail in request_detail_list
+            if getattr(detail, 'id', None) is not None
+        }
+
+    @staticmethod
     def _normalize_split_receive_mode(receive_mode: str | None) -> str:
         normalized = (receive_mode or 'company_warehouse').strip()
         if normalized not in ('company_warehouse', 'direct_to_outsource'):
@@ -124,6 +138,13 @@ class PurchaseOrderService:
                 if getattr(detail, 'part_id', None) is not None
             }
         )
+        request_detail_ids = sorted(
+            {
+                int(detail.request_detail_id)
+                for detail in detail_list
+                if getattr(detail, 'request_detail_id', None) is not None
+            }
+        )
         part_no_by_id: dict[int, str | None] = {}
         if part_ids:
             part_list = await PartDao.get_part_list_by_ids(db, part_ids)
@@ -132,6 +153,7 @@ class PurchaseOrderService:
                 for part in part_list
                 if getattr(part, 'id', None) is not None
             }
+        board_part_code_by_request_detail_id = await cls._get_request_detail_board_part_code_map(db, request_detail_ids)
         metrics_by_detail_id: dict[int, dict[str, float]] = {}
         if detail_ids:
             metrics_result = await db.execute(
@@ -249,6 +271,8 @@ class PurchaseOrderService:
             detail_model = PurchaseOrderDetailModel.model_validate(detail, from_attributes=True)
             if detail_model.part_id is not None:
                 detail_model.part_no = part_no_by_id.get(int(detail_model.part_id))
+            if not detail_model.part_no and detail_model.request_detail_id is not None:
+                detail_model.part_no = board_part_code_by_request_detail_id.get(int(detail_model.request_detail_id))
             detail_model.inbound_quantity = received_quantity
             detail_model.received_quantity = received_quantity
             detail_model.warehouse_inbound_quantity = warehouse_received_quantity
