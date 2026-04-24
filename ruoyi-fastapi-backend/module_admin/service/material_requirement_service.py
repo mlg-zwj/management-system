@@ -11,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config.env import ExternalHoursDbConfig
 from exceptions.exception import ServiceException
+from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.entity.vo.material_vo import MaterialModel
 from module_admin.service.material_service import MaterialService
 from module_admin.entity.vo.material_requirement_vo import (
     DeleteMaterialRequirementModel,
@@ -74,6 +76,20 @@ class MaterialRequirementService:
             width=width,
             height=height,
         )
+        material = await cls._ensure_material_master_for_requirement(
+            db,
+            mold_id=model.mold_id,
+            part_id=model.part_id,
+            material_name=snapshot['material_name'],
+            material_category=model.material_category or snapshot['material_category'],
+            inventory_identity_key=snapshot['inventory_identity_key'],
+            length=snapshot['length'],
+            width=snapshot['width'],
+            height=snapshot['height'],
+            unit=cls._clean(model.unit) or snapshot['unit'],
+            created_by=model.created_by,
+            remark=model.remark,
+        )
         requirement = await MaterialRequirementDao.add_requirement_dao(
             db,
             {
@@ -83,11 +99,13 @@ class MaterialRequirementService:
                 'source_type': cls.MANUAL_PART_SOURCE,
                 'board_part_code': part_no,
                 'board_part_name': part_name,
-                'material_no': snapshot['material_no'],
+                'material_id': int(material.id),
+                'material_no': material.material_no,
                 'material_name': snapshot['material_name'],
                 'material_category': MaterialService.normalize_material_category(
                     model.material_category or snapshot['material_category']
                 ),
+                'material_specification': material.specification,
                 'unit': cls._clean(model.unit) or snapshot['unit'],
                 'board_type_label': snapshot['board_type_label'],
                 'inventory_identity_key': snapshot['inventory_identity_key'],
@@ -167,44 +185,65 @@ class MaterialRequirementService:
 
         remote_rows = await asyncio.to_thread(cls._fetch_remote_job_rows, remote_job.job_id)
         part_rows: list[dict[str, Any]] = []
-        member_rows: list[dict[str, Any]] = []
-        relevant_groups: set[str] = set()
-        for row in remote_rows:
-            part_code = cls._clean(row.get('part_code'))
-            if not part_code or part_code.upper() not in part_nos:
-                continue
-            group_code = cls._clean(row.get('shared_group_code'))
-            if group_code:
-                relevant_groups.add(group_code.upper())
-                member_rows.append(row)
-                continue
-            part_rows.append(row)
-
         groups: dict[str, dict[str, Any]] = {}
-        for row in member_rows:
-            group_code = cls._clean(row.get('shared_group_code')).upper()
-            group = groups.setdefault(group_code, {'members': [], 'board': None})
-            group['members'].append(row)
-
         for row in remote_rows:
-            group_code = cls._clean(row.get('shared_group_code'))
             part_code = cls._clean(row.get('part_code'))
             if not part_code:
                 continue
             normalized_part_code = part_code.upper()
-            if normalized_part_code in groups:
-                current_board = groups[normalized_part_code].get('board')
-                if current_board is None:
-                    groups[normalized_part_code]['board'] = row
-                    continue
-                current_score = cls._score_board_candidate(current_board)
-                next_score = cls._score_board_candidate(row)
-                if next_score > current_score:
-                    groups[normalized_part_code]['board'] = row
+            group_code = cls._clean(row.get('shared_group_code'))
+            normalized_group_code = group_code.upper() if group_code else None
+
+            if normalized_group_code:
+                group = groups.setdefault(
+                    normalized_group_code,
+                    {
+                        'members': [],
+                        'board': None,
+                        'has_local_part': False,
+                    },
+                )
+                if normalized_part_code in part_nos:
+                    group['has_local_part'] = True
+                if normalized_part_code == normalized_group_code:
+                    current_board = group.get('board')
+                    if current_board is None or cls._score_board_candidate(row) > cls._score_board_candidate(current_board):
+                        group['board'] = row
+                else:
+                    group['members'].append(row)
+                continue
+
+            if normalized_part_code in part_nos:
+                part_rows.append(row)
+
+        for row in remote_rows:
+            part_code = cls._clean(row.get('part_code'))
+            if not part_code:
+                continue
+            normalized_part_code = part_code.upper()
+            group = groups.get(normalized_part_code)
+            if not group:
+                continue
+            current_board = group.get('board')
+            if current_board is None or cls._score_board_candidate(row) > cls._score_board_candidate(current_board):
+                group['board'] = row
+            if normalized_part_code in part_nos:
+                group['has_local_part'] = True
+
+        relevant_groups: dict[str, dict[str, Any]] = {}
+        for group_code, group_data in groups.items():
+            board_part_code = cls._clean((group_data.get('board') or {}).get('part_code'))
+            board_is_local = bool(board_part_code and board_part_code.upper() in part_nos)
+            member_has_local = any(
+                cls._clean(item.get('part_code')) and cls._clean(item.get('part_code')).upper() in part_nos
+                for item in (group_data.get('members') or [])
+            )
+            if group_data.get('has_local_part') or board_is_local or member_has_local:
+                relevant_groups[group_code] = group_data
 
         board_part_codes = {
             cls._clean((group_data.get('board') or {}).get('part_code')).upper()
-            for group_data in groups.values()
+            for group_data in relevant_groups.values()
             if cls._clean((group_data.get('board') or {}).get('part_code'))
         }
 
@@ -229,6 +268,20 @@ class MaterialRequirementService:
                 width=cls._parse_decimal(row.get('width_mm')),
                 height=cls._parse_decimal(row.get('thickness_mm')),
             )
+            material = await cls._ensure_material_master_for_requirement(
+                db,
+                mold_id=mold_id,
+                part_id=int(getattr(local_part, 'id')),
+                material_name=requirement_snapshot['material_name'],
+                material_category=requirement_snapshot['material_category'],
+                inventory_identity_key=requirement_snapshot['inventory_identity_key'],
+                length=requirement_snapshot['length'],
+                width=requirement_snapshot['width'],
+                height=requirement_snapshot['height'],
+                unit=requirement_snapshot['unit'],
+                created_by=current_user_id,
+                remark=cls._build_part_requirement_remark(remote_job, row),
+            )
             requirement = await MaterialRequirementDao.add_requirement_dao(
                 db,
                 {
@@ -240,9 +293,11 @@ class MaterialRequirementService:
                     'source_subgraph_id': cls._clean(row.get('subgraph_id')),
                     'board_part_code': part_code,
                     'board_part_name': cls._clean(row.get('part_name')),
-                    'material_no': requirement_snapshot['material_no'],
+                    'material_id': int(material.id),
+                    'material_no': material.material_no,
                     'material_name': requirement_snapshot['material_name'],
                     'material_category': requirement_snapshot['material_category'],
+                    'material_specification': material.specification,
                     'unit': requirement_snapshot['unit'],
                     'board_type_label': requirement_snapshot['board_type_label'],
                     'inventory_identity_key': requirement_snapshot['inventory_identity_key'],
@@ -271,9 +326,12 @@ class MaterialRequirementService:
             )
             linked_part_count += 1
 
-        for group_code, group_data in groups.items():
+        for group_code, group_data in relevant_groups.items():
             board_row = group_data.get('board') or {}
             members = group_data.get('members') or []
+            board_part_code = cls._clean(board_row.get('part_code')) or group_code
+            board_local_part = part_map.get((board_part_code or '').upper())
+            board_part_name = cls._clean(board_row.get('part_name')) or cls._clean(getattr(board_local_part, 'part_name', None))
             first_material = next(
                 (cls._clean(item.get('material')) for item in [board_row, *members] if cls._clean(item.get('material'))),
                 None,
@@ -282,61 +340,30 @@ class MaterialRequirementService:
                 material_name=first_material,
                 scope_type='shared_group',
                 shared_group_code=group_code,
-                board_part_code=cls._clean(board_row.get('part_code')) or group_code,
+                board_part_code=board_part_code,
                 length=cls._parse_decimal(board_row.get('length_mm')),
                 width=cls._parse_decimal(board_row.get('width_mm')),
                 height=cls._parse_decimal(board_row.get('thickness_mm')),
             )
-            requirement = await MaterialRequirementDao.add_requirement_dao(
-                db,
-                {
-                    'mold_id': mold_id,
-                    'scope_type': 'shared_group',
-                    'shared_group_code': group_code,
-                    'source_type': cls.REMOTE_SHARED_GROUP_SOURCE,
-                    'source_job_id': remote_job.job_id,
-                    'source_subgraph_id': cls._clean(board_row.get('subgraph_id')),
-                    'board_part_code': cls._clean(board_row.get('part_code')) or group_code,
-                    'board_part_name': cls._clean(board_row.get('part_name')),
-                    'material_no': requirement_snapshot['material_no'],
-                    'material_name': requirement_snapshot['material_name'],
-                    'material_category': requirement_snapshot['material_category'],
-                    'unit': requirement_snapshot['unit'],
-                    'board_type_label': requirement_snapshot['board_type_label'],
-                    'inventory_identity_key': requirement_snapshot['inventory_identity_key'],
-                    'length': requirement_snapshot['length'],
-                    'width': requirement_snapshot['width'],
-                    'height': requirement_snapshot['height'],
-                    'weight': cls._parse_decimal(board_row.get('calculated_weight_kg')),
-                    'quantity': cls._parse_decimal(board_row.get('quantity')),
-                    'remark': cls._build_requirement_remark(remote_job, board_row, members),
-                    'created_by': current_user_id,
-                },
-            )
-            requirement_count += 1
-            shared_requirement_count += 1
+            shared_remark = cls._build_requirement_remark(remote_job, board_row, members)
+            board_quantity = cls._parse_decimal(board_row.get('quantity'))
+            board_weight = cls._parse_decimal(board_row.get('calculated_weight_kg'))
 
-            requirement_id = int(requirement.id)
-            member_count = len(members)
-            default_ratio = (Decimal('1') / Decimal(str(member_count))).quantize(Decimal('0.0001')) if member_count else None
+            target_entries: list[dict[str, Any]] = []
             linked_part_codes: set[str] = set()
 
-            board_part_code = cls._clean(board_row.get('part_code'))
-            board_local_part = part_map.get((board_part_code or '').upper())
             if board_local_part and board_part_code:
-                await MaterialRequirementDao.add_requirement_part_link_dao(
-                    db,
+                target_entries.append(
                     {
-                        'requirement_id': requirement_id,
-                        'part_id': int(getattr(board_local_part, 'id')),
-                        'source_part_code': board_part_code,
-                        'source_part_name': cls._clean(board_row.get('part_name')),
+                        'part': board_local_part,
+                        'part_code': board_part_code,
+                        'part_name': board_part_name,
+                        'source_row': board_row,
+                        'quantity': board_quantity,
+                        'weight': board_weight,
                         'share_ratio': None,
-                        'required_quantity': cls._parse_decimal(board_row.get('quantity')),
-                        'created_by': current_user_id,
-                    },
+                    }
                 )
-                linked_part_count += 1
                 linked_part_codes.add(board_part_code.upper())
 
             for member in members:
@@ -347,27 +374,138 @@ class MaterialRequirementService:
                 normalized_part_code = (part_code or '').upper()
                 if normalized_part_code in linked_part_codes:
                     continue
+                target_entries.append(
+                    {
+                        'part': local_part,
+                        'part_code': part_code,
+                        'part_name': cls._clean(member.get('part_name')) or cls._clean(getattr(local_part, 'part_name', None)),
+                        'source_row': member,
+                        'quantity': Decimal('0'),
+                        'weight': board_weight,
+                        'share_ratio': None,
+                    }
+                )
+                linked_part_codes.add(normalized_part_code)
+
+            if not board_local_part and target_entries:
+                target_entries[0]['quantity'] = board_quantity
+
+            if not target_entries:
+                material = await cls._ensure_material_master_for_requirement(
+                    db,
+                    mold_id=mold_id,
+                    part_id=None,
+                    material_name=requirement_snapshot['material_name'],
+                    material_category=requirement_snapshot['material_category'],
+                    inventory_identity_key=requirement_snapshot['inventory_identity_key'],
+                    length=requirement_snapshot['length'],
+                    width=requirement_snapshot['width'],
+                    height=requirement_snapshot['height'],
+                    unit=requirement_snapshot['unit'],
+                    created_by=current_user_id,
+                    remark=shared_remark,
+                )
+                await MaterialRequirementDao.add_requirement_dao(
+                    db,
+                    {
+                        'mold_id': mold_id,
+                        'scope_type': 'shared_group',
+                        'shared_group_code': group_code,
+                        'source_type': cls.REMOTE_SHARED_GROUP_SOURCE,
+                        'source_job_id': remote_job.job_id,
+                        'source_subgraph_id': cls._clean(board_row.get('subgraph_id')),
+                        'board_part_code': board_part_code,
+                        'board_part_name': board_part_name,
+                        'material_id': int(material.id),
+                        'material_no': material.material_no,
+                        'material_name': requirement_snapshot['material_name'],
+                        'material_category': requirement_snapshot['material_category'],
+                        'material_specification': material.specification,
+                        'unit': requirement_snapshot['unit'],
+                        'board_type_label': requirement_snapshot['board_type_label'],
+                        'inventory_identity_key': requirement_snapshot['inventory_identity_key'],
+                        'length': requirement_snapshot['length'],
+                        'width': requirement_snapshot['width'],
+                        'height': requirement_snapshot['height'],
+                        'weight': board_weight,
+                        'quantity': board_quantity,
+                        'remark': shared_remark,
+                        'created_by': current_user_id,
+                    },
+                )
+                requirement_count += 1
+                shared_requirement_count += 1
+                continue
+
+            for target_entry in target_entries:
+                local_part = target_entry['part']
+                local_part_id = int(getattr(local_part, 'id'))
+                material = await cls._ensure_material_master_for_requirement(
+                    db,
+                    mold_id=mold_id,
+                    part_id=local_part_id,
+                    material_name=requirement_snapshot['material_name'],
+                    material_category=requirement_snapshot['material_category'],
+                    inventory_identity_key=requirement_snapshot['inventory_identity_key'],
+                    length=requirement_snapshot['length'],
+                    width=requirement_snapshot['width'],
+                    height=requirement_snapshot['height'],
+                    unit=requirement_snapshot['unit'],
+                    created_by=current_user_id,
+                    remark=shared_remark,
+                )
+                requirement = await MaterialRequirementDao.add_requirement_dao(
+                    db,
+                    {
+                        'mold_id': mold_id,
+                        'part_id': local_part_id,
+                        'scope_type': 'shared_group',
+                        'shared_group_code': group_code,
+                        'source_type': cls.REMOTE_SHARED_GROUP_SOURCE,
+                        'source_job_id': remote_job.job_id,
+                        'source_subgraph_id': cls._clean(target_entry['source_row'].get('subgraph_id')) or cls._clean(board_row.get('subgraph_id')),
+                        'board_part_code': board_part_code,
+                        'board_part_name': board_part_name,
+                        'material_id': int(material.id),
+                        'material_no': material.material_no,
+                        'material_name': requirement_snapshot['material_name'],
+                        'material_category': requirement_snapshot['material_category'],
+                        'material_specification': material.specification,
+                        'unit': requirement_snapshot['unit'],
+                        'board_type_label': requirement_snapshot['board_type_label'],
+                        'inventory_identity_key': requirement_snapshot['inventory_identity_key'],
+                        'length': requirement_snapshot['length'],
+                        'width': requirement_snapshot['width'],
+                        'height': requirement_snapshot['height'],
+                        'weight': target_entry['weight'],
+                        'quantity': target_entry['quantity'],
+                        'remark': shared_remark,
+                        'created_by': current_user_id,
+                    },
+                )
+                requirement_count += 1
+                shared_requirement_count += 1
+
                 await MaterialRequirementDao.add_requirement_part_link_dao(
                     db,
                     {
-                        'requirement_id': requirement_id,
-                        'part_id': int(getattr(local_part, 'id')),
-                        'source_part_code': part_code,
-                        'source_part_name': cls._clean(member.get('part_name')),
-                        'share_ratio': default_ratio,
-                        'required_quantity': cls._parse_decimal(member.get('quantity')),
+                        'requirement_id': int(requirement.id),
+                        'part_id': local_part_id,
+                        'source_part_code': target_entry['part_code'],
+                        'source_part_name': target_entry['part_name'],
+                        'share_ratio': target_entry['share_ratio'],
+                        'required_quantity': target_entry['quantity'],
                         'created_by': current_user_id,
                     },
                 )
                 linked_part_count += 1
-                linked_part_codes.add(normalized_part_code)
 
         await db.commit()
         return MaterialRequirementSyncResultModel(
             mold_id=mold_id,
             mold_no=mold_no,
             source_job_id=remote_job.job_id,
-            total_group_count=len(groups),
+            total_group_count=len(relevant_groups),
             synced_requirement_count=requirement_count,
             linked_part_count=linked_part_count,
             message=f'物料需求同步完成：独占料 {part_requirement_count} 条，共料组 {shared_requirement_count} 条',
@@ -467,10 +605,26 @@ class MaterialRequirementService:
             width=width,
             height=height,
         )
+        material = await cls._ensure_material_master_for_requirement(
+            db,
+            mold_id=int(getattr(requirement, 'mold_id')),
+            part_id=int(getattr(requirement, 'part_id')) if getattr(requirement, 'part_id', None) is not None else None,
+            material_name=snapshot['material_name'],
+            material_category=model.material_category or snapshot['material_category'],
+            inventory_identity_key=snapshot['inventory_identity_key'],
+            length=snapshot['length'],
+            width=snapshot['width'],
+            height=snapshot['height'],
+            unit=cls._clean(model.unit) or snapshot['unit'],
+            created_by=model.updated_by,
+            remark=model.remark,
+        )
         payload = {
-            'material_no': snapshot['material_no'],
+            'material_id': int(material.id),
+            'material_no': material.material_no,
             'material_name': snapshot['material_name'],
             'material_category': MaterialService.normalize_material_category(model.material_category or snapshot['material_category']),
+            'material_specification': material.specification,
             'unit': cls._clean(model.unit) or snapshot['unit'],
             'board_type_label': snapshot['board_type_label'],
             'inventory_identity_key': snapshot['inventory_identity_key'],
@@ -835,6 +989,88 @@ class MaterialRequirementService:
             'width': width,
             'height': height,
         }
+
+    @classmethod
+    def _build_material_specification(
+        cls,
+        *,
+        length: Decimal | None,
+        width: Decimal | None,
+        height: Decimal | None,
+    ) -> str | None:
+        values = [length, width, height]
+        if all(value in (None, '') for value in values):
+            return None
+        segments = [cls._format_identity_segment(value) for value in values]
+        return ' * '.join(segments)
+
+    @classmethod
+    def _build_scoped_inventory_identity_key(
+        cls,
+        *,
+        inventory_identity_key: str | None,
+        mold_id: int,
+        part_id: int | None,
+    ) -> str:
+        base_key = cls._clean(inventory_identity_key) or '-'
+        return f'{base_key}|mold:{mold_id}|part:{part_id or "-"}'
+
+    @classmethod
+    async def _ensure_material_master_for_requirement(
+        cls,
+        db: AsyncSession,
+        *,
+        mold_id: int,
+        part_id: int | None,
+        material_name: str | None,
+        material_category: str | None,
+        inventory_identity_key: str | None,
+        length: Decimal | None,
+        width: Decimal | None,
+        height: Decimal | None,
+        unit: str | None,
+        created_by: int | None,
+        remark: str | None,
+    ):
+        identity_key = cls._build_scoped_inventory_identity_key(
+            inventory_identity_key=inventory_identity_key,
+            mold_id=mold_id,
+            part_id=part_id,
+        )
+        if identity_key:
+            existing_material = await MaterialDao.get_by_inventory_identity_key(db, identity_key)
+            if existing_material:
+                return existing_material
+
+        normalized_material_category = MaterialService.normalize_material_category(
+            material_category or MaterialService.MATERIAL_CATEGORY_STEEL
+        )
+        normalized_unit = cls._clean(unit) or 'PCS'
+        normalized_material_name = cls._clean(material_name) or '钢料'
+        specification = cls._build_material_specification(length=length, width=width, height=height)
+
+        material_model = await MaterialService.prepare_model_for_create(
+            db,
+            MaterialModel(
+                material_name=normalized_material_name,
+                material_category=normalized_material_category,
+                category=MaterialService.label_material_category(normalized_material_category),
+                material_type=MaterialService.MATERIAL_TYPE_CUSTOM,
+                inventory_mode=MaterialService.INVENTORY_MODE_BY_INSTANCE,
+                ownership_mode=MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN,
+                is_standard=0,
+                mold_id=mold_id,
+                part_id=part_id,
+                inventory_identity_key=identity_key,
+                specification=specification,
+                unit=normalized_unit,
+                stock_quantity=Decimal('0'),
+                safety_stock=Decimal('0'),
+                remark=remark,
+                created_by=created_by,
+            ),
+        )
+        return await MaterialDao.add(db, material_model)
 
     @staticmethod
     def _clean(value: Any) -> str | None:

@@ -8,6 +8,8 @@ from module_admin.entity.vo.material_batch_vo import (
     MaterialBatchPageQueryModel,
     DeleteMaterialBatchModel,
 )
+from module_admin.service.material_inbound_service import MaterialInboundService
+from module_admin.service.material_service import MaterialService
 
 
 class MaterialBatchService:
@@ -16,11 +18,21 @@ class MaterialBatchService:
     """
 
     @classmethod
+    def _enrich_batch_model(cls, batch: MaterialBatch | MaterialBatchModel) -> MaterialBatchModel:
+        model = batch if isinstance(batch, MaterialBatchModel) else MaterialBatchModel.model_validate(batch, from_attributes=True)
+        model.ownership_mode_label = MaterialService.label_ownership_mode(model.ownership_mode_snapshot)
+        model.assignment_status_label = MaterialInboundService.label_assignment_status(model.assignment_status)
+        return model
+
+    @classmethod
     async def get_material_batch_list_services(
         cls, db: AsyncSession, query_object: MaterialBatchPageQueryModel, is_page: bool = False
     ) -> PageModel | list[MaterialBatchModel]:
         material_batch_list_result = await MaterialBatchDao.get_material_batch_list(db, query_object, is_page)
-        return material_batch_list_result
+        if isinstance(material_batch_list_result, PageModel):
+            material_batch_list_result.rows = [cls._enrich_batch_model(item) for item in material_batch_list_result.rows]
+            return material_batch_list_result
+        return [cls._enrich_batch_model(item) for item in material_batch_list_result]
 
     @classmethod
     async def add_material_batch_services(cls, db: AsyncSession, material_batch: MaterialBatchModel) -> None:
@@ -56,4 +68,4 @@ class MaterialBatchService:
     @classmethod
     async def get_material_batch_detail_services(cls, db: AsyncSession, material_batch_id: int) -> MaterialBatch | None:
         material_batch = await MaterialBatchDao.get_material_batch_by_id(db, material_batch_id)
-        return material_batch
+        return cls._enrich_batch_model(material_batch) if material_batch else None

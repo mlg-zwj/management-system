@@ -53,6 +53,20 @@
       <el-table-column label="批次号" align="center" prop="batchNo" min-width="170" />
       <el-table-column label="物料编号" align="center" prop="materialNo" min-width="130" />
       <el-table-column label="物料名称" align="center" prop="materialName" min-width="220" />
+      <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
+        <template #default="scope">
+          <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
+            {{ scope.row.ownershipModeLabel || "-" }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="分配状态" align="center" prop="assignmentStatusLabel" width="110">
+        <template #default="scope">
+          <el-tag :type="getAssignmentStatusTagType(scope.row.assignmentStatus)">
+            {{ scope.row.assignmentStatusLabel || "-" }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="规格型号" align="center" prop="specification" min-width="150" />
       <el-table-column label="单位" align="center" prop="unit" width="80" />
       <el-table-column label="批次数量" align="center" prop="quantity" width="100" />
@@ -61,6 +75,13 @@
           <el-tag :type="scope.row.remainingQuantity > 0 ? 'success' : 'danger'" size="small">
             {{ scope.row.remainingQuantity }}
           </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="已归属/已分配" align="center" prop="assignedQuantity" width="120" />
+      <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="100" />
+      <el-table-column label="模具/零件" align="center" min-width="160" :show-overflow-tooltip="true">
+        <template #default="scope">
+          <span>{{ formatBatchTarget(scope.row) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="单价" align="center" prop="unitPrice" width="100" />
@@ -118,18 +139,27 @@
       @pagination="getList"
     />
 
-    <el-dialog :title="title" v-model="open" width="600px" append-to-body>
+    <el-dialog :title="title" v-model="open" width="880px" append-to-body>
       <el-descriptions :column="2" border>
         <el-descriptions-item label="批次号">{{ detailForm.batchNo }}</el-descriptions-item>
         <el-descriptions-item label="物料编号">{{ detailForm.materialNo }}</el-descriptions-item>
         <el-descriptions-item label="物料名称">{{ detailForm.materialName }}</el-descriptions-item>
+        <el-descriptions-item label="归属方式">{{ detailForm.ownershipModeLabel || "-" }}</el-descriptions-item>
         <el-descriptions-item label="规格型号">{{ detailForm.specification }}</el-descriptions-item>
+        <el-descriptions-item label="分配状态">{{ detailForm.assignmentStatusLabel || "-" }}</el-descriptions-item>
         <el-descriptions-item label="单位">{{ detailForm.unit }}</el-descriptions-item>
         <el-descriptions-item label="批次数量">{{ detailForm.quantity }}</el-descriptions-item>
         <el-descriptions-item label="剩余数量">{{ detailForm.remainingQuantity }}</el-descriptions-item>
+        <el-descriptions-item label="已归属/已分配">{{ detailForm.assignedQuantity }}</el-descriptions-item>
+        <el-descriptions-item label="未分配">{{ detailForm.unassignedQuantity }}</el-descriptions-item>
         <el-descriptions-item label="单价">{{ detailForm.unitPrice }}</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ detailForm.partnerName }}</el-descriptions-item>
         <el-descriptions-item label="供应商批次号">{{ detailForm.supplierBatchNo }}</el-descriptions-item>
+        <el-descriptions-item label="模具编号">{{ detailForm.moldNo || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="零件名称">{{ detailForm.partName || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="共料组">{{ detailForm.sharedGroupCode || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="板件零件">{{ detailForm.boardPartName || detailForm.boardPartCode || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="库存识别键" :span="2">{{ detailForm.inventoryIdentityKey || "-" }}</el-descriptions-item>
         <el-descriptions-item label="存放仓库">{{ detailForm.warehouse }}</el-descriptions-item>
         <el-descriptions-item label="存放位置">{{ detailForm.location }}</el-descriptions-item>
         <el-descriptions-item label="生产日期">{{ parseTime(detailForm.productionDate, '{y}-{m}-{d}') }}</el-descriptions-item>
@@ -174,6 +204,20 @@ const data = reactive({
 });
 
 const { queryParams } = toRefs(data);
+
+function getAssignmentStatusTagType(status) {
+  if (status === "auto_assigned" || status === "fully_allocated") {
+    return "success";
+  }
+  if (status === "partially_allocated" || status === "mixed_assignment") {
+    return "warning";
+  }
+  return "info";
+}
+
+function formatBatchTarget(row = {}) {
+  return [row.moldNo, row.partName ?? row.boardPartName].filter(Boolean).join(" / ") || "-";
+}
 
 function getList() {
   loading.value = true;

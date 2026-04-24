@@ -8,6 +8,7 @@ from module_admin.entity.vo.material_inbound_detail_vo import (
     MaterialInboundDetailPageQueryModel,
     DeleteMaterialInboundDetailModel,
 )
+from module_admin.service.material_inbound_service import MaterialInboundService
 
 
 class MaterialInboundDetailService:
@@ -22,13 +23,19 @@ class MaterialInboundDetailService:
         material_inbound_detail_list_result = await MaterialInboundDetailDao.get_material_inbound_detail_list(
             db, query_object, is_page
         )
-        return material_inbound_detail_list_result
+        if isinstance(material_inbound_detail_list_result, PageModel):
+            material_inbound_detail_list_result.rows = [
+                MaterialInboundService._enrich_detail_model(item) for item in material_inbound_detail_list_result.rows
+            ]
+            return material_inbound_detail_list_result
+        return [MaterialInboundService._enrich_detail_model(item) for item in material_inbound_detail_list_result]
 
     @classmethod
     async def get_material_inbound_detail_list_by_inbound_id_services(
         cls, db: AsyncSession, inbound_id: int
     ) -> list[MaterialInboundDetail]:
-        return await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, inbound_id)
+        rows = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, inbound_id)
+        return [MaterialInboundService._enrich_detail_model(item) for item in rows]
 
     @classmethod
     async def add_material_inbound_detail_services(cls, db: AsyncSession, material_inbound_detail: MaterialInboundDetailModel) -> None:
@@ -58,4 +65,4 @@ class MaterialInboundDetailService:
     @classmethod
     async def get_material_inbound_detail_detail_services(cls, db: AsyncSession, material_inbound_detail_id: int) -> MaterialInboundDetail | None:
         material_inbound_detail = await MaterialInboundDetailDao.get_material_inbound_detail_by_id(db, material_inbound_detail_id)
-        return material_inbound_detail
+        return MaterialInboundService._enrich_detail_model(material_inbound_detail) if material_inbound_detail else None

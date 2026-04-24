@@ -17,6 +17,7 @@ from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
+from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel
 from utils.common_util import CamelCaseUtil
 from utils.page_util import PageUtil
@@ -42,6 +43,81 @@ class BomDao:
     @staticmethod
     def _stock_quantity_expr():
         return func.coalesce(Material.stock_quantity, Bom.stock_quantity, 0)
+
+    @staticmethod
+    def _allocation_summary_subquery():
+        allocation_quantity_expr = func.coalesce(InboundAllocation.allocated_quantity, 0)
+        return (
+            select(
+                InboundAllocation.bom_id.label('bom_id'),
+                func.coalesce(func.sum(allocation_quantity_expr), 0).label('assigned_quantity'),
+                func.coalesce(
+                    func.sum(case((func.coalesce(InboundAllocation.status, 0) == 0, allocation_quantity_expr), else_=0)),
+                    0,
+                ).label('allocated_available_quantity'),
+                func.coalesce(
+                    func.sum(case((func.coalesce(InboundAllocation.status, 0) == 1, allocation_quantity_expr), else_=0)),
+                    0,
+                ).label('issued_quantity'),
+                func.coalesce(
+                    func.sum(case((func.coalesce(InboundAllocation.status, 0) == 2, allocation_quantity_expr), else_=0)),
+                    0,
+                ).label('consumed_quantity'),
+            )
+            .where(InboundAllocation.bom_id.is_not(None))
+            .group_by(InboundAllocation.bom_id)
+            .subquery()
+        )
+
+    @staticmethod
+    def _part_reservation_subquery():
+        active_reserved_expr = func.greatest(
+            0,
+            func.coalesce(WorkOrderMaterialReservation.reserved_quantity, 0)
+            - func.coalesce(WorkOrderMaterialReservation.released_quantity, 0),
+        )
+        return (
+            select(
+                WorkOrderMaterialReservation.mold_id.label('mold_id'),
+                WorkOrderMaterialReservation.part_id.label('part_id'),
+                WorkOrderMaterialReservation.material_id.label('material_id'),
+                func.coalesce(func.sum(active_reserved_expr), 0).label('reserved_quantity'),
+            )
+            .where(
+                WorkOrderMaterialReservation.is_deleted == 0,
+                WorkOrderMaterialReservation.reservation_status == 0,
+                WorkOrderMaterialReservation.mold_id.is_not(None),
+                WorkOrderMaterialReservation.part_id.is_not(None),
+            )
+            .group_by(
+                WorkOrderMaterialReservation.mold_id,
+                WorkOrderMaterialReservation.part_id,
+                WorkOrderMaterialReservation.material_id,
+            )
+            .subquery()
+        )
+
+    @staticmethod
+    def _mold_reservation_subquery():
+        active_reserved_expr = func.greatest(
+            0,
+            func.coalesce(WorkOrderMaterialReservation.reserved_quantity, 0)
+            - func.coalesce(WorkOrderMaterialReservation.released_quantity, 0),
+        )
+        return (
+            select(
+                WorkOrderMaterialReservation.mold_id.label('mold_id'),
+                WorkOrderMaterialReservation.material_id.label('material_id'),
+                func.coalesce(func.sum(active_reserved_expr), 0).label('reserved_quantity'),
+            )
+            .where(
+                WorkOrderMaterialReservation.is_deleted == 0,
+                WorkOrderMaterialReservation.reservation_status == 0,
+                WorkOrderMaterialReservation.mold_id.is_not(None),
+            )
+            .group_by(WorkOrderMaterialReservation.mold_id, WorkOrderMaterialReservation.material_id)
+            .subquery()
+        )
 
     @staticmethod
     def _allocated_quantity_expr():
@@ -185,9 +261,26 @@ class BomDao:
         material_name_expr = cls._material_name_expr()
         specification_expr = cls._specification_expr()
         unit_expr = cls._unit_expr()
-        stock_quantity_expr = cls._stock_quantity_expr()
-        allocated_quantity_expr = cls._allocated_quantity_expr()
-        shortage_quantity_expr = cls._shortage_quantity_expr(stock_quantity_expr)
+        total_stock_quantity_expr = cls._stock_quantity_expr()
+        allocation_summary_subquery = cls._allocation_summary_subquery()
+        part_reservation_subquery = cls._part_reservation_subquery()
+        mold_reservation_subquery = cls._mold_reservation_subquery()
+        assigned_quantity_expr = func.coalesce(allocation_summary_subquery.c.assigned_quantity, 0)
+        allocated_available_quantity_expr = func.coalesce(
+            allocation_summary_subquery.c.allocated_available_quantity, 0
+        )
+        issued_quantity_expr = func.coalesce(allocation_summary_subquery.c.issued_quantity, 0)
+        consumed_quantity_expr = func.coalesce(allocation_summary_subquery.c.consumed_quantity, 0)
+        reserved_quantity_expr = case(
+            (
+                Bom.part_id.is_not(None),
+                func.coalesce(part_reservation_subquery.c.reserved_quantity, 0),
+            ),
+            else_=func.coalesce(mold_reservation_subquery.c.reserved_quantity, 0),
+        )
+        available_quantity_expr = func.greatest(0, allocated_available_quantity_expr - reserved_quantity_expr)
+        unassigned_quantity_expr = func.greatest(0, total_stock_quantity_expr - allocated_available_quantity_expr)
+        shortage_quantity_expr = cls._shortage_quantity_expr(available_quantity_expr)
 
         query = (
             select(
@@ -201,13 +294,21 @@ class BomDao:
                 Part.part_name.label('part_name'),
                 Bom.material_id,
                 Material.material_no.label('material_no'),
+                Material.category.label('material_category'),
                 material_name_expr.label('material_name'),
                 specification_expr.label('specification'),
                 Bom.quantity,
                 unit_expr.label('unit'),
-                stock_quantity_expr.label('stock_quantity'),
+                total_stock_quantity_expr.label('stock_quantity'),
+                total_stock_quantity_expr.label('total_stock_quantity'),
+                assigned_quantity_expr.label('assigned_quantity'),
+                available_quantity_expr.label('available_quantity'),
+                unassigned_quantity_expr.label('unassigned_quantity'),
+                reserved_quantity_expr.label('reserved_quantity'),
+                issued_quantity_expr.label('issued_quantity'),
+                consumed_quantity_expr.label('consumed_quantity'),
                 shortage_quantity_expr.label('shortage_quantity'),
-                allocated_quantity_expr.label('allocated_quantity'),
+                assigned_quantity_expr.label('allocated_quantity'),
                 Bom.is_purchased,
                 Bom.purchase_id,
                 Bom.expected_date,
@@ -221,6 +322,22 @@ class BomDao:
             .outerjoin(Mold, cls._active_mold_join_condition())
             .outerjoin(Part, cls._active_part_join_condition())
             .outerjoin(Material, cls._active_material_join_condition())
+            .outerjoin(allocation_summary_subquery, allocation_summary_subquery.c.bom_id == Bom.id)
+            .outerjoin(
+                part_reservation_subquery,
+                and_(
+                    part_reservation_subquery.c.mold_id == Bom.mold_id,
+                    part_reservation_subquery.c.part_id == Bom.part_id,
+                    part_reservation_subquery.c.material_id == Bom.material_id,
+                ),
+            )
+            .outerjoin(
+                mold_reservation_subquery,
+                and_(
+                    mold_reservation_subquery.c.mold_id == Bom.mold_id,
+                    mold_reservation_subquery.c.material_id == Bom.material_id,
+                ),
+            )
             .where(cls._valid_bom_reference_condition(include_part=True))
         )
         if query_object is not None:
@@ -230,14 +347,22 @@ class BomDao:
     @staticmethod
     def _normalize_numeric_fields(item: dict[str, Any]) -> dict[str, Any]:
         item['quantity'] = item.get('quantity') if item.get('quantity') is not None else Decimal('0')
-
-        stock_key = 'stockQuantity' if 'stockQuantity' in item else 'stock_quantity'
-        shortage_key = 'shortageQuantity' if 'shortageQuantity' in item else 'shortage_quantity'
-        allocated_key = 'allocatedQuantity' if 'allocatedQuantity' in item else 'allocated_quantity'
-
-        item[stock_key] = item.get(stock_key) if item.get(stock_key) is not None else Decimal('0')
-        item[shortage_key] = item.get(shortage_key) if item.get(shortage_key) is not None else Decimal('0')
-        item[allocated_key] = item.get(allocated_key) if item.get(allocated_key) is not None else Decimal('0')
+        numeric_key_groups = [
+            ('stockQuantity', 'stock_quantity'),
+            ('totalStockQuantity', 'total_stock_quantity'),
+            ('assignedQuantity', 'assigned_quantity'),
+            ('availableQuantity', 'available_quantity'),
+            ('unassignedQuantity', 'unassigned_quantity'),
+            ('reservedQuantity', 'reserved_quantity'),
+            ('issuedQuantity', 'issued_quantity'),
+            ('consumedQuantity', 'consumed_quantity'),
+            ('shortageQuantity', 'shortage_quantity'),
+            ('allocatedQuantity', 'allocated_quantity'),
+        ]
+        for camel_key, snake_key in numeric_key_groups:
+            active_key = camel_key if camel_key in item else snake_key if snake_key in item else None
+            if active_key:
+                item[active_key] = item.get(active_key) if item.get(active_key) is not None else Decimal('0')
         return item
 
     @staticmethod
@@ -314,6 +439,13 @@ class BomDao:
         detail = dict(row)
         detail['quantity'] = detail.get('quantity') or Decimal('0')
         detail['stock_quantity'] = detail.get('stock_quantity') or Decimal('0')
+        detail['total_stock_quantity'] = detail.get('total_stock_quantity') or Decimal('0')
+        detail['assigned_quantity'] = detail.get('assigned_quantity') or Decimal('0')
+        detail['available_quantity'] = detail.get('available_quantity') or Decimal('0')
+        detail['unassigned_quantity'] = detail.get('unassigned_quantity') or Decimal('0')
+        detail['reserved_quantity'] = detail.get('reserved_quantity') or Decimal('0')
+        detail['issued_quantity'] = detail.get('issued_quantity') or Decimal('0')
+        detail['consumed_quantity'] = detail.get('consumed_quantity') or Decimal('0')
         detail['shortage_quantity'] = detail.get('shortage_quantity') or Decimal('0')
         detail['allocated_quantity'] = detail.get('allocated_quantity') or Decimal('0')
         return CamelCaseUtil.transform_result(detail)
@@ -436,48 +568,48 @@ class BomDao:
     async def get_mold_summary_report(
         cls, db: AsyncSession, query_object: BomReportQueryModel
     ) -> list[dict[str, Any]]:
-        material_name_expr = cls._material_name_expr()
-        specification_expr = cls._specification_expr()
-        unit_expr = cls._unit_expr()
-        stock_quantity_expr = cls._stock_quantity_expr()
-        allocated_quantity_expr = cls._allocated_quantity_expr()
-        quantity_sum_expr = func.coalesce(func.sum(Bom.quantity), 0)
-        shortage_quantity_expr = cls._base_shortage_quantity_expr(quantity_sum_expr, stock_quantity_expr)
+        detail_subquery = cls._build_detail_query(query_object).subquery()
+        quantity_sum_expr = func.coalesce(func.sum(detail_subquery.c.quantity), 0)
+        total_stock_quantity_expr = func.max(func.coalesce(detail_subquery.c.total_stock_quantity, 0))
+        assigned_quantity_expr = func.coalesce(func.sum(detail_subquery.c.assigned_quantity), 0)
+        available_quantity_expr = func.coalesce(func.sum(detail_subquery.c.available_quantity), 0)
+        reserved_quantity_expr = func.coalesce(func.sum(detail_subquery.c.reserved_quantity), 0)
+        unassigned_quantity_expr = func.greatest(0, total_stock_quantity_expr - available_quantity_expr - reserved_quantity_expr)
+        shortage_quantity_expr = func.coalesce(func.sum(detail_subquery.c.shortage_quantity), 0)
 
         query = (
             select(
-                Bom.mold_id,
-                Mold.mold_name.label('mold_name'),
-                Bom.material_id,
-                Material.material_no.label('material_no'),
-                Material.category.label('material_category'),
-                material_name_expr.label('material_name'),
-                specification_expr.label('specification'),
-                unit_expr.label('unit'),
-                func.count(Bom.id).label('bom_count'),
+                detail_subquery.c.mold_id,
+                detail_subquery.c.mold_name,
+                detail_subquery.c.material_id,
+                func.max(detail_subquery.c.material_no).label('material_no'),
+                func.max(detail_subquery.c.material_category).label('material_category'),
+                detail_subquery.c.material_name,
+                detail_subquery.c.specification,
+                detail_subquery.c.unit,
+                func.count(detail_subquery.c.id).label('bom_count'),
                 quantity_sum_expr.label('total_quantity'),
-                stock_quantity_expr.label('stock_quantity'),
+                total_stock_quantity_expr.label('stock_quantity'),
+                total_stock_quantity_expr.label('total_stock_quantity'),
+                assigned_quantity_expr.label('assigned_quantity'),
+                available_quantity_expr.label('available_quantity'),
+                unassigned_quantity_expr.label('unassigned_quantity'),
+                reserved_quantity_expr.label('reserved_quantity'),
                 shortage_quantity_expr.label('shortage_quantity'),
-                func.coalesce(func.sum(allocated_quantity_expr), 0).label('allocated_quantity'),
-                func.max(Bom.is_purchased).label('is_purchased'),
-                func.max(Bom.expected_date).label('expected_date'),
+                assigned_quantity_expr.label('allocated_quantity'),
+                func.max(detail_subquery.c.is_purchased).label('is_purchased'),
+                func.max(detail_subquery.c.expected_date).label('expected_date'),
             )
-            .outerjoin(Mold, cls._active_mold_join_condition())
-            .outerjoin(Material, cls._active_material_join_condition())
-            .where(cls._valid_bom_reference_condition())
+            .select_from(detail_subquery)
         )
-        query = cls._apply_common_filters(query, query_object, material_name_expr)
         query = query.group_by(
-            Bom.mold_id,
-            Mold.mold_name,
-            Bom.material_id,
-            Material.material_no,
-            Material.category,
-            material_name_expr,
-            specification_expr,
-            unit_expr,
-            stock_quantity_expr,
-        ).order_by(Mold.mold_name.asc(), material_name_expr.asc())
+            detail_subquery.c.mold_id,
+            detail_subquery.c.mold_name,
+            detail_subquery.c.material_id,
+            detail_subquery.c.material_name,
+            detail_subquery.c.specification,
+            detail_subquery.c.unit,
+        ).order_by(detail_subquery.c.mold_name.asc(), detail_subquery.c.material_name.asc())
 
         result = await db.execute(query)
         rows = [dict(row) for row in result.mappings().all()]
@@ -487,41 +619,44 @@ class BomDao:
     async def get_material_summary_report(
         cls, db: AsyncSession, query_object: BomReportQueryModel
     ) -> list[dict[str, Any]]:
-        material_name_expr = cls._material_name_expr()
-        specification_expr = cls._specification_expr()
-        unit_expr = cls._unit_expr()
-        stock_quantity_expr = cls._stock_quantity_expr()
-        allocated_quantity_expr = cls._allocated_quantity_expr()
-        quantity_sum_expr = func.coalesce(func.sum(Bom.quantity), 0)
-        shortage_quantity_expr = cls._base_shortage_quantity_expr(quantity_sum_expr, stock_quantity_expr)
+        detail_subquery = cls._build_detail_query(query_object).subquery()
+        quantity_sum_expr = func.coalesce(func.sum(detail_subquery.c.quantity), 0)
+        total_stock_quantity_expr = func.max(func.coalesce(detail_subquery.c.total_stock_quantity, 0))
+        assigned_quantity_expr = func.coalesce(func.sum(detail_subquery.c.assigned_quantity), 0)
+        available_quantity_expr = func.coalesce(func.sum(detail_subquery.c.available_quantity), 0)
+        reserved_quantity_expr = func.coalesce(func.sum(detail_subquery.c.reserved_quantity), 0)
+        unassigned_quantity_expr = func.greatest(0, total_stock_quantity_expr - available_quantity_expr - reserved_quantity_expr)
+        shortage_quantity_expr = func.coalesce(func.sum(detail_subquery.c.shortage_quantity), 0)
 
         query = (
             select(
-                func.max(Bom.material_id).label('material_id'),
-                func.max(Material.material_no).label('material_no'),
-                func.max(Material.category).label('material_category'),
-                material_name_expr.label('material_name'),
-                specification_expr.label('specification'),
-                unit_expr.label('unit'),
-                func.count(Bom.id).label('bom_count'),
-                func.count(func.distinct(Bom.mold_id)).label('mold_count'),
+                func.max(detail_subquery.c.material_id).label('material_id'),
+                func.max(detail_subquery.c.material_no).label('material_no'),
+                func.max(detail_subquery.c.material_category).label('material_category'),
+                detail_subquery.c.material_name,
+                detail_subquery.c.specification,
+                detail_subquery.c.unit,
+                func.count(detail_subquery.c.id).label('bom_count'),
+                func.count(func.distinct(detail_subquery.c.mold_id)).label('mold_count'),
                 quantity_sum_expr.label('total_quantity'),
-                func.max(stock_quantity_expr).label('stock_quantity'),
-                cls._base_shortage_quantity_expr(quantity_sum_expr, func.max(stock_quantity_expr)).label('shortage_quantity'),
-                func.coalesce(func.sum(allocated_quantity_expr), 0).label('allocated_quantity'),
-                func.max(Bom.is_purchased).label('is_purchased'),
-                func.max(Bom.expected_date).label('expected_date'),
+                total_stock_quantity_expr.label('stock_quantity'),
+                total_stock_quantity_expr.label('total_stock_quantity'),
+                assigned_quantity_expr.label('assigned_quantity'),
+                available_quantity_expr.label('available_quantity'),
+                unassigned_quantity_expr.label('unassigned_quantity'),
+                reserved_quantity_expr.label('reserved_quantity'),
+                shortage_quantity_expr.label('shortage_quantity'),
+                assigned_quantity_expr.label('allocated_quantity'),
+                func.max(detail_subquery.c.is_purchased).label('is_purchased'),
+                func.max(detail_subquery.c.expected_date).label('expected_date'),
             )
-            .outerjoin(Mold, cls._active_mold_join_condition())
-            .outerjoin(Material, cls._active_material_join_condition())
-            .where(cls._valid_bom_reference_condition())
+            .select_from(detail_subquery)
         )
-        query = cls._apply_common_filters(query, query_object, material_name_expr)
         query = query.group_by(
-            material_name_expr,
-            specification_expr,
-            unit_expr,
-        ).order_by(material_name_expr.asc())
+            detail_subquery.c.material_name,
+            detail_subquery.c.specification,
+            detail_subquery.c.unit,
+        ).order_by(detail_subquery.c.material_name.asc())
 
         result = await db.execute(query)
         rows = [dict(row) for row in result.mappings().all()]
@@ -539,9 +674,24 @@ class BomDao:
         material_name_expr = cls._material_name_expr()
         specification_expr = cls._specification_expr()
         unit_expr = cls._unit_expr()
-        stock_quantity_expr = cls._stock_quantity_expr()
-        shortage_quantity_expr = cls._shortage_quantity_expr(stock_quantity_expr)
-        allocated_quantity_expr = cls._allocated_quantity_expr()
+        total_stock_quantity_expr = cls._stock_quantity_expr()
+        allocation_summary_subquery = cls._allocation_summary_subquery()
+        part_reservation_subquery = cls._part_reservation_subquery()
+        mold_reservation_subquery = cls._mold_reservation_subquery()
+        assigned_quantity_expr = func.coalesce(allocation_summary_subquery.c.assigned_quantity, 0)
+        allocated_available_quantity_expr = func.coalesce(
+            allocation_summary_subquery.c.allocated_available_quantity, 0
+        )
+        reserved_quantity_expr = case(
+            (
+                Bom.part_id.is_not(None),
+                func.coalesce(part_reservation_subquery.c.reserved_quantity, 0),
+            ),
+            else_=func.coalesce(mold_reservation_subquery.c.reserved_quantity, 0),
+        )
+        available_quantity_expr = func.greatest(0, allocated_available_quantity_expr - reserved_quantity_expr)
+        unassigned_quantity_expr = func.greatest(0, total_stock_quantity_expr - allocated_available_quantity_expr)
+        shortage_quantity_expr = cls._shortage_quantity_expr(available_quantity_expr)
         supplier_in_transit_expr = func.greatest(
             0,
             func.coalesce(supplier_delivery_subquery.c.supplier_delivery_quantity, 0)
@@ -590,9 +740,14 @@ class BomDao:
                 specification_expr.label('specification'),
                 unit_expr.label('unit'),
                 Bom.quantity.label('required_quantity'),
-                stock_quantity_expr.label('stock_quantity'),
+                total_stock_quantity_expr.label('stock_quantity'),
+                total_stock_quantity_expr.label('total_stock_quantity'),
+                assigned_quantity_expr.label('assigned_quantity'),
+                available_quantity_expr.label('available_quantity'),
+                unassigned_quantity_expr.label('unassigned_quantity'),
+                reserved_quantity_expr.label('reserved_quantity'),
                 shortage_quantity_expr.label('shortage_quantity'),
-                allocated_quantity_expr.label('allocated_quantity'),
+                assigned_quantity_expr.label('allocated_quantity'),
                 func.coalesce(request_subquery.c.requested_quantity, 0).label('requested_quantity'),
                 func.coalesce(order_subquery.c.ordered_quantity, 0).label('ordered_quantity'),
                 latest_expected_expr.label('latest_expected_date'),
@@ -613,6 +768,22 @@ class BomDao:
             .outerjoin(Mold, cls._active_mold_join_condition())
             .outerjoin(Part, cls._active_part_join_condition())
             .outerjoin(Material, cls._active_material_join_condition())
+            .outerjoin(allocation_summary_subquery, allocation_summary_subquery.c.bom_id == Bom.id)
+            .outerjoin(
+                part_reservation_subquery,
+                and_(
+                    part_reservation_subquery.c.mold_id == Bom.mold_id,
+                    part_reservation_subquery.c.part_id == Bom.part_id,
+                    part_reservation_subquery.c.material_id == Bom.material_id,
+                ),
+            )
+            .outerjoin(
+                mold_reservation_subquery,
+                and_(
+                    mold_reservation_subquery.c.mold_id == Bom.mold_id,
+                    mold_reservation_subquery.c.material_id == Bom.material_id,
+                ),
+            )
             .outerjoin(request_subquery, request_subquery.c.bom_id == Bom.id)
             .outerjoin(order_subquery, order_subquery.c.bom_id == Bom.id)
             .outerjoin(inbound_subquery, inbound_subquery.c.bom_id == Bom.id)

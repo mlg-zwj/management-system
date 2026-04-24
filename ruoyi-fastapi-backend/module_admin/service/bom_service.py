@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -10,8 +10,12 @@ from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel, DeleteBomModel
+from module_admin.entity.vo.material_vo import MaterialModel
+from module_admin.service.material_service import MaterialService
 
 
 class BomService:
@@ -26,6 +30,60 @@ class BomService:
         if isinstance(value, Decimal):
             return value
         return Decimal(str(value))
+
+    @staticmethod
+    def _clean_text(value) -> str | None:
+        text = str(value or '').strip()
+        return text or None
+
+    @classmethod
+    async def _ensure_material_for_bom(cls, db: AsyncSession, bom: BomModel) -> None:
+        if bom.material_id:
+            return
+
+        material_no = cls._clean_text(bom.material_no) or cls._clean_text(bom.bom_no)
+        material_name = cls._clean_text(bom.material_name)
+        specification = cls._clean_text(bom.specification)
+        unit = cls._clean_text(bom.unit)
+
+        if not material_no:
+            raise ServiceException(message='物料编号不能为空')
+
+        existing_material = await MaterialDao.get_by_no(db, material_no)
+        if existing_material and int(getattr(existing_material, 'is_deleted', 0) or 0) == 0:
+            bom.material_id = int(existing_material.id)
+            bom.material_no = getattr(existing_material, 'material_no', None)
+            return
+
+        if not material_name:
+            raise ServiceException(message='新建物料时物料名称不能为空')
+        if not unit:
+            raise ServiceException(message='新建物料时单位不能为空')
+
+        normalized_material = await MaterialService.prepare_model_for_create(
+            db,
+            MaterialModel(
+                material_no=material_no,
+                material_name=material_name,
+                material_category=MaterialService.MATERIAL_CATEGORY_HARDWARE,
+                category=MaterialService.label_material_category(MaterialService.MATERIAL_CATEGORY_HARDWARE),
+                material_type=MaterialService.MATERIAL_TYPE_STANDARD,
+                inventory_mode=MaterialService.INVENTORY_MODE_BY_MATERIAL,
+                ownership_mode=MaterialService.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND,
+                is_standard=1,
+                mold_id=bom.mold_id,
+                part_id=bom.part_id,
+                specification=specification,
+                unit=unit,
+                stock_quantity=Decimal('0'),
+                safety_stock=Decimal('0'),
+                remark=cls._clean_text(bom.remark),
+                created_by=bom.created_by or bom.updated_by,
+            ),
+        )
+        created_material = await MaterialDao.add(db, normalized_material)
+        bom.material_id = int(created_material.id)
+        bom.material_no = created_material.material_no
 
     @classmethod
     async def sync_bom_shortage_by_bom_ids(
@@ -61,19 +119,124 @@ class BomService:
             for material_id, stock_quantity in material_rows
             if material_id is not None
         }
+        bom_ids = [int(bom.id) for bom in bom_list if bom.id is not None]
+        allocation_rows = (
+            await db.execute(
+                select(
+                    InboundAllocation.bom_id,
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (func.coalesce(InboundAllocation.status, 0) == 0, InboundAllocation.allocated_quantity),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ).label('available_quantity'),
+                )
+                .where(InboundAllocation.bom_id.in_(bom_ids))
+                .group_by(InboundAllocation.bom_id)
+            )
+        ).all()
+        available_quantity_map = {
+            int(bom_id): cls._to_decimal(available_quantity)
+            for bom_id, available_quantity in allocation_rows
+            if bom_id is not None
+        }
+        part_reservation_rows = (
+            await db.execute(
+                select(
+                    WorkOrderMaterialReservation.mold_id,
+                    WorkOrderMaterialReservation.part_id,
+                    WorkOrderMaterialReservation.material_id,
+                    func.coalesce(
+                        func.sum(
+                            func.greatest(
+                                0,
+                                func.coalesce(WorkOrderMaterialReservation.reserved_quantity, 0)
+                                - func.coalesce(WorkOrderMaterialReservation.released_quantity, 0),
+                            )
+                        ),
+                        0,
+                    ).label('reserved_quantity'),
+                )
+                .where(
+                    WorkOrderMaterialReservation.is_deleted == 0,
+                    WorkOrderMaterialReservation.reservation_status == 0,
+                    WorkOrderMaterialReservation.mold_id.is_not(None),
+                    WorkOrderMaterialReservation.part_id.is_not(None),
+                    WorkOrderMaterialReservation.material_id.in_(valid_material_ids),
+                )
+                .group_by(
+                    WorkOrderMaterialReservation.mold_id,
+                    WorkOrderMaterialReservation.part_id,
+                    WorkOrderMaterialReservation.material_id,
+                )
+            )
+        ).all()
+        part_reservation_map = {
+            (int(mold_id), int(part_id), int(material_id)): cls._to_decimal(reserved_quantity)
+            for mold_id, part_id, material_id, reserved_quantity in part_reservation_rows
+            if mold_id is not None and part_id is not None and material_id is not None
+        }
+        mold_reservation_rows = (
+            await db.execute(
+                select(
+                    WorkOrderMaterialReservation.mold_id,
+                    WorkOrderMaterialReservation.material_id,
+                    func.coalesce(
+                        func.sum(
+                            func.greatest(
+                                0,
+                                func.coalesce(WorkOrderMaterialReservation.reserved_quantity, 0)
+                                - func.coalesce(WorkOrderMaterialReservation.released_quantity, 0),
+                            )
+                        ),
+                        0,
+                    ).label('reserved_quantity'),
+                )
+                .where(
+                    WorkOrderMaterialReservation.is_deleted == 0,
+                    WorkOrderMaterialReservation.reservation_status == 0,
+                    WorkOrderMaterialReservation.mold_id.is_not(None),
+                    WorkOrderMaterialReservation.material_id.in_(valid_material_ids),
+                )
+                .group_by(
+                    WorkOrderMaterialReservation.mold_id,
+                    WorkOrderMaterialReservation.material_id,
+                )
+            )
+        ).all()
+        mold_reservation_map = {
+            (int(mold_id), int(material_id)): cls._to_decimal(reserved_quantity)
+            for mold_id, material_id, reserved_quantity in mold_reservation_rows
+            if mold_id is not None and material_id is not None
+        }
 
         affected_mold_ids: set[int] = set()
         now = datetime.now()
 
         for bom in bom_list:
-            if bom.material_id is None:
+            if bom.material_id is None or bom.id is None:
                 continue
             material_id = int(bom.material_id)
             stock_quantity = material_stock_map.get(material_id, Decimal('0'))
+            available_quantity = available_quantity_map.get(int(bom.id), Decimal('0'))
+            reserved_quantity = Decimal('0')
+            if bom.mold_id is not None:
+                mold_id = int(bom.mold_id)
+                if bom.part_id is not None:
+                    reserved_quantity = part_reservation_map.get(
+                        (mold_id, int(bom.part_id), material_id),
+                        Decimal('0'),
+                    )
+                else:
+                    reserved_quantity = mold_reservation_map.get((mold_id, material_id), Decimal('0'))
+            net_available_quantity = max(Decimal('0'), available_quantity - reserved_quantity)
             quantity = cls._to_decimal(bom.quantity)
 
             bom.stock_quantity = stock_quantity
-            bom.shortage_quantity = max(Decimal('0'), quantity - stock_quantity)
+            bom.shortage_quantity = max(Decimal('0'), quantity - net_available_quantity)
             bom.updated_at = now
             if updated_by is not None:
                 bom.updated_by = updated_by
@@ -139,14 +302,24 @@ class BomService:
             or row.get('total_quantity')
             or row.get('quantity')
         )
+        total_stock_quantity = cls._to_decimal(
+            row.get('totalStockQuantity')
+            or row.get('total_stock_quantity')
+            or row.get('stockQuantity')
+            or row.get('stock_quantity')
+        )
+        available_quantity = cls._to_decimal(row.get('availableQuantity') or row.get('available_quantity'))
         requested_quantity = cls._to_decimal(row.get('requestedQuantity') or row.get('requested_quantity'))
         ordered_quantity = cls._to_decimal(row.get('orderedQuantity') or row.get('ordered_quantity'))
         inbound_quantity = cls._to_decimal(row.get('inboundQuantity') or row.get('inbound_quantity'))
         is_purchased = int(row.get('isPurchased') or row.get('is_purchased') or 0)
+        stock_gap_quantity = max(Decimal('0'), required_quantity - total_stock_quantity)
 
         if shortage_quantity <= 0:
             return '库存充足'
-        if required_quantity > 0 and inbound_quantity >= required_quantity:
+        if stock_gap_quantity <= 0 and available_quantity < required_quantity:
+            return '待分配'
+        if stock_gap_quantity > 0 and inbound_quantity >= stock_gap_quantity:
             return '已满足'
         if inbound_quantity > 0:
             return '部分到货'
@@ -187,9 +360,22 @@ class BomService:
 
     @classmethod
     def _resolve_pending_purchase_quantity(cls, row: dict) -> Decimal:
-        shortage_quantity = cls._to_decimal(row.get('shortageQuantity') or row.get('shortage_quantity'))
+        required_quantity = cls._to_decimal(
+            row.get('requiredQuantity')
+            or row.get('required_quantity')
+            or row.get('totalQuantity')
+            or row.get('total_quantity')
+            or row.get('quantity')
+        )
+        total_stock_quantity = cls._to_decimal(
+            row.get('totalStockQuantity')
+            or row.get('total_stock_quantity')
+            or row.get('stockQuantity')
+            or row.get('stock_quantity')
+        )
+        stock_gap_quantity = max(Decimal('0'), required_quantity - total_stock_quantity)
         open_purchase_quantity = cls._resolve_open_purchase_quantity(row)
-        return max(Decimal('0'), shortage_quantity - open_purchase_quantity)
+        return max(Decimal('0'), stock_gap_quantity - open_purchase_quantity)
 
     @classmethod
     def _decorate_purchase_status(cls, rows: list[dict]) -> list[dict]:
@@ -242,7 +428,48 @@ class BomService:
         bom.specification = material.specification
         bom.unit = material.unit
         bom.stock_quantity = material.stock_quantity or Decimal('0')
-        bom.shortage_quantity = max(Decimal('0'), cls._to_decimal(bom.quantity) - cls._to_decimal(bom.stock_quantity))
+        bom.shortage_quantity = max(Decimal('0'), cls._to_decimal(bom.quantity))
+        bom.allocated_quantity = bom.allocated_quantity or Decimal('0')
+
+    @classmethod
+    async def _validate_and_prepare_bom(
+        cls, db: AsyncSession, bom: BomModel, exclude_id: int | None = None
+    ) -> None:
+        if not bom.mold_id:
+            raise ServiceException(message='关联模具不能为空')
+        if cls._to_decimal(bom.quantity) <= 0:
+            raise ServiceException(message='需求数量必须大于0')
+
+        mold = await MoldDao.get_mold_by_id(db, bom.mold_id)
+        if not mold:
+            raise ServiceException(message='关联模具不存在')
+
+        if bom.part_id:
+            part = await PartDao.get_part_by_id(db, bom.part_id)
+            if not part:
+                raise ServiceException(message='关联零件不存在')
+            if part.mold_id != bom.mold_id:
+                raise ServiceException(message='关联零件不属于当前模具')
+
+        await cls._ensure_material_for_bom(db, bom)
+        if not bom.material_id:
+            raise ServiceException(message='关联物料不能为空')
+
+        material = await MaterialDao.get_by_id(db, bom.material_id)
+        if not material:
+            raise ServiceException(message='关联物料不存在')
+
+        duplicate = await BomDao.get_bom_by_unique_key(db, bom.mold_id, bom.part_id, bom.material_id, exclude_id)
+        if duplicate:
+            raise ServiceException(message='当前模具/零件下已存在相同物料的BOM记录')
+
+        bom.material_no = material.material_no
+        bom.bom_no = material.material_no
+        bom.material_name = material.material_name
+        bom.specification = material.specification
+        bom.unit = material.unit
+        bom.stock_quantity = material.stock_quantity or Decimal('0')
+        bom.shortage_quantity = max(Decimal('0'), cls._to_decimal(bom.quantity))
         bom.allocated_quantity = bom.allocated_quantity or Decimal('0')
 
     @classmethod
@@ -363,12 +590,14 @@ class BomService:
         rows = await cls.get_bom_purchase_progress_report_services(db, query_object)
         pending_rows = []
         for row in rows:
-            shortage_quantity = cls._to_decimal(row.get('shortageQuantity') or row.get('shortage_quantity'))
-            if shortage_quantity <= 0:
+            pending_purchase_quantity = cls._to_decimal(
+                row.get('pendingPurchaseQuantity') or row.get('pending_purchase_quantity')
+            )
+            if pending_purchase_quantity <= 0:
                 continue
             purchase_status = row.get('purchaseStatus')
             if query_object.purchase_status and query_object.purchase_status != purchase_status:
                 continue
-            row['pendingPurchaseQuantity'] = shortage_quantity
+            row['pendingPurchaseQuantity'] = pending_purchase_quantity
             pending_rows.append(row)
         return pending_rows

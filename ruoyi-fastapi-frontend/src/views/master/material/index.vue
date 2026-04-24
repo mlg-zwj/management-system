@@ -86,42 +86,66 @@
       :data="pagedRows"
       @selection-change="handleSelectionChange"
     >
-      <el-table-column type="selection" width="55" align="center" :selectable="selectableRow" />
-      <el-table-column key="material-mold-column" label="模具编号" align="center" min-width="150" show-overflow-tooltip>
+      <el-table-column type="selection" width="42" align="center" :selectable="selectableRow" />
+      <el-table-column key="material-no-column" label="物料编号" align="center" prop="materialNo" min-width="120" show-overflow-tooltip />
+      <el-table-column key="material-mold-column" label="模具编号" align="center" min-width="104" show-overflow-tooltip>
         <template #default="scope">
           <span>{{ scope.row.moldName || scope.row.moldNo || "-" }}</span>
         </template>
       </el-table-column>
-      <el-table-column key="material-part-code-column" label="零件编号" align="center" prop="boardPartCode" min-width="140" show-overflow-tooltip />
-      <el-table-column key="material-part-name-column" label="零件名称" align="center" prop="boardPartName" min-width="160" show-overflow-tooltip />
-      <el-table-column key="material-category-column" label="物料种类" align="center" prop="materialCategoryLabel" width="110" />
-      <el-table-column key="material-demand-type-column" label="需求类型" align="center" min-width="110">
+      <el-table-column key="material-part-code-column" label="零件编号" align="center" min-width="118" show-overflow-tooltip>
+        <template #default="scope">
+          <div class="material-manage-table__part-cell">
+            <span>{{ scope.row.boardPartCode || "-" }}</span>
+            <span v-if="isSharedFollowerRow(scope.row)" class="material-manage-table__shared-hint">
+              共料于 {{ getSharedBoardPartCode(scope.row) || "-" }}
+            </span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column key="material-part-name-column" label="零件名称" align="center" min-width="120" show-overflow-tooltip>
+        <template #default="scope">
+          <div class="material-manage-table__part-cell">
+            <span>{{ scope.row.boardPartName || "-" }}</span>
+            <span v-if="isSharedFollowerRow(scope.row)" class="material-manage-table__shared-hint">
+              使用共料板
+            </span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column key="material-category-column" label="物料种类" align="center" prop="materialCategoryLabel" width="96" />
+      <el-table-column key="material-demand-type-column" label="需求类型" align="center" width="96">
         <template #default="scope">
           <span :class="['demand-type-badge', demandTypeBadgeClass(scope.row)]">
             {{ demandTypeBadgeLabel(scope.row) }}
           </span>
         </template>
       </el-table-column>
-      <el-table-column label="物料/材质" align="center" min-width="180" show-overflow-tooltip>
+      <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="96" />
+      <el-table-column label="物料/材质" align="center" min-width="112" show-overflow-tooltip>
         <template #default="scope">
           <div class="material-manage-table__material-cell">
             <span class="material-manage-table__material-name">{{ scope.row.materialName || scope.row.materialNo || "-" }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="规格/尺寸" align="center" prop="specificationDisplay" min-width="180" show-overflow-tooltip />
-      <el-table-column label="数量" align="center" width="90">
+      <el-table-column label="规格/尺寸" align="center" min-width="140" show-overflow-tooltip>
         <template #default="scope">
-          <span>{{ scope.row.quantityText ?? "-" }}</span>
+          <span>{{ isSharedFollowerRow(scope.row) ? "-" : scope.row.specificationDisplay }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="单位" align="center" prop="unit" width="80" />
-      <el-table-column label="创建时间" align="center" prop="createdAt" width="170">
+      <el-table-column label="库存数量" align="center" width="90">
+        <template #default="scope">
+          <span>{{ isSharedFollowerRow(scope.row) ? "-" : (scope.row.stockQuantity ?? 0) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="单位" align="center" prop="unit" width="60" />
+      <el-table-column label="创建时间" align="center" prop="createdAt" width="150">
         <template #default="scope">
           {{ formatDateTime(scope.row.createdAt) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="190" fixed="right">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width material-table__action-column" width="132">
         <template #default="scope">
           <template v-if="scope.row.rowType === 'material'">
             <el-tooltip content="修改" placement="top">
@@ -210,6 +234,20 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
+            <el-form-item label="归属方式" prop="ownershipMode">
+              <el-select v-model="form.ownershipMode" placeholder="请选择归属方式" style="width: 100%" @change="handleOwnershipModeChange">
+                <el-option
+                  v-for="item in ownershipModeOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="24">
             <el-form-item label="尺寸管控" prop="dimensionControlMode">
               <el-select v-model="form.dimensionControlMode" placeholder="请选择尺寸管控模式" style="width: 100%">
                 <el-option
@@ -217,6 +255,46 @@
                   :key="item.value"
                   :label="item.label"
                   :value="item.value"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="绑定模具" prop="moldId">
+              <el-select
+                v-model="form.moldId"
+                placeholder="请选择模具"
+                clearable
+                filterable
+                style="width: 100%"
+                @change="handleFormMoldChange"
+              >
+                <el-option
+                  v-for="item in moldOptions"
+                  :key="item.id"
+                  :label="item.moldNo || item.moldName"
+                  :value="item.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="绑定零件" prop="partId">
+              <el-select
+                v-model="form.partId"
+                placeholder="请选择零件"
+                clearable
+                filterable
+                :disabled="!form.moldId"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="item in currentPartOptions"
+                  :key="item.id"
+                  :label="item.partNo ? `${item.partNo}${item.partName ? ` / ${item.partName}` : ''}` : item.partName"
+                  :value="item.id"
                 />
               </el-select>
             </el-form-item>
@@ -521,7 +599,7 @@ import {
   updateMaterialSupplier,
 } from "@/api/master/material";
 import { listMold } from "@/api/system/mold";
-import { getPart, listPart } from "@/api/system/part";
+import { listPart } from "@/api/system/part";
 import {
   addMaterialRequirement,
   delMaterialRequirement,
@@ -534,16 +612,19 @@ import {
   INVENTORY_MODE_OPTIONS,
   MATERIAL_CATEGORY_OPTIONS,
   MATERIAL_TYPE_OPTIONS,
+  OWNERSHIP_MODE_OPTIONS,
   REQUIREMENT_SCOPE_OPTIONS,
   labelDimensionControlMode,
   labelInventoryMode,
   labelMaterialCategory,
   labelMaterialType,
+  labelOwnershipMode,
   labelRequirementScope,
   normalizeDimensionControlMode,
   normalizeInventoryMode,
   normalizeMaterialCategory,
   normalizeMaterialType,
+  normalizeOwnershipMode,
 } from "@/utils/materialMeta";
 
 const queryRef = ref();
@@ -575,6 +656,7 @@ const currentPartOptions = ref([]);
 const materialTypeOptions = MATERIAL_TYPE_OPTIONS;
 const materialCategoryOptions = MATERIAL_CATEGORY_OPTIONS;
 const inventoryModeOptions = INVENTORY_MODE_OPTIONS;
+const ownershipModeOptions = OWNERSHIP_MODE_OPTIONS;
 const dimensionControlModeOptions = DIMENSION_CONTROL_MODE_OPTIONS;
 const requirementScopeOptions = REQUIREMENT_SCOPE_OPTIONS;
 const demandTypeOptions = [{ label: "标准需求", value: "standard" }, ...REQUIREMENT_SCOPE_OPTIONS];
@@ -586,6 +668,7 @@ const queryParams = ref({
   moldKeyword: undefined,
   boardPartCode: undefined,
   materialCategory: undefined,
+  ownershipMode: undefined,
   materialKeyword: undefined,
 });
 
@@ -598,7 +681,10 @@ function newForm() {
     materialCategory: "hardware_standard",
     materialType: "standard",
     inventoryMode: "by_material",
+    ownershipMode: "allocate_after_inbound",
     isStandard: 1,
+    moldId: undefined,
+    partId: undefined,
     dimensionControlMode: "none",
     density: undefined,
     specification: undefined,
@@ -674,6 +760,7 @@ const rules = {
   materialCategory: [{ required: true, message: "请选择物料分类", trigger: "change" }],
   materialType: [{ required: true, message: "请选择物料类型", trigger: "change" }],
   inventoryMode: [{ required: true, message: "请选择库存模式", trigger: "change" }],
+  ownershipMode: [{ required: true, message: "请选择归属方式", trigger: "change" }],
   unit: [{ required: true, message: "请选择单位", trigger: "change" }],
 };
 
@@ -724,14 +811,38 @@ function formatQuantityText(value) {
   return value;
 }
 
+function parseInventoryIdentityKey(value) {
+  const text = String(value || "").trim();
+  if (!text) {
+    return {};
+  }
+  const [materialName, scopeType, sharedGroupCode, boardPartCode, length, width, height] = text.split("|");
+  return {
+    materialName: materialName && materialName !== "-" ? materialName : "",
+    scopeType: scopeType && scopeType !== "-" ? scopeType : "",
+    sharedGroupCode: sharedGroupCode && sharedGroupCode !== "-" ? sharedGroupCode : "",
+    boardPartCode: boardPartCode && boardPartCode !== "-" ? boardPartCode : "",
+    length: length && length !== "-" ? length : "",
+    width: width && width !== "-" ? width : "",
+    height: height && height !== "-" ? height : "",
+  };
+}
+
+function normalizeCodeText(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
 function normalizeMaterial(source = {}) {
   const materialCategory = normalizeMaterialCategory(source.materialCategory ?? source.material_category ?? source.category);
   const materialType = normalizeMaterialType(source.materialType ?? source.material_type, materialCategory);
   const inventoryMode = normalizeInventoryMode(source.inventoryMode ?? source.inventory_mode, materialCategory);
+  const ownershipMode = normalizeOwnershipMode(source.ownershipMode ?? source.ownership_mode, materialCategory);
   const dimensionControlMode = normalizeDimensionControlMode(
     source.dimensionControlMode ?? source.dimension_control_mode,
     materialCategory
   );
+  const inventoryIdentityKey = source.inventoryIdentityKey ?? source.inventory_identity_key ?? "";
+  const parsedIdentity = parseInventoryIdentityKey(inventoryIdentityKey);
   return {
     rowType: "material",
     rowTypeLabel: "标准物料",
@@ -745,7 +856,11 @@ function normalizeMaterial(source = {}) {
     materialTypeLabel: labelMaterialType(materialType),
     inventoryMode,
     inventoryModeLabel: labelInventoryMode(inventoryMode),
+    ownershipMode,
+    ownershipModeLabel: labelOwnershipMode(ownershipMode, materialCategory),
     isStandard: Number(source.isStandard ?? source.is_standard ?? (materialType === "custom" ? 0 : 1)),
+    moldId: toNumber(source.moldId ?? source.mold_id),
+    partId: toNumber(source.partId ?? source.part_id),
     dimensionControlMode,
     dimensionControlModeLabel: labelDimensionControlMode(dimensionControlMode),
     density: source.density,
@@ -758,15 +873,16 @@ function normalizeMaterial(source = {}) {
     safetyStock: toNumber(source.safetyStock ?? source.safety_stock, 0),
     supplierId: toNumber(source.supplierId ?? source.supplier_id),
     supplierName: source.supplierName ?? source.supplier_name,
-    scopeType: undefined,
+    scopeType: source.scopeType ?? source.scope_type ?? parsedIdentity.scopeType ?? undefined,
     scopeTypeLabel: "",
-    sharedGroupCode: "",
+    sharedGroupCode: source.sharedGroupCode ?? source.shared_group_code ?? parsedIdentity.sharedGroupCode ?? "",
+    sharedBoardPartCode: parsedIdentity.boardPartCode ?? "",
     moldNo: source.moldNo ?? source.mold_no ?? "",
     moldName: source.moldName ?? source.mold_name ?? "",
-    boardPartCode: "",
-    boardPartName: "",
+    boardPartCode: source.boardPartCode ?? source.board_part_code ?? parsedIdentity.boardPartCode ?? "",
+    boardPartName: source.boardPartName ?? source.board_part_name ?? "",
     quantityText: formatQuantityText(source.stockQuantity ?? source.stock_quantity),
-    inventoryIdentityKey: "",
+    inventoryIdentityKey,
     createdAt: source.createdAt ?? source.created_at,
     remark: source.remark,
   };
@@ -790,6 +906,8 @@ function normalizeRequirement(source = {}) {
     materialTypeLabel: labelMaterialType("custom"),
     inventoryMode: "by_instance",
     inventoryModeLabel: labelInventoryMode("by_instance"),
+    ownershipMode: "direct_assign",
+    ownershipModeLabel: labelOwnershipMode("direct_assign", materialCategory),
     isStandard: 0,
     dimensionControlMode: "size_weight",
     dimensionControlModeLabel: labelDimensionControlMode("size_weight"),
@@ -848,6 +966,23 @@ function normalizePartner(source = {}) {
   };
 }
 
+function normalizeMoldOption(source = {}) {
+  return {
+    id: toNumber(source.id, source.id),
+    moldNo: source.moldNo ?? source.mold_no ?? "",
+    moldName: source.moldName ?? source.mold_name ?? "",
+  };
+}
+
+function normalizePartOption(source = {}) {
+  return {
+    id: toNumber(source.id, source.id),
+    moldId: toNumber(source.moldId ?? source.mold_id),
+    partNo: source.partNo ?? source.part_no ?? "",
+    partName: source.partName ?? source.part_name ?? "",
+  };
+}
+
 function withSelectedSupplierFallback(options, supplierId, supplierName) {
   if (!supplierId || !supplierName) {
     return options;
@@ -877,7 +1012,7 @@ function containsKeyword(values, keyword) {
 }
 
 const unifiedRows = computed(() =>
-  [...materialList.value, ...requirementList.value].sort((left, right) => {
+  [...materialList.value].sort((left, right) => {
     const leftTime = left.createdAt ? new Date(left.createdAt).getTime() : 0;
     const rightTime = right.createdAt ? new Date(right.createdAt).getTime() : 0;
     if (leftTime !== rightTime) {
@@ -890,10 +1025,11 @@ const unifiedRows = computed(() =>
 const filteredRows = computed(() =>
   unifiedRows.value.filter((row) => {
     if (queryParams.value.demandType) {
-      if (queryParams.value.demandType === "standard" && row.rowType !== "material") {
+      const resolvedDemandType = resolveDemandTypeValue(row);
+      if (queryParams.value.demandType === "standard" && resolvedDemandType !== "standard") {
         return false;
       }
-      if (queryParams.value.demandType !== "standard" && row.scopeType !== queryParams.value.demandType) {
+      if (queryParams.value.demandType !== "standard" && resolvedDemandType !== queryParams.value.demandType) {
         return false;
       }
     }
@@ -904,6 +1040,9 @@ const filteredRows = computed(() =>
       return false;
     }
     if (queryParams.value.materialCategory && row.materialCategory !== queryParams.value.materialCategory) {
+      return false;
+    }
+    if (queryParams.value.ownershipMode && row.ownershipMode !== queryParams.value.ownershipMode) {
       return false;
     }
     if (!containsKeyword([row.materialNo, row.materialName], queryParams.value.materialKeyword)) {
@@ -934,27 +1073,58 @@ function normalizeSupplierOwner(source = {}) {
 }
 
 function formatSupplierOwnerTitle(owner = {}) {
-  const prefix = owner.rowType === "requirement" ? "钢料需求" : "标准物料";
+  const prefix = resolveDemandTypeValue(owner) === "standard" ? "标准物料" : "钢料需求";
   const code = owner.materialNo || owner.boardPartCode;
   const name = owner.materialName;
   return [prefix, code, name].filter(Boolean).join(" / ");
 }
 
+function resolveDemandTypeValue(row = {}) {
+  if (row.rowType === "requirement") {
+    return row.scopeType === "shared_group" ? "shared_group" : "part";
+  }
+  if (row.materialCategory === "steel_plate" && row.scopeType === "shared_group") {
+    return "shared_group";
+  }
+  if (row.materialCategory === "steel_plate") {
+    return row.partId ? "part" : "shared_group";
+  }
+  return "standard";
+}
+
+function getSharedBoardPartCode(row = {}) {
+  return row.sharedBoardPartCode || row.sharedGroupCode || "";
+}
+
+function isSharedFollowerRow(row = {}) {
+  if (resolveDemandTypeValue(row) !== "shared_group") {
+    return false;
+  }
+  const currentPartCode = normalizeCodeText(row.boardPartCode);
+  const sharedBoardCode = normalizeCodeText(getSharedBoardPartCode(row));
+  if (!currentPartCode || !sharedBoardCode) {
+    return false;
+  }
+  return currentPartCode !== sharedBoardCode;
+}
+
 function demandTypeBadgeLabel(row = {}) {
-  if (row.rowType === "material") {
+  const demandType = resolveDemandTypeValue(row);
+  if (demandType === "standard") {
     return "标准需求";
   }
-  if (row.scopeType === "shared_group") {
+  if (demandType === "shared_group") {
     return "共料板";
   }
   return "独占料";
 }
 
 function demandTypeBadgeClass(row = {}) {
-  if (row.rowType === "material") {
+  const demandType = resolveDemandTypeValue(row);
+  if (demandType === "standard") {
     return "is-standard";
   }
-  if (row.scopeType === "shared_group") {
+  if (demandType === "shared_group") {
     return "is-shared";
   }
   return "is-exclusive";
@@ -966,6 +1136,7 @@ function applyCategoryDefaults(target) {
   target.category = labelMaterialCategory(materialCategory);
   target.materialType = normalizeMaterialType(target.materialType, materialCategory);
   target.inventoryMode = normalizeInventoryMode(target.inventoryMode, materialCategory);
+  target.ownershipMode = normalizeOwnershipMode(target.ownershipMode, materialCategory);
   target.dimensionControlMode = normalizeDimensionControlMode(target.dimensionControlMode, materialCategory);
   if (target.isStandard === undefined || target.isStandard === null) {
     target.isStandard = materialCategory === "steel_plate" ? 0 : 1;
@@ -973,6 +1144,7 @@ function applyCategoryDefaults(target) {
   if (materialCategory === "steel_plate") {
     target.materialType = "custom";
     target.inventoryMode = "by_instance";
+    target.ownershipMode = "direct_assign";
     target.dimensionControlMode = "size_weight";
     target.isStandard = 0;
     target.unit = target.unit || "PCS";
@@ -980,14 +1152,11 @@ function applyCategoryDefaults(target) {
 }
 
 async function loadMaterialList() {
-  if (queryParams.value.demandType && queryParams.value.demandType !== "standard") {
-    materialList.value = [];
-    return;
-  }
   const response = await listMaterial({
     pageNum: 1,
     pageSize: 1000,
     materialCategory: queryParams.value.materialCategory,
+    ownershipMode: queryParams.value.ownershipMode,
   });
   materialList.value = (response?.rows ?? []).map((item) => normalizeMaterial(item));
 }
@@ -1007,7 +1176,7 @@ async function loadRequirementList() {
 async function getList() {
   loading.value = true;
   try {
-    await Promise.all([loadMaterialList(), loadRequirementList()]);
+    await loadMaterialList();
   } finally {
     loading.value = false;
   }
@@ -1026,7 +1195,7 @@ function resetQuery() {
 }
 
 function selectableRow(row) {
-  return ["material", "requirement"].includes(row.rowType);
+  return row.rowType === "material";
 }
 
 function handleSelectionChange(selection) {
@@ -1038,6 +1207,7 @@ function handleSelectionChange(selection) {
 function resetForm() {
   formRef.value?.resetFields();
   form.value = newForm();
+  currentPartOptions.value = [];
   applyCategoryDefaults(form.value);
 }
 
@@ -1062,6 +1232,25 @@ async function loadSupplierPartnerOptions() {
   const response = await listSupplierPartnerOptions();
   supplierPartnerOptions.value = (response?.data || []).map((item) => normalizePartner(item));
   return supplierPartnerOptions.value;
+}
+
+async function loadMoldOptions() {
+  if (moldOptions.value.length) {
+    return moldOptions.value;
+  }
+  const response = await listMold({ pageNum: 1, pageSize: 1000 });
+  moldOptions.value = (response?.rows || []).map((item) => normalizeMoldOption(item));
+  return moldOptions.value;
+}
+
+async function loadPartOptionsByMoldId(moldId) {
+  if (!moldId) {
+    currentPartOptions.value = [];
+    return [];
+  }
+  const response = await listPart({ pageNum: 1, pageSize: 1000, moldId });
+  currentPartOptions.value = (response?.rows || []).map((item) => normalizePartOption(item));
+  return currentPartOptions.value;
 }
 
 function findSupplierPartner(supplierId) {
@@ -1091,6 +1280,17 @@ function syncSupplierNameById(target) {
 
 function handleMaterialCategoryChange() {
   applyCategoryDefaults(form.value);
+}
+
+function handleOwnershipModeChange() {
+  form.value.ownershipMode = normalizeOwnershipMode(form.value.ownershipMode, form.value.materialCategory);
+}
+
+async function handleFormMoldChange(value) {
+  const nextMoldId = toNumber(value);
+  form.value.moldId = nextMoldId;
+  form.value.partId = undefined;
+  await loadPartOptionsByMoldId(nextMoldId);
 }
 
 async function loadMaterialSupplierList(owner = supplierMaterial.value) {
@@ -1165,7 +1365,7 @@ async function handleDeleteSupplier(row) {
 
 async function handleAdd() {
   resetForm();
-  await loadSupplierPartnerOptions();
+  await Promise.all([loadSupplierPartnerOptions(), loadMoldOptions()]);
   open.value = true;
   title.value = "新增标准物料";
 }
@@ -1190,7 +1390,7 @@ async function handleRequirementUpdate(row) {
 
 async function handleUpdate(row) {
   resetForm();
-  await loadSupplierPartnerOptions();
+  await Promise.all([loadSupplierPartnerOptions(), loadMoldOptions()]);
   const id = row?.id ?? ids.value[0];
   if (!id) {
     ElMessage.warning("请选择一条需要修改的标准物料");
@@ -1202,6 +1402,9 @@ async function handleUpdate(row) {
   const detailData = normalizeMaterial(detailResponse?.data || detailResponse);
   form.value = { ...newForm(), ...rowData, ...detailData };
   form.value.id = detailData.id ?? rowData.id ?? id;
+  if (form.value.moldId) {
+    await loadPartOptionsByMoldId(form.value.moldId);
+  }
   applyCategoryDefaults(form.value);
   syncSupplierNameById(form.value);
   open.value = true;
@@ -1346,18 +1549,32 @@ onMounted(() => {
 
 .material-manage-table__material-name {
   color: #2f3b52;
+  line-height: 1.3;
+}
+
+.material-manage-table__part-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  line-height: 1.25;
+}
+
+.material-manage-table__shared-hint {
+  color: #8a97ab;
+  font-size: 12px;
 }
 
 .demand-type-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 56px;
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 6px;
+  min-width: 48px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -1384,5 +1601,17 @@ onMounted(() => {
 .material-table :deep(.cell) {
   padding-top: 2px;
   padding-bottom: 2px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.material-table :deep(.material-table__action-column .cell) {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+}
+
+.material-table :deep(.el-button + .el-button) {
+  margin-left: 4px;
 }
 </style>

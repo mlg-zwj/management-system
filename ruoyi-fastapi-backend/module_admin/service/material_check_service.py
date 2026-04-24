@@ -95,7 +95,13 @@ class MaterialCheckService:
 
         for bom in bom_list if isinstance(bom_list, list) else []:
             required_quantity = cls._get_number(bom, 'quantity')
-            available_quantity = cls._get_number(bom, 'stockQuantity', 'stock_quantity')
+            total_stock_quantity = cls._get_number(bom, 'totalStockQuantity', 'total_stock_quantity', 'stockQuantity', 'stock_quantity')
+            assigned_quantity = cls._get_number(bom, 'assignedQuantity', 'assigned_quantity', 'allocatedQuantity', 'allocated_quantity')
+            available_quantity = cls._get_number(bom, 'availableQuantity', 'available_quantity')
+            unassigned_quantity = cls._get_number(bom, 'unassignedQuantity', 'unassigned_quantity')
+            reserved_quantity = cls._get_number(bom, 'reservedQuantity', 'reserved_quantity')
+            issued_quantity = cls._get_number(bom, 'issuedQuantity', 'issued_quantity')
+            consumed_quantity = cls._get_number(bom, 'consumedQuantity', 'consumed_quantity')
             shortage_quantity = cls._get_number(bom, 'shortageQuantity', 'shortage_quantity')
             is_complete = 1 if shortage_quantity <= 0 else 0
 
@@ -110,7 +116,13 @@ class MaterialCheckService:
                     specification=bom.get('specification'),
                     unit=bom.get('unit'),
                     required_quantity=required_quantity,
+                    total_stock_quantity=total_stock_quantity,
+                    assigned_quantity=assigned_quantity,
                     available_quantity=available_quantity,
+                    unassigned_quantity=unassigned_quantity,
+                    reserved_quantity=reserved_quantity,
+                    issued_quantity=issued_quantity,
+                    consumed_quantity=consumed_quantity,
                     shortage_quantity=shortage_quantity,
                     is_complete=is_complete,
                     part_id=bom.get('partId') or bom.get('part_id'),

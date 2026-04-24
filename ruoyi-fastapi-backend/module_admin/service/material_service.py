@@ -5,10 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.material_dao import MaterialDao
+from module_admin.dao.mold_dao import MoldDao
+from module_admin.dao.part_dao import PartDao
 from module_admin.entity.do.material_do import Material
 from module_admin.entity.vo.material_supplier_vo import MaterialSupplierModel
 from module_admin.entity.vo.material_vo import MaterialModel, MaterialPageQueryModel, DeleteMaterialModel
 from module_admin.service.material_supplier_service import MaterialSupplierService
+from exceptions.exception import ServiceException
 
 
 class MaterialService:
@@ -24,6 +27,17 @@ class MaterialService:
     INVENTORY_MODE_BY_MATERIAL = 'by_material'
     INVENTORY_MODE_BY_INSTANCE = 'by_instance'
 
+    OWNERSHIP_MODE_DIRECT_ASSIGN = 'direct_assign'
+    OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND = 'allocate_after_inbound'
+
+    MATERIAL_NO_PREFIX_MAP = {
+        MATERIAL_CATEGORY_STEEL: 'GL',
+        MATERIAL_CATEGORY_HARDWARE: 'WJ',
+        MATERIAL_CATEGORY_AUXILIARY: 'FL',
+        MATERIAL_CATEGORY_PROJECT: 'XM',
+        MATERIAL_CATEGORY_OUTSOURCE: 'WW',
+    }
+
     DIMENSION_CONTROL_NONE = 'none'
     DIMENSION_CONTROL_SIZE_ONLY = 'size_only'
     DIMENSION_CONTROL_SIZE_WEIGHT = 'size_weight'
@@ -34,6 +48,11 @@ class MaterialService:
         MATERIAL_CATEGORY_AUXILIARY: '\u8f85\u6599',
         MATERIAL_CATEGORY_PROJECT: '\u9879\u76ee\u5b9a\u5236',
         MATERIAL_CATEGORY_OUTSOURCE: '\u59d4\u5916\u4f9b\u6599',
+    }
+
+    OWNERSHIP_MODE_LABEL_MAP = {
+        OWNERSHIP_MODE_DIRECT_ASSIGN: '\u76f4\u63a5\u5f52\u5c5e',
+        OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND: '\u5206\u914d\u53ef\u7528',
     }
 
     @staticmethod
@@ -91,6 +110,19 @@ class MaterialService:
         return cls.INVENTORY_MODE_BY_MATERIAL
 
     @classmethod
+    def normalize_ownership_mode(cls, raw_value: str | None, *, material_category: str | None = None) -> str:
+        normalized = cls._clean_text(raw_value).lower()
+        if normalized in {cls.OWNERSHIP_MODE_DIRECT_ASSIGN, cls.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND}:
+            return normalized
+        if normalized in {'direct', 'direct_assignment', 'assign'}:
+            return cls.OWNERSHIP_MODE_DIRECT_ASSIGN
+        if normalized in {'allocation', 'allocate', 'after_inbound'}:
+            return cls.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND
+        if cls.normalize_material_category(material_category) == cls.MATERIAL_CATEGORY_STEEL:
+            return cls.OWNERSHIP_MODE_DIRECT_ASSIGN
+        return cls.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND
+
+    @classmethod
     def normalize_dimension_control_mode(cls, raw_value: str | None, *, material_category: str | None = None) -> str:
         normalized = cls._clean_text(raw_value).lower()
         if normalized in {
@@ -124,6 +156,11 @@ class MaterialService:
         return cls.CATEGORY_LABEL_MAP.get(normalized, normalized)
 
     @classmethod
+    def label_ownership_mode(cls, ownership_mode: str | None) -> str:
+        normalized = cls.normalize_ownership_mode(ownership_mode)
+        return cls.OWNERSHIP_MODE_LABEL_MAP.get(normalized, normalized)
+
+    @classmethod
     def normalize_density(cls, value: Decimal | float | int | str | None) -> Decimal | None:
         if value in (None, ''):
             return None
@@ -133,12 +170,29 @@ class MaterialService:
             return None
 
     @classmethod
+    def resolve_material_no_prefix(cls, material_category: str | None) -> str:
+        normalized = cls.normalize_material_category(material_category)
+        return cls.MATERIAL_NO_PREFIX_MAP.get(normalized, 'WL')
+
+    @classmethod
+    async def generate_material_no(cls, db: AsyncSession, material_category: str | None) -> str:
+        prefix = cls.resolve_material_no_prefix(material_category)
+        latest_material_no = await MaterialDao.get_latest_material_no_by_prefix(db, prefix)
+        next_sequence = 1
+        if latest_material_no and latest_material_no.startswith(prefix):
+            suffix = latest_material_no[len(prefix):]
+            if suffix.isdigit():
+                next_sequence = int(suffix) + 1
+        return f'{prefix}{next_sequence:06d}'
+
+    @classmethod
     def normalize_model(cls, model: MaterialModel) -> MaterialModel:
         material_category = cls.normalize_material_category(model.material_category or model.category)
         material_type = cls.normalize_material_type(
             model.material_type or (cls.MATERIAL_TYPE_CUSTOM if material_category == cls.MATERIAL_CATEGORY_STEEL else None)
         )
         inventory_mode = cls.normalize_inventory_mode(model.inventory_mode, material_category=material_category)
+        ownership_mode = cls.normalize_ownership_mode(model.ownership_mode, material_category=material_category)
         dimension_control_mode = cls.normalize_dimension_control_mode(
             model.dimension_control_mode,
             material_category=material_category,
@@ -146,6 +200,7 @@ class MaterialService:
         is_standard = cls.normalize_is_standard(model.is_standard, material_type=material_type)
         if material_category == cls.MATERIAL_CATEGORY_STEEL:
             is_standard = 0
+            ownership_mode = cls.OWNERSHIP_MODE_DIRECT_ASSIGN
         category_label = cls.label_material_category(material_category)
         return model.model_copy(
             update={
@@ -153,11 +208,49 @@ class MaterialService:
                 'material_category': material_category,
                 'material_type': material_type,
                 'inventory_mode': inventory_mode,
+                'ownership_mode': ownership_mode,
                 'dimension_control_mode': dimension_control_mode,
                 'is_standard': is_standard,
+                'mold_id': int(model.mold_id) if model.mold_id not in (None, '') else None,
+                'part_id': int(model.part_id) if model.part_id not in (None, '') else None,
                 'density': cls.normalize_density(model.density),
             }
         )
+
+    @classmethod
+    async def _normalize_binding_relations(cls, db: AsyncSession, model: MaterialModel) -> MaterialModel:
+        mold_id = int(model.mold_id) if model.mold_id not in (None, '') else None
+        part_id = int(model.part_id) if model.part_id not in (None, '') else None
+
+        if part_id is not None:
+            part = await PartDao.get_part_by_id(db, part_id)
+            if not part or int(getattr(part, 'is_deleted', 0) or 0) == 1:
+                raise ServiceException(message='绑定零件不存在')
+            part_mold_id = int(part.mold_id) if getattr(part, 'mold_id', None) is not None else None
+            if mold_id is not None and part_mold_id is not None and mold_id != part_mold_id:
+                raise ServiceException(message='所选零件不属于当前模具')
+            mold_id = mold_id or part_mold_id
+
+        if mold_id is not None:
+            mold = await MoldDao.get_mold_by_id(db, mold_id)
+            if not mold or int(getattr(mold, 'is_deleted', 0) or 0) == 1:
+                raise ServiceException(message='绑定模具不存在')
+
+        return model.model_copy(
+            update={
+                'mold_id': mold_id,
+                'part_id': part_id,
+            }
+        )
+
+    @classmethod
+    async def prepare_model_for_create(cls, db: AsyncSession, model: MaterialModel) -> MaterialModel:
+        normalized_model = await cls._normalize_binding_relations(db, cls.normalize_model(model))
+        material_no = cls._clean_text(normalized_model.material_no)
+        if material_no:
+            return normalized_model.model_copy(update={'material_no': material_no})
+        generated_material_no = await cls.generate_material_no(db, normalized_model.material_category)
+        return normalized_model.model_copy(update={'material_no': generated_material_no})
 
     @classmethod
     async def get_list_services(
@@ -167,13 +260,13 @@ class MaterialService:
         return result
 
     @classmethod
-    async def get_detail_services(cls, db: AsyncSession, material_id: int) -> Material | None:
-        result = await MaterialDao.get_by_id(db, material_id)
+    async def get_detail_services(cls, db: AsyncSession, material_id: int) -> dict[str, Any] | None:
+        result = await MaterialDao.get_detail_by_id(db, material_id)
         return result
 
     @classmethod
     async def add_services(cls, db: AsyncSession, model: MaterialModel) -> Material:
-        normalized_model = cls.normalize_model(model)
+        normalized_model = await cls.prepare_model_for_create(db, model)
         result = await MaterialDao.add(db, normalized_model)
         if result.id is not None and normalized_model.supplier_id is not None:
             await MaterialSupplierService.add_services(
@@ -194,7 +287,7 @@ class MaterialService:
 
     @classmethod
     async def edit_services(cls, db: AsyncSession, model: MaterialModel) -> None:
-        normalized_model = cls.normalize_model(model)
+        normalized_model = await cls._normalize_binding_relations(db, cls.normalize_model(model))
         data = normalized_model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at', 'created_by'})
         await MaterialDao.edit(db, data)
         if normalized_model.id is not None and normalized_model.supplier_id is not None:

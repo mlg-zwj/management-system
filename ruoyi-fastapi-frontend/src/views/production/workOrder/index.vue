@@ -171,6 +171,43 @@
           <el-descriptions-item label="创建时间">{{ formatDateTime(detailForm.createdAt) }}</el-descriptions-item>
           <el-descriptions-item label="更新时间">{{ formatDateTime(detailForm.updatedAt) }}</el-descriptions-item>
         </el-descriptions>
+
+        <el-divider content-position="left">物料预占来源</el-divider>
+        <div class="detail-reservation-summary">
+          <span>预占记录 {{ detailMaterialReservations.length }} 条</span>
+          <span>活动中 {{ activeMaterialReservationCount }} 条</span>
+          <span>已释放 {{ releasedMaterialReservationCount }} 条</span>
+        </div>
+        <el-table v-if="detailMaterialReservations.length" :data="detailMaterialReservations" size="small" border class="detail-reservation-table">
+          <el-table-column label="物料编号" align="center" prop="materialNo" min-width="110" show-overflow-tooltip />
+          <el-table-column label="物料名称" align="center" prop="materialName" min-width="130" show-overflow-tooltip />
+          <el-table-column label="预占数量" align="center" prop="reservedQuantity" width="100" />
+          <el-table-column label="释放数量" align="center" prop="releasedQuantity" width="100" />
+          <el-table-column label="归属方式" align="center" min-width="100">
+            <template #default="scope">{{ formatOwnershipMode(scope.row.ownershipModeSnapshot) }}</template>
+          </el-table-column>
+          <el-table-column label="来源类型" align="center" min-width="100">
+            <template #default="scope">{{ formatAllocationSourceType(scope.row.allocationSourceType) }}</template>
+          </el-table-column>
+          <el-table-column label="目标类型" align="center" min-width="100">
+            <template #default="scope">{{ formatRequirementType(scope.row.targetRequirementType) }}</template>
+          </el-table-column>
+          <el-table-column label="BOM ID" align="center" prop="bomId" width="90" />
+          <el-table-column label="分配记录ID" align="center" prop="inboundAllocationId" width="110" />
+          <el-table-column label="批次号" align="center" prop="batchNo" min-width="100" show-overflow-tooltip />
+          <el-table-column label="状态" align="center" width="90">
+            <template #default="scope">
+              <el-tag :type="reservationStatusTagType(scope.row)">
+                {{ formatReservationStatus(scope.row) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="释放时间" align="center" min-width="150">
+            <template #default="scope">{{ formatDateTime(scope.row.releasedAt) }}</template>
+          </el-table-column>
+          <el-table-column label="释放原因" align="center" prop="releaseReason" min-width="160" show-overflow-tooltip />
+        </el-table>
+        <el-empty v-else description="当前工单暂无物料预占记录" :image-size="72" />
       </div>
       <template #footer>
         <div class="dialog-footer">
@@ -540,6 +577,22 @@ const hasBoardSnapshot = computed(() => {
   return Object.keys(summary.value || {}).length > 0 || Object.keys(bomOverview.value || {}).length > 0
 })
 const candidatePendingPoolTotal = ref(0)
+const detailMaterialReservations = computed(() => {
+  const rows = Array.isArray(detailForm.value?.materialReservations) ? detailForm.value.materialReservations : []
+  return [...rows].sort((a, b) => {
+    const statusDiff = Number(a?.reservationStatus ?? 0) - Number(b?.reservationStatus ?? 0)
+    if (statusDiff !== 0) {
+      return statusDiff
+    }
+    return new Date(b?.createdAt || 0).getTime() - new Date(a?.createdAt || 0).getTime()
+  })
+})
+const activeMaterialReservationCount = computed(() => {
+  return detailMaterialReservations.value.filter((item) => Number(item?.reservationStatus ?? 0) === 0).length
+})
+const releasedMaterialReservationCount = computed(() => {
+  return detailMaterialReservations.value.filter((item) => Number(item?.reservationStatus ?? 0) !== 0).length
+})
 const workOrderBoardCards = computed(() => [
   {
     key: 'total',
@@ -1594,6 +1647,30 @@ function formatDateTime(value) {
   return value ? parseTime(value) : '--'
 }
 
+function formatOwnershipMode(value) {
+  const modeMap = {
+    direct_assign: '直接归属',
+    allocate_after_inbound: '分配可用'
+  }
+  return modeMap[value] || formatDisplayValue(value)
+}
+
+function formatAllocationSourceType(value) {
+  const sourceTypeMap = {
+    auto_direct_assign: '自动归属',
+    manual_allocation: '手工分配'
+  }
+  return sourceTypeMap[value] || formatDisplayValue(value)
+}
+
+function formatRequirementType(value) {
+  const requirementTypeMap = {
+    bom_requirement: 'BOM需求',
+    steel_requirement: '钢料需求'
+  }
+  return requirementTypeMap[value] || formatDisplayValue(value)
+}
+
 function resolvePlanStartTime(row = {}) {
   if (row.planStartTime) {
     return row.planStartTime
@@ -1655,6 +1732,14 @@ function formatBooleanFlag(value) {
     return '--'
   }
   return Number(value) === 1 ? '是' : '否'
+}
+
+function formatReservationStatus(row = {}) {
+  return Number(row?.reservationStatus ?? 0) === 0 ? '预占中' : '已释放'
+}
+
+function reservationStatusTagType(row = {}) {
+  return Number(row?.reservationStatus ?? 0) === 0 ? 'warning' : 'info'
 }
 
 function submitReport() {
@@ -2029,6 +2114,19 @@ onActivated(() => {
   max-height: 68vh;
   overflow-y: auto;
   padding-right: 8px;
+}
+
+.detail-reservation-summary {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  color: #667085;
+  font-size: 13px;
+}
+
+.detail-reservation-table {
+  margin-bottom: 8px;
 }
 
 @media (max-width: 992px) {

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import update, select
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
@@ -8,10 +8,31 @@ from module_admin.entity.vo.work_order_material_reservation_vo import WorkOrderM
 
 
 class WorkOrderMaterialReservationDao:
+    _schema_ready = False
+
+    @classmethod
+    async def ensure_schema(cls, db: AsyncSession) -> None:
+        if cls._schema_ready:
+            return
+        statements = [
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS inbound_allocation_id BIGINT",
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS allocation_source_type VARCHAR(50)",
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS ownership_mode_snapshot VARCHAR(50)",
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS target_requirement_type VARCHAR(50)",
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS target_requirement_id BIGINT",
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS material_requirement_id BIGINT",
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS bom_id BIGINT",
+            "ALTER TABLE work_order_material_reservation ADD COLUMN IF NOT EXISTS batch_no VARCHAR(50)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+        cls._schema_ready = True
+
     @classmethod
     async def batch_add(
         cls, db: AsyncSession, reservations: list[WorkOrderMaterialReservationModel]
     ) -> list[WorkOrderMaterialReservation]:
+        await cls.ensure_schema(db)
         db_rows: list[WorkOrderMaterialReservation] = []
         for reservation in reservations:
             db_row = WorkOrderMaterialReservation(
@@ -30,6 +51,7 @@ class WorkOrderMaterialReservationDao:
         *,
         include_released: bool = True,
     ) -> list[WorkOrderMaterialReservation]:
+        await cls.ensure_schema(db)
         if not work_order_ids:
             return []
         query = select(WorkOrderMaterialReservation).where(
@@ -54,6 +76,7 @@ class WorkOrderMaterialReservationDao:
         released_by: int | None = None,
         release_reason: str | None = None,
     ) -> int:
+        await cls.ensure_schema(db)
         if not work_order_ids:
             return 0
         result = await db.execute(

@@ -16,6 +16,11 @@ export const INVENTORY_MODE_OPTIONS = [
   { label: '按实例管理', value: 'by_instance' },
 ]
 
+export const OWNERSHIP_MODE_OPTIONS = [
+  { label: '直接归属', value: 'direct_assign' },
+  { label: '分配可用', value: 'allocate_after_inbound' },
+]
+
 export const DIMENSION_CONTROL_MODE_OPTIONS = [
   { label: '不启用', value: 'none' },
   { label: '尺寸管控', value: 'size_only' },
@@ -86,6 +91,23 @@ export function normalizeInventoryMode(value, materialCategory) {
   return 'by_material'
 }
 
+export function normalizeOwnershipMode(value, materialCategory) {
+  const normalized = cleanText(value).toLowerCase()
+  if (OWNERSHIP_MODE_OPTIONS.some((item) => item.value === normalized)) {
+    return normalized
+  }
+  if (normalized.includes('direct') || normalized.includes('assign')) {
+    return 'direct_assign'
+  }
+  if (normalized.includes('allocate') || normalized.includes('allocation')) {
+    return 'allocate_after_inbound'
+  }
+  if (normalizeMaterialCategory(materialCategory) === 'steel_plate') {
+    return 'direct_assign'
+  }
+  return 'allocate_after_inbound'
+}
+
 export function normalizeDimensionControlMode(value, materialCategory) {
   const normalized = cleanText(value).toLowerCase()
   if (DIMENSION_CONTROL_MODE_OPTIONS.some((item) => item.value === normalized)) {
@@ -114,6 +136,10 @@ export function labelMaterialCategory(value, fallback = '-') {
 
 export function labelInventoryMode(value) {
   return fallbackOptionLabel(INVENTORY_MODE_OPTIONS, normalizeInventoryMode(value))
+}
+
+export function labelOwnershipMode(value, materialCategory) {
+  return fallbackOptionLabel(OWNERSHIP_MODE_OPTIONS, normalizeOwnershipMode(value, materialCategory))
 }
 
 export function labelDimensionControlMode(value) {
