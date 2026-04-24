@@ -23,7 +23,7 @@ from module_admin.entity.vo.production_schedule_vo import (
     ProductionScheduleDetailPageQueryModel,
 )
 from module_admin.entity.vo.work_order_vo import WorkOrderCandidateQueryModel
-from module_admin.service.work_order_candidate_helper import resolve_candidate_block
+from module_admin.service.work_order_service import WorkOrderService
 
 
 class ProductionScheduleService:
@@ -261,17 +261,13 @@ class ProductionScheduleDetailService:
 class MoldForScheduleService:
     @classmethod
     async def get_material_complete_molds_services(cls, db: AsyncSession) -> list[dict[str, Any]]:
-        candidate_rows = await WorkOrderDao.get_work_order_candidates(db, WorkOrderCandidateQueryModel())
+        candidate_rows = [
+            item.model_dump(by_alias=True)
+            for item in await WorkOrderService.get_work_order_candidate_list_services(db, WorkOrderCandidateQueryModel())
+        ]
         mold_map: dict[int, dict[str, Any]] = {}
         for item in candidate_rows:
-            selectable, _, _ = resolve_candidate_block(
-                bom_count=int(item.get('bomCount') or 0),
-                shortage_item_count=int(item.get('shortageItemCount') or 0),
-                process_id=item.get('processId'),
-                operation_count=int(item.get('operationCount') or 0),
-                part_id=item.get('partId'),
-                ignore_open_work_order=True,
-            )
+            selectable = bool(item.get('selectable'))
             if not selectable or item.get('moldId') is None:
                 continue
 

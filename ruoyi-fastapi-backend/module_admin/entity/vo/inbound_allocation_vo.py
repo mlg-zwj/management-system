@@ -12,6 +12,14 @@ class InboundAllocationModel(BaseModel):
     inbound_id: int | None = None
     inbound_no: str | None = None
     inbound_detail_id: int | None = None
+    source_type: str | None = None
+    source_type_label: str | None = None
+    ownership_mode_snapshot: str | None = None
+    ownership_mode_label: str | None = None
+    target_requirement_type: str | None = None
+    target_requirement_type_label: str | None = None
+    target_requirement_id: int | None = None
+    material_requirement_id: int | None = None
     material_id: int | None = None
     material_no: str | None = None
     material_name: str | None = None
@@ -37,10 +45,14 @@ class InboundAllocationQueryModel(BaseModel):
 
     inbound_id: int | None = None
     inbound_no: str | None = None
+    inbound_detail_id: int | None = None
     material_no: str | None = None
     material_name: str | None = None
     mold_no: str | None = None
     mold_name: str | None = None
+    part_name: str | None = None
+    target_requirement_type: str | None = None
+    target_requirement_id: int | None = None
     status: int | None = None
 
 
@@ -58,9 +70,15 @@ class DeleteInboundAllocationModel(BaseModel):
 class MoldBomRequirementModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
+    target_requirement_type: str | None = None
+    target_requirement_type_label: str | None = None
+    target_requirement_id: int | None = None
     mold_id: int | None = None
     mold_no: str | None = None
     mold_name: str | None = None
+    part_id: int | None = None
+    part_no: str | None = None
+    part_name: str | None = None
     bom_id: int | None = None
     bom_no: str | None = None
     material_id: int | None = None

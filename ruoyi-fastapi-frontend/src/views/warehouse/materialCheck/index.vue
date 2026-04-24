@@ -134,7 +134,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="物料齐套明细" v-model="detailOpen" width="1000px" append-to-body>
+    <el-dialog title="物料齐套明细" v-model="detailOpen" width="1360px" append-to-body>
       <el-table v-loading="detailLoading" :data="detailList">
         <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
         <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
@@ -142,14 +142,18 @@
         <el-table-column label="零件名称" align="center" prop="partName" width="120" />
         <el-table-column label="单位" align="center" prop="unit" width="80" />
         <el-table-column label="需求数量" align="center" prop="requiredQuantity" width="100" />
-        <el-table-column label="可用库存" align="center" prop="availableQuantity" width="100">
+        <el-table-column label="总库存" align="center" prop="totalStockQuantity" width="100" />
+        <el-table-column label="已归属/已分配" align="center" prop="assignedQuantity" width="120" />
+        <el-table-column label="可用指定料" align="center" prop="availableQuantity" width="110">
           <template #default="scope">
             <el-tag :type="scope.row.availableQuantity >= scope.row.requiredQuantity ? 'success' : 'danger'" size="small">
               {{ scope.row.availableQuantity }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="缺口数量" align="center" prop="shortageQuantity" width="100">
+        <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="100" />
+        <el-table-column label="已预占" align="center" prop="reservedQuantity" width="100" />
+        <el-table-column label="目标缺口" align="center" prop="shortageQuantity" width="100">
           <template #default="scope">
             <span :class="scope.row.shortageQuantity > 0 ? 'text-danger' : 'text-success'">
               {{ scope.row.shortageQuantity > 0 ? scope.row.shortageQuantity : '0' }}

@@ -47,7 +47,7 @@
           type="danger"
           plain
           icon="Delete"
-          :disabled="multiple"
+          :disabled="deleteDisabled"
           @click="handleDelete"
           v-hasPermi="['inbound:allocation:remove']"
         >删除</el-button>
@@ -58,7 +58,7 @@
       <template #header>
         <div class="pending-card__header">
           <span>待分配入库明细</span>
-          <span class="pending-card__tip">按筛选条件展示可分配入库明细，点击“入库分配”即可分配到模具/BOM</span>
+          <span class="pending-card__tip">按筛选条件展示可分配入库明细，点击“入库分配”即可分配到目标需求</span>
         </div>
       </template>
 
@@ -66,11 +66,29 @@
         <el-table-column label="入库单号" align="center" prop="inboundNo" width="150" />
         <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
         <el-table-column label="物料名称" align="center" prop="materialName" min-width="140" :show-overflow-tooltip="true" />
-        <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
+        <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
+          <template #default="scope">
+            <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
+              {{ scope.row.ownershipModeLabel || "-" }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="模具/零件" align="center" min-width="160" :show-overflow-tooltip="true">
+          <template #default="scope">
+            <span>{{ formatDetailTarget(scope.row) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="批次号" align="center" prop="batchNo" width="170" />
+        <el-table-column label="分配状态" align="center" prop="assignmentStatusLabel" width="100">
+          <template #default="scope">
+            <el-tag :type="getAssignmentStatusTagType(scope.row.assignmentStatus)">
+              {{ scope.row.assignmentStatusLabel || "-" }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="入库数量" align="center" prop="inboundQuantity" width="100" />
-        <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
-        <el-table-column label="未分配" align="center" prop="unallocatedQuantity" width="90" />
+        <el-table-column label="已分配" align="center" prop="assignedQuantity" width="90" />
+        <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="90" />
         <el-table-column label="操作" align="center" width="100">
           <template #default="scope">
             <el-button
@@ -78,7 +96,7 @@
               type="primary"
               @click="openAllocateDialog(scope.row)"
               v-hasPermi="['inbound:allocation:add']"
-              :disabled="scope.row.unallocatedQuantity <= 0"
+              :disabled="!canAllocateDetail(scope.row)"
             >
               入库分配
             </el-button>
@@ -94,8 +112,25 @@
       <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
       <el-table-column label="规格型号" align="center" prop="specification" width="120" />
       <el-table-column label="分配数量" align="center" prop="allocatedQuantity" width="100" />
+      <el-table-column label="来源" align="center" prop="sourceTypeLabel" width="100">
+        <template #default="scope">
+          <el-tag :type="isAutoAllocation(scope.row) ? 'success' : 'info'">
+            {{ scope.row.sourceTypeLabel || "-" }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="目标类型" align="center" prop="targetRequirementTypeLabel" width="100" />
+      <el-table-column label="目标ID" align="center" prop="targetRequirementId" width="100" />
+      <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
+        <template #default="scope">
+          <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
+            {{ scope.row.ownershipModeLabel || "-" }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
       <el-table-column label="模具名称" align="center" prop="moldName" :show-overflow-tooltip="true" />
+      <el-table-column label="零件名称" align="center" prop="partName" width="140" :show-overflow-tooltip="true" />
       <el-table-column label="BOM编号" align="center" prop="bomNo" width="120" />
       <el-table-column label="批次号" align="center" prop="batchNo" width="200" />
       <el-table-column label="状态" align="center" prop="status" width="100">
@@ -113,7 +148,14 @@
       <el-table-column label="操作" align="center" width="100" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="删除" placement="top">
-            <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['inbound:allocation:remove']"></el-button>
+            <el-button
+              link
+              type="primary"
+              icon="Delete"
+              :disabled="isAutoAllocation(scope.row)"
+              @click="handleDelete(scope.row)"
+              v-hasPermi="['inbound:allocation:remove']"
+            ></el-button>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -127,10 +169,12 @@
       @pagination="getList"
     />
 
-    <el-dialog title="分配入库物料到模具" v-model="allocateOpen" width="1120px" class="allocation-dialog" append-to-body>
+    <el-dialog title="分配入库物料到目标需求" v-model="allocateOpen" width="1180px" class="allocation-dialog" append-to-body>
       <el-descriptions :column="2" border class="mb20">
         <el-descriptions-item label="物料编号">{{ currentDetail.materialNo }}</el-descriptions-item>
         <el-descriptions-item label="物料名称">{{ currentDetail.materialName }}</el-descriptions-item>
+        <el-descriptions-item label="归属方式">{{ currentDetail.ownershipModeLabel || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="分配状态">{{ currentDetail.assignmentStatusLabel || "-" }}</el-descriptions-item>
         <el-descriptions-item label="规格型号">{{ currentDetail.specification }}</el-descriptions-item>
         <el-descriptions-item label="入库数量">{{ currentDetail.inboundQuantity }}</el-descriptions-item>
       </el-descriptions>
@@ -143,12 +187,16 @@
         </div>
       </div>
 
-      <el-divider content-position="left">需要该物料的模具列表</el-divider>
+      <el-divider content-position="left">目标需求列表</el-divider>
 
       <el-table :data="moldRequirements" @selection-change="handleMoldSelectionChange">
         <el-table-column type="selection" width="55" align="center" />
+        <el-table-column label="目标类型" align="center" prop="targetRequirementTypeLabel" width="100" />
+        <el-table-column label="目标ID" align="center" prop="targetRequirementId" width="100" />
         <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
         <el-table-column label="模具名称" align="center" prop="moldName" :show-overflow-tooltip="true" />
+        <el-table-column label="零件编号" align="center" prop="partNo" width="120" />
+        <el-table-column label="零件名称" align="center" prop="partName" width="140" :show-overflow-tooltip="true" />
         <el-table-column label="BOM编号" align="center" prop="bomNo" width="120" />
         <el-table-column label="需求数量" align="center" prop="requiredQuantity" width="100" />
         <el-table-column label="已采购" align="center" prop="purchasedQuantity" width="80" />
@@ -167,6 +215,23 @@
         </el-table-column>
       </el-table>
 
+      <el-divider content-position="left">当前入库明细分配追溯</el-divider>
+
+      <el-table v-loading="traceLoading" :data="allocationTraceList" empty-text="当前入库明细暂无分配记录">
+        <el-table-column label="来源" align="center" prop="sourceTypeLabel" width="100" />
+        <el-table-column label="目标类型" align="center" prop="targetRequirementTypeLabel" width="100" />
+        <el-table-column label="目标ID" align="center" prop="targetRequirementId" width="100" />
+        <el-table-column label="模具编号" align="center" prop="moldNo" width="120" />
+        <el-table-column label="零件名称" align="center" prop="partName" width="140" :show-overflow-tooltip="true" />
+        <el-table-column label="BOM编号" align="center" prop="bomNo" width="120" />
+        <el-table-column label="分配数量" align="center" prop="allocatedQuantity" width="100" />
+        <el-table-column label="创建时间" align="center" prop="createdAt" width="160">
+          <template #default="scope">
+            <span>{{ parseTime(scope.row.createdAt) }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
       <template #footer>
         <div class="dialog-footer">
           <el-button type="primary" @click="submitAllocate">确 定</el-button>
@@ -181,7 +246,7 @@
 import { listInboundAllocation, getMaterialRequirements, allocateToMold, delInboundAllocation } from "@/api/warehouse/inboundAllocation";
 import { listMaterialInboundDetail } from "@/api/material/inboundDetail";
 import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
+import { ref, reactive, toRefs, getCurrentInstance, computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
@@ -192,14 +257,16 @@ const allocationList = ref([]);
 const pendingDetailList = ref([]);
 const moldRequirements = ref([]);
 const selectedMolds = ref([]);
+const allocationTraceList = ref([]);
 const allocateOpen = ref(false);
 const loading = ref(true);
 const pendingLoading = ref(false);
+const traceLoading = ref(false);
 const showSearch = ref(true);
 const total = ref(0);
 const ids = ref([]);
-const multiple = ref(true);
 const currentDetail = ref({});
+const selectedAllocations = ref([]);
 
 const data = reactive({
   queryParams: {
@@ -214,81 +281,65 @@ const data = reactive({
 
 const { queryParams } = toRefs(data);
 
+const deleteDisabled = computed(() =>
+  selectedAllocations.value.length === 0 || selectedAllocations.value.some(item => isAutoAllocation(item))
+);
+
 function toNumber(value) {
   const numeric = Number(value ?? 0);
   return Number.isFinite(numeric) ? numeric : 0;
 }
 
-async function loadAllAllocations() {
-  const pageSize = 200;
-  let pageNum = 1;
-  let totalCount = 0;
-  const rows = [];
-  while (pageNum === 1 || rows.length < totalCount) {
-    const response = await listInboundAllocation({
-      inboundNo: queryParams.value.inboundNo,
-      materialNo: queryParams.value.materialNo,
-      pageNum,
-      pageSize
-    });
-    const pageRows = response?.rows || [];
-    totalCount = Number(response?.total ?? pageRows.length);
-    rows.push(...pageRows);
-    if (!pageRows.length || rows.length >= totalCount) {
-      break;
-    }
-    pageNum += 1;
-    if (pageNum > 50) {
-      break;
-    }
+function isAutoAllocation(row = {}) {
+  return String(row.sourceType ?? row.source_type ?? "") === "auto_direct_assign";
+}
+
+function getAssignmentStatusTagType(status) {
+  if (status === "auto_assigned" || status === "fully_allocated") {
+    return "success";
   }
-  return rows;
+  if (status === "partially_allocated" || status === "mixed_assignment") {
+    return "warning";
+  }
+  return "info";
+}
+
+function formatDetailTarget(detail = {}) {
+  return [detail.moldNo, detail.partName ?? detail.boardPartName].filter(Boolean).join(" / ") || "-";
+}
+
+function canAllocateDetail(detail = {}) {
+  return String(detail.ownershipModeSnapshot ?? "") === "allocate_after_inbound" && toNumber(detail.unassignedQuantity) > 0;
 }
 
 async function getPendingDetailList() {
   pendingLoading.value = true;
   try {
-    const [detailResponse, allAllocations] = await Promise.all([
-      listMaterialInboundDetail({
-        pageNum: 1,
-        pageSize: 500,
-        inboundNo: queryParams.value.inboundNo,
-        materialNo: queryParams.value.materialNo
-      }),
-      loadAllAllocations()
-    ]);
-
-    const allocationMap = new Map();
-    allAllocations.forEach((item) => {
-      const detailId = Number(item?.inboundDetailId);
-      if (!Number.isInteger(detailId) || detailId <= 0) {
-        return;
-      }
-      allocationMap.set(detailId, toNumber(allocationMap.get(detailId)) + toNumber(item?.allocatedQuantity));
+    const detailResponse = await listMaterialInboundDetail({
+      pageNum: 1,
+      pageSize: 500,
+      inboundNo: queryParams.value.inboundNo,
+      materialNo: queryParams.value.materialNo
     });
 
     const moldKeyword = String(queryParams.value.moldNo || "").trim().toLowerCase();
     pendingDetailList.value = (detailResponse?.rows || [])
       .map((item) => {
-        const detailId = Number(item?.id);
-        const inboundQuantity = toNumber(item?.qualifiedQuantity ?? item?.inboundQuantity);
-        const allocatedQuantity = allocationMap.get(detailId) ?? 0;
-        const unallocatedQuantity = Math.max(0, inboundQuantity - allocatedQuantity);
         return {
           ...item,
-          inboundQuantity,
-          allocatedQuantity: Number(allocatedQuantity.toFixed(3)),
-          unallocatedQuantity: Number(unallocatedQuantity.toFixed(3))
+          inboundQuantity: toNumber(item?.qualifiedQuantity ?? item?.inboundQuantity),
+          assignedQuantity: Number(toNumber(item?.assignedQuantity).toFixed(3)),
+          unassignedQuantity: Number(toNumber(item?.unassignedQuantity).toFixed(3))
         };
       })
       .filter((item) => {
-        if (item.unallocatedQuantity <= 0) {
+        if (!canAllocateDetail(item)) {
           return false;
         }
         if (!moldKeyword) {
           return true;
         }
-        return String(item.moldNo || "").toLowerCase().includes(moldKeyword);
+        return formatDetailTarget(item).toLowerCase().includes(moldKeyword);
       });
   } finally {
     pendingLoading.value = false;
@@ -318,8 +369,8 @@ function resetQuery() {
 }
 
 function handleSelectionChange(selection) {
+  selectedAllocations.value = selection;
   ids.value = selection.map(item => item.id);
-  multiple.value = !selection.length;
 }
 
 function handleMoldSelectionChange(selection) {
@@ -327,7 +378,7 @@ function handleMoldSelectionChange(selection) {
 }
 
 function getCurrentAvailableQuantity() {
-  const availableByUnallocated = toNumber(currentDetail.value?.unallocatedQuantity);
+  const availableByUnallocated = toNumber(currentDetail.value?.unassignedQuantity);
   if (availableByUnallocated > 0) {
     return Number(availableByUnallocated.toFixed(3));
   }
@@ -340,6 +391,24 @@ function clearAllocateQuantity() {
     allocateQuantity: 0
   }));
   selectedMolds.value = [];
+}
+
+async function loadAllocationTrace(inboundDetailId) {
+  if (!inboundDetailId) {
+    allocationTraceList.value = [];
+    return;
+  }
+  traceLoading.value = true;
+  try {
+    const response = await listInboundAllocation({
+      inboundDetailId,
+      pageNum: 1,
+      pageSize: 200
+    });
+    allocationTraceList.value = response?.rows || [];
+  } finally {
+    traceLoading.value = false;
+  }
 }
 
 function handleAutoAllocateByShortage() {
@@ -373,9 +442,17 @@ function handleAutoAllocateByShortage() {
 }
 
 function openAllocateDialog(detail) {
+  if (!canAllocateDetail(detail)) {
+    ElMessage.warning("当前入库明细不是可分配物料，或已无可分配数量");
+    return;
+  }
   selectedMolds.value = [];
   currentDetail.value = detail;
-  getMaterialRequirements(detail.materialId).then(response => {
+  allocationTraceList.value = [];
+  Promise.all([
+    getMaterialRequirements(detail.materialId),
+    loadAllocationTrace(detail.id)
+  ]).then(([response]) => {
     moldRequirements.value = (response.data || []).map(item => ({
       ...item,
       allocateQuantity: 0
@@ -388,9 +465,13 @@ function submitAllocate() {
   const allocations = moldRequirements.value
     .filter(m => toNumber(m.allocateQuantity) > 0)
     .map(m => ({
+      target_requirement_type: m.targetRequirementType,
+      target_requirement_id: m.targetRequirementId,
       mold_id: m.moldId,
       mold_no: m.moldNo,
       mold_name: m.moldName,
+      part_id: m.partId,
+      part_name: m.partName,
       bom_id: m.bomId,
       bom_no: m.bomNo,
       quantity: toNumber(m.allocateQuantity)
@@ -408,14 +489,24 @@ function submitAllocate() {
 
   allocateToMold(data).then(() => {
     ElMessage.success("分配成功");
-    allocateOpen.value = false;
     selectedMolds.value = [];
-    getList();
+    return getList();
+  }).then(() => {
+    allocateOpen.value = false;
   });
 }
 
 function handleDelete(row) {
-  const allocationIds = row.id || ids.value.join(',');
+  const targetRows = row ? [row] : selectedAllocations.value;
+  if (!targetRows.length) {
+    ElMessage.warning("请选择要删除的分配记录");
+    return;
+  }
+  if (targetRows.some(item => isAutoAllocation(item))) {
+    ElMessage.warning("自动归属记录不支持在入库分配页面删除");
+    return;
+  }
+  const allocationIds = row?.id || ids.value.join(',');
   ElMessageBox.confirm('是否确认删除选中的分配记录?', '警告', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',

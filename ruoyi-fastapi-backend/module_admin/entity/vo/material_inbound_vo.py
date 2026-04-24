@@ -29,6 +29,8 @@ class MaterialInboundModel(BaseModel):
     inspect_time: datetime | None = Field(default=None, description='Inspect time')
     inspect_result: int | None = Field(default=None, description='Inspect result')
     remark: str | None = Field(default=None, description='Remark')
+    assignment_status: str | None = Field(default=None, description='Assignment status')
+    assignment_status_label: str | None = Field(default=None, description='Assignment status label')
     created_at: datetime | None = Field(default=None, description='Created at')
     updated_at: datetime | None = Field(default=None, description='Updated at')
     is_deleted: int | None = Field(default=None, description='Is deleted')

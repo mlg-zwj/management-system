@@ -131,9 +131,24 @@
           </template>
         </el-table-column>
         <el-table-column label="单位" align="center" prop="unit" width="80" />
-        <el-table-column label="库存" align="center" width="90">
+        <el-table-column label="总库存" align="center" width="90">
           <template #default="{ row }">
             <span>{{ row.stockQuantity ?? '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="已归属/已分配" align="center" width="110">
+          <template #default="{ row }">
+            <span>{{ row.assignedQuantity ?? row.allocatedQuantity ?? '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="可用指定料" align="center" width="100">
+          <template #default="{ row }">
+            <span>{{ row.availableQuantity ?? '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="未分配" align="center" width="90">
+          <template #default="{ row }">
+            <span>{{ row.unassignedQuantity ?? '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="缺口" align="center" width="90">
@@ -169,7 +184,10 @@
         <el-table-column label="关联模具数" align="center" prop="moldCount" width="110" />
         <el-table-column label="关联零件数" align="center" prop="bomCount" width="100" />
         <el-table-column label="总需求量" align="center" prop="totalQuantity" width="100" />
-        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="总库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="已归属/已分配" align="center" prop="assignedQuantity" width="110" />
+        <el-table-column label="可用指定料" align="center" prop="availableQuantity" width="100" />
+        <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="90" />
         <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
         <el-table-column label="已分配" align="center" prop="allocatedQuantity" width="90" />
         <el-table-column label="采购状态" align="center" min-width="110">
@@ -198,7 +216,9 @@
         <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
         <el-table-column label="物料" align="center" prop="materialName" min-width="160" show-overflow-tooltip />
         <el-table-column label="需求量" align="center" prop="requiredQuantity" width="90" />
-        <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="总库存" align="center" prop="stockQuantity" width="90" />
+        <el-table-column label="可用指定料" align="center" prop="availableQuantity" width="100" />
+        <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="90" />
         <el-table-column label="缺料" align="center" prop="shortageQuantity" width="90" />
         <el-table-column label="待采购量" align="center" prop="pendingPurchaseQuantity" width="100" />
         <el-table-column label="请购量" align="center" prop="requestedQuantity" width="90" />
@@ -386,7 +406,7 @@ const allPartOptions = ref([])
 const currentPartOptions = ref([])
 const materialOptions = ref([])
 
-const purchaseStatusOptions = ['待采购', '已请购', '已下单', '部分到货', '已满足', '库存充足']
+const purchaseStatusOptions = ['待采购', '已请购', '已下单', '部分到货', '已满足', '待分配', '库存充足']
 
 const data = reactive({
   form: {},
@@ -507,6 +527,7 @@ function purchaseStatusTag(status) {
       已下单: 'warning',
       部分到货: 'primary',
       已满足: 'success',
+      待分配: 'info',
       库存充足: 'success'
     }[status] || 'info'
   )
@@ -876,9 +897,14 @@ function normalizeSharedRequirementRows(rows = []) {
   rows
     .filter((row) => row.scopeType === 'shared_group')
     .forEach((row) => {
+    const normalizedLinkedParts = normalizeLinkedParts(row.linkedParts || [])
+    const firstLinkedPart = normalizedLinkedParts[0] || {}
     const key = [
+      row.id || '',
       row.sourceJobId || '',
       row.sharedGroupCode || '',
+      row.partId || firstLinkedPart.partId || firstLinkedPart.id || '',
+      firstLinkedPart.partNo || firstLinkedPart.sourcePartCode || '',
       row.boardPartCode || row.sharedGroupCode || ''
     ].join('|')
 
@@ -886,7 +912,7 @@ function normalizeSharedRequirementRows(rows = []) {
     if (!existing) {
       grouped.set(key, {
         ...enrichProcurementCategory(row, 'steel_plate'),
-        linkedParts: normalizeLinkedParts(row.linkedParts || [])
+        linkedParts: normalizedLinkedParts
       })
       return
     }

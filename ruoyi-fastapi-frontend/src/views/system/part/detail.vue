@@ -654,8 +654,8 @@
       <el-form ref="bomFormRef" :model="bomForm" :rules="bomRules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="BOM编号" prop="bomNo">
-              <el-input v-model="bomForm.bomNo" placeholder="请输入BOM编号" />
+            <el-form-item label="物料编号" prop="bomNo">
+              <el-input v-model="bomForm.bomNo" placeholder="请输入物料编号" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -666,7 +666,17 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="24">
-            <el-form-item label="物料名称" prop="materialId">
+            <el-form-item label="物料来源" prop="materialSourceMode">
+              <el-radio-group v-model="bomForm.materialSourceMode" @change="handleBomMaterialModeChange">
+                <el-radio label="existing">选择已有物料</el-radio>
+                <el-radio label="new">新建并同步仓储</el-radio>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="24" v-if="bomForm.materialSourceMode === 'existing'">
+            <el-form-item label="选择物料" prop="materialId">
               <el-select
                 v-model="bomForm.materialId"
                 placeholder="请选择物料"
@@ -684,16 +694,25 @@
               </el-select>
             </el-form-item>
           </el-col>
+          <el-col :span="24" v-else>
+            <el-form-item label="物料名称" prop="materialName">
+              <el-input v-model="bomForm.materialName" placeholder="请输入物料名称" />
+            </el-form-item>
+          </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="规格型号" prop="specification">
-              <el-input v-model="bomForm.specification" placeholder="规格型号" disabled />
+              <el-input
+                v-model="bomForm.specification"
+                placeholder="规格型号"
+                :disabled="bomForm.materialSourceMode === 'existing'"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="单位" prop="unit">
-              <el-input v-model="bomForm.unit" placeholder="单位" disabled />
+              <el-input v-model="bomForm.unit" placeholder="单位" :disabled="bomForm.materialSourceMode === 'existing'" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -796,7 +815,7 @@ const PART_STATUS_META = {
 }
 
 const bomDialogVisible = ref(false)
-const bomDialogTitle = ref('新增BOM')
+const bomDialogTitle = ref('新增物料')
 const bomSubmitting = ref(false)
 const bomFormRef = ref()
 const bomForm = ref(newBomForm())
@@ -847,8 +866,7 @@ const displayProcessName = computed(() => {
 })
 
 const bomRules = {
-  bomNo: [{ required: true, message: 'BOM编号不能为空', trigger: 'blur' }],
-  materialId: [{ required: true, message: '请选择物料', trigger: 'change' }],
+  bomNo: [{ required: true, message: '物料编号不能为空', trigger: 'blur' }],
   quantity: [{ required: true, message: '数量不能为空', trigger: 'blur' }],
 }
 
@@ -1717,6 +1735,7 @@ function newBomForm() {
     bomNo: undefined,
     moldId: undefined,
     partId: undefined,
+    materialSourceMode: 'existing',
     materialId: undefined,
     materialName: undefined,
     specification: undefined,
@@ -1729,14 +1748,49 @@ function newBomForm() {
   }
 }
 
+function handleBomMaterialModeChange(mode) {
+  if (mode === 'new') {
+    bomForm.value.materialId = undefined
+    bomForm.value.stockQuantity = 0
+    return
+  }
+  bomForm.value.materialId = undefined
+  bomForm.value.stockQuantity = 0
+}
+
 function handleMaterialChange(materialId) {
   const selected = materialOptions.value.find(item => item.id === materialId)
   if (selected) {
+    bomForm.value.bomNo = selected.materialNo || selected.material_no || bomForm.value.bomNo
     bomForm.value.materialName = selected.materialName
     bomForm.value.specification = selected.specification
     bomForm.value.unit = selected.unit
     bomForm.value.stockQuantity = selected.stockQuantity || 0
+    return
   }
+  bomForm.value.stockQuantity = 0
+}
+
+function validateBomPayload() {
+  const materialSourceMode = bomForm.value.materialSourceMode || 'existing'
+  if (materialSourceMode === 'existing') {
+    if (!bomForm.value.materialId) {
+      ElMessage.warning('请选择已有物料')
+      return false
+    }
+    return true
+  }
+
+  if (!String(bomForm.value.materialName || '').trim()) {
+    ElMessage.warning('请输入物料名称')
+    return false
+  }
+  if (!String(bomForm.value.unit || '').trim()) {
+    ElMessage.warning('请输入单位')
+    return false
+  }
+  bomForm.value.stockQuantity = 0
+  return true
 }
 
 async function loadMaterialOptions() {
@@ -1809,12 +1863,12 @@ async function handleAddBom() {
   bomForm.value = newBomForm()
   bomForm.value.moldId = part.value.moldId
   bomForm.value.partId = Number(route.params.partId)
-  bomDialogTitle.value = '新增BOM'
+  bomDialogTitle.value = '新增物料'
   bomDialogVisible.value = true
 }
 
 function handleBomDetail() {
-  ElMessage.info('BOM详情功能待完善')
+  ElMessage.info('物料详情功能待完善')
 }
 
 async function handleBomEdit(row) {
@@ -1823,15 +1877,16 @@ async function handleBomEdit(row) {
   bomForm.value = {
     ...newBomForm(),
     ...dataOf(response),
+    materialSourceMode: 'existing',
     moldId: part.value.moldId,
     partId: Number(route.params.partId),
   }
-  bomDialogTitle.value = '编辑BOM'
+  bomDialogTitle.value = '修改物料'
   bomDialogVisible.value = true
 }
 
 async function handleBomDelete(row) {
-  ElMessageBox.confirm('是否确认删除该条BOM信息？', '提示', { type: 'warning' })
+  ElMessageBox.confirm('是否确认删除该条物料信息？', '提示', { type: 'warning' })
     .then(() => delBom(row.id))
     .then(() => {
       ElMessage.success('删除成功')
@@ -1843,12 +1898,14 @@ async function handleBomDelete(row) {
 async function submitBomForm() {
   await bomFormRef.value?.validate(async valid => {
     if (!valid) return
+    if (!validateBomPayload()) return
     bomSubmitting.value = true
     try {
       const payload = {
         ...bomForm.value,
         moldId: part.value.moldId,
         partId: Number(route.params.partId),
+        materialNo: bomForm.value.bomNo,
       }
       const request = payload.id ? updateBom(payload) : addBom(payload)
       await request

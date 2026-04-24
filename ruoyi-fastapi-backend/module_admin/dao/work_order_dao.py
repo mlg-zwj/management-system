@@ -38,16 +38,7 @@ class WorkOrderDao:
 
     @classmethod
     def _bom_shortage_quantity_expr(cls):
-        stock_quantity_expr = cls._stock_quantity_expr()
-        current_quantity_expr = func.coalesce(Bom.quantity, 0)
-        cumulative_quantity_expr = func.sum(current_quantity_expr).over(
-            partition_by=Bom.material_id,
-            order_by=Bom.id.asc(),
-        )
-        previous_cumulative_quantity_expr = cumulative_quantity_expr - current_quantity_expr
-        cumulative_shortage_expr = cls._base_shortage_quantity_expr(cumulative_quantity_expr, stock_quantity_expr)
-        previous_shortage_expr = cls._base_shortage_quantity_expr(previous_cumulative_quantity_expr, stock_quantity_expr)
-        return cumulative_shortage_expr - previous_shortage_expr
+        return func.coalesce(Bom.shortage_quantity, 0)
 
     @classmethod
     def _build_bom_shortage_rows_subquery(cls):

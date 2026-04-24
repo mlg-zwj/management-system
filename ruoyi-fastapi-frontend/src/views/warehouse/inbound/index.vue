@@ -74,6 +74,13 @@
           <el-tag v-else type="danger">已取消</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="归属/分配" align="center" prop="assignmentStatusLabel" width="110">
+        <template #default="scope">
+          <el-tag :type="getAssignmentStatusTagType(scope.row.assignmentStatus)">
+            {{ scope.row.assignmentStatusLabel || "-" }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="检验结果" align="center" prop="inspectResult" width="100">
         <template #default="scope">
           <el-tag v-if="scope.row.inspectResult === 0" type="info">待检</el-tag>
@@ -241,11 +248,40 @@
             </el-table-column>
             <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
             <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
+            <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
+              <template #default="scope">
+                <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
+                  {{ scope.row.ownershipModeLabel || "-" }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="模具/零件" align="center" min-width="160" :show-overflow-tooltip="true">
+              <template #default="scope">
+                <span>{{ formatDetailTarget(scope.row) }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="规格型号" align="center" prop="specification" width="140" />
             <el-table-column label="单位" align="center" prop="unit" width="80" />
             <el-table-column label="订单数量" align="center" prop="orderQuantity" width="100" />
             <el-table-column label="已入库" align="center" prop="receivedQuantity" width="100" />
             <el-table-column label="剩余可入库" align="center" prop="remainingQuantity" width="120" />
+            <el-table-column label="分配状态" align="center" prop="assignmentStatusLabel" width="100">
+              <template #default="scope">
+                <el-tag :type="getAssignmentStatusTagType(scope.row.assignmentStatus)">
+                  {{ scope.row.assignmentStatusLabel || "-" }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="已归属/已分配" align="center" prop="assignedQuantity" width="120">
+              <template #default="scope">
+                <span>{{ formatCellNumber(scope.row.assignedQuantity, 3) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="100">
+              <template #default="scope">
+                <span>{{ formatCellNumber(scope.row.unassignedQuantity, 3) }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="本次入库数量" align="center" prop="inboundQuantity" width="120">
               <template #default="scope">
                 <div class="editable-cell" :class="{ 'is-readonly': isReadOnly }" @dblclick="!isReadOnly && startCellEdit(scope.row, 'inboundQuantity')">
@@ -329,6 +365,7 @@ import { listPurchaseSupplierDelivery, getPurchaseSupplierDelivery } from "@/api
 import { listPartner } from "@/api/system/partner";
 import { listMaterial } from "@/api/master/material";
 import { listWarehouse } from "@/api/master/warehouse";
+import { labelOwnershipMode, normalizeOwnershipMode } from "@/utils/materialMeta";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -457,8 +494,21 @@ function createDefaultDetail() {
     materialId: undefined,
     materialNo: undefined,
     materialName: undefined,
+    materialCategory: undefined,
+    ownershipModeSnapshot: undefined,
+    ownershipModeLabel: undefined,
+    materialRequirementId: undefined,
+    scopeType: undefined,
+    sharedGroupCode: undefined,
+    boardPartCode: undefined,
+    boardPartName: undefined,
+    inventoryIdentityKey: undefined,
     specification: undefined,
     unit: undefined,
+    length: undefined,
+    width: undefined,
+    height: undefined,
+    weight: undefined,
     moldId: undefined,
     moldNo: undefined,
     partId: undefined,
@@ -467,6 +517,10 @@ function createDefaultDetail() {
     receivedQuantity: undefined,
     remainingQuantity: undefined,
     inboundQuantity: 0,
+    assignedQuantity: 0,
+    unassignedQuantity: 0,
+    assignmentStatus: undefined,
+    assignmentStatusLabel: undefined,
     unitPrice: 0,
     totalPrice: 0,
     remark: undefined
@@ -548,6 +602,40 @@ function getPartnerById(partnerId) {
   return partnerOptions.value.find(item => Number(item.id) === Number(partnerId));
 }
 
+function getMaterialOptionById(materialId) {
+  return materialOptions.value.find(item => Number(item.id) === Number(materialId));
+}
+
+function applyMaterialSnapshot(detail = {}, source = {}) {
+  const materialId = source.materialId ?? source.material_id ?? detail.materialId;
+  const material = getMaterialOptionById(materialId);
+  const materialCategory = source.materialCategory ?? source.material_category ?? detail.materialCategory ?? material?.materialCategory;
+  const ownershipModeSnapshot = normalizeOwnershipMode(
+    source.ownershipModeSnapshot ?? source.ownership_mode_snapshot ?? detail.ownershipModeSnapshot ?? material?.ownershipMode,
+    materialCategory
+  );
+  return {
+    ...detail,
+    materialCategory,
+    ownershipModeSnapshot,
+    ownershipModeLabel: source.ownershipModeLabel ?? source.ownership_mode_label ?? detail.ownershipModeLabel ?? labelOwnershipMode(ownershipModeSnapshot, materialCategory)
+  };
+}
+
+function formatDetailTarget(detail = {}) {
+  return [detail.moldNo, detail.partName ?? detail.boardPartName].filter(Boolean).join(" / ") || "-";
+}
+
+function getAssignmentStatusTagType(status) {
+  if (status === "auto_assigned" || status === "fully_allocated") {
+    return "success";
+  }
+  if (status === "partially_allocated" || status === "mixed_assignment") {
+    return "warning";
+  }
+  return "info";
+}
+
 function getPurchaseOrdersByPartnerId(partnerId) {
   if (!partnerId) {
     return [];
@@ -591,10 +679,15 @@ function normalizePurchaseOrder(source = {}) {
 }
 
 function normalizeMaterial(source = {}) {
+  const materialCategory = source.materialCategory ?? source.material_category;
+  const ownershipMode = normalizeOwnershipMode(source.ownershipMode ?? source.ownership_mode, materialCategory);
   return {
     id: source.id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
+    materialCategory,
+    ownershipMode,
+    ownershipModeLabel: labelOwnershipMode(ownershipMode, materialCategory),
     specification: source.specification,
     unit: source.unit,
     unitPrice: source.unitPrice ?? source.unit_price ?? 0
@@ -650,6 +743,8 @@ function normalizeInboundForm(source = {}) {
     totalQuantity: source.totalQuantity ?? source.total_quantity ?? 0,
     totalAmount: source.totalAmount ?? source.total_amount ?? 0,
     status: source.status,
+    assignmentStatus: source.assignmentStatus ?? source.assignment_status,
+    assignmentStatusLabel: source.assignmentStatusLabel ?? source.assignment_status_label,
     inboundDate: source.inboundDate ?? source.inbound_date,
     warehouse: source.warehouse,
     inspectorId: source.inspectorId ?? source.inspector_id,
@@ -662,7 +757,7 @@ function normalizeInboundForm(source = {}) {
 }
 
 function normalizeInboundDetail(source = {}) {
-  return withDetailUiState({
+  return applyMaterialSnapshot(withDetailUiState({
     id: source.id,
     orderId: source.orderId ?? source.order_id,
     orderNo: source.orderNo ?? source.order_no,
@@ -671,11 +766,24 @@ function normalizeInboundDetail(source = {}) {
     supplierDeliveryDetailId: source.supplierDeliveryDetailId ?? source.supplier_delivery_detail_id,
     deliveryNo: source.deliveryNo ?? source.delivery_no,
     bomId: source.bomId ?? source.bom_id,
+    materialRequirementId: source.materialRequirementId ?? source.material_requirement_id,
     materialId: source.materialId ?? source.material_id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
+    materialCategory: source.materialCategory ?? source.material_category,
+    ownershipModeSnapshot: source.ownershipModeSnapshot ?? source.ownership_mode_snapshot,
+    ownershipModeLabel: source.ownershipModeLabel ?? source.ownership_mode_label,
+    scopeType: source.scopeType ?? source.scope_type,
+    sharedGroupCode: source.sharedGroupCode ?? source.shared_group_code,
+    boardPartCode: source.boardPartCode ?? source.board_part_code,
+    boardPartName: source.boardPartName ?? source.board_part_name,
+    inventoryIdentityKey: source.inventoryIdentityKey ?? source.inventory_identity_key,
     specification: source.specification,
     unit: source.unit,
+    length: toNumber(source.length, 3),
+    width: toNumber(source.width, 3),
+    height: toNumber(source.height, 3),
+    weight: toNumber(source.weight, 3),
     moldId: source.moldId ?? source.mold_id,
     moldNo: source.moldNo ?? source.mold_no,
     partId: source.partId ?? source.part_id,
@@ -685,10 +793,14 @@ function normalizeInboundDetail(source = {}) {
     occupiedQuantity: toNumber(source.occupiedQuantity ?? source.occupied_quantity, 3),
     remainingQuantity: toNumber(source.remainingQuantity ?? source.remaining_quantity, 3),
     inboundQuantity: toNumber(source.inboundQuantity ?? source.inbound_quantity, 3),
+    assignedQuantity: toNumber(source.assignedQuantity ?? source.assigned_quantity, 3),
+    unassignedQuantity: toNumber(source.unassignedQuantity ?? source.unassigned_quantity, 3),
+    assignmentStatus: source.assignmentStatus ?? source.assignment_status,
+    assignmentStatusLabel: source.assignmentStatusLabel ?? source.assignment_status_label,
     unitPrice: toNumber(source.unitPrice ?? source.unit_price, 2),
     totalPrice: toNumber(source.totalPrice ?? source.total_price, 2),
     remark: source.remark
-  });
+  }), source);
 }
 
 function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
@@ -709,7 +821,7 @@ function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
   const remainingQuantity = Math.max(toNumber(orderQuantity - occupiedForRemaining, 3), 0);
   const inboundQuantity = currentDetail ? currentInboundQuantity : remainingQuantity;
   const unitPrice = toNumber(source.unitPrice ?? source.unit_price ?? currentDetail?.unitPrice ?? currentDetail?.unit_price, 2);
-  return withDetailUiState({
+  return applyMaterialSnapshot(withDetailUiState({
     id: currentDetail?.id,
     orderId: source.orderId ?? source.order_id,
     orderNo: source.orderNo ?? source.order_no,
@@ -732,10 +844,14 @@ function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
     occupiedQuantity,
     remainingQuantity,
     inboundQuantity,
+    assignedQuantity: toNumber(currentDetail?.assignedQuantity ?? currentDetail?.assigned_quantity, 3),
+    unassignedQuantity: toNumber(currentDetail?.unassignedQuantity ?? currentDetail?.unassigned_quantity, 3),
+    assignmentStatus: currentDetail?.assignmentStatus ?? currentDetail?.assignment_status,
+    assignmentStatusLabel: currentDetail?.assignmentStatusLabel ?? currentDetail?.assignment_status_label,
     unitPrice,
     totalPrice: toNumber(currentDetail?.totalPrice ?? currentDetail?.total_price ?? inboundQuantity * unitPrice, 2),
     remark: currentDetail?.remark ?? source.remark
-  });
+  }), source);
 }
 
 function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined) {
@@ -749,7 +865,7 @@ function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined)
   );
   const remainingQuantity = Math.max(toNumber(deliveryQuantity - occupiedForRemaining, 3), 0);
   const inboundQuantity = currentDetail ? currentInboundQuantity : remainingQuantity;
-  return withDetailUiState({
+  return applyMaterialSnapshot(withDetailUiState({
     id: currentDetail?.id,
     orderId: source.purchaseOrderId ?? source.purchase_order_id,
     orderNo: source.purchaseOrderNo ?? source.purchase_order_no,
@@ -769,13 +885,17 @@ function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined)
     occupiedQuantity: toNumber(receivedQuantity + returnQuantity, 3),
     remainingQuantity,
     inboundQuantity,
+    assignedQuantity: toNumber(currentDetail?.assignedQuantity ?? currentDetail?.assigned_quantity, 3),
+    unassignedQuantity: toNumber(currentDetail?.unassignedQuantity ?? currentDetail?.unassigned_quantity, 3),
+    assignmentStatus: currentDetail?.assignmentStatus ?? currentDetail?.assignment_status,
+    assignmentStatusLabel: currentDetail?.assignmentStatusLabel ?? currentDetail?.assignment_status_label,
     unitPrice: toNumber(currentDetail?.unitPrice ?? currentDetail?.unit_price, 2),
     totalPrice: toNumber(
       currentDetail?.totalPrice ?? currentDetail?.total_price ?? inboundQuantity * toNumber(currentDetail?.unitPrice ?? currentDetail?.unit_price, 2),
       2
     ),
     remark: currentDetail?.remark ?? source.remark
-  });
+  }), source);
 }
 
 function calculateRowTotal(row) {
@@ -1351,6 +1471,9 @@ function handleMaterialChange(row, materialId) {
       materialId: undefined,
       materialNo: undefined,
       materialName: undefined,
+      materialCategory: undefined,
+      ownershipModeSnapshot: undefined,
+      ownershipModeLabel: undefined,
       specification: undefined,
       unit: undefined,
       unitPrice: 0,
@@ -1359,16 +1482,19 @@ function handleMaterialChange(row, materialId) {
     calculateTotal();
     return;
   }
-  Object.assign(row, withDetailUiState({
+  Object.assign(row, applyMaterialSnapshot(withDetailUiState({
     ...row,
     materialId: material.id,
     materialNo: material.materialNo,
     materialName: material.materialName,
+    materialCategory: material.materialCategory,
+    ownershipModeSnapshot: material.ownershipMode,
+    ownershipModeLabel: material.ownershipModeLabel,
     specification: material.specification,
     unit: material.unit,
     unitPrice: toNumber(material.unitPrice, 2),
     totalPrice: toNumber((row.inboundQuantity || 0) * (material.unitPrice || 0), 2)
-  }));
+  }), material));
   calculateRowTotal(row);
 }
 
@@ -1630,11 +1756,23 @@ async function submitForm() {
       supplierDeliveryId: submittingAsOtherInbound ? undefined : item.supplierDeliveryId,
       supplierDeliveryDetailId: submittingAsOtherInbound ? undefined : item.supplierDeliveryDetailId,
       bomId: submittingAsOtherInbound ? undefined : item.bomId,
+      materialRequirementId: item.materialRequirementId,
       materialId: item.materialId,
       materialNo: item.materialNo,
       materialName: item.materialName,
+      materialCategory: item.materialCategory,
+      ownershipModeSnapshot: item.ownershipModeSnapshot,
+      scopeType: item.scopeType,
+      sharedGroupCode: item.sharedGroupCode,
+      boardPartCode: item.boardPartCode,
+      boardPartName: item.boardPartName,
+      inventoryIdentityKey: item.inventoryIdentityKey,
       specification: item.specification,
       unit: item.unit,
+      length: item.length,
+      width: item.width,
+      height: item.height,
+      weight: item.weight,
       orderQuantity: submittingAsOtherInbound ? undefined : item.orderQuantity,
       moldId: submittingAsOtherInbound ? undefined : item.moldId,
       moldNo: submittingAsOtherInbound ? undefined : item.moldNo,

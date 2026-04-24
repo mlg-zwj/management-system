@@ -14,7 +14,9 @@ class MaterialRequirementDao:
         if cls._schema_ready:
             return
         statements = [
+            "ALTER TABLE material_requirement ADD COLUMN IF NOT EXISTS material_id BIGINT",
             "ALTER TABLE material_requirement ADD COLUMN IF NOT EXISTS material_no VARCHAR(100)",
+            "ALTER TABLE material_requirement ADD COLUMN IF NOT EXISTS material_specification VARCHAR(200)",
             "ALTER TABLE material_requirement ADD COLUMN IF NOT EXISTS material_category VARCHAR(50)",
             "ALTER TABLE material_requirement ADD COLUMN IF NOT EXISTS unit VARCHAR(20)",
             "ALTER TABLE material_requirement ADD COLUMN IF NOT EXISTS board_type_label VARCHAR(50)",

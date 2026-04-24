@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -93,10 +93,29 @@ class MaterialCheckDetailDao:
     物料齐套检查明细数据库操作层
     """
 
+    _schema_ready = False
+
+    @classmethod
+    async def ensure_schema(cls, db: AsyncSession) -> None:
+        if cls._schema_ready:
+            return
+        statements = [
+            "ALTER TABLE material_check_detail ADD COLUMN IF NOT EXISTS total_stock_quantity NUMERIC(10, 3) DEFAULT 0",
+            "ALTER TABLE material_check_detail ADD COLUMN IF NOT EXISTS assigned_quantity NUMERIC(10, 3) DEFAULT 0",
+            "ALTER TABLE material_check_detail ADD COLUMN IF NOT EXISTS unassigned_quantity NUMERIC(10, 3) DEFAULT 0",
+            "ALTER TABLE material_check_detail ADD COLUMN IF NOT EXISTS reserved_quantity NUMERIC(10, 3) DEFAULT 0",
+            "ALTER TABLE material_check_detail ADD COLUMN IF NOT EXISTS issued_quantity NUMERIC(10, 3) DEFAULT 0",
+            "ALTER TABLE material_check_detail ADD COLUMN IF NOT EXISTS consumed_quantity NUMERIC(10, 3) DEFAULT 0",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+        cls._schema_ready = True
+
     @classmethod
     async def get_detail_list(
         cls, db: AsyncSession, query_object: MaterialCheckDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
+        await cls.ensure_schema(db)
         query = (
             select(MaterialCheckDetail)
             .where(
@@ -116,15 +135,18 @@ class MaterialCheckDetailDao:
 
     @classmethod
     async def add_detail_dao(cls, db: AsyncSession, detail: MaterialCheckDetail) -> MaterialCheckDetail:
+        await cls.ensure_schema(db)
         db.add(detail)
         await db.flush()
         return detail
 
     @classmethod
     async def add_details_dao(cls, db: AsyncSession, details: list[MaterialCheckDetail]) -> None:
+        await cls.ensure_schema(db)
         db.add_all(details)
         await db.flush()
 
     @classmethod
     async def delete_detail_by_record_dao(cls, db: AsyncSession, record_id: int) -> None:
+        await cls.ensure_schema(db)
         await db.execute(delete(MaterialCheckDetail).where(MaterialCheckDetail.record_id == record_id))

@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.dao.inbound_allocation_dao import InboundAllocationDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
+from module_admin.service.material_inbound_service import MaterialInboundService
+from module_admin.service.material_service import MaterialService
 from module_admin.entity.vo.inbound_allocation_vo import (
     AllocateToMoldModel,
     DeleteInboundAllocationModel,
@@ -15,6 +17,41 @@ from module_admin.entity.vo.inbound_allocation_vo import (
 
 
 class InboundAllocationService:
+    SOURCE_TYPE_AUTO = 'auto_direct_assign'
+    SOURCE_TYPE_MANUAL = 'manual_allocation'
+    TARGET_REQUIREMENT_TYPE_BOM = 'bom_requirement'
+    TARGET_REQUIREMENT_TYPE_STEEL = 'steel_requirement'
+
+    SOURCE_TYPE_LABELS = {
+        SOURCE_TYPE_AUTO: '自动归属',
+        SOURCE_TYPE_MANUAL: '手工分配',
+    }
+    TARGET_REQUIREMENT_TYPE_LABELS = {
+        TARGET_REQUIREMENT_TYPE_BOM: 'BOM需求',
+        TARGET_REQUIREMENT_TYPE_STEEL: '钢料需求',
+    }
+
+    @classmethod
+    def _enrich_allocation_model(cls, allocation: InboundAllocation | InboundAllocationModel) -> InboundAllocationModel:
+        model = allocation if isinstance(allocation, InboundAllocationModel) else InboundAllocationModel.model_validate(allocation, from_attributes=True)
+        model.source_type_label = cls.SOURCE_TYPE_LABELS.get(model.source_type or '', model.source_type or '-')
+        model.ownership_mode_label = MaterialService.label_ownership_mode(model.ownership_mode_snapshot)
+        model.target_requirement_type_label = cls.TARGET_REQUIREMENT_TYPE_LABELS.get(
+            model.target_requirement_type or '',
+            model.target_requirement_type or '-',
+        )
+        return model
+
+    @classmethod
+    def _enrich_target_requirement_rows(cls, rows: list[dict]) -> list[dict]:
+        result: list[dict] = []
+        for row in rows or []:
+            current = dict(row)
+            requirement_type = str(current.get('targetRequirementType') or current.get('target_requirement_type') or '').strip()
+            current['targetRequirementTypeLabel'] = cls.TARGET_REQUIREMENT_TYPE_LABELS.get(requirement_type, requirement_type or '-')
+            result.append(current)
+        return result
+
     @staticmethod
     async def _rollback_bom_allocations(
         db: AsyncSession, allocations: list[InboundAllocation], user_id: int | None = None
@@ -46,15 +83,21 @@ class InboundAllocationService:
     async def get_allocation_list_services(
         cls, db: AsyncSession, query_object: InboundAllocationPageQueryModel, is_page: bool = False
     ) -> PageModel | list[InboundAllocationModel]:
-        return await InboundAllocationDao.get_allocation_list(db, query_object, is_page)
+        result = await InboundAllocationDao.get_allocation_list(db, query_object, is_page)
+        if isinstance(result, PageModel):
+            result.rows = [cls._enrich_allocation_model(item) for item in result.rows]
+            return result
+        return [cls._enrich_allocation_model(item) for item in result]
 
     @classmethod
     async def get_allocation_detail_services(cls, db: AsyncSession, allocation_id: int) -> InboundAllocation | None:
-        return await InboundAllocationDao.get_allocation_by_id(db, allocation_id)
+        allocation = await InboundAllocationDao.get_allocation_by_id(db, allocation_id)
+        return cls._enrich_allocation_model(allocation) if allocation else None
 
     @classmethod
     async def get_mold_requirements_services(cls, db: AsyncSession, material_id: int) -> list[dict]:
-        return await InboundAllocationDao.get_mold_bom_requirements(db, material_id)
+        rows = await InboundAllocationDao.get_target_requirements(db, material_id)
+        return cls._enrich_target_requirement_rows(rows)
 
     @classmethod
     async def allocate_to_mold_services(cls, db: AsyncSession, allocate_data: AllocateToMoldModel, user_id: int) -> None:
@@ -65,19 +108,37 @@ class InboundAllocationService:
         inbound_detail = await MaterialInboundDetailDao.get_material_inbound_detail_by_id(db, allocate_data.inbound_detail_id)
         if not inbound_detail:
             raise ValueError('入库明细不存在')
+        ownership_mode = MaterialService.normalize_ownership_mode(
+            getattr(inbound_detail, 'ownership_mode_snapshot', None),
+            material_category=getattr(inbound_detail, 'material_category', None),
+        )
+        if ownership_mode == MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN:
+            raise ValueError('直接归属型物料不进入人工入库分配流程')
+        available_quantity = MaterialInboundService._to_decimal(getattr(inbound_detail, 'unassigned_quantity', None))
+        if available_quantity <= 0:
+            available_quantity = MaterialInboundService._resolve_detail_effective_quantity(inbound_detail)
 
         allocations: list[InboundAllocation] = []
         affected_bom_ids: set[int] = set()
+        requested_total = Decimal('0')
 
         for allocation in allocate_data.allocations:
             quantity = Decimal(str(allocation.get('quantity', 0)))
             if quantity <= 0:
                 continue
+            requested_total += quantity
 
             allocation_entity = InboundAllocation(
                 inbound_id=inbound_detail.inbound_id,
                 inbound_no=inbound_detail.inbound_no,
                 inbound_detail_id=allocate_data.inbound_detail_id,
+                source_type=cls.SOURCE_TYPE_MANUAL,
+                ownership_mode_snapshot=getattr(inbound_detail, 'ownership_mode_snapshot', None),
+                target_requirement_type=allocation.get('target_requirement_type') or (
+                    cls.TARGET_REQUIREMENT_TYPE_BOM if allocation.get('bom_id') is not None else None
+                ),
+                target_requirement_id=allocation.get('target_requirement_id') or allocation.get('bom_id'),
+                material_requirement_id=getattr(inbound_detail, 'material_requirement_id', None),
                 material_id=inbound_detail.material_id,
                 material_no=inbound_detail.material_no,
                 material_name=inbound_detail.material_name,
@@ -89,6 +150,8 @@ class InboundAllocationService:
                 mold_name=allocation.get('mold_name'),
                 bom_id=allocation.get('bom_id'),
                 bom_no=allocation.get('bom_no'),
+                part_id=allocation.get('part_id'),
+                part_name=allocation.get('part_name'),
                 batch_no=inbound_detail.batch_no,
                 status=0,
                 created_at=datetime.now(),
@@ -109,8 +172,15 @@ class InboundAllocationService:
             if bom.id is not None:
                 affected_bom_ids.add(int(bom.id))
 
+        if requested_total > available_quantity:
+            raise ValueError(f'分配数量不能超过当前未分配数量 {available_quantity}')
+
         if allocations:
             await InboundAllocationDao.add_allocations_dao(db, allocations)
+            await MaterialInboundService.sync_inbound_detail_assignment_states(
+                db,
+                [int(allocate_data.inbound_detail_id)],
+            )
         if affected_bom_ids:
             await BomService.sync_bom_and_mold_material_complete_by_bom_ids(
                 db,
@@ -126,6 +196,12 @@ class InboundAllocationService:
         if allocation_id_list:
             allocation_ids = [int(allocation_id) for allocation_id in allocation_id_list]
             allocations = await InboundAllocationDao.get_allocations_by_ids(db, allocation_ids)
+            if any(str(allocation.source_type or '') == cls.SOURCE_TYPE_AUTO for allocation in allocations):
+                raise ValueError('自动归属记录不支持在入库分配页面删除')
             await cls._rollback_bom_allocations(db, allocations)
             await InboundAllocationDao.delete_allocation_dao(db, allocation_ids)
+            await MaterialInboundService.sync_inbound_detail_assignment_states(
+                db,
+                [int(allocation.inbound_detail_id) for allocation in allocations if allocation.inbound_detail_id is not None],
+            )
             await db.commit()

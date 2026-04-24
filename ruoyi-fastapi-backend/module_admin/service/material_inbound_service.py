@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +12,8 @@ from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
+from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.material_batch_do import MaterialBatch
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
@@ -23,6 +26,7 @@ from module_admin.entity.vo.material_inbound_vo import (
 )
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
 from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.material_service import MaterialService
 from module_admin.service.schedule_trigger_event_service import ScheduleTriggerEventService
 
 
@@ -30,6 +34,93 @@ class MaterialInboundService:
     """
     物料入库单服务层
     """
+    ASSIGNMENT_STATUS_PENDING = 'pending_allocation'
+    ASSIGNMENT_STATUS_PARTIAL = 'partially_allocated'
+    ASSIGNMENT_STATUS_FULL = 'fully_allocated'
+    ASSIGNMENT_STATUS_AUTO = 'auto_assigned'
+    ASSIGNMENT_STATUS_MIXED = 'mixed_assignment'
+
+    ASSIGNMENT_STATUS_LABELS = {
+        ASSIGNMENT_STATUS_PENDING: '待分配',
+        ASSIGNMENT_STATUS_PARTIAL: '部分分配',
+        ASSIGNMENT_STATUS_FULL: '已分配',
+        ASSIGNMENT_STATUS_AUTO: '自动归属',
+        ASSIGNMENT_STATUS_MIXED: '混合归属',
+    }
+
+    @staticmethod
+    def _to_decimal(value) -> Decimal:
+        if value in (None, ''):
+            return Decimal('0')
+        if isinstance(value, Decimal):
+            return value
+        return Decimal(str(value))
+
+    @classmethod
+    def _format_identity_segment(cls, value) -> str:
+        if value in (None, ''):
+            return '-'
+        decimal_value = value if isinstance(value, Decimal) else cls._to_decimal(value)
+        text = format(decimal_value, 'f')
+        if '.' in text:
+            text = text.rstrip('0').rstrip('.')
+        return text or '0'
+
+    @classmethod
+    def _build_inventory_identity_key(
+        cls,
+        *,
+        material_no: str | None,
+        scope_type: str | None,
+        shared_group_code: str | None,
+        board_part_code: str | None,
+        length,
+        width,
+        height,
+    ) -> str:
+        return '|'.join(
+            [
+                str(material_no or '').strip() or '-',
+                str(scope_type or '').strip() or '-',
+                str(shared_group_code or '').strip() or '-',
+                str(board_part_code or '').strip() or '-',
+                cls._format_identity_segment(length),
+                cls._format_identity_segment(width),
+                cls._format_identity_segment(height),
+            ]
+        )
+
+    @classmethod
+    def _resolve_detail_effective_quantity(cls, detail: MaterialInboundDetailModel | MaterialInboundDetail) -> Decimal:
+        qualified_quantity = cls._to_decimal(getattr(detail, 'qualified_quantity', None))
+        inbound_quantity = cls._to_decimal(getattr(detail, 'inbound_quantity', None))
+        return qualified_quantity if qualified_quantity > 0 else inbound_quantity
+
+    @classmethod
+    def _resolve_assignment_values(
+        cls,
+        ownership_mode: str | None,
+        inbound_quantity: Decimal,
+        allocated_quantity: Decimal,
+    ) -> tuple[Decimal, Decimal, str]:
+        normalized_mode = MaterialService.normalize_ownership_mode(ownership_mode)
+        if inbound_quantity <= 0:
+            return Decimal('0'), Decimal('0'), cls.ASSIGNMENT_STATUS_PENDING
+        if normalized_mode == MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN:
+            return inbound_quantity, Decimal('0'), cls.ASSIGNMENT_STATUS_AUTO
+
+        assigned_quantity = min(max(allocated_quantity, Decimal('0')), inbound_quantity)
+        unassigned_quantity = max(inbound_quantity - assigned_quantity, Decimal('0'))
+        if assigned_quantity <= 0:
+            return Decimal('0'), inbound_quantity, cls.ASSIGNMENT_STATUS_PENDING
+        if unassigned_quantity > 0:
+            return assigned_quantity, unassigned_quantity, cls.ASSIGNMENT_STATUS_PARTIAL
+        return assigned_quantity, Decimal('0'), cls.ASSIGNMENT_STATUS_FULL
+
+    @classmethod
+    def label_assignment_status(cls, status: str | None) -> str:
+        normalized = str(status or '').strip()
+        return cls.ASSIGNMENT_STATUS_LABELS.get(normalized, normalized or '-')
 
     @staticmethod
     def _is_material_complete(value) -> bool:
@@ -212,7 +303,9 @@ class MaterialInboundService:
     async def _fill_detail_snapshot(
         db: AsyncSession, detail: MaterialInboundDetailModel, order_detail_cache: dict[int, object]
     ) -> object | None:
+        purchase_order_detail = None
         if not detail.order_detail_id:
+            await MaterialInboundService._fill_requirement_snapshot(db, detail, None)
             return None
         purchase_order_detail = order_detail_cache.get(detail.order_detail_id)
         if purchase_order_detail is None:
@@ -220,6 +313,7 @@ class MaterialInboundService:
             if purchase_order_detail:
                 order_detail_cache[detail.order_detail_id] = purchase_order_detail
         if not purchase_order_detail:
+            await MaterialInboundService._fill_requirement_snapshot(db, detail, None)
             return None
         detail.order_id = purchase_order_detail.order_id
         detail.order_no = purchase_order_detail.order_no
@@ -238,7 +332,68 @@ class MaterialInboundService:
             detail.unit_price = purchase_order_detail.unit_price
         if detail.total_price is None:
             detail.total_price = float((detail.inbound_quantity or 0) * (detail.unit_price or 0))
+        await MaterialInboundService._fill_requirement_snapshot(db, detail, purchase_order_detail)
         return purchase_order_detail
+
+    @staticmethod
+    async def _fill_requirement_snapshot(
+        db: AsyncSession,
+        detail: MaterialInboundDetailModel,
+        purchase_order_detail: object | None,
+    ) -> None:
+        request_detail = None
+        request_detail_id = getattr(purchase_order_detail, 'request_detail_id', None)
+        if request_detail_id:
+            request_detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, int(request_detail_id))
+
+        material = None
+        if detail.material_id:
+            material = await MaterialDao.get_by_id(db, int(detail.material_id))
+
+        material_category = MaterialService.normalize_material_category(
+            getattr(request_detail, 'material_category', None)
+            or getattr(material, 'material_category', None)
+            or detail.material_category
+        )
+        ownership_mode = MaterialService.normalize_ownership_mode(
+            detail.ownership_mode_snapshot or getattr(material, 'ownership_mode', None),
+            material_category=material_category,
+        )
+
+        detail.material_category = material_category
+        detail.ownership_mode_snapshot = ownership_mode
+        detail.material_requirement_id = getattr(request_detail, 'material_requirement_id', None)
+        detail.scope_type = getattr(request_detail, 'scope_type', None) or detail.scope_type
+        detail.shared_group_code = getattr(request_detail, 'shared_group_code', None) or detail.shared_group_code
+        detail.board_part_code = getattr(request_detail, 'board_part_code', None) or detail.board_part_code
+        detail.board_part_name = getattr(request_detail, 'board_part_name', None) or detail.board_part_name or detail.part_name
+        detail.length = getattr(request_detail, 'length', None) if request_detail is not None else detail.length
+        detail.width = getattr(request_detail, 'width', None) if request_detail is not None else detail.width
+        detail.height = getattr(request_detail, 'height', None) if request_detail is not None else detail.height
+        detail.weight = getattr(request_detail, 'weight', None) if request_detail is not None else detail.weight
+
+        inventory_identity_key = getattr(request_detail, 'inventory_identity_key', None)
+        if not inventory_identity_key and material_category == MaterialService.MATERIAL_CATEGORY_STEEL:
+            inventory_identity_key = MaterialInboundService._build_inventory_identity_key(
+                material_no=detail.material_no or detail.material_name,
+                scope_type=detail.scope_type,
+                shared_group_code=detail.shared_group_code,
+                board_part_code=detail.board_part_code,
+                length=detail.length,
+                width=detail.width,
+                height=detail.height,
+            )
+        detail.inventory_identity_key = inventory_identity_key
+
+        if (not detail.specification or str(detail.specification).strip() == '-') and any(
+            value not in (None, '') for value in [detail.length, detail.width, detail.height]
+        ):
+            parts = [
+                MaterialInboundService._format_identity_segment(value)
+                for value in [detail.length, detail.width, detail.height]
+                if value not in (None, '')
+            ]
+            detail.specification = ' x '.join(parts) if parts else detail.specification
 
     @classmethod
     async def _validate_detail_quantities(cls, db: AsyncSession, material_inbound: MaterialInboundModel) -> None:
@@ -424,20 +579,46 @@ class MaterialInboundService:
                 if detail.material_id is None:
                     continue
                 detail.batch_no = detail.batch_no or cls._generate_detail_batch_no(material_inbound.inbound_no, index)
+                batch_quantity = cls._resolve_detail_effective_quantity(detail)
+                assigned_quantity, unassigned_quantity, assignment_status = cls._resolve_assignment_values(
+                    detail.ownership_mode_snapshot,
+                    batch_quantity,
+                    Decimal('0'),
+                )
                 batch_model = MaterialBatchModel(
                     batch_no=detail.batch_no,
                     material_id=detail.material_id,
+                    inbound_detail_id=detail.id,
+                    material_requirement_id=detail.material_requirement_id,
                     material_no=detail.material_no,
                     material_name=detail.material_name,
+                    material_category=detail.material_category,
+                    ownership_mode_snapshot=detail.ownership_mode_snapshot,
+                    scope_type=detail.scope_type,
+                    shared_group_code=detail.shared_group_code,
+                    board_part_code=detail.board_part_code,
+                    board_part_name=detail.board_part_name,
+                    inventory_identity_key=detail.inventory_identity_key,
                     specification=detail.specification,
                     unit=detail.unit,
-                    quantity=detail.inbound_quantity,
-                    remaining_quantity=detail.inbound_quantity,
+                    length=detail.length,
+                    width=detail.width,
+                    height=detail.height,
+                    weight=detail.weight,
+                    quantity=batch_quantity,
+                    remaining_quantity=batch_quantity,
+                    assigned_quantity=assigned_quantity,
+                    unassigned_quantity=unassigned_quantity,
+                    assignment_status=assignment_status,
                     unit_price=detail.unit_price,
                     partner_id=material_inbound.partner_id,
                     partner_name=material_inbound.partner_name,
                     inbound_id=material_inbound.id,
                     inbound_no=material_inbound.inbound_no,
+                    mold_id=detail.mold_id,
+                    mold_no=detail.mold_no,
+                    part_id=detail.part_id,
+                    part_name=detail.part_name,
                     production_date=detail.production_date,
                     expiry_date=detail.expiry_date,
                     warehouse=material_inbound.warehouse,
@@ -453,6 +634,122 @@ class MaterialInboundService:
         await db.flush()
         await cls._refresh_material_stock(db, affected_material_ids)
         return affected_material_ids
+
+    @classmethod
+    async def _create_auto_direct_assign_allocations(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInboundModel,
+        user_id: int | None = None,
+    ) -> None:
+        from module_admin.dao.inbound_allocation_dao import InboundAllocationDao
+
+        allocations: list[InboundAllocation] = []
+        for detail in material_inbound.detail_list or []:
+            if detail.id is None:
+                continue
+            ownership_mode = MaterialService.normalize_ownership_mode(
+                detail.ownership_mode_snapshot,
+                material_category=detail.material_category,
+            )
+            if ownership_mode != MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN:
+                continue
+            assigned_quantity = cls._resolve_detail_effective_quantity(detail)
+            if assigned_quantity <= 0:
+                continue
+            allocations.append(
+                InboundAllocation(
+                    inbound_id=material_inbound.id,
+                    inbound_no=material_inbound.inbound_no,
+                    inbound_detail_id=detail.id,
+                    source_type='auto_direct_assign',
+                    ownership_mode_snapshot=ownership_mode,
+                    target_requirement_type='steel_requirement' if detail.material_requirement_id else None,
+                    target_requirement_id=detail.material_requirement_id,
+                    material_requirement_id=detail.material_requirement_id,
+                    material_id=detail.material_id,
+                    material_no=detail.material_no,
+                    material_name=detail.material_name,
+                    specification=detail.specification,
+                    unit=detail.unit,
+                    allocated_quantity=assigned_quantity,
+                    mold_id=detail.mold_id,
+                    mold_no=detail.mold_no,
+                    mold_name=None,
+                    bom_id=detail.bom_id,
+                    bom_no=None,
+                    part_id=detail.part_id,
+                    part_name=detail.part_name,
+                    batch_no=detail.batch_no,
+                    status=0,
+                    remark=detail.remark,
+                    created_at=datetime.now(),
+                    created_by=user_id,
+                )
+            )
+        if allocations:
+            await InboundAllocationDao.add_allocations_dao(db, allocations)
+
+    @classmethod
+    async def sync_inbound_detail_assignment_states(
+        cls,
+        db: AsyncSession,
+        inbound_detail_ids: set[int] | list[int],
+    ) -> None:
+        normalized_ids = sorted({int(detail_id) for detail_id in inbound_detail_ids if detail_id is not None})
+        if not normalized_ids:
+            return
+
+        from module_admin.dao.inbound_allocation_dao import InboundAllocationDao
+        from module_admin.dao.material_batch_dao import MaterialBatchDao
+
+        await MaterialInboundDetailDao.ensure_schema(db)
+        await MaterialBatchDao.ensure_schema(db)
+        await InboundAllocationDao.ensure_schema(db)
+
+        detail_rows = (
+            await db.execute(select(MaterialInboundDetail).where(MaterialInboundDetail.id.in_(normalized_ids)))
+        ).scalars().all()
+        if not detail_rows:
+            return
+
+        allocation_rows = await InboundAllocationDao.get_allocations_by_inbound_detail_ids(db, normalized_ids)
+        allocation_quantity_map: dict[int, Decimal] = {}
+        for allocation in allocation_rows:
+            if allocation.inbound_detail_id is None:
+                continue
+            detail_id = int(allocation.inbound_detail_id)
+            allocation_quantity_map[detail_id] = allocation_quantity_map.get(detail_id, Decimal('0')) + cls._to_decimal(
+                allocation.allocated_quantity
+            )
+
+        for detail in detail_rows:
+            detail_id = int(detail.id)
+            inbound_quantity = cls._resolve_detail_effective_quantity(detail)
+            assigned_quantity, unassigned_quantity, assignment_status = cls._resolve_assignment_values(
+                getattr(detail, 'ownership_mode_snapshot', None),
+                inbound_quantity,
+                allocation_quantity_map.get(detail_id, Decimal('0')),
+            )
+            await MaterialInboundDetailDao.edit_material_inbound_detail_dao(
+                db,
+                {
+                    'id': detail_id,
+                    'assigned_quantity': assigned_quantity,
+                    'unassigned_quantity': unassigned_quantity,
+                    'assignment_status': assignment_status,
+                },
+            )
+            await db.execute(
+                MaterialBatch.__table__.update()
+                .where(MaterialBatch.inbound_detail_id == detail_id)
+                .values(
+                    assigned_quantity=assigned_quantity,
+                    unassigned_quantity=unassigned_quantity,
+                    assignment_status=assignment_status,
+                    updated_at=datetime.now(),
+                )
+            )
 
     @classmethod
     async def _delete_material_batches_for_inbound(
@@ -493,18 +790,66 @@ class MaterialInboundService:
         await InboundAllocationDao.delete_allocation_dao(db, [allocation.id for allocation in allocations if allocation.id is not None])
 
     @classmethod
+    def _summarize_inbound_assignment_status(
+        cls,
+        detail_list: list[MaterialInboundDetail],
+    ) -> tuple[str | None, str]:
+        statuses = [str(getattr(detail, 'assignment_status', '') or '').strip() for detail in detail_list if detail is not None]
+        statuses = [status for status in statuses if status]
+        if not statuses:
+            return None, '-'
+        unique_statuses = set(statuses)
+        if len(unique_statuses) == 1:
+            status = statuses[0]
+            return status, cls.label_assignment_status(status)
+        return cls.ASSIGNMENT_STATUS_MIXED, cls.label_assignment_status(cls.ASSIGNMENT_STATUS_MIXED)
+
+    @classmethod
+    def _enrich_detail_model(cls, detail: MaterialInboundDetail | MaterialInboundDetailModel) -> MaterialInboundDetailModel:
+        model = detail if isinstance(detail, MaterialInboundDetailModel) else MaterialInboundDetailModel.model_validate(detail, from_attributes=True)
+        model.ownership_mode_label = MaterialService.label_ownership_mode(
+            model.ownership_mode_snapshot,
+        )
+        model.assignment_status_label = cls.label_assignment_status(model.assignment_status)
+        return model
+
+    @classmethod
+    async def _attach_inbound_assignment_summary(
+        cls,
+        db: AsyncSession,
+        inbound_rows: list[MaterialInbound | MaterialInboundModel],
+    ) -> list[MaterialInboundModel]:
+        result: list[MaterialInboundModel] = []
+        for inbound in inbound_rows:
+            inbound_model = inbound if isinstance(inbound, MaterialInboundModel) else MaterialInboundModel.model_validate(inbound, from_attributes=True)
+            if inbound_model.id is None:
+                inbound_model.assignment_status = None
+                inbound_model.assignment_status_label = '-'
+                result.append(inbound_model)
+                continue
+            detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, int(inbound_model.id))
+            assignment_status, assignment_status_label = cls._summarize_inbound_assignment_status(detail_list)
+            inbound_model.assignment_status = assignment_status
+            inbound_model.assignment_status_label = assignment_status_label
+            result.append(inbound_model)
+        return result
+
+    @classmethod
     async def get_material_inbound_list_services(
         cls, db: AsyncSession, query_object: MaterialInboundPageQueryModel, is_page: bool = False
     ) -> PageModel | list[MaterialInboundModel]:
         material_inbound_list_result = await MaterialInboundDao.get_material_inbound_list(db, query_object, is_page)
-        return material_inbound_list_result
+        if isinstance(material_inbound_list_result, PageModel):
+            material_inbound_list_result.rows = await cls._attach_inbound_assignment_summary(db, material_inbound_list_result.rows)
+            return material_inbound_list_result
+        return await cls._attach_inbound_assignment_summary(db, material_inbound_list_result)
 
     @classmethod
     async def get_material_inbound_with_detail_services(cls, db: AsyncSession, material_inbound_id: int) -> MaterialInbound | None:
         material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, material_inbound_id)
         if material_inbound:
             detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, material_inbound_id)
-            material_inbound.detail_list = detail_list
+            material_inbound.detail_list = [cls._enrich_detail_model(detail) for detail in detail_list]
         return material_inbound
 
     @classmethod
@@ -685,6 +1030,29 @@ class MaterialInboundService:
         ]
         await cls._validate_inbound_business_rules(db, inbound_model)
         await cls._validate_detail_quantities(db, inbound_model)
+        for index, detail in enumerate(inbound_model.detail_list):
+            detail.batch_no = detail.batch_no or cls._generate_detail_batch_no(material_inbound.inbound_no, index)
+            if detail.id is None:
+                continue
+            await MaterialInboundDetailDao.edit_material_inbound_detail_dao(
+                db,
+                {
+                    'id': int(detail.id),
+                    'batch_no': detail.batch_no,
+                    'material_requirement_id': detail.material_requirement_id,
+                    'material_category': detail.material_category,
+                    'ownership_mode_snapshot': detail.ownership_mode_snapshot,
+                    'scope_type': detail.scope_type,
+                    'shared_group_code': detail.shared_group_code,
+                    'board_part_code': detail.board_part_code,
+                    'board_part_name': detail.board_part_name,
+                    'inventory_identity_key': detail.inventory_identity_key,
+                    'length': detail.length,
+                    'width': detail.width,
+                    'height': detail.height,
+                    'weight': detail.weight,
+                },
+            )
         synced_order_detail_ids = {
             int(detail.order_detail_id) for detail in inbound_model.detail_list if detail.order_detail_id is not None
         }
@@ -710,6 +1078,11 @@ class MaterialInboundService:
         inbound_model.inspector_id = update_dict.get('inspector_id') or material_inbound.inspector_id
         inbound_model.inspector_name = update_dict.get('inspector_name') or material_inbound.inspector_name
         affected_material_ids = await cls._sync_material_batch_and_stock(db, inbound_model, detail_list)
+        await cls._create_auto_direct_assign_allocations(db, inbound_model, user_id)
+        await cls.sync_inbound_detail_assignment_states(
+            db,
+            [int(detail.id) for detail in inbound_model.detail_list if detail.id is not None],
+        )
         affected_mold_ids = await BomService.sync_bom_shortage_by_material_ids(
             db, affected_material_ids, updated_by=user_id
         )
