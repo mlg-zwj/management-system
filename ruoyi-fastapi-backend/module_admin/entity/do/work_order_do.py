@@ -12,7 +12,7 @@ class WorkOrder(Base):
     __table_args__ = {"comment": "Work order"}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment="ID")
-    order_no = Column(String(50), nullable=False, unique=True, comment="Work order number")
+    order_no = Column(String(50), nullable=False, comment="Work order number")
     project_no = Column(String(50), nullable=True, comment="Project number")
     schedule_id = Column(BigInteger, nullable=True, comment="Schedule ID")
     schedule_no = Column(String(50), nullable=True, comment="Schedule number")

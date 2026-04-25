@@ -21,6 +21,7 @@ from module_admin.entity.do.material_do import Material
 from module_admin.entity.do.material_requirement_do import MaterialRequirement
 from module_admin.entity.do.mold_do import Mold as MoldEntity
 from module_admin.entity.do.notice_do import SysNotice
+from module_admin.entity.do.part_do import Part as PartEntity
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.do.workflow_do import TodoTask
 from module_admin.service.bom_service import BomService
@@ -59,7 +60,7 @@ class WorkOrderService:
         cls, db: AsyncSession, query_object: WorkOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[WorkOrderModel]:
         work_order_list_result = await WorkOrderDao.get_work_order_list(db, query_object, is_page)
-        return work_order_list_result
+        return await cls._repair_work_order_collection_part_names(db, work_order_list_result)
 
     @classmethod
     async def get_pending_schedule_work_order_list_services(
@@ -166,7 +167,6 @@ class WorkOrderService:
                 shortage_part_ids.add(int(part_id))
             if getattr(item, 'selectable', False):
                 selectable_parts += 1
-                skipped_details[-1]['reason'] = '物料库存不足'
                 continue
             blocked_parts += 1
             reason = getattr(item, 'block_reason', None) or '未知原因'
@@ -341,12 +341,29 @@ class WorkOrderService:
     ) -> list[dict[str, Any]]:
         delete_targets: list[dict[str, Any]] = []
         item_delete_cache: dict[str, bool] = {}
+        shared_group_cache: dict[tuple[int, str], dict[str, Any]] = {}
+        seen_order_nos: set[str] = set()
         normalized_delete_ids = [int(item) for item in deleting_order_ids if item is not None]
 
         for work_order in work_orders:
             order_id = getattr(work_order, 'id', None)
             order_no = str(getattr(work_order, 'order_no', None) or '').strip()
             if order_id is None or not order_no:
+                continue
+
+            shared_group_target = await cls._resolve_shared_group_remote_delete_target(
+                db,
+                work_order,
+                normalized_delete_ids,
+                shared_group_cache,
+            )
+            if shared_group_target is not None:
+                if shared_group_target.get('skipDelete') is True:
+                    continue
+                shared_order_no = str(shared_group_target.get('orderNo') or '').strip()
+                if shared_order_no and shared_order_no not in seen_order_nos:
+                    seen_order_nos.add(shared_order_no)
+                    delete_targets.append(shared_group_target)
                 continue
 
             bridge_item_name = cls._build_bridge_item_name(work_order)
@@ -364,6 +381,9 @@ class WorkOrderService:
                     )
                     item_delete_cache[bridge_item_name] = delete_item_master
 
+            if order_no in seen_order_nos:
+                continue
+            seen_order_nos.add(order_no)
             delete_targets.append(
                 {
                     'orderId': int(order_id),
@@ -391,6 +411,141 @@ class WorkOrderService:
         return order_no or None
 
     @classmethod
+    async def _resolve_shared_group_remote_delete_target(
+        cls,
+        db: AsyncSession,
+        work_order: WorkOrder,
+        deleting_order_ids: list[int],
+        shared_group_cache: dict[tuple[int, str], dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        mold_id = getattr(work_order, 'mold_id', None)
+        part_id = getattr(work_order, 'part_id', None)
+        if mold_id is None or part_id is None:
+            return None
+
+        requirement_result = await db.execute(
+            select(MaterialRequirement)
+            .where(
+                MaterialRequirement.mold_id == int(mold_id),
+                MaterialRequirement.part_id == int(part_id),
+                MaterialRequirement.scope_type == 'shared_group',
+                MaterialRequirement.is_deleted == 0,
+            )
+            .order_by(MaterialRequirement.id.asc())
+            .limit(1)
+        )
+        requirement = requirement_result.scalars().first()
+        if requirement is None:
+            return None
+
+        group_code = str(getattr(requirement, 'shared_group_code', None) or '').strip()
+        board_part_code = str(getattr(requirement, 'board_part_code', None) or '').strip()
+        group_key = (int(mold_id), group_code or board_part_code or str(int(part_id)))
+        if group_key in shared_group_cache:
+            return shared_group_cache[group_key] or None
+
+        related_part_result = await db.execute(
+            select(MaterialRequirement.part_id)
+            .where(
+                MaterialRequirement.mold_id == int(mold_id),
+                MaterialRequirement.scope_type == 'shared_group',
+                MaterialRequirement.is_deleted == 0,
+                MaterialRequirement.part_id.is_not(None),
+                MaterialRequirement.shared_group_code == getattr(requirement, 'shared_group_code', None),
+            )
+            .distinct()
+        )
+        related_part_ids = [
+            int(item)
+            for item in related_part_result.scalars().all()
+            if item is not None
+        ]
+        if not related_part_ids:
+            related_part_ids = [int(part_id)]
+
+        remaining_order_conditions = [
+            WorkOrder.is_deleted == 0,
+            WorkOrder.mold_id == int(mold_id),
+            WorkOrder.part_id.in_(related_part_ids),
+        ]
+        if deleting_order_ids:
+            remaining_order_conditions.append(WorkOrder.id.not_in(deleting_order_ids))
+        remaining_order_result = await db.execute(select(WorkOrder.id).where(*remaining_order_conditions).limit(1))
+        if remaining_order_result.scalar_one_or_none() is not None:
+            shared_group_cache[group_key] = {'skipDelete': True}
+            return shared_group_cache[group_key]
+
+        anchor_work_order = await cls._get_shared_group_anchor_work_order(
+            db,
+            mold_id=int(mold_id),
+            board_part_code=board_part_code,
+            fallback_work_order=work_order,
+        )
+        anchor_order_id = getattr(anchor_work_order, 'id', None)
+        anchor_order_no = str(getattr(anchor_work_order, 'order_no', None) or '').strip()
+        if anchor_order_id is None or not anchor_order_no:
+            shared_group_cache[group_key] = {}
+            return None
+
+        bridge_item_name = cls._build_bridge_item_name(anchor_work_order)
+        delete_item_master = False
+        if bridge_item_name:
+            delete_item_master = not await WorkOrderDao.exists_other_active_for_bridge_item(
+                db,
+                exclude_ids=deleting_order_ids,
+                mold_no=getattr(anchor_work_order, 'mold_no', None),
+                part_no=getattr(anchor_work_order, 'part_no', None),
+                part_id=getattr(anchor_work_order, 'part_id', None),
+            )
+
+        target = {
+            'orderId': int(anchor_order_id),
+            'orderNo': anchor_order_no,
+            'localOrderId': int(anchor_order_id),
+            'itemName': bridge_item_name,
+            'deleteItemMaster': delete_item_master,
+        }
+        shared_group_cache[group_key] = target
+        return target
+
+    @classmethod
+    async def _get_shared_group_anchor_work_order(
+        cls,
+        db: AsyncSession,
+        *,
+        mold_id: int,
+        board_part_code: str | None,
+        fallback_work_order: WorkOrder,
+    ) -> WorkOrder:
+        normalized_board_part_code = str(board_part_code or '').strip()
+        if normalized_board_part_code:
+            board_part_result = await db.execute(
+                select(PartEntity.id)
+                .where(
+                    PartEntity.mold_id == mold_id,
+                    PartEntity.is_deleted == 0,
+                    func.upper(PartEntity.part_no) == normalized_board_part_code.upper(),
+                )
+                .limit(1)
+            )
+            board_part_id = board_part_result.scalar_one_or_none()
+            if board_part_id is not None:
+                anchor_result = await db.execute(
+                    select(WorkOrder)
+                    .where(
+                        WorkOrder.mold_id == mold_id,
+                        WorkOrder.part_id == int(board_part_id),
+                        WorkOrder.is_deleted == 0,
+                    )
+                    .order_by(WorkOrder.id.desc())
+                    .limit(1)
+                )
+                anchor_work_order = anchor_result.scalars().first()
+                if anchor_work_order is not None:
+                    return anchor_work_order
+        return fallback_work_order
+
+    @classmethod
     async def get_work_order_detail_services(cls, db: AsyncSession, work_order_id: int) -> dict[str, Any] | None:
         work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
         if not work_order:
@@ -406,7 +561,8 @@ class WorkOrderService:
             WorkOrderMaterialReservationModel.model_validate(item).model_dump(by_alias=True)
             for item in reservations
         ]
-        return work_order_dict
+        repaired_rows = await cls._repair_work_order_rows_part_names(db, [work_order_dict])
+        return repaired_rows[0] if repaired_rows else work_order_dict
 
     @classmethod
     async def get_work_order_material_reservations_services(
@@ -537,6 +693,120 @@ class WorkOrderService:
         return result
 
     @classmethod
+    async def _repair_work_order_collection_part_names(
+        cls,
+        db: AsyncSession,
+        data: PageModel | list[WorkOrderModel] | list[dict[str, Any]],
+    ) -> PageModel | list[WorkOrderModel] | list[dict[str, Any]]:
+        if isinstance(data, PageModel):
+            data.rows = await cls._repair_work_order_rows_part_names(db, data.rows)
+            return data
+        return await cls._repair_work_order_rows_part_names(db, data)
+
+    @classmethod
+    async def _repair_work_order_rows_part_names(
+        cls,
+        db: AsyncSession,
+        rows: list[Any],
+    ) -> list[Any]:
+        if not rows:
+            return rows
+
+        fallback_part_name_map = await cls._load_work_order_part_name_fallback_map(db, rows)
+        repaired_rows: list[Any] = []
+        for row in rows:
+            part_id = cls._parse_int(cls._read_attr(row, 'part_id', 'partId'))
+            resolved_name = cls._resolve_effective_part_name(
+                cls._read_attr(row, 'part_name', 'partName'),
+                fallback_part_name_map.get(part_id),
+                cls._read_attr(row, 'part_no', 'partNo'),
+            )
+            if isinstance(row, dict):
+                repaired_row = dict(row)
+                if resolved_name is not None:
+                    repaired_row['part_name'] = resolved_name
+                    repaired_row['partName'] = resolved_name
+                repaired_rows.append(repaired_row)
+                continue
+            if isinstance(row, WorkOrderModel):
+                repaired_rows.append(row.model_copy(update={'part_name': resolved_name}))
+                continue
+            if resolved_name is not None:
+                setattr(row, 'part_name', resolved_name)
+            repaired_rows.append(row)
+        return repaired_rows
+
+    @classmethod
+    async def _load_work_order_part_name_fallback_map(
+        cls,
+        db: AsyncSession,
+        rows: list[Any],
+    ) -> dict[int, str]:
+        part_ids: list[int] = []
+        for row in rows:
+            part_id = cls._parse_int(cls._read_attr(row, 'part_id', 'partId'))
+            if part_id is None:
+                continue
+            if part_id not in part_ids:
+                part_ids.append(part_id)
+        if not part_ids:
+            return {}
+
+        parts = await PartDao.get_part_list_by_ids(db, part_ids)
+        fallback_map: dict[int, str] = {}
+        for part in parts:
+            part_id = cls._parse_int(getattr(part, 'id', None))
+            resolved_name = cls._resolve_effective_part_name(
+                getattr(part, 'part_name', None),
+                getattr(part, 'part_no', None),
+            )
+            if part_id is not None and resolved_name:
+                fallback_map[part_id] = resolved_name
+        return fallback_map
+
+    @staticmethod
+    def _normalize_part_name(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        normalized = text.replace('？', '?')
+        if normalized.lower() in {'null', 'none', 'n/a', 'na'}:
+            return None
+        if all(char == '?' for char in normalized):
+            return None
+        return text
+
+    @classmethod
+    def _resolve_effective_part_name(cls, *candidates: Any) -> str | None:
+        for candidate in candidates:
+            normalized = cls._normalize_part_name(candidate)
+            if normalized:
+                return normalized
+        return None
+
+    @staticmethod
+    def _read_attr(source: Any, *names: str) -> Any:
+        if source is None:
+            return None
+        for name in names:
+            if isinstance(source, dict) and name in source:
+                return source.get(name)
+            if hasattr(source, name):
+                return getattr(source, name)
+        return None
+
+    @staticmethod
+    def _parse_int(value: Any) -> int | None:
+        if value in (None, ''):
+            return None
+        try:
+            return int(Decimal(str(value)))
+        except (InvalidOperation, ValueError, TypeError):
+            return None
+
+    @classmethod
     async def generate_work_order_services(
         cls, db: AsyncSession, generate_model: GenerateWorkOrderModel, operator_id: int | None = None
     ) -> dict:
@@ -572,7 +842,11 @@ class WorkOrderService:
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
         open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
         if open_part_ids:
-            duplicated_parts = [part.part_name or part.part_no or str(part.id) for part in part_list if part.id in open_part_ids]
+            duplicated_parts = [
+                cls._resolve_effective_part_name(part.part_name, part.part_no, part.id)
+                for part in part_list
+                if part.id in open_part_ids
+            ]
             raise ServiceException(message=f'以下零件已存在未关闭工单：{",".join(duplicated_parts)}')
 
         work_order_models: list[WorkOrderModel] = []
@@ -590,6 +864,7 @@ class WorkOrderService:
         for part in sorted_parts:
             part_id = int(part.id) if part.id is not None else None
             mold_id = int(part.mold_id) if part.mold_id is not None else None
+            effective_part_name = cls._resolve_effective_part_name(part.part_name, part.part_no, part_id)
             if not part.process_id:
                 skipped_details.append(
                     {
@@ -1267,7 +1542,10 @@ class WorkOrderService:
             stock_quantity = Decimal(str(material_row.get('stock_quantity') or 0))
             reserved_quantity = fallback_reserved_map.get(requirement_id, Decimal('0'))
             allocation_total_quantity = allocation_total_map.get(requirement_id, Decimal('0'))
-            available_quantity = max(Decimal('0'), stock_quantity - allocation_total_quantity - reserved_quantity)
+            # material.stock_quantity is the warehouse final balance.
+            # Inbound allocation/manual adjustment will already be reflected here,
+            # so subtracting allocated_quantity again would double-count the same stock.
+            available_quantity = max(Decimal('0'), stock_quantity - reserved_quantity)
             if available_quantity <= 0:
                 continue
             result.setdefault(requirement_id, []).append(
@@ -1289,6 +1567,7 @@ class WorkOrderService:
                     'part_id': getattr(requirement, 'part_id', None),
                     'part_name': getattr(requirement, 'board_part_name', None),
                     'available_quantity': available_quantity,
+                    'allocation_total_quantity': allocation_total_quantity,
                 }
             )
         return result
@@ -1300,6 +1579,43 @@ class WorkOrderService:
         if part_id is None:
             return []
         return part_requirement_map.get(part_id, [])
+
+    @staticmethod
+    def _build_work_order_reservation_map_key(
+        *, order_no: str | None, part_id: int | None
+    ) -> tuple[str, int] | str | None:
+        normalized_order_no = str(order_no or '').strip()
+        if not normalized_order_no:
+            return None
+        if part_id is None:
+            return normalized_order_no
+        return normalized_order_no, int(part_id)
+
+    @staticmethod
+    def _resolve_shared_work_order_group_key(
+        *, mold_id: int | None, selected_requirements: list[MaterialRequirement]
+    ) -> str | None:
+        if mold_id is None or not selected_requirements:
+            return None
+        group_identifiers: list[str] = []
+        seen_identifiers: set[str] = set()
+        for requirement in selected_requirements:
+            if str(getattr(requirement, 'scope_type', None) or '').strip() != 'shared_group':
+                continue
+            identifier = (
+                str(getattr(requirement, 'shared_group_code', None) or '').strip()
+                or str(getattr(requirement, 'board_part_code', None) or '').strip()
+            )
+            requirement_id = getattr(requirement, 'id', None)
+            if not identifier and requirement_id is not None:
+                identifier = f'requirement-{int(requirement_id)}'
+            if not identifier or identifier in seen_identifiers:
+                continue
+            seen_identifiers.add(identifier)
+            group_identifiers.append(identifier)
+        if not group_identifiers:
+            return None
+        return f'{int(mold_id)}|{"|".join(sorted(group_identifiers))}'
 
     @staticmethod
     def _build_material_demands(*, selected_boms: list, selected_requirements: list[MaterialRequirement]) -> list[dict[str, Any]]:
@@ -1560,7 +1876,7 @@ class WorkOrderService:
         cls,
         *,
         db_work_orders: list[WorkOrder],
-        order_material_reservation_map: dict[str, list[dict[str, Any]]],
+        order_material_reservation_map: dict[tuple[str, int] | str, list[dict[str, Any]]],
         operator_id: int | None = None,
     ) -> list[WorkOrderMaterialReservationModel]:
         if not db_work_orders or not order_material_reservation_map:
@@ -1571,7 +1887,11 @@ class WorkOrderService:
             order_no = getattr(work_order, 'order_no', None)
             if not order_no:
                 continue
-            reservation_entries = order_material_reservation_map.get(order_no)
+            part_id = getattr(work_order, 'part_id', None)
+            reservation_map_key = cls._build_work_order_reservation_map_key(order_no=order_no, part_id=part_id)
+            reservation_entries = order_material_reservation_map.get(reservation_map_key)
+            if not reservation_entries:
+                reservation_entries = order_material_reservation_map.get(str(order_no))
             if not reservation_entries:
                 continue
             work_order_id = getattr(work_order, 'id', None)
@@ -1858,15 +2178,20 @@ class WorkOrderService:
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
         open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
         if open_part_ids:
-            duplicated_parts = [part.part_name or part.part_no or str(part.id) for part in part_list if part.id in open_part_ids]
+            duplicated_parts = [
+                cls._resolve_effective_part_name(part.part_name, part.part_no, part.id)
+                for part in part_list
+                if part.id in open_part_ids
+            ]
             raise ServiceException(message=f'以下零件已有未完工工单：{",".join(duplicated_parts)}')
 
         work_order_models: list[WorkOrderModel] = []
         generated_details: list[dict[str, Any]] = []
         skipped_details: list[dict[str, Any]] = []
-        order_material_reservation_map: dict[str, list[dict[str, Any]]] = {}
+        order_material_reservation_map: dict[tuple[str, int] | str, list[dict[str, Any]]] = {}
         consumed_common_mold_ids: set[int] = set()
         process_operations_cache: dict[int, list] = {}
+        shared_group_order_no_map: dict[str, str] = {}
 
         sorted_parts = cls._sort_parts_for_generation(part_list, mold_map)
         date_prefix = datetime.now().strftime('%Y%m%d')
@@ -1876,18 +2201,19 @@ class WorkOrderService:
         for part in sorted_parts:
             part_id = int(part.id) if part.id is not None else None
             mold_id = int(part.mold_id) if part.mold_id is not None else None
+            effective_part_name = cls._resolve_effective_part_name(part.part_name, part.part_no, part_id)
             if not part.process_id:
-                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': part.part_name, 'reason': '未配置工艺'})
+                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': effective_part_name, 'reason': '未配置工艺'})
                 continue
             try:
                 process_id = int(part.process_id)
             except (TypeError, ValueError):
-                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': part.part_name, 'reason': '工艺配置无效'})
+                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': effective_part_name, 'reason': '工艺配置无效'})
                 continue
 
             mold = mold_map.get(mold_id) if mold_id is not None else None
             if not mold:
-                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': part.part_name, 'reason': '未找到模具信息'})
+                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': effective_part_name, 'reason': '未找到模具信息'})
                 continue
 
             process_operations = process_operations_cache.get(process_id)
@@ -1895,12 +2221,12 @@ class WorkOrderService:
                 process_operations = await ProcessDao.get_process_operations(db, process_id)
                 process_operations_cache[process_id] = process_operations
             if not process_operations:
-                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': part.part_name, 'reason': '工艺未配置工序'})
+                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': effective_part_name, 'reason': '工艺未配置工序'})
                 continue
 
             remaining_quantity = max(int(part.quantity or 0) - int(part.completed_quantity or 0), 0)
             if remaining_quantity <= 0:
-                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': part.part_name, 'reason': '零件已全部完工'})
+                skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': effective_part_name, 'reason': '零件已全部完工'})
                 continue
 
             nc_program_status, _ = cls._resolve_nc_program_status(part, process_operations)
@@ -1909,7 +2235,7 @@ class WorkOrderService:
                     {
                         'partId': part_id,
                         'partNo': part.part_no,
-                        'partName': part.part_name,
+                        'partName': effective_part_name,
                         'remainingQuantity': remaining_quantity,
                         'reason': '缺少NC程序',
                     }
@@ -1923,9 +2249,10 @@ class WorkOrderService:
                 mold_bom_map,
                 consumed_common_mold_ids=consumed_common_mold_ids,
             )
+            selected_requirements = cls._select_requirements_for_part(part_id, part_requirement_map)
             selected_demands = cls._build_material_demands(
                 selected_boms=selected_boms,
-                selected_requirements=cls._select_requirements_for_part(part_id, part_requirement_map),
+                selected_requirements=selected_requirements,
             )
             demand_source_summary = cls._build_demand_source_summary(selected_demands)
             simulated_plan_quantity = cls._calculate_simulated_plan_quantity(
@@ -1939,7 +2266,7 @@ class WorkOrderService:
                     {
                         'partId': part_id,
                         'partNo': part.part_no,
-                        'partName': part.part_name,
+                        'partName': effective_part_name,
                         'remainingQuantity': remaining_quantity,
                         'reason': '物料库存不足',
                     }
@@ -1972,10 +2299,23 @@ class WorkOrderService:
                 consumed_common_mold_ids.add(mold_id)
 
             generated_part_count += 1
-            current_seq += 1
-            order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
+            shared_work_order_group_key = cls._resolve_shared_work_order_group_key(
+                mold_id=mold_id,
+                selected_requirements=selected_requirements,
+            )
+            if shared_work_order_group_key:
+                order_no = shared_group_order_no_map.get(shared_work_order_group_key)
+                if not order_no:
+                    current_seq += 1
+                    order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
+                    shared_group_order_no_map[shared_work_order_group_key] = order_no
+            else:
+                current_seq += 1
+                order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
             if per_part_reservation_entries:
-                order_material_reservation_map[order_no] = per_part_reservation_entries
+                reservation_map_key = cls._build_work_order_reservation_map_key(order_no=order_no, part_id=part_id)
+                if reservation_map_key is not None:
+                    order_material_reservation_map[reservation_map_key] = per_part_reservation_entries
             work_order_models.append(
                 WorkOrderModel(
                     order_no=order_no,
@@ -1985,7 +2325,7 @@ class WorkOrderService:
                     mold_name=mold.mold_name,
                     part_id=part.id,
                     part_no=part.part_no,
-                    part_name=part.part_name,
+                    part_name=effective_part_name,
                     process_id=process_id,
                     process_name=part.process_name,
                     plan_quantity=simulated_plan_quantity,
@@ -2009,7 +2349,7 @@ class WorkOrderService:
                 {
                     'partId': part_id,
                     'partNo': part.part_no,
-                    'partName': part.part_name,
+                    'partName': effective_part_name,
                     'remainingQuantity': remaining_quantity,
                     'planQuantity': simulated_plan_quantity,
                     'partial': simulated_plan_quantity < remaining_quantity,

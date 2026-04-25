@@ -1,7 +1,7 @@
 from collections import defaultdict
 from datetime import datetime
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 from uuid import uuid4
@@ -25,7 +25,7 @@ from module_admin.service.part_service import PartService
 
 class MoldService:
     ZIP_MOLD_NO_PATTERN = re.compile(r'(M[^-\\\/]+-P\d+)', re.IGNORECASE)
-    STANDARD_JSON_DIR_NAME = 'JSON数据_Enriched'
+    STANDARD_JSON_DIR_NAME = 'JSON\u6570\u636e_Enriched'
 
     @classmethod
     async def get_mold_list_services(
@@ -98,6 +98,7 @@ class MoldService:
 
             persisted_root = output_root / workspace_root.name
             cls._merge_directory_tree(workspace_root, persisted_root)
+            cls._normalize_workspace_structure(persisted_root)
 
             json_root = cls._resolve_json_root(persisted_root)
             sheet_root = persisted_root / '07_Output' / 'Engineering_Sheets'
@@ -405,11 +406,65 @@ class MoldService:
     def _safe_extract_zip(cls, zip_file: ZipFile, target_root: Path) -> None:
         target_root = target_root.resolve()
         for member in zip_file.infolist():
-            member_path = target_root / member.filename
+            member_name = cls._normalize_zip_member_name(member.filename)
+            member_path = target_root / member_name
             resolved_path = member_path.resolve()
             if not str(resolved_path).startswith(str(target_root)):
                 raise ServiceException('ZIP 文件包含非法路径，已拒绝解压')
-        zip_file.extractall(target_root)
+        for member in zip_file.infolist():
+            member_name = cls._normalize_zip_member_name(member.filename)
+            if not member_name:
+                continue
+            target_path = (target_root / member_name).resolve()
+            if member.is_dir() or member.filename.endswith('/'):
+                target_path.mkdir(parents=True, exist_ok=True)
+                continue
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with zip_file.open(member, 'r') as source, open(target_path, 'wb') as target_file:
+                shutil.copyfileobj(source, target_file)
+
+    @classmethod
+    def _normalize_zip_member_name(cls, member_name: str | None) -> str:
+        normalized_parts: list[str] = []
+        for part in PurePosixPath(str(member_name or '')).parts:
+            cleaned_part = str(part or '').strip()
+            if not cleaned_part or cleaned_part in {'.', '/'}:
+                continue
+            normalized_parts.append(cls._normalize_workspace_component_name(cleaned_part))
+        return str(PurePosixPath(*normalized_parts)) if normalized_parts else ''
+
+    @classmethod
+    def _normalize_workspace_component_name(cls, name: str | None) -> str:
+        text = str(name or '').strip()
+        normalized_name = cls._normalize_path_name(text)
+        expected_json_dir = cls._normalize_path_name(cls.STANDARD_JSON_DIR_NAME)
+        if normalized_name == expected_json_dir or (
+            normalized_name.startswith('json') and normalized_name.endswith('enriched')
+        ):
+            return cls.STANDARD_JSON_DIR_NAME
+        return text
+
+    @classmethod
+    def _normalize_workspace_structure(cls, workspace_root: Path) -> None:
+        engineering_root = workspace_root / '06_CAM' / 'Engineering_Order_Data'
+        if not engineering_root.exists() or not engineering_root.is_dir():
+            return
+
+        canonical_json_root = engineering_root / cls.STANDARD_JSON_DIR_NAME
+        expected_json_dir = cls._normalize_path_name(cls.STANDARD_JSON_DIR_NAME)
+        for child in list(engineering_root.iterdir()):
+            if not child.is_dir() or child == canonical_json_root:
+                continue
+            child_normalized = cls._normalize_path_name(child.name)
+            if child_normalized != expected_json_dir and not (
+                child_normalized.startswith('json') and child_normalized.endswith('enriched')
+            ):
+                continue
+            if canonical_json_root.exists():
+                cls._merge_directory_tree(child, canonical_json_root)
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.rename(canonical_json_root)
 
     @classmethod
     def _detect_workspace_root(cls, temp_root: Path) -> Path | None:
