@@ -19,12 +19,12 @@ set "LOCAL_PG_DB=postgres"
 set "LOCAL_PG_USER=postgres"
 set "LOCAL_PG_PASSWORD=123"
 
-rem Remote PostgreSQL
-set "REMOTE_PG_HOST=192.168.3.178"
-set "REMOTE_PG_PORT=5432"
-set "REMOTE_PG_DB=postgres"
-set "REMOTE_PG_USER=postgres"
-set "REMOTE_PG_PASSWORD=123"
+rem Remote PostgreSQL for work-order bridge
+set "WORK_ORDER_BRIDGE_REMOTE_PG_HOST=192.168.3.178"
+set "WORK_ORDER_BRIDGE_REMOTE_PG_PORT=5432"
+set "WORK_ORDER_BRIDGE_REMOTE_PG_DB=postgres"
+set "WORK_ORDER_BRIDGE_REMOTE_PG_USER=postgres"
+set "WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD=123"
 
 rem Demand mapping overrides (optional, recommend setting existing master names in remote DB)
 set "DEMAND_CUSTOMER_NAME="
@@ -47,7 +47,7 @@ if not defined PYTHON_CMD (
 )
 
 echo [work_order_bridge] Local DB : %LOCAL_PG_HOST%:%LOCAL_PG_PORT%/%LOCAL_PG_DB%
-echo [work_order_bridge] Remote DB: %REMOTE_PG_HOST%:%REMOTE_PG_PORT%/%REMOTE_PG_DB%
+echo [work_order_bridge] Remote DB: %WORK_ORDER_BRIDGE_REMOTE_PG_HOST%:%WORK_ORDER_BRIDGE_REMOTE_PG_PORT%/%WORK_ORDER_BRIDGE_REMOTE_PG_DB%
 echo [work_order_bridge] Starting listener...
 echo [work_order_bridge] New local work orders will be synced automatically.
 echo.

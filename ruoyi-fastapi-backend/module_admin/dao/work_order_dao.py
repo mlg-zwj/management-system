@@ -276,7 +276,11 @@ class WorkOrderDao:
         if not order_no:
             return None
         work_order_info = (
-            await db.execute(select(WorkOrder).where(WorkOrder.order_no == order_no, WorkOrder.is_deleted == 0))
+            await db.execute(
+                select(WorkOrder)
+                .where(WorkOrder.order_no == order_no, WorkOrder.is_deleted == 0)
+                .order_by(WorkOrder.id.desc())
+            )
         ).scalars().first()
         return work_order_info
 
@@ -348,7 +352,7 @@ class WorkOrderDao:
                 else True,
                 WorkOrder.is_deleted == 0,
             )
-            .order_by(WorkOrder.priority.desc(), WorkOrder.id.desc())
+            .order_by(WorkOrder.order_no.desc(), WorkOrder.id.desc())
             .distinct()
         )
         work_order_list: PageModel | list[dict[str, Any]] = await PageUtil.paginate(

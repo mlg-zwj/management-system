@@ -529,12 +529,12 @@
 <script setup name="WorkOrder">
 import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { analyzeWorkOrderDesignImpact, createReworkWorkOrder, delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, markWorkOrderDesignImpact, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import { getMold } from '@/api/system/mold'
 import { parseTime } from '@/utils/ruoyi'
-import { isViewStateDirty, loadViewState, saveViewState } from '@/utils/viewStateCache'
+import { clearViewState, isViewStateDirty, loadViewState, markViewStateDirty, saveViewState } from '@/utils/viewStateCache'
 
 const VIEW_CACHE_KEY = 'production:workOrder:index'
 const VIEW_CACHE_TTL = 2 * 60 * 1000
@@ -1118,6 +1118,11 @@ function persistViewState() {
   })
 }
 
+function invalidateWorkOrderViewCache() {
+  clearViewState(VIEW_CACHE_KEY)
+  markViewStateDirty(VIEW_CACHE_KEY)
+}
+
 function getList() {
   loading.value = true
   return listWorkOrder(queryParams.value).then((response) => {
@@ -1184,6 +1189,7 @@ function loadWorkOrderBoard(options = {}) {
 }
 
 function refreshWorkOrderPage(options = {}) {
+  invalidateWorkOrderViewCache()
   return Promise.all([
     loadWorkOrderBoard(options),
     getList()
@@ -1288,7 +1294,8 @@ function openGenerateDialog() {
   candidateIds.value = []
   candidateTargets.value = []
   generateOpen.value = true
-  ensureCandidateListLoaded()
+  invalidateWorkOrderViewCache()
+  ensureCandidateListLoaded(true)
 }
 
 function openGenerateWorkspace() {
@@ -1475,6 +1482,7 @@ function submitForm() {
     updateWorkOrder(form.value).then(() => {
       ElMessage.success('修改成功')
       editOpen.value = false
+      invalidateWorkOrderViewCache()
       refreshWorkOrderPage()
     })
   })
@@ -1484,9 +1492,9 @@ function handleDelete(row) {
   const workOrderIds = row?.id || ids.value
   if (!workOrderIds || (Array.isArray(workOrderIds) && workOrderIds.length === 0)) return
   const label = Array.isArray(workOrderIds) ? workOrderIds.join(',') : workOrderIds
-  ElMessageBox.confirm(`是否确认删除工单编号为"${label}"的数据项？`, '提示', { type: 'warning' }).then(() => {
+  proxy.$modal.confirm(`是否确认删除工单编号为"${label}"的数据项？`).then(() => {
     delWorkOrder(label).then(() => {
-      ElMessage.success('删除成功')
+      proxy.$modal.msgSuccess('删除成功')
       refreshWorkOrderPage()
     })
   }).catch(() => {})
@@ -1802,6 +1810,9 @@ onMounted(() => {
     loading.value = false
     boardLoading.value = false
     loadWorkOrderBoard({ silent: true, includeBomOverview: false })
+    if (!Array.isArray(workOrderList.value) || workOrderList.value.length === 0) {
+      getList()
+    }
     return
   }
   refreshWorkOrderPage({ includeBomOverview: false })
