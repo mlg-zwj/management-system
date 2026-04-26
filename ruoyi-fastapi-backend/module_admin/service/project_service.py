@@ -175,7 +175,7 @@ class ProjectService:
                     'projectNo': item.get('projectNo'),
                     'projectName': item.get('projectName'),
                     'contractNo': item.get('contractNo'),
-                    'projectTypeText': cls._project_type_text(item.get('projectType')),
+                    'projectTypeText': cls._project_type_label(item.get('projectType')),
                     'isOutsourcingText': cls._outsourcing_text(item.get('isOutsourcing')),
                     'outsourceTypeText': cls._outsource_type_text(item.get('outsourceType')),
                     'statusText': cls._status_text(item.get('status')),
@@ -214,7 +214,7 @@ class ProjectService:
             project_no = cls._clean(row_dict.get('project_no'))
             project_name = cls._clean(row_dict.get('project_name'))
             contract_no = cls._clean(row_dict.get('contract_no'))
-            project_type = cls._parse_project_type(row_dict.get('project_type'))
+            project_type = cls._normalize_project_type(row_dict.get('project_type'))
             status = cls._parse_status(row_dict.get('status'))
 
             if not project_no:
@@ -326,6 +326,37 @@ class ProjectService:
         return text
 
     @classmethod
+    def _normalize_project_type(cls, value) -> int | None:
+        text = cls._clean(value)
+        if text is None:
+            return None
+        mapping = {
+            '1': 1,
+            '1.0': 1,
+            '新模开发': 1,
+            '新模': 1,
+            '2': 2,
+            '2.0': 2,
+            '备模制作': 2,
+            '备模': 2,
+            '3': 3,
+            '3.0': 3,
+            '模具改模': 3,
+            '改模': 3,
+            '项目变更': 3,
+            '内部修改': 3,
+            '4': 4,
+            '4.0': 4,
+            '其他': 4,
+        }
+        return mapping.get(text)
+
+    @staticmethod
+    def _project_type_label(value: int | str | None) -> str:
+        mapping = {1: '新模开发', 2: '备模制作', 3: '模具改模', 4: '其他'}
+        return mapping.get(int(value), '-') if value not in (None, '') else '-'
+
+    @classmethod
     def _parse_project_type(cls, value) -> int | None:
         if value in (None, ''):
             return None
@@ -333,12 +364,20 @@ class ProjectService:
             '1': 1,
             '1.0': 1,
             '新模开发': 1,
+            '新模': 1,
             '2': 2,
             '2.0': 2,
             '备模制作': 2,
+            '备模': 2,
             '3': 3,
             '3.0': 3,
+            '模具改模': 3,
+            '改模': 3,
             '项目变更': 3,
+            '内部修改': 3,
+            '4': 4,
+            '4.0': 4,
+            '其他': 4,
         }
         text = cls._clean(value)
         return mapping.get(text)
@@ -406,7 +445,7 @@ class ProjectService:
 
     @staticmethod
     def _project_type_text(value: int | str | None) -> str:
-        mapping = {1: '新模开发', 2: '备模制作', 3: '项目变更'}
+        mapping = {1: '新模开发', 2: '备模制作', 3: '模具改模', 4: '其他'}
         return mapping.get(int(value), '-') if value not in (None, '') else '-'
 
     @staticmethod

@@ -79,7 +79,11 @@
       <el-table-column class-name="mold-project-no-column" label="项目编号" align="center" prop="projectNo" min-width="116" show-overflow-tooltip />
       <el-table-column class-name="mold-no-column" label="模具编号" align="center" prop="moldNo" min-width="132" show-overflow-tooltip />
       <el-table-column class-name="mold-name-column" label="模具名称" align="center" prop="moldName" min-width="132" show-overflow-tooltip />
-      <el-table-column label="模具类型" align="center" prop="moldType" min-width="84" show-overflow-tooltip />
+      <el-table-column label="模具类型" align="center" prop="moldType" min-width="100">
+        <template #default="scope">
+          <el-tag :type="moldTypeTag(scope.row.moldType)">{{ moldTypeLabel(scope.row.moldType) }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="穴数" align="center" prop="cavityNum" min-width="58" />
       <el-table-column label="材质" align="center" prop="material" min-width="74" show-overflow-tooltip />
       <el-table-column label="数量" align="center" prop="quantity" min-width="58" />
@@ -169,7 +173,9 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="模具类型" prop="moldType">
-              <el-input v-model="form.moldType" placeholder="请输入模具类型" />
+              <el-select v-model="form.moldType" placeholder="请选择模具类型" clearable style="width: 100%">
+                <el-option v-for="item in moldTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -383,6 +389,13 @@ const statusOptions = [
   { label: "加工中", value: "machining" },
   { label: "组装中", value: "assembling" },
   { label: "已完成", value: "completed" },
+];
+
+const moldTypeOptions = [
+  { label: "新模开发", value: "新模开发" },
+  { label: "备模制作", value: "备模制作" },
+  { label: "模具改模", value: "模具改模" },
+  { label: "其他", value: "其他" },
 ];
 
 const rules = {
@@ -712,6 +725,21 @@ function statusTag(value) {
       assembling: "info",
       completed: "success",
     }[value] ?? "info"
+  );
+}
+
+function moldTypeLabel(value) {
+  return moldTypeOptions.find((item) => item.value === value)?.label || value || "-";
+}
+
+function moldTypeTag(value) {
+  return (
+    {
+      新模开发: "primary",
+      备模制作: "warning",
+      模具改模: "danger",
+      其他: "info",
+    }[value] || "info"
   );
 }
 

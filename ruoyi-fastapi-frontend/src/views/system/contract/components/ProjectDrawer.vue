@@ -38,7 +38,7 @@
         </el-row>
         <el-form-item label="项目名称" prop="projectName"><el-input v-model="form.projectName" placeholder="请输入项目名称" /></el-form-item>
         <el-row :gutter="20">
-          <el-col :span="12"><el-form-item label="项目类型" prop="projectType"><el-select v-model="form.projectType" placeholder="请选择项目类型" style="width: 100%"><el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="项目类型" prop="projectType"><el-select v-model="form.projectType" placeholder="请选择项目类型" style="width: 100%"><el-option v-for="item in projectTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="是否外协" prop="isOutsourcing"><el-select v-model="form.isOutsourcing" placeholder="请选择" style="width: 100%"><el-option label="否" :value="0" /><el-option label="是" :value="1" /></el-select></el-form-item></el-col>
         </el-row>
         <el-row :gutter="20">
@@ -69,10 +69,11 @@ const props = defineProps({ modelValue: { type: Boolean, default: false }, contr
 const emit = defineEmits(["update:modelValue"]);
 const visible = computed({ get: () => props.modelValue, set: (value) => emit("update:modelValue", value) });
 
-const typeOptions = [
-  { label: "新模", value: 1 },
-  { label: "设变", value: 2 },
-  { label: "内部修改", value: 3 },
+const projectTypeOptions = [
+  { label: "新模开发", value: 1 },
+  { label: "备模制作", value: 2 },
+  { label: "模具改模", value: 3 },
+  { label: "其他", value: 4 },
 ];
 const statusOptions = [
   { label: "未开始", value: 1 },
@@ -143,10 +144,10 @@ function mergeDefined(base, extra) {
   return next;
 }
 function typeLabel(v) {
-  return typeOptions.find((item) => item.value === Number(v))?.label || "-";
+  return projectTypeOptions.find((item) => item.value === Number(v))?.label || "-";
 }
 function typeTag(v) {
-  return ({ 1: "primary", 2: "warning", 3: "info" })[Number(v)] ?? "info";
+  return ({ 1: "primary", 2: "warning", 3: "danger", 4: "info" })[Number(v)] ?? "info";
 }
 function statusLabel(v) {
   return statusOptions.find((item) => item.value === Number(v))?.label || "-";

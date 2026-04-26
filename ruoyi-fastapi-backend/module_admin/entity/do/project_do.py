@@ -15,7 +15,7 @@ class Project(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='主键')
     project_no = Column(String(50), nullable=False, comment='项目编号')
     project_name = Column(String(200), nullable=False, comment='项目名称')
-    project_type = Column(SmallInteger, nullable=False, comment='项目类型：1-新模，2-设变，3-内部修改')
+    project_type = Column(SmallInteger, nullable=False, comment='项目类型：1-新模开发，2-备模制作，3-模具改模，4-其他')
     contract_id = Column(BigInteger, nullable=True, comment='关联合同ID')
     contract_no = Column(String(50), nullable=True, comment='合同编号')
     is_outsourcing = Column(SmallInteger, nullable=True, default=0, comment='是否委外：0-否，1-是')

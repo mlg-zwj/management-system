@@ -80,7 +80,9 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="模具类型" prop="moldType">
-              <el-input v-model="form.moldType" placeholder="请输入模具类型" />
+              <el-select v-model="form.moldType" placeholder="请选择模具类型" clearable style="width: 100%">
+                <el-option v-for="item in moldTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -229,6 +231,13 @@ const visible = computed({
   get: () => props.modelValue,
   set: (val) => emit('update:modelValue', val)
 });
+
+const moldTypeOptions = [
+  { label: '新模开发', value: '新模开发' },
+  { label: '备模制作', value: '备模制作' },
+  { label: '模具改模', value: '模具改模' },
+  { label: '其他', value: '其他' },
+];
 
 const moldList = ref([]);
 const loading = ref(false);

@@ -399,6 +399,24 @@ async def get_work_order_material_reservations(
 
 
 @work_order_controller.get(
+    '/workspace/focus-details',
+    summary='获取生成工单工作台焦点联动详情接口',
+    description='用于按模具聚合返回 BOM 明细与采购联动数据',
+    response_model=ResultModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:list')],
+)
+async def get_work_order_workspace_focus_details(
+    request: Request,
+    mold_ids: Annotated[str, Query(alias='moldIds', description='模具ID列表，逗号分隔')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()]
+) -> Response:
+    normalized_mold_ids = [int(item) for item in mold_ids.split(',') if str(item).strip().isdigit()]
+    result = await WorkOrderService.get_workspace_focus_details_services(query_db, normalized_mold_ids)
+    logger.info('获取生成工单工作台焦点联动详情成功')
+    return ResultModel.ok(result)
+
+
+@work_order_controller.get(
     '/{work_order_id}',
     summary='获取工单详情接口',
     description='用于获取指定工单的详情信息',

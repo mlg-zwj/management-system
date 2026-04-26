@@ -331,10 +331,12 @@ class WorkOrderDao:
         query = (
             select(
                 *work_order_columns,
+                Mold.mold_type.label('mold_type'),
                 Part.quantity.label('part_quantity'),
                 func.coalesce(part_transit_subquery.c.in_transit_quantity, 0).label('in_transit_quantity'),
                 part_transit_subquery.c.latest_expected_date.label('latest_expected_date'),
             )
+            .outerjoin(Mold, Mold.id == WorkOrder.mold_id)
             .outerjoin(Part, Part.id == WorkOrder.part_id)
             .outerjoin(part_transit_subquery, part_transit_subquery.c.part_id == WorkOrder.part_id)
             .where(

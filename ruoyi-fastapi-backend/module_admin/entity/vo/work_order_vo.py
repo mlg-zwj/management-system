@@ -16,6 +16,7 @@ class WorkOrderModel(BaseModel):
     mold_id: int | None = Field(default=None, description="Mold ID")
     mold_no: str | None = Field(default=None, description="Mold number")
     mold_name: str | None = Field(default=None, description="Mold name")
+    mold_type: str | None = Field(default=None, description="Mold type")
     part_id: int | None = Field(default=None, description="Part ID")
     part_no: str | None = Field(default=None, description="Part number")
     part_name: str | None = Field(default=None, description="Part name")

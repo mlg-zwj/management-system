@@ -26,6 +26,7 @@ from module_admin.entity.do.work_order_material_reservation_do import WorkOrderM
 from module_admin.entity.do.workflow_do import TodoTask
 from module_admin.service.bom_service import BomService
 from module_admin.service.design_change_service import DesignChangeService
+from module_admin.service.material_requirement_service import MaterialRequirementService
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
 from module_admin.service.repair_order_service import RepairOrderService
 from module_admin.service.work_order_db_bridge_service import WorkOrderDbBridgeService
@@ -47,13 +48,22 @@ from module_admin.entity.vo.work_order_vo import (
     WorkOrderPageQueryModel,
     DeleteWorkOrderModel,
 )
+from module_admin.entity.vo.bom_vo import BomPageQueryModel, BomReportQueryModel
 from module_admin.entity.vo.work_order_material_reservation_vo import WorkOrderMaterialReservationModel
 
 
 class WorkOrderService:
-    """
-    工单管理服务层
-    """
+    """工单管理服务层。"""
+
+    MATERIAL_RESERVATION_SOURCE_LABELS = {
+        'auto_direct_assign': '自动归属',
+        'manual_allocation': '手工分配',
+        'material_stock': '库存现货',
+    }
+    MATERIAL_RESERVATION_TARGET_LABELS = {
+        'bom_requirement': '标准物料需求',
+        'steel_requirement': '钢料需求',
+    }
 
     @classmethod
     async def get_work_order_list_services(
@@ -550,6 +560,8 @@ class WorkOrderService:
         work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
         if not work_order:
             return None
+        mold = await MoldDao.get_mold_by_id(db, int(work_order.mold_id)) if getattr(work_order, 'mold_id', None) else None
+        part = await PartDao.get_part_by_id(db, int(work_order.part_id)) if getattr(work_order, 'part_id', None) else None
         reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
             db, [work_order_id], include_released=True
         )
@@ -557,10 +569,17 @@ class WorkOrderService:
             column.name: getattr(work_order, column.name)
             for column in WorkOrder.__table__.columns
         }
-        work_order_dict['materialReservations'] = [
-            WorkOrderMaterialReservationModel.model_validate(item).model_dump(by_alias=True)
-            for item in reservations
-        ]
+        if mold is not None:
+            work_order_dict['project_no'] = work_order_dict.get('project_no') or getattr(mold, 'project_no', None)
+            work_order_dict['mold_no'] = work_order_dict.get('mold_no') or getattr(mold, 'mold_no', None)
+            work_order_dict['mold_name'] = work_order_dict.get('mold_name') or getattr(mold, 'mold_name', None)
+            work_order_dict['mold_type'] = getattr(mold, 'mold_type', None)
+        if part is not None:
+            work_order_dict['part_no'] = work_order_dict.get('part_no') or getattr(part, 'part_no', None)
+            work_order_dict['part_name'] = work_order_dict.get('part_name') or getattr(part, 'part_name', None)
+            work_order_dict['part_quantity'] = getattr(part, 'quantity', None)
+            work_order_dict['process_name'] = work_order_dict.get('process_name') or getattr(part, 'process_name', None)
+        work_order_dict['materialReservations'] = await cls._serialize_work_order_material_reservations(db, reservations)
         repaired_rows = await cls._repair_work_order_rows_part_names(db, [work_order_dict])
         return repaired_rows[0] if repaired_rows else work_order_dict
 
@@ -571,10 +590,152 @@ class WorkOrderService:
         reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
             db, [work_order_id], include_released=include_released
         )
-        return [
+        return await cls._serialize_work_order_material_reservations(db, reservations)
+
+    @classmethod
+    async def get_workspace_focus_details_services(cls, db: AsyncSession, mold_ids: list[int]) -> dict[str, list[dict[str, Any]]]:
+        normalized_mold_ids = sorted({int(mold_id) for mold_id in mold_ids if int(mold_id) > 0})
+        if not normalized_mold_ids:
+            return {
+                'bomRows': [],
+                'requirementRows': [],
+                'purchaseRows': [],
+            }
+
+        bom_rows: list[dict[str, Any]] = []
+        requirement_rows: list[dict[str, Any]] = []
+        purchase_rows: list[dict[str, Any]] = []
+        for mold_id in normalized_mold_ids:
+            bom_query = BomPageQueryModel(mold_id=mold_id, page_num=1, page_size=1000)
+            bom_result = await BomDao.get_bom_list(db, bom_query, False)
+            bom_rows.extend(bom_result if isinstance(bom_result, list) else bom_result.rows or [])
+
+            requirement_rows.extend(
+                [
+                    item.model_dump(by_alias=True)
+                    for item in await MaterialRequirementService.get_requirement_list_by_mold_id_services(db, mold_id)
+                ]
+            )
+
+            purchase_query = BomReportQueryModel(mold_id=mold_id)
+            purchase_rows.extend(await BomService.get_bom_purchase_progress_report_services(db, purchase_query))
+
+        return {
+            'bomRows': bom_rows,
+            'requirementRows': requirement_rows,
+            'purchaseRows': purchase_rows,
+        }
+
+    @classmethod
+    async def _serialize_work_order_material_reservations(
+        cls, db: AsyncSession, reservations: list[WorkOrderMaterialReservation]
+    ) -> list[dict[str, Any]]:
+        rows = [
             WorkOrderMaterialReservationModel.model_validate(item).model_dump(by_alias=True)
             for item in reservations
         ]
+        if not rows:
+            return rows
+
+        allocation_ids = sorted(
+            {
+                int(row.get('inboundAllocationId'))
+                for row in rows
+                if row.get('inboundAllocationId') is not None
+            }
+        )
+        requirement_ids = sorted(
+            {
+                int(row.get('targetRequirementId') or row.get('materialRequirementId'))
+                for row in rows
+                if (
+                    row.get('targetRequirementType') == 'steel_requirement'
+                    and (row.get('targetRequirementId') is not None or row.get('materialRequirementId') is not None)
+                )
+            }
+        )
+
+        allocation_map: dict[int, dict[str, Any]] = {}
+        if allocation_ids:
+            allocation_rows = (
+                await db.execute(
+                    select(
+                        InboundAllocation.id.label('id'),
+                        InboundAllocation.part_name.label('part_name'),
+                    ).where(InboundAllocation.id.in_(allocation_ids))
+                )
+            ).mappings().all()
+            allocation_map = {
+                int(row.get('id')): dict(row)
+                for row in allocation_rows
+                if row.get('id') is not None
+            }
+
+        requirement_map: dict[int, dict[str, Any]] = {}
+        if requirement_ids:
+            requirement_rows = (
+                await db.execute(
+                    select(
+                        MaterialRequirement.id.label('id'),
+                        MaterialRequirement.board_part_code.label('board_part_code'),
+                        MaterialRequirement.board_part_name.label('board_part_name'),
+                        MaterialRequirement.material_name.label('material_name'),
+                    ).where(
+                        MaterialRequirement.id.in_(requirement_ids),
+                        MaterialRequirement.is_deleted == 0,
+                    )
+                )
+            ).mappings().all()
+            requirement_map = {
+                int(row.get('id')): dict(row)
+                for row in requirement_rows
+                if row.get('id') is not None
+            }
+
+        for row in rows:
+            source_type = str(row.get('allocationSourceType') or '')
+            target_type = str(row.get('targetRequirementType') or '')
+            allocation = allocation_map.get(int(row.get('inboundAllocationId'))) if row.get('inboundAllocationId') is not None else None
+            requirement_id = row.get('targetRequirementId') or row.get('materialRequirementId')
+            requirement = requirement_map.get(int(requirement_id)) if requirement_id is not None else None
+            row['allocationSourceLabel'] = cls.MATERIAL_RESERVATION_SOURCE_LABELS.get(source_type, source_type or '-')
+            row['targetRequirementTypeLabel'] = cls.MATERIAL_RESERVATION_TARGET_LABELS.get(target_type, target_type or '-')
+            row['targetDisplayName'] = cls._build_material_reservation_target_display_name(
+                row=row,
+                target_type=target_type,
+                allocation=allocation,
+                requirement=requirement,
+            )
+        return rows
+
+    @staticmethod
+    def _build_material_reservation_target_display_name(
+        *,
+        row: dict[str, Any],
+        target_type: str,
+        allocation: dict[str, Any] | None,
+        requirement: dict[str, Any] | None,
+    ) -> str:
+        if target_type == 'steel_requirement':
+            board_part_name = requirement.get('board_part_name') if requirement else None
+            board_part_code = requirement.get('board_part_code') if requirement else None
+            if board_part_name and board_part_code:
+                return f'{board_part_name} ({board_part_code})'
+            if board_part_name:
+                return str(board_part_name)
+            if board_part_code:
+                return str(board_part_code)
+            if requirement and requirement.get('material_name'):
+                return str(requirement.get('material_name'))
+        if allocation and allocation.get('part_name'):
+            return str(allocation.get('part_name'))
+        if row.get('partNo'):
+            return str(row.get('partNo'))
+        if row.get('materialName'):
+            return str(row.get('materialName'))
+        if requirement and requirement.get('material_name'):
+            return str(requirement.get('material_name'))
+        return '-'
 
     @classmethod
     async def get_work_order_candidate_list_services(
@@ -1645,6 +1806,7 @@ class WorkOrderService:
                     'source_type': 'material_requirement',
                     'source_id': int(source_id),
                     'source_no': getattr(requirement, 'material_no', None) or getattr(requirement, 'board_part_code', None),
+                    'scope_type': getattr(requirement, 'scope_type', None),
                     'material_id': int(material_id),
                     'material_name': getattr(requirement, 'material_name', None),
                     'required_quantity': Decimal(str(getattr(requirement, 'quantity', 0) or 0)),
@@ -1680,14 +1842,24 @@ class WorkOrderService:
 
     @staticmethod
     def _build_demand_source_summary(selected_demands: list[dict[str, Any]]) -> str:
-        source_types = {str(item.get('source_type') or '') for item in selected_demands}
-        if not source_types:
-            return '无物料需求'
-        if source_types == {'bom'}:
-            return '标准物料需求'
-        if source_types == {'material_requirement'}:
-            return '钢料需求'
-        return '标准物料+钢料需求'
+        demand_types: list[str] = []
+        has_standard_demand = any(str(item.get('source_type') or '') == 'bom' for item in selected_demands)
+        if has_standard_demand:
+            demand_types.append('标准需求')
+
+        requirement_scope_types = {
+            str(item.get('scope_type') or '').strip()
+            for item in selected_demands
+            if str(item.get('source_type') or '') == 'material_requirement'
+        }
+        if 'shared_group' in requirement_scope_types:
+            demand_types.append('共料板')
+        if requirement_scope_types - {'', 'shared_group'}:
+            demand_types.append('独占料')
+
+        if not demand_types:
+            return '无需求'
+        return ', '.join(demand_types)
 
     @staticmethod
     def _resolve_demand_source_pool(
@@ -1932,14 +2104,24 @@ class WorkOrderService:
 
     @staticmethod
     def _build_demand_source_summary(selected_demands: list[dict[str, Any]]) -> str:
-        source_types = {str(item.get('source_type') or '') for item in selected_demands}
-        if not source_types:
-            return '无物料需求'
-        if source_types == {'bom'}:
-            return '标准物料需求'
-        if source_types == {'material_requirement'}:
-            return '钢料需求'
-        return '标准物料+钢料需求'
+        demand_types: list[str] = []
+        has_standard_demand = any(str(item.get('source_type') or '') == 'bom' for item in selected_demands)
+        if has_standard_demand:
+            demand_types.append('标准需求')
+
+        requirement_scope_types = {
+            str(item.get('scope_type') or '').strip()
+            for item in selected_demands
+            if str(item.get('source_type') or '') == 'material_requirement'
+        }
+        if 'shared_group' in requirement_scope_types:
+            demand_types.append('共料板')
+        if requirement_scope_types - {'', 'shared_group'}:
+            demand_types.append('独占料')
+
+        if not demand_types:
+            return '无需求'
+        return ', '.join(demand_types)
 
     @staticmethod
     def _format_demand_source_label(demand: dict[str, Any]) -> str:

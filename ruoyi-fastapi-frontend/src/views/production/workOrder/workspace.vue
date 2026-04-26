@@ -188,7 +188,7 @@
             </div>
 
             <el-tabs v-model="detailTab" class="detail-tabs">
-              <el-tab-pane label="BOM汇总" name="summary">
+              <el-tab-pane label="物料汇总" name="summary">
                 <el-table :data="mergedBomSummaryList" size="small" border max-height="280">
                   <el-table-column label="模具" align="center" prop="moldNo" min-width="110" />
                   <el-table-column label="物料编号" align="center" prop="materialNo" min-width="110" />
@@ -215,13 +215,15 @@
                 </el-table>
               </el-tab-pane>
 
-              <el-tab-pane label="BOM明细" name="bom">
+              <el-tab-pane label="物料明细" name="bom">
                 <el-table :data="mergedBomDetailList" size="small" border max-height="280">
                   <el-table-column label="模具" align="center" prop="moldNo" min-width="110" />
                   <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
+                  <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" show-overflow-tooltip />
                   <el-table-column label="物料名称" align="center" prop="materialName" min-width="130" show-overflow-tooltip />
                   <el-table-column label="需求" align="center" prop="quantity" width="90" />
                   <el-table-column label="库存" align="center" prop="stockQuantity" width="90" />
+                  <el-table-column label="可用指定料" align="center" prop="availableQuantity" width="100" />
                   <el-table-column label="请购量" align="center" prop="requestedQuantity" width="90" />
                   <el-table-column label="下单量" align="center" prop="orderedQuantity" width="90" />
                   <el-table-column label="已到库" align="center" prop="inboundQuantity" width="90" />
@@ -305,14 +307,15 @@
 import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { generateWorkOrder, listWorkOrder, listWorkOrderCandidates } from '@/api/production/workOrder'
-import { listBom, getBomMoldSummaryReport, getBomPurchaseProgressReport } from '@/api/system/bom'
+import { generateWorkOrder, getWorkOrderWorkspaceFocusDetails, listWorkOrder, listWorkOrderCandidates } from '@/api/production/workOrder'
 import { getMaterialInbound, listMaterialInbound } from '@/api/material/inbound'
+import { mergeMaterialDemandRows } from '@/utils/materialDemand'
 import { loadViewState, markViewStateDirty, saveViewState } from '@/utils/viewStateCache'
 
 const VIEW_CACHE_KEY = 'production:workOrder:workspace'
 const WORK_ORDER_VIEW_CACHE_KEY = 'production:workOrder:index'
 const VIEW_CACHE_TTL = 2 * 60 * 1000
+const VIEW_CACHE_SCHEMA_VERSION = 3
 
 const router = useRouter()
 const route = useRoute()
@@ -333,13 +336,13 @@ const candidatePendingPoolTotal = ref(0)
 const focusedRow = ref(null)
 const detailTab = ref('summary')
 const detailBomList = ref([])
+const detailRequirementList = ref([])
 const detailBomSummaryList = ref([])
 const detailPurchaseProgressList = ref([])
 const detailRecentInboundList = ref([])
 let detailRequestKey = 0
 let skipNextFocusedDetailLoad = false
-const detailOverviewCache = new Map()
-const detailBomCache = new Map()
+const detailWorkspacePayloadCache = new Map()
 const detailInboundCache = new Map()
 const candidateTreeChildrenCache = new Map()
 const candidateExpandedRowKeys = ref([])
@@ -358,12 +361,14 @@ function sameCandidateQuery(left = {}, right = {}) {
 
 function persistViewState() {
   saveViewState(VIEW_CACHE_KEY, {
+    schemaVersion: VIEW_CACHE_SCHEMA_VERSION,
     candidateQuery: { ...candidateQuery.value },
     candidateList: candidateList.value,
     candidatePendingPoolTotal: candidatePendingPoolTotal.value,
     focusedRowKey: focusedRow.value?.rowKey ?? '',
     detailTab: detailTab.value,
     detailBomList: detailBomList.value,
+    detailRequirementList: detailRequirementList.value,
     detailBomSummaryList: detailBomSummaryList.value,
     detailPurchaseProgressList: detailPurchaseProgressList.value,
     detailRecentInboundList: detailRecentInboundList.value,
@@ -376,7 +381,11 @@ function detailKeyOf(moldIds = []) {
 
 async function restoreViewState(expectedQuery = buildRouteCandidateQuery()) {
   const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
-  if (!cached || !sameCandidateQuery(cached.candidateQuery || {}, expectedQuery)) {
+  if (
+    !cached
+    || Number(cached.schemaVersion || 0) !== VIEW_CACHE_SCHEMA_VERSION
+    || !sameCandidateQuery(cached.candidateQuery || {}, expectedQuery)
+  ) {
     return false
   }
   candidateQuery.value = { ...buildRouteCandidateQuery(), ...(cached.candidateQuery || {}) }
@@ -384,13 +393,25 @@ async function restoreViewState(expectedQuery = buildRouteCandidateQuery()) {
   candidatePendingPoolTotal.value = Number(cached.candidatePendingPoolTotal ?? 0)
   detailTab.value = cached.detailTab || 'summary'
   detailBomList.value = Array.isArray(cached.detailBomList) ? cached.detailBomList : []
+  detailRequirementList.value = Array.isArray(cached.detailRequirementList) ? cached.detailRequirementList : []
   detailBomSummaryList.value = Array.isArray(cached.detailBomSummaryList) ? cached.detailBomSummaryList : []
+  if (!detailBomSummaryList.value.length && (detailBomList.value.length || detailRequirementList.value.length)) {
+    detailBomSummaryList.value = buildBomSummaryRows([...detailBomList.value, ...detailRequirementList.value])
+  }
   detailPurchaseProgressList.value = Array.isArray(cached.detailPurchaseProgressList) ? cached.detailPurchaseProgressList : []
   detailRecentInboundList.value = Array.isArray(cached.detailRecentInboundList) ? cached.detailRecentInboundList : []
   skipNextFocusedDetailLoad = true
   focusedRow.value = cached.focusedRowKey ? { rowKey: cached.focusedRowKey } : null
   await syncFocusedRow(candidateTreeRoots.value)
   return true
+}
+
+function shouldReloadFocusedDetailsAfterRestore() {
+  if (!focusedRow.value || !focusedMoldIds.value.length) {
+    return false
+  }
+  const bomCount = Number(focusedRow.value?.bomCount || 0)
+  return bomCount > 0 && !detailBomList.value.length && !detailRequirementList.value.length && !detailBomSummaryList.value.length
 }
 
 function dataOf(res) {
@@ -547,6 +568,7 @@ const moldMetaMap = computed(() => {
   })
   return map
 })
+const workspaceMoldOptionMap = computed(() => Object.fromEntries(Array.from(moldMetaMap.value.entries())))
 
 const candidateHierarchy = computed(() => {
   const projectMap = new Map()
@@ -813,9 +835,42 @@ const inTransitPurchaseList = computed(() => {
 const purchaseProgressMap = computed(() => {
   return new Map(mergedPurchaseProgressList.value.map((item) => [String(item.bomId ?? item.id), item]))
 })
+const materialDemandDetailBaseList = computed(() => {
+  return mergeMaterialDemandRows({
+    bomRows: detailBomList.value,
+    requirementRows: detailRequirementList.value,
+    options: {
+      moldMap: workspaceMoldOptionMap.value,
+    },
+  }).map((item) => ({
+    ...item,
+    summaryKey: item.summaryKey || `${item.moldId ?? ''}_${item.materialId ?? item.materialNo ?? item.materialName ?? item.materialDisplay ?? ''}`,
+    specification: item.specification || item.specificationText,
+    materialName: item.materialName || item.materialDisplay,
+    requiredQuantity: toNumber(item.requiredQuantity ?? item.quantity),
+    quantity: toNumber(item.quantity),
+    stockQuantity: toNumber(item.stockQuantity),
+    availableQuantity: toNumber(item.availableQuantity),
+    shortageQuantity: toNumber(item.shortageQuantity),
+    allocatedQuantity: toNumber(item.allocatedQuantity),
+    unallocatedInboundQuantity: toNumber(item.unallocatedInboundQuantity),
+    inboundQuantity: toNumber(item.inboundQuantity),
+    requestedQuantity: toNumber(item.requestedQuantity),
+    orderedQuantity: toNumber(item.orderedQuantity),
+    pendingPurchaseQuantity: toNumber(item.pendingPurchaseQuantity),
+    inTransitQuantity: toNumber(item.inTransitQuantity),
+  }))
+})
 const mergedBomDetailList = computed(() => {
-  return detailBomList.value.map((item) => {
-    const progress = purchaseProgressMap.value.get(String(item.id ?? item.bomId)) || {}
+  return materialDemandDetailBaseList.value.map((item) => {
+    if (item.sourceType === 'steel_requirement' || item.sourceType === 'material_requirement') {
+      return {
+        ...item,
+        latestExpectedDate: item.latestExpectedDate || item.expectedDate,
+        purchaseStatus: item.purchaseStatus || '-',
+      }
+    }
+    const progress = purchaseProgressMap.value.get(String(item.id ?? item.bomId ?? item.sourceId)) || {}
     return {
       ...item,
       requestedQuantity: toNumber(progress.requestedQuantity),
@@ -837,7 +892,7 @@ const mergedBomDetailList = computed(() => {
 const bomSummaryProgressMap = computed(() => {
   const map = new Map()
   mergedPurchaseProgressList.value.forEach((item) => {
-    const key = `${item.moldId ?? ''}_${item.materialId ?? item.materialNo ?? ''}`
+    const key = item.summaryKey || `${item.moldId ?? ''}_${item.materialId ?? item.materialNo ?? item.materialName ?? ''}`
     if (!map.has(key)) {
       map.set(key, {
         inboundQuantity: 0,
@@ -866,15 +921,24 @@ const bomSummaryProgressMap = computed(() => {
   })
   return map
 })
+const bomSummaryBaseList = computed(() => {
+  if (detailBomSummaryList.value.length) {
+    return detailBomSummaryList.value
+  }
+  if (materialDemandDetailBaseList.value.length) {
+    return buildBomSummaryRows(materialDemandDetailBaseList.value)
+  }
+  return []
+})
 const mergedBomSummaryList = computed(() => {
-  return detailBomSummaryList.value.map((item) => {
-    const key = `${item.moldId ?? ''}_${item.materialId ?? item.materialNo ?? ''}`
+  return bomSummaryBaseList.value.map((item) => {
+    const key = item.summaryKey || `${item.moldId ?? ''}_${item.materialId ?? item.materialNo ?? item.materialName ?? ''}`
     const progress = bomSummaryProgressMap.value.get(key) || {}
     const requiredQuantity = toNumber(item.requiredQuantity)
     const baseAvailableQuantity = toNumber(item.availableQuantity)
     const unallocatedInboundQuantity = toNumber(progress.unallocatedInboundQuantity)
     const availableQuantity = baseAvailableQuantity + unallocatedInboundQuantity
-    const shortageQuantity = Math.max(0, requiredQuantity - availableQuantity)
+    const shortageQuantity = item.trackShortage ? Math.max(0, requiredQuantity - availableQuantity) : 0
     return {
       ...item,
       availableQuantity,
@@ -1038,6 +1102,15 @@ function handleCurrentRowChange(row) {
   focusedRow.value = row || null
 }
 
+function normalizeRequirementLinkedParts(rows = []) {
+  return (Array.isArray(rows) ? rows : []).map((item) => ({
+    ...item,
+    partId: item.partId ?? item.part_id,
+    partNo: item.partNo ?? item.part_no ?? item.sourcePartCode ?? item.source_part_code,
+    partName: item.partName ?? item.part_name ?? item.sourcePartName ?? item.source_part_name,
+  }))
+}
+
 function normalizeLinkedRow(row, moldId) {
   const meta = moldMetaMap.value.get(String(moldId)) || {}
   return {
@@ -1046,12 +1119,16 @@ function normalizeLinkedRow(row, moldId) {
     bomId: row.bomId ?? row.bom_id ?? row.id,
     moldId: Number(row.moldId ?? row.mold_id ?? moldId),
     moldNo: row.moldNo ?? row.mold_no ?? meta.moldNo ?? '',
+    moldName: row.moldName ?? row.mold_name,
     projectNo: row.projectNo ?? row.project_no ?? meta.projectNo ?? '',
     materialId: row.materialId ?? row.material_id,
     materialNo: row.materialNo ?? row.material_no,
     materialName: row.materialName ?? row.material_name,
+    specification: row.specification,
+    unit: row.unit,
     partName: row.partName ?? row.part_name,
     partNo: row.partNo ?? row.part_no,
+    assignedQuantity: toNumber(row.assignedQuantity ?? row.assigned_quantity ?? row.allocatedQuantity ?? row.allocated_quantity),
     shortageQuantity: toNumber(row.shortageQuantity ?? row.shortage_quantity),
     allocatedQuantity: toNumber(row.allocatedQuantity ?? row.allocated_quantity),
     inboundQuantity: toNumber(row.inboundQuantity ?? row.inbound_quantity),
@@ -1059,6 +1136,7 @@ function normalizeLinkedRow(row, moldId) {
       row.requiredQuantity ?? row.required_quantity ?? row.totalQuantity ?? row.total_quantity ?? row.quantity
     ),
     availableQuantity: toNumber(row.availableQuantity ?? row.available_quantity ?? row.stockQuantity ?? row.stock_quantity),
+    unassignedQuantity: toNumber(row.unassignedQuantity ?? row.unassigned_quantity),
     requestedQuantity: toNumber(row.requestedQuantity ?? row.requested_quantity),
     orderedQuantity: toNumber(row.orderedQuantity ?? row.ordered_quantity),
     supplierDeliveryQuantity: toNumber(row.supplierDeliveryQuantity ?? row.supplier_delivery_quantity),
@@ -1074,6 +1152,114 @@ function normalizeLinkedRow(row, moldId) {
     latestExpectedDate: row.latestExpectedDate ?? row.latest_expected_date,
     expectedDate: row.expectedDate ?? row.expected_date,
   }
+}
+
+function normalizeRequirementRow(row, moldId) {
+  const meta = moldMetaMap.value.get(String(moldId)) || {}
+  const linkedParts = normalizeRequirementLinkedParts(row.linkedParts ?? row.linked_parts)
+  const firstLinkedPart = linkedParts[0] || {}
+  const dimensionValues = [row.length, row.width, row.height].filter((item) => item !== undefined && item !== null && item !== '')
+  return {
+    ...row,
+    id: `requirement_${row.id ?? ''}`,
+    requirementId: row.id,
+    sourceType: 'material_requirement',
+    summaryKey:
+      row.inventoryIdentityKey
+      || row.inventory_identity_key
+      || `${row.materialNo ?? row.material_no ?? row.materialName ?? row.material_name ?? ''}_${dimensionValues.join('x')}_${row.scopeType ?? row.scope_type ?? ''}`,
+    moldId: Number(row.moldId ?? row.mold_id ?? moldId),
+    moldNo: row.moldNo ?? row.mold_no ?? meta.moldNo ?? '',
+    moldName: row.moldName ?? row.mold_name ?? meta.moldName ?? '',
+    projectNo: row.projectNo ?? row.project_no ?? meta.projectNo ?? '',
+    materialId: row.materialId ?? row.material_id,
+    materialNo: row.materialNo ?? row.material_no,
+    materialName: row.materialName ?? row.material_name,
+    specification: row.materialSpecification ?? row.material_specification ?? dimensionValues.join(' x '),
+    unit: row.unit,
+    partId: row.partId ?? row.part_id ?? firstLinkedPart.partId,
+    partNo: row.partNo ?? row.part_no ?? firstLinkedPart.partNo ?? row.boardPartCode ?? row.board_part_code,
+    partName: row.partName ?? row.part_name ?? firstLinkedPart.partName ?? row.boardPartName ?? row.board_part_name,
+    linkedParts,
+    scopeType: row.scopeType ?? row.scope_type,
+    assignedQuantity: toNumber(row.assignedQuantity ?? row.assigned_quantity ?? row.allocatedQuantity ?? row.allocated_quantity),
+    shortageQuantity: toNumber(row.shortageQuantity ?? row.shortage_quantity),
+    allocatedQuantity: toNumber(row.allocatedQuantity ?? row.allocated_quantity),
+    inboundQuantity: toNumber(row.inboundQuantity ?? row.inbound_quantity),
+    requiredQuantity: toNumber(row.requiredQuantity ?? row.required_quantity ?? row.quantity),
+    availableQuantity: toNumber(row.availableQuantity ?? row.available_quantity),
+    unassignedQuantity: toNumber(row.unassignedQuantity ?? row.unassigned_quantity),
+    requestedQuantity: toNumber(row.requestedQuantity ?? row.requested_quantity),
+    orderedQuantity: toNumber(row.orderedQuantity ?? row.ordered_quantity),
+    supplierDeliveryQuantity: toNumber(row.supplierDeliveryQuantity ?? row.supplier_delivery_quantity),
+    supplierReceivedQuantity: toNumber(row.supplierReceivedQuantity ?? row.supplier_received_quantity),
+    directDeliveryQuantity: toNumber(row.directDeliveryQuantity ?? row.direct_delivery_quantity),
+    directConfirmedQuantity: toNumber(row.directConfirmedQuantity ?? row.direct_confirmed_quantity),
+    openPurchaseQuantity: toNumber(row.openPurchaseQuantity ?? row.open_purchase_quantity),
+    unallocatedInboundQuantity: toNumber(row.unallocatedInboundQuantity ?? row.unallocated_inbound_quantity),
+    inTransitQuantity: toNumber(row.inTransitQuantity ?? row.in_transit_quantity),
+    pendingPurchaseQuantity: toNumber(row.pendingPurchaseQuantity ?? row.pending_purchase_quantity),
+    quantity: toNumber(row.quantity),
+    stockQuantity: toNumber(row.stockQuantity ?? row.stock_quantity),
+    latestExpectedDate: row.latestExpectedDate ?? row.latest_expected_date,
+    expectedDate: row.expectedDate ?? row.expected_date,
+  }
+}
+
+function isBomRowMissingRelation(row = {}) {
+  const moldText = row.moldNo ?? row.mold_no ?? row.moldName ?? row.mold_name
+  const partNoText = row.partNo ?? row.part_no
+  const partNameText = row.partName ?? row.part_name
+  return !moldText || (!partNoText && !partNameText)
+}
+
+function buildBomSummaryRows(rows = []) {
+  const summaryMap = new Map()
+  rows.forEach((item) => {
+    const key = item.summaryKey || `${item.moldId ?? ''}_${item.materialId ?? item.materialNo ?? item.materialName ?? ''}`
+    if (!summaryMap.has(key)) {
+      summaryMap.set(key, {
+        summaryKey: key,
+        moldId: item.moldId,
+        moldNo: item.moldNo,
+        moldName: item.moldName,
+        materialId: item.materialId,
+        materialNo: item.materialNo,
+        materialName: item.materialName,
+        specification: item.specification,
+        unit: item.unit,
+        bomCount: 0,
+        requiredQuantity: 0,
+        stockQuantity: toNumber(item.stockQuantity),
+        assignedQuantity: 0,
+        availableQuantity: 0,
+        unassignedQuantity: 0,
+        shortageQuantity: 0,
+        allocatedQuantity: 0,
+        latestExpectedDate: item.latestExpectedDate || item.expectedDate,
+        expectedDate: item.expectedDate,
+        purchaseStatus: resolvePurchaseStatus(item),
+        trackShortage: item.sourceType !== 'material_requirement',
+      })
+    }
+    const summary = summaryMap.get(key)
+    summary.bomCount += 1
+    summary.requiredQuantity += toNumber(item.requiredQuantity ?? item.quantity)
+    summary.stockQuantity = Math.max(summary.stockQuantity, toNumber(item.stockQuantity))
+    summary.assignedQuantity += toNumber(item.assignedQuantity ?? item.allocatedQuantity)
+    summary.availableQuantity += toNumber(item.availableQuantity)
+    summary.unassignedQuantity += toNumber(item.unassignedQuantity)
+    summary.allocatedQuantity += toNumber(item.allocatedQuantity)
+    summary.latestExpectedDate = laterDateOf(
+      summary.latestExpectedDate,
+      item.latestExpectedDate,
+      item.expectedDate,
+    )
+  })
+  return [...summaryMap.values()].map((item) => ({
+    ...item,
+    shortageQuantity: item.trackShortage ? Math.max(0, toNumber(item.requiredQuantity) - toNumber(item.availableQuantity)) : 0,
+  }))
 }
 
 async function loadMultiMoldRows(moldIds, requestFactory, extractor) {
@@ -1139,51 +1325,51 @@ async function loadRecentInboundRecords(moldIds) {
 
 function applyEmptyFocusedDetails() {
   detailBomList.value = []
+  detailRequirementList.value = []
   detailBomSummaryList.value = []
   detailPurchaseProgressList.value = []
   detailRecentInboundList.value = []
 }
 
 function applyFocusedOverview(payload = {}) {
-  detailBomSummaryList.value = Array.isArray(payload.bomSummaryRows) ? payload.bomSummaryRows : []
   detailPurchaseProgressList.value = Array.isArray(payload.purchaseRows) ? payload.purchaseRows : []
 }
 
-async function ensureFocusedOverviewLoaded(moldIds, requestKey) {
-  const cacheKey = detailKeyOf(moldIds)
-  const cached = detailOverviewCache.get(cacheKey)
-  if (cached) {
-    if (requestKey === detailRequestKey) {
-      applyFocusedOverview(cached)
-    }
-    return
-  }
-
-  const [bomSummaryRows, purchaseRows] = await Promise.all([
-    loadMultiMoldRows(moldIds, (moldId) => getBomMoldSummaryReport({ moldId }), (response) => dataOf(response) || []),
-    loadMultiMoldRows(moldIds, (moldId) => getBomPurchaseProgressReport({ moldId }), (response) => dataOf(response) || []),
-  ])
-  const payload = { bomSummaryRows, purchaseRows }
-  detailOverviewCache.set(cacheKey, payload)
-  if (requestKey === detailRequestKey) {
-    applyFocusedOverview(payload)
-  }
+function applyFocusedWorkspacePayload(payload = {}) {
+  const bomRows = Array.isArray(payload.bomRows) ? payload.bomRows : []
+  const requirementRows = Array.isArray(payload.requirementRows) ? payload.requirementRows : []
+  detailBomList.value = bomRows
+  detailRequirementList.value = requirementRows
+  detailBomSummaryList.value = buildBomSummaryRows([...bomRows, ...requirementRows])
+  detailPurchaseProgressList.value = Array.isArray(payload.purchaseRows) ? payload.purchaseRows : []
 }
 
-async function ensureFocusedBomLoaded(moldIds, requestKey) {
+async function ensureFocusedWorkspaceDetailsLoaded(moldIds, requestKey) {
   const cacheKey = detailKeyOf(moldIds)
-  const cached = detailBomCache.get(cacheKey)
+  const cached = detailWorkspacePayloadCache.get(cacheKey)
   if (cached) {
     if (requestKey === detailRequestKey) {
-      detailBomList.value = cached
+      applyFocusedWorkspacePayload(cached)
     }
     return
   }
 
-  const bomRows = await loadMultiMoldRows(moldIds, (moldId) => listBom({ moldId }), rowsOf)
-  detailBomCache.set(cacheKey, bomRows)
+  const response = await getWorkOrderWorkspaceFocusDetails({ moldIds: cacheKey })
+  const responseData = dataOf(response) || {}
+  const payload = {
+    bomRows: Array.isArray(responseData.bomRows)
+      ? responseData.bomRows.map((item) => normalizeLinkedRow(item, item.moldId ?? item.mold_id))
+      : [],
+    requirementRows: Array.isArray(responseData.requirementRows)
+      ? responseData.requirementRows.map((item) => normalizeRequirementRow(item, item.moldId ?? item.mold_id))
+      : [],
+    purchaseRows: Array.isArray(responseData.purchaseRows)
+      ? responseData.purchaseRows.map((item) => normalizeLinkedRow(item, item.moldId ?? item.mold_id))
+      : [],
+  }
+  detailWorkspacePayloadCache.set(cacheKey, payload)
   if (requestKey === detailRequestKey) {
-    detailBomList.value = bomRows
+    applyFocusedWorkspacePayload(payload)
   }
 }
 
@@ -1215,13 +1401,16 @@ async function loadFocusedDetails() {
   detailLoading.value = true
   try {
     const cacheKey = detailKeyOf(moldIds)
-    const cachedBomRows = detailBomCache.get(cacheKey)
+    const cachedWorkspacePayload = detailWorkspacePayloadCache.get(cacheKey)
     const cachedInboundRows = detailInboundCache.get(cacheKey)
 
-    if (cachedBomRows) {
-      detailBomList.value = cachedBomRows
-    } else if (detailTab.value !== 'bom') {
+    if (cachedWorkspacePayload) {
+      applyFocusedWorkspacePayload(cachedWorkspacePayload)
+    } else {
       detailBomList.value = []
+      detailRequirementList.value = []
+      detailBomSummaryList.value = []
+      detailPurchaseProgressList.value = []
     }
 
     if (cachedInboundRows) {
@@ -1230,14 +1419,7 @@ async function loadFocusedDetails() {
       detailRecentInboundList.value = []
     }
 
-    await ensureFocusedOverviewLoaded(moldIds, requestKey)
-    if (requestKey !== detailRequestKey) {
-      return
-    }
-
-    if (detailTab.value === 'bom') {
-      await ensureFocusedBomLoaded(moldIds, requestKey)
-    }
+    await ensureFocusedWorkspaceDetailsLoaded(moldIds, requestKey)
     if (requestKey !== detailRequestKey) {
       return
     }
@@ -1291,6 +1473,8 @@ async function getCandidateList() {
   candidateIds.value = []
   candidateTargets.value = []
   candidatePendingPoolTotal.value = 0
+  detailWorkspacePayloadCache.clear()
+  detailInboundCache.clear()
   try {
     const [candidateResponse, workOrderResponse] = await Promise.all([
       listWorkOrderCandidates(candidateQuery.value),
@@ -1415,6 +1599,10 @@ onMounted(async () => {
   if (await restoreViewState(nextQuery)) {
     candidateLoading.value = false
     detailLoading.value = false
+    if (shouldReloadFocusedDetailsAfterRestore()) {
+      skipNextFocusedDetailLoad = false
+      await loadFocusedDetails()
+    }
     return
   }
   await getCandidateList()
@@ -1433,6 +1621,10 @@ onActivated(async () => {
   if (await restoreViewState(nextQuery)) {
     candidateLoading.value = false
     detailLoading.value = false
+    if (shouldReloadFocusedDetailsAfterRestore()) {
+      skipNextFocusedDetailLoad = false
+      await loadFocusedDetails()
+    }
     return
   }
   await getCandidateList()
