@@ -3,6 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from exceptions.exception import ServiceWarning
 from module_admin.dao.material_supplier_dao import MaterialSupplierDao
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
@@ -379,7 +380,7 @@ class PurchaseRequestSupplierMatchService:
         await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
         detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
         if not detail:
-            raise ValueError('Purchase request detail does not exist')
+            raise ServiceWarning(message=f'采购申请明细不存在或已被删除：{request_detail_id}')
 
         candidate_map = await cls._build_candidate_map(db, detail)
         await PurchaseRequestSupplierCandidateDao.delete_candidates_by_detail_id(db, request_detail_id)
@@ -469,6 +470,10 @@ class PurchaseRequestSupplierMatchService:
         request_detail_id: int,
     ) -> list[PurchaseRequestSupplierCandidateModel]:
         await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
+        detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
+        if not detail:
+            raise ServiceWarning(message=f'采购申请明细不存在或已被删除：{request_detail_id}')
+
         rows = await PurchaseRequestSupplierCandidateDao.list_candidates_by_detail_id(db, request_detail_id)
         if not rows:
             await cls.match_request_detail_services(db, request_detail_id)
@@ -499,7 +504,7 @@ class PurchaseRequestSupplierMatchService:
 
         detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
         if not detail:
-            raise ValueError('Purchase request detail does not exist')
+            raise ServiceWarning(message=f'采购申请明细不存在或已被删除：{request_detail_id}')
 
         purchase_request = (
             await PurchaseRequestDao.get_purchase_request_by_id(db, int(detail.request_id))

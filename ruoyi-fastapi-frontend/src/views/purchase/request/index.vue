@@ -339,7 +339,7 @@
                   <el-input-number
                     v-model="scope.row.purchaseQuantity"
                     :min="0"
-                    :max="scope.row.sourceType === 'bom' ? getPendingPurchaseQuantity(scope.row) : undefined"
+                    :max="getPurchaseQuantityMax(scope.row)"
                     :precision="2"
                     size="small"
                     style="width: 90px"
@@ -493,7 +493,7 @@
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canConfirmSupplierDecision" label="操作" align="center" width="120">
+        <el-table-column v-if="canConfirmSupplierDecision" label="操作" align="center" width="120" fixed="right">
           <template #default="scope">
             <el-button
               v-if="Number(scope.row.isFinal || 0) !== 1"
@@ -655,9 +655,11 @@ const partMap = computed(() => Object.fromEntries(
   ])
 ));
 const materialDemandRows = computed(() => {
+  const bomRows = ensureArray(allBomList.value).filter(row => shouldDisplayBomDemandRow(row));
+  const requirementRows = ensureArray(requirementList.value).filter(row => shouldDisplayRequirementDemandRow(row));
   return mergeMaterialDemandRows({
-    bomRows: allBomList.value,
-    requirementRows: requirementList.value,
+    bomRows,
+    requirementRows,
     options: {
       moldId: selectedMold.value?.id,
       moldNo: selectedMold.value?.moldNo,
@@ -1177,6 +1179,38 @@ function getPendingPurchaseQuantity(row = {}) {
   return Math.max(0, shortageQuantity - openPurchaseQuantity);
 }
 
+function shouldDisplayBomDemandRow(row = {}) {
+  if (isEdit.value || isReadOnly.value) {
+    return true;
+  }
+  return getPendingPurchaseQuantity(row) > 0;
+}
+
+function shouldDisplayRequirementDemandRow(row = {}) {
+  if (isEdit.value || isReadOnly.value) {
+    return true;
+  }
+  const backendValue = row.pendingPurchaseQuantity ?? row.pending_purchase_quantity;
+  if (backendValue !== undefined && backendValue !== null) {
+    return toQuantity(backendValue) > 0;
+  }
+  const shortageValue = row.shortageQuantity ?? row.shortage_quantity;
+  if (shortageValue !== undefined && shortageValue !== null) {
+    return toQuantity(shortageValue) > 0;
+  }
+  return true;
+}
+
+function getPurchaseQuantityMax(row = {}) {
+  if (isEdit.value || isReadOnly.value) {
+    return undefined;
+  }
+  if (row.sourceType === "bom" || row.sourceType === "steel_requirement") {
+    return getPendingPurchaseQuantity(row);
+  }
+  return undefined;
+}
+
 function resolvePurchaseDemandStatus(row = {}) {
   const shortageQuantity = Number(row.shortageQuantity ?? row.shortage_quantity ?? 0);
   if (shortageQuantity <= 0) {
@@ -1212,7 +1246,10 @@ function checkDemandSelectable(row = {}) {
   if (isReadOnly.value) {
     return false;
   }
-  if (row.sourceType === "bom") {
+  if (isEdit.value) {
+    return true;
+  }
+  if (row.sourceType === "bom" || row.sourceType === "steel_requirement") {
     return getPendingPurchaseQuantity(row) > 0;
   }
   return true;
@@ -1814,9 +1851,19 @@ async function submitForm() {
       const pendingPurchaseQuantity = getPendingPurchaseQuantity(item);
       return purchaseQuantity <= 0 || purchaseQuantity > pendingPurchaseQuantity;
     });
-    const invalidSteelQuantityRows = steelDemandList.filter(item => toQuantity(item.purchaseQuantity) <= 0);
+    const invalidSteelQuantityRows = steelDemandList.filter(item => {
+      const purchaseQuantity = toQuantity(item.purchaseQuantity);
+      if (purchaseQuantity <= 0) {
+        return true;
+      }
+      if (isEdit.value || isReadOnly.value) {
+        return false;
+      }
+      const pendingPurchaseQuantity = getPendingPurchaseQuantity(item);
+      return purchaseQuantity > pendingPurchaseQuantity;
+    });
     if (invalidBomQuantityRows.length > 0 || invalidSteelQuantityRows.length > 0) {
-      ElMessage.warning("采购数量必须大于 0，且 BOM 行不能超过可补采量");
+      ElMessage.warning("采购数量必须大于 0，且不能超过可补采量");
       return;
     }
     submitting.value = true;
