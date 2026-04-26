@@ -201,11 +201,17 @@ class PurchaseRequestService:
             detail_ids: list[int] = []
             bom_ids: set[int] = set()
             for request_id in request_ids:
+                purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, request_id)
+                if not purchase_request:
+                    raise ValueError(f'采购申请不存在: {request_id}')
+                if int(getattr(purchase_request, 'status', 0) or 0) != 0:
+                    raise ValueError('只有草稿状态的采购申请允许删除')
                 detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
                 detail_ids.extend([detail.id for detail in detail_list if detail.id is not None])
                 bom_ids.update(int(detail.bom_id) for detail in detail_list if detail.bom_id is not None)
             await PurchaseRequestDetailService.assert_no_related_order_details(db, detail_ids)
             if detail_ids:
+                await PurchaseRequestDetailService.cleanup_stage4_artifacts_for_details(db, detail_ids)
                 await PurchaseRequestDetailDao.delete_purchase_request_detail_dao(db, detail_ids)
             await PurchaseRequestDao.delete_purchase_request_dao(db, request_ids)
             await PurchaseRequestDetailService._sync_bom_purchase_state(db, bom_ids)

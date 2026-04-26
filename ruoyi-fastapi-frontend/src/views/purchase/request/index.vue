@@ -33,7 +33,7 @@
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['purchase:request:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()" v-hasPermi="['purchase:request:remove']">删除</el-button>
+        <el-button type="danger" plain icon="Delete" :disabled="deleteDisabled" @click="handleDelete()" v-hasPermi="['purchase:request:remove']">删除</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="success" plain icon="Check" :disabled="single" @click="handleApprove()" v-hasPermi="['purchase:request:approve']">审批</el-button>
@@ -95,7 +95,7 @@
           <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
-          <el-tooltip content="删除" placement="top" v-if="scope.row.status === 0 || scope.row.status === 4">
+          <el-tooltip content="删除" placement="top" v-if="canDeleteRequest(scope.row)">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:request:remove']"></el-button>
           </el-tooltip>
           <el-tooltip content="审批" placement="top" v-if="scope.row.status === 0">
@@ -577,6 +577,7 @@ const ids = ref([]);
 const selectedRequestRows = ref([]);
 const single = ref(true);
 const multiple = ref(true);
+const deleteDisabled = ref(true);
 const total = ref(0);
 const title = ref("");
 const currentStep = ref(0);
@@ -1233,6 +1234,11 @@ function handleSelectionChange(selection) {
   ids.value = selection.map(item => item.id);
   single.value = selection.length !== 1;
   multiple.value = !selection.length;
+  deleteDisabled.value = !selection.length || selection.some(item => !canDeleteRequest(item));
+}
+
+function canDeleteRequest(row) {
+  return Number(row?.status ?? -1) === 0;
 }
 
 function findSelectedRequestRow(row, requestId) {
@@ -1980,7 +1986,25 @@ function cancel() {
   reset();
 }
 
+function applyWorkbenchFocus() {
+  const focus = String(route.query.focus || '').trim();
+  if (!focus) {
+    return;
+  }
+  if (queryParams.value.status === undefined) {
+    queryParams.value.status = 1;
+  }
+  if (focus === 'split') {
+    ElMessage.info('当前从采购工作台进入，请优先处理已确认供应商但尚未拆单下单的采购明细。');
+    return;
+  }
+  if (focus === 'pricing') {
+    ElMessage.info('当前从采购工作台进入，请优先核对已确认供应商但尚未完成定价确认的采购明细。');
+  }
+}
+
 onMounted(async () => {
+  applyWorkbenchFocus();
   getList();
   await handleRouteAutoOpen();
 });

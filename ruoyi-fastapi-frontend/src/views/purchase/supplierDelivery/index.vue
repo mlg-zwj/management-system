@@ -192,6 +192,7 @@
 import { getCurrentInstance, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
+import { useRoute } from "vue-router";
 import { listPartner } from "@/api/system/partner";
 import { listWarehouse } from "@/api/master/warehouse";
 import {
@@ -202,6 +203,7 @@ import {
 } from "@/api/purchase/supplierDelivery";
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 const loading = ref(false);
 const showSearch = ref(true);
 const total = ref(0);
@@ -364,8 +366,23 @@ function resetQuery() {
   handleQuery();
 }
 
+function applyWorkbenchFocus() {
+  const focus = String(route.query.focus || "").trim();
+  if (focus !== "arrival") {
+    return;
+  }
+  if (!queryParams.value.status) {
+    queryParams.value.status = "shipping";
+  }
+  if (route.query.deliveryNo && !queryParams.value.deliveryNo) {
+    queryParams.value.deliveryNo = String(route.query.deliveryNo);
+  }
+  ElMessage.info("当前从采购工作台进入，请优先跟进在途发货单和待处理到货。");
+}
+
 onMounted(async () => {
   await Promise.all([getPartnerOptions(), getWarehouseOptions()]);
+  applyWorkbenchFocus();
   getList();
 });
 </script>

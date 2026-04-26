@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Query, Request, Response
+from fastapi import Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.aspect.db_seesion import DBSessionDependency
@@ -94,6 +94,46 @@ async def get_mobile_partner_options(
     )
     logger.info('获取移动端供应商选项列表成功')
     return ResponseUtil.success(rows=rows)
+
+
+@material_mobile_controller.get(
+    '/supplier-deliveries',
+    summary='移动端供应商发货单列表接口',
+    description='用于 uni-app 物料入库页面按供应商选择待入库发货单',
+)
+async def get_mobile_supplier_delivery_options(
+    request: Request,
+    query: Annotated[MobileMaterialOptionQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    rows = await MaterialMobileService.get_supplier_delivery_options_services(
+        query_db,
+        query,
+        getattr(current_user.user, 'partner_id', None),
+    )
+    logger.info('获取移动端供应商发货单列表成功')
+    return ResponseUtil.success(rows=rows)
+
+
+@material_mobile_controller.get(
+    '/supplier-deliveries/{delivery_id}',
+    summary='移动端供应商发货单明细接口',
+    description='用于 uni-app 物料入库页面按发货单带出待入库明细',
+)
+async def get_mobile_supplier_delivery_detail(
+    request: Request,
+    delivery_id: Annotated[int, Path(description='supplier delivery id')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    data = await MaterialMobileService.get_supplier_delivery_detail_services(
+        query_db,
+        delivery_id,
+        getattr(current_user.user, 'partner_id', None),
+    )
+    logger.info('获取移动端供应商发货单明细成功')
+    return ResponseUtil.success(data=data)
 
 
 @material_mobile_controller.get(

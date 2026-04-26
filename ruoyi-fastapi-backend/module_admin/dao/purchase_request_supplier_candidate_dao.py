@@ -146,6 +146,18 @@ class PurchaseRequestSupplierCandidateDao:
         )
 
     @classmethod
+    async def delete_candidates_by_detail_ids(cls, db: AsyncSession, request_detail_ids: list[int] | set[int]) -> None:
+        normalized_ids = [int(item) for item in request_detail_ids if item is not None]
+        if not normalized_ids:
+            return
+        await cls.ensure_schema(db)
+        await db.execute(
+            delete(PurchaseRequestSupplierCandidate).where(
+                PurchaseRequestSupplierCandidate.request_detail_id.in_(normalized_ids)
+            )
+        )
+
+    @classmethod
     async def add_candidate(cls, db: AsyncSession, payload: dict) -> PurchaseRequestSupplierCandidate:
         await cls.ensure_schema(db)
         db_obj = PurchaseRequestSupplierCandidate(**payload)
