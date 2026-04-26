@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config.env import ExternalHoursDbConfig
@@ -15,6 +16,13 @@ from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.entity.do.inbound_allocation_do import InboundAllocation
+from module_admin.entity.do.material_requirement_do import MaterialRequirement
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
+from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
+from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.material_vo import MaterialModel
 from module_admin.service.material_service import MaterialService
 from module_admin.entity.vo.material_requirement_vo import (
@@ -521,6 +529,7 @@ class MaterialRequirementService:
         if not requirement_rows:
             return []
         requirement_ids = [int(item.id) for item in requirement_rows if getattr(item, 'id', None) is not None]
+        purchase_state_map = await cls._build_requirement_purchase_state_map(db, requirement_ids)
         link_rows = await MaterialRequirementDao.list_links_by_requirement_ids(db, requirement_ids)
         link_map: dict[int, list[MaterialRequirementPartLinkModel]] = {}
         for row in link_rows:
@@ -531,6 +540,7 @@ class MaterialRequirementService:
         for row in requirement_rows:
             payload = {**row.__dict__}
             payload.pop('_sa_instance_state', None)
+            payload.update(purchase_state_map.get(int(row.id), {}))
             payload['linked_parts'] = link_map.get(int(row.id), [])
             result.append(MaterialRequirementModel.model_validate(payload))
         return cls._dedupe_requirement_models(result)
@@ -552,6 +562,7 @@ class MaterialRequirementService:
         if not requirement_rows:
             return []
         requirement_ids = [int(item['id']) for item in requirement_rows if item.get('id') is not None]
+        purchase_state_map = await cls._build_requirement_purchase_state_map(db, requirement_ids)
         link_rows = await MaterialRequirementDao.list_links_by_requirement_ids(db, requirement_ids)
         link_map: dict[int, list[MaterialRequirementPartLinkModel]] = {}
         for row in link_rows:
@@ -560,6 +571,7 @@ class MaterialRequirementService:
 
         result: list[MaterialRequirementModel] = []
         for row in requirement_rows:
+            row.update(purchase_state_map.get(int(row['id']), {}))
             row['linked_parts'] = link_map.get(int(row['id']), [])
             result.append(MaterialRequirementModel.model_validate(row))
         return cls._dedupe_requirement_models(result)
@@ -574,10 +586,196 @@ class MaterialRequirementService:
         if not requirement:
             return None
         links = await MaterialRequirementDao.list_links_by_requirement_ids(db, [requirement_id])
+        purchase_state_map = await cls._build_requirement_purchase_state_map(db, [requirement_id])
         payload = {**requirement.__dict__}
         payload.pop('_sa_instance_state', None)
+        payload.update(purchase_state_map.get(requirement_id, {}))
         payload['linked_parts'] = [MaterialRequirementPartLinkModel.model_validate(item) for item in links]
         return MaterialRequirementModel.model_validate(payload)
+
+    @classmethod
+    async def _build_requirement_purchase_state_map(
+        cls,
+        db: AsyncSession,
+        requirement_ids: list[int],
+    ) -> dict[int, dict[str, Any]]:
+        normalized_ids = sorted({int(item) for item in requirement_ids if item is not None})
+        if not normalized_ids:
+            return {}
+
+        def zero_map() -> dict[int, Decimal]:
+            return {requirement_id: Decimal('0') for requirement_id in normalized_ids}
+
+        assigned_map = zero_map()
+        active_assigned_map = zero_map()
+        reserved_map = zero_map()
+        requested_map = zero_map()
+        ordered_map = zero_map()
+        quantity_map = zero_map()
+        expected_date_map: dict[int, Any] = {requirement_id: None for requirement_id in normalized_ids}
+
+        quantity_rows = (
+            await db.execute(
+                select(MaterialRequirement.id, MaterialRequirement.quantity).where(MaterialRequirement.id.in_(normalized_ids))
+            )
+        ).all()
+        for requirement_id, quantity in quantity_rows:
+            if requirement_id is not None:
+                quantity_map[int(requirement_id)] = cls._parse_decimal(quantity) or Decimal('0')
+
+        allocation_rows = (
+            await db.execute(
+                select(
+                    InboundAllocation.material_requirement_id,
+                    func.coalesce(func.sum(InboundAllocation.allocated_quantity), 0).label('assigned_quantity'),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (func.coalesce(InboundAllocation.status, 0) == 0, InboundAllocation.allocated_quantity),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ).label('active_assigned_quantity'),
+                ).where(
+                    InboundAllocation.material_requirement_id.in_(normalized_ids),
+                ).group_by(InboundAllocation.material_requirement_id)
+            )
+        ).all()
+        for requirement_id, assigned_quantity, active_assigned_quantity in allocation_rows:
+            if requirement_id is not None:
+                assigned_map[int(requirement_id)] = cls._parse_decimal(assigned_quantity) or Decimal('0')
+                active_assigned_map[int(requirement_id)] = cls._parse_decimal(active_assigned_quantity) or Decimal('0')
+
+        reservation_rows = (
+            await db.execute(
+                select(
+                    WorkOrderMaterialReservation.material_requirement_id,
+                    func.coalesce(
+                        func.sum(
+                            func.greatest(
+                                0,
+                                func.coalesce(WorkOrderMaterialReservation.reserved_quantity, 0)
+                                - func.coalesce(WorkOrderMaterialReservation.released_quantity, 0),
+                            )
+                        ),
+                        0,
+                    ).label('reserved_quantity'),
+                ).where(
+                    WorkOrderMaterialReservation.material_requirement_id.in_(normalized_ids),
+                    WorkOrderMaterialReservation.is_deleted == 0,
+                    WorkOrderMaterialReservation.reservation_status == 0,
+                ).group_by(WorkOrderMaterialReservation.material_requirement_id)
+            )
+        ).all()
+        for requirement_id, reserved_quantity in reservation_rows:
+            if requirement_id is not None:
+                reserved_map[int(requirement_id)] = cls._parse_decimal(reserved_quantity) or Decimal('0')
+
+        request_rows = (
+            await db.execute(
+                select(
+                    PurchaseRequestDetail.material_requirement_id,
+                    func.coalesce(func.sum(PurchaseRequestDetail.quantity), 0).label('requested_quantity'),
+                )
+                .join(PurchaseRequest, PurchaseRequestDetail.request_id == PurchaseRequest.id)
+                .where(
+                    PurchaseRequestDetail.material_requirement_id.in_(normalized_ids),
+                    PurchaseRequest.status != 4,
+                )
+                .group_by(PurchaseRequestDetail.material_requirement_id)
+            )
+        ).all()
+        for requirement_id, requested_quantity in request_rows:
+            if requirement_id is not None:
+                requested_map[int(requirement_id)] = cls._parse_decimal(requested_quantity) or Decimal('0')
+
+        order_rows = (
+            await db.execute(
+                select(
+                    PurchaseRequestDetail.material_requirement_id,
+                    func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('ordered_quantity'),
+                    func.max(PurchaseOrderDetail.latest_expected_date).label('expected_date'),
+                )
+                .select_from(PurchaseOrderDetail)
+                .join(PurchaseRequestDetail, PurchaseOrderDetail.request_detail_id == PurchaseRequestDetail.id)
+                .where(PurchaseRequestDetail.material_requirement_id.in_(normalized_ids))
+                .group_by(PurchaseRequestDetail.material_requirement_id)
+            )
+        ).all()
+        for requirement_id, ordered_quantity, expected_date in order_rows:
+            if requirement_id is not None:
+                ordered_map[int(requirement_id)] = cls._parse_decimal(ordered_quantity) or Decimal('0')
+                expected_date_map[int(requirement_id)] = expected_date
+
+        supplier_delivery_rows = (
+            await db.execute(
+                select(
+                    PurchaseRequestDetail.material_requirement_id,
+                    func.max(PurchaseSupplierDelivery.expected_arrival_time).label('expected_date'),
+                )
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .join(PurchaseOrderDetail, PurchaseSupplierDeliveryDetail.purchase_order_detail_id == PurchaseOrderDetail.id)
+                .join(PurchaseRequestDetail, PurchaseOrderDetail.request_detail_id == PurchaseRequestDetail.id)
+                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+                .where(
+                    PurchaseRequestDetail.material_requirement_id.in_(normalized_ids),
+                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
+                    func.coalesce(PurchaseSupplierDelivery.status, '') != 'cancelled',
+                )
+                .group_by(PurchaseRequestDetail.material_requirement_id)
+            )
+        ).all()
+        for requirement_id, expected_date in supplier_delivery_rows:
+            if requirement_id is not None and expected_date is not None:
+                expected_date_map[int(requirement_id)] = expected_date
+
+        result: dict[int, dict[str, Any]] = {}
+        for requirement_id in normalized_ids:
+            required_quantity = quantity_map.get(requirement_id, Decimal('0'))
+            assigned_quantity = assigned_map.get(requirement_id, Decimal('0'))
+            active_assigned_quantity = active_assigned_map.get(requirement_id, Decimal('0'))
+            reserved_quantity = reserved_map.get(requirement_id, Decimal('0'))
+            available_quantity = max(Decimal('0'), active_assigned_quantity - reserved_quantity)
+            fulfilled_quantity = max(assigned_quantity, reserved_quantity)
+            requested_quantity = requested_map.get(requirement_id, Decimal('0'))
+            ordered_quantity = ordered_map.get(requirement_id, Decimal('0'))
+            shortage_quantity = max(Decimal('0'), required_quantity - fulfilled_quantity)
+            open_purchase_quantity = max(Decimal('0'), max(requested_quantity, ordered_quantity) - fulfilled_quantity)
+            pending_purchase_quantity = max(Decimal('0'), shortage_quantity - open_purchase_quantity)
+            if shortage_quantity <= 0:
+                if ordered_quantity > 0:
+                    purchase_status = '已下单'
+                elif requested_quantity > 0:
+                    purchase_status = '已请购'
+                else:
+                    purchase_status = '库存充足'
+            elif pending_purchase_quantity <= 0:
+                purchase_status = '已请购'
+            elif ordered_quantity > 0:
+                purchase_status = '已下单'
+            elif requested_quantity > 0:
+                purchase_status = '已请购'
+            else:
+                purchase_status = '待采购'
+
+            result[requirement_id] = {
+                'stock_quantity': assigned_quantity,
+                'assigned_quantity': assigned_quantity,
+                'allocated_quantity': assigned_quantity,
+                'available_quantity': available_quantity,
+                'unassigned_quantity': Decimal('0'),
+                'reserved_quantity': reserved_quantity,
+                'shortage_quantity': shortage_quantity,
+                'requested_quantity': requested_quantity,
+                'ordered_quantity': ordered_quantity,
+                'inbound_quantity': assigned_quantity,
+                'open_purchase_quantity': open_purchase_quantity,
+                'pending_purchase_quantity': pending_purchase_quantity,
+                'purchase_status': purchase_status,
+                'expected_date': expected_date_map.get(requirement_id),
+            }
+        return result
 
     @classmethod
     async def edit_requirement_services(
