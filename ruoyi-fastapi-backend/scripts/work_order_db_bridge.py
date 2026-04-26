@@ -613,6 +613,7 @@ def build_remote_sync_work_order(local_conn, work_order: dict[str, Any]) -> dict
     if not shared_requirement:
         bridge_work_order['steel_material'] = bridge_work_order.get('part_no')
         bridge_work_order['bridge_item_name'] = build_remote_item_name(bridge_work_order)
+        bridge_work_order['demand_item_name'] = bridge_work_order['bridge_item_name']
         bridge_work_order['related_part_codes'] = str(bridge_work_order.get('part_no') or '').strip() or None
         bridge_work_order['related_part_names'] = str(bridge_work_order.get('part_name') or '').strip() or None
         bridge_work_order['is_shared_steel_group'] = False

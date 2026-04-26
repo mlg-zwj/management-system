@@ -279,6 +279,20 @@ class ContractExcelImportService:
         return mapping.get(business_type, 1)
 
     @classmethod
+    def _map_project_type(cls, business_type: str) -> int:
+        business_type = cls._clean(business_type)
+        mapping = {
+            '新模开发': 1,
+            '备模制作': 2,
+            '模具改模': 3,
+            '改模': 3,
+            '项目变更': 3,
+            '内部修改': 3,
+            '其他': 4,
+        }
+        return mapping.get(business_type, 1)
+
+    @classmethod
     async def _upsert_contract(
         cls,
         db: AsyncSession,
@@ -396,7 +410,7 @@ class ContractExcelImportService:
             project = Project(
                 project_no=project_no,
                 project_name=project_name,
-                project_type=cls._map_business_type(business_type),
+                project_type=cls._map_project_type(business_type),
                 contract_no=contract.contract_no,
                 status=1,
                 created_by=current_user_id,
@@ -408,7 +422,7 @@ class ContractExcelImportService:
             return project
 
         project.project_name = project_name
-        project.project_type = cls._map_business_type(business_type)
+        project.project_type = cls._map_project_type(business_type)
         project.contract_no = contract.contract_no
         project.remark = json.dumps(remark_payload, ensure_ascii=False)
         project.updated_by = current_user_id

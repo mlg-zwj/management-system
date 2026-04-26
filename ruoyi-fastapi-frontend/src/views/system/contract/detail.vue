@@ -797,7 +797,8 @@ const statusOptions = [
 const projectTypeOptions = [
   { label: '新模开发', value: 1, tag: 'primary' },
   { label: '备模制作', value: 2, tag: 'warning' },
-  { label: '项目变更', value: 3, tag: 'info' },
+  { label: '模具改模', value: 3, tag: 'danger' },
+  { label: '其他', value: 4, tag: 'info' },
 ]
 
 const projectStatusOptions = [
@@ -1061,7 +1062,7 @@ async function createContractChangeIfNeeded(payload) {
           contractNo: payload.contractNo,
           changeType: 5,
           projectNo: payload.projectNo,
-          changeReason: '项目变更',
+          changeReason: '模具改模',
         }
         await addContractChange(changeData)
         ElMessage.success('已自动关联合同变更记录')

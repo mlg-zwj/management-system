@@ -476,7 +476,7 @@
           <el-col :span="12">
             <el-form-item label="项目类型" prop="projectType">
               <el-select v-model="projectForm.projectType" placeholder="请选择项目类型" style="width: 100%">
-                <el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option v-for="item in projectTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -601,9 +601,7 @@
           <el-col :span="12">
             <el-form-item label="模具类型" prop="moldType">
               <el-select v-model="moldForm.moldType" placeholder="请选择模具类型" style="width: 100%">
-                <el-option label="塑胶模具" value="塑胶模具" />
-                <el-option label="五金模具" value="五金模具" />
-                <el-option label="压铸模具" value="压铸模具" />
+                <el-option v-for="item in moldTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -1225,7 +1223,22 @@ const projectId = Number(route.params.projectId)
 const typeOptions = [
   { label: '新模开发', value: 1 },
   { label: '备模制作', value: 2 },
-  { label: '项目变更', value: 3 },
+  { label: '模具改模', value: 3 },
+  { label: '其他', value: 4 },
+]
+
+const projectTypeOptions = [
+  { label: '新模开发', value: 1 },
+  { label: '备模制作', value: 2 },
+  { label: '模具改模', value: 3 },
+  { label: '其他', value: 4 },
+]
+
+const moldTypeOptions = [
+  { label: '新模开发', value: '新模开发' },
+  { label: '备模制作', value: '备模制作' },
+  { label: '模具改模', value: '模具改模' },
+  { label: '其他', value: '其他' },
 ]
 
 const statusOptions = [
@@ -2446,11 +2459,11 @@ function handleRefreshCurrentTab() {
 }
 
 function typeLabel(value) {
-  return typeOptions.find(item => item.value === Number(value))?.label || '-'
+  return projectTypeOptions.find(item => item.value === Number(value))?.label || '-'
 }
 
 function typeTag(value) {
-  return { 1: 'primary', 2: 'warning', 3: 'info' }[Number(value)] || 'info'
+  return { 1: 'primary', 2: 'warning', 3: 'danger', 4: 'info' }[Number(value)] || 'info'
 }
 
 function outsourceTypeLabel(value) {

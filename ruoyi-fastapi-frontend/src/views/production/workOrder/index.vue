@@ -71,11 +71,16 @@
 
     <el-table class="work-order-table" v-loading="loading" :data="filteredWorkOrderList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="工单号" align="center" prop="orderNo" min-width="136" show-overflow-tooltip />
+      <el-table-column label="工单号" align="center" prop="orderNo" min-width="170" show-overflow-tooltip />
       <el-table-column label="项目编号" align="center" prop="projectNo" min-width="92" show-overflow-tooltip />
       <el-table-column label="模具编号" align="center" prop="moldNo" min-width="128" show-overflow-tooltip />
+      <el-table-column label="模具类型" align="center" prop="moldType" min-width="100">
+        <template #default="scope">
+          <el-tag :type="moldTypeTag(scope.row.moldType)">{{ moldTypeLabel(scope.row.moldType) }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="零件编号" align="center" prop="partNo" min-width="78" show-overflow-tooltip />
-      <el-table-column label="零件名称" align="center" prop="partName" min-width="92" show-overflow-tooltip />
+      <el-table-column class-name="full-text-column" label="零件名称" align="center" prop="partName" min-width="140" />
       <el-table-column label="零件数量" align="center" prop="partQuantity" width="88" />
       <el-table-column label="计划数量" align="center" prop="planQuantity" width="88" />
       <el-table-column label="完成数量" align="center" prop="completedQuantity" width="88" />
@@ -94,26 +99,29 @@
       <el-table-column label="异常状态" align="center" prop="abnormalStatus" min-width="86">
         <template #default="scope">
           <el-tag v-if="scope.row.abnormalStatus === 1" type="danger">异常挂起</el-tag>
-          <el-tag v-else-if="scope.row.abnormalStatus === 2" type="warning">返工中</el-tag>
-          <el-tag v-else-if="scope.row.abnormalStatus === 3" type="info">设变影响</el-tag>
           <el-tag v-else-if="scope.row.abnormalStatus === 4" type="warning">申请重排</el-tag>
           <el-tag v-else type="success">正常</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="整修单号" align="center" prop="repairOrderNo" min-width="104" show-overflow-tooltip />
-      <el-table-column label="计划开始" align="center" min-width="132">
+      <el-table-column label="计划开始" align="center" min-width="118">
         <template #default="scope">
-          <span>{{ formatDateTime(resolvePlanStartTime(scope.row)) }}</span>
+          <el-tooltip :content="formatDateTime(resolvePlanStartTime(scope.row))" placement="top">
+            <span>{{ formatDate(resolvePlanStartTime(scope.row)) }}</span>
+          </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="实际开始" align="center" prop="actualStartTime" min-width="132">
+      <el-table-column label="实际开始" align="center" prop="actualStartTime" min-width="118">
         <template #default="scope">
-          <span>{{ parseTime(scope.row.actualStartTime) }}</span>
+          <el-tooltip :content="formatDateTime(scope.row.actualStartTime)" placement="top">
+            <span>{{ formatDate(scope.row.actualStartTime) }}</span>
+          </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="实际结束" align="center" prop="actualEndTime" min-width="132">
+      <el-table-column label="实际结束" align="center" prop="actualEndTime" min-width="118">
         <template #default="scope">
-          <span>{{ parseTime(scope.row.actualEndTime) }}</span>
+          <el-tooltip :content="formatDateTime(scope.row.actualEndTime)" placement="top">
+            <span>{{ formatDate(scope.row.actualEndTime) }}</span>
+          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
@@ -128,6 +136,7 @@
           <el-descriptions-item label="来源类型">{{ formatDisplayValue(detailForm.sourceType) }}</el-descriptions-item>
           <el-descriptions-item label="模具编号">{{ formatDisplayValue(detailForm.moldNo) }}</el-descriptions-item>
           <el-descriptions-item label="模具名称">{{ formatDisplayValue(detailForm.moldName) }}</el-descriptions-item>
+          <el-descriptions-item label="模具类型">{{ moldTypeLabel(detailForm.moldType) }}</el-descriptions-item>
           <el-descriptions-item label="零件编号">{{ formatDisplayValue(detailForm.partNo) }}</el-descriptions-item>
           <el-descriptions-item label="零件名称">{{ formatDisplayValue(detailForm.partName) }}</el-descriptions-item>
           <el-descriptions-item label="零件数量">{{ formatDisplayValue(detailForm.partQuantity) }}</el-descriptions-item>
@@ -148,25 +157,9 @@
           <el-descriptions-item label="计划结束">{{ formatDateTime(detailForm.planEndTime) }}</el-descriptions-item>
           <el-descriptions-item label="实际开始">{{ formatDateTime(detailForm.actualStartTime) }}</el-descriptions-item>
           <el-descriptions-item label="实际结束">{{ formatDateTime(detailForm.actualEndTime) }}</el-descriptions-item>
-          <el-descriptions-item label="要求完成">{{ formatDateTime(detailForm.requiredEndTime) }}</el-descriptions-item>
-          <el-descriptions-item label="排产回写时间">{{ formatDateTime(detailForm.scheduleFeedbackTime) }}</el-descriptions-item>
           <el-descriptions-item label="异常状态">{{ formatAbnormalStatus(detailForm.abnormalStatus) }}</el-descriptions-item>
-          <el-descriptions-item label="冲突标记">{{ formatBooleanFlag(detailForm.conflictFlag) }}</el-descriptions-item>
           <el-descriptions-item label="冲突原因" :span="2">{{ formatDisplayValue(detailForm.conflictReason) }}</el-descriptions-item>
           <el-descriptions-item label="整修单号">{{ formatDisplayValue(detailForm.repairOrderNo) }}</el-descriptions-item>
-          <el-descriptions-item label="设变影响">{{ formatBooleanFlag(detailForm.designChangeImpactFlag) }}</el-descriptions-item>
-          <el-descriptions-item label="设变说明" :span="2">{{ formatDisplayValue(detailForm.designChangeImpactNote) }}</el-descriptions-item>
-          <el-descriptions-item label="返工工单">{{ formatBooleanFlag(detailForm.isReworkOrder) }}</el-descriptions-item>
-          <el-descriptions-item label="来源工单">{{ formatDisplayValue(detailForm.parentOrderNo) }}</el-descriptions-item>
-          <el-descriptions-item label="返工工单数">{{ formatDisplayValue(detailForm.reworkOrderCount) }}</el-descriptions-item>
-          <el-descriptions-item label="返工完成数量">{{ formatDisplayValue(detailForm.reworkCompletedQuantity) }}</el-descriptions-item>
-          <el-descriptions-item label="返工合格数量">{{ formatDisplayValue(detailForm.reworkQualifiedQuantity) }}</el-descriptions-item>
-          <el-descriptions-item label="返工不合格数量">{{ formatDisplayValue(detailForm.reworkUnqualifiedQuantity) }}</el-descriptions-item>
-          <el-descriptions-item label="重排申请状态">{{ formatRescheduleStatus(detailForm.rescheduleRequestStatus) }}</el-descriptions-item>
-          <el-descriptions-item label="重排申请时间">{{ formatDateTime(detailForm.rescheduleRequestTime) }}</el-descriptions-item>
-          <el-descriptions-item label="重排申请原因" :span="2">{{ formatDisplayValue(detailForm.rescheduleRequestReason) }}</el-descriptions-item>
-          <el-descriptions-item label="处理时间">{{ formatDateTime(detailForm.rescheduleProcessedTime) }}</el-descriptions-item>
-          <el-descriptions-item label="处理说明">{{ formatDisplayValue(detailForm.rescheduleProcessedNote) }}</el-descriptions-item>
           <el-descriptions-item label="备注" :span="2">{{ formatDisplayValue(detailForm.remark) }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatDateTime(detailForm.createdAt) }}</el-descriptions-item>
           <el-descriptions-item label="更新时间">{{ formatDateTime(detailForm.updatedAt) }}</el-descriptions-item>
@@ -186,14 +179,14 @@
           <el-table-column label="归属方式" align="center" min-width="100">
             <template #default="scope">{{ formatOwnershipMode(scope.row.ownershipModeSnapshot) }}</template>
           </el-table-column>
-          <el-table-column label="来源类型" align="center" min-width="100">
-            <template #default="scope">{{ formatAllocationSourceType(scope.row.allocationSourceType) }}</template>
+          <el-table-column label="来源说明" align="center" min-width="100">
+            <template #default="scope">{{ scope.row.allocationSourceLabel || formatAllocationSourceType(scope.row.allocationSourceType) }}</template>
           </el-table-column>
-          <el-table-column label="目标类型" align="center" min-width="100">
-            <template #default="scope">{{ formatRequirementType(scope.row.targetRequirementType) }}</template>
+          <el-table-column label="目标类型" align="center" min-width="110">
+            <template #default="scope">{{ scope.row.targetRequirementTypeLabel || formatRequirementType(scope.row.targetRequirementType) }}</template>
           </el-table-column>
-          <el-table-column label="BOM ID" align="center" prop="bomId" width="90" />
-          <el-table-column label="分配记录ID" align="center" prop="inboundAllocationId" width="110" />
+          <el-table-column label="目标对象" align="center" prop="targetDisplayName" min-width="160" show-overflow-tooltip />
+          <el-table-column label="释放原因" align="center" prop="releaseReason" min-width="120" show-overflow-tooltip />
           <el-table-column label="批次号" align="center" prop="batchNo" min-width="100" show-overflow-tooltip />
           <el-table-column label="状态" align="center" width="90">
             <template #default="scope">
@@ -304,10 +297,10 @@
               <span>{{ scope.row.rowType === 'part' ? scope.row.partName : '' }}</span>
             </template>
           </el-table-column>
-        <el-table-column label="BOM编号" align="center" prop="bomVersion" width="106">
+        <el-table-column label="需求类型" align="center" prop="bomVersion" width="110">
           <template #default="scope">
             <el-tooltip v-if="scope.row.rowType === 'part' && scope.row.bomVersion" :content="scope.row.bomVersion" placement="top">
-              <span>{{ firstBomVersion(scope.row.bomVersion) }}</span>
+              <el-tag type="success" effect="light">{{ firstDemandType(scope.row.bomVersion) }}</el-tag>
             </el-tooltip>
             <span v-else>{{ scope.row.rowType === 'part' ? '--' : '' }}</span>
           </template>
@@ -391,9 +384,6 @@
         <el-form-item label="计划工时" prop="planHours"><el-input-number v-model="form.planHours" :min="0" :precision="1" style="width: 100%" /></el-form-item>
         <el-form-item label="预留时间" prop="reserveHours"><el-input-number v-model="form.reserveHours" :min="0" :precision="1" style="width: 100%" /></el-form-item>
         <el-form-item label="优先级" prop="priority"><el-input-number v-model="form.priority" :min="0" :max="10" style="width: 100%" /></el-form-item>
-        <el-form-item label="要求完成" prop="requiredEndTime">
-          <el-date-picker clearable v-model="form.requiredEndTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%" />
-        </el-form-item>
         <el-form-item label="备注" prop="remark"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item>
       </el-form>
       <template #footer>
@@ -468,35 +458,6 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="设变影响分析" v-model="impactOpen" width="760px" append-to-body>
-      <div v-if="impactData">
-        <el-alert v-if="impactData.summary?.warning_message" :title="impactData.summary.warning_message" type="warning" :closable="false" style="margin-bottom: 16px;" />
-        <el-descriptions :column="1" border>
-          <el-descriptions-item label="受影响零件数">{{ impactData.summary?.total_parts || 0 }}</el-descriptions-item>
-          <el-descriptions-item label="受影响工单数">{{ impactData.summary?.total_work_orders || 0 }}</el-descriptions-item>
-        </el-descriptions>
-        <div style="margin-top: 16px;">
-          <div style="font-weight: 600; margin-bottom: 8px;">受影响工单</div>
-          <el-table :data="impactData.affected_work_orders || []" max-height="240">
-            <el-table-column label="工单号" prop="order_no" min-width="120" />
-            <el-table-column label="零件" prop="part_name" min-width="120" />
-            <el-table-column label="工序" prop="operation_name" min-width="120" />
-            <el-table-column label="状态" prop="status" width="80" />
-            <el-table-column label="进度" prop="progress" width="80" />
-          </el-table>
-        </div>
-        <el-form ref="impactRef" :model="impactForm" :rules="impactRules" label-width="110px" style="margin-top: 16px;">
-          <el-form-item label="影响说明" prop="impactNote"><el-input v-model="impactForm.impactNote" type="textarea" :rows="3" /></el-form-item>
-        </el-form>
-      </div>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button type="primary" @click="submitImpactMark">标记影响</el-button>
-          <el-button @click="impactOpen = false">取 消</el-button>
-        </div>
-      </template>
-    </el-dialog>
-
     <el-dialog title="提交重排申请" v-model="rescheduleOpen" width="560px" append-to-body>
       <el-form ref="rescheduleRef" :model="rescheduleForm" :rules="rescheduleRules" label-width="110px">
         <el-form-item label="申请原因" prop="requestReason"><el-input v-model="rescheduleForm.requestReason" type="textarea" :rows="4" /></el-form-item>
@@ -509,20 +470,6 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="派生返工工单" v-model="reworkOpen" width="560px" append-to-body>
-      <el-form ref="reworkRef" :model="reworkForm" :rules="reworkRules" label-width="110px">
-        <el-form-item label="返工原因" prop="reworkReason"><el-input v-model="reworkForm.reworkReason" type="textarea" :rows="4" /></el-form-item>
-        <el-form-item label="返工数量" prop="planQuantity"><el-input-number v-model="reworkForm.planQuantity" :min="0" :precision="0" style="width: 100%" /></el-form-item>
-        <el-form-item label="备注" prop="remark"><el-input v-model="reworkForm.remark" type="textarea" :rows="2" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button type="primary" @click="submitRework">确 定</el-button>
-          <el-button @click="reworkOpen = false">取 消</el-button>
-        </div>
-      </template>
-    </el-dialog>
-
   </div>
 </template>
 
@@ -530,7 +477,7 @@
 import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { analyzeWorkOrderDesignImpact, createReworkWorkOrder, delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, markWorkOrderDesignImpact, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
+import { delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import { getMold } from '@/api/system/mold'
 import { parseTime } from '@/utils/ruoyi'
@@ -559,16 +506,11 @@ const detailLoading = ref(false)
 const generateOpen = ref(false)
 const editOpen = ref(false)
 const reportOpen = ref(false)
-const impactOpen = ref(false)
 const rescheduleOpen = ref(false)
-const reworkOpen = ref(false)
 const title = ref('')
 const detailForm = ref({})
-const currentImpactOrderId = ref(undefined)
 const currentRescheduleOrderId = ref(undefined)
-const currentReworkOrderId = ref(undefined)
 let skipInitialActivated = true
-const impactData = ref(null)
 const summary = ref({})
 const execution = ref({})
 const abnormal = ref({})
@@ -587,6 +529,12 @@ const detailMaterialReservations = computed(() => {
     return new Date(b?.createdAt || 0).getTime() - new Date(a?.createdAt || 0).getTime()
   })
 })
+const moldTypeOptions = [
+  { label: '新模开发', value: '新模开发' },
+  { label: '备模制作', value: '备模制作' },
+  { label: '模具改模', value: '模具改模' },
+  { label: '其他', value: '其他' },
+]
 const activeMaterialReservationCount = computed(() => {
   return detailMaterialReservations.value.filter((item) => Number(item?.reservationStatus ?? 0) === 0).length
 })
@@ -870,12 +818,6 @@ const selectedWorkOrderPaused = computed(() => {
 const repairDisabled = computed(() => {
   return !selectedWorkOrder.value || selectedWorkOrderPaused.value
 })
-const impactDisabled = computed(() => {
-  return !selectedWorkOrder.value || selectedWorkOrderPaused.value
-})
-const reworkDisabled = computed(() => {
-  return !selectedWorkOrder.value || selectedWorkOrderPaused.value
-})
 const updateDisabled = computed(() => {
   return !selectedWorkOrder.value || selectedWorkOrderPaused.value
 })
@@ -955,6 +897,56 @@ function num(value) {
   }
   const next = Number(value)
   return Number.isNaN(next) ? undefined : next
+}
+
+function normalizeWorkOrder(source = {}) {
+  return {
+    ...source,
+    id: num(source.id),
+    orderNo: source.orderNo ?? source.order_no,
+    projectNo: source.projectNo ?? source.project_no,
+    scheduleId: num(source.scheduleId ?? source.schedule_id),
+    scheduleNo: source.scheduleNo ?? source.schedule_no,
+    moldId: num(source.moldId ?? source.mold_id),
+    moldNo: source.moldNo ?? source.mold_no,
+    moldName: source.moldName ?? source.mold_name,
+    moldType: source.moldType ?? source.mold_type,
+    partId: num(source.partId ?? source.part_id),
+    partNo: source.partNo ?? source.part_no,
+    partName: source.partName ?? source.part_name,
+    partQuantity: source.partQuantity ?? source.part_quantity,
+    processId: num(source.processId ?? source.process_id),
+    processName: source.processName ?? source.process_name,
+    operationId: num(source.operationId ?? source.operation_id),
+    operationNo: source.operationNo ?? source.operation_no,
+    operationName: source.operationName ?? source.operation_name,
+    operationSequence: source.operationSequence ?? source.operation_sequence,
+    planQuantity: source.planQuantity ?? source.plan_quantity,
+    completedQuantity: source.completedQuantity ?? source.completed_quantity,
+    qualifiedQuantity: source.qualifiedQuantity ?? source.qualified_quantity,
+    unqualifiedQuantity: source.unqualifiedQuantity ?? source.unqualified_quantity,
+    planStartTime: source.planStartTime ?? source.plan_start_time,
+    planEndTime: source.planEndTime ?? source.plan_end_time,
+    actualStartTime: source.actualStartTime ?? source.actual_start_time,
+    actualEndTime: source.actualEndTime ?? source.actual_end_time,
+    planHours: source.planHours ?? source.plan_hours,
+    reserveHours: source.reserveHours ?? source.reserve_hours,
+    actualHours: source.actualHours ?? source.actual_hours,
+    sourceType: source.sourceType ?? source.source_type,
+    scheduleStatus: source.scheduleStatus ?? source.schedule_status,
+    conflictReason: source.conflictReason ?? source.conflict_reason,
+    bomVersion: source.bomVersion ?? source.bom_version,
+    abnormalStatus: source.abnormalStatus ?? source.abnormal_status,
+    repairOrderId: num(source.repairOrderId ?? source.repair_order_id),
+    repairOrderNo: source.repairOrderNo ?? source.repair_order_no,
+    rescheduleRequestStatus: source.rescheduleRequestStatus ?? source.reschedule_request_status,
+    rescheduleRequestReason: source.rescheduleRequestReason ?? source.reschedule_request_reason,
+    rescheduleRequestTime: source.rescheduleRequestTime ?? source.reschedule_request_time,
+    rescheduleProcessedTime: source.rescheduleProcessedTime ?? source.reschedule_processed_time,
+    rescheduleProcessedNote: source.rescheduleProcessedNote ?? source.reschedule_processed_note,
+    createdAt: source.createdAt ?? source.created_at,
+    updatedAt: source.updatedAt ?? source.updated_at,
+  }
 }
 
 function validatePlanQuantity(rule, value, callback) {
@@ -1044,9 +1036,7 @@ const data = reactive({
   candidateQuery: { moldNo: undefined, partNo: undefined, partName: undefined },
   form: {},
   reportForm: {},
-  impactForm: {},
   rescheduleForm: {},
-  reworkForm: {},
   rules: { planQuantity: [{ required: true, validator: validatePlanQuantity, trigger: 'blur' }] },
   reportRules: {
     reportType: [{ required: true, message: '执行类型不能为空', trigger: 'change' }],
@@ -1054,18 +1044,12 @@ const data = reactive({
     qualifiedQuantity: [{ validator: validateQualifiedQuantity, trigger: ['blur', 'change'] }],
     unqualifiedQuantity: [{ validator: validateUnqualifiedQuantity, trigger: ['blur', 'change'] }]
   },
-  impactRules: {
-    impactNote: [{ required: true, message: '影响说明不能为空', trigger: 'blur' }]
-  },
   rescheduleRules: {
     requestReason: [{ required: true, message: '申请原因不能为空', trigger: 'blur' }]
   },
-  reworkRules: {
-    reworkReason: [{ required: true, message: '返工原因不能为空', trigger: 'blur' }]
-  },
 })
 
-const { queryParams, candidateQuery, form, reportForm, impactForm, rescheduleForm, reworkForm, rules, reportRules, impactRules, rescheduleRules, reworkRules } = toRefs(data)
+const { queryParams, candidateQuery, form, reportForm, rescheduleForm, rules, reportRules, rescheduleRules } = toRefs(data)
 
 function sameCandidateQuery(left = {}, right = {}) {
   return ['moldNo', 'partNo', 'partName'].every((key) => (left?.[key] ?? undefined) === (right?.[key] ?? undefined))
@@ -1086,6 +1070,9 @@ function hasUsableCandidateCache(cached) {
 }
 
 function restoreViewState() {
+  if (isViewStateDirty(VIEW_CACHE_KEY)) {
+    return false
+  }
   const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
   if (!cached) {
     return false
@@ -1126,7 +1113,7 @@ function invalidateWorkOrderViewCache() {
 function getList() {
   loading.value = true
   return listWorkOrder(queryParams.value).then((response) => {
-    workOrderList.value = response.rows || []
+    workOrderList.value = (response.rows || []).map((item) => normalizeWorkOrder(item))
     total.value = response.total || 0
     persistViewState()
   }).finally(() => {
@@ -1338,7 +1325,7 @@ function firstProcessName(value) {
   return String(value).split('->')[0]?.trim() || String(value)
 }
 
-function firstBomVersion(value) {
+function firstDemandType(value) {
   if (!value) {
     return '--'
   }
@@ -1368,7 +1355,7 @@ function submitGenerate() {
 }
 
 function resetForm() {
-  form.value = { id: undefined, orderNo: undefined, moldNo: undefined, partName: undefined, processName: undefined, partQuantity: undefined, completedQuantity: 0, planQuantity: 1, planHours: 0, reserveHours: 0, priority: 3, requiredEndTime: undefined, remark: undefined }
+  form.value = { id: undefined, orderNo: undefined, moldNo: undefined, partName: undefined, processName: undefined, partQuantity: undefined, completedQuantity: 0, planQuantity: 1, planHours: 0, reserveHours: 0, priority: 3, remark: undefined }
 }
 
 function resetDetailForm() {
@@ -1437,26 +1424,10 @@ function isReportTypeDisabled(reportType) {
   return true
 }
 
-function resetImpactForm() {
-  impactForm.value = {
-    orderId: undefined,
-    impactNote: undefined
-  }
-}
-
 function resetRescheduleForm() {
   rescheduleForm.value = {
     orderId: undefined,
     requestReason: undefined
-  }
-}
-
-function resetReworkForm() {
-  reworkForm.value = {
-    orderId: undefined,
-    reworkReason: undefined,
-    planQuantity: undefined,
-    remark: undefined
   }
 }
 
@@ -1466,10 +1437,11 @@ function handleUpdate(row) {
   const workOrderId = targetRow?.id || ids.value[0]
   if (!workOrderId) return
   getWorkOrder(workOrderId).then((response) => {
+    const detail = normalizeWorkOrder(dataOf(response))
     form.value = {
       ...targetRow,
-      ...response,
-      partQuantity: response?.partQuantity ?? targetRow?.partQuantity
+      ...detail,
+      partQuantity: detail?.partQuantity ?? targetRow?.partQuantity
     }
     editOpen.value = true
     title.value = '修改工单'
@@ -1502,16 +1474,17 @@ function handleDelete(row) {
 
 function openDetailDialog(row) {
   const targetRow = row || selectedRows.value[0]
-  const workOrderId = targetRow?.id
+  const workOrderId = targetRow?.id || ids.value[0]
   if (!workOrderId) return
   resetDetailForm()
   detailLoading.value = true
   detailOpen.value = true
   getWorkOrder(workOrderId).then((response) => {
+    const detail = normalizeWorkOrder(dataOf(response))
     detailForm.value = {
       ...targetRow,
-      ...response,
-      partQuantity: response?.partQuantity ?? targetRow?.partQuantity
+      ...detail,
+      partQuantity: detail?.partQuantity ?? targetRow?.partQuantity
     }
   }).catch(() => {
     detailOpen.value = false
@@ -1610,19 +1583,6 @@ async function openRepairDialog(row) {
   })
 }
 
-function openImpactDialog(row) {
-  const targetRow = row || selectedRows.value[0]
-  const orderId = targetRow?.id
-  if (!orderId) return
-  currentImpactOrderId.value = orderId
-  resetImpactForm()
-  impactForm.value.orderId = orderId
-  analyzeWorkOrderDesignImpact(orderId).then((response) => {
-    impactData.value = response.data
-    impactOpen.value = true
-  })
-}
-
 function openRescheduleDialog(row) {
   const targetRow = row || selectedWorkOrder.value
   const orderId = targetRow?.id
@@ -1637,22 +1597,31 @@ function openRescheduleDialog(row) {
   rescheduleOpen.value = true
 }
 
-function openReworkDialog(row) {
-  const targetRow = row || selectedRows.value[0]
-  const orderId = targetRow?.id
-  if (!orderId) return
-  currentReworkOrderId.value = orderId
-  resetReworkForm()
-  reworkForm.value.orderId = orderId
-  reworkOpen.value = true
-}
-
 function formatDisplayValue(value) {
   return value === undefined || value === null || value === '' ? '--' : value
 }
 
+function moldTypeLabel(value) {
+  return moldTypeOptions.find((item) => item.value === value)?.label || value || '--'
+}
+
+function moldTypeTag(value) {
+  return (
+    {
+      新模开发: 'primary',
+      备模制作: 'warning',
+      模具改模: 'danger',
+      其他: 'info',
+    }[value] || 'info'
+  )
+}
+
 function formatDateTime(value) {
   return value ? parseTime(value) : '--'
+}
+
+function formatDate(value) {
+  return value ? parseTime(value, '{y}-{m}-{d}') : '--'
 }
 
 function formatOwnershipMode(value) {
@@ -1666,14 +1635,15 @@ function formatOwnershipMode(value) {
 function formatAllocationSourceType(value) {
   const sourceTypeMap = {
     auto_direct_assign: '自动归属',
-    manual_allocation: '手工分配'
+    manual_allocation: '手工分配',
+    material_stock: '库存现货'
   }
   return sourceTypeMap[value] || formatDisplayValue(value)
 }
 
 function formatRequirementType(value) {
   const requirementTypeMap = {
-    bom_requirement: 'BOM需求',
+    bom_requirement: '标准物料需求',
     steel_requirement: '钢料需求'
   }
   return requirementTypeMap[value] || formatDisplayValue(value)
@@ -1719,8 +1689,6 @@ function formatAbnormalStatus(value) {
   const statusMap = {
     0: '正常',
     1: '异常挂起',
-    2: '返工中',
-    3: '设变影响',
     4: '申请重排'
   }
   return statusMap[value] || '未设置'
@@ -1756,20 +1724,6 @@ function submitReport() {
     addWorkReport(reportForm.value).then(() => {
       ElMessage.success('执行成功')
       reportOpen.value = false
-      getList()
-    })
-  })
-}
-
-function submitImpactMark() {
-  proxy.$refs.impactRef.validate((valid) => {
-    if (!valid) return
-    markWorkOrderDesignImpact({
-      orderId: currentImpactOrderId.value,
-      impactNote: impactForm.value.impactNote
-    }).then(() => {
-      ElMessage.success('设变影响已标记')
-      impactOpen.value = false
       refreshWorkOrderPage()
     })
   })
@@ -1789,30 +1743,12 @@ function submitReschedule() {
   })
 }
 
-function submitRework() {
-  proxy.$refs.reworkRef.validate((valid) => {
-    if (!valid) return
-    createReworkWorkOrder({
-      orderId: currentReworkOrderId.value,
-      reworkReason: reworkForm.value.reworkReason,
-      planQuantity: reworkForm.value.planQuantity,
-      remark: reworkForm.value.remark
-    }).then((response) => {
-      ElMessage.success(`返工工单已创建：${response.data.reworkOrderNo}`)
-      reworkOpen.value = false
-      refreshWorkOrderPage()
-    })
-  })
-}
-
 onMounted(() => {
   if (restoreViewState()) {
     loading.value = false
     boardLoading.value = false
     loadWorkOrderBoard({ silent: true, includeBomOverview: false })
-    if (!Array.isArray(workOrderList.value) || workOrderList.value.length === 0) {
-      getList()
-    }
+    getList()
     return
   }
   refreshWorkOrderPage({ includeBomOverview: false })
@@ -1845,15 +1781,14 @@ onActivated(() => {
     skipInitialActivated = false
     return
   }
+  const cacheDirty = isViewStateDirty(VIEW_CACHE_KEY)
   const hasFreshCache = !!loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
-  const shouldRefreshFullBoard = isViewStateDirty(VIEW_CACHE_KEY) || !hasFreshCache
+  const shouldRefreshFullBoard = cacheDirty || !hasFreshCache
   loadWorkOrderBoard({ silent: true, includeBomOverview: false })
   if (shouldRefreshFullBoard) {
     loadWorkOrderBomOverview({ silent: true })
   }
-  if (isViewStateDirty(VIEW_CACHE_KEY) || !hasFreshCache) {
-    getList()
-  }
+  getList()
 })
 </script>
 

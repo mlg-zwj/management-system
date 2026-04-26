@@ -763,7 +763,7 @@ class ContractDomainToolService:
 
     @classmethod
     def _project_type_text(cls, value: Any) -> str:
-        return {1: '新模开发', 2: '设变/备模', 3: '内部修改'}.get(cls._to_int(value), '-')
+        return {1: '新模开发', 2: '备模制作', 3: '模具改模', 4: '其他'}.get(cls._to_int(value), '-')
 
     @classmethod
     def _change_type_text(cls, value: Any) -> str:

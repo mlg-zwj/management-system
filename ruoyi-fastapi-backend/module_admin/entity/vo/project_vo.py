@@ -14,7 +14,7 @@ class ProjectModel(BaseModel):
     id: int | None = Field(default=None, description='主键')
     project_no: str | None = Field(default=None, description='项目编号')
     project_name: str | None = Field(default=None, description='项目名称')
-    project_type: int | None = Field(default=None, description='项目类型：1-新模，2-设变，3-内部修改')
+    project_type: int | None = Field(default=None, description='项目类型：1-新模开发，2-备模制作，3-模具改模，4-其他')
     contract_no: str | None = Field(default=None, description='合同编号')
     is_outsourcing: int | None = Field(default=None, description='是否委外：0-否，1-是')
     outsource_type: Literal['normal', 'package'] | None = Field(

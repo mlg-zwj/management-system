@@ -176,32 +176,52 @@
     />
 
     <div class="tabs-section mb20">
-      <div class="tabs-section__title">物料管理</div>
-      <div class="tabs-section__subtitle">第一阶段先统一入口，当前按需求种类查看钢料需求，BOM 物料可在结构区继续维护与发起采购。</div>
-      <el-button
-        v-if="materialTabValue === 'amount'"
-        class="tabs-add-amount"
-        link
-        type="primary"
-        :icon="Plus"
-        @click="handleAddAmount"
-      >
-        新增金额
-      </el-button>
-      <el-button class="tabs-refresh" link type="primary" :icon="RefreshRight" @click="handleRefreshMaterialSection">
-        刷新
-      </el-button>
-      <el-button
-        v-if="materialTabValue === 'demand'"
-        class="tabs-sync-requirement"
-        link
-        type="primary"
-        :loading="sharedRequirementLoading"
-        @click="handleSyncSharedRequirements"
-      >
-        同步钢料需求
-      </el-button>
-      <el-tabs class="project-tabs" v-model="materialTabValue">
+      <div class="tabs-header-bar">
+        <div class="tabs-header-bar__nav" role="tablist" aria-label="模具物料标签">
+          <button
+            type="button"
+            class="tabs-header-bar__tab"
+            :class="{ 'is-active': materialTabValue === 'demand' }"
+            @click="materialTabValue = 'demand'"
+          >
+            物料需求
+          </button>
+          <button
+            type="button"
+            class="tabs-header-bar__tab"
+            :class="{ 'is-active': materialTabValue === 'amount' }"
+            @click="materialTabValue = 'amount'"
+          >
+            金额明细
+          </button>
+        </div>
+        <div class="tabs-header-bar__actions">
+          <el-button
+            v-if="materialTabValue === 'demand'"
+            class="tabs-sync-requirement"
+            link
+            type="primary"
+            :loading="sharedRequirementLoading"
+            @click="handleSyncSharedRequirements"
+          >
+            同步钢料需求
+          </el-button>
+          <el-button
+            v-if="materialTabValue === 'amount'"
+            class="tabs-add-amount"
+            link
+            type="primary"
+            :icon="Plus"
+            @click="handleAddAmount"
+          >
+            新增金额
+          </el-button>
+          <el-button class="tabs-refresh" link type="primary" :icon="RefreshRight" @click="handleRefreshMaterialSection">
+            刷新
+          </el-button>
+        </div>
+      </div>
+      <el-tabs class="project-tabs project-tabs--content" v-model="materialTabValue">
         <el-tab-pane label="物料需求" name="demand">
           <el-table
             :data="materialDemandRows"
@@ -507,7 +527,9 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="模具类型" prop="moldType">
-              <el-input v-model="editForm.moldType" placeholder="请输入模具类型" />
+              <el-select v-model="editForm.moldType" placeholder="请选择模具类型" clearable style="width: 100%">
+                <el-option v-for="item in moldTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -897,6 +919,13 @@ const editRules = {
   moldName: [{ required: true, message: '模具名称不能为空', trigger: 'blur' }],
   status: [{ required: true, message: '状态不能为空', trigger: 'change' }],
 }
+
+const moldTypeOptions = [
+  { label: '新模开发', value: '新模开发' },
+  { label: '备模制作', value: '备模制作' },
+  { label: '模具改模', value: '模具改模' },
+  { label: '其他', value: '其他' },
+]
 
 const displayedMoldStatus = computed(() => {
   const rawStatus = mold.value?.status
@@ -2523,53 +2552,80 @@ watch(
 }
 
 .tabs-section {
-  position: relative;
-  padding-top: 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 
-.tabs-section__title {
-  margin-bottom: 4px;
-  font-size: 16px;
-  font-weight: 600;
-  color: #303133;
-}
-
-.tabs-section__subtitle {
+.tabs-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 12px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: #606266;
+  border-bottom: 1px solid var(--el-border-color-light);
 }
 
-.tabs-add-amount {
-  position: absolute;
-  top: 0;
-  right: 80px;
-  z-index: 2;
+.tabs-header-bar__nav {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  min-width: 0;
+}
+
+.tabs-header-bar__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   height: 40px;
-  padding: 0 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  font-size: 14px;
+  cursor: pointer;
 }
 
-.tabs-refresh {
+.tabs-header-bar__tab::after {
+  content: '';
   position: absolute;
-  top: 0;
   right: 0;
-  z-index: 2;
-  height: 40px;
-  padding: 0 4px;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: transparent;
+  transition: background-color 0.2s ease;
 }
 
+.tabs-header-bar__tab.is-active {
+  color: var(--el-color-primary);
+}
+
+.tabs-header-bar__tab.is-active::after {
+  background: var(--el-color-primary);
+}
+
+.tabs-header-bar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.tabs-add-amount,
+.tabs-refresh,
 .tabs-sync-requirement {
-  position: absolute;
-  top: 0;
-  right: 80px;
-  z-index: 2;
-  height: 40px;
+  height: 32px;
+  margin: 0;
   padding: 0 4px;
 }
 
-.project-tabs :deep(.el-tabs__header) {
-  padding-right: 220px;
+.project-tabs {
+  min-width: 0;
+}
+
+.project-tabs--content :deep(.el-tabs__header) {
+  display: none;
 }
 
 .project-tabs :deep(.el-tabs__nav-wrap::after) {
@@ -2594,6 +2650,23 @@ watch(
 .project-tabs :deep(.el-tabs__item) {
   position: relative;
   z-index: 1;
+}
+
+@media (max-width: 768px) {
+  .tabs-header-bar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .tabs-header-bar__nav {
+    gap: 20px;
+  }
+
+  .tabs-header-bar__actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
 }
 
 .el-row {

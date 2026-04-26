@@ -41,7 +41,7 @@
           clearable
           style="width: 150px"
         >
-          <el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" />
+          <el-option v-for="item in projectTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
       <el-form-item label="状态" prop="status">
@@ -210,7 +210,7 @@
           <el-col :span="12">
             <el-form-item label="项目类型" prop="projectType">
               <el-select v-model="form.projectType" placeholder="请选择项目类型" style="width: 100%">
-                <el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option v-for="item in projectTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -394,10 +394,18 @@ import { parseTime } from '@/utils/ruoyi'
 const { proxy } = getCurrentInstance()
 const router = useRouter()
 
+const projectTypeOptions = [
+  { label: '新模开发', value: 1 },
+  { label: '备模制作', value: 2 },
+  { label: '模具改模', value: 3 },
+  { label: '其他', value: 4 },
+]
+
 const typeOptions = [
   { label: '新模开发', value: 1 },
   { label: '备模制作', value: 2 },
-  { label: '项目变更', value: 3 },
+  { label: '模具改模', value: 3 },
+  { label: '其他', value: 4 },
 ]
 
 const statusOptions = [
@@ -581,7 +589,7 @@ async function createContractChangeIfNeeded(payload) {
           contractNo: payload.contractNo,
           changeType: 5,
           projectNo: payload.projectNo,
-          changeReason: '项目变更',
+          changeReason: '模具改模',
         }
         await addContractChange(changeData)
         ElMessage.success('已自动关联合同变更记录')
@@ -698,11 +706,11 @@ async function promptToOpenRepairList(repairNo) {
 }
 
 function typeLabel(value) {
-  return typeOptions.find((item) => item.value === Number(value))?.label || '-'
+  return projectTypeOptions.find((item) => item.value === Number(value))?.label || '-'
 }
 
 function typeTag(value) {
-  return ({ 1: 'primary', 2: 'warning', 3: 'info' })[Number(value)] ?? 'info'
+  return ({ 1: 'primary', 2: 'warning', 3: 'danger', 4: 'info' })[Number(value)] ?? 'info'
 }
 
 function outsourceTypeLabel(value) {

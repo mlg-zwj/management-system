@@ -34,6 +34,7 @@ class MaterialInboundService:
     """
     物料入库单服务层
     """
+    OPENING_BALANCE_BATCH_PREFIX = 'OPENING'
     ASSIGNMENT_STATUS_PENDING = 'pending_allocation'
     ASSIGNMENT_STATUS_PARTIAL = 'partially_allocated'
     ASSIGNMENT_STATUS_FULL = 'fully_allocated'
@@ -535,6 +536,111 @@ class MaterialInboundService:
         return f'{inbound_no}-{detail_index + 1:03d}'
 
     @classmethod
+    def _build_opening_balance_batch_no(cls, material_id: int) -> str:
+        return f'{cls.OPENING_BALANCE_BATCH_PREFIX}-{int(material_id)}'
+
+    @classmethod
+    async def _ensure_opening_balance_batch(cls, db: AsyncSession, material_id: int | None) -> None:
+        if material_id is None:
+            return
+
+        normalized_material_id = int(material_id)
+        opening_batch_no = cls._build_opening_balance_batch_no(normalized_material_id)
+        existing_opening_batch = (
+            await db.execute(
+                select(MaterialBatch).where(MaterialBatch.batch_no == opening_batch_no).limit(1)
+            )
+        ).scalars().first()
+
+        material = await MaterialDao.get_by_id(db, normalized_material_id)
+        if not material:
+            return
+
+        current_stock_quantity = cls._to_decimal(getattr(material, 'stock_quantity', None))
+        if current_stock_quantity <= 0:
+            return
+
+        non_opening_batch_quantity = cls._to_decimal(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(MaterialBatch.remaining_quantity), 0)).where(
+                        MaterialBatch.material_id == normalized_material_id,
+                        MaterialBatch.batch_no != opening_batch_no,
+                        MaterialBatch.status != 'depleted',
+                    )
+                )
+            ).scalar()
+        )
+        opening_balance_quantity = max(current_stock_quantity - non_opening_batch_quantity, Decimal('0'))
+        if opening_balance_quantity <= 0:
+            if existing_opening_batch is None:
+                return
+            await db.execute(
+                MaterialBatch.__table__.update()
+                .where(MaterialBatch.id == existing_opening_batch.id)
+                .values(
+                    quantity=Decimal('0'),
+                    remaining_quantity=Decimal('0'),
+                    assigned_quantity=Decimal('0'),
+                    unassigned_quantity=Decimal('0'),
+                    assignment_status=cls.ASSIGNMENT_STATUS_PENDING,
+                    status='depleted',
+                    updated_at=datetime.now(),
+                )
+            )
+            return
+
+        assigned_quantity, unassigned_quantity, assignment_status = cls._resolve_assignment_values(
+            getattr(material, 'ownership_mode', None),
+            opening_balance_quantity,
+            Decimal('0'),
+        )
+
+        if existing_opening_batch is not None:
+            await db.execute(
+                MaterialBatch.__table__.update()
+                .where(MaterialBatch.id == existing_opening_batch.id)
+                .values(
+                    quantity=opening_balance_quantity,
+                    remaining_quantity=opening_balance_quantity,
+                    assigned_quantity=assigned_quantity,
+                    unassigned_quantity=unassigned_quantity,
+                    assignment_status=assignment_status,
+                    status='available',
+                    updated_at=datetime.now(),
+                )
+            )
+            return
+
+        db.add(
+            MaterialBatch(
+                batch_no=opening_batch_no,
+                material_id=normalized_material_id,
+                material_no=getattr(material, 'material_no', None),
+                material_name=getattr(material, 'material_name', None),
+                material_category=getattr(material, 'material_category', None),
+                ownership_mode_snapshot=getattr(material, 'ownership_mode', None),
+                inventory_identity_key=getattr(material, 'inventory_identity_key', None),
+                specification=getattr(material, 'specification', None),
+                unit=getattr(material, 'unit', None),
+                quantity=opening_balance_quantity,
+                remaining_quantity=opening_balance_quantity,
+                assigned_quantity=assigned_quantity,
+                unassigned_quantity=unassigned_quantity,
+                assignment_status=assignment_status,
+                unit_price=getattr(material, 'unit_price', None),
+                partner_id=getattr(material, 'supplier_id', None),
+                partner_name=getattr(material, 'supplier_name', None),
+                inbound_no='OPENING_BALANCE',
+                mold_id=getattr(material, 'mold_id', None),
+                part_id=getattr(material, 'part_id', None),
+                warehouse='期初库存',
+                status='available',
+                remark='系统根据现有库存自动补齐的期初批次',
+            )
+        )
+
+    @classmethod
     async def _refresh_material_stock(cls, db: AsyncSession, material_ids: set[int]) -> None:
         for material_id in material_ids:
             total_quantity_result = await db.execute(
@@ -564,6 +670,12 @@ class MaterialInboundService:
         for detail in original_detail_list or []:
             if detail.material_id is not None:
                 affected_material_ids.add(int(detail.material_id))
+        for detail in material_inbound.detail_list or []:
+            if detail.material_id is not None:
+                affected_material_ids.add(int(detail.material_id))
+
+        for material_id in sorted(affected_material_ids):
+            await cls._ensure_opening_balance_batch(db, material_id)
 
         await cls._delete_material_batches_for_inbound(
             db,

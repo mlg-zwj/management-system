@@ -30,6 +30,14 @@ export function getWorkOrder(id) {
   })
 }
 
+export function getWorkOrderWorkspaceFocusDetails(params) {
+  return request({
+    url: '/production/workOrder/workspace/focus-details',
+    method: 'get',
+    params
+  })
+}
+
 export function addWorkOrder(data) {
   return request({
     url: '/production/workOrder',
