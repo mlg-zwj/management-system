@@ -25,7 +25,11 @@ class MobileMaterialInboundDetailSaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     material_id: int | None = Field(default=None, description='material id')
+    order_id: int | None = Field(default=None, description='purchase order id')
+    order_no: str | None = Field(default=None, description='purchase order no')
     order_detail_id: int | None = Field(default=None, description='purchase order detail id')
+    supplier_delivery_id: int | None = Field(default=None, description='supplier delivery id')
+    supplier_delivery_detail_id: int | None = Field(default=None, description='supplier delivery detail id')
     inbound_quantity: float = Field(description='inbound quantity')
     unit_price: float | None = Field(default=None, description='unit price')
     remark: str | None = Field(default=None, description='remark')

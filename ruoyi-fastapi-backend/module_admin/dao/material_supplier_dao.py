@@ -14,8 +14,6 @@ class MaterialSupplierDao:
 
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
-        if cls._schema_ready:
-            return
         await db.execute(text("ALTER TABLE material_supplier ADD COLUMN IF NOT EXISTS material_requirement_id BIGINT"))
         await db.execute(text("ALTER TABLE material_supplier ALTER COLUMN material_id DROP NOT NULL"))
         cls._schema_ready = True

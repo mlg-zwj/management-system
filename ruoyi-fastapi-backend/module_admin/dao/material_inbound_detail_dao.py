@@ -23,6 +23,8 @@ class MaterialInboundDetailDao:
         if cls._schema_ready:
             return
         statements = [
+            "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS supplier_delivery_id BIGINT",
+            "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS supplier_delivery_detail_id BIGINT",
             "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS material_requirement_id BIGINT",
             "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS material_category VARCHAR(50)",
             "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS ownership_mode_snapshot VARCHAR(50)",

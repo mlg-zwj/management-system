@@ -239,7 +239,7 @@ class MaterialMobileService:
                     FROM partner
                     WHERE COALESCE(is_deleted, 0) = 0
                       AND COALESCE(status, 'active') = 'active'
-                      AND (:partner_id IS NULL OR id = :partner_id)
+                      AND (CAST(:partner_id AS BIGINT) IS NULL OR id = CAST(:partner_id AS BIGINT))
                       AND (
                             :keyword = ''
                          OR LOWER(partner_code) LIKE :keyword_like
@@ -259,6 +259,163 @@ class MaterialMobileService:
             )
         ).mappings().all()
         return [dict(row) for row in rows]
+
+    @classmethod
+    async def get_supplier_delivery_options_services(
+        cls, db: AsyncSession, query: MobileMaterialOptionQueryModel, bound_partner_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        limit = cls._normalize_limit(query.limit, 50, 500)
+        keyword = cls._clean_text(query.q).lower()
+        partner_id = int(bound_partner_id) if bound_partner_id is not None else query.partner_id
+        if partner_id is None:
+            return []
+
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        delivery_no AS "deliveryNo",
+                        purchase_order_id AS "purchaseOrderId",
+                        purchase_order_no AS "purchaseOrderNo",
+                        partner_id AS "partnerId",
+                        partner_name AS "partnerName",
+                        delivery_qty AS "deliveryQty",
+                        received_qty AS "receivedQty",
+                        return_qty AS "returnQty",
+                        GREATEST(
+                            COALESCE(delivery_qty, 0)
+                            - COALESCE(received_qty, 0)
+                            - COALESCE(return_qty, 0),
+                            0
+                        ) AS "remainingQty",
+                        logistics_no AS "logisticsNo",
+                        delivery_time AS "deliveryTime",
+                        expected_arrival_time AS "expectedArrivalTime",
+                        status
+                    FROM purchase_supplier_delivery
+                    WHERE COALESCE(is_deleted, 0) = 0
+                      AND partner_id = :partner_id
+                      AND COALESCE(status, '') IN ('shipping', 'partial_received')
+                      AND GREATEST(
+                            COALESCE(delivery_qty, 0)
+                            - COALESCE(received_qty, 0)
+                            - COALESCE(return_qty, 0),
+                            0
+                          ) > 0
+                      AND (
+                            :keyword = ''
+                         OR LOWER(COALESCE(delivery_no, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(purchase_order_no, '')) LIKE :keyword_like
+                         OR LOWER(COALESCE(logistics_no, '')) LIKE :keyword_like
+                      )
+                    ORDER BY delivery_time DESC NULLS LAST, id DESC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    'partner_id': partner_id,
+                    'keyword': keyword,
+                    'keyword_like': f'%{keyword}%',
+                    'limit': limit,
+                },
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def get_supplier_delivery_detail_services(
+        cls, db: AsyncSession, delivery_id: int, bound_partner_id: int | None = None
+    ) -> dict[str, Any] | None:
+        header = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        delivery_no AS "deliveryNo",
+                        purchase_order_id AS "purchaseOrderId",
+                        purchase_order_no AS "purchaseOrderNo",
+                        partner_id AS "partnerId",
+                        partner_name AS "partnerName",
+                        delivery_qty AS "deliveryQty",
+                        received_qty AS "receivedQty",
+                        return_qty AS "returnQty",
+                        logistics_no AS "logisticsNo",
+                        delivery_time AS "deliveryTime",
+                        expected_arrival_time AS "expectedArrivalTime",
+                        status,
+                        remark
+                    FROM purchase_supplier_delivery
+                    WHERE id = :delivery_id
+                      AND COALESCE(is_deleted, 0) = 0
+                    """
+                ),
+                {'delivery_id': delivery_id},
+            )
+        ).mappings().first()
+        if not header:
+            raise ServiceException(message='供应商发货单不存在')
+        if bound_partner_id is not None and int(header.get('partnerId') or 0) != int(bound_partner_id):
+            raise ServiceException(message='无权查看其他供应商的发货单')
+
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        psdd.id,
+                        psdd.delivery_id AS "deliveryId",
+                        psdd.delivery_no AS "deliveryNo",
+                        psdd.purchase_order_id AS "purchaseOrderId",
+                        psdd.purchase_order_no AS "purchaseOrderNo",
+                        psdd.purchase_order_detail_id AS "purchaseOrderDetailId",
+                        psdd.purchase_order_id AS "orderId",
+                        psdd.purchase_order_no AS "orderNo",
+                        psdd.purchase_order_detail_id AS "orderDetailId",
+                        psdd.material_id AS "materialId",
+                        psdd.material_no AS "materialNo",
+                        psdd.material_name AS "materialName",
+                        psdd.specification,
+                        psdd.unit,
+                        psdd.mold_no AS "moldNo",
+                        psdd.part_no AS "partNo",
+                        COALESCE(psdd.part_no, pod.part_name) AS "partName",
+                        pod.mold_id AS "moldId",
+                        pod.part_id AS "partId",
+                        psdd.delivery_qty AS "deliveryQty",
+                        psdd.delivery_qty AS "orderQuantity",
+                        psdd.received_qty AS "receivedQty",
+                        psdd.received_qty AS "receivedQuantity",
+                        psdd.return_qty AS "returnQty",
+                        GREATEST(
+                            COALESCE(psdd.delivery_qty, 0)
+                            - COALESCE(psdd.received_qty, 0)
+                            - COALESCE(psdd.return_qty, 0),
+                            0
+                        ) AS "remainingQuantity",
+                        pod.unit_price AS "unitPrice",
+                        psdd.remark
+                    FROM purchase_supplier_delivery_detail psdd
+                    LEFT JOIN purchase_order_detail pod ON pod.id = psdd.purchase_order_detail_id
+                    WHERE psdd.delivery_id = :delivery_id
+                      AND GREATEST(
+                            COALESCE(psdd.delivery_qty, 0)
+                            - COALESCE(psdd.received_qty, 0)
+                            - COALESCE(psdd.return_qty, 0),
+                            0
+                          ) > 0
+                    ORDER BY psdd.id ASC
+                    """
+                ),
+                {'delivery_id': delivery_id},
+            )
+        ).mappings().all()
+
+        result = dict(header)
+        result['detailList'] = [dict(row) for row in rows]
+        return result
 
     @classmethod
     async def get_purchase_inbound_detail_options_services(
@@ -471,7 +628,7 @@ class MaterialMobileService:
                     FROM material_inbound mi
                     LEFT JOIN material_inbound_detail mid ON mid.inbound_id = mi.id
                     WHERE COALESCE(mi.is_deleted, 0) = 0
-                      AND (:partner_id IS NULL OR mi.partner_id = :partner_id)
+                      AND (CAST(:partner_id AS BIGINT) IS NULL OR mi.partner_id = CAST(:partner_id AS BIGINT))
                     GROUP BY mi.id
                     ORDER BY mi.inbound_date DESC NULLS LAST, mi.id DESC
                     LIMIT :limit
@@ -499,20 +656,57 @@ class MaterialMobileService:
             raise ServiceException(message='请至少选择一条入库明细')
 
         detail_list: list[MaterialInboundDetailModel] = []
-        is_purchase_inbound = any(item.order_detail_id is not None for item in payload.detail_list)
+        is_purchase_inbound = any(
+            item.order_detail_id is not None or item.supplier_delivery_detail_id is not None
+            for item in payload.detail_list
+        )
         if bound_partner_id is not None and not is_purchase_inbound:
             raise ServiceException(message='供应商账号只能按采购订单明细提交入库')
 
         supplier_name = cls._clean_text(bound_partner_name) or cls._clean_text(payload.partner_name)
         partner_id = int(bound_partner_id) if bound_partner_id is not None else payload.partner_id
+        requested_by_delivery_detail: dict[int, float] = {}
         for item in payload.detail_list:
             quantity = float(item.inbound_quantity or 0)
             if quantity <= 0:
                 raise ServiceException(message='入库数量必须大于 0')
+            if item.supplier_delivery_detail_id is not None:
+                delivery_detail = await cls._assert_supplier_delivery_detail_access(
+                    db,
+                    int(item.supplier_delivery_detail_id),
+                    bound_partner_id,
+                )
+                delivery_detail_id = int(delivery_detail.get('id'))
+                requested_by_delivery_detail[delivery_detail_id] = (
+                    requested_by_delivery_detail.get(delivery_detail_id, 0) + quantity
+                )
+                available_quantity = float(delivery_detail.get('remainingQuantity') or 0)
+                if requested_by_delivery_detail[delivery_detail_id] > available_quantity:
+                    material_name = delivery_detail.get('materialName') or delivery_detail.get('materialNo') or delivery_detail_id
+                    raise ServiceException(message=f'物料[{material_name}]入库数量不能超过发货单剩余可入库数量{available_quantity:g}')
+                detail_list.append(
+                    MaterialInboundDetailModel(
+                        order_id=delivery_detail.get('orderId'),
+                        order_no=delivery_detail.get('orderNo'),
+                        order_detail_id=delivery_detail.get('orderDetailId'),
+                        supplier_delivery_id=delivery_detail.get('deliveryId'),
+                        supplier_delivery_detail_id=delivery_detail_id,
+                        inbound_quantity=quantity,
+                        qualified_quantity=0,
+                        unqualified_quantity=0,
+                        unit_price=item.unit_price,
+                        total_price=None,
+                        inspect_result=0,
+                        remark=cls._clean_text(item.remark) or None,
+                    )
+                )
+                continue
             if item.order_detail_id is not None:
                 await cls._assert_order_detail_access(db, int(item.order_detail_id), bound_partner_id)
                 detail_list.append(
                     MaterialInboundDetailModel(
+                        order_id=item.order_id,
+                        order_no=cls._clean_text(item.order_no) or None,
                         order_detail_id=int(item.order_detail_id),
                         inbound_quantity=quantity,
                         qualified_quantity=0,
@@ -594,6 +788,47 @@ class MaterialMobileService:
             raise ServiceException(message=f'采购订单明细不存在: {order_detail_id}')
         if int(row.get('partner_id') or 0) != int(bound_partner_id):
             raise ServiceException(message='无权选择其他供应商的采购订单明细')
+
+    @classmethod
+    async def _assert_supplier_delivery_detail_access(
+        cls, db: AsyncSession, supplier_delivery_detail_id: int, bound_partner_id: int | None
+    ) -> dict[str, Any]:
+        row = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        psdd.id,
+                        psdd.delivery_id AS "deliveryId",
+                        psd.delivery_no AS "deliveryNo",
+                        psd.partner_id AS "partnerId",
+                        psd.partner_name AS "partnerName",
+                        psdd.purchase_order_id AS "orderId",
+                        psdd.purchase_order_no AS "orderNo",
+                        psdd.purchase_order_detail_id AS "orderDetailId",
+                        psdd.material_no AS "materialNo",
+                        psdd.material_name AS "materialName",
+                        GREATEST(
+                            COALESCE(psdd.delivery_qty, 0)
+                            - COALESCE(psdd.received_qty, 0)
+                            - COALESCE(psdd.return_qty, 0),
+                            0
+                        ) AS "remainingQuantity"
+                    FROM purchase_supplier_delivery_detail psdd
+                    JOIN purchase_supplier_delivery psd ON psd.id = psdd.delivery_id
+                    WHERE psdd.id = :supplier_delivery_detail_id
+                      AND COALESCE(psd.is_deleted, 0) = 0
+                      AND COALESCE(psd.status, '') IN ('shipping', 'partial_received')
+                    """
+                ),
+                {'supplier_delivery_detail_id': supplier_delivery_detail_id},
+            )
+        ).mappings().first()
+        if not row:
+            raise ServiceException(message=f'供应商发货明细不存在或不可入库: {supplier_delivery_detail_id}')
+        if bound_partner_id is not None and int(row.get('partnerId') or 0) != int(bound_partner_id):
+            raise ServiceException(message='无权选择其他供应商的发货明细')
+        return dict(row)
 
     @classmethod
     async def get_recent_outbound_list_services(

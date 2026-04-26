@@ -124,6 +124,73 @@ class PurchaseOrderService:
             raise ValueError('当前采购订单已被直送发货记录引用，不能重建明细')
 
     @classmethod
+    async def _validate_order_delete_allowed(
+        cls,
+        db: AsyncSession,
+        purchase_order: dict[str, Any] | None,
+        detail_list: list[PurchaseOrderDetail],
+    ) -> None:
+        if not purchase_order:
+            raise ValueError('采购订单不存在')
+
+        order_status = int(purchase_order.get('status') or 0)
+        supplier_confirm_status = int(purchase_order.get('supplier_confirm_status') or 0)
+
+        if order_status in (2, 3):
+            raise ValueError('已进入到货/入库执行阶段的采购订单不能删除')
+        if supplier_confirm_status == 1:
+            raise ValueError('供应商已接单的采购订单不能删除')
+
+        detail_ids = [int(detail.id) for detail in detail_list if getattr(detail, 'id', None) is not None]
+        if not detail_ids:
+            return
+
+        non_cancelled_inbound_count = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(MaterialInboundDetail)
+                .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .where(
+                    MaterialInboundDetail.order_detail_id.in_(detail_ids),
+                    func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                    func.coalesce(MaterialInbound.status, 0) != 2,
+                )
+            )
+            or 0
+        )
+        if non_cancelled_inbound_count > 0:
+            raise ValueError('采购订单已被入库单引用，不能删除')
+
+        supplier_delivery_count = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+                .where(
+                    PurchaseSupplierDeliveryDetail.purchase_order_detail_id.in_(detail_ids),
+                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
+                )
+            )
+            or 0
+        )
+        if supplier_delivery_count > 0:
+            raise ValueError('采购订单已生成供应商发货记录，不能删除')
+
+        direct_delivery_count = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(PurchaseDirectDelivery)
+                .where(
+                    PurchaseDirectDelivery.purchase_order_detail_id.in_(detail_ids),
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                )
+            )
+            or 0
+        )
+        if direct_delivery_count > 0:
+            raise ValueError('采购订单已生成直送委外记录，不能删除')
+
+    @classmethod
     async def _fill_detail_inbound_metrics(
         cls, db: AsyncSession, detail_list: list[PurchaseOrderDetail]
     ) -> list[PurchaseOrderDetailModel]:
@@ -1150,9 +1217,9 @@ class PurchaseOrderService:
         synced_request_detail_ids: set[int] = set()
         synced_bom_ids: set[int] = set()
         for order_id in order_ids:
+            purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
             detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, order_id)
-            if any(float(detail.inbound_quantity or 0) > 0 for detail in detail_list):
-                raise ValueError('当前采购订单已发生入库，无法删除')
+            await cls._validate_order_delete_allowed(db, purchase_order, detail_list)
             for detail in detail_list:
                 if detail.request_detail_id is not None:
                     synced_request_detail_ids.add(int(detail.request_detail_id))

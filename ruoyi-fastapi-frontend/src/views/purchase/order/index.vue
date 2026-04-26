@@ -35,7 +35,7 @@
         <el-button type="warning" plain icon="Select" :disabled="single" @click="handleConfirm" v-hasPermi="['purchase:order:edit']">确认</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['purchase:order:remove']">删除</el-button>
+        <el-button type="danger" plain icon="Delete" :disabled="deleteDisabled" @click="handleDelete" v-hasPermi="['purchase:order:remove']">删除</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
@@ -94,7 +94,7 @@
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:order:edit']" />
           </el-tooltip>
-          <el-tooltip content="删除" placement="top">
+          <el-tooltip v-if="canDeleteOrder(scope.row)" content="删除" placement="top">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:order:remove']" />
           </el-tooltip>
         </template>
@@ -300,6 +300,7 @@ const showSearch = ref(true);
 const ids = ref([]);
 const single = ref(true);
 const multiple = ref(true);
+const deleteDisabled = ref(true);
 const total = ref(0);
 const title = ref("");
 const currentBuyer = ref({});
@@ -689,6 +690,19 @@ function handleSelectionChange(selection) {
   ids.value = selection.map(item => item.id);
   single.value = selection.length !== 1;
   multiple.value = !selection.length;
+  deleteDisabled.value = !selection.length || selection.some(item => !canDeleteOrder(item));
+}
+
+function canDeleteOrder(row) {
+  const status = Number(row?.status ?? -1);
+  const supplierConfirmStatus = Number(row?.supplierConfirmStatus ?? row?.supplier_confirm_status ?? 0);
+  if (status === 2 || status === 3) {
+    return false;
+  }
+  if (supplierConfirmStatus === 1) {
+    return false;
+  }
+  return true;
 }
 
 async function handleAdd() {

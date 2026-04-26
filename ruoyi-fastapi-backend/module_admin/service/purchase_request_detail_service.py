@@ -5,6 +5,8 @@ from common.vo import PageModel
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
+from module_admin.dao.purchase_request_supplier_decision_dao import PurchaseRequestSupplierDecisionDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
@@ -188,6 +190,31 @@ class PurchaseRequestDetailService:
         )
         if (related_count or 0) > 0:
             raise ValueError('Purchase request details already generated purchase orders and cannot be deleted or rebuilt')
+
+    @classmethod
+    async def assert_requests_are_draft_for_details(cls, db: AsyncSession, purchase_request_detail_ids: list[int]) -> None:
+        if not purchase_request_detail_ids:
+            return
+        detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, purchase_request_detail_ids)
+        request_ids = {
+            int(detail.request_id)
+            for detail in detail_list
+            if getattr(detail, 'request_id', None) is not None
+        }
+        for request_id in request_ids:
+            purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, request_id)
+            if not purchase_request:
+                continue
+            if int(getattr(purchase_request, 'status', 0) or 0) != 0:
+                raise ValueError('只有草稿状态的采购申请明细允许删除')
+
+    @classmethod
+    async def cleanup_stage4_artifacts_for_details(cls, db: AsyncSession, purchase_request_detail_ids: list[int] | set[int]) -> None:
+        normalized_ids = [int(item) for item in purchase_request_detail_ids if item is not None]
+        if not normalized_ids:
+            return
+        await PurchaseRequestSupplierCandidateDao.delete_candidates_by_detail_ids(db, normalized_ids)
+        await PurchaseRequestSupplierDecisionDao.delete_by_detail_ids(db, normalized_ids)
 
     @classmethod
     async def sync_tracking_for_request_details(cls, db: AsyncSession, request_detail_ids: set[int]) -> None:
@@ -385,9 +412,11 @@ class PurchaseRequestDetailService:
         purchase_request_detail_id_list = delete_purchase_request_detail.ids.split(',') if delete_purchase_request_detail.ids else []
         if purchase_request_detail_id_list:
             detail_ids = [int(purchase_request_detail_id) for purchase_request_detail_id in purchase_request_detail_id_list]
+            await cls.assert_requests_are_draft_for_details(db, detail_ids)
             await cls.assert_no_related_order_details(db, detail_ids)
             detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, detail_ids)
             bom_ids = {int(detail.bom_id) for detail in detail_list if detail.bom_id is not None}
+            await cls.cleanup_stage4_artifacts_for_details(db, detail_ids)
             await PurchaseRequestDetailDao.delete_purchase_request_detail_dao(db, detail_ids)
             await cls._sync_bom_purchase_state(db, bom_ids)
             await db.commit()

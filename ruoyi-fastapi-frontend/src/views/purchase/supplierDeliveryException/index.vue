@@ -93,6 +93,7 @@
 import { getCurrentInstance, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
+import { useRoute } from "vue-router";
 import { listPartner } from "@/api/system/partner";
 import {
   actionPurchaseSupplierDeliveryException,
@@ -100,6 +101,7 @@ import {
 } from "@/api/purchase/supplierDelivery";
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 const loading = ref(false);
 const showSearch = ref(true);
 const total = ref(0);
@@ -176,6 +178,17 @@ function openActionDialog(row, mode) {
   actionOpen.value = true;
 }
 
+function applyWorkbenchFocus() {
+  const focus = String(route.query.focus || "").trim();
+  if (focus !== "exception") {
+    return;
+  }
+  if (route.query.purchaseOrderNo && !queryParams.value.purchaseOrderNo) {
+    queryParams.value.purchaseOrderNo = String(route.query.purchaseOrderNo);
+  }
+  ElMessage.info("当前从采购工作台进入，请优先处理发货异常和退回记录。");
+}
+
 async function submitAction() {
   if (!currentRow.value) return;
   await ElMessageBox.confirm(`是否将异常记录更新为“${getProcessStatusLabel(actionMode.value)}”？`, "提示", { type: "warning" });
@@ -190,6 +203,7 @@ async function submitAction() {
 
 onMounted(async () => {
   await getPartnerOptions();
+  applyWorkbenchFocus();
   getList();
 });
 </script>
