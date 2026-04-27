@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Any
 from sqlalchemy import func, or_, select
@@ -959,6 +959,35 @@ class WorkOrderService:
         return None
 
     @staticmethod
+    def _normalize_plan_start_time(value: Any) -> datetime | None:
+        if value in (None, ''):
+            return None
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, date):
+            return datetime(value.year, value.month, value.day)
+        return None
+
+    @classmethod
+    def _resolve_generated_plan_start_time(
+        cls,
+        *,
+        part_id: int | None,
+        mold_id: int | None,
+        part_transit_summary_map: dict[int, dict[str, Any]],
+        mold_common_transit_summary_map: dict[int, dict[str, Any]],
+    ) -> datetime | None:
+        if part_id is not None:
+            part_summary = part_transit_summary_map.get(int(part_id))
+            if part_summary is not None:
+                return cls._normalize_plan_start_time(part_summary.get('latest_expected_date'))
+        if mold_id is not None:
+            mold_summary = mold_common_transit_summary_map.get(int(mold_id))
+            if mold_summary is not None:
+                return cls._normalize_plan_start_time(mold_summary.get('latest_expected_date'))
+        return None
+
+    @staticmethod
     def _parse_int(value: Any) -> int | None:
         if value in (None, ''):
             return None
@@ -999,6 +1028,10 @@ class WorkOrderService:
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
         available_bom_source_pool_map = await cls._build_bom_source_pool_map(db, part_boms + common_mold_boms)
         available_requirement_source_pool_map = await cls._build_requirement_source_pool_map(db, part_requirements)
+        part_transit_summary_map = await WorkOrderDao.get_part_transit_summary_by_part_ids(
+            db, [int(part.id) for part in part_list if part.id is not None]
+        )
+        mold_common_transit_summary_map = await WorkOrderDao.get_mold_common_transit_summary_by_mold_ids(db, mold_ids)
 
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
         open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
@@ -2356,6 +2389,10 @@ class WorkOrderService:
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
         available_bom_source_pool_map = await cls._build_bom_source_pool_map(db, part_boms + common_mold_boms)
         available_requirement_source_pool_map = await cls._build_requirement_source_pool_map(db, part_requirements)
+        part_transit_summary_map = await WorkOrderDao.get_part_transit_summary_by_part_ids(
+            db, [int(part.id) for part in part_list if part.id is not None]
+        )
+        mold_common_transit_summary_map = await WorkOrderDao.get_mold_common_transit_summary_by_mold_ids(db, mold_ids)
 
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
         open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
@@ -2498,6 +2535,12 @@ class WorkOrderService:
                 reservation_map_key = cls._build_work_order_reservation_map_key(order_no=order_no, part_id=part_id)
                 if reservation_map_key is not None:
                     order_material_reservation_map[reservation_map_key] = per_part_reservation_entries
+            plan_start_time = cls._resolve_generated_plan_start_time(
+                part_id=part_id,
+                mold_id=mold_id,
+                part_transit_summary_map=part_transit_summary_map,
+                mold_common_transit_summary_map=mold_common_transit_summary_map,
+            )
             work_order_models.append(
                 WorkOrderModel(
                     order_no=order_no,
@@ -2516,6 +2559,7 @@ class WorkOrderService:
                     unqualified_quantity=0,
                     status=0,
                     priority=mold.priority or 3,
+                    plan_start_time=plan_start_time,
                     plan_hours=total_plan_hours,
                     reserve_hours=total_reserve_hours,
                     required_end_time=mold.planned_end_time,

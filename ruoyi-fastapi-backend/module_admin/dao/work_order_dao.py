@@ -574,6 +574,30 @@ class WorkOrderDao:
         return {int(row['mold_id']): row for row in rows if row.get('mold_id') is not None}
 
     @classmethod
+    async def get_part_transit_summary_by_part_ids(
+        cls, db: AsyncSession, part_ids: list[int]
+    ) -> dict[int, dict[str, Any]]:
+        if not part_ids:
+            return {}
+
+        query = cls._build_part_transit_summary_query(part_ids)
+        result = await db.execute(query)
+        rows = [dict(row) for row in result.mappings().all()]
+        return {int(row['part_id']): row for row in rows if row.get('part_id') is not None}
+
+    @classmethod
+    async def get_mold_common_transit_summary_by_mold_ids(
+        cls, db: AsyncSession, mold_ids: list[int]
+    ) -> dict[int, dict[str, Any]]:
+        if not mold_ids:
+            return {}
+
+        query = cls._build_mold_common_transit_summary_query(mold_ids)
+        result = await db.execute(query)
+        rows = [dict(row) for row in result.mappings().all()]
+        return {int(row['mold_id']): row for row in rows if row.get('mold_id') is not None}
+
+    @classmethod
     async def get_pending_schedule_work_orders(
         cls, db: AsyncSession, query_object: WorkOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
