@@ -35,6 +35,7 @@ class MaterialInboundService:
     物料入库单服务层
     """
     OPENING_BALANCE_BATCH_PREFIX = 'OPENING'
+    DEFAULT_WAREHOUSE = '物料库'
     ASSIGNMENT_STATUS_PENDING = 'pending_allocation'
     ASSIGNMENT_STATUS_PARTIAL = 'partially_allocated'
     ASSIGNMENT_STATUS_FULL = 'fully_allocated'
@@ -56,6 +57,10 @@ class MaterialInboundService:
         if isinstance(value, Decimal):
             return value
         return Decimal(str(value))
+
+    @classmethod
+    def _normalize_warehouse(cls, value: str | None) -> str:
+        return str(value or '').strip() or cls.DEFAULT_WAREHOUSE
 
     @classmethod
     def _format_identity_segment(cls, value) -> str:
@@ -978,6 +983,7 @@ class MaterialInboundService:
             material_inbound.inspect_result = 0
         if material_inbound.inbound_date is None:
             material_inbound.inbound_date = datetime.now()
+        material_inbound.warehouse = cls._normalize_warehouse(material_inbound.warehouse)
         await cls._fill_purchase_order_snapshot(db, material_inbound)
         await cls._validate_inbound_business_rules(db, material_inbound)
         await cls._fill_partner_snapshot(db, material_inbound)
@@ -1044,6 +1050,7 @@ class MaterialInboundService:
             raise ValueError('物料入库单不存在')
         if int(db_material_inbound.status or 0) != 0:
             raise ValueError('只有待入库状态的入库单才能修改')
+        material_inbound.warehouse = cls._normalize_warehouse(material_inbound.warehouse)
         await cls._fill_purchase_order_snapshot(db, material_inbound)
         await cls._validate_inbound_business_rules(db, material_inbound)
         await cls._fill_partner_snapshot(db, material_inbound)
@@ -1137,6 +1144,7 @@ class MaterialInboundService:
             raise ValueError('入库单缺少明细，不能确认')
 
         inbound_model = MaterialInboundModel.model_validate(material_inbound, from_attributes=True)
+        inbound_model.warehouse = cls._normalize_warehouse(inbound_model.warehouse)
         inbound_model.detail_list = [
             MaterialInboundDetailModel.model_validate(detail, from_attributes=True) for detail in detail_list
         ]
@@ -1172,6 +1180,7 @@ class MaterialInboundService:
         update_dict = {
             'id': material_inbound_id,
             'status': 1,
+            'warehouse': inbound_model.warehouse,
             'updated_at': datetime.now(),
         }
         if material_inbound.inspect_time is None:

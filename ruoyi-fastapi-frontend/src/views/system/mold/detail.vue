@@ -264,9 +264,9 @@
             </el-table-column>
             <el-table-column label="需求类型" align="center" width="110">
               <template #default="scope">
-                <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" effect="light">
+                <span :class="['demand-type-badge', demandTypeBadgeClass(scope.row.demandTypeLabel)]">
                   {{ scope.row.demandTypeLabel }}
-                </el-tag>
+                </span>
               </template>
             </el-table-column>
             <el-table-column label="模具编号" min-width="140" show-overflow-tooltip>
@@ -826,6 +826,39 @@
   color: var(--el-text-color-primary);
 }
 
+.demand-type-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.demand-type-badge.is-standard {
+  color: #4f87ff;
+  background: #edf4ff;
+  border-color: #d9e7ff;
+}
+
+.demand-type-badge.is-exclusive {
+  color: #79b64a;
+  background: #eff8ea;
+  border-color: #daeecb;
+}
+
+.demand-type-badge.is-shared {
+  color: #d9822b;
+  background: #fff3e6;
+  border-color: #f3d2ad;
+}
+
 @media (max-width: 768px) {
   .progress-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -840,7 +873,7 @@
 <script setup name="MoldDetail">
 import { Plus, RefreshRight, View, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listBom, addBom, updateBom, delBom, getBom, getBomMoldSummaryReport, getBomPurchaseProgressReport } from '@/api/system/bom'
 import { listMaterial } from '@/api/master/material'
@@ -856,8 +889,13 @@ import { listMaterialRequirementByMold, syncMaterialRequirementByMold } from '@/
 import { parseTime } from '@/utils/ruoyi'
 import { enrichProcurementCategory } from '@/utils/procurementMeta'
 import { mergeMaterialDemandRows } from '@/utils/materialDemand'
+import { clearViewState, loadViewState, saveViewState } from '@/utils/viewStateCache'
 import PartDrawer from './components/PartDrawer.vue'
 import MoldStructureWorkspace from './components/MoldStructureWorkspace.vue'
+
+const VIEW_CACHE_TTL = 2 * 60 * 1000
+let detailPersistTimer = null
+let detailRequestId = 0
 
 const route = useRoute()
 const router = useRouter()
@@ -1444,7 +1482,13 @@ const selectedEditProjectNo = computed(() => {
 
 const displayProjectLabel = computed(() => {
   const selectedProject = projectOptions.value.find((item) => String(item.id) === String(mold.value.projectId))
-  return projectOptionLabel(selectedProject || { id: mold.value.projectId })
+  return projectOptionLabel(
+    selectedProject || {
+      id: mold.value.projectId,
+      projectNo: mold.value.projectNo ?? mold.value.project_no,
+      projectName: mold.value.projectName ?? mold.value.project_name,
+    }
+  )
 })
 
 const displayProjectNo = computed(() => {
@@ -1650,54 +1694,245 @@ function rowsOf(response) {
   return response?.rows ?? response?.data ?? []
 }
 
-async function getDetail() {
-  loading.value = true
+function demandTypeBadgeClass(label) {
+  const text = String(label || '').trim()
+  if (text === '共料板') {
+    return 'is-shared'
+  }
+  if (text === '独占料' || text === '独料板') {
+    return 'is-exclusive'
+  }
+  return 'is-standard'
+}
+
+function detailCacheKey(moldId) {
+  return `system:mold:detail:${moldId}`
+}
+
+function isSameDetailRequest(requestId, moldId) {
+  return requestId === detailRequestId && String(route.params.moldId) === String(moldId)
+}
+
+function restoreDetailState(moldId) {
+  if (!moldId) {
+    return false
+  }
+  const cached = loadViewState(detailCacheKey(moldId), { maxAge: VIEW_CACHE_TTL })
+  if (!cached) {
+    return false
+  }
+  if (!cached.mold || !cached.mold.id) {
+    clearViewState(detailCacheKey(moldId))
+    return false
+  }
+  mold.value = cached.mold || {}
+  partList.value = Array.isArray(cached.partList) ? cached.partList : []
+  bomList.value = Array.isArray(cached.bomList) ? cached.bomList : []
+  sharedRequirementList.value = Array.isArray(cached.sharedRequirementList) ? cached.sharedRequirementList : []
+  moldAmountList.value = Array.isArray(cached.moldAmountList) ? cached.moldAmountList : []
+  bomSummaryList.value = Array.isArray(cached.bomSummaryList) ? cached.bomSummaryList : []
+  purchaseProgressList.value = Array.isArray(cached.purchaseProgressList) ? cached.purchaseProgressList : []
+  recentInboundList.value = Array.isArray(cached.recentInboundList) ? cached.recentInboundList : []
+  latestMaterialCheckRecord.value = cached.latestMaterialCheckRecord ?? null
+  latestPartCheckRecord.value = cached.latestPartCheckRecord ?? null
+  workOrderCount.value = Number(cached.workOrderCount ?? 0)
+  if (cached.materialTabValue === 'amount') {
+    materialTabValue.value = 'amount'
+  }
+  return true
+}
+
+function persistDetailState() {
+  const moldId = mold.value?.id
+  if (!moldId) {
+    return
+  }
+  saveViewState(detailCacheKey(moldId), {
+    mold: mold.value,
+    partList: partList.value,
+    bomList: bomList.value,
+    sharedRequirementList: sharedRequirementList.value,
+    moldAmountList: moldAmountList.value,
+    bomSummaryList: bomSummaryList.value,
+    purchaseProgressList: purchaseProgressList.value,
+    recentInboundList: recentInboundList.value,
+    latestMaterialCheckRecord: latestMaterialCheckRecord.value,
+    latestPartCheckRecord: latestPartCheckRecord.value,
+    workOrderCount: workOrderCount.value,
+    materialTabValue: materialTabValue.value,
+  })
+}
+
+function schedulePersistDetailState() {
+  if (!mold.value?.id) {
+    return
+  }
+  if (detailPersistTimer) {
+    clearTimeout(detailPersistTimer)
+  }
+  detailPersistTimer = setTimeout(() => {
+    detailPersistTimer = null
+    persistDetailState()
+  }, 100)
+}
+
+async function loadPartAndWorkOrder(targetMoldId = route.params.moldId, requestId = detailRequestId) {
+  const [partResponse, workOrderResponse] = await Promise.allSettled([
+    listPart({ moldId: targetMoldId }),
+    listWorkOrder({ pageNum: 1, pageSize: 1, moldId: targetMoldId }),
+  ])
+  if (!isSameDetailRequest(requestId, targetMoldId)) {
+    return
+  }
+  partList.value = partResponse.status === 'fulfilled' ? rowsOf(partResponse.value) : []
+  workOrderCount.value =
+    workOrderResponse.status === 'fulfilled'
+      ? Number(workOrderResponse.value?.total ?? rowsOf(workOrderResponse.value).length ?? 0)
+      : 0
+  schedulePersistDetailState()
+}
+
+async function loadBomListData(targetMoldId = route.params.moldId, requestId = detailRequestId) {
+  const response = await listBom({ moldId: targetMoldId })
+  if (!isSameDetailRequest(requestId, targetMoldId)) {
+    return
+  }
+  bomList.value = rowsOf(response).map((row) => enrichProcurementCategory(row, 'hardware_standard'))
+  schedulePersistDetailState()
+}
+
+async function loadBomSummaryData(targetMoldId = route.params.moldId, requestId = detailRequestId) {
+  const response = await getBomMoldSummaryReport({ moldId: targetMoldId })
+  if (!isSameDetailRequest(requestId, targetMoldId)) {
+    return
+  }
+  bomSummaryList.value = dataOf(response)
+  schedulePersistDetailState()
+}
+
+async function loadPurchaseProgressData(targetMoldId = route.params.moldId, requestId = detailRequestId) {
+  const response = await getBomPurchaseProgressReport({ moldId: targetMoldId })
+  if (!isSameDetailRequest(requestId, targetMoldId)) {
+    return
+  }
+  purchaseProgressList.value = dataOf(response)
+  schedulePersistDetailState()
+}
+
+async function loadSharedRequirementData(targetMoldId = route.params.moldId, requestId = detailRequestId) {
+  sharedRequirementLoading.value = true
   try {
-    const response = await getMold(route.params.moldId)
-    mold.value = dataOf(response)
-    await Promise.allSettled([getRelatedData(), getAmountDetail(), loadProjectOptions(), loadCheckSnapshots()])
+    const response = await listMaterialRequirementByMold(targetMoldId)
+    if (!isSameDetailRequest(requestId, targetMoldId)) {
+      return
+    }
+    sharedRequirementList.value = (response?.data ?? []).map((row) => enrichProcurementCategory(row, 'steel_plate'))
+    schedulePersistDetailState()
   } finally {
-    loading.value = false
+    if (isSameDetailRequest(requestId, targetMoldId)) {
+      sharedRequirementLoading.value = false
+    }
+  }
+}
+
+async function loadRecentInboundData(targetMoldId = route.params.moldId, requestId = detailRequestId) {
+  const rows = await loadRecentInboundRecords(targetMoldId)
+  if (!isSameDetailRequest(requestId, targetMoldId)) {
+    return
+  }
+  recentInboundList.value = rows
+  schedulePersistDetailState()
+}
+
+async function getDetail(options = {}) {
+  const { background = false } = options
+  const targetMoldId = route.params.moldId
+  const requestId = ++detailRequestId
+  if (!background) {
+    loading.value = true
+  }
+  try {
+    const response = await getMold(targetMoldId)
+    if (!isSameDetailRequest(requestId, targetMoldId)) {
+      return
+    }
+    mold.value = dataOf(response)
+    await Promise.allSettled([
+      loadPartAndWorkOrder(targetMoldId, requestId),
+      loadBomListData(targetMoldId, requestId),
+      loadSharedRequirementData(targetMoldId, requestId),
+      materialTabValue.value === 'amount' ? getAmountDetail(targetMoldId, requestId) : Promise.resolve(),
+    ])
+    schedulePersistDetailState()
+    if (!background && isSameDetailRequest(requestId, targetMoldId)) {
+      loading.value = false
+    }
+    Promise.allSettled([
+      materialTabValue.value !== 'amount' ? getAmountDetail(targetMoldId, requestId) : Promise.resolve(),
+      loadCheckSnapshots(requestId, targetMoldId),
+      loadBomSummaryData(targetMoldId, requestId),
+      loadPurchaseProgressData(targetMoldId, requestId),
+      loadRecentInboundData(targetMoldId, requestId),
+    ])
+  } finally {
+    if (!background && isSameDetailRequest(requestId, targetMoldId)) {
+      loading.value = false
+    }
   }
 }
 
 async function refreshMoldSnapshot() {
   const response = await getMold(route.params.moldId)
   mold.value = dataOf(response)
+  schedulePersistDetailState()
 }
 
-async function loadMaterialCheckSnapshot() {
-  if (!mold.value?.moldNo) {
+async function loadMaterialCheckSnapshot(requestId = detailRequestId, targetMoldId = route.params.moldId) {
+  const moldNo = mold.value?.moldNo
+  if (!moldNo) {
     latestMaterialCheckRecord.value = null
     return
   }
   try {
-    const response = await listMaterialCheckRecord({ pageNum: 1, pageSize: 1, moldNo: mold.value.moldNo })
+    const response = await listMaterialCheckRecord({ pageNum: 1, pageSize: 1, moldNo })
+    if (!isSameDetailRequest(requestId, targetMoldId)) {
+      return
+    }
     latestMaterialCheckRecord.value = response?.rows?.[0] ?? null
+    schedulePersistDetailState()
   } catch (error) {
     console.error('加载物料齐套检查记录失败:', error)
-    latestMaterialCheckRecord.value = null
+    if (isSameDetailRequest(requestId, targetMoldId)) {
+      latestMaterialCheckRecord.value = null
+    }
   }
 }
 
-async function loadPartCheckSnapshot() {
-  if (!mold.value?.moldNo) {
+async function loadPartCheckSnapshot(requestId = detailRequestId, targetMoldId = route.params.moldId) {
+  const moldNo = mold.value?.moldNo
+  if (!moldNo) {
     latestPartCheckRecord.value = null
     return
   }
   try {
-    const response = await listPartCheckRecord({ pageNum: 1, pageSize: 1, moldNo: mold.value.moldNo })
+    const response = await listPartCheckRecord({ pageNum: 1, pageSize: 1, moldNo })
+    if (!isSameDetailRequest(requestId, targetMoldId)) {
+      return
+    }
     latestPartCheckRecord.value = response?.rows?.[0] ?? null
+    schedulePersistDetailState()
   } catch (error) {
     console.error('加载零件齐套检查记录失败:', error)
-    latestPartCheckRecord.value = null
+    if (isSameDetailRequest(requestId, targetMoldId)) {
+      latestPartCheckRecord.value = null
+    }
   }
 }
 
-async function loadCheckSnapshots() {
+async function loadCheckSnapshots(requestId = detailRequestId, targetMoldId = route.params.moldId) {
   await Promise.allSettled([
-    loadMaterialCheckSnapshot(),
-    loadPartCheckSnapshot()
+    loadMaterialCheckSnapshot(requestId, targetMoldId),
+    loadPartCheckSnapshot(requestId, targetMoldId)
   ])
 }
 
@@ -1836,34 +2071,15 @@ async function submitEditForm() {
   })
 }
 
-async function getRelatedData() {
-  const moldId = mold.value?.id || route.params.moldId
-  const [partResponse, bomResponse, bomSummaryResponse, purchaseProgressResponse, recentInboundResponse, workOrderResponse, sharedRequirementResponse] = await Promise.allSettled([
-    listPart({ moldId }),
-    listBom({ moldId }),
-    getBomMoldSummaryReport({ moldId }),
-    getBomPurchaseProgressReport({ moldId }),
-    loadRecentInboundRecords(moldId),
-    listWorkOrder({ pageNum: 1, pageSize: 1, moldId }),
-    listMaterialRequirementByMold(moldId),
+async function getRelatedData(targetMoldId = mold.value?.id || route.params.moldId, requestId = detailRequestId) {
+  await Promise.allSettled([
+    loadPartAndWorkOrder(targetMoldId, requestId),
+    loadBomListData(targetMoldId, requestId),
+    loadBomSummaryData(targetMoldId, requestId),
+    loadPurchaseProgressData(targetMoldId, requestId),
+    loadRecentInboundData(targetMoldId, requestId),
+    loadSharedRequirementData(targetMoldId, requestId),
   ])
-
-  partList.value = partResponse.status === 'fulfilled' ? rowsOf(partResponse.value) : []
-  bomList.value =
-    bomResponse.status === 'fulfilled'
-      ? rowsOf(bomResponse.value).map((row) => enrichProcurementCategory(row, 'hardware_standard'))
-      : []
-  bomSummaryList.value = bomSummaryResponse.status === 'fulfilled' ? dataOf(bomSummaryResponse.value) : []
-  purchaseProgressList.value = purchaseProgressResponse.status === 'fulfilled' ? dataOf(purchaseProgressResponse.value) : []
-  recentInboundList.value = recentInboundResponse.status === 'fulfilled' ? recentInboundResponse.value : []
-  workOrderCount.value =
-    workOrderResponse.status === 'fulfilled'
-      ? Number(workOrderResponse.value?.total ?? rowsOf(workOrderResponse.value).length ?? 0)
-      : 0
-  sharedRequirementList.value =
-    sharedRequirementResponse.status === 'fulfilled'
-      ? (sharedRequirementResponse.value?.data ?? []).map((row) => enrichProcurementCategory(row, 'steel_plate'))
-      : []
 }
 
 async function handleSyncSharedRequirements() {
@@ -1880,6 +2096,7 @@ async function handleSyncSharedRequirements() {
     )
     const listResponse = await listMaterialRequirementByMold(mold.value.id)
     sharedRequirementList.value = (listResponse?.data ?? []).map((row) => enrichProcurementCategory(row, 'steel_plate'))
+    schedulePersistDetailState()
   } catch (error) {
     ElMessage.error(`同步失败：${error.message || '未知错误'}`)
   } finally {
@@ -1950,25 +2167,31 @@ async function loadRecentInboundRecords(moldId) {
     .slice(0, 8)
 }
 
-async function getAmountDetail() {
+async function getAmountDetail(targetMoldId = route.params.moldId, requestId = detailRequestId) {
   amountLoading.value = true
   try {
     let amountList = []
     try {
-      const response = await listMoldAmountByMoldId(route.params.moldId)
+      const response = await listMoldAmountByMoldId(targetMoldId)
       amountList = response?.data ?? []
       if (!Array.isArray(amountList)) {
         amountList = []
       }
     } catch (error) {
       console.warn('listMoldAmountByMoldId failed, falling back to getMoldAmount:', error)
-      const response = await getMoldAmount(route.params.moldId)
+      const response = await getMoldAmount(targetMoldId)
       const amountData = dataOf(response)
       amountList = amountData ? [amountData] : []
     }
+    if (!isSameDetailRequest(requestId, targetMoldId)) {
+      return
+    }
     moldAmountList.value = amountList
+    schedulePersistDetailState()
   } finally {
-    amountLoading.value = false
+    if (isSameDetailRequest(requestId, targetMoldId)) {
+      amountLoading.value = false
+    }
   }
 }
 
@@ -2485,26 +2708,69 @@ function formatCheckRecordTime(record) {
   )
 }
 
-let skipInitialActivated = true
-
 onMounted(() => {
-  getDetail()
+  applyRouteState(route.query)
+  const restored = restoreDetailState(route.params.moldId)
+  if (restored) {
+    loading.value = false
+  }
+  getDetail({ background: restored })
 })
 
 onActivated(() => {
-  if (skipInitialActivated) {
-    skipInitialActivated = false
-    return
-  }
-  getDetail()
+  applyRouteState(route.query)
 })
+
+onBeforeUnmount(() => {
+  if (detailPersistTimer) {
+    clearTimeout(detailPersistTimer)
+    detailPersistTimer = null
+  }
+})
+
+watch(
+  () => route.params.moldId,
+  async (moldId, previousMoldId) => {
+    if (!moldId || moldId === previousMoldId) {
+      return
+    }
+    applyRouteState(route.query)
+    const restored = restoreDetailState(moldId)
+    if (restored) {
+      loading.value = false
+    }
+    await getDetail({ background: restored })
+  }
+)
 
 watch(
   () => route.query,
   (query) => {
     applyRouteState(query)
+    schedulePersistDetailState()
   },
   { immediate: true }
+)
+
+watch(
+  materialTabValue,
+  (value) => {
+    schedulePersistDetailState()
+    const targetMoldId = mold.value?.id || route.params.moldId
+    if (!targetMoldId) {
+      return
+    }
+    if (value === 'amount' && !amountLoading.value && !moldAmountList.value.length) {
+      getAmountDetail(targetMoldId, detailRequestId)
+      return
+    }
+    if (value === 'demand' && (!bomList.value.length || !sharedRequirementList.value.length)) {
+      Promise.allSettled([
+        !bomList.value.length ? loadBomListData(targetMoldId, detailRequestId) : Promise.resolve(),
+        !sharedRequirementList.value.length ? loadSharedRequirementData(targetMoldId, detailRequestId) : Promise.resolve(),
+      ])
+    }
+  }
 )
 </script>
 

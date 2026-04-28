@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.production_exception_do import ProductionException
@@ -25,6 +25,15 @@ class ProductionExceptionMachineFaultDao:
         db.add(db_detail)
         await db.flush()
         return db_detail
+
+    @classmethod
+    async def delete_machine_fault_by_exception_ids(cls, db: AsyncSession, exception_ids: list[int]) -> None:
+        normalized_ids = [int(item) for item in exception_ids if item is not None]
+        if not normalized_ids:
+            return
+        await db.execute(
+            delete(ProductionExceptionMachineFault).where(ProductionExceptionMachineFault.exception_id.in_(normalized_ids))
+        )
 
     @classmethod
     async def get_machine_fault_rows_by_resource_ids(

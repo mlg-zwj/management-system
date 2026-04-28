@@ -52,31 +52,30 @@
 
     <el-table v-loading="loading" :data="requestList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="申请单号" align="center" prop="requestNo" width="170" />
-      <el-table-column label="申请标题" align="center" prop="title" :show-overflow-tooltip="true" />
-      <el-table-column label="关联模具" align="center" prop="moldNo" width="150" />
-      <el-table-column label="物料种类" align="center" prop="materialCategorySummary" width="120">
+      <el-table-column label="申请单号" align="center" prop="requestNo" width="160" />
+      <el-table-column label="申请标题" align="center" prop="title" min-width="180" :show-overflow-tooltip="true" />
+      <el-table-column label="关联模具" align="center" prop="moldNo" width="130" />
+      <el-table-column label="物料种类" align="center" prop="materialCategorySummary" width="100">
         <template #default="scope">
           <span>{{ scope.row.materialCategorySummary || "-" }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="决策状态" align="center" prop="decisionStatus" width="110">
+      <el-table-column label="决策状态" align="center" prop="decisionStatus" width="90">
         <template #default="scope">
           <el-tag :type="getDecisionStatusTag(scope.row.decisionStatus)" size="small">
             {{ scope.row.decisionStatusLabel || "-" }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="最终供应商" align="center" prop="finalSupplierSummary" min-width="180" show-overflow-tooltip />
-      <el-table-column label="预估金额" align="center" prop="totalAmount" width="120" />
-      <el-table-column label="申请人" align="center" prop="applicantName" width="100" />
-      <el-table-column label="申请部门" align="center" prop="department" width="120" />
-      <el-table-column label="期望到货日期" align="center" prop="expectedDate" width="120">
+      <el-table-column label="最终供应商" align="center" prop="finalSupplierSummary" min-width="150" show-overflow-tooltip />
+      <el-table-column label="预估金额" align="center" prop="totalAmount" width="90" />
+      <el-table-column label="申请人" align="center" prop="applicantName" width="96" />
+      <el-table-column label="期望到货日期" align="center" prop="expectedDate" width="110">
         <template #default="scope">
           <span>{{ parseTime(scope.row.expectedDate, '{y}-{m}-{d}') }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" align="center" prop="status" width="100">
+      <el-table-column label="状态" align="center" prop="status" width="90">
         <template #default="scope">
           <el-tag v-if="scope.row.status === 0" type="warning">待审批</el-tag>
           <el-tag v-else-if="scope.row.status === 1" type="primary">已审批</el-tag>
@@ -85,12 +84,12 @@
           <el-tag v-else type="danger">已取消</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="创建时间" align="center" prop="createdAt" width="160">
+      <el-table-column label="创建时间" align="center" prop="createdAt" width="180">
         <template #default="scope">
           <span>{{ parseTime(scope.row.createdAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="360" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
@@ -183,9 +182,9 @@
           <el-table-column type="selection" width="55" align="center" :selectable="checkDemandSelectable" />
           <el-table-column label="需求类型" align="center" width="110">
             <template #default="scope">
-              <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" size="small">
+              <span :class="['demand-type-badge', demandTypeBadgeClass(scope.row.demandTypeLabel)]">
                 {{ scope.row.demandTypeLabel }}
-              </el-tag>
+              </span>
             </template>
           </el-table-column>
           <el-table-column label="物料种类" align="center" width="110">
@@ -274,9 +273,9 @@
             <el-table :data="selectedDemandList" size="small" max-height="260px">
               <el-table-column label="需求类型" align="center" width="110">
                 <template #default="scope">
-                  <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" size="small">
+                  <span :class="['demand-type-badge', demandTypeBadgeClass(scope.row.demandTypeLabel)]">
                     {{ scope.row.demandTypeLabel }}
-                  </el-tag>
+                  </span>
                 </template>
               </el-table-column>
               <el-table-column label="物料种类" align="center" width="120">
@@ -352,7 +351,7 @@
                 <template #default="scope">
                   <div class="candidate-actions">
                     <el-button
-                      v-if="scope.row.id"
+                      v-if="getRequestDetailId(scope.row)"
                       link
                       type="info"
                       size="small"
@@ -362,7 +361,7 @@
                       匹配
                     </el-button>
                     <el-button
-                      v-if="scope.row.id"
+                      v-if="getRequestDetailId(scope.row)"
                       link
                       type="primary"
                       size="small"
@@ -370,7 +369,7 @@
                     >
                       候选/确认
                     </el-button>
-                    <span v-if="!scope.row.id" class="candidate-tip-inline">保存后可匹配</span>
+                    <span v-if="!getRequestDetailId(scope.row)" class="candidate-tip-inline">保存后可匹配</span>
                   </div>
                 </template>
               </el-table-column>
@@ -469,7 +468,7 @@
         :closable="false"
         :title="buildCandidateDialogTitle()"
       />
-      <el-table v-loading="candidateLoading" :data="candidateList" max-height="420">
+      <el-table v-loading="candidateLoading" :data="candidateList" height="420">
         <el-table-column label="排名" align="center" prop="rankNo" width="80" />
         <el-table-column label="供应商" align="center" prop="partnerName" min-width="220" show-overflow-tooltip />
         <el-table-column label="匹配分" align="center" prop="matchScore" width="100" />
@@ -511,7 +510,7 @@
       <el-empty v-if="!candidateLoading && !candidateList.length" description="当前还没有候选供应商" />
       <div class="candidate-history">
         <div class="candidate-history-title">确认记录</div>
-        <el-table v-loading="decisionLoading" :data="decisionList" size="small" max-height="220">
+        <el-table v-loading="decisionLoading" :data="decisionList" size="small" height="220">
           <el-table-column label="时间" align="center" width="160">
             <template #default="scope">
               <span>{{ parseTime(scope.row.confirmedAt) }}</span>
@@ -528,7 +527,6 @@
           <el-table-column label="来源" align="center" prop="supplierSourceLabel" width="120" />
           <el-table-column label="说明" align="center" prop="decisionRemark" min-width="260" show-overflow-tooltip />
         </el-table>
-        <el-empty v-if="!decisionLoading && !decisionList.length" description="还没有确认记录" />
       </div>
     </el-dialog>
   </div>
@@ -669,7 +667,7 @@ const materialDemandRows = computed(() => {
   });
 });
 const demandLoading = computed(() => bomLoading.value || requirementLoading.value || partLoading.value);
-const canConfirmSupplierDecision = computed(() => !!currentCandidateRow.value?.id && [0, 1, 2].includes(currentRequestStatus.value));
+const canConfirmSupplierDecision = computed(() => !!getRequestDetailId(currentCandidateRow.value) && [0, 1, 2].includes(currentRequestStatus.value));
 const canManageDecisionRequest = computed(() => [0, 1, 2].includes(getRequestRowStatus(decisionRequestRow.value)));
 const decisionConfirmedCount = computed(() => {
   return decisionDetailList.value.filter(item => Number(item.supplierConfirmedFlag || 0) === 1).length;
@@ -752,6 +750,12 @@ function resolvePartKey(row = {}) {
 
 function getBomRowId(row = {}) {
   return row.bomId ?? row.bom_id ?? row.id;
+}
+
+function getRequestDetailId(row = {}) {
+  const detailId = row.requestDetailId ?? row.request_detail_id;
+  const normalized = Number(detailId);
+  return Number.isInteger(normalized) && normalized > 0 ? normalized : undefined;
 }
 
 function resetPartAndBomState() {
@@ -865,6 +869,17 @@ function getRequirementScopeLabel(row = {}) {
   return row.scopeType === "shared_group" ? "共料板" : "独占料";
 }
 
+function demandTypeBadgeClass(label) {
+  const text = String(label || "").trim();
+  if (text === "共料板") {
+    return "is-shared";
+  }
+  if (text === "独占料" || text === "独料板") {
+    return "is-exclusive";
+  }
+  return "is-standard";
+}
+
 function getRequirementPartNo(row = {}) {
   const linkedParts = Array.isArray(row.linkedParts) ? row.linkedParts : [];
   if (linkedParts.length) {
@@ -916,6 +931,7 @@ function mergeDemandRowWithSelected(row = {}, selectedMap = new Map()) {
   const current = selectedMap.get(row.rowKey) || {};
   return {
     ...row,
+    requestDetailId: current.requestDetailId ?? row.requestDetailId ?? row.request_detail_id,
     supplierId: current.supplierId ?? row.supplierId,
     supplierName: current.supplierName ?? row.supplierName,
     supplierSource: current.supplierSource ?? row.supplierSource,
@@ -930,6 +946,7 @@ function normalizeDecisionDetail(source = {}, fallbackRequestType = 1) {
     ...source,
     ...procurementMeta,
     id: source.id,
+    requestDetailId: source.requestDetailId ?? source.request_detail_id ?? source.id,
     requestId: source.requestId ?? source.request_id,
     materialName: source.materialName || source.material_name || "-",
     moldNo: source.moldNo ?? source.mold_no,
@@ -1275,7 +1292,7 @@ function handleSelectionChange(selection) {
 }
 
 function canDeleteRequest(row) {
-  return Number(row?.status ?? -1) === 0;
+  return [0, 4].includes(Number(row?.status ?? -1));
 }
 
 function findSelectedRequestRow(row, requestId) {
@@ -1411,13 +1428,17 @@ function buildCandidateDialogTitle() {
 }
 
 async function loadCandidateDialogData(row) {
+  const detailId = getRequestDetailId(row);
+  if (!detailId) {
+    throw new Error("请先保存采购明细，再查看候选供应商");
+  }
   currentCandidateRow.value = row;
   candidateLoading.value = true;
   decisionLoading.value = true;
   try {
     const [candidateResponse, decisionResponse] = await Promise.all([
-      listPurchaseRequestDetailSupplierCandidates(row.id),
-      listPurchaseRequestDetailSupplierDecisions(row.id),
+      listPurchaseRequestDetailSupplierCandidates(detailId),
+      listPurchaseRequestDetailSupplierDecisions(detailId),
     ]);
     candidateList.value = (candidateResponse.data || candidateResponse.rows || []).map(item => normalizeCandidate(item));
     decisionList.value = (decisionResponse.data || decisionResponse.rows || []).map(item => normalizeDecision(item));
@@ -1428,7 +1449,7 @@ async function loadCandidateDialogData(row) {
 }
 
 async function openCandidateDialog(row) {
-  if (!row?.id) {
+  if (!getRequestDetailId(row)) {
     ElMessage.warning("请先保存采购明细，再查看候选供应商");
     return;
   }
@@ -1437,11 +1458,12 @@ async function openCandidateDialog(row) {
 }
 
 async function handleMatchDetail(row) {
-  if (!row?.id) {
+  const detailId = getRequestDetailId(row);
+  if (!detailId) {
     ElMessage.warning("请先保存采购明细，再匹配供应商");
     return;
   }
-  await matchPurchaseRequestDetailSuppliers(row.id);
+  await matchPurchaseRequestDetailSuppliers(detailId);
   ElMessage.success("该明细的供应商候选已更新");
   if (decisionOpen.value && decisionRequestRow.value?.id) {
     await loadDecisionDetails(decisionRequestRow.value.id, Number(decisionRequestRow.value.requestType || 1));
@@ -1451,7 +1473,8 @@ async function handleMatchDetail(row) {
 }
 
 async function handleConfirmCandidate(candidate) {
-  if (!currentCandidateRow.value?.id) {
+  const detailId = getRequestDetailId(currentCandidateRow.value);
+  if (!detailId) {
     return;
   }
   const needReason = Number(candidate.rankNo || 0) > 1;
@@ -1478,7 +1501,7 @@ async function handleConfirmCandidate(candidate) {
   } catch {
     return;
   }
-  const response = await confirmPurchaseRequestDetailSupplier(currentCandidateRow.value.id, {
+  const response = await confirmPurchaseRequestDetailSupplier(detailId, {
     partnerId: candidate.partnerId,
     decisionRemark,
   });
@@ -1570,6 +1593,7 @@ async function loadRequestDetails(requestId) {
     const procurementMeta = resolveProcurementMeta(item, isSteelRequirement ? 3 : 1);
     return {
       ...item,
+      requestDetailId: item.id,
       ...procurementMeta,
       sourceType: isSteelRequirement ? "steel_requirement" : "bom",
       sourceId: isSteelRequirement ? (item.materialRequirementId ?? item.material_requirement_id) : (item.bomId ?? item.bom_id ?? item.id),
@@ -2066,6 +2090,39 @@ onMounted(async () => {
 }
 .mt10 {
   margin-top: 10px;
+}
+
+.demand-type-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.demand-type-badge.is-standard {
+  color: #4f87ff;
+  background: #edf4ff;
+  border-color: #d9e7ff;
+}
+
+.demand-type-badge.is-exclusive {
+  color: #79b64a;
+  background: #eff8ea;
+  border-color: #daeecb;
+}
+
+.demand-type-badge.is-shared {
+  color: #d9822b;
+  background: #fff3e6;
+  border-color: #f3d2ad;
 }
 .text-danger {
   color: #f56c6c;

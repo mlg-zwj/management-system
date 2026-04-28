@@ -6,7 +6,6 @@ from common.vo import PageModel
 from module_admin.dao.material_check_dao import MaterialCheckDetailDao, MaterialCheckRecordDao
 from module_admin.entity.do.material_check_detail_do import MaterialCheckDetail
 from module_admin.entity.do.material_check_record_do import MaterialCheckRecord
-from module_admin.entity.vo.bom_vo import BomPageQueryModel
 from module_admin.entity.vo.material_check_vo import (
     DeleteMaterialCheckRecordModel,
     MaterialCheckDetailModel,
@@ -22,12 +21,20 @@ class MaterialCheckService:
     """
 
     @staticmethod
-    def _get_number(row: dict, *keys: str) -> float:
+    def _get_number(row, *keys: str) -> float:
         for key in keys:
-            value = row.get(key)
+            value = row.get(key) if isinstance(row, dict) else getattr(row, key, None)
             if value is not None:
                 return float(value)
         return 0.0
+
+    @staticmethod
+    def _get_value(row, *keys: str):
+        for key in keys:
+            value = row.get(key) if isinstance(row, dict) else getattr(row, key, None)
+            if value is not None:
+                return value
+        return None
 
     @classmethod
     async def get_record_list_services(
@@ -52,23 +59,14 @@ class MaterialCheckService:
     async def check_material_complete_services(
         cls, db: AsyncSession, mold_id: int, checker_id: int, checker_name: str
     ) -> MaterialCheckRecord:
-        from module_admin.dao.bom_dao import BomDao
         from module_admin.dao.mold_dao import MoldDao
-        from module_admin.service.bom_service import BomService
+        from module_admin.service.material_requirement_service import MaterialRequirementService
 
         mold = await MoldDao.get_mold_by_id(db, mold_id)
         mold_no = mold.mold_no if mold else None
         mold_name = mold.mold_name if mold else None
 
-        current_boms = await BomDao.get_boms_by_mold_ids(db, [mold_id])
-        current_bom_ids = {int(bom.id) for bom in current_boms if bom.id is not None}
-        if current_bom_ids:
-            await BomService.sync_bom_and_mold_material_complete_by_bom_ids(
-                db, current_bom_ids, updated_by=checker_id
-            )
-
-        bom_query = BomPageQueryModel(mold_id=mold_id, page_num=1, page_size=1000)
-        bom_list = await BomDao.get_bom_list(db, bom_query, is_page=False)
+        requirement_list = await MaterialRequirementService.get_requirement_list_by_mold_id_services(db, mold_id)
 
         check_time = datetime.now()
         check_no = f'MC{check_time.strftime("%Y%m%d%H%M%S")}'
@@ -78,7 +76,7 @@ class MaterialCheckService:
             mold_no=mold_no,
             mold_name=mold_name,
             status=0,
-            total_items=len(bom_list) if isinstance(bom_list, list) else 0,
+            total_items=len(requirement_list) if isinstance(requirement_list, list) else 0,
             complete_items=0,
             incomplete_items=0,
             checker_id=checker_id,
@@ -93,28 +91,28 @@ class MaterialCheckService:
         incomplete_count = 0
         details: list[MaterialCheckDetail] = []
 
-        for bom in bom_list if isinstance(bom_list, list) else []:
-            required_quantity = cls._get_number(bom, 'quantity')
-            total_stock_quantity = cls._get_number(bom, 'totalStockQuantity', 'total_stock_quantity', 'stockQuantity', 'stock_quantity')
-            assigned_quantity = cls._get_number(bom, 'assignedQuantity', 'assigned_quantity', 'allocatedQuantity', 'allocated_quantity')
-            available_quantity = cls._get_number(bom, 'availableQuantity', 'available_quantity')
-            unassigned_quantity = cls._get_number(bom, 'unassignedQuantity', 'unassigned_quantity')
-            reserved_quantity = cls._get_number(bom, 'reservedQuantity', 'reserved_quantity')
-            issued_quantity = cls._get_number(bom, 'issuedQuantity', 'issued_quantity')
-            consumed_quantity = cls._get_number(bom, 'consumedQuantity', 'consumed_quantity')
-            shortage_quantity = cls._get_number(bom, 'shortageQuantity', 'shortage_quantity')
+        for requirement in requirement_list if isinstance(requirement_list, list) else []:
+            required_quantity = cls._get_number(requirement, 'quantity')
+            total_stock_quantity = cls._get_number(requirement, 'stock_quantity', 'stockQuantity', 'assigned_quantity', 'assignedQuantity')
+            assigned_quantity = cls._get_number(requirement, 'assigned_quantity', 'assignedQuantity', 'allocated_quantity', 'allocatedQuantity')
+            available_quantity = cls._get_number(requirement, 'available_quantity', 'availableQuantity')
+            unassigned_quantity = cls._get_number(requirement, 'unassigned_quantity', 'unassignedQuantity')
+            reserved_quantity = cls._get_number(requirement, 'reserved_quantity', 'reservedQuantity')
+            issued_quantity = cls._get_number(requirement, 'issued_quantity', 'issuedQuantity')
+            consumed_quantity = cls._get_number(requirement, 'consumed_quantity', 'consumedQuantity')
+            shortage_quantity = cls._get_number(requirement, 'shortage_quantity', 'shortageQuantity')
             is_complete = 1 if shortage_quantity <= 0 else 0
 
             details.append(
                 MaterialCheckDetail(
                     record_id=saved_record.id,
                     check_no=check_no,
-                    bom_id=bom.get('id'),
-                    material_id=bom.get('materialId') or bom.get('material_id'),
-                    material_no=bom.get('materialNo') or bom.get('material_no'),
-                    material_name=bom.get('materialName') or bom.get('material_name'),
-                    specification=bom.get('specification'),
-                    unit=bom.get('unit'),
+                    bom_id=None,
+                    material_id=cls._get_value(requirement, 'material_id', 'materialId'),
+                    material_no=cls._get_value(requirement, 'material_no', 'materialNo'),
+                    material_name=cls._get_value(requirement, 'material_name', 'materialName'),
+                    specification=cls._get_value(requirement, 'material_specification', 'materialSpecification', 'specification'),
+                    unit=cls._get_value(requirement, 'unit'),
                     required_quantity=required_quantity,
                     total_stock_quantity=total_stock_quantity,
                     assigned_quantity=assigned_quantity,
@@ -125,8 +123,9 @@ class MaterialCheckService:
                     consumed_quantity=consumed_quantity,
                     shortage_quantity=shortage_quantity,
                     is_complete=is_complete,
-                    part_id=bom.get('partId') or bom.get('part_id'),
-                    part_name=bom.get('partName') or bom.get('part_name'),
+                    part_id=cls._get_value(requirement, 'part_id', 'partId'),
+                    part_name=cls._get_value(requirement, 'board_part_name', 'boardPartName', 'part_name', 'partName'),
+                    remark=cls._get_value(requirement, 'remark'),
                     created_at=check_time,
                 )
             )
@@ -139,15 +138,13 @@ class MaterialCheckService:
         if details:
             await MaterialCheckDetailDao.add_details_dao(db, details)
 
-        total_items = len(details) if details else 1
+        total_items = len(details)
         saved_record.complete_items = complete_count
         saved_record.incomplete_items = incomplete_count
         saved_record.complete_rate = round((complete_count / total_items) * 100, 2) if total_items > 0 else 0
         saved_record.status = 1
         saved_record.check_result = 1 if incomplete_count == 0 else 0
         saved_record.updated_at = datetime.now()
-
-        await BomService.sync_mold_material_complete_by_mold_ids(db, {mold_id}, updated_by=checker_id)
 
         await db.commit()
         await db.refresh(saved_record)

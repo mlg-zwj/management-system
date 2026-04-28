@@ -9,9 +9,14 @@
           </div>
           <el-tag v-if="activeCount > 0" type="danger" effect="dark">{{ activeCount }} 项需跟进</el-tag>
           <el-tag v-else type="success" effect="dark">全部已处理</el-tag>
-          <el-tag v-if="resourceKeyword" effect="plain" type="info">资源筛选: {{ resourceKeyword }}</el-tag>
+          <el-tag v-if="resourceKeyword" effect="plain" type="info" closable @close="clearResourceFilter">
+            资源筛选: {{ resourceKeyword }}
+          </el-tag>
         </div>
         <div class="toolbar-right">
+          <el-select v-model="filterStatus" placeholder="状态" style="width: 132px">
+            <el-option v-for="item in statusFilterOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
           <el-select v-model="filterLevel" placeholder="严重程度" clearable style="width: 132px">
             <el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
@@ -79,7 +84,7 @@
         <el-table-column label="上报时间" min-width="170" align="center">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="220" align="center" fixed="right">
+        <el-table-column label="操作" width="280" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="showDetail(row)">详情</el-button>
             <el-button
@@ -99,6 +104,14 @@
               v-hasPermi="['production:exception:handle']"
             >
               关闭
+            </el-button>
+            <el-button
+              link
+              type="danger"
+              @click="handleDelete(row)"
+              v-hasPermi="['production:exception:handle']"
+            >
+              删除
             </el-button>
           </template>
         </el-table-column>
@@ -288,12 +301,13 @@
 <script setup name="AbnormalReport">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
 import useUserStore from '@/store/modules/user'
 import { listEquipment } from '@/api/system/equipment'
 import {
   addProductionException,
+  delProductionException,
   getProductionException,
   listProductionException,
   updateProductionException
@@ -310,6 +324,7 @@ const rows = ref([])
 const detailRow = ref(null)
 const currentRow = ref(null)
 const equipmentOptions = ref([])
+const filterStatus = ref('all')
 const filterLevel = ref('')
 const filterType = ref('')
 const addDialogVisible = ref(false)
@@ -346,6 +361,12 @@ const statusOptions = [
   { label: '待处理', value: 'open' },
   { label: '处理中', value: 'processing' },
   { label: '已关闭', value: 'closed' }
+]
+
+
+const statusFilterOptions = [
+  { label: '全部', value: 'all' },
+  ...statusOptions
 ]
 
 const statusPriority = {
@@ -390,6 +411,10 @@ const urgentCount = computed(() => rows.value.filter((item) => item.level === 'u
 
 const filteredRows = computed(() => {
   let list = [...rows.value]
+
+  if (filterStatus.value && filterStatus.value !== 'all') {
+    list = list.filter((item) => item.status === filterStatus.value)
+  }
 
   if (filterLevel.value) {
     list = list.filter((item) => item.level === filterLevel.value)
@@ -541,8 +566,8 @@ async function loadData() {
   loading.value = true
   try {
     const response = await listProductionException({
-      activeOnly: 1,
-      limit: 200
+      limit: 200,
+      activeOnly: 0
     })
     rows.value = (response.rows || []).map(normalizeRow)
   } finally {
@@ -563,6 +588,10 @@ function replaceResourceQuery(resource) {
     delete nextQuery.resource
   }
   router.replace({ query: nextQuery })
+}
+
+function clearResourceFilter() {
+  replaceResourceQuery('')
 }
 
 function resetActionForm(row = null) {
@@ -650,6 +679,26 @@ async function submitAction() {
   } finally {
     saving.value = false
   }
+}
+
+function handleDelete(row) {
+  const exceptionId = row?.id
+  if (!exceptionId) {
+    return
+  }
+  ElMessageBox.confirm(`是否确认删除异常记录编号为"${exceptionId}"的数据项？`, '提示', {
+    type: 'warning'
+  })
+    .then(async () => {
+      await delProductionException(exceptionId)
+      if (detailVisible.value && Number(detailRow.value?.id) === Number(exceptionId)) {
+        detailVisible.value = false
+        detailRow.value = null
+      }
+      await loadData()
+      ElMessage.success('删除成功')
+    })
+    .catch(() => {})
 }
 
 onMounted(() => {

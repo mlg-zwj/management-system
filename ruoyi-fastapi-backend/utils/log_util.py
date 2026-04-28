@@ -56,6 +56,74 @@ class LoggerInitializer:
         if self._log_base_dir and not os.path.exists(self._log_base_dir):
             os.makedirs(self._log_base_dir, exist_ok=True)
 
+    @staticmethod
+    def _sanitize_filename_part(value: str) -> str:
+        """
+        将动态标识转换为安全的文件名片段
+
+        :param value: 原始标识
+        :return: 安全的文件名片段
+        """
+        return ''.join(char if char.isalnum() or char in ('-', '_', '.') else '_' for char in value)
+
+    def _use_process_isolated_log_files(self) -> bool:
+        """
+        判断是否需要为每个进程使用独立日志文件
+
+        Windows 下启用 reload 或多 worker 时，不同进程同时轮转同一日志文件
+        容易在重命名阶段触发 WinError 32，因此按进程拆分日志文件。
+
+        :return: 是否启用进程隔离日志文件
+        """
+        return os.name == 'nt' and (AppConfig.app_reload or AppConfig.app_workers > 1)
+
+    def _use_windows_safe_rotation_strategy(self) -> bool:
+        """
+        判断是否启用 Windows 安全日志策略
+
+        在 Windows 热重载或多进程场景下，避免对活跃日志文件执行 rename。
+
+        :return: 是否启用 Windows 安全日志策略
+        """
+        return self._use_process_isolated_log_files()
+
+    def _build_log_file_path(self, level_name: str) -> str:
+        """
+        构建日志文件路径
+
+        :param level_name: 日志级别名称
+        :return: 日志文件路径
+        """
+        filename = f'{level_name}.log'
+        if self._use_windows_safe_rotation_strategy():
+            worker_name = self._sanitize_filename_part(self.worker_id)
+            filename = f'{level_name}.{worker_name}.{{time:YYYY-MM-DD_HH-mm-ss}}.log'
+        elif self._use_process_isolated_log_files():
+            worker_name = self._sanitize_filename_part(self.worker_id)
+            filename = f'{level_name}.{worker_name}.log'
+        return os.path.join(self._log_base_dir, '{time:YYYY}', '{time:MM}', '{time:DD}', filename)
+
+    def _build_file_sink_kwargs(self, level_name: str, record_filter: Any) -> dict[str, Any]:
+        """
+        构建文件 sink 参数
+
+        :param level_name: 日志级别名称
+        :param record_filter: 过滤器
+        :return: sink 参数
+        """
+        sink_kwargs: dict[str, Any] = {
+            'level': level_name,
+            'enqueue': True,
+            'filter': record_filter,
+            'serialize': LogConfig.loguru_json,
+            'retention': LogConfig.loguru_retention,
+        }
+        if self._use_windows_safe_rotation_strategy():
+            return sink_kwargs
+        sink_kwargs['rotation'] = LogConfig.loguru_rotation
+        sink_kwargs['compression'] = LogConfig.loguru_compression
+        return sink_kwargs
+
     def _filter(self, record: dict) -> bool:
         """
         注入 Trace 上下文并控制启动阶段日志输出
@@ -149,8 +217,8 @@ class LoggerInitializer:
         :return: 已配置的 Loguru Logger 实例
         """
         _logger.remove()
-        info_log_path = os.path.join(self._log_base_dir, '{time:YYYY}', '{time:MM}', '{time:DD}', 'info.log')
-        error_log_path = os.path.join(self._log_base_dir, '{time:YYYY}', '{time:MM}', '{time:DD}', 'error.log')
+        info_log_path = self._build_log_file_path('info')
+        error_log_path = self._build_log_file_path('error')
         if LogConfig.loguru_stdout:
             if LogConfig.loguru_json:
                 _logger.add(
@@ -180,23 +248,11 @@ class LoggerInitializer:
         if self._log_file_enabled:
             _logger.add(
                 info_log_path,
-                level='INFO',
-                rotation=LogConfig.loguru_rotation,
-                retention=LogConfig.loguru_retention,
-                compression=LogConfig.loguru_compression,
-                enqueue=True,
-                filter=self._info_file_filter,
-                serialize=LogConfig.loguru_json,
+                **self._build_file_sink_kwargs('INFO', self._info_file_filter),
             )
             _logger.add(
                 error_log_path,
-                level='WARNING',
-                rotation=LogConfig.loguru_rotation,
-                retention=LogConfig.loguru_retention,
-                compression=LogConfig.loguru_compression,
-                enqueue=True,
-                filter=self._error_file_filter,
-                serialize=LogConfig.loguru_json,
+                **self._build_file_sink_kwargs('WARNING', self._error_file_filter),
             )
         self._configure_logging()
         return _logger

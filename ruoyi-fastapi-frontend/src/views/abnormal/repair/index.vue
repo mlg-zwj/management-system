@@ -66,32 +66,26 @@
 
     <el-table v-loading="loading" :data="repairList" @selection-change="handleSelectionChange" class="no-shadow-table">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="整修单号" prop="repairNo" min-width="180" show-overflow-tooltip />
-      <el-table-column label="对象层级" min-width="100">
+      <el-table-column label="整修单号" align="center" prop="repairNo" min-width="180" show-overflow-tooltip />
+      <el-table-column label="对象层级" align="center" min-width="100">
         <template #default="{ row }">{{ targetLevelLabel(row.targetLevel) }}</template>
       </el-table-column>
-      <el-table-column label="项目" prop="projectDisplay" min-width="180" show-overflow-tooltip />
-      <el-table-column label="模具" prop="moldDisplay" min-width="160" show-overflow-tooltip />
-      <el-table-column label="零件" prop="partDisplay" min-width="160" show-overflow-tooltip />
-      <el-table-column label="异常环节" width="120">
+      <el-table-column label="项目" align="center" prop="projectDisplay" min-width="180" show-overflow-tooltip />
+      <el-table-column label="模具" align="center" prop="moldDisplay" min-width="160" show-overflow-tooltip />
+      <el-table-column label="零件" align="center" prop="partDisplay" min-width="160" show-overflow-tooltip />
+      <el-table-column label="异常环节" align="center" width="120">
         <template #default="{ row }">{{ abnormalStageLabel(row.abnormalStage) }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="120">
+      <el-table-column label="状态" align="center" width="120">
         <template #default="{ row }">
           <el-tag :type="statusTag(row.status)">{{ statusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="当前节点" min-width="140">
+      <el-table-column label="当前节点" align="center" min-width="140">
         <template #default="{ row }">{{ currentNodeLabel(row.currentNode) }}</template>
       </el-table-column>
-      <el-table-column label="责任部门" prop="responsibleDeptName" min-width="140" show-overflow-tooltip />
-      <el-table-column label="责任人" prop="responsibleUserName" min-width="100" show-overflow-tooltip />
-      <el-table-column label="设变影响" width="120">
-        <template #default="{ row }">
-          <el-tag v-if="Number(row.designChangeImpactFlag || 0) === 1" type="danger">待复核</el-tag>
-          <span v-else>-</span>
-        </template>
-      </el-table-column>
+      <el-table-column label="责任部门" align="center" prop="responsibleDeptName" min-width="140" show-overflow-tooltip />
+      <el-table-column label="责任人" align="center" prop="responsibleUserName" min-width="100" show-overflow-tooltip />
       <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
         <template #default="{ row }">
           <el-button link type="primary" icon="View" @click="handleDetail(row)">详情</el-button>

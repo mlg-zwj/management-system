@@ -324,9 +324,9 @@
               </el-table-column>
               <el-table-column align="center" label="需求类型" width="110">
                 <template #default="scope">
-                  <el-tag :type="scope.row.sourceType === 'steel_requirement' ? 'success' : 'primary'" effect="light">
+                  <span :class="['demand-type-badge', demandTypeBadgeClass(scope.row.demandTypeLabel)]">
                     {{ scope.row.demandTypeLabel }}
-                  </el-tag>
+                  </span>
                 </template>
               </el-table-column>
               <el-table-column align="center" label="物料种类" prop="materialCategoryLabel" width="110" />
@@ -893,6 +893,17 @@ function num(value) {
 
 function rowsOf(response) {
   return response?.rows ?? response?.data ?? []
+}
+
+function demandTypeBadgeClass(label) {
+  const text = String(label || '').trim()
+  if (text === '共料板') {
+    return 'is-shared'
+  }
+  if (text === '独占料' || text === '独料板') {
+    return 'is-exclusive'
+  }
+  return 'is-standard'
 }
 
 function newPartEditForm() {
@@ -2102,6 +2113,39 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 700;
   color: var(--el-text-color-primary);
+}
+
+.demand-type-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.demand-type-badge.is-standard {
+  color: #4f87ff;
+  background: #edf4ff;
+  border-color: #d9e7ff;
+}
+
+.demand-type-badge.is-exclusive {
+  color: #79b64a;
+  background: #eff8ea;
+  border-color: #daeecb;
+}
+
+.demand-type-badge.is-shared {
+  color: #d9822b;
+  background: #fff3e6;
+  border-color: #f3d2ad;
 }
 
 .el-row {

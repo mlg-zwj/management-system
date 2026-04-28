@@ -30,6 +30,7 @@ class MaterialBatchModel(BaseModel):
     weight: float | None = Field(default=None, description='重量(KG)')
     quantity: float | None = Field(default=None, description='批次数量')
     remaining_quantity: float | None = Field(default=None, description='剩余数量')
+    reserved_quantity: float | None = Field(default=0, description='工单预占数量')
     assigned_quantity: float | None = Field(default=None, description='已归属/已分配数量')
     unassigned_quantity: float | None = Field(default=None, description='未分配数量')
     assignment_status: str | None = Field(default=None, description='归属/分配状态')

@@ -435,7 +435,8 @@ const data = reactive({
       },
       trigger: "change"
     }],
-    inboundType: [{ required: true, message: "入库类型不能为空", trigger: "change" }]
+    inboundType: [{ required: true, message: "入库类型不能为空", trigger: "change" }],
+    warehouse: [{ required: true, message: "入库仓库不能为空", trigger: "change" }]
   }
 });
 
@@ -1445,6 +1446,15 @@ async function getPurchaseOrderOptions() {
 async function getWarehouseOptions() {
   const response = await listWarehouse({ pageSize: 1000 });
   warehouseOptions.value = response.rows || [];
+  ensureDefaultWarehouse();
+}
+
+function ensureDefaultWarehouse() {
+  if (form.value.warehouse) {
+    return;
+  }
+  const defaultWarehouse = warehouseOptions.value.find(item => item.warehouseName === "物料库");
+  form.value.warehouse = defaultWarehouse?.warehouseName || "物料库";
 }
 
 function addDetail() {
@@ -1809,7 +1819,7 @@ function reset(entryMode = "purchaseOrder") {
     partnerId: undefined,
     partnerName: undefined,
     inboundType: 1,
-    warehouse: undefined,
+    warehouse: "物料库",
     inboundDate: undefined,
     inspectResult: 0,
     totalQuantity: 0,

@@ -17,11 +17,15 @@ export function loadViewState(key, options = {}) {
 }
 
 export function saveViewState(key, data) {
-  cache.session.setJSON(`${VIEW_STATE_PREFIX}${key}`, {
-    timestamp: Date.now(),
-    data,
-  })
-  clearViewStateDirty(key)
+  try {
+    cache.session.setJSON(`${VIEW_STATE_PREFIX}${key}`, {
+      timestamp: Date.now(),
+      data,
+    })
+    clearViewStateDirty(key)
+  } catch (error) {
+    clearViewState(key)
+  }
 }
 
 export function clearViewState(key) {

@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Any
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -33,6 +33,7 @@ from module_admin.service.work_order_db_bridge_service import WorkOrderDbBridgeS
 from module_admin.service.work_order_candidate_helper import resolve_candidate_block
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_report_do import WorkReport
+from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.vo.work_order_vo import (
     GenerateWorkOrderModel,
     WorkOrderAbnormalSubmitModel,
@@ -473,18 +474,6 @@ class WorkOrderService:
         if not related_part_ids:
             related_part_ids = [int(part_id)]
 
-        remaining_order_conditions = [
-            WorkOrder.is_deleted == 0,
-            WorkOrder.mold_id == int(mold_id),
-            WorkOrder.part_id.in_(related_part_ids),
-        ]
-        if deleting_order_ids:
-            remaining_order_conditions.append(WorkOrder.id.not_in(deleting_order_ids))
-        remaining_order_result = await db.execute(select(WorkOrder.id).where(*remaining_order_conditions).limit(1))
-        if remaining_order_result.scalar_one_or_none() is not None:
-            shared_group_cache[group_key] = {'skipDelete': True}
-            return shared_group_cache[group_key]
-
         anchor_work_order = await cls._get_shared_group_anchor_work_order(
             db,
             mold_id=int(mold_id),
@@ -749,16 +738,28 @@ class WorkOrderService:
         mold_ids = [int(item.get('moldId')) for item in candidate_rows if item.get('moldId') is not None]
         part_boms = await BomDao.get_boms_by_part_ids(db, part_ids)
         common_mold_boms = await BomDao.get_common_boms_by_mold_ids(db, mold_ids)
-        part_requirements = await cls._list_material_requirements_by_part_ids(db, part_ids)
+        part_requirements = await cls._list_material_requirements_for_work_order_context(db, part_ids, mold_ids)
         part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
+        part_mold_map = cls._build_part_mold_map_from_requirement_rows(part_requirements)
+        for item in candidate_rows:
+            if item.get('partId') is None:
+                continue
+            normalized_part_id = int(item.get('partId'))
+            normalized_mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
+            part_mold_map[normalized_part_id] = normalized_mold_id
+        part_shared_work_order_group_key_map = cls._build_part_shared_work_order_group_key_map(
+            part_requirement_map=part_requirement_map,
+            part_mold_map=part_mold_map,
+        )
         bom_source_pool_map = await cls._build_bom_source_pool_map(db, part_boms + common_mold_boms)
         requirement_source_pool_map = await cls._build_requirement_source_pool_map(db, part_requirements)
 
-        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(
-            db, [item.get('partId') for item in candidate_rows if item.get('partId')]
+        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, list(part_mold_map.keys()))
+        open_part_ids, blocked_shared_work_order_group_keys = cls._resolve_open_work_order_block_sets(
+            open_orders=open_orders,
+            part_shared_work_order_group_key_map=part_shared_work_order_group_key_map,
         )
-        open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
         process_operations_cache: dict[int, list] = {}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
@@ -806,6 +807,8 @@ class WorkOrderService:
                 remaining_quantity=remaining_quantity,
                 part_id=part_id,
                 open_part_ids=open_part_ids,
+                shared_work_order_group_key=part_shared_work_order_group_key_map.get(part_id),
+                blocked_shared_work_order_group_keys=blocked_shared_work_order_group_keys,
             )
             if selectable and remaining_quantity > 0 and simulated_plan_quantity <= 0:
                 selectable = False
@@ -996,6 +999,26 @@ class WorkOrderService:
         except (InvalidOperation, ValueError, TypeError):
             return None
 
+    @staticmethod
+    def _resolve_required_end_time_for_generation(mold: Any, project_map: dict[int, Any]) -> datetime | None:
+        planned_end_time = getattr(mold, 'planned_end_time', None)
+        if planned_end_time is not None:
+            return planned_end_time
+
+        project_id = getattr(mold, 'project_id', None)
+        if project_id is None:
+            return None
+
+        try:
+            normalized_project_id = int(project_id)
+        except (TypeError, ValueError):
+            return None
+
+        project = project_map.get(normalized_project_id)
+        if project is None:
+            return None
+        return getattr(project, 'end_date', None)
+
     @classmethod
     async def generate_work_order_services(
         cls, db: AsyncSession, generate_model: GenerateWorkOrderModel, operator_id: int | None = None
@@ -1019,13 +1042,34 @@ class WorkOrderService:
             for mold in await MoldDao.get_mold_list_by_ids(db, mold_ids)
             if mold.id is not None
         }
+        project_ids = [
+            int(mold.project_id)
+            for mold in mold_map.values()
+            if getattr(mold, 'project_id', None) is not None
+        ]
+        project_map = {
+            int(project.id): project
+            for project in await ProjectDao.get_project_list_by_ids(db, project_ids)
+            if project.id is not None
+        }
         part_boms = await BomDao.get_boms_by_part_ids(db, [int(part.id) for part in part_list if part.id is not None])
         common_mold_boms = await BomDao.get_common_boms_by_mold_ids(db, mold_ids)
-        part_requirements = await cls._list_material_requirements_by_part_ids(
-            db, [int(part.id) for part in part_list if part.id is not None]
+        part_requirements = await cls._list_material_requirements_for_work_order_context(
+            db,
+            [int(part.id) for part in part_list if part.id is not None],
+            mold_ids,
         )
         part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
+        part_mold_map = cls._build_part_mold_map_from_requirement_rows(part_requirements)
+        for part in part_list:
+            if part.id is None:
+                continue
+            part_mold_map[int(part.id)] = int(part.mold_id) if part.mold_id is not None else None
+        part_shared_work_order_group_key_map = cls._build_part_shared_work_order_group_key_map(
+            part_requirement_map=part_requirement_map,
+            part_mold_map=part_mold_map,
+        )
         available_bom_source_pool_map = await cls._build_bom_source_pool_map(db, part_boms + common_mold_boms)
         available_requirement_source_pool_map = await cls._build_requirement_source_pool_map(db, part_requirements)
         part_transit_summary_map = await WorkOrderDao.get_part_transit_summary_by_part_ids(
@@ -1033,14 +1077,31 @@ class WorkOrderService:
         )
         mold_common_transit_summary_map = await WorkOrderDao.get_mold_common_transit_summary_by_mold_ids(db, mold_ids)
 
-        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
-        open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
-        if open_part_ids:
-            duplicated_parts = [
-                cls._resolve_effective_part_name(part.part_name, part.part_no, part.id)
-                for part in part_list
-                if part.id in open_part_ids
-            ]
+        part_mold_map = cls._build_part_mold_map_from_requirement_rows(part_requirements)
+        for part in part_list:
+            if part.id is None:
+                continue
+            part_mold_map[int(part.id)] = int(part.mold_id) if part.mold_id is not None else None
+        part_shared_work_order_group_key_map = cls._build_part_shared_work_order_group_key_map(
+            part_requirement_map=part_requirement_map,
+            part_mold_map=part_mold_map,
+        )
+        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, list(part_mold_map.keys()))
+        open_part_ids, blocked_shared_work_order_group_keys = cls._resolve_open_work_order_block_sets(
+            open_orders=open_orders,
+            part_shared_work_order_group_key_map=part_shared_work_order_group_key_map,
+        )
+        blocked_part_names = [
+            cls._resolve_effective_part_name(part.part_name, part.part_no, part.id)
+            for part in part_list
+            if part.id is not None
+            and (
+                int(part.id) in open_part_ids
+                or part_shared_work_order_group_key_map.get(int(part.id)) in blocked_shared_work_order_group_keys
+            )
+        ]
+        if blocked_part_names:
+            duplicated_parts = [part_name for part_name in dict.fromkeys(blocked_part_names) if part_name]
             raise ServiceException(message=f'以下零件已存在未关闭工单：{",".join(duplicated_parts)}')
 
         work_order_models: list[WorkOrderModel] = []
@@ -1212,6 +1273,7 @@ class WorkOrderService:
             generated_part_count += 1
             current_seq += 1
             order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
+            required_end_time = cls._resolve_required_end_time_for_generation(mold, project_map)
             if per_part_reservation_entries:
                 order_material_reservation_map[order_no] = per_part_reservation_entries
             work_order_models.append(
@@ -1234,7 +1296,7 @@ class WorkOrderService:
                     priority=mold.priority or 3,
                     plan_hours=total_plan_hours,
                     reserve_hours=total_reserve_hours,
-                    required_end_time=mold.planned_end_time,
+                    required_end_time=required_end_time,
                     progress=0,
                     source_type='part_process',
                     schedule_status=0,
@@ -1535,6 +1597,41 @@ class WorkOrderService:
         )
         return list(result.scalars().all())
 
+    @classmethod
+    async def _list_material_requirements_for_work_order_context(
+        cls, db: AsyncSession, part_ids: list[int], mold_ids: list[int]
+    ) -> list[MaterialRequirement]:
+        normalized_part_ids = cls._unique_int_list(part_ids)
+        normalized_mold_ids = cls._unique_int_list(mold_ids)
+        if not normalized_part_ids and not normalized_mold_ids:
+            return []
+
+        conditions = []
+        if normalized_part_ids:
+            conditions.append(MaterialRequirement.part_id.in_(normalized_part_ids))
+        if normalized_mold_ids:
+            conditions.append(
+                and_(
+                    MaterialRequirement.mold_id.in_(normalized_mold_ids),
+                    MaterialRequirement.scope_type == 'shared_group',
+                )
+            )
+
+        query_condition = conditions[0] if len(conditions) == 1 else or_(*conditions)
+        result = await db.execute(
+            select(MaterialRequirement)
+            .where(
+                query_condition,
+                MaterialRequirement.is_deleted == 0,
+            )
+            .order_by(
+                MaterialRequirement.mold_id.asc(),
+                MaterialRequirement.part_id.asc().nullslast(),
+                MaterialRequirement.id.asc(),
+            )
+        )
+        return list(result.scalars().all())
+
     @staticmethod
     def _build_requirement_map_from_rows(requirement_rows: list[MaterialRequirement]) -> dict[int, list[MaterialRequirement]]:
         result: dict[int, list[MaterialRequirement]] = {}
@@ -1545,6 +1642,66 @@ class WorkOrderService:
                 continue
             result.setdefault(int(part_id), []).append(row)
         return result
+
+    @staticmethod
+    def _build_part_mold_map_from_requirement_rows(
+        requirement_rows: list[MaterialRequirement],
+    ) -> dict[int, int | None]:
+        result: dict[int, int | None] = {}
+        for row in requirement_rows:
+            part_id = getattr(row, 'part_id', None)
+            if part_id is None:
+                continue
+            mold_id = getattr(row, 'mold_id', None)
+            result[int(part_id)] = int(mold_id) if mold_id is not None else None
+        return result
+
+    @classmethod
+    def _build_part_shared_work_order_group_key_map(
+        cls,
+        *,
+        part_requirement_map: dict[int, list[MaterialRequirement]],
+        part_mold_map: dict[int, int | None],
+    ) -> dict[int, str]:
+        result: dict[int, str] = {}
+        for part_id, mold_id in part_mold_map.items():
+            shared_work_order_group_key = cls._resolve_shared_work_order_group_key(
+                mold_id=mold_id,
+                selected_requirements=cls._select_requirements_for_part(part_id, part_requirement_map),
+            )
+            if shared_work_order_group_key:
+                result[int(part_id)] = shared_work_order_group_key
+        return result
+
+    @classmethod
+    def _resolve_open_work_order_block_sets(
+        cls,
+        *,
+        open_orders: list[WorkOrder],
+        part_shared_work_order_group_key_map: dict[int, str],
+    ) -> tuple[set[int], set[str]]:
+        open_part_ids: set[int] = set()
+        blocked_shared_work_order_group_keys: set[str] = set()
+        ignored_order_nos: set[str] = set()
+        for work_order in open_orders:
+            normalized_order_no = str(getattr(work_order, 'order_no', '') or '').strip()
+            if normalized_order_no and cls._is_ignored_open_work_order(work_order):
+                ignored_order_nos.add(normalized_order_no)
+        for work_order in open_orders:
+            normalized_order_no = str(getattr(work_order, 'order_no', '') or '').strip()
+            if normalized_order_no and normalized_order_no in ignored_order_nos:
+                continue
+            if cls._is_ignored_open_work_order(work_order):
+                continue
+            part_id = getattr(work_order, 'part_id', None)
+            if part_id is None:
+                continue
+            normalized_part_id = int(part_id)
+            open_part_ids.add(normalized_part_id)
+            shared_work_order_group_key = part_shared_work_order_group_key_map.get(normalized_part_id)
+            if shared_work_order_group_key:
+                blocked_shared_work_order_group_keys.add(shared_work_order_group_key)
+        return open_part_ids, blocked_shared_work_order_group_keys
 
     @classmethod
     async def _build_requirement_source_pool_map(
@@ -2271,16 +2428,28 @@ class WorkOrderService:
         mold_ids = [int(item.get('moldId')) for item in candidate_rows if item.get('moldId') is not None]
         part_boms = await BomDao.get_boms_by_part_ids(db, part_ids)
         common_mold_boms = await BomDao.get_common_boms_by_mold_ids(db, mold_ids)
-        part_requirements = await cls._list_material_requirements_by_part_ids(db, part_ids)
+        part_requirements = await cls._list_material_requirements_for_work_order_context(db, part_ids, mold_ids)
         part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
+        part_mold_map = cls._build_part_mold_map_from_requirement_rows(part_requirements)
+        for item in candidate_rows:
+            if item.get('partId') is None:
+                continue
+            normalized_part_id = int(item.get('partId'))
+            normalized_mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
+            part_mold_map[normalized_part_id] = normalized_mold_id
+        part_shared_work_order_group_key_map = cls._build_part_shared_work_order_group_key_map(
+            part_requirement_map=part_requirement_map,
+            part_mold_map=part_mold_map,
+        )
         bom_source_pool_map = await cls._build_bom_source_pool_map(db, part_boms + common_mold_boms)
         requirement_source_pool_map = await cls._build_requirement_source_pool_map(db, part_requirements)
 
-        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(
-            db, [item.get('partId') for item in candidate_rows if item.get('partId')]
+        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, list(part_mold_map.keys()))
+        open_part_ids, blocked_shared_work_order_group_keys = cls._resolve_open_work_order_block_sets(
+            open_orders=open_orders,
+            part_shared_work_order_group_key_map=part_shared_work_order_group_key_map,
         )
-        open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
         process_operations_cache: dict[int, list] = {}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
@@ -2327,6 +2496,8 @@ class WorkOrderService:
                 remaining_quantity=remaining_quantity,
                 part_id=part_id,
                 open_part_ids=open_part_ids,
+                shared_work_order_group_key=part_shared_work_order_group_key_map.get(part_id),
+                blocked_shared_work_order_group_keys=blocked_shared_work_order_group_keys,
             )
             simulated_block_reason = None
             if remaining_quantity > 0:
@@ -2380,10 +2551,22 @@ class WorkOrderService:
             for mold in await MoldDao.get_mold_list_by_ids(db, mold_ids)
             if mold.id is not None
         }
+        project_ids = [
+            int(mold.project_id)
+            for mold in mold_map.values()
+            if getattr(mold, 'project_id', None) is not None
+        ]
+        project_map = {
+            int(project.id): project
+            for project in await ProjectDao.get_project_list_by_ids(db, project_ids)
+            if project.id is not None
+        }
         part_boms = await BomDao.get_boms_by_part_ids(db, [int(part.id) for part in part_list if part.id is not None])
         common_mold_boms = await BomDao.get_common_boms_by_mold_ids(db, mold_ids)
-        part_requirements = await cls._list_material_requirements_by_part_ids(
-            db, [int(part.id) for part in part_list if part.id is not None]
+        part_requirements = await cls._list_material_requirements_for_work_order_context(
+            db,
+            [int(part.id) for part in part_list if part.id is not None],
+            mold_ids,
         )
         part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
@@ -2394,14 +2577,31 @@ class WorkOrderService:
         )
         mold_common_transit_summary_map = await WorkOrderDao.get_mold_common_transit_summary_by_mold_ids(db, mold_ids)
 
-        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, [part.id for part in part_list])
-        open_part_ids = {item.part_id for item in open_orders if not cls._is_ignored_open_work_order(item)}
-        if open_part_ids:
-            duplicated_parts = [
-                cls._resolve_effective_part_name(part.part_name, part.part_no, part.id)
-                for part in part_list
-                if part.id in open_part_ids
-            ]
+        part_mold_map = locals().get('part_mold_map') or cls._build_part_mold_map_from_requirement_rows(part_requirements)
+        for part in part_list:
+            if part.id is None:
+                continue
+            part_mold_map[int(part.id)] = int(part.mold_id) if part.mold_id is not None else None
+        part_shared_work_order_group_key_map = locals().get('part_shared_work_order_group_key_map') or cls._build_part_shared_work_order_group_key_map(
+            part_requirement_map=part_requirement_map,
+            part_mold_map=part_mold_map,
+        )
+        open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, list(part_mold_map.keys()))
+        open_part_ids, blocked_shared_work_order_group_keys = cls._resolve_open_work_order_block_sets(
+            open_orders=open_orders,
+            part_shared_work_order_group_key_map=part_shared_work_order_group_key_map,
+        )
+        blocked_part_names = [
+            cls._resolve_effective_part_name(part.part_name, part.part_no, part.id)
+            for part in part_list
+            if part.id is not None
+            and (
+                int(part.id) in open_part_ids
+                or part_shared_work_order_group_key_map.get(int(part.id)) in blocked_shared_work_order_group_keys
+            )
+        ]
+        if blocked_part_names:
+            duplicated_parts = [part_name for part_name in dict.fromkeys(blocked_part_names) if part_name]
             raise ServiceException(message=f'以下零件已有未完工工单：{",".join(duplicated_parts)}')
 
         work_order_models: list[WorkOrderModel] = []
@@ -2541,6 +2741,7 @@ class WorkOrderService:
                 part_transit_summary_map=part_transit_summary_map,
                 mold_common_transit_summary_map=mold_common_transit_summary_map,
             )
+            required_end_time = cls._resolve_required_end_time_for_generation(mold, project_map)
             work_order_models.append(
                 WorkOrderModel(
                     order_no=order_no,
@@ -2562,7 +2763,7 @@ class WorkOrderService:
                     plan_start_time=plan_start_time,
                     plan_hours=total_plan_hours,
                     reserve_hours=total_reserve_hours,
-                    required_end_time=mold.planned_end_time,
+                    required_end_time=required_end_time,
                     progress=0,
                     source_type='part_process',
                     schedule_status=0,
@@ -2826,18 +3027,23 @@ class WorkOrderService:
         if pending_reschedule_quantity <= 0:
             raise ServiceException(message='当前工单已无待补数量，不能提交重排申请')
 
-        await WorkOrderDao.edit_work_order_dao(
-            db,
-            {
-                'id': work_order.id,
-                'status': 2,
-                'abnormal_status': 4,
-                'reschedule_request_status': 1,
-                'reschedule_request_reason': request_model.request_reason,
-                'reschedule_request_time': datetime.now(),
-                'updated_by': operator_id,
-            },
-        )
+        related_orders = await WorkOrderDao.get_work_order_list_by_order_no(db, str(work_order.order_no or ''))
+        active_related_orders = [item for item in related_orders if int(item.status or 0) not in [3, 4]]
+        target_orders = active_related_orders or [work_order]
+        request_time = datetime.now()
+        for related_order in target_orders:
+            await WorkOrderDao.edit_work_order_dao(
+                db,
+                {
+                    'id': related_order.id,
+                    'status': 4,
+                    'abnormal_status': 4,
+                    'reschedule_request_status': 1,
+                    'reschedule_request_reason': request_model.request_reason,
+                    'reschedule_request_time': request_time,
+                    'updated_by': operator_id,
+                },
+            )
         await cls._create_system_notice(
             db,
             title=f'工单重排申请-{work_order.order_no}',
@@ -2860,11 +3066,9 @@ class WorkOrderService:
         if remaining_quantity <= 0:
             raise ServiceException(message='当前工单已无待补数量，不能重排')
 
-        related_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, int(work_order.part_id))
+        related_orders = await WorkOrderDao.get_work_order_list_by_order_no(db, str(work_order.order_no or ''))
         processed_time = datetime.now()
         for related_order in related_orders:
-            if int(related_order.status or 0) == 4:
-                continue
             update_data = {
                 'id': related_order.id,
                 'reschedule_request_status': 2,
@@ -2873,7 +3077,7 @@ class WorkOrderService:
                 'updated_by': operator_id,
             }
             if int(related_order.status or 0) not in [3, 4]:
-                update_data['status'] = 2
+                update_data['status'] = 4
             await WorkOrderDao.edit_work_order_dao(db, update_data)
         from module_admin.service.work_report_service import WorkReportService
 
@@ -2888,9 +3092,12 @@ class WorkOrderService:
     @classmethod
     def _is_ignored_open_work_order(cls, work_order: WorkOrder) -> bool:
         has_remaining_quantity = cls._get_pending_reschedule_quantity(work_order) > 0
+        has_reschedule_flag = (
+            int(getattr(work_order, 'reschedule_request_status', 0) or 0) in [1, 2]
+            or int(getattr(work_order, 'abnormal_status', 0) or 0) == 4
+        )
         is_paused_for_reschedule = (
-            int(work_order.status or 0) == 2
-            and int(work_order.reschedule_request_status or 0) in [1, 2]
+            has_reschedule_flag
             and has_remaining_quantity
         )
         is_paused_for_repair = (
@@ -3027,7 +3234,7 @@ class WorkOrderService:
                     },
                 }
             )
-        report_type_map = {1: '开工', 2: '报工', 3: '完工', 4: '暂停', 5: '质检'}
+        report_type_map = {1: '开工', 2: '报工', 3: '完工', 4: '关闭', 5: '质检'}
         for row in report_rows:
             actions.append(
                 {

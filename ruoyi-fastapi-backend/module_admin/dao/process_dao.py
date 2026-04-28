@@ -118,7 +118,21 @@ class ProcessDao:
 
     @classmethod
     async def delete_process_dao(cls, db: AsyncSession, process_ids: list[int]) -> None:
-        await db.execute(delete(Process).where(Process.id.in_(process_ids)))
+        normalized_process_ids = sorted({int(process_id) for process_id in process_ids if process_id is not None})
+        if not normalized_process_ids:
+            return
+
+        existing_operation_rows = await db.execute(
+            select(ProcessOperation.id).where(ProcessOperation.process_id.in_(normalized_process_ids))
+        )
+        existing_operation_ids = [row[0] for row in existing_operation_rows.all()]
+        if existing_operation_ids:
+            await db.execute(
+                delete(ProcessOperationFace).where(ProcessOperationFace.process_operation_id.in_(existing_operation_ids))
+            )
+
+        await db.execute(delete(ProcessOperation).where(ProcessOperation.process_id.in_(normalized_process_ids)))
+        await db.execute(delete(Process).where(Process.id.in_(normalized_process_ids)))
 
     @classmethod
     async def get_process_operations(cls, db: AsyncSession, process_id: int) -> list[ProcessOperationModel]:

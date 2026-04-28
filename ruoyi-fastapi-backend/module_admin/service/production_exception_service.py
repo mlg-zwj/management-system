@@ -206,3 +206,26 @@ class ProductionExceptionService:
         if not latest:
             raise ServiceException(message='生产异常记录不存在')
         return await cls._build_detail_result(db, latest)
+
+    @classmethod
+    async def delete_production_exception_services(cls, db: AsyncSession, exception_ids: str) -> None:
+        id_list: list[int] = []
+        for raw_id in str(exception_ids or '').split(','):
+            raw_text = raw_id.strip()
+            if not raw_text:
+                continue
+            try:
+                id_list.append(int(raw_text))
+            except ValueError as exc:
+                raise ServiceException(message='异常记录ID格式不正确') from exc
+        id_list = list(dict.fromkeys(id_list))
+        if not id_list:
+            raise ServiceException(message='请选择需要删除的异常记录')
+
+        existing_rows = [await ProductionExceptionDao.get_production_exception_by_id(db, exception_id) for exception_id in id_list]
+        if any(row is None for row in existing_rows):
+            raise ServiceException(message='生产异常记录不存在')
+
+        await ProductionExceptionMachineFaultDao.delete_machine_fault_by_exception_ids(db, id_list)
+        await ProductionExceptionDao.delete_production_exception_dao(db, id_list)
+        await db.commit()

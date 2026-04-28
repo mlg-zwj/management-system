@@ -1214,11 +1214,15 @@ import {
   updateProjectNode,
 } from '@/api/system/projectNode'
 import { parseTime } from '@/utils/ruoyi'
+import { clearViewState, loadViewState, saveViewState } from '@/utils/viewStateCache'
+
+const VIEW_CACHE_TTL = 2 * 60 * 1000
+const PROJECT_DETAIL_TABS = ['nodes', 'molds', 'payment', 'outsourcePackage', 'designChanges', 'delayAgreements', 'qualityAgreements']
 
 const route = useRoute()
 const router = useRouter()
 
-const projectId = Number(route.params.projectId)
+const projectId = computed(() => Number(route.params.projectId))
 
 const typeOptions = [
   { label: '新模开发', value: 1 },
@@ -1509,8 +1513,75 @@ watch(
     if (value === 'designChanges' && showOutsourcePackage.value && !designChangeLoaded.value && !designChangeLoading.value) {
       getDesignChanges()
     }
+    persistDetailState()
   }
 )
+
+function normalizeDetailTab(tabValue) {
+  const normalized = String(tabValue || '').trim()
+  return PROJECT_DETAIL_TABS.includes(normalized) ? normalized : 'nodes'
+}
+
+function detailCacheKey(currentProjectId) {
+  return `system:project:detail:${currentProjectId}`
+}
+
+function restoreDetailState(currentProjectId) {
+  if (!currentProjectId) {
+    return false
+  }
+  const cached = loadViewState(detailCacheKey(currentProjectId), { maxAge: VIEW_CACHE_TTL })
+  if (!cached) {
+    return false
+  }
+  if (!cached.project || !cached.project.id) {
+    clearViewState(detailCacheKey(currentProjectId))
+    return false
+  }
+  project.value = { ...newProjectForm(), ...(cached.project || {}) }
+  moldList.value = Array.isArray(cached.moldList) ? cached.moldList : []
+  moldAmountList.value = Array.isArray(cached.moldAmountList) ? cached.moldAmountList : []
+  nodeList.value = Array.isArray(cached.nodeList) ? cached.nodeList : []
+  projectProgress.value = {
+    totalNodes: 0,
+    completedNodes: 0,
+    progress: 0,
+    ...(cached.projectProgress || {}),
+  }
+  packageRecord.value = { ...newPackageForm(), ...(cached.packageRecord || {}) }
+  outsourceTrace.value = cached.outsourceTrace && typeof cached.outsourceTrace === 'object' ? cached.outsourceTrace : { nodeSummary: [] }
+  designChangeList.value = Array.isArray(cached.designChangeList) ? cached.designChangeList : []
+  delayAgreementList.value = Array.isArray(cached.delayAgreementList) ? cached.delayAgreementList : []
+  qualityAgreementList.value = Array.isArray(cached.qualityAgreementList) ? cached.qualityAgreementList : []
+  designChangeLoaded.value = Boolean(cached.designChangeLoaded)
+  activeTab.value = normalizeDetailTab(cached.activeTab)
+  return true
+}
+
+function persistDetailState() {
+  const currentProjectId = project.value?.id
+  if (!currentProjectId) {
+    return
+  }
+  saveViewState(detailCacheKey(currentProjectId), {
+    activeTab: activeTab.value,
+    project: project.value,
+    moldList: moldList.value,
+    moldAmountList: moldAmountList.value,
+    nodeList: nodeList.value,
+    projectProgress: projectProgress.value,
+    packageRecord: packageRecord.value,
+    outsourceTrace: outsourceTrace.value,
+    designChangeList: designChangeList.value,
+    delayAgreementList: delayAgreementList.value,
+    qualityAgreementList: qualityAgreementList.value,
+    designChangeLoaded: designChangeLoaded.value,
+  })
+}
+
+function syncActiveTabFromRoute() {
+  activeTab.value = normalizeDetailTab(route.query.tab || activeTab.value)
+}
 
 function newProjectForm() {
   return {
@@ -1533,7 +1604,7 @@ function newProjectForm() {
 function newNodeForm() {
   return {
     id: undefined,
-    projectId,
+    projectId: projectId.value,
     nodeCode: undefined,
     nodeName: undefined,
     nodeType: undefined,
@@ -1553,7 +1624,7 @@ function newPackageForm() {
     id: undefined,
     packageNo: undefined,
     packageName: undefined,
-    projectId,
+    projectId: projectId.value,
     projectNo: undefined,
     projectName: undefined,
     contractNo: undefined,
@@ -1618,7 +1689,7 @@ function newAmountForm() {
     id: undefined,
     moldId: undefined,
     moldNo: undefined,
-    projectId,
+    projectId: projectId.value,
     contractId: undefined,
     unitPrice: 0,
     quantity: 1,
@@ -1634,7 +1705,7 @@ function newAmountForm() {
 function newMoldForm() {
   return {
     id: undefined,
-    projectId,
+    projectId: projectId.value,
     projectNo: project.value.projectNo,
     moldNo: undefined,
     moldName: undefined,
@@ -1702,7 +1773,7 @@ function normalizeMold(source = {}) {
   return {
     ...newMoldForm(),
     id: num(source.id),
-    projectId: num(source.projectId ?? source.project_id) ?? projectId,
+    projectId: num(source.projectId ?? source.project_id) ?? projectId.value,
     projectNo: source.projectNo ?? source.project_no ?? project.value.projectNo,
     moldNo: source.moldNo ?? source.mold_no,
     moldName: source.moldName ?? source.mold_name,
@@ -1735,7 +1806,7 @@ function normalizePackage(source = {}) {
     id: num(source.id),
     packageNo: source.packageNo ?? source.package_no,
     packageName: source.packageName ?? source.package_name,
-    projectId: num(source.projectId ?? source.project_id) ?? projectId,
+    projectId: num(source.projectId ?? source.project_id) ?? projectId.value,
     projectNo: source.projectNo ?? source.project_no,
     projectName: source.projectName ?? source.project_name,
     contractNo: source.contractNo ?? source.contract_no,
@@ -1894,7 +1965,7 @@ function buildPackagePayload() {
 async function getProjectDetail() {
   detailLoading.value = true
   try {
-    const res = await getProject(projectId)
+    const res = await getProject(projectId.value)
     project.value = normalizeProject(dataOf(res))
     if (showOutsourcePackage.value) {
       await getPackageDetail()
@@ -1913,6 +1984,7 @@ async function getProjectDetail() {
         activeTab.value = 'nodes'
       }
     }
+    persistDetailState()
   } finally {
     detailLoading.value = false
   }
@@ -1921,11 +1993,12 @@ async function getProjectDetail() {
 async function getMolds() {
   moldsLoading.value = true
   try {
-    const res = await listMold({ projectId, pageNum: 1, pageSize: 1000 })
+    const res = await listMold({ projectId: projectId.value, pageNum: 1, pageSize: 1000 })
     moldList.value = (res?.rows ?? []).map(item => ({
       ...item,
       status: normalizeMoldStatus(item?.status),
     }))
+    persistDetailState()
   } finally {
     moldsLoading.value = false
   }
@@ -1934,8 +2007,9 @@ async function getMolds() {
 async function getMoldAmounts() {
   moldAmountLoading.value = true
   try {
-    const res = await listMoldAmount(projectId)
+    const res = await listMoldAmount(projectId.value)
     moldAmountList.value = res?.data ?? []
+    persistDetailState()
   } finally {
     moldAmountLoading.value = false
   }
@@ -1947,7 +2021,7 @@ function normalizeAmount(source = {}) {
     id: num(source.id),
     moldId: num(source.moldId ?? source.mold_id),
     moldNo: source.moldNo ?? source.mold_no,
-    projectId: num(source.projectId ?? source.project_id) ?? projectId,
+    projectId: num(source.projectId ?? source.project_id) ?? projectId.value,
     contractId: num(source.contractId ?? source.contract_id),
     unitPrice: Number(source.unitPrice ?? source.unit_price ?? 0),
     quantity: num(source.quantity) ?? 1,
@@ -1974,7 +2048,7 @@ function handleAddAmount() {
 function handleAmountMoldChange(value) {
   const selected = moldList.value.find(item => String(item.id) === String(value))
   amountForm.value.moldNo = selected?.moldNo
-  amountForm.value.projectId = projectId
+  amountForm.value.projectId = projectId.value
 }
 
 function handleAmountUpdate(row) {
@@ -1986,7 +2060,7 @@ async function submitAmountForm() {
   amountSaving.value = true
   try {
     handleAmountMoldChange(amountForm.value.moldId)
-    const payload = { ...amountForm.value, projectId }
+    const payload = { ...amountForm.value, projectId: projectId.value }
     if (payload.id) {
       await updateMoldAmount(payload)
       ElMessage.success('修改成功')
@@ -2004,29 +2078,33 @@ async function submitAmountForm() {
 async function getProjectNodes() {
   nodesLoading.value = true
   try {
-    const res = await getNodesByProjectId(projectId)
+    const res = await getNodesByProjectId(projectId.value)
     nodeList.value = res?.rows ?? []
+    persistDetailState()
   } finally {
     nodesLoading.value = false
   }
 }
 
 async function getProgress() {
-  const res = await getProjectProgress(projectId)
+  const res = await getProjectProgress(projectId.value)
   projectProgress.value = res?.data || { totalNodes: 0, completedNodes: 0, progress: 0 }
+  persistDetailState()
 }
 
 async function getPackageDetail() {
   if (!showOutsourcePackage.value) {
     packageRecord.value = newPackageForm()
     outsourceTrace.value = { nodeSummary: [] }
+    persistDetailState()
     return
   }
   packageLoading.value = true
   try {
-    const [res, traceRes] = await Promise.all([getProjectOutsourcePackage(projectId), getProjectOutsourcePackageTrace(projectId)])
+    const [res, traceRes] = await Promise.all([getProjectOutsourcePackage(projectId.value), getProjectOutsourcePackageTrace(projectId.value)])
     packageRecord.value = normalizePackage(dataOf(res))
     outsourceTrace.value = traceRes?.data || { nodeSummary: [] }
+    persistDetailState()
   } finally {
     packageLoading.value = false
   }
@@ -2036,13 +2114,15 @@ async function getDesignChanges() {
   if (!showOutsourcePackage.value) {
     designChangeList.value = []
     designChangeLoaded.value = false
+    persistDetailState()
     return
   }
   designChangeLoading.value = true
   try {
-    const res = await getProjectDesignChanges(projectId)
+    const res = await getProjectDesignChanges(projectId.value)
     designChangeList.value = (res?.data ?? []).map(item => normalizeDesignChange(item))
     designChangeLoaded.value = true
+    persistDetailState()
   } finally {
     designChangeLoading.value = false
   }
@@ -2051,12 +2131,14 @@ async function getDesignChanges() {
 async function getDelayAgreements() {
   if (!showOutsourcePackage.value) {
     delayAgreementList.value = []
+    persistDetailState()
     return
   }
   delayAgreementLoading.value = true
   try {
-    const res = await getProjectDelayAgreements(projectId)
+    const res = await getProjectDelayAgreements(projectId.value)
     delayAgreementList.value = (res?.data ?? []).map(item => normalizeDelayAgreement(item))
+    persistDetailState()
   } finally {
     delayAgreementLoading.value = false
   }
@@ -2065,12 +2147,14 @@ async function getDelayAgreements() {
 async function getQualityAgreements() {
   if (!showOutsourcePackage.value) {
     qualityAgreementList.value = []
+    persistDetailState()
     return
   }
   qualityAgreementLoading.value = true
   try {
-    const res = await getProjectQualityAgreements(projectId)
+    const res = await getProjectQualityAgreements(projectId.value)
     qualityAgreementList.value = (res?.data ?? []).map(item => normalizeQualityAgreement(item))
+    persistDetailState()
   } finally {
     qualityAgreementLoading.value = false
   }
@@ -2087,7 +2171,7 @@ async function handleMoldUpdate(row) {
     ...newMoldForm(),
     ...normalizeMold(row),
     ...normalizeMold(dataOf(res)),
-    projectId,
+    projectId: projectId.value,
     projectNo: project.value.projectNo || row.projectNo,
   }
   moldDialogOpen.value = true
@@ -2135,7 +2219,7 @@ function handleUpdateNode(row) {
   nodeForm.value = {
     ...newNodeForm(),
     ...row,
-    projectId,
+    projectId: projectId.value,
   }
   nodeDialogTitle.value = '修改项目节点'
   nodeDialogOpen.value = true
@@ -2169,7 +2253,7 @@ function handleOpenPackageDialog() {
   packageForm.value = {
     ...newPackageForm(),
     ...packageRecord.value,
-    projectId,
+    projectId: projectId.value,
     projectNo: project.value.projectNo,
     projectName: project.value.projectName,
     contractNo: packageRecord.value.contractNo || project.value.contractNo,
@@ -2182,7 +2266,7 @@ async function submitPackageForm() {
   await packageFormRef.value?.validate()
   packageSaving.value = true
   try {
-    await updateProjectOutsourcePackage(projectId, buildPackagePayload())
+    await updateProjectOutsourcePackage(projectId.value, buildPackagePayload())
     ElMessage.success('保存成功')
     packageDialogOpen.value = false
     await getPackageDetail()
@@ -2203,7 +2287,7 @@ async function submitDesignChangeForm() {
   await designChangeFormRef.value?.validate()
   designChangeSaving.value = true
   try {
-    await addProjectDesignChange(projectId, designChangeForm.value)
+    await addProjectDesignChange(projectId.value, designChangeForm.value)
     ElMessage.success('新增成功')
     designChangeDialogOpen.value = false
     await getDesignChanges()
@@ -2253,10 +2337,10 @@ async function submitDelayAgreementForm() {
   try {
     const payload = { ...delayAgreementForm.value }
     if (payload.id) {
-      await updateProjectDelayAgreement(projectId, payload)
+      await updateProjectDelayAgreement(projectId.value, payload)
       ElMessage.success('修改成功')
     } else {
-      await addProjectDelayAgreement(projectId, payload)
+      await addProjectDelayAgreement(projectId.value, payload)
       ElMessage.success('新增成功')
     }
     delayAgreementDialogOpen.value = false
@@ -2281,10 +2365,10 @@ async function submitQualityAgreementForm() {
   try {
     const payload = { ...qualityAgreementForm.value }
     if (payload.id) {
-      await updateProjectQualityAgreement(projectId, payload)
+      await updateProjectQualityAgreement(projectId.value, payload)
       ElMessage.success('修改成功')
     } else {
-      await addProjectQualityAgreement(projectId, payload)
+      await addProjectQualityAgreement(projectId.value, payload)
       ElMessage.success('新增成功')
     }
     qualityAgreementDialogOpen.value = false
@@ -2303,7 +2387,7 @@ function handleOpenProjectRepairList() {
     path: '/abnormal/repair',
     query: {
       from: 'projectDetail',
-      projectId: String(projectId),
+      projectId: String(projectId.value),
       t: String(Date.now()),
     },
   })
@@ -2394,7 +2478,7 @@ function handleOpenMoldRepair(row) {
     query: {
       from: 'projectDetail',
       moldId: String(row.id),
-      projectId: String(projectId),
+      projectId: String(projectId.value),
       t: String(Date.now()),
     },
   })
@@ -2735,9 +2819,40 @@ function datetimeText(value) {
   return parseTime(date, '{y}-{m}-{d} {h}:{i}:{s}') || '-'
 }
 
-onMounted(async () => {
+async function loadProjectPageData() {
   await Promise.all([getProjectDetail(), getMolds(), getMoldAmounts(), getProjectNodes(), getProgress()])
+}
+
+onMounted(async () => {
+  const restored = restoreDetailState(projectId.value)
+  syncActiveTabFromRoute()
+  if (!restored) {
+    await loadProjectPageData()
+  }
 })
+
+watch(
+  () => route.params.projectId,
+  async (currentProjectId, previousProjectId) => {
+    if (!currentProjectId || currentProjectId === previousProjectId) {
+      return
+    }
+    const restored = restoreDetailState(Number(currentProjectId))
+    syncActiveTabFromRoute()
+    if (!restored) {
+      await loadProjectPageData()
+    }
+  }
+)
+
+watch(
+  () => route.query.tab,
+  () => {
+    syncActiveTabFromRoute()
+    persistDetailState()
+  },
+  { immediate: true }
+)
 </script>
 
 <style scoped>
