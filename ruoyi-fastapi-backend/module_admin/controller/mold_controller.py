@@ -11,8 +11,10 @@ from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
+from module_admin.entity.vo.mold_import_task_vo import MoldImportTaskLaunchResultModel, MoldImportTaskProgressModel
 from module_admin.entity.vo.mold_vo import DeleteMoldModel, MoldAmountModel, MoldModel, MoldPageQueryModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.service.mold_import_task_service import MoldImportTaskService
 from module_admin.service.mold_service import MoldService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
@@ -61,7 +63,7 @@ async def add_system_mold(
 @mold_controller.post(
     '/import-zip',
     summary='模具ZIP批次导入接口',
-    response_model=DynamicResponseModel,
+    response_model=DataResponseModel[MoldImportTaskLaunchResultModel],
     dependencies=[UserInterfaceAuthDependency('system:mold:add')],
 )
 @Log(title='模具管理', business_type=BusinessType.IMPORT)
@@ -79,12 +81,75 @@ async def import_system_mold_zip(
             current_user.user.user_id,
             project_id=project_id,
         )
-        logger.info(f'用户 {current_user.user.user_name} 导入模具 ZIP 成功')
-        return ResponseUtil.success(data=result, msg='导入成功')
+        logger.info(f'用户 {current_user.user.user_name} 创建模具导入任务成功')
+        return ResponseUtil.success(data=result, msg='导入任务已创建')
     except Exception as e:
         await query_db.rollback()
-        logger.error(f'导入模具 ZIP 失败: {e}')
+        logger.error(f'创建模具导入任务失败: {e}')
         return ResponseUtil.error(msg=f'导入失败: {str(e)}')
+
+
+@mold_controller.get(
+    '/import-task/{task_id}',
+    summary='查询模具导入任务进度接口',
+    response_model=DataResponseModel[MoldImportTaskProgressModel],
+    dependencies=[UserInterfaceAuthDependency('system:mold:query')],
+)
+async def get_system_mold_import_task(
+    request: Request,
+    task_id: Annotated[str, Path(description='导入任务ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await MoldImportTaskService.get_import_task_progress_services(query_db, task_id)
+    if result is None:
+        return ResponseUtil.error(msg='导入任务不存在')
+    return ResponseUtil.success(data=result.model_dump(by_alias=True))
+
+
+@mold_controller.post(
+    '/{mold_id}/recheck',
+    summary='发起模具重校验接口',
+    response_model=DataResponseModel[MoldImportTaskLaunchResultModel],
+    dependencies=[UserInterfaceAuthDependency('system:mold:edit')],
+)
+@Log(title='模具管理', business_type=BusinessType.UPDATE)
+async def recheck_system_mold(
+    request: Request,
+    mold_id: Annotated[int, Path(description='模具ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    try:
+        result = await MoldImportTaskService.launch_mold_recheck_services(query_db, mold_id, current_user.user.user_id)
+        logger.info(f'用户 {current_user.user.user_name} 发起模具重校验成功 mold_id={mold_id}')
+        return ResponseUtil.success(data=result, msg='模具重校验任务已创建')
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'发起模具重校验失败 mold_id={mold_id}: {e}')
+        return ResponseUtil.error(msg=f'发起重校验失败: {str(e)}')
+
+
+@mold_controller.post(
+    '/import-task/{task_id}/retry',
+    summary='重试模具导入任务接口',
+    response_model=DataResponseModel[MoldImportTaskLaunchResultModel],
+    dependencies=[UserInterfaceAuthDependency('system:mold:edit')],
+)
+@Log(title='模具管理', business_type=BusinessType.UPDATE)
+async def retry_system_mold_import_task(
+    request: Request,
+    task_id: Annotated[str, Path(description='导入任务ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    try:
+        result = await MoldImportTaskService.retry_import_task_services(query_db, task_id, current_user.user.user_id)
+        logger.info(f'用户 {current_user.user.user_name} 重试模具导入任务成功 task_id={task_id}')
+        return ResponseUtil.success(data=result, msg='导入任务重试已创建')
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'重试模具导入任务失败 task_id={task_id}: {e}')
+        return ResponseUtil.error(msg=f'重试导入任务失败: {str(e)}')
 
 
 @mold_controller.put(

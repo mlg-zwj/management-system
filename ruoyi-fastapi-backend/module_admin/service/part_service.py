@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -17,6 +18,7 @@ from exceptions.exception import ServiceException
 from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
+from module_admin.dao.mold_import_task_dao import MoldImportTaskDao
 from module_admin.dao.operation_dao import OperationDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.dao.part_nc_requirement_dao import PartNcRequirementDao
@@ -116,8 +118,7 @@ class PartService:
     async def get_part_list_services(
         cls, db: AsyncSession, query_object: PartPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PartModel]:
-        result = await PartDao.get_part_list(db, query_object, is_page)
-        return await cls._decorate_part_collection_runtime_status(db, result)
+        return await PartDao.get_part_list(db, query_object, is_page)
 
     @classmethod
     async def add_part_services(cls, db: AsyncSession, part: PartModel) -> None:
@@ -152,8 +153,97 @@ class PartService:
             return None
         part_dict = {**part.__dict__}
         part_dict.pop('_sa_instance_state', None)
-        part_dict['status'] = await cls.resolve_runtime_part_status(db, part_dict)
         return part_dict
+
+    @classmethod
+    async def recheck_part_services(cls, db: AsyncSession, part_id: int, current_user_id: int) -> dict[str, Any]:
+        part = await PartDao.get_part_by_id(db, part_id)
+        if not part:
+            raise ServiceException('关联零件不存在')
+        mold_id = cls._parse_int(getattr(part, 'mold_id', None))
+        if mold_id is None:
+            raise ServiceException('当前零件未关联模具，无法重校验')
+
+        mold = await MoldDao.get_mold_by_id(db, mold_id)
+        if not mold:
+            raise ServiceException('关联模具不存在，无法重校验')
+
+        latest_task = None
+        preferred_task_id = str(getattr(mold, 'last_import_task_id', '') or '').strip()
+        if preferred_task_id:
+            latest_task = await MoldImportTaskDao.get_task_by_task_id(db, preferred_task_id)
+        if latest_task is None:
+            latest_task = await MoldImportTaskDao.get_latest_task_by_mold_id(db, mold_id)
+        if latest_task is None:
+            raise ServiceException('未找到可复用的导入工作区')
+
+        from module_admin.service.mold_service import MoldService
+        from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
+
+        workspace_root = Path(str(getattr(latest_task, 'workspace_root', '') or '')).resolve()
+        if not workspace_root.exists():
+            raise ServiceException('导入工作区不存在，无法重校验')
+        json_root = MoldService._resolve_json_root(workspace_root)
+        if json_root is None or not json_root.exists():
+            raise ServiceException('导入工作区缺少 JSON 目录，无法重校验')
+
+        target_part_no = str(getattr(part, 'part_no', '') or '').strip()
+        target_json_file = None
+        for json_file in MoldService._collect_json_files(json_root):
+            candidate_part_no, _ = cls._parse_json_filename(json_file.name)
+            if candidate_part_no == target_part_no:
+                target_json_file = json_file
+                break
+        if target_json_file is None:
+            raise ServiceException(f'未找到零件[{target_part_no}]对应的 JSON 文件')
+
+        sheet_root = workspace_root / '07_Output' / 'Engineering_Sheets'
+        nc_root = workspace_root / '07_Output' / 'NC_Code'
+        program_sheet_lookup_index = ProgramSheetCheckService.build_file_lookup_index(sheet_root, '*.xlsx', '*.xlsm')
+        program_nc_directory_index = ProgramSheetCheckService.build_directory_lookup_index(nc_root)
+        program_nc_program_lookup_cache: dict[str, dict[str, str]] = {}
+
+        await PartDao.edit_part_dao(
+            db,
+            {
+                'id': getattr(part, 'id', None),
+                'import_status': 'enriching',
+                'last_import_error': None,
+                'last_import_task_id': getattr(latest_task, 'task_id', None),
+                'last_verified_at': datetime.now(),
+                'updated_by': current_user_id,
+            },
+        )
+        await db.commit()
+
+        try:
+            return await cls.import_part_json_bytes_services(
+                db,
+                filename=target_json_file.name,
+                contents=target_json_file.read_bytes(),
+                current_user_id=current_user_id,
+                program_sheet_root=str(sheet_root) if sheet_root.exists() else None,
+                program_nc_root=str(nc_root) if nc_root.exists() else None,
+                program_sheet_lookup_index=program_sheet_lookup_index,
+                program_nc_directory_index=program_nc_directory_index,
+                program_nc_program_lookup_cache=program_nc_program_lookup_cache,
+                import_task_id=getattr(latest_task, 'task_id', None),
+            )
+        except Exception as exc:
+            await db.rollback()
+            await PartDao.edit_part_dao(
+                db,
+                {
+                    'id': getattr(part, 'id', None),
+                    'import_status': 'failed',
+                    'last_import_error': str(exc)[:500],
+                    'last_import_task_id': getattr(latest_task, 'task_id', None),
+                    'last_verified_at': datetime.now(),
+                    'updated_by': current_user_id,
+                },
+            )
+            await db.commit()
+            raise
 
     @classmethod
     async def get_part_process_operations_services(
@@ -411,6 +501,7 @@ class PartService:
         program_sheet_lookup_index: dict[str, list[str]] | None = None,
         program_nc_directory_index: dict[str, list[str]] | None = None,
         program_nc_program_lookup_cache: dict[str, dict[str, str]] | None = None,
+        import_task_id: str | None = None,
     ) -> dict[str, Any]:
         if not str(filename or '').lower().endswith('.json'):
             raise ServiceException('仅支持导入 JSON 文件')
@@ -541,6 +632,10 @@ class PartService:
                     'weight': resolved_weight,
                     'quantity': resolved_quantity,
                     'status': getattr(existed_part, 'status', None) or 'pending',
+                    'import_status': 'ready',
+                    'last_import_task_id': import_task_id,
+                    'last_import_error': None,
+                    'last_verified_at': datetime.now(),
                     'is_deleted': 0,
                     'updated_by': current_user_id,
                 },
@@ -565,6 +660,10 @@ class PartService:
                 weight=resolved_weight,
                 quantity=resolved_quantity,
                 status='pending',
+                importStatus='ready',
+                lastImportTaskId=import_task_id,
+                lastImportError=None,
+                lastVerifiedAt=datetime.now(),
                 createdBy=current_user_id,
             )
             await cls.validate_part_uniqueness(db, part_model)
@@ -588,6 +687,102 @@ class PartService:
             'externalMaterial': external_material,
             'externalQuantity': external_quantity,
             'externalHeatTreatment': cls._clean(external_hours_result.heat_treatment),
+        }
+
+    @classmethod
+    async def import_part_json_skeleton_bytes_services(
+        cls,
+        db: AsyncSession,
+        *,
+        filename: str | None,
+        contents: bytes,
+        current_user_id: int,
+        import_task_id: str | None = None,
+    ) -> dict[str, Any]:
+        if not str(filename or '').lower().endswith('.json'):
+            raise ServiceException('浠呮敮鎸佸鍏?JSON 鏂囦欢')
+        if not contents:
+            raise ServiceException('JSON 鏂囦欢鍐呭涓虹┖')
+
+        try:
+            payload = json.loads(contents.decode('utf-8-sig'))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ServiceException('JSON 鏂囦欢鏍煎紡涓嶆纭紝璇锋鏌ョ紪鐮佸拰鍐呭') from exc
+
+        part_no, import_mold_no = cls._parse_json_filename(filename)
+        mold = await cls._resolve_mold_by_import_no(db, import_mold_no)
+        volume_data = ((payload.get('batch_meta') or {}).get('volume_data') or {})
+        length = cls._parse_decimal(volume_data.get('length_mm'))
+        width = cls._parse_decimal(volume_data.get('width_mm'))
+        height = cls._parse_decimal(volume_data.get('height_mm'))
+        dimension = cls._build_dimension(length, width, height)
+        resolved_part_name = cls._resolve_json_part_name(filename, payload, part_no)
+        existed_part = await PartDao.get_part_by_mold_and_part_no(
+            db,
+            getattr(mold, 'id', None),
+            part_no,
+            include_deleted=True,
+        )
+
+        result_action = 'created'
+        if existed_part:
+            resolved_length = cls._select_first_decimal(length, getattr(existed_part, 'length', None))
+            resolved_width = cls._select_first_decimal(width, getattr(existed_part, 'width', None))
+            resolved_height = cls._select_first_decimal(height, getattr(existed_part, 'height', None))
+            await PartDao.edit_part_dao(
+                db,
+                {
+                    'id': getattr(existed_part, 'id', None),
+                    'mold_id': getattr(mold, 'id', None),
+                    'mold_no': getattr(mold, 'mold_no', None),
+                    'part_no': part_no,
+                    'part_name': resolved_part_name,
+                    'length': resolved_length,
+                    'width': resolved_width,
+                    'height': resolved_height,
+                    'dimension': cls._build_dimension(resolved_length, resolved_width, resolved_height)
+                    or getattr(existed_part, 'dimension', None),
+                    'material': getattr(existed_part, 'material', None),
+                    'quantity': cls._select_first_positive_int(getattr(existed_part, 'quantity', None)) or 1,
+                    'status': getattr(existed_part, 'status', None) or 'pending',
+                    'import_status': 'skeleton_only',
+                    'last_import_task_id': import_task_id,
+                    'last_import_error': None,
+                    'is_deleted': 0,
+                    'updated_by': current_user_id,
+                },
+            )
+            part_id = int(getattr(existed_part, 'id', 0) or 0)
+            result_action = 'updated'
+        else:
+            part_model = PartModel(
+                moldId=getattr(mold, 'id', None),
+                moldNo=getattr(mold, 'mold_no', None),
+                partNo=part_no,
+                partName=resolved_part_name,
+                length=length,
+                width=width,
+                height=height,
+                dimension=dimension,
+                quantity=1,
+                status='pending',
+                importStatus='skeleton_only',
+                lastImportTaskId=import_task_id,
+                lastImportError=None,
+                createdBy=current_user_id,
+            )
+            await cls.validate_part_uniqueness(db, part_model)
+            db_part = await PartDao.add_part_dao(db, part_model)
+            part_id = int(getattr(db_part, 'id', 0) or 0)
+
+        return {
+            'action': result_action,
+            'partId': part_id,
+            'partNo': part_no,
+            'partName': resolved_part_name,
+            'moldId': int(getattr(mold, 'id', 0) or 0),
+            'moldNo': str(getattr(mold, 'mold_no', '') or ''),
+            'importStatus': 'skeleton_only',
         }
 
     @classmethod

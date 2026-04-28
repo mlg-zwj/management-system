@@ -36,8 +36,10 @@ config_database_stub = types.ModuleType("config.database")
 config_database_stub.Base = _TestBase
 sys.modules["config.database"] = config_database_stub
 
+from module_admin.service.external_hours_lookup_service import ExternalHoursLookupService
+from module_admin.dao.part_dao import PartDao
 from module_admin.service.part_service import PartService
-from module_admin.service.program_sheet_check_service import ProgramSheetWorkbookSummary
+from module_admin.service.program_sheet_check_service import ProgramSheetCheckService, ProgramSheetWorkbookSummary
 
 
 class _FakeDb:
@@ -75,11 +77,11 @@ class PartServiceImportContextTestCase(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(PartService, '_parse_json_filename', return_value=('DIE-07', 'M250238-P7')),
             patch.object(PartService, '_resolve_mold_by_import_no', AsyncMock(return_value=mold)),
-            patch('module_admin.service.part_service.ExternalHoursLookupService.get_part_operation_hours', AsyncMock(return_value=external_lookup_result)),
-            patch('module_admin.service.part_service.ProgramSheetCheckService.get_workbook_summary', MagicMock(return_value=workbook_summary)) as get_workbook_summary,
+            patch.object(ExternalHoursLookupService, 'get_part_operation_hours', AsyncMock(return_value=external_lookup_result)),
+            patch.object(ProgramSheetCheckService, 'get_workbook_summary', MagicMock(return_value=workbook_summary)) as get_workbook_summary,
             patch.object(PartService, '_get_or_create_process_by_json_route', AsyncMock(return_value=(process, False, []))),
-            patch('module_admin.service.part_service.PartDao.get_part_by_mold_and_part_no', AsyncMock(return_value=None)),
-            patch('module_admin.service.part_service.PartDao.add_part_dao', AsyncMock(return_value=created_part)),
+            patch.object(PartDao, 'get_part_by_mold_and_part_no', AsyncMock(return_value=None)),
+            patch.object(PartDao, 'add_part_dao', AsyncMock(return_value=created_part)),
             patch.object(PartService, 'validate_part_uniqueness', AsyncMock()),
         ):
             await PartService.import_part_json_bytes_services(

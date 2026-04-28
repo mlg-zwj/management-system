@@ -57,7 +57,10 @@
         <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:mold:add']">新增</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="warning" plain icon="Upload" @click="handleOpenImport" v-hasPermi="['system:mold:add']">ZIP导入</el-button>
+          <el-button type="warning" plain icon="Upload" @click="handleOpenImport" v-hasPermi="['system:mold:add']">ZIP导入</el-button>
+      </el-col>
+      <el-col v-if="hasActiveImportTask" :span="2">
+        <el-button type="warning" plain icon="Clock" @click="reopenImportProgress">查看导入进度</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['system:mold:edit']">修改</el-button>
@@ -89,7 +92,8 @@
       <el-table-column label="数量" align="center" prop="quantity" min-width="58" />
       <el-table-column class-name="mold-status-column" label="状态" align="center" prop="status" min-width="84">
         <template #default="scope">
-          <el-tag v-if="scope.row.status == null || scope.row.status === '' || scope.row.status === 'designing' || scope.row.status === '0' || scope.row.status === 0 || scope.row.status === '设计中'" type="primary">设计中</el-tag>
+          <el-tag v-if="scope.row.importStatus && scope.row.importStatus !== 'completed'" :type="importStatusTag(scope.row.importStatus)">{{ importStatusLabel(scope.row.importStatus) }}</el-tag>
+          <el-tag v-else-if="scope.row.status == null || scope.row.status === '' || scope.row.status === 'designing' || scope.row.status === '0' || scope.row.status === 0 || scope.row.status === '设计中'" type="primary">设计中</el-tag>
           <el-tag v-else-if="scope.row.status === 'machining' || scope.row.status === '1' || scope.row.status === 1 || scope.row.status === '加工中'" type="warning">加工中</el-tag>
           <el-tag v-else-if="scope.row.status === 'assembling' || scope.row.status === '2' || scope.row.status === 2 || scope.row.status === '组装中'" type="info">组装中</el-tag>
           <el-tag v-else-if="scope.row.status === 'completed' || scope.row.status === '3' || scope.row.status === 3 || scope.row.status === '已完成'" type="success">已完成</el-tag>
@@ -340,17 +344,67 @@
       </template>
     </el-dialog>
 
+    <el-dialog title="导入进度" v-model="importProgressOpen" width="520px" append-to-body @close="handleImportProgressClose">
+      <div class="import-progress-panel">
+        <div class="import-progress-panel__header">
+          <div class="import-progress-panel__title">{{ importProgressData.moldNo || '-' }}</div>
+          <el-tag :type="importProgressTagType(importProgressData.status)">{{ importProgressStatusLabel(importProgressData.status) }}</el-tag>
+        </div>
+        <el-progress :percentage="importProgressPercent" :format="formatImportProgressPercent" :status="importProgressBarStatus" :stroke-width="16" />
+        <div class="import-progress-panel__meta">
+          <div class="import-progress-panel__item">
+            <span class="import-progress-panel__label">当前阶段</span>
+            <span class="import-progress-panel__value">{{ importProgressStageLabel(importProgressData.currentStage || importProgressData.status) }}</span>
+          </div>
+          <div class="import-progress-panel__item">
+            <span class="import-progress-panel__label">当前零件</span>
+            <span class="import-progress-panel__value">{{ importProgressData.currentPartNo || '-' }}</span>
+          </div>
+          <div class="import-progress-panel__item">
+            <span class="import-progress-panel__label">骨架落库</span>
+            <span class="import-progress-panel__value">{{ importProgressData.skeletonCreatedCount || 0 }}/{{ importProgressData.totalJsonFiles || 0 }}</span>
+          </div>
+          <div class="import-progress-panel__item">
+            <span class="import-progress-panel__label">已补齐</span>
+            <span class="import-progress-panel__value">{{ importProgressData.successPartCount || 0 }}/{{ importProgressData.totalJsonFiles || 0 }}</span>
+          </div>
+          <div class="import-progress-panel__item">
+            <span class="import-progress-panel__label">失败数</span>
+            <span class="import-progress-panel__value import-progress-panel__value--danger">{{ importProgressData.failedPartCount || 0 }}</span>
+          </div>
+        </div>
+        <el-alert
+          v-if="importProgressData.errorSummary"
+          :title="importProgressData.errorSummary"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="handleImportProgressClose">关闭</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
 <script setup name="Mold">
-import { computed, getCurrentInstance, onMounted, ref, reactive, toRefs } from "vue";
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref, toRefs, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addMold, delMold, getMold, importMoldZip, listMold, updateMold } from "@/api/system/mold";
+import { addMold, delMold, getMold, getMoldImportTask, importMoldZip, listMold, updateMold } from "@/api/system/mold";
 import { listProject } from "@/api/system/project";
 import { parseTime } from "@/utils/ruoyi";
 import { loadViewState, saveViewState } from "@/utils/viewStateCache";
+import {
+  getImportProgressPercent as resolveImportProgressPercent,
+  getImportProgressPollInterval,
+  getImportProgressStageLabel,
+  normalizeImportProgressTask,
+} from "./importProgress";
 
 const VIEW_CACHE_KEY = "system:mold:index";
 const VIEW_CACHE_TTL = 2 * 60 * 1000;
@@ -361,6 +415,7 @@ const moldList = ref([]);
 const projectOptions = ref([]);
 const open = ref(false);
 const importOpen = ref(false);
+const importProgressOpen = ref(false);
 const loading = ref(false);
 const importLoading = ref(false);
 const showSearch = ref(true);
@@ -383,6 +438,11 @@ const importForm = ref(newImportForm());
 const importRawFile = ref(null);
 const importFileName = ref("");
 const importFileList = ref([]);
+const importProgressTimer = ref(null);
+const importProgressAnimationTimer = ref(null);
+const importProgressData = ref(newImportProgress());
+const importProgressDisplayPercent = ref(0);
+const IMPORT_TASK_STORAGE_KEY = "system:mold:active-import-task";
 
 const statusOptions = [
   { label: "设计中", value: "designing" },
@@ -457,6 +517,48 @@ function newImportForm() {
     projectId: undefined,
   };
 }
+function newImportProgress() {
+  return {
+    taskId: "",
+    moldId: undefined,
+    moldNo: "",
+    status: "",
+    currentStage: "pending",
+    currentPartNo: "",
+    totalJsonFiles: 0,
+    skeletonCreatedCount: 0,
+    processedPartCount: 0,
+    successPartCount: 0,
+    failedPartCount: 0,
+    errorSummary: "",
+  };
+}
+function persistActiveImportTask(task) {
+  try {
+    const normalizedTask = normalizeImportProgressTask(task);
+    if (!normalizedTask.taskId) {
+      localStorage.removeItem(IMPORT_TASK_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(IMPORT_TASK_STORAGE_KEY, JSON.stringify(normalizedTask));
+  } catch (_) {}
+}
+
+function loadActiveImportTask() {
+  try {
+    const raw = localStorage.getItem(IMPORT_TASK_STORAGE_KEY);
+    if (!raw) return null;
+    return normalizeImportProgressTask(JSON.parse(raw));
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearActiveImportTask() {
+  try {
+    localStorage.removeItem(IMPORT_TASK_STORAGE_KEY);
+  } catch (_) {}
+}
 /** 查询模具列表 */
 // function getList() {
 //   loading.value = true;
@@ -492,15 +594,20 @@ function persistViewState() {
   });
 }
 
-async function getList() {
-  loading.value = true;
+async function getList(options = {}) {
+  const { silent = false } = options;
+  if (!silent) {
+    loading.value = true;
+  }
   try {
     const res = await listMold(queryParams.value);
     moldList.value = res?.rows ?? [];
     total.value = res?.total ?? 0;
     persistViewState();
   } finally {
-    loading.value = false;
+    if (!silent) {
+      loading.value = false;
+    }
   }
 }
 
@@ -904,6 +1011,166 @@ function cancelImport() {
   resetImportForm();
 }
 
+function clearImportProgressTimer() {
+  if (importProgressTimer.value) {
+    clearTimeout(importProgressTimer.value);
+    importProgressTimer.value = null;
+  }
+}
+
+function clearImportProgressAnimationTimer() {
+  if (importProgressAnimationTimer.value) {
+    clearInterval(importProgressAnimationTimer.value);
+    importProgressAnimationTimer.value = null;
+  }
+}
+
+function handleImportProgressClose() {
+  clearImportProgressAnimationTimer();
+  importProgressOpen.value = false;
+}
+
+function isImportTaskFinished(status) {
+  return ["completed", "partial_failed", "failed"].includes(String(status || ""));
+}
+
+function importProgressStatusLabel(status) {
+  return {
+    part_enriching: "零件补齐中",
+    requirement_syncing: "共料同步中",
+    completed: "导入完成",
+    partial_failed: "部分失败",
+    failed: "导入失败",
+    pending: "等待执行",
+  }[String(status || "")] || "处理中";
+}
+
+function importProgressStageLabel(stage) {
+  return getImportProgressStageLabel(stage);
+}
+
+function importProgressTagType(status) {
+  return {
+    completed: "success",
+    partial_failed: "warning",
+    failed: "danger",
+    requirement_syncing: "warning",
+    part_enriching: "primary",
+    pending: "info",
+  }[String(status || "")] || "info";
+}
+
+const targetImportProgressPercent = computed(() => {
+  return resolveImportProgressPercent(importProgressData.value);
+});
+
+const importProgressPercent = computed(() => importProgressDisplayPercent.value);
+
+function syncImportProgressPercent(target, options = {}) {
+  const { immediate = false } = options;
+  const normalizedTarget = Math.min(100, Math.max(0, Number(target) || 0));
+  clearImportProgressAnimationTimer();
+
+  if (immediate || normalizedTarget <= importProgressDisplayPercent.value) {
+    importProgressDisplayPercent.value = normalizedTarget;
+    return;
+  }
+
+  importProgressAnimationTimer.value = setInterval(() => {
+    const current = importProgressDisplayPercent.value;
+    const delta = normalizedTarget - current;
+    if (delta <= 0.05) {
+      importProgressDisplayPercent.value = normalizedTarget;
+      clearImportProgressAnimationTimer();
+      return;
+    }
+
+    const step = Math.max(0.2, Math.min(1.2, delta / 8));
+    importProgressDisplayPercent.value = Math.min(
+      normalizedTarget,
+      Math.round((current + step) * 10) / 10,
+    );
+  }, 32);
+}
+
+function formatImportProgressPercent(percentage) {
+  if (percentage >= 100 || Number.isInteger(percentage)) {
+    return `${Math.round(percentage)}%`;
+  }
+  return `${percentage.toFixed(1)}%`;
+}
+
+const importProgressBarStatus = computed(() => {
+  const status = String(importProgressData.value.status || "");
+  if (status === "failed") return "exception";
+  if (status === "partial_failed") return "warning";
+  if (status === "completed") return "success";
+  return "";
+});
+
+function importStatusLabel(status) {
+  return {
+    part_enriching: "导入中",
+    requirement_syncing: "共料同步",
+    completed: "导入完成",
+    partial_failed: "部分失败",
+    failed: "导入失败",
+  }[String(status || "")] || status || "";
+}
+
+function importStatusTag(status) {
+  return {
+    part_enriching: "warning",
+    requirement_syncing: "warning",
+    completed: "success",
+    partial_failed: "danger",
+    failed: "danger",
+  }[String(status || "")] || "info";
+}
+
+async function pollImportProgress(taskId) {
+  try {
+    const response = await getMoldImportTask(taskId);
+    importProgressData.value = normalizeImportProgressTask(response?.data || newImportProgress());
+    persistActiveImportTask(importProgressData.value);
+    await getList({ silent: true });
+    if (isImportTaskFinished(importProgressData.value.status)) {
+      clearImportProgressTimer();
+      if (importProgressData.value.status === "completed") {
+        clearActiveImportTask();
+      }
+      return;
+    }
+    const pollInterval = getImportProgressPollInterval(importProgressData.value);
+    importProgressTimer.value = setTimeout(() => {
+      pollImportProgress(taskId);
+    }, pollInterval);
+  } catch (error) {
+    clearImportProgressTimer();
+    ElMessage.error(`获取导入进度失败：${error.message || "未知错误"}`);
+  }
+}
+
+function startImportProgressPolling(taskId) {
+  clearImportProgressTimer();
+  importProgressOpen.value = true;
+  pollImportProgress(taskId);
+}
+
+const hasActiveImportTask = computed(() => {
+  const taskId = importProgressData.value.taskId || loadActiveImportTask()?.taskId;
+  const status = importProgressData.value.status || loadActiveImportTask()?.status;
+  return Boolean(taskId) && !isImportTaskFinished(status);
+});
+
+function reopenImportProgress() {
+  importProgressOpen.value = true;
+  const taskId = importProgressData.value.taskId || loadActiveImportTask()?.taskId;
+  if (taskId) {
+    startImportProgressPolling(taskId);
+  }
+}
+
 function isZipFile(file) {
   const fileName = file?.name || "";
   return fileName.toLowerCase().endsWith(".zip");
@@ -942,13 +1209,19 @@ async function submitImport() {
   try {
     const response = await importMoldZip(importRawFile.value, importForm.value.projectId);
     const result = response?.data || {};
-    const moldActionLabel = result.moldAction === "updated" ? "更新" : "创建";
-    ElMessage.success(
-      `导入成功：已${moldActionLabel}模具 ${result.moldNo || "-"}，JSON ${result.totalJsonFiles || 0} 个，新增零件 ${result.createdPartCount || 0} 个，更新零件 ${result.updatedPartCount || 0} 个，失败 ${result.failedCount || 0} 个`
-    );
+    ElMessage.success(`导入任务已创建：${result.moldNo || "-"}，共 ${result.totalJsonFiles || 0} 个零件JSON`);
     importOpen.value = false;
     resetImportForm();
+    importProgressData.value = normalizeImportProgressTask({
+      ...newImportProgress(),
+      ...result,
+      currentStage: "pending",
+    });
+    persistActiveImportTask(importProgressData.value);
     await getList();
+    if (result.taskId) {
+      startImportProgressPolling(result.taskId);
+    }
   } catch (error) {
     ElMessage.error(`导入失败：${error.message || "未知错误"}`);
   } finally {
@@ -966,6 +1239,26 @@ onMounted(() => {
   if (!projectOptions.value.length) {
     loadProjectOptions();
   }
+  const activeTask = loadActiveImportTask();
+  if (activeTask?.taskId && !isImportTaskFinished(activeTask.status)) {
+    importProgressData.value = normalizeImportProgressTask({ ...newImportProgress(), ...activeTask });
+    startImportProgressPolling(activeTask.taskId);
+  }
+});
+
+watch(
+  targetImportProgressPercent,
+  (target, previous) => {
+    syncImportProgressPercent(target, {
+      immediate: previous === undefined || target < importProgressDisplayPercent.value,
+    });
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  clearImportProgressTimer();
+  clearImportProgressAnimationTimer();
 });
 </script>
 
@@ -1018,5 +1311,54 @@ onMounted(() => {
 .mold-table :deep(.mold-action-column .cell) {
   padding-left: 4px;
   padding-right: 4px;
+}
+
+.import-progress-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.import-progress-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.import-progress-panel__title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.import-progress-panel__meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.import-progress-panel__item {
+  padding: 12px;
+  border-radius: 10px;
+  background: #f7f9fc;
+  border: 1px solid #e7edf5;
+}
+
+.import-progress-panel__label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.import-progress-panel__value {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.import-progress-panel__value--danger {
+  color: #f56c6c;
 }
 </style>

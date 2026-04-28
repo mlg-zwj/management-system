@@ -17,6 +17,14 @@ export function getPart(partId) {
   })
 }
 
+// 重校验零件
+export function recheckPart(partId) {
+  return request({
+    url: '/system/part/' + partId + '/recheck',
+    method: 'post'
+  })
+}
+
 // 查询零件关联工序及程序单校验结果
 export function getPartProcessOperations(partId) {
   return request({

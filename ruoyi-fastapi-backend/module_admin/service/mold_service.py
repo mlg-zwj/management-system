@@ -14,13 +14,13 @@ from exceptions.exception import ServiceException
 from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
+from module_admin.dao.mold_import_task_dao import MoldImportTaskDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.dao.part_nc_requirement_dao import PartNcRequirementDao
 from module_admin.dao.process_dao import ProcessDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.vo.mold_vo import DeleteMoldModel, MoldAmountModel, MoldModel, MoldPageQueryModel
-from module_admin.service.material_requirement_service import MaterialRequirementService
 from module_admin.service.part_service import PartService
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
 
@@ -33,8 +33,7 @@ class MoldService:
     async def get_mold_list_services(
         cls, db: AsyncSession, query_object: MoldPageQueryModel, is_page: bool = False
     ) -> PageModel | list[MoldModel]:
-        result = await MoldDao.get_mold_list(db, query_object, is_page)
-        return await cls._decorate_mold_collection_runtime_status(db, result)
+        return await MoldDao.get_mold_list(db, query_object, is_page)
 
     @classmethod
     async def add_mold_services(cls, db: AsyncSession, mold: MoldModel) -> None:
@@ -62,6 +61,7 @@ class MoldService:
         if process_ids:
             await ProcessDao.delete_process_dao(db, process_ids)
 
+        await MoldImportTaskDao.delete_tasks_by_mold_ids(db, normalized_mold_ids)
         await MaterialRequirementDao.hard_delete_by_mold_ids(db, normalized_mold_ids)
         await PartDao.delete_parts_by_mold_ids_hard(db, normalized_mold_ids)
         await MoldDao.delete_mold_amounts_by_relation_ids(db, mold_ids=normalized_mold_ids)
@@ -107,8 +107,6 @@ class MoldService:
             ProgramSheetCheckService.clear_lookup_caches()
 
             json_root = cls._resolve_json_root(persisted_root)
-            sheet_root = persisted_root / '07_Output' / 'Engineering_Sheets'
-            nc_root = persisted_root / '07_Output' / 'NC_Code'
 
             if json_root is None or not json_root.exists():
                 raise ServiceException(cls._build_missing_json_root_message(persisted_root))
@@ -124,95 +122,57 @@ class MoldService:
             if not json_files:
                 raise ServiceException(f'{json_root.name} 目录下未找到 JSON 文件')
 
-            program_sheet_lookup_index = ProgramSheetCheckService.build_file_lookup_index(
-                sheet_root,
-                '*.xlsx',
-                '*.xlsm',
-            )
-            program_nc_directory_index = ProgramSheetCheckService.build_directory_lookup_index(nc_root)
-            program_nc_program_lookup_cache: dict[str, dict[str, str]] = {}
-
-            created_part_count = 0
-            updated_part_count = 0
-            failed_count = 0
-            part_results: list[dict] = []
+            skeleton_created_count = 0
 
             for json_file in json_files:
-                try:
-                    result = await PartService.import_part_json_bytes_services(
-                        db,
-                        filename=json_file.name,
-                        contents=json_file.read_bytes(),
-                        current_user_id=current_user_id,
-                        program_sheet_root=str(sheet_root) if sheet_root.exists() else None,
-                        program_nc_root=str(nc_root) if nc_root.exists() else None,
-                        program_sheet_lookup_index=program_sheet_lookup_index,
-                        program_nc_directory_index=program_nc_directory_index,
-                        program_nc_program_lookup_cache=program_nc_program_lookup_cache,
-                    )
-                    if result.get('action') == 'updated':
-                        updated_part_count += 1
-                    else:
-                        created_part_count += 1
-                    part_results.append(
-                        {
-                            'filename': json_file.name,
-                            'success': True,
-                            'action': result.get('action'),
-                            'partId': result.get('partId'),
-                            'partNo': result.get('partNo'),
-                            'partName': result.get('partName'),
-                            'processId': result.get('processId'),
-                            'processName': result.get('processName'),
-                            'processCreated': result.get('processCreated'),
-                            'createdOperations': result.get('createdOperations') or [],
-                        }
-                    )
-                except Exception as exc:
-                    await db.rollback()
-                    failed_count += 1
-                    part_results.append(
-                        {
-                            'filename': json_file.name,
-                            'success': False,
-                            'message': str(exc),
-                        }
-                    )
+                await PartService.import_part_json_skeleton_bytes_services(
+                    db,
+                    filename=json_file.name,
+                    contents=json_file.read_bytes(),
+                    current_user_id=current_user_id,
+                )
+                skeleton_created_count += 1
 
-            shared_requirement_sync = None
-            if mold_snapshot.get('id') and (created_part_count > 0 or updated_part_count > 0):
-                try:
-                    shared_requirement_sync = (
-                        await MaterialRequirementService.sync_shared_group_requirements_by_mold_services(
-                            db,
-                            int(mold_snapshot.get('id')),
-                            current_user_id,
-                        )
-                    ).model_dump(by_alias=True)
-                except Exception as exc:
-                    await db.rollback()
-                    shared_requirement_sync = {
-                        'moldId': mold_snapshot.get('id'),
-                        'moldNo': mold_snapshot.get('mold_no'),
+            from module_admin.service.mold_import_task_service import MoldImportTaskService
+
+            now = datetime.now()
+            await MoldDao.edit_mold_dao(
+                db,
+                {
+                    'id': mold_snapshot.get('id'),
+                    'import_status': 'part_enriching',
+                    'last_import_at': now,
+                },
+            )
+            task_model = await MoldImportTaskService.create_import_task_services(
+                db,
+                mold_id=int(mold_snapshot.get('id') or 0),
+                mold_no=str(mold_snapshot.get('mold_no') or mold_no),
+                zip_file_name=filename,
+                workspace_root=str(persisted_root),
+                total_json_files=len(json_files),
+                skeleton_created_count=skeleton_created_count,
+                current_user_id=current_user_id,
+            )
+            await MoldDao.edit_mold_dao(
+                db,
+                {
+                    'id': mold_snapshot.get('id'),
+                    'import_status': 'part_enriching',
+                    'last_import_task_id': task_model.task_id,
+                    'last_import_at': now,
+                },
+            )
+            await db.commit()
+            MoldImportTaskService.start_import_task(str(task_model.task_id))
+            return MoldImportTaskService.build_launch_result(task_model)
+            """
+
+            
                         'message': f'共料需求同步失败: {exc}',
                     }
 
-            return {
-                'moldId': mold_snapshot.get('id'),
-                'moldNo': mold_snapshot.get('mold_no'),
-                'moldName': mold_snapshot.get('mold_name'),
-                'moldAction': mold_action,
-                'workspaceRoot': str(persisted_root),
-                'jsonRoot': str(json_root),
-                'sheetRoot': str(sheet_root) if sheet_root.exists() else None,
-                'ncRoot': str(nc_root) if nc_root.exists() else None,
-                'totalJsonFiles': len(json_files),
-                'createdPartCount': created_part_count,
-                'updatedPartCount': updated_part_count,
-                'failedCount': failed_count,
-                'partResults': part_results,
-                'sharedRequirementSync': shared_requirement_sync,
-            }
+            """
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
 
@@ -248,7 +208,7 @@ class MoldService:
         mold = await MoldDao.get_mold_by_id(db, mold_id)
         if not mold:
             return None
-        return await cls._decorate_single_mold_runtime_status(db, mold)
+        return mold
 
     @classmethod
     async def get_mold_amount_services(cls, db: AsyncSession, mold_id: int) -> MoldAmountModel | None:

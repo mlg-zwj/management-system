@@ -61,6 +61,30 @@ export function importMoldZip(file, projectId) {
   })
 }
 
+// 查询模具导入任务进度
+export function getMoldImportTask(taskId) {
+  return request({
+    url: '/system/mold/import-task/' + taskId,
+    method: 'get'
+  })
+}
+
+// 发起模具重校验
+export function recheckMold(moldId) {
+  return request({
+    url: '/system/mold/' + moldId + '/recheck',
+    method: 'post'
+  })
+}
+
+// 重试模具导入任务
+export function retryMoldImportTask(taskId) {
+  return request({
+    url: '/system/mold/import-task/' + taskId + '/retry',
+    method: 'post'
+  })
+}
+
 // 查询模具金额信息
 export function getMoldAmount(moldId) {
   return request({
