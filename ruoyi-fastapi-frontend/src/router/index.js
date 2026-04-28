@@ -241,6 +241,20 @@ export const dynamicRoutes = [
         meta: { title: '生成工单工作台', activeMenu: '/production/workOrder' }
       }
     ]
+  },
+  {
+    path: '/purchase/split-workbench',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:workbench:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/splitWorkbench/index.vue'),
+        name: 'PurchaseSplitWorkbench',
+        meta: { title: '采购拆单工作区', activeMenu: '/purchase/workbench' }
+      }
+    ]
   }
 ]
 

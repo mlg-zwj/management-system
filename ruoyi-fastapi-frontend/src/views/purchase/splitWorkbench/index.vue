@@ -1,0 +1,838 @@
+<template>
+  <div class="purchase-workbench-page">
+    <section class="page-header">
+      <div>
+        <div class="page-eyebrow">采购拆单工作区</div>
+        <h1 class="page-title">待拆单处理</h1>
+        <p class="page-desc">
+          参考线上采购的简洁列表口径，先按单号看处理入口，再进入右侧抽屉完成拆单、调组和直接生成采购订单。
+        </p>
+      </div>
+      <div class="page-actions">
+        <el-button type="primary" icon="Refresh" :loading="loading" @click="loadPage">刷新</el-button>
+      </div>
+    </section>
+
+    <section class="metric-strip">
+      <article v-for="metric in summary.metrics" :key="metric.code" class="metric-tile">
+        <div class="metric-tile__title">{{ metric.title }}</div>
+        <div class="metric-tile__count">{{ metric.count }}</div>
+        <div class="metric-tile__desc">{{ metric.description || "-" }}</div>
+      </article>
+    </section>
+
+    <section class="list-card">
+      <div class="list-card__header">
+        <div>
+          <div class="list-card__title">待拆单列表</div>
+          <div class="list-card__desc">一行一个申请单元，先看全局，再进入拆单工作区。</div>
+        </div>
+      </div>
+
+      <el-table v-loading="rowsLoading" :data="splitRows" row-key="requestId" class="split-table">
+        <el-table-column prop="moldNo" label="模具号" min-width="120" />
+        <el-table-column prop="requestNo" label="申请单号" min-width="160" />
+        <el-table-column label="交货送达日期" min-width="160">
+          <template #default="{ row }">{{ parseTime(row.expectedDate, "{y}-{m}-{d}") || "-" }}</template>
+        </el-table-column>
+        <el-table-column prop="quantity" label="请购数量" min-width="100" />
+        <el-table-column prop="pendingDetailCount" label="待拆明细数" min-width="110" />
+        <el-table-column prop="supplierSummary" label="待确认供应商" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="splitStatusLabel" label="拆单状态" min-width="100">
+          <template #default="{ row }">
+            <el-tag type="warning">{{ row.splitStatusLabel }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" fixed="right" width="250">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openSplitDrawer(row)">拆单处理</el-button>
+            <el-button link type="primary" @click="openRequestDetail(row)">查看详情</el-button>
+            <el-button link type="primary" @click="openGeneratedOrders(row)">查看已生成订单</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-empty v-if="!rowsLoading && !splitRows.length" description="当前没有待拆单申请" :image-size="88" />
+    </section>
+
+    <el-drawer
+      v-model="splitDrawerOpen"
+      :title="drawerTitle"
+      size="74%"
+      destroy-on-close
+      class="split-drawer"
+      @closed="resetDrawerState"
+    >
+      <div v-loading="drawerLoading" class="split-drawer__body">
+        <template v-if="drawerData">
+          <section class="split-drawer__summary">
+            <div class="summary-item">
+              <span class="summary-item__label">申请单号</span>
+              <span class="summary-item__value">{{ drawerData.requestNo || "-" }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">待拆明细</span>
+              <span class="summary-item__value">{{ drawerData.pendingDetails.length }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">当前分组</span>
+              <span class="summary-item__value">{{ derivedGroups.length }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">已调整明细</span>
+              <span class="summary-item__value">{{ stagedAssignmentCount }}</span>
+            </div>
+          </section>
+
+          <section class="split-layout">
+            <div class="pane pane--left">
+              <div class="pane__header">
+                <div>
+                  <div class="pane__title">待拆明细</div>
+                  <div class="pane__desc">先勾选明细，再选择中栏目标分组。</div>
+                </div>
+                <el-input v-model="detailKeyword" clearable placeholder="筛选物料/模具/供应商" class="pane__search" />
+              </div>
+
+              <div class="pane__toolbar">
+                <el-button type="primary" plain :disabled="!selectedDetailIds.length || !activeGroupKey" @click="moveSelectedDetailsToActiveGroup">
+                  移入当前分组
+                </el-button>
+                <span class="pane__hint">已选 {{ selectedDetailIds.length }} 条</span>
+              </div>
+
+              <el-table
+                ref="detailTableRef"
+                :data="filteredPendingDetails"
+                row-key="requestDetailId"
+                height="560"
+                @selection-change="handleDetailSelectionChange"
+              >
+                <el-table-column type="selection" width="44" />
+                <el-table-column label="物料" min-width="180" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <div class="detail-primary">{{ row.materialName || "-" }}</div>
+                    <div class="detail-secondary">{{ row.materialNo || "-" }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="moldNo" label="模具" min-width="100" />
+                <el-table-column prop="supplierName" label="供应商" min-width="120" show-overflow-tooltip />
+                <el-table-column prop="remainingQuantity" label="剩余数量" min-width="90" />
+                <el-table-column label="当前分组" min-width="120">
+                  <template #default="{ row }">{{ getGroupLabelForDetail(row.requestDetailId) }}</template>
+                </el-table-column>
+              </el-table>
+            </div>
+
+            <div class="pane pane--middle">
+              <div class="pane__header">
+                <div>
+                  <div class="pane__title">分组结果</div>
+                  <div class="pane__desc">点击某组后，右栏会显示该组的子订单预览。</div>
+                </div>
+              </div>
+
+              <div class="group-list">
+                <button
+                  v-for="group in derivedGroups"
+                  :key="group.groupKey"
+                  type="button"
+                  class="group-card"
+                  :class="{ 'group-card--active': group.groupKey === activeGroupKey }"
+                  @click="activeGroupKey = group.groupKey"
+                >
+                  <div class="group-card__top">
+                    <span class="group-card__supplier">{{ group.supplierName || "-" }}</span>
+                    <span class="group-card__count">{{ group.detailIds.length }} 条</span>
+                  </div>
+                  <div class="group-card__meta">模具：{{ group.moldNo || "-" }}</div>
+                  <div class="group-card__meta">收货：{{ receiveModeLabel(group.receiveMode) }}</div>
+                  <div class="group-card__meta">数量：{{ group.totalQuantity }}</div>
+                  <div class="group-card__meta">金额：{{ formatMoney(group.totalAmount) }}</div>
+                </button>
+              </div>
+            </div>
+
+            <div class="pane pane--right">
+              <div class="pane__header">
+                <div>
+                  <div class="pane__title">子订单预览</div>
+                  <div class="pane__desc">确认后将直接生成采购订单，不再额外点下单。</div>
+                </div>
+              </div>
+
+              <template v-if="activeGroup">
+                <div class="preview-card">
+                  <div class="preview-card__row"><span>供应商</span><strong>{{ activeGroup.supplierName || "-" }}</strong></div>
+                  <div class="preview-card__row"><span>模具</span><strong>{{ activeGroup.moldNo || "-" }}</strong></div>
+                  <div class="preview-card__row"><span>收货方式</span><strong>{{ receiveModeLabel(activeGroup.receiveMode) }}</strong></div>
+                  <div class="preview-card__row"><span>明细数</span><strong>{{ activeGroup.detailIds.length }}</strong></div>
+                  <div class="preview-card__row"><span>总数量</span><strong>{{ activeGroup.totalQuantity }}</strong></div>
+                  <div class="preview-card__row"><span>总金额</span><strong>{{ formatMoney(activeGroup.totalAmount) }}</strong></div>
+                </div>
+
+                <div class="preview-list">
+                  <div class="preview-list__title">组内明细</div>
+                  <div v-for="detail in activeGroup.details" :key="detail.requestDetailId" class="preview-list__item">
+                    <div class="detail-primary">{{ detail.materialName || "-" }}</div>
+                    <div class="detail-secondary">{{ detail.materialNo || "-" }} / 剩余 {{ detail.remainingQuantity }}</div>
+                  </div>
+                </div>
+
+                <div class="preview-actions">
+                  <el-button type="primary" :loading="confirming" :disabled="!activeGroup.detailIds.length" @click="confirmSplitAndCreateOrders">
+                    确认拆单并生成采购订单
+                  </el-button>
+                </div>
+              </template>
+
+              <el-empty v-else description="请选择一个分组查看预览" :image-size="80" />
+            </div>
+          </section>
+        </template>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup name="PurchaseSplitWorkbench">
+import { computed, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { parseTime } from "@/utils/ruoyi";
+import {
+  confirmPurchaseWorkbenchSplit,
+  getPurchaseWorkbenchSplitDetail,
+  getPurchaseWorkbenchSummary,
+  listPurchaseWorkbenchSplitRows,
+} from "@/api/purchase/workbench";
+
+const route = useRoute();
+const router = useRouter();
+
+const loading = ref(false);
+const rowsLoading = ref(false);
+const drawerLoading = ref(false);
+const confirming = ref(false);
+const splitDrawerOpen = ref(false);
+const detailKeyword = ref("");
+const detailTableRef = ref();
+
+const summary = ref({
+  metrics: [],
+});
+const splitRows = ref([]);
+const drawerData = ref(null);
+const activeRow = ref(null);
+const activeGroupKey = ref("");
+const selectedDetailIds = ref([]);
+const stagedAssignments = ref({});
+const initialGroupMap = ref({});
+
+function normalizeMetric(item = {}) {
+  return {
+    code: item.code,
+    title: item.title,
+    count: Number(item.count || 0),
+    description: item.description,
+  };
+}
+
+function normalizeSummary(source = {}) {
+  return {
+    metrics: (source.metrics || []).map(item => normalizeMetric(item)),
+  };
+}
+
+function normalizeSplitRow(item = {}) {
+  return {
+    requestId: Number(item.requestId ?? item.request_id ?? 0),
+    requestNo: item.requestNo ?? item.request_no ?? "",
+    moldNo: item.moldNo ?? item.mold_no ?? "",
+    expectedDate: item.expectedDate ?? item.expected_date,
+    quantity: Number(item.quantity || 0),
+    pendingDetailCount: Number(item.pendingDetailCount ?? item.pending_detail_count ?? 0),
+    supplierSummary: item.supplierSummary ?? item.supplier_summary ?? "",
+    splitStatusLabel: item.splitStatusLabel ?? item.split_status_label ?? "待拆单",
+  };
+}
+
+function normalizePendingDetail(item = {}) {
+  return {
+    requestDetailId: Number(item.requestDetailId ?? item.request_detail_id ?? 0),
+    requestId: Number(item.requestId ?? item.request_id ?? 0),
+    requestNo: item.requestNo ?? item.request_no ?? "",
+    materialNo: item.materialNo ?? item.material_no ?? "",
+    materialName: item.materialName ?? item.material_name ?? "",
+    specification: item.specification ?? "",
+    supplierId: item.supplierId ?? item.supplier_id,
+    supplierName: item.supplierName ?? item.supplier_name ?? "",
+    moldId: item.moldId ?? item.mold_id,
+    moldNo: item.moldNo ?? item.mold_no ?? "",
+    receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
+    quantity: Number(item.quantity || 0),
+    orderedQuantity: Number(item.orderedQuantity ?? item.ordered_quantity ?? 0),
+    remainingQuantity: Number(item.remainingQuantity ?? item.remaining_quantity ?? 0),
+    totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0),
+  };
+}
+
+function normalizeGroup(item = {}) {
+  return {
+    groupKey: item.groupKey ?? item.group_key ?? "",
+    supplierId: Number(item.supplierId ?? item.supplier_id ?? 0),
+    supplierName: item.supplierName ?? item.supplier_name ?? "",
+    moldId: Number(item.moldId ?? item.mold_id ?? 0),
+    moldNo: item.moldNo ?? item.mold_no ?? "",
+    receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
+    detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
+    totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
+    totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0),
+    detailIds: (item.detailIds ?? item.detail_ids ?? []).map(value => Number(value)),
+  };
+}
+
+function normalizeDrawerData(source = {}) {
+  return {
+    requestId: Number(source.requestId ?? source.request_id ?? 0),
+    requestNo: source.requestNo ?? source.request_no ?? "",
+    pendingDetails: (source.pendingDetails ?? source.pending_details ?? []).map(item => normalizePendingDetail(item)),
+    groups: (source.groups || []).map(item => normalizeGroup(item)),
+  };
+}
+
+const drawerTitle = computed(() =>
+  activeRow.value?.requestNo ? `拆单处理 · ${activeRow.value.requestNo}` : "拆单处理"
+);
+
+const stagedAssignmentCount = computed(() => Object.keys(stagedAssignments.value).length);
+
+const filteredPendingDetails = computed(() => {
+  const keyword = detailKeyword.value.trim().toLowerCase();
+  const list = drawerData.value?.pendingDetails || [];
+  if (!keyword) {
+    return list;
+  }
+  return list.filter(item =>
+    [item.materialName, item.materialNo, item.moldNo, item.supplierName]
+      .filter(Boolean)
+      .some(text => String(text).toLowerCase().includes(keyword))
+  );
+});
+
+const derivedGroups = computed(() => {
+  const baseGroups = (drawerData.value?.groups || []).map(group => ({
+    ...group,
+    detailIds: [],
+    details: [],
+    totalQuantity: 0,
+    totalAmount: 0,
+  }));
+  const groupMap = new Map(baseGroups.map(group => [group.groupKey, group]));
+  const details = drawerData.value?.pendingDetails || [];
+  details.forEach(detail => {
+    const initialGroupKey = initialGroupMap.value[detail.requestDetailId];
+    const effectiveGroupKey = stagedAssignments.value[detail.requestDetailId] || initialGroupKey;
+    const group = groupMap.get(effectiveGroupKey);
+    if (!group) {
+      return;
+    }
+    group.detailIds.push(detail.requestDetailId);
+    group.details.push(detail);
+    group.totalQuantity = Number((group.totalQuantity + Number(detail.remainingQuantity || 0)).toFixed(3));
+    group.totalAmount = Number((group.totalAmount + Number(detail.totalAmount || 0)).toFixed(2));
+  });
+  return baseGroups;
+});
+
+const activeGroup = computed(() => derivedGroups.value.find(item => item.groupKey === activeGroupKey.value) || null);
+
+function formatMoney(value) {
+  return Number(value || 0).toFixed(2);
+}
+
+function receiveModeLabel(receiveMode) {
+  return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
+}
+
+function getGroupLabelForDetail(requestDetailId) {
+  const group = derivedGroups.value.find(item => item.detailIds.includes(requestDetailId));
+  if (!group) {
+    return "-";
+  }
+  return `${group.supplierName || "-"} / ${group.moldNo || "-"}`;
+}
+
+function handleDetailSelectionChange(rows) {
+  selectedDetailIds.value = rows.map(item => item.requestDetailId);
+}
+
+function resetDrawerState() {
+  drawerData.value = null;
+  activeRow.value = null;
+  activeGroupKey.value = "";
+  selectedDetailIds.value = [];
+  stagedAssignments.value = {};
+  initialGroupMap.value = {};
+  detailKeyword.value = "";
+}
+
+function buildInitialGroupMap(groups) {
+  const map = {};
+  groups.forEach(group => {
+    group.detailIds.forEach(detailId => {
+      map[detailId] = group.groupKey;
+    });
+  });
+  return map;
+}
+
+function moveSelectedDetailsToActiveGroup() {
+  if (!activeGroupKey.value || !selectedDetailIds.value.length) {
+    return;
+  }
+  const nextAssignments = { ...stagedAssignments.value };
+  selectedDetailIds.value.forEach(detailId => {
+    const initialGroupKey = initialGroupMap.value[detailId];
+    if (initialGroupKey === activeGroupKey.value) {
+      delete nextAssignments[detailId];
+    } else {
+      nextAssignments[detailId] = activeGroupKey.value;
+    }
+  });
+  stagedAssignments.value = nextAssignments;
+  selectedDetailIds.value = [];
+  detailTableRef.value?.clearSelection();
+}
+
+async function loadSummary() {
+  const response = await getPurchaseWorkbenchSummary();
+  summary.value = normalizeSummary(response.data || response || {});
+}
+
+async function loadSplitRows() {
+  rowsLoading.value = true;
+  try {
+    const response = await listPurchaseWorkbenchSplitRows();
+    splitRows.value = (response.data || response || []).map(item => normalizeSplitRow(item));
+  } finally {
+    rowsLoading.value = false;
+  }
+}
+
+async function loadPage() {
+  loading.value = true;
+  try {
+    await Promise.all([loadSummary(), loadSplitRows()]);
+  } catch (error) {
+    ElMessage.error(error?.message || "加载采购工作台失败");
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function openSplitDrawer(row) {
+  activeRow.value = row;
+  splitDrawerOpen.value = true;
+  drawerLoading.value = true;
+  try {
+    const response = await getPurchaseWorkbenchSplitDetail(row.requestId);
+    drawerData.value = normalizeDrawerData(response.data || response || {});
+    initialGroupMap.value = buildInitialGroupMap(drawerData.value.groups);
+    stagedAssignments.value = {};
+    activeGroupKey.value = drawerData.value.groups[0]?.groupKey || "";
+  } catch (error) {
+    splitDrawerOpen.value = false;
+    ElMessage.error(error?.message || "加载拆单工作区失败");
+  } finally {
+    drawerLoading.value = false;
+  }
+}
+
+function openRequestDetail(row) {
+  router.push({
+    path: "/purchase/request",
+    query: { requestId: String(row.requestId), focus: "split" },
+  });
+}
+
+function openGeneratedOrders(row) {
+  router.push({
+    path: "/purchase/order",
+    query: { requestId: String(row.requestId) },
+  });
+}
+
+async function confirmSplitAndCreateOrders() {
+  if (!drawerData.value) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认后将直接为 ${drawerData.value.requestNo || "当前申请"} 生成采购订单，是否继续？`,
+      "确认拆单",
+      { type: "warning", confirmButtonText: "直接生成", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+
+  confirming.value = true;
+  try {
+    const payload = {
+      requestId: drawerData.value.requestId,
+      assignments: Object.entries(stagedAssignments.value).map(([requestDetailId, targetGroupKey]) => ({
+        requestDetailId: Number(requestDetailId),
+        targetGroupKey,
+      })),
+    };
+    const response = await confirmPurchaseWorkbenchSplit(payload);
+    const orderCount = Number(response?.data?.orderCount ?? response?.data?.order_count ?? 0);
+    ElMessage.success(response?.msg || `拆单成功，已生成 ${orderCount} 张采购订单`);
+    splitDrawerOpen.value = false;
+    await loadPage();
+  } catch (error) {
+    ElMessage.error(error?.message || "拆单并生成采购订单失败");
+  } finally {
+    confirming.value = false;
+  }
+}
+
+onMounted(async () => {
+  await loadPage();
+  const requestId = Number(route.query.requestId);
+  if (!requestId) {
+    return;
+  }
+  const matched = splitRows.value.find(item => Number(item.requestId) === requestId);
+  if (matched) {
+    await openSplitDrawer(matched);
+  }
+});
+</script>
+
+<style scoped>
+.purchase-workbench-page {
+  min-height: calc(100vh - 84px);
+  padding: 20px;
+  background: linear-gradient(180deg, #f7f8fb 0%, #eef2f7 100%);
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 24px 28px;
+  border: 1px solid #e3e8f1;
+  border-radius: 18px;
+  background: #ffffff;
+}
+
+.page-eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: #6b7280;
+  text-transform: uppercase;
+}
+
+.page-title {
+  margin: 10px 0 12px;
+  font-size: 30px;
+  line-height: 1.1;
+  color: #111827;
+}
+
+.page-desc {
+  margin: 0;
+  max-width: 840px;
+  color: #4b5563;
+  line-height: 1.7;
+}
+
+.metric-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.metric-tile {
+  padding: 18px 16px;
+  border-radius: 16px;
+  border: 1px solid #e4e8f1;
+  background: #fff;
+}
+
+.metric-tile__title {
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.metric-tile__count {
+  margin-top: 10px;
+  font-size: 28px;
+  font-weight: 700;
+  color: #2563eb;
+}
+
+.metric-tile__desc {
+  margin-top: 8px;
+  color: #6b7280;
+  line-height: 1.5;
+  min-height: 42px;
+}
+
+.list-card {
+  margin-top: 18px;
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid #e4e8f1;
+  background: #fff;
+}
+
+.list-card__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.list-card__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.list-card__desc {
+  margin-top: 6px;
+  color: #6b7280;
+}
+
+.split-table :deep(.el-table__cell) {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.split-drawer__body {
+  min-height: 100%;
+}
+
+.split-drawer__summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.summary-item {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #e3e8f1;
+  background: #f8fafc;
+}
+
+.summary-item__label {
+  display: block;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.summary-item__value {
+  display: block;
+  margin-top: 8px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.split-layout {
+  display: grid;
+  grid-template-columns: 1.35fr 0.95fr 1fr;
+  gap: 16px;
+  min-height: 620px;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid #e3e8f1;
+  background: #fff;
+}
+
+.pane__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pane__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.pane__desc {
+  margin-top: 6px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+
+.pane__search {
+  width: 200px;
+}
+
+.pane__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0;
+}
+
+.pane__hint {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.group-card {
+  width: 100%;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid #dbe3f1;
+  background: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.group-card:hover,
+.group-card--active {
+  border-color: #3b82f6;
+  background: #eff6ff;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.14);
+}
+
+.group-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.group-card__supplier {
+  font-weight: 700;
+  color: #111827;
+}
+
+.group-card__count,
+.group-card__meta {
+  color: #4b5563;
+  font-size: 13px;
+}
+
+.group-card__meta {
+  margin-top: 8px;
+}
+
+.preview-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #dbe3f1;
+  background: #f8fafc;
+}
+
+.preview-card__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  color: #4b5563;
+}
+
+.preview-card__row strong {
+  color: #111827;
+}
+
+.preview-list {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #e3e8f1;
+  background: #fff;
+}
+
+.preview-list__title {
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.preview-list__item + .preview-list__item {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #eef2f7;
+}
+
+.preview-actions {
+  margin-top: 16px;
+}
+
+.detail-primary {
+  color: #111827;
+  font-weight: 600;
+}
+
+.detail-secondary {
+  margin-top: 4px;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+@media (max-width: 1400px) {
+  .metric-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .split-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .split-drawer__summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .page-header,
+  .list-card,
+  .pane {
+    padding: 16px;
+  }
+
+  .split-drawer__summary,
+  .metric-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .pane__header,
+  .page-header {
+    flex-direction: column;
+  }
+
+  .pane__search {
+    width: 100%;
+  }
+}
+</style>

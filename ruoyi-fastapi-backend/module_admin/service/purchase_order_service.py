@@ -1020,25 +1020,23 @@ class PurchaseOrderService:
         return db_purchase_order
 
     @classmethod
-    async def create_purchase_orders_from_split_services(
+    async def create_purchase_orders_from_workbench_groups_services(
         cls,
         db: AsyncSession,
-        split_request: PurchaseOrderSplitRequestModel,
+        groups: list[dict[str, Any]],
+        *,
+        expected_date=None,
         operator_id: int | None = None,
         operator_name: str | None = None,
+        remark: str | None = None,
     ) -> PurchaseOrderBatchCreateResultModel:
-        candidates = await cls._collect_split_candidates(db, split_request)
-        groups = cls._build_purchase_order_groups(candidates, split_request)
-
-        resolved_buyer_id = split_request.buyer_id or operator_id
-        resolved_buyer_name = split_request.buyer_name or operator_name
-        now = datetime.now()
         created_orders: list[PurchaseOrderBatchCreateItemModel] = []
+        now = datetime.now()
         try:
             for group in groups:
-                expected_date = split_request.expected_date
-                if expected_date is None and len(group['request_expected_dates']) == 1:
-                    expected_date = group['request_expected_dates'][0]
+                resolved_expected_date = expected_date
+                if resolved_expected_date is None and len(group.get('request_expected_dates') or []) == 1:
+                    resolved_expected_date = group['request_expected_dates'][0]
 
                 detail_list = [
                     PurchaseOrderDetailModel(
@@ -1047,11 +1045,11 @@ class PurchaseOrderService:
                         unit_price=item.get('unit_price'),
                         total_price=float(item.get('total_price') or 0),
                     )
-                    for item in group['details']
+                    for item in group.get('details', [])
                 ]
 
                 purchase_order = PurchaseOrderModel(
-                    request_id=group['request_ids'][0] if len(group['request_ids']) == 1 else None,
+                    request_id=group['request_ids'][0] if len(group.get('request_ids') or []) == 1 else None,
                     partner_id=group['supplier_id'],
                     partner_name=group.get('supplier_name'),
                     mold_id=group['mold_id'],
@@ -1060,10 +1058,10 @@ class PurchaseOrderService:
                     receive_party_type=group.get('receive_party_type'),
                     receive_party_id=group.get('receive_party_id'),
                     receive_party_name=group.get('receive_party_name'),
-                    expected_date=expected_date,
-                    buyer_id=resolved_buyer_id,
-                    buyer_name=resolved_buyer_name,
-                    remark=split_request.remark,
+                    expected_date=resolved_expected_date,
+                    buyer_id=operator_id,
+                    buyer_name=operator_name,
+                    remark=remark,
                     created_by=operator_id,
                     created_at=now,
                     detail_list=detail_list,
@@ -1081,11 +1079,11 @@ class PurchaseOrderService:
                         receive_party_type=group.get('receive_party_type'),
                         receive_party_id=group.get('receive_party_id'),
                         receive_party_name=group.get('receive_party_name'),
-                        request_ids=group['request_ids'],
-                        request_nos=group['request_nos'],
-                        detail_count=group['detail_count'],
-                        total_quantity=group['total_quantity'],
-                        total_amount=group['total_amount'],
+                        request_ids=group.get('request_ids') or [],
+                        request_nos=group.get('request_nos') or [],
+                        detail_count=int(group.get('detail_count') or 0),
+                        total_quantity=float(group.get('total_quantity') or 0),
+                        total_amount=float(group.get('total_amount') or 0),
                     )
                 )
             await db.commit()
@@ -1099,6 +1097,25 @@ class PurchaseOrderService:
             total_quantity=round(sum(float(order.total_quantity or 0) for order in created_orders), 3),
             total_amount=round(sum(float(order.total_amount or 0) for order in created_orders), 2),
             orders=created_orders,
+        )
+
+    @classmethod
+    async def create_purchase_orders_from_split_services(
+        cls,
+        db: AsyncSession,
+        split_request: PurchaseOrderSplitRequestModel,
+        operator_id: int | None = None,
+        operator_name: str | None = None,
+    ) -> PurchaseOrderBatchCreateResultModel:
+        candidates = await cls._collect_split_candidates(db, split_request)
+        groups = cls._build_purchase_order_groups(candidates, split_request)
+        return await cls.create_purchase_orders_from_workbench_groups_services(
+            db,
+            groups,
+            expected_date=split_request.expected_date,
+            operator_id=split_request.buyer_id or operator_id,
+            operator_name=split_request.buyer_name or operator_name,
+            remark=split_request.remark,
         )
 
     @classmethod
