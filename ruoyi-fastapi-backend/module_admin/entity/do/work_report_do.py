@@ -16,9 +16,14 @@ class WorkReport(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='主键')
     order_id = Column(BigInteger, nullable=False, comment='工单ID')
     order_no = Column(String(50), nullable=True, comment='工单号')
+    mold_no = Column(String(100), nullable=True, comment='模具号')
+    part_no = Column(String(100), nullable=True, comment='零件号')
+    part_name = Column(String(200), nullable=True, comment='零件名称')
     worker_id = Column(BigInteger, nullable=True, comment='报工人ID')
     worker_name = Column(String(50), nullable=True, comment='报工人姓名')
-    report_type = Column(SmallInteger, nullable=True, default=1, comment='执行类型：1-开工，2-报工(历史保留)，3-完工，4-暂停，5-质检')
+    report_type = Column(
+        SmallInteger, nullable=True, default=1, comment='执行类型：1-开工，2-报工(历史保留)，3-完工，4-关闭，5-质检'
+    )
     report_quantity = Column(Numeric(10, 3), nullable=True, comment='本次数量（完工数量或质检数量）')
     qualified_quantity = Column(Numeric(10, 3), nullable=True, comment='合格数量')
     unqualified_quantity = Column(Numeric(10, 3), nullable=True, comment='不合格数量')

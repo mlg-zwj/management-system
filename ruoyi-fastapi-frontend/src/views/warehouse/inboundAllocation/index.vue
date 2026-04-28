@@ -65,7 +65,7 @@
       <el-table v-loading="pendingLoading" :data="pendingDetailList" row-key="id">
         <el-table-column label="入库单号" align="center" prop="inboundNo" width="150" />
         <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
-        <el-table-column label="物料名称" align="center" prop="materialName" min-width="140" :show-overflow-tooltip="true" />
+        <el-table-column label="物料名称" align="center" prop="materialName" min-width="220" class-name="material-name-column" />
         <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
           <template #default="scope">
             <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
@@ -109,8 +109,8 @@
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="入库单号" align="center" prop="inboundNo" width="150" />
       <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
-      <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
-      <el-table-column label="规格型号" align="center" prop="specification" width="120" />
+      <el-table-column label="物料名称" align="center" prop="materialName" min-width="220" class-name="material-name-column" />
+      <el-table-column label="规格型号" align="center" prop="specification" min-width="170" class-name="specification-column" :show-overflow-tooltip="true" />
       <el-table-column label="分配数量" align="center" prop="allocatedQuantity" width="100" />
       <el-table-column label="来源" align="center" prop="sourceTypeLabel" width="100">
         <template #default="scope">
@@ -581,5 +581,15 @@ getList();
 
 .allocation-dialog :deep(.el-dialog) {
   width: min(1120px, 95vw);
+}
+
+:deep(.material-name-column .cell) {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 20px;
+}
+
+:deep(.specification-column .cell) {
+  white-space: nowrap;
 }
 </style>

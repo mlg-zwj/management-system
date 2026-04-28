@@ -456,6 +456,13 @@ import {
 import { parseTime } from '@/utils/ruoyi'
 import { enrichProcurementCategory } from '@/utils/procurementMeta'
 import { mergeMaterialDemandRows } from '@/utils/materialDemand'
+import { loadViewState, saveViewState } from '@/utils/viewStateCache'
+
+const VIEW_CACHE_KEY = 'system:bom:index'
+const VIEW_CACHE_TTL = 2 * 60 * 1000
+const REFERENCE_CACHE_KEY = 'system:bom:reference'
+const REFERENCE_CACHE_TTL = 10 * 60 * 1000
+const MAX_PERSIST_DETAIL_ROWS = 500
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
@@ -475,10 +482,22 @@ const total = ref(0)
 
 const detailRows = ref([])
 const sharedRequirementRows = ref([])
+const summarySnapshotRows = ref([])
+const purchaseSnapshotRows = ref([])
 const moldOptions = ref([])
 const allPartOptions = ref([])
 const currentPartOptions = ref([])
 const materialOptions = ref([])
+function defaultQueryParams() {
+  return {
+    pageNum: 1,
+    pageSize: 10,
+    moldId: undefined,
+    materialNo: undefined,
+    materialName: undefined,
+    purchaseStatus: undefined
+  }
+}
 
 const purchaseStatusOptions = ['待采购', '已请购', '已下单', '部分到货', '已满足', '待分配', '库存充足']
 
@@ -521,8 +540,18 @@ const materialDemandRows = computed(() => mergeMaterialDemandRows({
 }))
 
 const filteredMaterialDemandRows = computed(() => materialDemandRows.value.filter((row) => matchesDemandQuery(row)))
-const materialSummaryRows = computed(() => buildMaterialSummaryRows(filteredMaterialDemandRows.value))
-const purchaseRows = computed(() => buildPurchaseProgressRows(filteredMaterialDemandRows.value))
+const materialSummaryRows = computed(() => {
+  if (!detailRows.value.length && summarySnapshotRows.value.length) {
+    return summarySnapshotRows.value
+  }
+  return buildMaterialSummaryRows(filteredMaterialDemandRows.value)
+})
+const purchaseRows = computed(() => {
+  if (!detailRows.value.length && purchaseSnapshotRows.value.length) {
+    return purchaseSnapshotRows.value
+  }
+  return buildPurchaseProgressRows(filteredMaterialDemandRows.value)
+})
 
 const summaryCardRows = computed(() => {
   if (activeTab.value === 'summary') {
@@ -639,6 +668,100 @@ function newForm() {
     boardPartName: undefined,
     remark: undefined
   }
+}
+
+function buildViewSnapshot() {
+  return {
+    activeTab: activeTab.value,
+    queryParams: {
+      ...defaultQueryParams(),
+      ...queryParams.value,
+    },
+  }
+}
+
+function isSameViewSnapshot(left, right) {
+  return JSON.stringify(left || {}) === JSON.stringify(right || {})
+}
+
+function normalizeCachedMoldOptions(rows = []) {
+  return rows.map((item) => ({
+    id: item.id,
+    moldNo: item.moldNo ?? item.mold_no,
+    moldName: item.moldName ?? item.mold_name,
+  }))
+}
+
+function normalizeCachedPartOptions(rows = []) {
+  return rows.map((item) => ({
+    id: item.id,
+    moldId: item.moldId ?? item.mold_id,
+    partNo: item.partNo ?? item.part_no,
+    partName: item.partName ?? item.part_name,
+  }))
+}
+
+function normalizeCachedMaterialOptions(rows = []) {
+  return rows.map((item) => ({
+    id: item.id,
+    materialNo: item.materialNo ?? item.material_no,
+    materialName: item.materialName ?? item.material_name,
+    specification: item.specification,
+    unit: item.unit,
+    stockQuantity: item.stockQuantity ?? item.stock_quantity ?? 0,
+  }))
+}
+
+function restoreReferenceState() {
+  const cached = loadViewState(REFERENCE_CACHE_KEY, { maxAge: REFERENCE_CACHE_TTL })
+  if (!cached) {
+    return false
+  }
+  moldOptions.value = Array.isArray(cached.moldOptions) ? cached.moldOptions : []
+  allPartOptions.value = Array.isArray(cached.allPartOptions) ? cached.allPartOptions : []
+  materialOptions.value = Array.isArray(cached.materialOptions) ? cached.materialOptions : []
+  return moldOptions.value.length > 0 || allPartOptions.value.length > 0 || materialOptions.value.length > 0
+}
+
+function persistReferenceState() {
+  saveViewState(REFERENCE_CACHE_KEY, {
+    moldOptions: normalizeCachedMoldOptions(moldOptions.value),
+    allPartOptions: normalizeCachedPartOptions(allPartOptions.value),
+    materialOptions: normalizeCachedMaterialOptions(materialOptions.value),
+  })
+}
+
+function restoreViewState() {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  if (!cached) {
+    return null
+  }
+  queryParams.value = {
+    ...defaultQueryParams(),
+    ...(cached.queryParams || {}),
+  }
+  activeTab.value = cached.activeTab || 'demand'
+  detailRows.value = Array.isArray(cached.detailRows) ? cached.detailRows : []
+  sharedRequirementRows.value = Array.isArray(cached.sharedRequirementRows) ? cached.sharedRequirementRows : []
+  summarySnapshotRows.value = Array.isArray(cached.summaryRows) ? cached.summaryRows : []
+  purchaseSnapshotRows.value = Array.isArray(cached.purchaseRows) ? cached.purchaseRows : []
+  total.value = Number(cached.total ?? 0)
+  return buildViewSnapshot()
+}
+
+function persistViewState() {
+  saveViewState(VIEW_CACHE_KEY, {
+    activeTab: activeTab.value,
+    queryParams: {
+      ...defaultQueryParams(),
+      ...queryParams.value,
+    },
+    total: total.value,
+    detailRows: detailRows.value.length <= MAX_PERSIST_DETAIL_ROWS ? detailRows.value : [],
+    sharedRequirementRows: sharedRequirementRows.value.length <= MAX_PERSIST_DETAIL_ROWS ? sharedRequirementRows.value : [],
+    summaryRows: activeTab.value === 'summary' ? materialSummaryRows.value : [],
+    purchaseRows: activeTab.value === 'purchase' ? purchaseRows.value : [],
+  })
 }
 
 function rowsOf(response) {
@@ -944,6 +1067,8 @@ async function getDetailList() {
     const response = await listBom(queryParams.value)
     const hydratedRows = await hydrateIncompleteBomRows(rowsOf(response))
     detailRows.value = hydratedRows.map((row) => normalizeBomDetailRow(row))
+    summarySnapshotRows.value = []
+    purchaseSnapshotRows.value = []
     total.value = Number(response?.total || 0)
   } finally {
     loading.value = false
@@ -960,6 +1085,8 @@ async function getAllDetailList() {
     })
     const hydratedRows = await hydrateIncompleteBomRows(rowsOf(response))
     detailRows.value = hydratedRows.map((row) => normalizeBomDetailRow(row))
+    summarySnapshotRows.value = []
+    purchaseSnapshotRows.value = []
   } finally {
     loading.value = false
   }
@@ -982,9 +1109,11 @@ async function getSharedRequirementList() {
 async function loadActiveTab() {
   if (activeTab.value === 'demand') {
     await Promise.all([getDetailList(), getSharedRequirementList()])
+    persistViewState()
     return
   }
   await Promise.all([getAllDetailList(), getSharedRequirementList()])
+  persistViewState()
 }
 
 function handleSelectionChange(selection) {
@@ -1316,9 +1445,18 @@ function applyRouteQuery() {
 
 async function init() {
   form.value = newForm()
+  const restoredViewSnapshot = restoreViewState()
   applyRouteQuery()
-  await Promise.all([getMoldOptions(), getPartOptions(), getMaterialOptions()])
-  await loadActiveTab()
+  const routeAdjustedSnapshot = buildViewSnapshot()
+  const needsReloadAfterRouteApply = restoredViewSnapshot && !isSameViewSnapshot(restoredViewSnapshot, routeAdjustedSnapshot)
+  const hasReferenceCache = restoreReferenceState()
+  if (!hasReferenceCache) {
+    await Promise.all([getMoldOptions(), getPartOptions(), getMaterialOptions()])
+    persistReferenceState()
+  }
+  if (!restoredViewSnapshot || needsReloadAfterRouteApply) {
+    await loadActiveTab()
+  }
 }
 
 init()
@@ -1439,8 +1577,8 @@ init()
 }
 
 .demand-type-badge.is-shared {
-  color: #84b94a;
-  background: #f3f9e9;
-  border-color: #dfedcb;
+  color: #d9822b;
+  background: #fff3e6;
+  border-color: #f3d2ad;
 }
 </style>

@@ -390,6 +390,10 @@ import { addRepair as createRepairOrder } from '@/api/system/repair'
 import { addProject, delProject, exportProject, getProject, importProject, listProject, updateProject } from '@/api/system/project'
 import { addContractChange, getContractByNo } from '@/api/system/contract'
 import { parseTime } from '@/utils/ruoyi'
+import { loadViewState, saveViewState } from '@/utils/viewStateCache'
+
+const VIEW_CACHE_KEY = 'system:project:index'
+const VIEW_CACHE_TTL = 2 * 60 * 1000
 
 const { proxy } = getCurrentInstance()
 const router = useRouter()
@@ -745,9 +749,34 @@ async function getList() {
     const res = await listProject(queryParams.value)
     projectList.value = (res?.rows ?? []).map((item) => normalize(item))
     total.value = res?.total ?? 0
+    persistViewState()
   } finally {
     loading.value = false
   }
+}
+
+function restoreViewState() {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  if (!cached) {
+    return false
+  }
+  queryParams.value = {
+    ...newQuery(),
+    ...(cached.queryParams || {}),
+  }
+  projectList.value = Array.isArray(cached.projectList) ? cached.projectList : []
+  total.value = Number(cached.total ?? 0)
+  showSearch.value = cached.showSearch !== undefined ? Boolean(cached.showSearch) : showSearch.value
+  return true
+}
+
+function persistViewState() {
+  saveViewState(VIEW_CACHE_KEY, {
+    queryParams: { ...queryParams.value },
+    projectList: projectList.value,
+    total: total.value,
+    showSearch: showSearch.value,
+  })
 }
 
 function resetLaunchRepairForm() {
@@ -870,7 +899,11 @@ async function handleExportCommand(command) {
   await exportProject(params, exportFilename(command))
 }
 
-onMounted(getList)
+onMounted(() => {
+  if (!restoreViewState()) {
+    getList()
+  }
+})
 </script>
 
 <style scoped>

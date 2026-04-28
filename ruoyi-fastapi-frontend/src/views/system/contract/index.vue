@@ -444,7 +444,11 @@ import {
   resolveAttachmentUrl,
 } from '@/utils/contractAttachment'
 import { parseTime } from '@/utils/ruoyi'
+import { loadViewState, saveViewState } from '@/utils/viewStateCache'
 import PdfImportDialog from './components/PdfImportDialog.vue'
+
+const VIEW_CACHE_KEY = 'system:contract:index'
+const VIEW_CACHE_TTL = 2 * 60 * 1000
 
 const route = useRoute()
 const router = useRouter()
@@ -618,9 +622,36 @@ async function getList() {
     const res = await listContract(queryParams.value)
     contractList.value = res?.rows ?? []
     total.value = res?.total ?? 0
+    persistViewState()
   } finally {
     loading.value = false
   }
+}
+
+function restoreViewState() {
+  const cached = loadViewState(VIEW_CACHE_KEY, { maxAge: VIEW_CACHE_TTL })
+  if (!cached) {
+    return null
+  }
+  queryParams.value = {
+    ...newQuery(),
+    ...(cached.queryParams || {}),
+  }
+  contractList.value = Array.isArray(cached.contractList) ? cached.contractList : []
+  total.value = Number(cached.total ?? 0)
+  showSearch.value = cached.showSearch !== undefined ? Boolean(cached.showSearch) : showSearch.value
+  return {
+    queryParams: { ...queryParams.value },
+  }
+}
+
+function persistViewState() {
+  saveViewState(VIEW_CACHE_KEY, {
+    queryParams: { ...queryParams.value },
+    contractList: contractList.value,
+    total: total.value,
+    showSearch: showSearch.value,
+  })
 }
 
 function handleQuery() {
@@ -942,8 +973,12 @@ async function handleExportCommand(command) {
 }
 
 onMounted(async () => {
+  const restored = restoreViewState()
   applyRouteQueryFilters()
-  await getList()
+  const queryChangedByRoute = JSON.stringify(restored?.queryParams || {}) !== JSON.stringify(queryParams.value)
+  if (!restored || queryChangedByRoute) {
+    await getList()
+  }
   const editId = route.query.editId ? String(route.query.editId) : undefined
   if (editId) {
     await handleUpdate({ id: editId })

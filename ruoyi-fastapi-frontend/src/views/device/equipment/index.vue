@@ -74,16 +74,16 @@
     <el-table v-loading="loading" :data="equipmentList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="序号" align="center" type="index" width="60" />
-      <el-table-column label="设备编号" align="center" prop="equipmentCode" width="140" />
-      <el-table-column label="类别" align="center" prop="category" width="120" />
+      <el-table-column label="设备编号" align="center" prop="equipmentCode" width="120" />
+      <el-table-column label="类别" align="center" prop="category" width="120" show-overflow-tooltip />
       <el-table-column label="设备名称" align="center" prop="equipmentName" min-width="150" show-overflow-tooltip />
-      <el-table-column label="产能" align="center" prop="productionCapacity" width="100" />
-      <el-table-column label="品牌" align="center" prop="brand" width="100" />
-      <el-table-column label="系统软件" align="center" prop="systemSoftware" width="120" />
-      <el-table-column label="机台行程" align="center" prop="travelRange" width="120" />
-      <el-table-column label="设备型号" align="center" prop="model" width="120" />
-      <el-table-column label="使用部门" align="center" prop="department" width="120" />
-      <el-table-column label="状态" align="center" prop="status" width="100">
+      <el-table-column label="产能" align="center" prop="productionCapacity" width="80" />
+      <el-table-column label="品牌" align="center" prop="brand" width="80" show-overflow-tooltip />
+      <el-table-column label="系统软件" align="center" prop="systemSoftware" width="100" show-overflow-tooltip />
+      <el-table-column label="机台行程" align="center" prop="travelRange" width="100" show-overflow-tooltip />
+      <el-table-column label="设备型号" align="center" prop="model" width="100" show-overflow-tooltip />
+      <el-table-column label="使用部门" align="center" prop="department" width="100" show-overflow-tooltip />
+      <el-table-column label="状态" align="center" prop="status" width="80">
         <template #default="{ row }">
           <el-tag v-if="row.status === 1" type="success">正常</el-tag>
           <el-tag v-else-if="row.status === 2" type="warning">维护中</el-tag>
@@ -91,15 +91,19 @@
           <el-tag v-else>-</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="当前故障时间" align="center" min-width="220">
+      <el-table-column label="当前故障时间" align="center" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           {{ row.activeFaultStartTime || row.activeFaultEndTime ? formatFaultWindow(row.activeFaultStartTime, row.activeFaultEndTime) : "-" }}
         </template>
       </el-table-column>
-      <el-table-column label="启用年月" align="center" prop="commissionYearMonth" width="120" />
-      <el-table-column label="加工精度" align="center" prop="machiningAccuracy" width="120" />
-      <el-table-column label="可加工范围" align="center" prop="machiningRange" width="150" />
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="160">
+      <el-table-column label="启用年月" align="center" prop="commissionYearMonth" width="100" />
+      <el-table-column label="加工精度" align="center" prop="machiningAccuracy" width="100" />
+      <el-table-column label="可加工范围" align="center" prop="machiningRange" width="280" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span class="machining-range-inline">{{ formatMachiningRangeInline(row.machiningRange) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="140">
         <template #default="{ row }">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click.stop="handleDetail(row)" v-hasPermi="['system:equipment:query']" />
@@ -466,6 +470,18 @@ function processDisplay(row = {}) {
   return values.length ? values.map((item) => getProcessLabel(item)).join('、') : '-'
 }
 
+function formatMachiningRangeInline(value) {
+  const text = String(value || '').trim()
+  if (!text) {
+    return '-'
+  }
+  return text
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 async function getList() {
   loading.value = true
   try {
@@ -694,5 +710,11 @@ onMounted(async () => {
   min-height: 32px;
   line-height: 32px;
   color: var(--el-text-color-placeholder);
+}
+
+.machining-range-inline {
+  display: inline-block;
+  width: 100%;
+  white-space: nowrap;
 }
 </style>

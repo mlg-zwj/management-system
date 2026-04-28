@@ -30,3 +30,10 @@ export function updateProductionException(data) {
     data
   })
 }
+
+export function delProductionException(id) {
+  return request({
+    url: '/production/exception/' + id,
+    method: 'delete'
+  })
+}

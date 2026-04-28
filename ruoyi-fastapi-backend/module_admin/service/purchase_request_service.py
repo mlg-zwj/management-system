@@ -204,8 +204,9 @@ class PurchaseRequestService:
                 purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, request_id)
                 if not purchase_request:
                     raise ValueError(f'采购申请不存在: {request_id}')
-                if int(getattr(purchase_request, 'status', 0) or 0) != 0:
-                    raise ValueError('只有草稿状态的采购申请允许删除')
+                current_status = int(getattr(purchase_request, 'status', 0) or 0)
+                if current_status not in {0, 4}:
+                    raise ValueError('只有待审批或已取消状态的采购申请允许删除')
                 detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
                 detail_ids.extend([detail.id for detail in detail_list if detail.id is not None])
                 bom_ids.update(int(detail.bom_id) for detail in detail_list if detail.bom_id is not None)

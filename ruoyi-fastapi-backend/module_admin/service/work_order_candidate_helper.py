@@ -26,6 +26,8 @@ def resolve_candidate_block(
     remaining_quantity: int | float | None = None,
     part_id: int | None,
     open_part_ids: set[int | None] | None = None,
+    shared_work_order_group_key: str | None = None,
+    blocked_shared_work_order_group_keys: set[str] | None = None,
     ignore_open_work_order: bool = False,
 ) -> tuple[bool, str | None, str | None]:
     if process_id in (None, ''):
@@ -39,5 +41,12 @@ def resolve_candidate_block(
     if remaining_quantity is not None and float(remaining_quantity) <= 0:
         return False, 'part_completed', '零件已全部完工'
     if not ignore_open_work_order and open_part_ids and part_id in open_part_ids:
-        return False, 'open_work_order', '已有未完工工单'
+        return False, 'open_work_order', '已有未完成工单'
+    if (
+        not ignore_open_work_order
+        and shared_work_order_group_key
+        and blocked_shared_work_order_group_keys
+        and shared_work_order_group_key in blocked_shared_work_order_group_keys
+    ):
+        return False, 'open_work_order', '已有未完成工单'
     return True, None, None

@@ -20,17 +20,20 @@ import useTagsViewStore from '@/store/modules/tagsView'
 const route = useRoute()
 const tagsViewStore = useTagsViewStore()
 
-onMounted(() => {
-  addIframe()
-})
+watch(
+  () => route.fullPath,
+  () => {
+    syncRouteState()
+  },
+  { immediate: true }
+)
 
-watchEffect(() => {
-  addIframe()
-})
-
-function addIframe() {
+function syncRouteState() {
+  if (route.name) {
+    tagsViewStore.addView(route)
+  }
   if (route.meta.link) {
-    useTagsViewStore().addIframeView(route)
+    tagsViewStore.addIframeView(route)
   }
 }
 </script>

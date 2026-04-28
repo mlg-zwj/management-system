@@ -31,7 +31,7 @@ class WorkOrderModel(BaseModel):
     completed_quantity: float | None = Field(default=None, description="Completed quantity")
     qualified_quantity: float | None = Field(default=None, description="Qualified quantity")
     unqualified_quantity: float | None = Field(default=None, description="Unqualified quantity")
-    status: int | None = Field(default=None, description="执行状态：0-待开工，1-进行中，2-暂停，3-已完成，4-已取消，5-待质检")
+    status: int | None = Field(default=None, description="执行状态：0-待开工，1-进行中，2-暂停，3-已完成，4-已关闭，5-待质检")
     priority: int | None = Field(default=None, description="Priority")
     plan_start_time: datetime | None = Field(default=None, description="Planned start time")
     plan_end_time: datetime | None = Field(default=None, description="Planned end time")

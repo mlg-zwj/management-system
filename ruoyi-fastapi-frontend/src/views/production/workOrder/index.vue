@@ -57,7 +57,7 @@
               <el-option label="进行中" :value="1" />
               <el-option label="暂停" :value="2" />
               <el-option label="已完成" :value="3" />
-              <el-option label="已取消" :value="4" />
+              <el-option label="已关闭" :value="4" />
               <el-option label="待质检" :value="5" />
             </el-select>
           </el-form-item>
@@ -91,7 +91,7 @@
           <el-tag v-else-if="scope.row.status === 1" type="primary">进行中</el-tag>
           <el-tag v-else-if="scope.row.status === 2" type="warning">暂停</el-tag>
           <el-tag v-else-if="scope.row.status === 3" type="success">已完成</el-tag>
-          <el-tag v-else-if="scope.row.status === 4" type="danger">已取消</el-tag>
+          <el-tag v-else-if="scope.row.status === 4" type="danger">已关闭</el-tag>
           <el-tag v-else-if="scope.row.status === 5" type="warning">待质检</el-tag>
           <el-tag v-else type="info">未设置</el-tag>
         </template>
@@ -300,7 +300,9 @@
         <el-table-column label="需求类型" align="center" prop="bomVersion" width="110">
           <template #default="scope">
             <el-tooltip v-if="scope.row.rowType === 'part' && scope.row.bomVersion" :content="scope.row.bomVersion" placement="top">
-              <el-tag type="success" effect="light">{{ firstDemandType(scope.row.bomVersion) }}</el-tag>
+              <span :class="['demand-type-badge', demandTypeBadgeClass(firstDemandType(scope.row.bomVersion))]">
+                {{ firstDemandType(scope.row.bomVersion) }}
+              </span>
             </el-tooltip>
             <span v-else>{{ scope.row.rowType === 'part' ? '--' : '' }}</span>
           </template>
@@ -427,7 +429,7 @@
           <el-radio-group v-model="reportForm.reportType">
             <el-radio :label="1" :disabled="isReportTypeDisabled(1)">开工</el-radio>
             <el-radio :label="3" :disabled="isReportTypeDisabled(3)">完工</el-radio>
-            <el-radio :label="4" :disabled="isReportTypeDisabled(4)">暂停</el-radio>
+            <el-radio :label="4" :disabled="isReportTypeDisabled(4)">关闭</el-radio>
             <el-radio :label="5" :disabled="isReportTypeDisabled(5)">质检</el-radio>
           </el-radio-group>
         </el-form-item>
@@ -442,9 +444,6 @@
         </el-form-item>
         <el-form-item label="不合格数量" prop="unqualifiedQuantity" v-if="reportForm.reportType === 5">
           <el-input-number v-model="reportForm.unqualifiedQuantity" :min="0" :max="reportForm.reportQuantity || 0" :precision="0" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="工时(小时)" prop="workHours" v-if="reportForm.reportType === 3">
-          <el-input-number v-model="reportForm.workHours" :min="0" :precision="1" style="width: 100%" />
         </el-form-item>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="reportForm.remark" type="textarea" :rows="2" />
@@ -775,12 +774,13 @@ const groupedCandidateList = computed(() => {
 const sumQualifiedQuantity = computed(() => {
   return filteredWorkOrderList.value.reduce((sum, item) => sum + Number(item.qualifiedQuantity || 0), 0)
 })
+const displayWorkOrderList = computed(() => applyWorkOrderGroupDisplayState(workOrderList.value))
 const filteredWorkOrderList = computed(() => {
   const eventType = queryParams.value.eventType
   if (!eventType) {
-    return workOrderList.value
+    return displayWorkOrderList.value
   }
-  return workOrderList.value.filter((item) => {
+  return displayWorkOrderList.value.filter((item) => {
     if (eventType === 'start') {
       return !!item.actualStartTime
     }
@@ -947,6 +947,43 @@ function normalizeWorkOrder(source = {}) {
     createdAt: source.createdAt ?? source.created_at,
     updatedAt: source.updatedAt ?? source.updated_at,
   }
+}
+
+function applyWorkOrderGroupDisplayState(rows = []) {
+  const groupStateMap = new Map()
+  rows.forEach((item) => {
+    const orderNo = String(item.orderNo || '').trim()
+    if (!orderNo) {
+      return
+    }
+    const current = groupStateMap.get(orderNo) || {
+      hasRepairPause: false,
+      hasPauseStatus: false,
+    }
+    if (Number(item.abnormalStatus || 0) === 1) {
+      current.hasRepairPause = true
+    }
+    if (Number(item.status || 0) === 2) {
+      current.hasPauseStatus = true
+    }
+    groupStateMap.set(orderNo, current)
+  })
+
+  return rows.map((item) => {
+    const orderNo = String(item.orderNo || '').trim()
+    const groupState = groupStateMap.get(orderNo)
+    if (!groupState) {
+      return item
+    }
+    const nextItem = { ...item }
+    if (groupState.hasRepairPause) {
+      nextItem.abnormalStatus = 1
+      if (![3, 4].includes(Number(nextItem.status)) && groupState.hasPauseStatus) {
+        nextItem.status = 2
+      }
+    }
+    return nextItem
+  })
 }
 
 function validatePlanQuantity(rule, value, callback) {
@@ -1332,6 +1369,17 @@ function firstDemandType(value) {
   return String(value).split(',')[0]?.trim() || String(value)
 }
 
+function demandTypeBadgeClass(label) {
+  const text = String(label || '').trim()
+  if (text === '共料板') {
+    return 'is-shared'
+  }
+  if (text === '独占料' || text === '独料板') {
+    return 'is-exclusive'
+  }
+  return 'is-standard'
+}
+
 function submitGenerate() {
   generateWorkOrder({
     partIds: candidateIds.value,
@@ -1384,6 +1432,48 @@ function resetReportForm() {
     workHours: undefined,
     remark: undefined
   }
+}
+
+async function resolveReportSource(row) {
+  const normalizedRow = normalizeWorkOrder(row)
+  if (normalizedRow.moldNo && normalizedRow.partNo && normalizedRow.partName) {
+    return normalizedRow
+  }
+  const workOrderId = normalizedRow.id || ids.value[0]
+  if (!workOrderId) {
+    return normalizedRow
+  }
+  try {
+    const response = await getWorkOrder(workOrderId)
+    const detail = normalizeWorkOrder(dataOf(response))
+    return normalizeWorkOrder({
+      ...detail,
+      ...normalizedRow,
+      moldNo: normalizedRow.moldNo || detail.moldNo,
+      partNo: normalizedRow.partNo || detail.partNo,
+      partName: normalizedRow.partName || detail.partName
+    })
+  } catch {
+    return normalizedRow
+  }
+}
+
+function fillReportForm(targetRow) {
+  reportForm.value.orderId = targetRow.id
+  reportForm.value.orderNo = targetRow.orderNo
+  reportForm.value.moldNo = targetRow.moldNo
+  reportForm.value.partNo = targetRow.partNo
+  reportForm.value.partName = targetRow.partName
+  reportForm.value.processName = targetRow.processName
+  reportForm.value.planQuantity = Number(targetRow.planQuantity || 0)
+  reportForm.value.completedQuantity = Number(targetRow.completedQuantity || 0)
+  reportForm.value.qualifiedQuantityDone = Number(targetRow.qualifiedQuantity || 0)
+  reportForm.value.unqualifiedQuantityDone = Number(targetRow.unqualifiedQuantity || 0)
+  reportForm.value.remainingQuantity = Math.max(reportForm.value.planQuantity - reportForm.value.completedQuantity, 0)
+  reportForm.value.pendingInspectionQuantity = Math.max(
+    reportForm.value.completedQuantity - reportForm.value.qualifiedQuantityDone - reportForm.value.unqualifiedQuantityDone,
+    0
+  )
 }
 
 function applyReportQuantityDefaults() {
@@ -1493,30 +1583,17 @@ function openDetailDialog(row) {
   })
 }
 
-function openReportDialog(row) {
+async function openReportDialog(row) {
   const targetRow = row || selectedRows.value[0]
   if (!targetRow) return
-  const status = Number(targetRow.status)
+  const reportSource = await resolveReportSource(targetRow)
+  const status = Number(reportSource.status)
   if (![0, 1, 5].includes(status)) {
     ElMessage.warning('只有待开工、进行中或待质检的工单可以执行')
     return
   }
   resetReportForm()
-  reportForm.value.orderId = targetRow.id
-  reportForm.value.orderNo = targetRow.orderNo
-  reportForm.value.moldNo = targetRow.moldNo
-  reportForm.value.partNo = targetRow.partNo
-  reportForm.value.partName = targetRow.partName
-  reportForm.value.processName = targetRow.processName
-  reportForm.value.planQuantity = Number(targetRow.planQuantity || 0)
-  reportForm.value.completedQuantity = Number(targetRow.completedQuantity || 0)
-  reportForm.value.qualifiedQuantityDone = Number(targetRow.qualifiedQuantity || 0)
-  reportForm.value.unqualifiedQuantityDone = Number(targetRow.unqualifiedQuantity || 0)
-  reportForm.value.remainingQuantity = Math.max(reportForm.value.planQuantity - reportForm.value.completedQuantity, 0)
-  reportForm.value.pendingInspectionQuantity = Math.max(
-    reportForm.value.completedQuantity - reportForm.value.qualifiedQuantityDone - reportForm.value.unqualifiedQuantityDone,
-    0
-  )
+  fillReportForm(reportSource)
   reportForm.value.currentStatus = status
   if (status === 0) {
     reportForm.value.reportType = 1
@@ -1679,7 +1756,7 @@ function formatWorkOrderStatus(value) {
     1: '进行中',
     2: '暂停',
     3: '已完成',
-    4: '已取消',
+    4: '已关闭',
     5: '待质检'
   }
   return statusMap[value] || '未设置'
@@ -1736,7 +1813,7 @@ function submitReschedule() {
       orderId: currentRescheduleOrderId.value,
       requestReason: rescheduleForm.value.requestReason
     }).then(() => {
-      ElMessage.success('重排申请已提交，工单已暂停')
+      ElMessage.success('重排申请已提交，工单已关闭')
       rescheduleOpen.value = false
       refreshWorkOrderPage()
     })
@@ -2043,6 +2120,39 @@ onActivated(() => {
 
 .generate-dialog-body :deep(.candidate-generate-status-column .el-tag) {
   font-size: 12px;
+}
+
+.demand-type-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.demand-type-badge.is-standard {
+  color: #4f87ff;
+  background: #edf4ff;
+  border-color: #d9e7ff;
+}
+
+.demand-type-badge.is-exclusive {
+  color: #79b64a;
+  background: #eff8ea;
+  border-color: #daeecb;
+}
+
+.demand-type-badge.is-shared {
+  color: #d9822b;
+  background: #fff3e6;
+  border-color: #f3d2ad;
 }
 
 .generate-dialog-body :deep(.candidate-block-reason-column .cell) {

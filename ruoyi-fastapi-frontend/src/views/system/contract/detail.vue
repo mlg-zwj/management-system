@@ -775,6 +775,9 @@ import {
   resolveAttachmentUrl,
 } from '@/utils/contractAttachment'
 import { parseTime } from '@/utils/ruoyi'
+import { clearViewState, loadViewState, saveViewState } from '@/utils/viewStateCache'
+
+const VIEW_CACHE_TTL = 2 * 60 * 1000
 
 const route = useRoute()
 const router = useRouter()
@@ -1203,12 +1206,14 @@ function paymentMethodLabel(value) {
 async function getPaymentPlans() {
   if (!contract.value.id) {
     paymentPlanList.value = []
+    persistDetailState()
     return
   }
   paymentPlanLoading.value = true
   try {
     const res = await listPaymentPlan(contract.value.id)
     paymentPlanList.value = res?.data || []
+    persistDetailState()
   } finally {
     paymentPlanLoading.value = false
   }
@@ -1217,12 +1222,14 @@ async function getPaymentPlans() {
 async function getPaymentRecords() {
   if (!contract.value.id) {
     paymentRecordList.value = []
+    persistDetailState()
     return
   }
   paymentRecordLoading.value = true
   try {
     const res = await listPaymentRecord(contract.value.id)
     paymentRecordList.value = res?.data || []
+    persistDetailState()
   } finally {
     paymentRecordLoading.value = false
   }
@@ -1453,6 +1460,55 @@ function normalizeDetailTab(tabValue) {
   return CONTRACT_DETAIL_TABS.includes(normalized) ? normalized : 'projects'
 }
 
+function detailCacheKey(contractId) {
+  return `system:contract:detail:${contractId}`
+}
+
+function restoreDetailState(contractId) {
+  if (!contractId) {
+    return false
+  }
+  const cached = loadViewState(detailCacheKey(contractId), { maxAge: VIEW_CACHE_TTL })
+  if (!cached) {
+    return false
+  }
+  if (!cached.contract || !cached.contract.id) {
+    clearViewState(detailCacheKey(contractId))
+    return false
+  }
+  contract.value = { ...newContract(), ...(cached.contract || {}) }
+  relatedProjectList.value = Array.isArray(cached.relatedProjectList) ? cached.relatedProjectList : []
+  changeList.value = Array.isArray(cached.changeList) ? cached.changeList : []
+  paymentPlanList.value = Array.isArray(cached.paymentPlanList) ? cached.paymentPlanList : []
+  paymentRecordList.value = Array.isArray(cached.paymentRecordList) ? cached.paymentRecordList : []
+  contractProgress.value = {
+    projectCount: 0,
+    completedProjects: 0,
+    totalNodes: 0,
+    completedNodes: 0,
+    progress: 0,
+    ...(cached.contractProgress || {}),
+  }
+  activeTab.value = normalizeDetailTab(cached.activeTab)
+  return true
+}
+
+function persistDetailState() {
+  const contractId = contract.value?.id
+  if (!contractId) {
+    return
+  }
+  saveViewState(detailCacheKey(contractId), {
+    activeTab: activeTab.value,
+    contract: contract.value,
+    relatedProjectList: relatedProjectList.value,
+    changeList: changeList.value,
+    paymentPlanList: paymentPlanList.value,
+    paymentRecordList: paymentRecordList.value,
+    contractProgress: contractProgress.value,
+  })
+}
+
 function syncActiveTabFromRoute() {
   activeTab.value = normalizeDetailTab(route.query.tab)
 }
@@ -1639,6 +1695,7 @@ async function getRelatedProjects() {
   if (!contract.value.contractNo) {
     relatedProjectList.value = []
     await getContractProgress()
+    persistDetailState()
     return
   }
 
@@ -1651,6 +1708,7 @@ async function getRelatedProjects() {
     })
     relatedProjectList.value = res?.rows ?? []
     await getContractProgress()
+    persistDetailState()
   } finally {
     projectLoading.value = false
   }
@@ -1659,6 +1717,7 @@ async function getRelatedProjects() {
 async function getChangeRecords() {
   if (!contract.value.id) {
     changeList.value = []
+    persistDetailState()
     return
   }
 
@@ -1666,6 +1725,7 @@ async function getChangeRecords() {
   try {
     const res = await listContractChange(contract.value.id)
     changeList.value = Array.isArray(res) ? res : res?.data || []
+    persistDetailState()
   } finally {
     changeLoading.value = false
   }
@@ -1684,6 +1744,7 @@ async function getDetail() {
     const res = await getContract(contractId)
     contract.value = { ...newContract(), ...normalizeContract(dataOf(res)) }
     await Promise.all([getRelatedProjects(), getChangeRecords(), getPaymentPlans(), getPaymentRecords()])
+    persistDetailState()
   } finally {
     loading.value = false
   }
@@ -1740,20 +1801,26 @@ function submitContractEditForm() {
 }
 
 onMounted(() => {
+  const contractId = route.params.contractId
+  const restored = restoreDetailState(contractId)
   syncActiveTabFromRoute()
-  getDetail()
+  if (!restored) {
+    getDetail()
+  }
 })
 onActivated(() => {
   syncActiveTabFromRoute()
-  getDetail()
 })
 
 watch(
   () => route.params.contractId,
   (contractId, previousContractId) => {
     if (contractId && contractId !== previousContractId) {
+      const restored = restoreDetailState(contractId)
       syncActiveTabFromRoute()
-      getDetail()
+      if (!restored) {
+        getDetail()
+      }
     }
   }
 )
@@ -1762,6 +1829,7 @@ watch(
   () => route.query.tab,
   () => {
     syncActiveTabFromRoute()
+    persistDetailState()
   },
   { immediate: true }
 )

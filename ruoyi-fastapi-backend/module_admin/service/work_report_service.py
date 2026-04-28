@@ -23,6 +23,10 @@ class WorkReportService:
         cls, db: AsyncSession, query_object: WorkReportPageQueryModel, is_page: bool = False
     ) -> PageModel | list[WorkReportModel]:
         work_report_list_result = await WorkReportDao.get_work_report_list(db, query_object, is_page)
+        if isinstance(work_report_list_result, PageModel):
+            await cls._fill_snapshot_fields_for_reports(db, work_report_list_result.rows)
+        else:
+            await cls._fill_snapshot_fields_for_reports(db, work_report_list_result)
         return work_report_list_result
 
     @classmethod
@@ -36,6 +40,9 @@ class WorkReportService:
 
         now = datetime.now()
         work_report.order_no = work_order.order_no
+        work_report.mold_no = work_order.mold_no
+        work_report.part_no = work_order.part_no
+        work_report.part_name = work_order.part_name
 
         report_type = int(work_report.report_type or 1)
         report_quantity = Decimal(str(work_report.report_quantity or 0))
@@ -140,8 +147,8 @@ class WorkReportService:
             work_report.end_time = now
         elif report_type == 4:
             if int(work_order.status or 0) not in [1]:
-                raise ServiceException(message='只有进行中的工单可以暂停')
-            update_data.update({'status': 2})
+                raise ServiceException(message='只有进行中的工单可以关闭')
+            update_data.update({'status': 4})
             work_report.end_time = now
         elif report_type == 5:
             if int(work_order.status or 0) not in [5]:
@@ -196,7 +203,75 @@ class WorkReportService:
     @classmethod
     async def get_work_report_detail_services(cls, db: AsyncSession, work_report_id: int) -> WorkReport | None:
         work_report = await WorkReportDao.get_work_report_by_id(db, work_report_id)
+        if work_report:
+            await cls._fill_snapshot_fields_for_reports(db, [work_report])
         return work_report
+
+    @classmethod
+    async def _fill_snapshot_fields_for_reports(cls, db: AsyncSession, reports: list) -> None:
+        if not reports:
+            return
+
+        order_ids: list[int] = []
+        for report in reports:
+            order_id = cls._get_report_order_id(report)
+            if order_id is None or not cls._report_snapshot_missing(report):
+                continue
+            order_ids.append(int(order_id))
+        order_ids = sorted(set(order_ids))
+        if not order_ids:
+            return
+
+        work_orders = await WorkOrderDao.get_work_order_list_by_ids(db, order_ids)
+        work_order_map = {int(item.id): item for item in work_orders if getattr(item, 'id', None) is not None}
+
+        for report in reports:
+            order_id = cls._get_report_order_id(report)
+            if order_id is None:
+                continue
+            work_order = work_order_map.get(int(order_id))
+            if not work_order:
+                continue
+            cls._set_report_field(report, 'mold_no', getattr(work_order, 'mold_no', None))
+            cls._set_report_field(report, 'part_no', getattr(work_order, 'part_no', None))
+            cls._set_report_field(report, 'part_name', getattr(work_order, 'part_name', None))
+
+    @classmethod
+    def _get_report_order_id(cls, report) -> int | None:
+        if isinstance(report, dict):
+            return report.get('orderId') or report.get('order_id')
+        return getattr(report, 'order_id', None)
+
+    @classmethod
+    def _report_snapshot_missing(cls, report) -> bool:
+        values = (
+            cls._get_report_field(report, 'mold_no'),
+            cls._get_report_field(report, 'part_no'),
+            cls._get_report_field(report, 'part_name'),
+        )
+        return any(not str(value or '').strip() for value in values)
+
+    @classmethod
+    def _get_report_field(cls, report, field_name: str):
+        if isinstance(report, dict):
+            field_map = {'mold_no': 'moldNo', 'part_no': 'partNo', 'part_name': 'partName'}
+            return report.get(field_map[field_name]) or report.get(field_name)
+        return getattr(report, field_name, None)
+
+    @classmethod
+    def _set_report_field(cls, report, field_name: str, value) -> None:
+        if value in [None, '']:
+            return
+        if isinstance(report, dict):
+            field_map = {'mold_no': 'moldNo', 'part_no': 'partNo', 'part_name': 'partName'}
+            camel_key = field_map[field_name]
+            if not str(report.get(camel_key) or '').strip():
+                report[camel_key] = value
+            if not str(report.get(field_name) or '').strip():
+                report[field_name] = value
+            return
+        if not str(getattr(report, field_name, '') or '').strip():
+            setattr(report, field_name, value)
 
     @classmethod
     async def _refresh_part_and_mold_status(cls, db: AsyncSession, part_id: int | None, mold_id: int | None) -> None:

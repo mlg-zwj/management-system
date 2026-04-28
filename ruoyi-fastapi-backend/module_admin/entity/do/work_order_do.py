@@ -32,7 +32,12 @@ class WorkOrder(Base):
     completed_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment="Completed quantity")
     qualified_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment="Qualified quantity")
     unqualified_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment="Unqualified quantity")
-    status = Column(SmallInteger, nullable=True, default=0, comment="Execution status")
+    status = Column(
+        SmallInteger,
+        nullable=True,
+        default=0,
+        comment="执行状态：0-待开工，1-进行中，2-暂停，3-已完成，4-已关闭，5-待质检",
+    )
     priority = Column(SmallInteger, nullable=True, default=0, comment="Priority")
     plan_start_time = Column(DateTime, nullable=True, comment="Planned start time")
     plan_end_time = Column(DateTime, nullable=True, comment="Planned end time")

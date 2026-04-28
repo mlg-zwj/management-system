@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import case, or_, select, update
+from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.production_exception_do import ProductionException
@@ -78,3 +78,10 @@ class ProductionExceptionDao:
             .where(ProductionException.id == exception_id)
             .values(**payload, lastmodified=datetime.now())
         )
+
+    @classmethod
+    async def delete_production_exception_dao(cls, db: AsyncSession, exception_ids: list[int]) -> None:
+        normalized_ids = [int(item) for item in exception_ids if item is not None]
+        if not normalized_ids:
+            return
+        await db.execute(delete(ProductionException).where(ProductionException.id.in_(normalized_ids)))

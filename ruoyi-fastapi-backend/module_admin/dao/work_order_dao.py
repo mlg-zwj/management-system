@@ -285,6 +285,17 @@ class WorkOrderDao:
         return work_order_info
 
     @classmethod
+    async def get_work_order_list_by_order_no(cls, db: AsyncSession, order_no: str) -> list[WorkOrder]:
+        if not order_no:
+            return []
+        result = await db.execute(
+            select(WorkOrder)
+            .where(WorkOrder.order_no == order_no, WorkOrder.is_deleted == 0)
+            .order_by(WorkOrder.id.asc())
+        )
+        return list(result.scalars().all())
+
+    @classmethod
     async def get_work_order_list_by_ids(cls, db: AsyncSession, work_order_ids: list[int]) -> list[WorkOrder]:
         if not work_order_ids:
             return []

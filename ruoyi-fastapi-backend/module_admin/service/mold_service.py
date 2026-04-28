@@ -16,6 +16,7 @@ from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.dao.part_nc_requirement_dao import PartNcRequirementDao
+from module_admin.dao.process_dao import ProcessDao
 from module_admin.dao.project_dao import ProjectDao
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.vo.mold_vo import DeleteMoldModel, MoldAmountModel, MoldModel, MoldPageQueryModel
@@ -50,12 +51,15 @@ class MoldService:
 
         parts = await PartDao.get_parts_by_mold_ids(db, normalized_mold_ids)
         part_ids = [int(part.id) for part in parts if getattr(part, 'id', None) is not None]
+        process_ids = cls._extract_process_ids(parts)
 
         await BomDao.delete_boms_by_mold_ids_hard(db, normalized_mold_ids)
         if part_ids:
             await BomDao.delete_boms_by_part_ids_hard(db, part_ids)
             await PartNcRequirementDao.soft_delete_by_part_ids(db, part_ids)
             await MaterialRequirementDao.hard_delete_by_part_ids(db, part_ids)
+        if process_ids:
+            await ProcessDao.delete_process_dao(db, process_ids)
 
         await MaterialRequirementDao.hard_delete_by_mold_ids(db, normalized_mold_ids)
         await PartDao.delete_parts_by_mold_ids_hard(db, normalized_mold_ids)
@@ -347,6 +351,19 @@ class MoldService:
         if any(status == 'missing_program' for status in part_statuses):
             return 'missing_program'
         return raw_status or 'designing'
+
+    @staticmethod
+    def _extract_process_ids(parts: list) -> list[int]:
+        process_ids: set[int] = set()
+        for part in parts or []:
+            raw_process_id = getattr(part, 'process_id', None)
+            if raw_process_id in (None, ''):
+                continue
+            try:
+                process_ids.add(int(str(raw_process_id).strip()))
+            except (TypeError, ValueError):
+                continue
+        return sorted(process_ids)
 
     @classmethod
     async def _upsert_import_mold(

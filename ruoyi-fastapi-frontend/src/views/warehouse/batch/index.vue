@@ -52,7 +52,7 @@
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="批次号" align="center" prop="batchNo" min-width="170" />
       <el-table-column label="物料编号" align="center" prop="materialNo" min-width="130" />
-      <el-table-column label="物料名称" align="center" prop="materialName" min-width="220" />
+      <el-table-column label="材质" align="center" prop="materialName" min-width="120" />
       <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
         <template #default="scope">
           <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
@@ -67,16 +67,9 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="规格型号" align="center" prop="specification" min-width="150" />
+      <el-table-column label="规格型号" align="center" prop="specification" min-width="160" />
       <el-table-column label="单位" align="center" prop="unit" width="80" />
       <el-table-column label="批次数量" align="center" prop="quantity" width="100" />
-      <el-table-column label="剩余数量" align="center" prop="remainingQuantity" width="100">
-        <template #default="scope">
-          <el-tag :type="scope.row.remainingQuantity > 0 ? 'success' : 'danger'" size="small">
-            {{ scope.row.remainingQuantity }}
-          </el-tag>
-        </template>
-      </el-table-column>
       <el-table-column label="已归属/已分配" align="center" prop="assignedQuantity" width="120" />
       <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="100" />
       <el-table-column label="模具/零件" align="center" min-width="160" :show-overflow-tooltip="true">
@@ -149,7 +142,6 @@
         <el-descriptions-item label="分配状态">{{ detailForm.assignmentStatusLabel || "-" }}</el-descriptions-item>
         <el-descriptions-item label="单位">{{ detailForm.unit }}</el-descriptions-item>
         <el-descriptions-item label="批次数量">{{ detailForm.quantity }}</el-descriptions-item>
-        <el-descriptions-item label="剩余数量">{{ detailForm.remainingQuantity }}</el-descriptions-item>
         <el-descriptions-item label="已归属/已分配">{{ detailForm.assignedQuantity }}</el-descriptions-item>
         <el-descriptions-item label="未分配">{{ detailForm.unassignedQuantity }}</el-descriptions-item>
         <el-descriptions-item label="单价">{{ detailForm.unitPrice }}</el-descriptions-item>

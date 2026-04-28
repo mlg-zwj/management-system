@@ -1593,9 +1593,9 @@ onMounted(() => {
 }
 
 .demand-type-badge.is-shared {
-  color: #84b94a;
-  background: #f3f9e9;
-  border-color: #dfedcb;
+  color: #d9822b;
+  background: #fff3e6;
+  border-color: #f3d2ad;
 }
 
 .material-table :deep(.cell) {

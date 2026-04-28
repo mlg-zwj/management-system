@@ -405,6 +405,8 @@ const materialFocus = ref('all')
 const guideCollapsed = ref(false)
 const viewportRef = ref(null)
 const DEFAULT_CANVAS_SCALE = 1.12
+const DEFAULT_ROOT_VIEWPORT_X_RATIO = 0.32
+const DEFAULT_ROOT_VIEWPORT_Y_RATIO = 0.5
 const DEFAULT_VIEWPORT_LEFT = 28
 const DEFAULT_VIEWPORT_TOP = 60
 const DEFAULT_VIEWPORT_RIGHT = 36
@@ -1044,9 +1046,22 @@ function resetViewport() {
 }
 
 function applyDefaultViewport() {
-  canvasTransform.x = DEFAULT_VIEWPORT_LEFT
-  canvasTransform.y = DEFAULT_VIEWPORT_TOP
   canvasTransform.scale = DEFAULT_CANVAS_SCALE
+  const rect = viewportRef.value?.getBoundingClientRect()
+  const rootNode = canvasNodes.value.find((node) => node.type === 'mold')
+  if (!rect || !rootNode) {
+    canvasTransform.x = DEFAULT_VIEWPORT_LEFT
+    canvasTransform.y = DEFAULT_VIEWPORT_TOP
+    return
+  }
+
+  const targetRootCenterX = rect.width * DEFAULT_ROOT_VIEWPORT_X_RATIO
+  const targetRootCenterY = rect.height * DEFAULT_ROOT_VIEWPORT_Y_RATIO
+  const rootCenterX = rootNode.actualX + rootNode.width / 2
+  const rootCenterY = rootNode.actualY + rootNode.height / 2
+
+  canvasTransform.x = Math.round(targetRootCenterX - rootCenterX * canvasTransform.scale)
+  canvasTransform.y = Math.round(targetRootCenterY - rootCenterY * canvasTransform.scale)
 }
 
 function applyZoom(delta, point = null) {

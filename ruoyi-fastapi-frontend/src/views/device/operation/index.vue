@@ -31,10 +31,9 @@
 
     <el-table v-loading="loading" :data="operationList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" fixed="left" />
-      <el-table-column label="工序编号" align="center" prop="operationNo" min-width="140" :show-overflow-tooltip="true" />
+      <el-table-column label="工序编号" align="center" prop="operationNo" min-width="165" :show-overflow-tooltip="true" />
       <el-table-column label="工序名称" align="center" prop="operationName" min-width="140" :show-overflow-tooltip="true" />
       <el-table-column label="工位/工作站" align="center" prop="workstation" min-width="130" :show-overflow-tooltip="true" />
-      <el-table-column label="主资源编号" align="center" prop="equipmentCode" min-width="140" :show-overflow-tooltip="true" />
       <el-table-column label="可外协" align="center" prop="isOutsourceable" width="90">
         <template #default="scope">
           <el-tag :type="scope.row.isOutsourceable === 1 ? 'warning' : 'info'">

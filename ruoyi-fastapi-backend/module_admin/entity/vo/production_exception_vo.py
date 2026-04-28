@@ -55,7 +55,7 @@ class ProductionExceptionListQueryModel(BaseModel):
     type: str | None = Field(default=None, description='异常类型')
     level: str | None = Field(default=None, description='严重程度')
     status: str | None = Field(default=None, description='异常状态')
-    active_only: int = Field(default=1, description='仅查看未关闭异常')
+    active_only: int = Field(default=0, description='仅查看未关闭异常')
     limit: int = Field(default=200, description='返回条数')
 
 

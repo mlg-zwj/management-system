@@ -14,7 +14,7 @@
         <el-select v-model="queryParams.reportType" placeholder="请选择" clearable style="width: 150px">
           <el-option label="开工" :value="1" />
           <el-option label="完工" :value="3" />
-          <el-option label="暂停" :value="4" />
+          <el-option label="关闭" :value="4" />
           <el-option label="质检" :value="5" />
           <el-option label="报工(旧)" :value="2" />
         </el-select>
@@ -45,20 +45,21 @@
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="工单号" align="center" prop="orderNo" width="150" />
       <el-table-column label="报工人" align="center" prop="workerName" width="100" />
-      <el-table-column label="执行类型" align="center" prop="reportType" width="100">
+      <el-table-column label="执行类型" align="center" prop="reportType" width="86">
         <template #default="scope">
           <el-tag v-if="scope.row.reportType === 1" type="success">开工</el-tag>
           <el-tag v-else-if="scope.row.reportType === 2" type="primary">报工(旧)</el-tag>
           <el-tag v-else-if="scope.row.reportType === 3" type="info">完工</el-tag>
-          <el-tag v-else-if="scope.row.reportType === 4" type="warning">暂停</el-tag>
+          <el-tag v-else-if="scope.row.reportType === 4" type="danger">关闭</el-tag>
           <el-tag v-else type="success">质检</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="本次数量" align="center" prop="reportQuantity" width="100" />
-      <el-table-column label="合格数量" align="center" prop="qualifiedQuantity" width="100" />
-      <el-table-column label="不合格数量" align="center" prop="unqualifiedQuantity" width="100" />
-      <el-table-column label="工时(小时)" align="center" prop="workHours" width="100" />
-      <el-table-column label="使用设备" align="center" prop="equipmentName" width="150" />
+      <el-table-column label="模具号" align="center" prop="moldNo" width="132" show-overflow-tooltip />
+      <el-table-column label="零件号" align="center" prop="partNo" width="108" show-overflow-tooltip />
+      <el-table-column label="零件名称" align="center" prop="partName" min-width="120" show-overflow-tooltip />
+      <el-table-column label="本次数量" align="center" prop="reportQuantity" width="82" />
+      <el-table-column label="合格数量" align="center" prop="qualifiedQuantity" width="82" />
+      <el-table-column label="不合格数量" align="center" prop="unqualifiedQuantity" width="92" />
       <el-table-column label="开始时间" align="center" prop="startTime" width="160">
         <template #default="scope">
           <span>{{ parseTime(scope.row.startTime) }}</span>
@@ -114,6 +115,8 @@ const showSearch = ref(true)
 const ids = ref([])
 const multiple = ref(true)
 const total = ref(0)
+const visibleWorkerName = '超级管理员'
+const filterFetchPageSize = 1000
 
 const data = reactive({
   queryParams: {
@@ -126,12 +129,52 @@ const data = reactive({
 
 const { queryParams } = toRefs(data)
 
+function isVisibleWorkReport(row) {
+  return String(row?.workerName || '').trim() === visibleWorkerName
+}
+
+function getResponseRows(response) {
+  return Array.isArray(response.rows) ? response.rows : []
+}
+
+function buildFilterQuery(pageNum) {
+  return {
+    ...queryParams.value,
+    pageNum,
+    pageSize: filterFetchPageSize
+  }
+}
+
+async function listAllWorkReportsForFilter() {
+  const firstResponse = await listWorkReport(buildFilterQuery(1))
+  const firstRows = getResponseRows(firstResponse)
+  const responseTotal = Number(firstResponse.total) || firstRows.length
+  const totalPages = Math.ceil(responseTotal / filterFetchPageSize)
+
+  if (totalPages <= 1) {
+    return firstRows
+  }
+
+  const restRequests = []
+  for (let pageNum = 2; pageNum <= totalPages; pageNum++) {
+    restRequests.push(listWorkReport(buildFilterQuery(pageNum)))
+  }
+
+  const restResponses = await Promise.all(restRequests)
+  return firstRows.concat(restResponses.flatMap(getResponseRows))
+}
+
 function getList() {
   loading.value = true
-  listWorkReport(queryParams.value)
-    .then((response) => {
-      workReportList.value = response.rows
-      total.value = response.total
+  const pageNum = Number(queryParams.value.pageNum) || 1
+  const pageSize = Number(queryParams.value.pageSize) || 10
+
+  listAllWorkReportsForFilter()
+    .then((rows) => {
+      const filteredRows = rows.filter(isVisibleWorkReport)
+      const pageStart = (pageNum - 1) * pageSize
+      workReportList.value = filteredRows.slice(pageStart, pageStart + pageSize)
+      total.value = filteredRows.length
       loading.value = false
     })
     .catch(() => {
@@ -156,7 +199,7 @@ function handleSelectionChange(selection) {
 
 function handleDelete(row) {
   const workReportIds = row.id || ids.value
-  ElMessageBox.confirm('是否确认删除报工记录编号为"' + workReportIds + '"的数据项？', '提示', {
+  ElMessageBox.confirm(`是否确认删除报工记录编号为"${workReportIds}"的数据项？`, '提示', {
     type: 'warning'
   })
     .then(function () {
