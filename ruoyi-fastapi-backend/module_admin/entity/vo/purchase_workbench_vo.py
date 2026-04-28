@@ -30,3 +30,98 @@ class PurchaseWorkbenchSummaryModel(BaseModel):
     pricingItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Pending pricing items')
     arrivalItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Pending arrival items')
     exceptionItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Open exception items')
+
+
+class PurchaseWorkbenchSplitDetailItemModel(BaseModel):
+    requestDetailId: int = Field(description='Purchase request detail id')
+    requestId: int = Field(description='Purchase request id')
+    requestNo: str | None = Field(default=None, description='Purchase request no')
+    materialNo: str | None = Field(default=None, description='Material no')
+    materialName: str | None = Field(default=None, description='Material name')
+    specification: str | None = Field(default=None, description='Specification')
+    supplierId: int | None = Field(default=None, description='Final supplier id')
+    supplierName: str | None = Field(default=None, description='Final supplier name')
+    moldId: int | None = Field(default=None, description='Mold id')
+    moldNo: str | None = Field(default=None, description='Mold no')
+    receiveMode: str = Field(default='company_warehouse', description='Receive mode')
+    quantity: float = Field(default=0, description='Requested quantity')
+    orderedQuantity: float = Field(default=0, description='Ordered quantity')
+    remainingQuantity: float = Field(default=0, description='Remaining quantity')
+    totalAmount: float = Field(default=0, description='Total amount')
+
+
+class PurchaseWorkbenchSplitGroupModel(BaseModel):
+    groupKey: str = Field(description='Existing group key')
+    supplierId: int = Field(description='Supplier id')
+    supplierName: str | None = Field(default=None, description='Supplier name')
+    moldId: int = Field(description='Mold id')
+    moldNo: str | None = Field(default=None, description='Mold no')
+    receiveMode: str = Field(default='company_warehouse', description='Receive mode')
+    detailCount: int = Field(default=0, description='Detail count')
+    totalQuantity: float = Field(default=0, description='Total quantity')
+    totalAmount: float = Field(default=0, description='Total amount')
+    detailIds: list[int] = Field(default_factory=list, description='Detail ids')
+
+
+class PurchaseWorkbenchSplitDetailModel(BaseModel):
+    requestId: int = Field(description='Purchase request id')
+    requestNo: str | None = Field(default=None, description='Purchase request no')
+    pendingDetails: list[PurchaseWorkbenchSplitDetailItemModel] = Field(default_factory=list)
+    groups: list[PurchaseWorkbenchSplitGroupModel] = Field(default_factory=list)
+
+
+class PurchaseWorkbenchGroupAssignmentModel(BaseModel):
+    requestDetailId: int = Field(description='Moved purchase request detail id')
+    targetGroupKey: str = Field(description='Existing target group key')
+
+
+class PurchaseWorkbenchSplitConfirmModel(BaseModel):
+    requestId: int = Field(description='Purchase request id')
+    assignments: list[PurchaseWorkbenchGroupAssignmentModel] = Field(default_factory=list)
+
+
+class PurchaseWorkbenchSplitRowModel(BaseModel):
+    requestId: int = Field(description='Purchase request id')
+    requestNo: str | None = Field(default=None, description='Purchase request no')
+    moldNo: str | None = Field(default=None, description='Primary mold no')
+    expectedDate: datetime | None = Field(default=None, description='Expected arrival date')
+    quantity: float = Field(default=0, description='Pending split quantity')
+    pendingDetailCount: int = Field(default=0, description='Pending detail count')
+    supplierSummary: str | None = Field(default=None, description='Supplier summary')
+    splitStatusLabel: str = Field(default='待拆单', description='Split status label')
+
+
+class PurchaseWorkbenchOverviewNodeModel(BaseModel):
+    code: str = Field(description='Node code')
+    title: str = Field(description='Node title')
+    statusLabel: str = Field(description='Current status label')
+    statusType: str = Field(default='info', description='Element Plus tag/button type')
+    historyCount: int = Field(default=0, description='History count')
+
+
+class PurchaseWorkbenchOverviewRowModel(BaseModel):
+    moldId: int = Field(description='Mold id')
+    moldNo: str = Field(description='Mold no')
+    projectNo: str | None = Field(default=None, description='Project no')
+    contractNo: str | None = Field(default=None, description='Contract no')
+    nodes: list[PurchaseWorkbenchOverviewNodeModel] = Field(default_factory=list)
+
+
+class PurchaseWorkbenchHistoryItemModel(BaseModel):
+    id: str = Field(description='History item id')
+    recordNo: str = Field(description='Business record no')
+    statusLabel: str = Field(description='Status label')
+    eventTime: datetime | None = Field(default=None, description='Event time')
+    summary: str | None = Field(default=None, description='Summary text')
+    path: str | None = Field(default=None, description='Target path')
+    query: dict[str, str] | None = Field(default=None, description='Target query')
+
+
+class PurchaseWorkbenchNodeHistoryModel(BaseModel):
+    moldId: int = Field(description='Mold id')
+    moldNo: str | None = Field(default=None, description='Mold no')
+    nodeCode: str = Field(description='Node code')
+    nodeTitle: str = Field(description='Node title')
+    currentStatusLabel: str = Field(description='Current status label')
+    historyCount: int = Field(default=0, description='History count')
+    items: list[PurchaseWorkbenchHistoryItemModel] = Field(default_factory=list)

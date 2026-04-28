@@ -1,459 +1,405 @@
 <template>
-  <div class="purchase-workbench">
-    <section class="hero-panel">
+  <div class="purchase-overview-page">
+    <section class="overview-hero">
       <div>
-        <div class="hero-eyebrow">采购管理</div>
-        <h1 class="hero-title">采购工作台</h1>
-        <p class="hero-desc">
-          当前先做导航型工作台：统一汇总待拆单、待决策、待定价、待到货和异常待办，不改现有采购申请、采购订单、发货处理主流程。
+        <div class="overview-eyebrow">采购总览</div>
+        <h1 class="overview-title">模具级采购流程追踪</h1>
+        <p class="overview-desc">
+          这里按模具查看采购申请、拆单、决策、定价、订单、发货、到货、入库和异常的整条链路。
+          每个节点都能先看历史轨迹，再跳去具体业务页面处理。
         </p>
-        <div class="hero-meta">
-          <span>更新时间：{{ parseTime(summary.generatedAt, "{y}-{m}-{d} {h}:{i}:{s}") || "-" }}</span>
-          <span>入口说明：工作台只做汇总与跳转，现有采购逻辑继续保留。</span>
-        </div>
       </div>
-      <div class="hero-actions">
-        <el-button type="primary" icon="Refresh" :loading="loading" @click="loadSummary">刷新数据</el-button>
-        <el-button plain icon="Document" @click="openTarget({ path: '/purchase/request', query: { focus: 'decision' } })">
-          进入采购申请
-        </el-button>
+      <div class="overview-actions">
+        <el-input v-model="keyword" clearable placeholder="筛选模具号 / 项目 / 合同" class="overview-search" />
+        <el-button type="primary" icon="Refresh" :loading="loading" @click="loadRows">刷新</el-button>
       </div>
     </section>
 
-    <section class="metric-grid">
-      <article v-for="metric in summary.metrics" :key="metric.code" class="metric-card" @click="openTarget(metric)">
-        <div class="metric-card__header">
-          <span class="metric-card__title">{{ metric.title }}</span>
-          <span class="metric-card__link">查看</span>
+    <section class="overview-card">
+      <div class="overview-card__header">
+        <div>
+          <div class="overview-card__title">模具采购流程总览</div>
+          <div class="overview-card__desc">一行一个模具，每个节点独立展示状态和历史数量。</div>
         </div>
-        <div class="metric-card__count">{{ metric.count }}</div>
-        <div class="metric-card__desc">{{ metric.description || "-" }}</div>
-      </article>
+      </div>
+
+      <el-table v-loading="loading" :data="filteredRows" row-key="moldId" class="overview-table">
+        <el-table-column prop="moldNo" label="模具号" min-width="140" fixed="left" />
+        <el-table-column label="项目 / 合同" min-width="180">
+          <template #default="{ row }">
+            <div class="cell-primary">{{ row.projectNo || "-" }}</div>
+            <div class="cell-secondary">{{ row.contractNo || "-" }}</div>
+          </template>
+        </el-table-column>
+
+        <el-table-column
+          v-for="node in NODE_COLUMNS"
+          :key="node.code"
+          :label="node.title"
+          min-width="120"
+          align="center"
+        >
+          <template #default="{ row }">
+            <div class="node-cell">
+              <el-button
+                size="small"
+                :type="buttonType(row.nodeMap[node.code]?.statusType)"
+                @click="openHistory(row, node.code)"
+              >
+                {{ row.nodeMap[node.code]?.statusLabel || "未开始" }}
+              </el-button>
+              <div class="node-cell__count">历史 {{ row.nodeMap[node.code]?.historyCount || 0 }}</div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="总操作" min-width="180" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openMoldDetail(row)">模具详情</el-button>
+            <el-button link type="primary" @click="openHistory(row, 'order')">查看订单</el-button>
+            <el-button link type="primary" @click="openHistory(row, 'exception')">查看异常</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
 
-    <section class="section-grid">
-      <article v-for="section in sections" :key="section.key" class="todo-card">
-        <div class="todo-card__header">
-          <div>
-            <div class="todo-card__title">{{ section.title }}</div>
-            <div class="todo-card__desc">{{ section.description }}</div>
+    <el-drawer
+      v-model="historyDrawerOpen"
+      size="42%"
+      destroy-on-close
+      :title="drawerTitle"
+      class="history-drawer"
+      @closed="history.value = null"
+    >
+      <div v-loading="historyLoading" class="history-drawer__body">
+        <template v-if="history">
+          <section class="history-summary">
+            <div class="summary-pill">
+              <span class="summary-pill__label">模具号</span>
+              <strong>{{ history.moldNo || "-" }}</strong>
+            </div>
+            <div class="summary-pill">
+              <span class="summary-pill__label">当前状态</span>
+              <strong>{{ history.currentStatusLabel || "-" }}</strong>
+            </div>
+            <div class="summary-pill">
+              <span class="summary-pill__label">历史数量</span>
+              <strong>{{ history.historyCount || 0 }}</strong>
+            </div>
+          </section>
+
+          <div class="history-list">
+            <div v-for="item in history.items" :key="item.id" class="history-item">
+              <div class="history-item__main">
+                <div class="cell-primary">{{ item.recordNo }}</div>
+                <div class="cell-secondary">
+                  {{ item.statusLabel }}<span v-if="item.eventTime"> · {{ parseTime(item.eventTime, "{y}-{m}-{d} {h}:{i}") }}</span>
+                </div>
+                <div class="history-item__summary">{{ item.summary || "-" }}</div>
+              </div>
+              <div class="history-item__actions">
+                <el-button type="primary" plain size="small" @click="goToHistoryItem(item)">进入页面</el-button>
+              </div>
+            </div>
           </div>
-          <el-button link type="primary" @click="openTarget(section.target)">查看全部</el-button>
-        </div>
 
-        <div v-if="section.items.length" class="todo-list">
-          <button
-            v-for="item in section.items"
-            :key="item.id"
-            type="button"
-            class="todo-item"
-            @click="openTarget(item)"
-          >
-            <div class="todo-item__main">
-              <div class="todo-item__title">{{ item.title }}</div>
-              <div class="todo-item__subtitle">{{ item.subtitle || "-" }}</div>
-            </div>
-            <div class="todo-item__side">
-              <span class="todo-item__badge">{{ item.badge || "-" }}</span>
-              <span class="todo-item__action">{{ item.actionLabel || "去处理" }}</span>
-            </div>
-          </button>
-        </div>
-
-        <el-empty v-else :description="section.emptyText" :image-size="80" />
-      </article>
-    </section>
+          <el-empty v-if="!history.items.length" description="当前节点没有历史记录" :image-size="84" />
+        </template>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup name="PurchaseWorkbench">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
-import { getPurchaseWorkbenchSummary } from "@/api/purchase/workbench";
+import { getPurchaseWorkbenchNodeHistory, listPurchaseWorkbenchOverviewRows } from "@/api/purchase/workbench";
 
 const router = useRouter();
+
+const NODE_COLUMNS = [
+  { code: "request", title: "采购申请" },
+  { code: "split", title: "拆单" },
+  { code: "decision", title: "供应商决策" },
+  { code: "pricing", title: "定价确认" },
+  { code: "order", title: "采购订单" },
+  { code: "delivery", title: "发货" },
+  { code: "arrival", title: "到货" },
+  { code: "inbound", title: "入库" },
+  { code: "exception", title: "异常" },
+];
+
 const loading = ref(false);
-const summary = ref({
-  generatedAt: undefined,
-  metrics: [],
-  decisionItems: [],
-  splitItems: [],
-  pricingItems: [],
-  arrivalItems: [],
-  exceptionItems: [],
-});
+const historyLoading = ref(false);
+const keyword = ref("");
+const rows = ref([]);
+const history = ref(null);
+const historyDrawerOpen = ref(false);
 
-function normalizeTodoItem(item = {}) {
-  return {
-    id: item.id,
-    title: item.title,
-    subtitle: item.subtitle,
-    badge: item.badge,
-    path: item.path,
-    query: item.query || {},
-    actionLabel: item.actionLabel ?? item.action_label,
-  };
-}
-
-function normalizeMetric(item = {}) {
+function normalizeNode(item = {}) {
   return {
     code: item.code,
     title: item.title,
-    count: Number(item.count || 0),
-    description: item.description,
+    statusType: item.statusType ?? item.status_type ?? "info",
+    statusLabel: item.statusLabel ?? item.status_label ?? "未开始",
+    historyCount: Number(item.historyCount ?? item.history_count ?? 0),
+  };
+}
+
+function normalizeRow(item = {}) {
+  const nodes = (item.nodes || []).map(node => normalizeNode(node));
+  return {
+    moldId: Number(item.moldId ?? item.mold_id ?? 0),
+    moldNo: item.moldNo ?? item.mold_no ?? "",
+    projectNo: item.projectNo ?? item.project_no ?? "",
+    contractNo: item.contractNo ?? item.contract_no ?? "",
+    nodes,
+    nodeMap: Object.fromEntries(nodes.map(node => [node.code, node])),
+  };
+}
+
+function normalizeHistoryItem(item = {}) {
+  return {
+    id: item.id,
+    recordNo: item.recordNo ?? item.record_no ?? "",
+    statusLabel: item.statusLabel ?? item.status_label ?? "",
+    eventTime: item.eventTime ?? item.event_time,
+    summary: item.summary ?? "",
     path: item.path,
     query: item.query || {},
   };
 }
 
-function normalizeSummary(source = {}) {
+function normalizeHistory(source = {}) {
   return {
-    generatedAt: source.generatedAt ?? source.generated_at,
-    metrics: (source.metrics || []).map(item => normalizeMetric(item)),
-    decisionItems: (source.decisionItems ?? source.decision_items ?? []).map(item => normalizeTodoItem(item)),
-    splitItems: (source.splitItems ?? source.split_items ?? []).map(item => normalizeTodoItem(item)),
-    pricingItems: (source.pricingItems ?? source.pricing_items ?? []).map(item => normalizeTodoItem(item)),
-    arrivalItems: (source.arrivalItems ?? source.arrival_items ?? []).map(item => normalizeTodoItem(item)),
-    exceptionItems: (source.exceptionItems ?? source.exception_items ?? []).map(item => normalizeTodoItem(item)),
+    moldId: Number(source.moldId ?? source.mold_id ?? 0),
+    moldNo: source.moldNo ?? source.mold_no ?? "",
+    nodeCode: source.nodeCode ?? source.node_code ?? "",
+    nodeTitle: source.nodeTitle ?? source.node_title ?? "",
+    currentStatusLabel: source.currentStatusLabel ?? source.current_status_label ?? "",
+    historyCount: Number(source.historyCount ?? source.history_count ?? 0),
+    items: (source.items || []).map(item => normalizeHistoryItem(item)),
   };
 }
 
-const sections = computed(() => [
-  {
-    key: "decision",
-    title: "待供应商决策",
-    description: "已审批采购申请里尚未确认最终供应商的明细。",
-    items: summary.value.decisionItems,
-    emptyText: "当前没有待决策采购明细",
-    target: { path: "/purchase/request", query: { focus: "decision" } },
-  },
-  {
-    key: "split",
-    title: "待拆单",
-    description: "已确认最终供应商、还有剩余可下单数量的明细。",
-    items: summary.value.splitItems,
-    emptyText: "当前没有待拆单采购明细",
-    target: { path: "/purchase/request", query: { focus: "split" } },
-  },
-  {
-    key: "pricing",
-    title: "待定价确认",
-    description: "当前先按已确认供应商但未补充定价来源的明细汇总。",
-    items: summary.value.pricingItems,
-    emptyText: "当前没有待定价确认明细",
-    target: { path: "/purchase/request", query: { focus: "pricing" } },
-  },
-  {
-    key: "arrival",
-    title: "待到货确认",
-    description: "供应商已发货、仍在途或部分处理中的发货单。",
-    items: summary.value.arrivalItems,
-    emptyText: "当前没有待到货确认发货单",
-    target: { path: "/purchase/supplierDelivery", query: { focus: "arrival" } },
-  },
-  {
-    key: "exception",
-    title: "异常 / 退回待处理",
-    description: "尚未关闭的发货异常、退回和异常登记。",
-    items: summary.value.exceptionItems,
-    emptyText: "当前没有异常待处理记录",
-    target: { path: "/purchase/supplierDeliveryException", query: { focus: "exception" } },
-  },
-]);
-
-function openTarget(target) {
-  if (!target?.path) {
-    return;
+const filteredRows = computed(() => {
+  const text = keyword.value.trim().toLowerCase();
+  if (!text) {
+    return rows.value;
   }
-  router.push({
-    path: target.path,
-    query: target.query || {},
-  });
+  return rows.value.filter(row =>
+    [row.moldNo, row.projectNo, row.contractNo]
+      .filter(Boolean)
+      .some(value => String(value).toLowerCase().includes(text))
+  );
+});
+
+const drawerTitle = computed(() =>
+  history.value ? `${history.value.moldNo || "-"} · ${history.value.nodeTitle || "节点历史"}` : "节点历史"
+);
+
+function buttonType(statusType) {
+  return ["primary", "success", "warning", "danger", "info"].includes(statusType) ? statusType : "info";
 }
 
-async function loadSummary() {
+async function loadRows() {
   loading.value = true;
   try {
-    const response = await getPurchaseWorkbenchSummary();
-    summary.value = normalizeSummary(response.data || response || {});
+    const response = await listPurchaseWorkbenchOverviewRows();
+    rows.value = (response.data || response || []).map(item => normalizeRow(item));
   } catch (error) {
-    ElMessage.error(error?.message || "加载采购工作台失败");
+    ElMessage.error(error?.message || "加载采购总览失败");
   } finally {
     loading.value = false;
   }
 }
 
-onMounted(() => {
-  loadSummary();
-});
+async function openHistory(row, nodeCode) {
+  historyDrawerOpen.value = true;
+  historyLoading.value = true;
+  try {
+    const response = await getPurchaseWorkbenchNodeHistory(row.moldId, nodeCode);
+    history.value = normalizeHistory(response.data || response || {});
+  } catch (error) {
+    historyDrawerOpen.value = false;
+    ElMessage.error(error?.message || "加载节点历史失败");
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+function goToHistoryItem(item) {
+  if (!item?.path) {
+    return;
+  }
+  historyDrawerOpen.value = false;
+  router.push({
+    path: item.path,
+    query: item.query || {},
+  });
+}
+
+function openMoldDetail(row) {
+  router.push(`/system/mold-detail/index/${row.moldId}`);
+}
+
+loadRows();
 </script>
 
 <style scoped>
-.purchase-workbench {
-  padding: 20px;
-  background:
-    radial-gradient(circle at top left, rgba(29, 78, 216, 0.08), transparent 32%),
-    radial-gradient(circle at top right, rgba(14, 116, 144, 0.08), transparent 28%),
-    linear-gradient(180deg, #f6f8fc 0%, #eef3f8 100%);
+.purchase-overview-page {
   min-height: calc(100vh - 84px);
+  padding: 20px;
+  background: linear-gradient(180deg, #f7f8fb 0%, #eef2f7 100%);
 }
 
-.hero-panel {
+.overview-hero {
   display: flex;
   justify-content: space-between;
   gap: 24px;
-  padding: 28px 32px;
-  border-radius: 24px;
-  background: linear-gradient(135deg, #0f172a 0%, #123b5a 55%, #0f766e 100%);
-  color: #f8fafc;
-  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.18);
+  padding: 24px 28px;
+  border-radius: 18px;
+  border: 1px solid #e4e8f1;
+  background: #fff;
 }
 
-.hero-eyebrow {
+.overview-eyebrow {
   font-size: 12px;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
+  color: #6b7280;
   text-transform: uppercase;
-  color: rgba(226, 232, 240, 0.88);
 }
 
-.hero-title {
+.overview-title {
   margin: 10px 0 12px;
-  font-size: 32px;
+  font-size: 30px;
   line-height: 1.1;
-  font-weight: 700;
+  color: #111827;
 }
 
-.hero-desc {
+.overview-desc {
   margin: 0;
-  max-width: 760px;
+  max-width: 880px;
+  color: #4b5563;
   line-height: 1.7;
-  color: rgba(226, 232, 240, 0.92);
 }
 
-.hero-meta {
+.overview-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.overview-search {
+  width: 260px;
+}
+
+.overview-card {
   margin-top: 18px;
-  font-size: 13px;
-  color: rgba(191, 219, 254, 0.92);
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid #e4e8f1;
+  background: #fff;
 }
 
-.hero-actions {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: 12px;
-  min-width: 180px;
+.overview-card__header {
+  margin-bottom: 14px;
 }
 
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 20px;
-}
-
-.metric-card {
-  padding: 20px 18px;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
-  cursor: pointer;
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
-}
-
-.metric-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.12);
-}
-
-.metric-card__header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-
-.metric-card__title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #0f172a;
-}
-
-.metric-card__link {
-  font-size: 12px;
-  color: #2563eb;
-}
-
-.metric-card__count {
-  margin-top: 12px;
-  font-size: 34px;
-  line-height: 1;
+.overview-card__title {
+  font-size: 18px;
   font-weight: 700;
   color: #111827;
 }
 
-.metric-card__desc {
-  margin-top: 10px;
-  min-height: 40px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: #64748b;
-}
-
-.section-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  margin-top: 22px;
-}
-
-.todo-card {
-  padding: 20px;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.06);
-}
-
-.todo-card__header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 14px;
-}
-
-.todo-card__title {
-  font-size: 18px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.todo-card__desc {
+.overview-card__desc {
   margin-top: 6px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: #64748b;
+  color: #6b7280;
 }
 
-.todo-list {
+.overview-table :deep(.el-table__cell) {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.node-cell {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-
-.todo-item {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 1px solid rgba(191, 219, 254, 0.7);
-  border-radius: 16px;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.18s ease, transform 0.18s ease;
-}
-
-.todo-item:hover {
-  transform: translateY(-1px);
-  border-color: rgba(37, 99, 235, 0.48);
-}
-
-.todo-item__main {
-  min-width: 0;
-}
-
-.todo-item__title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #0f172a;
-}
-
-.todo-item__subtitle {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: #64748b;
-  word-break: break-all;
-}
-
-.todo-item__side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
   gap: 8px;
-  white-space: nowrap;
 }
 
-.todo-item__badge {
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: #dbeafe;
-  color: #1d4ed8;
+.node-cell__count {
   font-size: 12px;
+  color: #6b7280;
+}
+
+.cell-primary {
+  color: #111827;
   font-weight: 600;
 }
 
-.todo-item__action {
+.cell-secondary {
+  margin-top: 4px;
+  color: #6b7280;
   font-size: 12px;
-  color: #0f766e;
 }
 
-@media (max-width: 1400px) {
-  .metric-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.history-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
 }
 
-@media (max-width: 1080px) {
-  .hero-panel,
-  .section-grid {
-    grid-template-columns: 1fr;
-    display: grid;
-  }
-
-  .hero-actions {
-    min-width: 0;
-  }
-
-  .metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.summary-pill {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #e4e8f1;
+  background: #f8fafc;
 }
 
-@media (max-width: 640px) {
-  .purchase-workbench {
-    padding: 14px;
-  }
+.summary-pill__label {
+  display: block;
+  font-size: 12px;
+  color: #6b7280;
+}
 
-  .hero-panel {
-    padding: 20px;
-  }
+.summary-pill strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 18px;
+  color: #111827;
+}
 
-  .hero-title {
-    font-size: 26px;
-  }
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid #edf2f7;
+}
 
-  .metric-grid,
-  .section-grid {
-    grid-template-columns: 1fr;
-  }
+.history-item__summary {
+  margin-top: 6px;
+  color: #4b5563;
+  line-height: 1.6;
+}
 
-  .todo-item {
+@media (max-width: 1200px) {
+  .overview-hero,
+  .overview-actions {
     flex-direction: column;
-    align-items: flex-start;
   }
 
-  .todo-item__side {
-    align-items: flex-start;
+  .overview-search {
+    width: 100%;
+  }
+
+  .history-summary {
+    grid-template-columns: 1fr;
   }
 }
 </style>

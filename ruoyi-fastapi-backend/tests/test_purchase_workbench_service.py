@@ -1,0 +1,377 @@
+import sys
+import types
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy.orm import DeclarativeBase
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType('config.database')
+config_database_stub.Base = _TestBase
+sys.modules['config.database'] = config_database_stub
+
+common_util_stub = types.ModuleType('utils.common_util')
+common_util_stub.CamelCaseUtil = types.SimpleNamespace(transform_result=lambda value: value)
+common_util_stub.SnakeCaseUtil = types.SimpleNamespace(transform_result=lambda value: value)
+common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=lambda *args, **kwargs: None)
+common_util_stub.bytes2human = lambda value: value
+sys.modules['utils.common_util'] = common_util_stub
+
+loguru_stub = types.ModuleType('loguru')
+loguru_stub.logger = types.SimpleNamespace(
+    info=lambda *args, **kwargs: None,
+    error=lambda *args, **kwargs: None,
+    warning=lambda *args, **kwargs: None,
+    debug=lambda *args, **kwargs: None,
+    exception=lambda *args, **kwargs: None,
+    add=lambda *args, **kwargs: None,
+    remove=lambda *args, **kwargs: None,
+)
+sys.modules['loguru'] = loguru_stub
+
+log_util_stub = types.ModuleType('utils.log_util')
+log_util_stub.logger = loguru_stub.logger
+sys.modules['utils.log_util'] = log_util_stub
+
+pydantic_validation_stub = types.ModuleType('pydantic_validation_decorator')
+
+
+def _passthrough_validator(*args, **kwargs):
+    def decorator(func):
+        return func
+
+    return decorator
+
+
+pydantic_validation_stub.NotBlank = _passthrough_validator
+pydantic_validation_stub.Network = _passthrough_validator
+pydantic_validation_stub.Pattern = _passthrough_validator
+pydantic_validation_stub.Size = _passthrough_validator
+pydantic_validation_stub.Xss = _passthrough_validator
+sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
+
+from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
+
+
+class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_list_mold_overview_rows_builds_node_statuses(self):
+        db = SimpleNamespace()
+        detail_rows = [
+            {
+                'detail_id': 11,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'request_status': 2,
+                'approval_time': None,
+                'expected_date': None,
+                'quantity': 8,
+                'supplier_id': 9,
+                'supplier_name': '供应商A',
+                'supplier_confirmed_flag': 1,
+                'final_price_source': 'weight',
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'material_no': 'MAT-1',
+                'material_name': '材料1',
+            },
+            {
+                'detail_id': 12,
+                'request_id': 101,
+                'request_no': 'PR101',
+                'request_status': 1,
+                'approval_time': None,
+                'expected_date': None,
+                'quantity': 6,
+                'supplier_id': 10,
+                'supplier_name': '供应商B',
+                'supplier_confirmed_flag': 0,
+                'final_price_source': None,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'material_no': 'MAT-2',
+                'material_name': '材料2',
+            },
+        ]
+        order_rows = [
+            {
+                'order_id': 200,
+                'order_no': 'PO200',
+                'status': 1,
+                'supplier_confirm_status': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'project_no': 'PJ-01',
+                'contract_no': 'CT-01',
+                'created_at': None,
+                'expected_date': None,
+            }
+        ]
+        delivery_rows = [
+            {
+                'delivery_id': 300,
+                'delivery_no': 'DL300',
+                'status': 'shipping',
+                'purchase_order_id': 200,
+                'purchase_order_no': 'PO200',
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'created_at': None,
+                'delivery_time': None,
+                'expected_arrival_time': None,
+            }
+        ]
+        inbound_rows = [
+            {
+                'inbound_id': 400,
+                'inbound_no': 'IN400',
+                'status': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'created_at': None,
+                'inbound_date': None,
+            }
+        ]
+        exception_rows = [
+            {
+                'exception_id': 500,
+                'purchase_order_no': 'PO200',
+                'process_status': 'processing',
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'created_at': None,
+                'material_name': '材料1',
+            }
+        ]
+        mold_rows = [
+            {
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'project_no': 'PJ-01',
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch.object(PurchaseWorkbenchService, '_load_order_overview_rows', AsyncMock(return_value=order_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_delivery_overview_rows', AsyncMock(return_value=delivery_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_inbound_overview_rows', AsyncMock(return_value=inbound_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_exception_overview_rows', AsyncMock(return_value=exception_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_mold_overview_rows', AsyncMock(return_value=mold_rows)),
+        ):
+            rows = await PurchaseWorkbenchService.list_mold_overview_rows_services(db)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].moldNo, 'M-05')
+        nodes = {item.code: item for item in rows[0].nodes}
+        self.assertEqual(nodes['request'].historyCount, 2)
+        self.assertEqual(nodes['order'].statusLabel, '已生成')
+        self.assertEqual(nodes['exception'].statusLabel, '异常')
+
+    async def test_get_mold_node_history_returns_order_records(self):
+        db = SimpleNamespace()
+        with patch.object(
+            PurchaseWorkbenchService,
+            '_load_order_overview_rows',
+            AsyncMock(
+                return_value=[
+                    {
+                        'order_id': 200,
+                        'order_no': 'PO200',
+                        'status': 1,
+                        'supplier_confirm_status': 1,
+                        'mold_id': 5,
+                        'mold_no': 'M-05',
+                        'project_no': 'PJ-01',
+                        'contract_no': 'CT-01',
+                        'created_at': None,
+                        'expected_date': None,
+                    }
+                ]
+            ),
+        ):
+            history = await PurchaseWorkbenchService.get_mold_node_history_services(db, mold_id=5, node_code='order')
+
+        self.assertEqual(history.moldId, 5)
+        self.assertEqual(history.nodeCode, 'order')
+        self.assertEqual(history.historyCount, 1)
+        self.assertEqual(history.items[0].recordNo, 'PO200')
+
+    async def test_list_split_workbench_rows_groups_ready_details_by_request(self):
+        db = SimpleNamespace()
+        detail_rows = [
+            {
+                'detail_id': 11,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'quantity': 8,
+                'supplier_id': 9,
+                'supplier_name': '供应商A',
+                'supplier_confirmed_flag': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'material_name': '材料1',
+                'expected_date': None,
+            },
+            {
+                'detail_id': 12,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'quantity': 6,
+                'supplier_id': 10,
+                'supplier_name': '供应商B',
+                'supplier_confirmed_flag': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'material_name': '材料2',
+                'expected_date': None,
+            },
+            {
+                'detail_id': 13,
+                'request_id': 200,
+                'request_no': 'PR200',
+                'quantity': 4,
+                'supplier_id': 8,
+                'supplier_name': '供应商C',
+                'supplier_confirmed_flag': 0,
+                'mold_id': 6,
+                'mold_no': 'M-06',
+                'material_name': '材料3',
+                'expected_date': None,
+            },
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+        ):
+            rows = await PurchaseWorkbenchService.list_split_workbench_rows_services(db)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].requestId, 100)
+        self.assertEqual(rows[0].pendingDetailCount, 2)
+        self.assertEqual(rows[0].quantity, 14.0)
+
+    async def test_get_split_workbench_detail_groups_rows_by_request(self):
+        db = SimpleNamespace()
+        detail_rows = [
+            {
+                'detail_id': 11,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'quantity': 8,
+                'supplier_id': 9,
+                'supplier_name': '供应商A',
+                'supplier_confirmed_flag': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'MAT-1',
+                'material_name': '材料1',
+                'specification': '10x10',
+                'part_name': '零件1',
+                'expected_date': None,
+            },
+            {
+                'detail_id': 12,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'quantity': 6,
+                'supplier_id': 10,
+                'supplier_name': '供应商B',
+                'supplier_confirmed_flag': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'MAT-2',
+                'material_name': '材料2',
+                'specification': '12x12',
+                'part_name': '零件2',
+                'expected_date': None,
+            },
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+        ):
+            result = await PurchaseWorkbenchService.get_split_workbench_detail_services(db, 100)
+
+        self.assertEqual(result.requestId, 100)
+        self.assertEqual(len(result.pendingDetails), 2)
+        self.assertEqual(len(result.groups), 2)
+        self.assertEqual(result.groups[0].detailCount, 1)
+
+    async def test_confirm_split_workbench_moves_detail_to_existing_group_before_create(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 11,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'quantity': 8,
+                'supplier_id': 9,
+                'supplier_name': '供应商A',
+                'supplier_confirmed_flag': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'MAT-1',
+                'material_name': '材料1',
+                'specification': '10x10',
+                'part_name': '零件1',
+                'expected_date': None,
+            },
+            {
+                'detail_id': 12,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'quantity': 6,
+                'supplier_id': 10,
+                'supplier_name': '供应商B',
+                'supplier_confirmed_flag': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'MAT-2',
+                'material_name': '材料2',
+                'specification': '12x12',
+                'part_name': '零件2',
+                'expected_date': None,
+            },
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(return_value=SimpleNamespace(orderCount=1)),
+            ) as create_orders,
+        ):
+            await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=100,
+                assignments=[{'requestDetailId': 12, 'targetGroupKey': '9:5:company_warehouse'}],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        create_groups = create_orders.await_args.args[1]
+        self.assertEqual(len(create_groups), 1)
+        self.assertEqual({detail['request_detail_id'] for detail in create_groups[0]['details']}, {11, 12})
+
+
+if __name__ == '__main__':
+    unittest.main()

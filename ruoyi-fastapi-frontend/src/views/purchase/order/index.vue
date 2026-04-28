@@ -919,6 +919,9 @@ function cancel() {
 
 onMounted(async () => {
   await Promise.all([getCurrentBuyerInfo(), getContractOptions(), getPartnerOptions(), getOutsourcerOptions(), getMaterialOptions(), loadBuyerDeptOptions()]);
+  if (route.query.orderNo && !queryParams.value.orderNo) {
+    queryParams.value.orderNo = String(route.query.orderNo);
+  }
   getList();
   if (route.query.fromRequest === "1") {
     if (route.query.requestIds) {
