@@ -22,6 +22,7 @@ from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.vo.mold_vo import DeleteMoldModel, MoldAmountModel, MoldModel, MoldPageQueryModel
 from module_admin.service.material_requirement_service import MaterialRequirementService
 from module_admin.service.part_service import PartService
+from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
 
 
 class MoldService:
@@ -103,6 +104,7 @@ class MoldService:
             persisted_root = output_root / workspace_root.name
             cls._merge_directory_tree(workspace_root, persisted_root)
             cls._normalize_workspace_structure(persisted_root)
+            ProgramSheetCheckService.clear_lookup_caches()
 
             json_root = cls._resolve_json_root(persisted_root)
             sheet_root = persisted_root / '07_Output' / 'Engineering_Sheets'
@@ -122,6 +124,14 @@ class MoldService:
             if not json_files:
                 raise ServiceException(f'{json_root.name} 目录下未找到 JSON 文件')
 
+            program_sheet_lookup_index = ProgramSheetCheckService.build_file_lookup_index(
+                sheet_root,
+                '*.xlsx',
+                '*.xlsm',
+            )
+            program_nc_directory_index = ProgramSheetCheckService.build_directory_lookup_index(nc_root)
+            program_nc_program_lookup_cache: dict[str, dict[str, str]] = {}
+
             created_part_count = 0
             updated_part_count = 0
             failed_count = 0
@@ -136,6 +146,9 @@ class MoldService:
                         current_user_id=current_user_id,
                         program_sheet_root=str(sheet_root) if sheet_root.exists() else None,
                         program_nc_root=str(nc_root) if nc_root.exists() else None,
+                        program_sheet_lookup_index=program_sheet_lookup_index,
+                        program_nc_directory_index=program_nc_directory_index,
+                        program_nc_program_lookup_cache=program_nc_program_lookup_cache,
                     )
                     if result.get('action') == 'updated':
                         updated_part_count += 1

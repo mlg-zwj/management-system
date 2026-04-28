@@ -1243,8 +1243,9 @@ class WorkOrderService:
                 )
                 continue
 
-            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
-            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
+            runtime_process_operations = ProgramSheetCheckService.enrich_operations(part, process_operations)
+            total_plan_hours = sum(float(operation.hours or 0) for operation in runtime_process_operations)
+            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in runtime_process_operations)
 
             per_part_material_consumed: dict[int, Decimal] = {}
             per_part_reservation_entries: list[dict[str, Any]] = []
@@ -2692,8 +2693,9 @@ class WorkOrderService:
                 )
                 continue
 
-            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
-            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
+            runtime_process_operations = ProgramSheetCheckService.enrich_operations(part, process_operations)
+            total_plan_hours = sum(float(operation.hours or 0) for operation in runtime_process_operations)
+            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in runtime_process_operations)
 
             per_part_material_consumed: dict[int, Decimal] = {}
             per_part_reservation_entries = cls._build_reservation_entries_by_plan(
