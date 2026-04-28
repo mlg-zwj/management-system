@@ -5,6 +5,14 @@
         <span class="page-title">模具详情 - {{ mold.moldNo || '-' }}</span>
       </template>
       <template #extra>
+        <el-button @click="handleRecheckMold">重校验</el-button>
+        <el-button
+          v-if="['failed', 'partial_failed'].includes(String(mold.importStatus || '')) && mold.lastImportTaskId"
+          type="warning"
+          @click="handleRetryImportTask"
+        >
+          重试任务
+        </el-button>
         <el-button type="primary" @click="handleEdit">编辑</el-button>
       </template>
     </el-page-header>
@@ -878,7 +886,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { listBom, addBom, updateBom, delBom, getBom, getBomMoldSummaryReport, getBomPurchaseProgressReport } from '@/api/system/bom'
 import { listMaterial } from '@/api/master/material'
 import { listMaterialInbound, getMaterialInbound } from '@/api/material/inbound'
-import { getMold, updateMold, getMoldAmount, addMoldAmount, updateMoldAmount, delMoldAmount, listMoldAmountByMoldId } from '@/api/system/mold'
+import { getMold, recheckMold, retryMoldImportTask, updateMold, getMoldAmount, addMoldAmount, updateMoldAmount, delMoldAmount, listMoldAmountByMoldId } from '@/api/system/mold'
 import { listPart, delPart } from '@/api/system/part'
 import { listProject } from '@/api/system/project'
 import { addPurchaseRequest, addPurchaseRequestDetail } from '@/api/purchase/request'
@@ -2033,6 +2041,28 @@ async function handleEdit() {
   editForm.value = mergeDefined(mergeDefined(newEditForm(), rowData), detail)
   editForm.value.id = detail.id ?? rowData.id ?? mold.value.id
   editDialogVisible.value = true
+}
+
+async function handleRecheckMold() {
+  const moldId = mold.value?.id || route.params.moldId
+  if (!moldId) {
+    ElMessage.warning('当前模具不存在')
+    return
+  }
+  await recheckMold(moldId)
+  ElMessage.success('模具重校验任务已创建，请稍后刷新查看结果')
+  await getDetail()
+}
+
+async function handleRetryImportTask() {
+  const taskId = mold.value?.lastImportTaskId
+  if (!taskId) {
+    ElMessage.warning('当前模具没有可重试的导入任务')
+    return
+  }
+  await retryMoldImportTask(taskId)
+  ElMessage.success('导入任务重试已创建，请稍后刷新查看结果')
+  await getDetail()
 }
 
 function cancelEdit() {

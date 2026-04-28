@@ -122,6 +122,30 @@ async def query_detail_system_part(
     return ResponseUtil.success(model_content=part_model)
 
 
+@part_controller.post(
+    '/{part_id}/recheck',
+    summary='重校验零件接口',
+    description='根据零件最近导入工作区重跑该零件 JSON 解析',
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency('system:part:edit')],
+)
+@Log(title='零件管理', business_type=BusinessType.UPDATE)
+async def recheck_system_part(
+    request: Request,
+    part_id: Annotated[int, Path(description='零件ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    try:
+        result = await PartService.recheck_part_services(query_db, part_id, current_user.user.user_id)
+        logger.info(f'重校验零件成功 part_id={part_id}')
+        return ResponseUtil.success(data=result, msg='零件重校验完成')
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'重校验零件失败 part_id={part_id}: {e}')
+        return ResponseUtil.error(msg=f'零件重校验失败: {str(e)}')
+
+
 @part_controller.get(
     '/{part_id}/operations',
     summary='查询零件工艺工序',

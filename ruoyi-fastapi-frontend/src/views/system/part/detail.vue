@@ -5,6 +5,7 @@
         <span class="page-title">零件详情 - {{ part.partNo || '-' }}</span>
       </template>
       <template #extra>
+        <el-button @click="handleRecheckPart">重校验</el-button>
         <el-button type="primary" @click="handleEdit">编辑</el-button>
       </template>
     </el-page-header>
@@ -771,7 +772,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { parseTime } from '@/utils/ruoyi'
-import { getPart, getPartProcessOperations, listMaterialRequirementByPart, updatePart } from '@/api/system/part'
+import { getPart, getPartProcessOperations, listMaterialRequirementByPart, recheckPart, updatePart } from '@/api/system/part'
 import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
 import { listProcess, updateProcessOperations } from '@/api/system/process'
 import { listMold } from '@/api/system/mold'
@@ -1002,6 +1003,17 @@ async function handleEdit() {
     ...normalizePartForm(part.value),
   }
   partEditVisible.value = true
+}
+
+async function handleRecheckPart() {
+  const partId = part.value?.id || route.params.partId
+  if (!partId) {
+    ElMessage.warning('当前零件不存在')
+    return
+  }
+  await recheckPart(partId)
+  ElMessage.success('零件重校验完成')
+  await getDetail()
 }
 
 function resetPartEditForm() {
