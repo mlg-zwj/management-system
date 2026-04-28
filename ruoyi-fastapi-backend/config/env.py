@@ -142,6 +142,7 @@ class ProgramSheetSettings(BaseSettings):
     program_nc_drilling_hour_factor: float = 1.2
     program_nc_roughing_hour_factor: float = 1.2
     program_nc_finishing_hour_factor: float = 1.2
+    program_reserve_tool_change_hours: float = 0.0
     program_reserve_face_change_hours: float = 0.25
     program_reserve_machine_change_hours: float = 0.5
     program_reserve_skip_quality_transition: bool = True

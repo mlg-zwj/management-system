@@ -408,6 +408,9 @@ class PartService:
         current_user_id: int,
         program_sheet_root: str | None = None,
         program_nc_root: str | None = None,
+        program_sheet_lookup_index: dict[str, list[str]] | None = None,
+        program_nc_directory_index: dict[str, list[str]] | None = None,
+        program_nc_program_lookup_cache: dict[str, dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         if not str(filename or '').lower().endswith('.json'):
             raise ServiceException('仅支持导入 JSON 文件')
@@ -453,6 +456,9 @@ class PartService:
                 'part_name': resolved_part_name,
                 'program_sheet_root': program_sheet_root,
                 'program_nc_root': program_nc_root,
+                'program_sheet_lookup_index': program_sheet_lookup_index,
+                'program_nc_directory_index': program_nc_directory_index,
+                'program_nc_program_lookup_cache': program_nc_program_lookup_cache,
             }
         )
         process, process_created, created_operation_names = await cls._get_or_create_process_by_json_route(

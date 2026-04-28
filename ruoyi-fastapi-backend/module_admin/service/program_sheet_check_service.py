@@ -30,6 +30,9 @@ class ProgramSheetWorkbookSummary:
 
 class ProgramSheetCheckService:
     FACE_CODES = ('A', 'B', 'C', 'D', 'E', 'F')
+    FILE_LOOKUP_INDEX_CACHE: dict[tuple[str, tuple[str, ...]], dict[str, list[str]]] = {}
+    DIRECTORY_LOOKUP_INDEX_CACHE: dict[str, dict[str, list[str]]] = {}
+    NC_PROGRAM_LOOKUP_CACHE: dict[str, dict[str, str]] = {}
     MACHINING_TYPE_RULES = (
         (
             (
@@ -85,6 +88,12 @@ class ProgramSheetCheckService:
         return cls._infer_expected_machining_type(operation_name)
 
     @classmethod
+    def clear_lookup_caches(cls) -> None:
+        cls.FILE_LOOKUP_INDEX_CACHE.clear()
+        cls.DIRECTORY_LOOKUP_INDEX_CACHE.clear()
+        cls.NC_PROGRAM_LOOKUP_CACHE.clear()
+
+    @classmethod
     def _enrich_operation(
         cls,
         operation: ProcessOperationModel,
@@ -99,6 +108,7 @@ class ProgramSheetCheckService:
         missing_program_name_codes: list[str] = []
         missing_nc_by_code: dict[str, list[str]] = {}
         enriched_faces, formula_face_hours = cls._enrich_operation_faces(operation, workbook_summary, expected_type)
+        resolved_operation_hours = cls._resolve_operation_hours(operation, enriched_faces)
 
         should_check_program_sheet = (
             int(operation.requires_program_sheet or 0) == 1
@@ -160,6 +170,7 @@ class ProgramSheetCheckService:
                     missing_nc_by_code=missing_nc_by_code,
                 ),
                 'operation_status': operation_status,
+                'hours': resolved_operation_hours,
                 'faces': enriched_faces,
                 'hours_formula': cls._build_operation_hours_formula(enriched_faces, formula_face_hours),
             }
@@ -231,6 +242,7 @@ class ProgramSheetCheckService:
             default_field_name='program_sheet_local_root',
             override_names=('program_sheet_local_root_override', 'program_sheet_root'),
         )
+        workbook_lookup_index = cls._read_attr(part, 'program_sheet_lookup_index')
         if not local_roots:
             return ProgramSheetWorkbookSummary(
                 file_name=None,
@@ -243,7 +255,12 @@ class ProgramSheetCheckService:
         for local_root in local_roots:
             if local_root is None or not local_root.exists():
                 continue
-            workbook_path = cls._resolve_workbook_path(local_root, part)
+            current_lookup_index = workbook_lookup_index or cls.get_cached_file_lookup_index(
+                local_root,
+                '*.xlsx',
+                '*.xlsm',
+            )
+            workbook_path = cls._resolve_workbook_path(local_root, part, lookup_index=current_lookup_index)
             if workbook_path is not None:
                 break
         if workbook_path is None:
@@ -279,6 +296,8 @@ class ProgramSheetCheckService:
             default_field_name='program_nc_local_root',
             override_names=('program_nc_local_root_override', 'program_nc_root'),
         )
+        nc_directory_lookup_index = cls._read_attr(part, 'program_nc_directory_index')
+        nc_program_lookup_cache = cls._read_attr(part, 'program_nc_program_lookup_cache')
         nc_root_path = str(nc_roots[0]) if nc_roots else None
         nc_directory_path: str | None = None
         nc_program_lookup: dict[str, str] = {}
@@ -291,12 +310,21 @@ class ProgramSheetCheckService:
             for nc_root in nc_roots:
                 if nc_root is None or not nc_root.exists():
                     continue
-                nc_directory = cls._resolve_nc_directory(nc_root, workbook_path, part)
+                current_directory_lookup_index = nc_directory_lookup_index or cls.get_cached_directory_lookup_index(
+                    nc_root
+                )
+                current_program_lookup_cache = nc_program_lookup_cache or cls.NC_PROGRAM_LOOKUP_CACHE
+                nc_directory = cls._resolve_nc_directory(
+                    nc_root,
+                    workbook_path,
+                    part,
+                    lookup_index=current_directory_lookup_index,
+                )
                 if nc_directory is None:
                     continue
                 matched_nc_root = nc_root
                 nc_directory_path = str(nc_directory)
-                nc_program_lookup = cls._build_nc_program_lookup(nc_directory)
+                nc_program_lookup = cls._resolve_nc_program_lookup(nc_directory, current_program_lookup_cache)
                 if not nc_program_lookup:
                     nc_message = f'NC目录[{nc_directory.name}]下未找到.nc程序'
                 break
@@ -317,6 +345,76 @@ class ProgramSheetCheckService:
             nc_program_lookup=nc_program_lookup,
             nc_message=nc_message,
         )
+
+    @classmethod
+    def build_file_lookup_index(cls, root: Any, *patterns: str) -> dict[str, list[str]]:
+        resolved_root = cls._resolve_runtime_root(root)
+        if resolved_root is None or not resolved_root.exists() or not resolved_root.is_dir():
+            return {}
+        normalized_patterns = tuple(pattern for pattern in patterns if pattern) or ('*',)
+        index: dict[str, list[str]] = {}
+        for pattern in normalized_patterns:
+            for path in resolved_root.rglob(pattern):
+                if not path.is_file():
+                    continue
+                normalized_key = cls._normalize_key(path.stem)
+                if not normalized_key:
+                    continue
+                index.setdefault(normalized_key, []).append(str(path.resolve()))
+        return cls._sort_lookup_index(index)
+
+    @classmethod
+    def get_cached_file_lookup_index(cls, root: Any, *patterns: str) -> dict[str, list[str]]:
+        resolved_root = cls._resolve_runtime_root(root)
+        if resolved_root is None or not resolved_root.exists() or not resolved_root.is_dir():
+            return {}
+        normalized_patterns = tuple(pattern for pattern in patterns if pattern) or ('*',)
+        cache_key = (str(resolved_root), normalized_patterns)
+        cached_index = cls.FILE_LOOKUP_INDEX_CACHE.get(cache_key)
+        if cached_index is not None:
+            return cached_index
+        built_index = cls.build_file_lookup_index(resolved_root, *normalized_patterns)
+        cls.FILE_LOOKUP_INDEX_CACHE[cache_key] = built_index
+        return built_index
+
+    @classmethod
+    def build_directory_lookup_index(cls, root: Any) -> dict[str, list[str]]:
+        resolved_root = cls._resolve_runtime_root(root)
+        if resolved_root is None or not resolved_root.exists() or not resolved_root.is_dir():
+            return {}
+        index: dict[str, list[str]] = {}
+        for path in resolved_root.rglob('*'):
+            if not path.is_dir():
+                continue
+            normalized_key = cls._normalize_key(path.name)
+            if not normalized_key:
+                continue
+            index.setdefault(normalized_key, []).append(str(path.resolve()))
+        return cls._sort_lookup_index(index)
+
+    @classmethod
+    def get_cached_directory_lookup_index(cls, root: Any) -> dict[str, list[str]]:
+        resolved_root = cls._resolve_runtime_root(root)
+        if resolved_root is None or not resolved_root.exists() or not resolved_root.is_dir():
+            return {}
+        cache_key = str(resolved_root)
+        cached_index = cls.DIRECTORY_LOOKUP_INDEX_CACHE.get(cache_key)
+        if cached_index is not None:
+            return cached_index
+        built_index = cls.build_directory_lookup_index(resolved_root)
+        cls.DIRECTORY_LOOKUP_INDEX_CACHE[cache_key] = built_index
+        return built_index
+
+    @classmethod
+    def _sort_lookup_index(cls, index: dict[str, list[str]]) -> dict[str, list[str]]:
+        sorted_index: dict[str, list[str]] = {}
+        for key, paths in index.items():
+            normalized_paths = {str(Path(path).resolve()) for path in paths or [] if path}
+            sorted_index[key] = sorted(
+                normalized_paths,
+                key=lambda item: (len(Path(item).stem or Path(item).name), item),
+            )
+        return sorted_index
 
     @classmethod
     def _resolve_config_root(cls, field_name: str) -> Path | None:
@@ -365,10 +463,20 @@ class ProgramSheetCheckService:
         return target_root.resolve()
 
     @classmethod
-    def _resolve_workbook_path(cls, local_root: Path, part: Any) -> Path | None:
+    def _resolve_workbook_path(
+        cls,
+        local_root: Path,
+        part: Any,
+        *,
+        lookup_index: dict[str, list[str]] | None = None,
+    ) -> Path | None:
         candidate_keys = cls._build_workbook_candidate_keys(part)
         if not candidate_keys:
             return None
+
+        indexed_match = cls._resolve_candidate_path_from_index(candidate_keys, lookup_index)
+        if indexed_match is not None:
+            return indexed_match
 
         workbook_files = [
             path
@@ -402,7 +510,14 @@ class ProgramSheetCheckService:
         return None
 
     @classmethod
-    def _resolve_nc_directory(cls, nc_root: Path, workbook_path: Path, part: Any) -> Path | None:
+    def _resolve_nc_directory(
+        cls,
+        nc_root: Path,
+        workbook_path: Path,
+        part: Any,
+        *,
+        lookup_index: dict[str, list[str]] | None = None,
+    ) -> Path | None:
         candidate_keys = [cls._normalize_key(workbook_path.stem), *cls._build_workbook_candidate_keys(part)]
         normalized_keys: list[str] = []
         for key in candidate_keys:
@@ -410,6 +525,10 @@ class ProgramSheetCheckService:
                 normalized_keys.append(key)
         if not normalized_keys:
             return None
+
+        indexed_match = cls._resolve_candidate_path_from_index(normalized_keys, lookup_index)
+        if indexed_match is not None:
+            return indexed_match
 
         nc_directories = [path for path in nc_root.rglob('*') if path.is_dir()]
         exact_matches: dict[str, list[Path]] = {}
@@ -436,6 +555,58 @@ class ProgramSheetCheckService:
                 return sorted(matched_directories, key=lambda item: (len(item.name), str(item)))[0]
 
         return None
+
+    @classmethod
+    def _resolve_candidate_path_from_index(
+        cls,
+        candidate_keys: list[str],
+        lookup_index: dict[str, list[str]] | None,
+    ) -> Path | None:
+        if not candidate_keys or not lookup_index:
+            return None
+
+        exact_matches: dict[str, list[Path]] = {}
+        contains_matches: dict[str, list[Path]] = {}
+        for normalized_name, raw_paths in lookup_index.items():
+            if not normalized_name:
+                continue
+            resolved_paths = [Path(path) for path in raw_paths or [] if path]
+            if not resolved_paths:
+                continue
+            for key in candidate_keys:
+                if normalized_name == key:
+                    exact_matches.setdefault(key, []).extend(resolved_paths)
+                elif key in normalized_name:
+                    contains_matches.setdefault(key, []).extend(resolved_paths)
+
+        for key in candidate_keys:
+            matched_paths = exact_matches.get(key) or []
+            if matched_paths:
+                return sorted(matched_paths, key=lambda item: (len(item.stem or item.name), str(item)))[0]
+
+        for key in candidate_keys:
+            matched_paths = contains_matches.get(key) or []
+            if matched_paths:
+                return sorted(matched_paths, key=lambda item: (len(item.stem or item.name), str(item)))[0]
+
+        return None
+
+    @classmethod
+    def _resolve_nc_program_lookup(
+        cls,
+        nc_directory: Path,
+        lookup_cache: dict[str, dict[str, str]] | None,
+    ) -> dict[str, str]:
+        cache_key = str(nc_directory.resolve())
+        if isinstance(lookup_cache, dict):
+            cached_lookup = lookup_cache.get(cache_key)
+            if isinstance(cached_lookup, dict):
+                return cached_lookup
+
+        nc_program_lookup = cls._build_nc_program_lookup(nc_directory)
+        if isinstance(lookup_cache, dict):
+            lookup_cache[cache_key] = nc_program_lookup
+        return nc_program_lookup
 
     @classmethod
     def _build_nc_program_lookup(cls, nc_directory: Path) -> dict[str, str]:
@@ -671,8 +842,26 @@ class ProgramSheetCheckService:
         base_hours = cls.get_face_type_hours(workbook_summary, face_code, machining_type)
         if base_hours <= 0:
             return base_hours
-        factor = cls.get_machining_type_hour_factor(machining_type)
-        return base_hours * factor
+        tool_change_count = cls.get_face_type_program_count(workbook_summary, face_code, machining_type)
+        if tool_change_count <= 0:
+            return base_hours
+        return base_hours + cls.get_tool_change_hours() * Decimal(tool_change_count)
+
+    @classmethod
+    def get_face_type_program_count(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary | None,
+        face_code: str,
+        machining_type: str | None,
+    ) -> int:
+        if not workbook_summary or not machining_type:
+            return 0
+        face_duration_map = workbook_summary.face_duration_minutes.get(face_code) or {}
+        return len(face_duration_map.get(machining_type) or [])
+
+    @classmethod
+    def get_tool_change_hours(cls) -> Decimal:
+        return cls._get_decimal_config('program_reserve_tool_change_hours')
 
     @classmethod
     def get_machining_type_hour_factor(cls, machining_type: str | None) -> Decimal:
@@ -719,10 +908,27 @@ class ProgramSheetCheckService:
                 machining_type=resolved_type,
                 result_hours=exact_hours,
             )
-            enriched_faces.append(face.model_copy(update={'plan_hours_formula': face_formula}))
+            face_update_payload: dict[str, Any] = {'plan_hours_formula': face_formula}
+            if exact_hours is not None:
+                face_update_payload['plan_hours'] = exact_hours
+            enriched_faces.append(face.model_copy(update=face_update_payload))
             if exact_hours is not None and face_formula:
                 formula_face_hours.append(exact_hours)
         return enriched_faces, formula_face_hours
+
+    @classmethod
+    def _resolve_operation_hours(
+        cls,
+        operation: ProcessOperationModel,
+        faces: list[Any],
+    ) -> Decimal | None:
+        if not faces:
+            return getattr(operation, 'hours', None)
+        face_hours = [item.plan_hours for item in faces if getattr(item, 'plan_hours', None) is not None]
+        if not face_hours:
+            return getattr(operation, 'hours', None)
+        total_hours = sum(face_hours, Decimal('0'))
+        return total_hours
 
     @classmethod
     def _resolve_face_machining_type(
@@ -765,7 +971,8 @@ class ProgramSheetCheckService:
         if not duration_minutes:
             return None
 
-        factor = cls.get_machining_type_hour_factor(machining_type)
+        tool_change_hours = cls.get_tool_change_hours()
+        tool_change_count = len(duration_minutes)
         minute_expr = '+'.join(cls._format_decimal_text(item, max_scale=2) for item in duration_minutes)
         resolved_hours = result_hours
         if resolved_hours is None:
@@ -774,8 +981,13 @@ class ProgramSheetCheckService:
             return None
 
         result_text = cls._format_decimal_text(resolved_hours, fixed_scale=3)
-        factor_text = cls._format_decimal_text(factor, max_scale=3)
-        return f'({minute_expr})x{factor_text}/60={result_text}'
+        base_expr = f'({minute_expr})/60'
+        if tool_change_hours > 0 and tool_change_count > 0:
+            tool_expr = (
+                f'{cls._format_decimal_text(tool_change_hours, max_scale=3)}x{tool_change_count}'
+            )
+            return f'{base_expr}+{tool_expr}={result_text}'
+        return f'{base_expr}={result_text}'
 
     @classmethod
     def _build_operation_hours_formula(cls, faces: list[Any], exact_face_hours: list[Decimal]) -> str | None:
@@ -801,6 +1013,14 @@ class ProgramSheetCheckService:
             lines.append(f'合计: {total_expr}={cls._format_decimal_text(total_hours, fixed_scale=3)}')
 
         return '\n'.join(lines)
+
+    @staticmethod
+    def _get_decimal_config(field_name: str) -> Decimal:
+        value = getattr(ProgramSheetConfig, field_name, 0)
+        try:
+            return Decimal(str(value))
+        except Exception:
+            return Decimal('0')
 
     @staticmethod
     def _format_decimal_text(
