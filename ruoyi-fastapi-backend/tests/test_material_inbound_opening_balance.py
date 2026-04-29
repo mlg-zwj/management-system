@@ -58,6 +58,8 @@ schedule_event_stub.ScheduleTriggerEventService = types.SimpleNamespace(create_e
 sys.modules["module_admin.service.schedule_trigger_event_service"] = schedule_event_stub
 
 from module_admin.service.material_inbound_service import MaterialInboundService
+from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
+from module_admin.entity.vo.material_inbound_vo import MaterialInboundModel
 
 
 class _ScalarResult:
@@ -84,6 +86,9 @@ class _FakeDb:
 
     def add(self, value):
         self.added.append(value)
+
+    async def flush(self):
+        return None
 
 
 class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
@@ -150,6 +155,89 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(batch.batch_no, "OPENING-1001")
         self.assertEqual(batch.remaining_quantity, Decimal("9"))
         self.assertEqual(batch.quantity, Decimal("9"))
+
+    async def test_sync_material_batch_and_stock_ignores_reserved_quantity_view_field(self):
+        fake_db = _FakeDb([])
+        material_inbound = MaterialInboundModel(
+            id=1,
+            inbound_no="IN202604290001",
+            warehouse="物料库",
+            partner_id=10,
+            partner_name="测试供应商",
+            detail_list=[
+                MaterialInboundDetailModel(
+                    id=101,
+                    material_id=1001,
+                    material_no="WL000001",
+                    material_name="测试物料",
+                    material_category="hardware_standard",
+                    ownership_mode_snapshot="allocate_after_inbound",
+                    unit="PCS",
+                    inbound_quantity=5,
+                    unit_price=10,
+                )
+            ],
+        )
+
+        class _StrictMaterialBatch:
+            def __init__(self, **kwargs):
+                if "reserved_quantity" in kwargs:
+                    raise TypeError("reserved_quantity should not be passed")
+                self.__dict__.update(kwargs)
+
+        with (
+            patch("module_admin.dao.material_batch_dao.MaterialBatch", _StrictMaterialBatch),
+            patch("module_admin.dao.material_batch_dao.MaterialBatchDao.ensure_schema", AsyncMock()),
+            patch(
+                "module_admin.dao.material_batch_dao.MaterialBatchDao._batch_column_names",
+                return_value={
+                    "batch_no",
+                    "material_id",
+                    "inbound_detail_id",
+                    "material_requirement_id",
+                    "material_no",
+                    "material_name",
+                    "material_category",
+                    "ownership_mode_snapshot",
+                    "scope_type",
+                    "shared_group_code",
+                    "board_part_code",
+                    "board_part_name",
+                    "inventory_identity_key",
+                    "specification",
+                    "unit",
+                    "length",
+                    "width",
+                    "height",
+                    "weight",
+                    "quantity",
+                    "remaining_quantity",
+                    "assigned_quantity",
+                    "unassigned_quantity",
+                    "assignment_status",
+                    "unit_price",
+                    "partner_id",
+                    "partner_name",
+                    "inbound_id",
+                    "inbound_no",
+                    "mold_id",
+                    "mold_no",
+                    "part_id",
+                    "part_name",
+                    "production_date",
+                    "expiry_date",
+                    "warehouse",
+                    "status",
+                    "remark",
+                },
+            ),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._ensure_opening_balance_batch", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._delete_material_batches_for_inbound", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._refresh_material_stock", AsyncMock()),
+        ):
+            await MaterialInboundService._sync_material_batch_and_stock(fake_db, material_inbound)
+
+        self.assertEqual(len(fake_db.added), 1)
 
 
 if __name__ == "__main__":

@@ -730,6 +730,7 @@ class WorkOrderService:
     async def get_work_order_candidate_list_services(
         cls, db: AsyncSession, query_object: WorkOrderCandidateQueryModel
     ) -> list[WorkOrderCandidateModel]:
+        await PartDao.ensure_schema(db)
         candidate_rows = await WorkOrderDao.get_work_order_candidates(db, query_object)
         if not candidate_rows:
             return []
@@ -760,25 +761,13 @@ class WorkOrderService:
             open_orders=open_orders,
             part_shared_work_order_group_key_map=part_shared_work_order_group_key_map,
         )
-        process_operations_cache: dict[int, list] = {}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
             part_id = int(item.get('partId')) if item.get('partId') is not None else None
             mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
             remaining_quantity = max(int(item.get('remainingQuantity') or 0), 0)
             process_id = item.get('processId')
-            try:
-                normalized_process_id = int(process_id) if process_id not in (None, '') else None
-            except (TypeError, ValueError):
-                normalized_process_id = None
-            process_operations = []
-            if normalized_process_id is not None:
-                if normalized_process_id in process_operations_cache:
-                    process_operations = process_operations_cache[normalized_process_id]
-                else:
-                    process_operations = await ProcessDao.get_process_operations(db, normalized_process_id)
-                    process_operations_cache[normalized_process_id] = process_operations
-            nc_program_status, nc_program_status_label = cls._resolve_nc_program_status(item, process_operations)
+            nc_program_status, nc_program_status_label = cls._resolve_nc_program_status(item, None)
             has_missing_nc_program = nc_program_status == 'missing_program'
             selected_boms = cls._select_boms_for_part(part_id, mold_id, part_bom_map, mold_bom_map)
             selected_requirements = cls._select_requirements_for_part(part_id, part_requirement_map)
@@ -1243,9 +1232,8 @@ class WorkOrderService:
                 )
                 continue
 
-            runtime_process_operations = ProgramSheetCheckService.enrich_operations(part, process_operations)
-            total_plan_hours = sum(float(operation.hours or 0) for operation in runtime_process_operations)
-            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in runtime_process_operations)
+            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
+            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
 
             per_part_material_consumed: dict[int, Decimal] = {}
             per_part_reservation_entries: list[dict[str, Any]] = []
@@ -2087,22 +2075,38 @@ class WorkOrderService:
             Decimal('0'),
         )
 
-    @staticmethod
-    def _resolve_nc_program_status(part: Any, process_operations: list | None) -> tuple[str, str]:
+    @classmethod
+    def _resolve_nc_program_status(cls, part: Any, process_operations: list | None) -> tuple[str, str]:
+        snapshot_status = str(
+            cls._read_attr(part, 'nc_program_status', 'ncProgramStatus') or ''
+        ).strip()
+        snapshot_label = str(
+            cls._read_attr(part, 'nc_program_status_label', 'ncProgramStatusLabel') or ''
+        ).strip()
+        if snapshot_status:
+            return snapshot_status, snapshot_label or {
+                'unknown': '待校验',
+                'ready': '齐全',
+                'missing_program': '缺失',
+                'not_required': '不涉及',
+                'verifying': '校验中',
+                'verify_failed': '校验失败',
+            }.get(snapshot_status, '--')
+
+        current_status = str(cls._read_attr(part, 'status') or '').strip()
+        if current_status == 'missing_program':
+            return 'missing_program', '缺失'
         if not process_operations:
-            return 'unknown', '--'
-        enriched_operations = ProgramSheetCheckService.enrich_operations(part, process_operations)
+            return 'unknown', '待校验'
         should_check_program_sheet = any(
             int(getattr(item, 'requires_program_sheet', 0) or 0) == 1
             and (getattr(item, 'program_sheet_type', None) or '') == 'nc_program'
             and (getattr(item, 'program_check_mode', None) or 'by_requirement') == 'by_requirement'
-            for item in enriched_operations
+            for item in process_operations
         )
         if not should_check_program_sheet:
             return 'not_required', '不涉及'
-        if any((getattr(item, 'operation_status', None) or '') == 'missing_program' for item in enriched_operations):
-            return 'missing_program', '缺失'
-        return 'ready', '齐全'
+        return 'unknown', '待校验'
 
     @staticmethod
     def _select_boms_for_part(
@@ -2451,27 +2455,13 @@ class WorkOrderService:
             open_orders=open_orders,
             part_shared_work_order_group_key_map=part_shared_work_order_group_key_map,
         )
-        process_operations_cache: dict[int, list] = {}
         result: list[WorkOrderCandidateModel] = []
         for item in candidate_rows:
             part_id = int(item.get('partId')) if item.get('partId') is not None else None
             mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
             remaining_quantity = max(int(item.get('remainingQuantity') or 0), 0)
             process_id = item.get('processId')
-            try:
-                normalized_process_id = int(process_id) if process_id not in (None, '') else None
-            except (TypeError, ValueError):
-                normalized_process_id = None
-
-            process_operations = []
-            if normalized_process_id is not None:
-                if normalized_process_id in process_operations_cache:
-                    process_operations = process_operations_cache[normalized_process_id]
-                else:
-                    process_operations = await ProcessDao.get_process_operations(db, normalized_process_id)
-                    process_operations_cache[normalized_process_id] = process_operations
-
-            nc_program_status, nc_program_status_label = cls._resolve_nc_program_status(item, process_operations)
+            nc_program_status, nc_program_status_label = cls._resolve_nc_program_status(item, None)
             selected_demands = cls._build_material_demands(
                 selected_boms=cls._select_boms_for_part(part_id, mold_id, part_bom_map, mold_bom_map),
                 selected_requirements=cls._select_requirements_for_part(part_id, part_requirement_map),
@@ -2693,9 +2683,8 @@ class WorkOrderService:
                 )
                 continue
 
-            runtime_process_operations = ProgramSheetCheckService.enrich_operations(part, process_operations)
-            total_plan_hours = sum(float(operation.hours or 0) for operation in runtime_process_operations)
-            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in runtime_process_operations)
+            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
+            total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
 
             per_part_material_consumed: dict[int, Decimal] = {}
             per_part_reservation_entries = cls._build_reservation_entries_by_plan(

@@ -1599,7 +1599,7 @@ function validateBomPayload() {
 }
 
 async function loadMaterialOptions() {
-  const res = await listMaterial({ pageNum: 1, pageSize: 1000 })
+  const res = await listMaterial({ pageNum: 1, pageSize: 1000, status: "active" })
   materialOptions.value = res?.rows ?? []
 }
 

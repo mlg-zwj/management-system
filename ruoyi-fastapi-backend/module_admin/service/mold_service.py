@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.bom_dao import BomDao
+from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.mold_import_task_dao import MoldImportTaskDao
@@ -58,10 +59,12 @@ class MoldService:
             await BomDao.delete_boms_by_part_ids_hard(db, part_ids)
             await PartNcRequirementDao.soft_delete_by_part_ids(db, part_ids)
             await MaterialRequirementDao.hard_delete_by_part_ids(db, part_ids)
+            await MaterialDao.delete_by_part_ids(db, part_ids)
         if process_ids:
             await ProcessDao.delete_process_dao(db, process_ids)
 
         await MoldImportTaskDao.delete_tasks_by_mold_ids(db, normalized_mold_ids)
+        await MaterialDao.delete_by_mold_ids(db, normalized_mold_ids)
         await MaterialRequirementDao.hard_delete_by_mold_ids(db, normalized_mold_ids)
         await PartDao.delete_parts_by_mold_ids_hard(db, normalized_mold_ids)
         await MoldDao.delete_mold_amounts_by_relation_ids(db, mold_ids=normalized_mold_ids)

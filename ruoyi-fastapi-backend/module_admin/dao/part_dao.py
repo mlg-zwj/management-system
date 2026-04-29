@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -14,8 +14,26 @@ class PartDao:
     Part data access layer.
     """
 
+    _schema_ready = False
+
+    @classmethod
+    async def ensure_schema(cls, db: AsyncSession) -> None:
+        statements = [
+            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_status VARCHAR(32)",
+            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_status_label VARCHAR(32)",
+            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_check_message VARCHAR(1000)",
+            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_missing_names VARCHAR(2000)",
+            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_verified_at TIMESTAMP",
+            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_check_source VARCHAR(64)",
+            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_check_version VARCHAR(32)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+        cls._schema_ready = True
+
     @classmethod
     async def get_part_by_id(cls, db: AsyncSession, part_id: int) -> Part | None:
+        await cls.ensure_schema(db)
         return (await db.execute(select(Part).where(Part.id == part_id))).scalars().first()
 
     @classmethod
@@ -27,6 +45,7 @@ class PartDao:
         *,
         include_deleted: bool = False,
     ) -> Part | None:
+        await cls.ensure_schema(db)
         if not part_no:
             return None
         conditions = [Part.part_no == part_no]
@@ -40,18 +59,21 @@ class PartDao:
 
     @classmethod
     async def get_part_by_part_no(cls, db: AsyncSession, part_no: str) -> Part | None:
+        await cls.ensure_schema(db)
         if not part_no:
             return None
         return (await db.execute(select(Part).where(Part.part_no == part_no, Part.is_deleted == 0))).scalars().first()
 
     @classmethod
     async def get_part_by_part_no_any(cls, db: AsyncSession, part_no: str) -> Part | None:
+        await cls.ensure_schema(db)
         if not part_no:
             return None
         return (await db.execute(select(Part).where(Part.part_no == part_no).order_by(Part.id.desc()))).scalars().first()
 
     @classmethod
     async def get_part_list_by_ids(cls, db: AsyncSession, part_ids: list[int]) -> list[Part]:
+        await cls.ensure_schema(db)
         if not part_ids:
             return []
         result = await db.execute(select(Part).where(Part.id.in_(part_ids), Part.is_deleted == 0))
@@ -59,6 +81,7 @@ class PartDao:
 
     @classmethod
     async def get_part_list_by_mold_id(cls, db: AsyncSession, mold_id: int) -> list[Part]:
+        await cls.ensure_schema(db)
         if mold_id is None:
             return []
         result = await db.execute(
@@ -68,6 +91,7 @@ class PartDao:
 
     @classmethod
     async def get_parts_by_mold_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Part]:
+        await cls.ensure_schema(db)
         if not mold_ids:
             return []
         result = await db.execute(
@@ -79,6 +103,7 @@ class PartDao:
     async def get_part_list(
         cls, db: AsyncSession, query_object: PartPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
+        await cls.ensure_schema(db)
         part_columns = [getattr(Part, column.name) for column in Part.__table__.columns]
         query = (
             select(*part_columns)
@@ -97,6 +122,7 @@ class PartDao:
 
     @classmethod
     async def add_part_dao(cls, db: AsyncSession, part: PartModel) -> Part:
+        await cls.ensure_schema(db)
         db_part = Part(**part.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True))
         db.add(db_part)
         await db.flush()
@@ -104,14 +130,17 @@ class PartDao:
 
     @classmethod
     async def edit_part_dao(cls, db: AsyncSession, part: dict) -> None:
+        await cls.ensure_schema(db)
         await db.execute(update(Part).where(Part.id == part.get('id')).values(**part))
 
     @classmethod
     async def delete_part_dao(cls, db: AsyncSession, part_ids: list[int]) -> None:
+        await cls.ensure_schema(db)
         await db.execute(update(Part).where(Part.id.in_(part_ids)).values(is_deleted=1))
 
     @classmethod
     async def delete_parts_by_mold_ids_hard(cls, db: AsyncSession, mold_ids: list[int]) -> None:
+        await cls.ensure_schema(db)
         if not mold_ids:
             return
         await db.execute(delete(Part).where(Part.mold_id.in_(mold_ids)))

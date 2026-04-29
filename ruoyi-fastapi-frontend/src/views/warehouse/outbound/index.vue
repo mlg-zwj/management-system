@@ -384,6 +384,7 @@ async function loadMaterialList() {
     const response = await listMaterial({
       pageNum: 1,
       pageSize: materialQuery.pageSize,
+      status: "active",
       materialNo: materialQuery.materialNo || undefined,
       materialName: materialQuery.materialName || undefined
     })

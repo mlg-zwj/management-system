@@ -61,6 +61,7 @@ class MoldDeleteServiceTestCase(unittest.IsolatedAsyncioTestCase):
         with (
             patch("module_admin.service.mold_service.PartDao.get_parts_by_mold_ids", AsyncMock(return_value=[])),
             patch("module_admin.service.mold_service.BomDao.delete_boms_by_mold_ids_hard", AsyncMock()),
+            patch("module_admin.service.mold_service.MaterialDao.delete_by_mold_ids", AsyncMock()),
             patch("module_admin.service.mold_service.MaterialRequirementDao.hard_delete_by_mold_ids", AsyncMock()),
             patch("module_admin.service.mold_service.PartDao.delete_parts_by_mold_ids_hard", AsyncMock()),
             patch("module_admin.service.mold_service.MoldDao.delete_mold_amounts_by_relation_ids", AsyncMock()),
@@ -70,6 +71,32 @@ class MoldDeleteServiceTestCase(unittest.IsolatedAsyncioTestCase):
             await MoldService.cascade_delete_molds(db, [101, 102])
 
         import_task_dao_mock.delete_tasks_by_mold_ids.assert_awaited_once_with(db, [101, 102])
+
+    async def test_cascade_delete_molds_also_soft_deletes_related_materials(self):
+        db = object()
+        material_dao_mock = types.SimpleNamespace(
+            delete_by_mold_ids=AsyncMock(),
+            delete_by_part_ids=AsyncMock(),
+        )
+        part = types.SimpleNamespace(id=201, process_id=None)
+
+        with (
+            patch("module_admin.service.mold_service.PartDao.get_parts_by_mold_ids", AsyncMock(return_value=[part])),
+            patch("module_admin.service.mold_service.BomDao.delete_boms_by_mold_ids_hard", AsyncMock()),
+            patch("module_admin.service.mold_service.BomDao.delete_boms_by_part_ids_hard", AsyncMock()),
+            patch("module_admin.service.mold_service.PartNcRequirementDao.soft_delete_by_part_ids", AsyncMock()),
+            patch("module_admin.service.mold_service.MaterialRequirementDao.hard_delete_by_part_ids", AsyncMock()),
+            patch("module_admin.service.mold_service.MaterialRequirementDao.hard_delete_by_mold_ids", AsyncMock()),
+            patch("module_admin.service.mold_service.PartDao.delete_parts_by_mold_ids_hard", AsyncMock()),
+            patch("module_admin.service.mold_service.MoldDao.delete_mold_amounts_by_relation_ids", AsyncMock()),
+            patch("module_admin.service.mold_service.MoldDao.delete_mold_dao", AsyncMock()),
+            patch("module_admin.service.mold_service.MaterialDao", material_dao_mock, create=True),
+            patch("module_admin.service.mold_service.MoldImportTaskDao.delete_tasks_by_mold_ids", AsyncMock()),
+        ):
+            await MoldService.cascade_delete_molds(db, [101])
+
+        material_dao_mock.delete_by_mold_ids.assert_awaited_once_with(db, [101])
+        material_dao_mock.delete_by_part_ids.assert_awaited_once_with(db, [201])
 
 
 if __name__ == "__main__":

@@ -1432,7 +1432,7 @@ async function getPartnerOptions() {
 }
 
 async function getMaterialOptions() {
-  const response = await listMaterial({ pageSize: 1000 });
+  const response = await listMaterial({ pageSize: 1000, status: "active" });
   materialOptions.value = (response.rows || []).map(item => normalizeMaterial(item));
 }
 

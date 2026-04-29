@@ -45,8 +45,6 @@ from module_admin.dao.part_dao import PartDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.service.part_service import PartService
 from module_admin.dao.mold_import_task_dao import MoldImportTaskDao
-
-
 class PartRecheckServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_recheck_part_services_reimports_matching_json_file(self):
         workspace_root = WORKSPACE_ROOT / "output" / "MPARTRECHECK-P1"
@@ -65,6 +63,13 @@ class PartRecheckServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 patch.object(PartDao, "edit_part_dao", AsyncMock()),
                 patch.object(MoldDao, "get_mold_by_id", AsyncMock(return_value=mold)),
                 patch.object(MoldImportTaskDao, "get_task_by_task_id", AsyncMock(return_value=task)),
+                patch(
+                    "module_admin.service.program_sheet_check_service.ProgramSheetCheckService",
+                    types.SimpleNamespace(
+                        build_file_lookup_index=lambda *_args, **_kwargs: {},
+                        build_directory_lookup_index=lambda *_args, **_kwargs: {},
+                    ),
+                ),
                 patch.object(
                     PartService,
                     "import_part_json_bytes_services",

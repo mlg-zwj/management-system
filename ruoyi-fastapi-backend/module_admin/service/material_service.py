@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -15,6 +16,9 @@ from exceptions.exception import ServiceException
 
 
 class MaterialService:
+    STATUS_ACTIVE = 'active'
+    STATUS_DISABLED = 'disabled'
+
     MATERIAL_TYPE_STANDARD = 'standard'
     MATERIAL_TYPE_CUSTOM = 'custom'
 
@@ -247,6 +251,7 @@ class MaterialService:
     async def prepare_model_for_create(cls, db: AsyncSession, model: MaterialModel) -> MaterialModel:
         normalized_model = await cls._normalize_binding_relations(db, cls.normalize_model(model))
         material_no = cls._clean_text(normalized_model.material_no)
+        normalized_model = normalized_model.model_copy(update={'status': normalized_model.status or cls.STATUS_ACTIVE})
         if material_no:
             return normalized_model.model_copy(update={'material_no': material_no})
         generated_material_no = await cls.generate_material_no(db, normalized_model.material_category)
@@ -328,5 +333,48 @@ class MaterialService:
     async def delete_services(cls, db: AsyncSession, delete_model: DeleteMaterialModel) -> None:
         id_list = delete_model.ids.split(',') if delete_model.ids else []
         if id_list:
-            await MaterialDao.delete(db, [int(i) for i in id_list])
+            material_ids = [int(i) for i in id_list]
+            usage_summary = await cls.get_material_usage_summary(db, material_ids)
+            blocked_ids = [material_id for material_id, usage in usage_summary.items() if usage.get('total_usage_count', 0) > 0]
+            if blocked_ids:
+                raise ServiceException(message='该物料已被采购、入库、批次或预留等业务使用，请执行停用')
+            await MaterialDao.delete(db, material_ids)
             await db.commit()
+
+    @classmethod
+    async def get_material_usage_summary(cls, db: AsyncSession, material_ids: list[int]) -> dict[int, dict[str, int]]:
+        return await MaterialDao.get_usage_summary(db, material_ids)
+
+    @classmethod
+    async def disable_services(cls, db: AsyncSession, material_id: int, reason: str | None, user_id: int | None) -> None:
+        material = await MaterialDao.get_by_id(db, material_id)
+        if not material:
+            raise ServiceException(message='物料不存在')
+        await MaterialDao.edit(
+            db,
+            {
+                'id': material_id,
+                'status': cls.STATUS_DISABLED,
+                'disabled_reason': cls._clean_text(reason) or None,
+                'disabled_at': datetime.now(),
+                'disabled_by': user_id,
+            },
+        )
+        await db.commit()
+
+    @classmethod
+    async def enable_services(cls, db: AsyncSession, material_id: int, user_id: int | None) -> None:
+        material = await MaterialDao.get_by_id(db, material_id)
+        if not material:
+            raise ServiceException(message='物料不存在')
+        await MaterialDao.edit(
+            db,
+            {
+                'id': material_id,
+                'status': cls.STATUS_ACTIVE,
+                'disabled_reason': None,
+                'disabled_at': None,
+                'disabled_by': None,
+            },
+        )
+        await db.commit()

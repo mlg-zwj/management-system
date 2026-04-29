@@ -121,6 +121,8 @@ class WorkOrderCandidateModel(BaseModel):
     latest_expected_date: datetime | None = Field(default=None, description="Latest expected arrival date")
     nc_program_status: str | None = Field(default=None, description="NC program status")
     nc_program_status_label: str | None = Field(default=None, description="NC program status label")
+    nc_program_verified_at: datetime | None = Field(default=None, description="NC program verified at")
+    nc_program_check_message: str | None = Field(default=None, description="NC program check message")
     selectable: bool | None = Field(default=None, description="Selectable")
     block_code: str | None = Field(default=None, description="Block code")
     block_reason: str | None = Field(default=None, description="Block reason")

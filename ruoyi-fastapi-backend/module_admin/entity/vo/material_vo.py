@@ -33,6 +33,10 @@ class MaterialModel(BaseModel):
     safety_stock: Decimal | None = Field(default=0, description='安全库存')
     supplier_id: int | None = Field(default=None, description='默认供应商ID')
     supplier_name: str | None = Field(default=None, description='默认供应商名称')
+    status: str | None = Field(default=None, description='状态')
+    disabled_reason: str | None = Field(default=None, description='停用原因')
+    disabled_at: datetime | None = Field(default=None, description='停用时间')
+    disabled_by: int | None = Field(default=None, description='停用人')
     remark: str | None = Field(default=None, description='备注')
     created_by: int | None = Field(default=None, description='创建人')
     created_at: datetime | None = Field(default=None, description='创建时间')
@@ -54,3 +58,9 @@ class DeleteMaterialModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     ids: str = Field(description='待删除的物料ID列表')
+
+
+class MaterialStatusActionModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    reason: str | None = Field(default=None, description='停用原因')

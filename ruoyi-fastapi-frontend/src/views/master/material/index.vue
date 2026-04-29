@@ -11,42 +11,33 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="模具编号" prop="moldKeyword">
+      <el-form-item label="模具/零件" prop="objectKeyword">
         <el-input
-          v-model="queryParams.moldKeyword"
-          placeholder="请输入模具编号"
+          v-model="queryParams.objectKeyword"
+          placeholder="请输入模具编号、零件编号或零件名称"
           clearable
-          style="width: 200px"
+          style="width: 280px"
           @keyup.enter="handleQuery"
         />
       </el-form-item>
-      <el-form-item label="零件编号" prop="boardPartCode">
+      <el-form-item label="物料" prop="materialKeyword">
         <el-input
-          v-model="queryParams.boardPartCode"
-          placeholder="请输入零件编号"
+          v-model="queryParams.materialKeyword"
+          placeholder="请输入物料编号、名称或材质"
           clearable
-          style="width: 200px"
+          style="width: 300px"
           @keyup.enter="handleQuery"
         />
       </el-form-item>
-      <el-form-item label="物料分类" prop="materialCategory">
-        <el-select v-model="queryParams.materialCategory" placeholder="请选择物料分类" clearable style="width: 180px">
+      <el-form-item label="状态" prop="status">
+        <el-select v-model="queryParams.status" placeholder="请选择状态" clearable style="width: 140px">
           <el-option
-            v-for="item in materialCategoryOptions"
+            v-for="item in materialStatusOptions"
             :key="item.value"
             :label="item.label"
             :value="item.value"
           />
         </el-select>
-      </el-form-item>
-      <el-form-item label="物料/材质" prop="materialKeyword">
-        <el-input
-          v-model="queryParams.materialKeyword"
-          placeholder="请输入物料或材质"
-          clearable
-          style="width: 220px"
-          @keyup.enter="handleQuery"
-        />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
@@ -58,6 +49,11 @@
       <el-col :span="1.5">
         <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['system:material:add']">
           新增标准物料
+        </el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="success" plain icon="Plus" @click="handleRequirementAdd" v-hasPermi="['system:material:add']">
+          新增钢料
         </el-button>
       </el-col>
       <el-col :span="1.5">
@@ -73,8 +69,8 @@
         </el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="success" plain icon="Plus" @click="handleRequirementAdd" v-hasPermi="['system:material:add']">
-          新增钢料
+        <el-button type="warning" plain icon="Warning" @click="openCleanupDialog" v-hasPermi="['system:material:remove']">
+          脏数据清理
         </el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
@@ -140,12 +136,20 @@
         </template>
       </el-table-column>
       <el-table-column label="单位" align="center" prop="unit" width="60" />
+      <el-table-column label="状态" align="center" width="90">
+        <template #default="scope">
+          <el-tag v-if="scope.row.rowType === 'material'" :type="scope.row.status === 'disabled' ? 'info' : 'success'" effect="light">
+            {{ scope.row.statusLabel || "-" }}
+          </el-tag>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="创建时间" align="center" prop="createdAt" width="150">
         <template #default="scope">
           {{ formatDateTime(scope.row.createdAt) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width material-table__action-column" width="132">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width material-table__action-column" width="180">
         <template #default="scope">
           <template v-if="scope.row.rowType === 'material'">
             <el-tooltip content="修改" placement="top">
@@ -153,6 +157,15 @@
             </el-tooltip>
             <el-tooltip content="供应商" placement="top">
               <el-button link type="success" icon="Connection" @click.stop="handleSupplierConfig(scope.row)" v-hasPermi="['system:material:edit']" />
+            </el-tooltip>
+            <el-tooltip :content="scope.row.status === 'disabled' ? '恢复' : '停用'" placement="top">
+              <el-button
+                link
+                :type="scope.row.status === 'disabled' ? 'warning' : 'info'"
+                :icon="scope.row.status === 'disabled' ? 'RefreshRight' : 'VideoPause'"
+                @click.stop="scope.row.status === 'disabled' ? handleEnable(scope.row) : handleDisable(scope.row)"
+                v-hasPermi="['system:material:edit']"
+              />
             </el-tooltip>
             <el-tooltip content="删除" placement="top">
               <el-button link type="danger" icon="Delete" @click.stop="handleDelete(scope.row)" v-hasPermi="['system:material:remove']" />
@@ -393,15 +406,50 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="模具编号">
+            <el-form-item v-if="requirementForm.id" label="模具编号">
               <el-input :model-value="requirementForm.moldNo" disabled />
+            </el-form-item>
+            <el-form-item v-else label="模具" prop="moldId">
+              <el-select
+                v-model="requirementForm.moldId"
+                placeholder="请选择模具"
+                clearable
+                filterable
+                style="width: 100%"
+                @change="handleRequirementMoldChange"
+              >
+                <el-option
+                  v-for="item in moldOptions"
+                  :key="item.id"
+                  :label="item.moldNo || item.moldName"
+                  :value="item.id"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="零件编号">
+            <el-form-item v-if="requirementForm.id" label="零件编号">
               <el-input :model-value="requirementForm.boardPartCode" disabled />
+            </el-form-item>
+            <el-form-item v-else label="零件" prop="partId">
+              <el-select
+                v-model="requirementForm.partId"
+                placeholder="请选择零件"
+                clearable
+                filterable
+                :disabled="!requirementForm.moldId"
+                style="width: 100%"
+                @change="handleRequirementPartChange"
+              >
+                <el-option
+                  v-for="item in currentPartOptions"
+                  :key="item.id"
+                  :label="item.partNo ? `${item.partNo}${item.partName ? ` / ${item.partName}` : ''}` : item.partName"
+                  :value="item.id"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -580,6 +628,64 @@
         </el-table-column>
       </el-table>
     </el-dialog>
+
+    <el-dialog title="物料脏数据清理" v-model="cleanupOpen" width="1100px" append-to-body>
+      <div class="cleanup-toolbar">
+        <el-alert
+          title="这里只处理管理员确认后的脏数据候选。仅推荐动作为“可硬删”的记录允许执行硬删除。"
+          type="warning"
+          :closable="false"
+        />
+        <div class="cleanup-toolbar__actions">
+          <el-button :loading="cleanupLoading" @click="loadCleanupPreview">重新扫描</el-button>
+          <el-button
+            type="danger"
+            :disabled="!cleanupSelectedRows.length"
+            :loading="cleanupLoading"
+            @click="handleHardDeleteDirtyMaterials"
+          >
+            硬删所选
+          </el-button>
+        </div>
+      </div>
+
+      <div class="cleanup-summary">
+        <span>候选总数：{{ cleanupSummary.total }}</span>
+        <span>可硬删：{{ cleanupSummary.hardDelete }}</span>
+        <span>人工复核：{{ cleanupSummary.manualReview }}</span>
+        <span>禁止处理：{{ cleanupSummary.blocked }}</span>
+      </div>
+
+      <el-table
+        v-loading="cleanupLoading"
+        :data="cleanupRows"
+        @selection-change="handleCleanupSelectionChange"
+      >
+        <el-table-column type="selection" width="42" align="center" :selectable="selectableCleanupRow" />
+        <el-table-column label="物料编号" prop="materialNo" min-width="120" show-overflow-tooltip />
+        <el-table-column label="物料名称" prop="materialName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="脏数据原因" prop="dirtyReason" min-width="140" show-overflow-tooltip />
+        <el-table-column label="推荐动作" width="110" align="center">
+          <template #default="scope">
+            <el-tag :type="cleanupActionTagType(scope.row.recommendedAction)" effect="light">
+              {{ cleanupActionLabel(scope.row.recommendedAction) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="事实引用" width="88" align="center">
+          <template #default="scope">
+            {{ scope.row.usageSummary?.totalUsageCount ?? 0 }}
+          </template>
+        </el-table-column>
+        <el-table-column label="软关系" width="88" align="center">
+          <template #default="scope">
+            {{ scope.row.softRelationCount ?? 0 }}
+          </template>
+        </el-table-column>
+        <el-table-column label="模具ID" prop="moldId" width="90" align="center" />
+        <el-table-column label="零件ID" prop="partId" width="90" align="center" />
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -589,11 +695,16 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import {
   addMaterial,
   addMaterialSupplier,
+  disableMaterial,
   delMaterial,
   delMaterialSupplier,
+  enableMaterial,
   getMaterial,
+  hardDeleteDirtyMaterials,
   listMaterial,
   listMaterialSupplier,
+  previewMaterialCleanup,
+  scanOrphanMaterials,
   listSupplierPartnerOptions,
   updateMaterial,
   updateMaterialSupplier,
@@ -647,8 +758,12 @@ const requirementOpen = ref(false);
 
 const supplierOpen = ref(false);
 const supplierLoading = ref(false);
+const cleanupOpen = ref(false);
+const cleanupLoading = ref(false);
 const supplierPartnerOptions = ref([]);
 const materialSupplierList = ref([]);
+const cleanupRows = ref([]);
+const cleanupSelectedRows = ref([]);
 const supplierMaterial = ref(newSupplierOwner());
 const moldOptions = ref([]);
 const currentPartOptions = ref([]);
@@ -660,16 +775,19 @@ const ownershipModeOptions = OWNERSHIP_MODE_OPTIONS;
 const dimensionControlModeOptions = DIMENSION_CONTROL_MODE_OPTIONS;
 const requirementScopeOptions = REQUIREMENT_SCOPE_OPTIONS;
 const demandTypeOptions = [{ label: "标准需求", value: "standard" }, ...REQUIREMENT_SCOPE_OPTIONS];
+const materialStatusOptions = [
+  { label: "启用", value: "active" },
+  { label: "停用", value: "disabled" },
+];
 
 const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
   demandType: undefined,
-  moldKeyword: undefined,
-  boardPartCode: undefined,
-  materialCategory: undefined,
+  objectKeyword: undefined,
   ownershipMode: undefined,
   materialKeyword: undefined,
+  status: undefined,
 });
 
 function newForm() {
@@ -873,6 +991,11 @@ function normalizeMaterial(source = {}) {
     safetyStock: toNumber(source.safetyStock ?? source.safety_stock, 0),
     supplierId: toNumber(source.supplierId ?? source.supplier_id),
     supplierName: source.supplierName ?? source.supplier_name,
+    status: source.status || "active",
+    statusLabel: source.status === "disabled" ? "停用" : "启用",
+    disabledReason: source.disabledReason ?? source.disabled_reason ?? "",
+    disabledAt: source.disabledAt ?? source.disabled_at,
+    disabledBy: toNumber(source.disabledBy ?? source.disabled_by),
     scopeType: source.scopeType ?? source.scope_type ?? parsedIdentity.scopeType ?? undefined,
     scopeTypeLabel: "",
     sharedGroupCode: source.sharedGroupCode ?? source.shared_group_code ?? parsedIdentity.sharedGroupCode ?? "",
@@ -983,6 +1106,30 @@ function normalizePartOption(source = {}) {
   };
 }
 
+function normalizeCleanupRow(source = {}) {
+  const usageSummary = source.usageSummary || source.usage_summary || {};
+  const softRelationCount =
+    Number(usageSummary.bomCount ?? usageSummary.bom_count ?? 0) +
+    Number(usageSummary.materialRequirementCount ?? usageSummary.material_requirement_count ?? 0) +
+    Number(usageSummary.materialSupplierCount ?? usageSummary.material_supplier_count ?? 0);
+  return {
+    materialId: toNumber(source.materialId ?? source.material_id),
+    materialNo: source.materialNo ?? source.material_no ?? "",
+    materialName: source.materialName ?? source.material_name ?? "",
+    moldId: toNumber(source.moldId ?? source.mold_id),
+    partId: toNumber(source.partId ?? source.part_id),
+    dirtyReason: source.dirtyReason ?? source.dirty_reason ?? "",
+    recommendedAction: source.recommendedAction ?? source.recommended_action ?? "",
+    usageSummary: {
+      totalUsageCount: Number(usageSummary.totalUsageCount ?? usageSummary.total_usage_count ?? 0),
+      bomCount: Number(usageSummary.bomCount ?? usageSummary.bom_count ?? 0),
+      materialRequirementCount: Number(usageSummary.materialRequirementCount ?? usageSummary.material_requirement_count ?? 0),
+      materialSupplierCount: Number(usageSummary.materialSupplierCount ?? usageSummary.material_supplier_count ?? 0),
+    },
+    softRelationCount,
+  };
+}
+
 function withSelectedSupplierFallback(options, supplierId, supplierName) {
   if (!supplierId || !supplierName) {
     return options;
@@ -1001,6 +1148,13 @@ const defaultSupplierOptions = computed(() =>
 const supplierDialogPartnerOptions = computed(() =>
   withSelectedSupplierFallback(supplierPartnerOptions.value, supplierForm.value.supplierId, supplierForm.value.supplierName)
 );
+
+const cleanupSummary = computed(() => ({
+  total: cleanupRows.value.length,
+  hardDelete: cleanupRows.value.filter((item) => item.recommendedAction === "hard_delete").length,
+  manualReview: cleanupRows.value.filter((item) => item.recommendedAction === "manual_review").length,
+  blocked: cleanupRows.value.filter((item) => item.recommendedAction === "blocked").length,
+}));
 
 function containsKeyword(values, keyword) {
   if (!keyword) return true;
@@ -1033,19 +1187,13 @@ const filteredRows = computed(() =>
         return false;
       }
     }
-    if (!containsKeyword([row.moldNo, row.moldName], queryParams.value.moldKeyword)) {
-      return false;
-    }
-    if (!containsKeyword([row.boardPartCode], queryParams.value.boardPartCode)) {
-      return false;
-    }
-    if (queryParams.value.materialCategory && row.materialCategory !== queryParams.value.materialCategory) {
+    if (!containsKeyword([row.moldNo, row.moldName, row.boardPartCode, row.boardPartName], queryParams.value.objectKeyword)) {
       return false;
     }
     if (queryParams.value.ownershipMode && row.ownershipMode !== queryParams.value.ownershipMode) {
       return false;
     }
-    if (!containsKeyword([row.materialNo, row.materialName], queryParams.value.materialKeyword)) {
+    if (!containsKeyword([row.materialNo, row.materialName, row.specification], queryParams.value.materialKeyword)) {
       return false;
     }
     return true;
@@ -1130,6 +1278,20 @@ function demandTypeBadgeClass(row = {}) {
   return "is-exclusive";
 }
 
+function cleanupActionLabel(action) {
+  if (action === "hard_delete") return "可硬删";
+  if (action === "manual_review") return "人工复核";
+  if (action === "blocked") return "禁止处理";
+  return "-";
+}
+
+function cleanupActionTagType(action) {
+  if (action === "hard_delete") return "danger";
+  if (action === "manual_review") return "warning";
+  if (action === "blocked") return "info";
+  return "";
+}
+
 function applyCategoryDefaults(target) {
   const materialCategory = normalizeMaterialCategory(target.materialCategory, "hardware_standard");
   target.materialCategory = materialCategory;
@@ -1155,8 +1317,8 @@ async function loadMaterialList() {
   const response = await listMaterial({
     pageNum: 1,
     pageSize: 1000,
-    materialCategory: queryParams.value.materialCategory,
     ownershipMode: queryParams.value.ownershipMode,
+    status: queryParams.value.status,
   });
   materialList.value = (response?.rows ?? []).map((item) => normalizeMaterial(item));
 }
@@ -1167,7 +1329,6 @@ async function loadRequirementList() {
     return;
   }
   const response = await listMaterialRequirement({
-    materialCategory: queryParams.value.materialCategory,
     scopeType: queryParams.value.demandType || undefined,
   });
   requirementList.value = (response?.data ?? []).map((item) => normalizeRequirement(item));
@@ -1370,6 +1531,36 @@ async function handleAdd() {
   title.value = "新增标准物料";
 }
 
+async function handleRequirementAdd() {
+  resetRequirementForm();
+  requirementForm.value.scopeType = "part";
+  requirementForm.value.scopeTypeLabel = labelRequirementScope("part");
+  await loadMoldOptions();
+  currentPartOptions.value = [];
+  requirementTitle.value = "新增钢料需求";
+  requirementOpen.value = true;
+}
+
+async function handleRequirementMoldChange(value) {
+  const nextMoldId = toNumber(value);
+  requirementForm.value.moldId = nextMoldId;
+  requirementForm.value.partId = undefined;
+  requirementForm.value.boardPartCode = "";
+  requirementForm.value.boardPartName = "";
+  const selectedMold = moldOptions.value.find((item) => Number(item.id) === Number(nextMoldId));
+  requirementForm.value.moldNo = selectedMold?.moldNo || "";
+  requirementForm.value.moldName = selectedMold?.moldName || "";
+  await loadPartOptionsByMoldId(nextMoldId);
+}
+
+function handleRequirementPartChange(value) {
+  const nextPartId = toNumber(value);
+  requirementForm.value.partId = nextPartId;
+  const selectedPart = currentPartOptions.value.find((item) => Number(item.id) === Number(nextPartId));
+  requirementForm.value.boardPartCode = selectedPart?.partNo || "";
+  requirementForm.value.boardPartName = selectedPart?.partName || "";
+}
+
 async function handleRequirementUpdate(row) {
   resetRequirementForm();
   const id = row?.id;
@@ -1411,6 +1602,69 @@ async function handleUpdate(row) {
   title.value = "修改标准物料";
 }
 
+async function handleDisable(row) {
+  await ElMessageBox.confirm(
+    `停用后物料“${row.materialNo || row.materialName || "-"}”将不能再用于新的业务单据，历史数据不受影响，是否继续？`,
+    "提示",
+    { type: "warning" }
+  );
+  await disableMaterial(row.id, { reason: "手工停用" });
+  ElMessage.success("停用成功");
+  getList();
+}
+
+async function handleEnable(row) {
+  await ElMessageBox.confirm(
+    `恢复后物料“${row.materialNo || row.materialName || "-"}”可再次用于新业务，是否继续？`,
+    "提示",
+    { type: "warning" }
+  );
+  await enableMaterial(row.id);
+  ElMessage.success("恢复成功");
+  getList();
+}
+
+function selectableCleanupRow(row) {
+  return row.recommendedAction === "hard_delete";
+}
+
+function handleCleanupSelectionChange(selection) {
+  cleanupSelectedRows.value = selection;
+}
+
+async function loadCleanupPreview() {
+  cleanupLoading.value = true;
+  try {
+    await scanOrphanMaterials();
+    const response = await previewMaterialCleanup();
+    cleanupRows.value = (response?.data?.rows || response?.data || []).map((item) => normalizeCleanupRow(item));
+    cleanupSelectedRows.value = [];
+  } finally {
+    cleanupLoading.value = false;
+  }
+}
+
+async function openCleanupDialog() {
+  cleanupOpen.value = true;
+  await loadCleanupPreview();
+}
+
+async function handleHardDeleteDirtyMaterials() {
+  const materialIds = cleanupSelectedRows.value.map((item) => item.materialId).filter(Boolean);
+  if (!materialIds.length) {
+    ElMessage.warning("请选择可硬删的脏数据物料");
+    return;
+  }
+  await ElMessageBox.confirm(
+    `是否确认硬删除 ${materialIds.length} 条脏数据物料？该操作不可恢复。`,
+    "提示",
+    { type: "warning" }
+  );
+  await hardDeleteDirtyMaterials({ materialIds });
+  ElMessage.success("清理成功");
+  await Promise.all([getList(), loadCleanupPreview()]);
+}
+
 function submitForm() {
   formRef.value?.validate(async (valid) => {
     if (!valid) return;
@@ -1431,18 +1685,32 @@ function submitForm() {
 function submitRequirementForm() {
   requirementFormRef.value?.validate(async (valid) => {
     if (!valid) return;
-    await updateMaterialRequirement({
-      id: requirementForm.value.id,
-      materialName: requirementForm.value.materialName,
-      materialCategory: requirementForm.value.materialCategory,
-      length: requirementForm.value.length,
-      width: requirementForm.value.width,
-      height: requirementForm.value.height,
-      quantity: requirementForm.value.quantity,
-      unit: requirementForm.value.unit,
-      remark: requirementForm.value.remark,
-    });
-    ElMessage.success("修改成功");
+    if (requirementForm.value.id) {
+      await updateMaterialRequirement({
+        id: requirementForm.value.id,
+        materialName: requirementForm.value.materialName,
+        materialCategory: requirementForm.value.materialCategory,
+        length: requirementForm.value.length,
+        width: requirementForm.value.width,
+        height: requirementForm.value.height,
+        quantity: requirementForm.value.quantity,
+        unit: requirementForm.value.unit,
+        remark: requirementForm.value.remark,
+      });
+      ElMessage.success("修改成功");
+    } else {
+      await addMaterialRequirement({
+        moldId: requirementForm.value.moldId,
+        partId: requirementForm.value.partId,
+        scopeType: requirementForm.value.scopeType || "part",
+        materialCategory: requirementForm.value.materialCategory,
+        materialName: requirementForm.value.materialName,
+        quantity: requirementForm.value.quantity,
+        unit: requirementForm.value.unit,
+        remark: requirementForm.value.remark,
+      });
+      ElMessage.success("新增成功");
+    }
     requirementOpen.value = false;
     getList();
   });
@@ -1596,6 +1864,27 @@ onMounted(() => {
   color: #d9822b;
   background: #fff3e6;
   border-color: #f3d2ad;
+}
+
+.cleanup-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cleanup-toolbar__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cleanup-summary {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 12px;
+  color: #5b6472;
+  font-size: 13px;
 }
 
 .material-table :deep(.cell) {
