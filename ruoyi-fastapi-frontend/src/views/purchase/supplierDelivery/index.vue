@@ -1,5 +1,16 @@
 <template>
   <div class="app-container">
+    <section class="page-header-card">
+      <div>
+        <div class="page-header-card__eyebrow">发货处理</div>
+        <h1 class="page-header-card__title">发货处理</h1>
+        <p class="page-header-card__desc">
+          这里负责查看供应商发货执行情况，不直接替代到货确认和入库确认。
+          到货后请进入“到货确认”，入库只在“入库确认”页继续处理。
+        </p>
+      </div>
+    </section>
+
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="发货单号" prop="deliveryNo">
         <el-input v-model="queryParams.deliveryNo" placeholder="请输入发货单号" clearable style="width: 220px" @keyup.enter="handleQuery" />
@@ -48,12 +59,20 @@
         <template #default="scope">
           <el-button link type="primary" @click="openDetail(scope.row)">详情</el-button>
           <el-button
+            v-if="scope.row.status !== 'cancelled'"
+            link
+            type="primary"
+            @click="openArrival(scope.row)"
+          >
+            到货确认
+          </el-button>
+          <el-button
             v-if="scope.row.status !== 'received' && scope.row.status !== 'cancelled'"
             link
             type="success"
             @click="openProcess(scope.row)"
           >
-            处理发货
+            发货处理
           </el-button>
           <el-button
             v-if="Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0"
@@ -192,7 +211,7 @@
 import { getCurrentInstance, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { listPartner } from "@/api/system/partner";
 import { listWarehouse } from "@/api/master/warehouse";
 import {
@@ -204,6 +223,7 @@ import {
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
+const router = useRouter();
 const loading = ref(false);
 const showSearch = ref(true);
 const total = ref(0);
@@ -307,6 +327,16 @@ async function openProcess(row) {
   processOpen.value = true;
 }
 
+function openArrival(row) {
+  router.push({
+    path: "/purchase/arrival-confirm/index",
+    query: {
+      deliveryId: String(row.id),
+      focus: "arrival",
+    },
+  });
+}
+
 async function submitProcess() {
   const validDetails = processDetailList.value.filter(item => toNumber(item.inboundQuantity) > 0 || toNumber(item.returnQuantity) > 0);
   if (!validDetails.length) return ElMessage.warning("请至少填写一条处理数量");
@@ -377,7 +407,7 @@ function applyWorkbenchFocus() {
   if (route.query.deliveryNo && !queryParams.value.deliveryNo) {
     queryParams.value.deliveryNo = String(route.query.deliveryNo);
   }
-  ElMessage.info("当前从采购工作台进入，请优先跟进在途发货单和待处理到货。");
+  ElMessage.info("当前从采购工作台进入，请先核对发货执行情况；到货后请进入到货确认。");
 }
 
 onMounted(async () => {
@@ -388,6 +418,35 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.page-header-card {
+  margin-bottom: 16px;
+  padding: 20px 24px;
+  border: 1px solid #e4e8f1;
+  border-radius: 18px;
+  background: #fff;
+}
+
+.page-header-card__eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: #6b7280;
+  text-transform: uppercase;
+}
+
+.page-header-card__title {
+  margin: 10px 0 12px;
+  font-size: 28px;
+  line-height: 1.1;
+  color: #111827;
+}
+
+.page-header-card__desc {
+  margin: 0;
+  max-width: 860px;
+  color: #4b5563;
+  line-height: 1.7;
+}
+
 .detail-section-title {
   margin-top: 16px;
   font-weight: 600;

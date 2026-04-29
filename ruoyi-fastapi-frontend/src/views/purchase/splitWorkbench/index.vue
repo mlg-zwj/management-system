@@ -2,10 +2,11 @@
   <div class="purchase-workbench-page">
     <section class="page-header">
       <div>
-        <div class="page-eyebrow">采购拆单工作区</div>
-        <h1 class="page-title">待拆单处理</h1>
+        <div class="page-eyebrow">拆单分组</div>
+        <h1 class="page-title">拆单分组</h1>
         <p class="page-desc">
-          参考线上采购的简洁列表口径，先按单号看处理入口，再进入右侧抽屉完成拆单、调组和直接生成采购订单。
+          这里负责形成执行组，不负责最终价格确认。
+          先按申请单元看待办，再进入右侧抽屉完成分组确认，并把结果提交到采购决策页。
         </p>
       </div>
       <div class="page-actions">
@@ -24,8 +25,8 @@
     <section class="list-card">
       <div class="list-card__header">
         <div>
-          <div class="list-card__title">待拆单列表</div>
-          <div class="list-card__desc">一行一个申请单元，先看全局，再进入拆单工作区。</div>
+          <div class="list-card__title">拆单分组列表</div>
+          <div class="list-card__desc">一行一个申请单元，先看全局，再进入拆单分组工作区。</div>
         </div>
       </div>
 
@@ -157,7 +158,7 @@
               <div class="pane__header">
                 <div>
                   <div class="pane__title">子订单预览</div>
-                  <div class="pane__desc">确认后将直接生成采购订单，不再额外点下单。</div>
+                  <div class="pane__desc">确认后会保存拆单组，并进入采购决策页补齐交期和定价。</div>
                 </div>
               </div>
 
@@ -181,7 +182,7 @@
 
                 <div class="preview-actions">
                   <el-button type="primary" :loading="confirming" :disabled="!activeGroup.detailIds.length" @click="confirmSplitAndCreateOrders">
-                    确认拆单并生成采购订单
+                    确认拆单并进入采购决策
                   </el-button>
                 </div>
               </template>
@@ -469,9 +470,9 @@ async function confirmSplitAndCreateOrders() {
   }
   try {
     await ElMessageBox.confirm(
-      `确认后将直接为 ${drawerData.value.requestNo || "当前申请"} 生成采购订单，是否继续？`,
+      `确认后会先为 ${drawerData.value.requestNo || "当前申请"} 保存拆单组，并进入采购决策页，是否继续？`,
       "确认拆单",
-      { type: "warning", confirmButtonText: "直接生成", cancelButtonText: "取消" }
+      { type: "warning", confirmButtonText: "进入决策", cancelButtonText: "取消" }
     );
   } catch {
     return;
@@ -487,12 +488,16 @@ async function confirmSplitAndCreateOrders() {
       })),
     };
     const response = await confirmPurchaseWorkbenchSplit(payload);
-    const orderCount = Number(response?.data?.orderCount ?? response?.data?.order_count ?? 0);
-    ElMessage.success(response?.msg || `拆单成功，已生成 ${orderCount} 张采购订单`);
+    const firstGroupId = Number(response?.data?.groups?.[0]?.groupId ?? response?.data?.groups?.[0]?.group_id ?? 0);
+    ElMessage.success(response?.msg || "拆单已提交，进入采购决策");
     splitDrawerOpen.value = false;
     await loadPage();
+    await router.push({
+      path: "/purchase/decision/index",
+      query: firstGroupId ? { groupId: String(firstGroupId) } : {},
+    });
   } catch (error) {
-    ElMessage.error(error?.message || "拆单并生成采购订单失败");
+    ElMessage.error(error?.message || "提交拆单结果失败");
   } finally {
     confirming.value = false;
   }

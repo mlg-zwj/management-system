@@ -1,0 +1,30 @@
+import request from '@/utils/request'
+
+export function listPurchaseDecisionGroups() {
+  return request({
+    url: '/purchase/decision/list',
+    method: 'get'
+  })
+}
+
+export function getPurchaseDecisionDetail(groupId) {
+  return request({
+    url: '/purchase/decision/' + groupId,
+    method: 'get'
+  })
+}
+
+export function confirmPurchaseDecision(groupId, data) {
+  return request({
+    url: '/purchase/decision/' + groupId + '/confirm',
+    method: 'post',
+    data
+  })
+}
+
+export function createPurchaseDecisionOrder(groupId) {
+  return request({
+    url: '/purchase/decision/' + groupId + '/create-order',
+    method: 'post'
+  })
+}

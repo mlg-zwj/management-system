@@ -152,6 +152,7 @@ cython_debug/
 .opencode/
 .qoder/
 .trae/
+.worktrees/
 
 # CAD point cloud artifacts
 *.pcd

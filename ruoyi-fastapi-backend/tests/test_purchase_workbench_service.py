@@ -313,7 +313,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.groups), 2)
         self.assertEqual(result.groups[0].detailCount, 1)
 
-    async def test_confirm_split_workbench_moves_detail_to_existing_group_before_create(self):
+    async def test_confirm_split_workbench_persists_groups_for_decision_flow(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         detail_rows = [
             {
@@ -356,11 +356,15 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
             patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
-                AsyncMock(return_value=SimpleNamespace(orderCount=1)),
-            ) as create_orders,
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.ensure_schema',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
+                AsyncMock(return_value=[SimpleNamespace(id=1, group_no='PG20260429001')]),
+            ) as replace_groups,
         ):
-            await PurchaseWorkbenchService.confirm_split_workbench_services(
+            result = await PurchaseWorkbenchService.confirm_split_workbench_services(
                 db,
                 request_id=100,
                 assignments=[{'requestDetailId': 12, 'targetGroupKey': '9:5:company_warehouse'}],
@@ -368,9 +372,42 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 operator_name='tester',
             )
 
-        create_groups = create_orders.await_args.args[1]
-        self.assertEqual(len(create_groups), 1)
-        self.assertEqual({detail['request_detail_id'] for detail in create_groups[0]['details']}, {11, 12})
+        self.assertEqual(result.request_id, 100)
+        self.assertEqual(result.group_count, 1)
+        self.assertEqual(result.groups[0].group_id, 1)
+        self.assertEqual(result.groups[0].group_no, 'PG20260429001')
+
+        persisted_groups = replace_groups.await_args.kwargs['groups']
+        self.assertEqual(len(persisted_groups), 1)
+        self.assertEqual({detail['request_detail_id'] for detail in persisted_groups[0]['details']}, {11, 12})
+
+    async def test_workbench_arrival_items_point_to_arrival_confirm_page(self):
+        db = SimpleNamespace()
+        arrival_rows = [
+            {
+                'delivery_id': 300,
+                'delivery_no': 'DL300',
+                'purchase_order_no': 'PO200',
+                'partner_name': '供应商A',
+                'delivery_qty': 10,
+                'received_qty': 0,
+                'return_qty': 0,
+                'expected_arrival_time': None,
+                'status': 'shipping',
+            }
+        ]
+
+        with (
+            patch('module_admin.service.purchase_workbench_service.PurchaseRequestDetailDao._ensure_stage4_schema', AsyncMock(return_value=None)),
+            patch('module_admin.service.purchase_workbench_service.PurchaseSupplierDeliveryService._ensure_third_version_schema', AsyncMock(return_value=None)),
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch.object(PurchaseWorkbenchService, '_load_arrival_rows', AsyncMock(return_value=arrival_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_exception_rows', AsyncMock(return_value=[])),
+        ):
+            summary = await PurchaseWorkbenchService.get_summary_services(db)
+
+        self.assertEqual(summary.arrivalItems[0].path, '/purchase/arrival-confirm')
 
 
 if __name__ == '__main__':

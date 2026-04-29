@@ -252,7 +252,49 @@ export const dynamicRoutes = [
         path: 'index',
         component: () => import('@/views/purchase/splitWorkbench/index.vue'),
         name: 'PurchaseSplitWorkbench',
-        meta: { title: '采购拆单工作区', activeMenu: '/purchase/workbench' }
+        meta: { title: '拆单分组', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
+    path: '/purchase/decision',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:workbench:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/decision/index.vue'),
+        name: 'PurchaseDecision',
+        meta: { title: '采购决策', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
+    path: '/purchase/arrival-confirm',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:supplierDelivery:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/arrivalConfirm/index.vue'),
+        name: 'PurchaseArrivalConfirm',
+        meta: { title: '到货确认', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
+    path: '/purchase/overview',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:workbench:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/overview/index.vue'),
+        name: 'PurchaseOverview',
+        meta: { title: '采购视图', activeMenu: '/purchase/workbench' }
       }
     ]
   }

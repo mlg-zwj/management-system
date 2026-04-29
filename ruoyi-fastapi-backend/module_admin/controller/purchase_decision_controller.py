@@ -1,0 +1,106 @@
+from typing import Annotated
+
+from fastapi import Path, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from common.aspect.db_seesion import DBSessionDependency
+from common.aspect.interface_auth import UserInterfaceAuthDependency
+from common.aspect.pre_auth import CurrentUserDependency
+from common.aspect.pre_auth import PreAuthDependency
+from common.router import APIRouterPro
+from common.vo import DataResponseModel
+from module_admin.entity.vo.purchase_decision_vo import (
+    PurchaseDecisionConfirmModel,
+    PurchaseDecisionConfirmResultModel,
+    PurchaseDecisionDetailModel,
+    PurchaseDecisionRowModel,
+)
+from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
+from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.service.purchase_decision_service import PurchaseDecisionService
+from utils.log_util import logger
+from utils.response_util import ResponseUtil
+
+purchase_decision_controller = APIRouterPro(
+    prefix='/purchase/decision',
+    order_num=20,
+    tags=['Purchase Management - Decision'],
+    dependencies=[PreAuthDependency()],
+)
+
+
+@purchase_decision_controller.get(
+    '/list',
+    summary='Get purchase decision groups',
+    response_model=DataResponseModel[list[PurchaseDecisionRowModel]],
+    dependencies=[UserInterfaceAuthDependency('purchase:workbench:list')],
+)
+async def list_purchase_decision_groups(
+    request: Request,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await PurchaseDecisionService.list_group_rows_services(query_db)
+    logger.info('List purchase decision groups successfully')
+    return ResponseUtil.success(data=rows)
+
+
+@purchase_decision_controller.get(
+    '/{group_id}',
+    summary='Get purchase decision detail',
+    response_model=DataResponseModel[PurchaseDecisionDetailModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:workbench:list')],
+)
+async def get_purchase_decision_detail(
+    request: Request,
+    group_id: Annotated[int, Path(description='Split group ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    detail = await PurchaseDecisionService.get_group_detail_services(query_db, group_id)
+    logger.info('Get purchase decision detail successfully')
+    return ResponseUtil.success(data=detail)
+
+
+@purchase_decision_controller.post(
+    '/{group_id}/confirm',
+    summary='Confirm purchase decision group',
+    response_model=DataResponseModel[PurchaseDecisionConfirmResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
+)
+async def confirm_purchase_decision_group(
+    request: Request,
+    group_id: Annotated[int, Path(description='Split group ID')],
+    body: PurchaseDecisionConfirmModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseDecisionService.confirm_group_decision_services(
+        query_db,
+        group_id=group_id,
+        payload=body,
+        operator_id=current_user.user.user_id,
+        operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+    )
+    logger.info('Confirm purchase decision group successfully')
+    return ResponseUtil.success(data=result, msg='采购决策已确认')
+
+
+@purchase_decision_controller.post(
+    '/{group_id}/create-order',
+    summary='Create purchase order from decision group',
+    response_model=DataResponseModel[PurchaseOrderBatchCreateResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
+)
+async def create_purchase_order_from_decision_group(
+    request: Request,
+    group_id: Annotated[int, Path(description='Split group ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseDecisionService.create_purchase_order_from_group_services(
+        query_db,
+        group_id=group_id,
+        operator_id=current_user.user.user_id,
+        operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+    )
+    logger.info('Create purchase order from decision group successfully')
+    return ResponseUtil.success(data=result, msg='采购订单已生成')

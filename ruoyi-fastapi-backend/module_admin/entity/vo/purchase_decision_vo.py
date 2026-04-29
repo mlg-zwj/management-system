@@ -1,0 +1,97 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+
+class PurchaseDecisionSubmitGroupModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str = Field(description='Split group no')
+
+
+class PurchaseDecisionSplitSubmitResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    request_id: int = Field(description='Purchase request ID')
+    group_count: int = Field(default=0, description='Created group count')
+    groups: list[PurchaseDecisionSubmitGroupModel] = Field(default_factory=list, description='Created groups')
+
+
+class PurchaseDecisionRowModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str = Field(description='Split group no')
+    request_id: int = Field(description='Purchase request ID')
+    request_no: str | None = Field(default=None, description='Purchase request no')
+    mold_no: str | None = Field(default=None, description='Mold no')
+    receive_mode: str | None = Field(default='company_warehouse', description='Receive mode')
+    supplier_name: str | None = Field(default=None, description='Supplier name')
+    detail_count: int = Field(default=0, description='Detail count')
+    total_quantity: float = Field(default=0, description='Total quantity')
+    total_amount: float = Field(default=0, description='Total amount')
+    delivery_region: str | None = Field(default=None, description='Delivery region')
+    delivery_date: datetime | None = Field(default=None, description='Delivery date')
+    pricing_mode: str | None = Field(default=None, description='Pricing mode')
+    final_confirmed_price: float | None = Field(default=None, description='Final confirmed price')
+    group_status: str = Field(description='Group status')
+    decision_status_label: str = Field(description='Decision status label')
+
+
+class PurchaseDecisionDetailItemModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    request_detail_id: int = Field(description='Purchase request detail ID')
+    material_no: str | None = Field(default=None, description='Material no')
+    material_name: str | None = Field(default=None, description='Material name')
+    specification: str | None = Field(default=None, description='Specification')
+    part_name: str | None = Field(default=None, description='Part name')
+    group_quantity: float = Field(default=0, description='Grouped quantity')
+
+
+class PurchaseDecisionDetailModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str = Field(description='Split group no')
+    request_id: int = Field(description='Purchase request ID')
+    request_no: str | None = Field(default=None, description='Purchase request no')
+    supplier_id: int | None = Field(default=None, description='Supplier ID')
+    supplier_name: str | None = Field(default=None, description='Supplier name')
+    mold_no: str | None = Field(default=None, description='Mold no')
+    receive_mode: str | None = Field(default='company_warehouse', description='Receive mode')
+    detail_count: int = Field(default=0, description='Detail count')
+    total_quantity: float = Field(default=0, description='Total quantity')
+    total_amount: float = Field(default=0, description='Total amount')
+    delivery_region: str | None = Field(default=None, description='Delivery region')
+    delivery_date: datetime | None = Field(default=None, description='Delivery date')
+    pricing_mode: str | None = Field(default=None, description='Pricing mode')
+    suggested_price: float | None = Field(default=None, description='Suggested price')
+    final_confirmed_price: float | None = Field(default=None, description='Final confirmed price')
+    pricing_remark: str | None = Field(default=None, description='Pricing remark')
+    group_status: str = Field(description='Group status')
+    decision_status_label: str = Field(description='Decision status label')
+    order_no: str | None = Field(default=None, description='Generated order no')
+    details: list[PurchaseDecisionDetailItemModel] = Field(default_factory=list, description='Grouped details')
+
+
+class PurchaseDecisionConfirmModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    delivery_region: str = Field(description='Delivery region')
+    delivery_date: datetime = Field(description='Delivery date')
+    pricing_mode: str = Field(description='Pricing mode')
+    suggested_price: float | None = Field(default=None, description='Suggested price')
+    final_confirmed_price: float = Field(description='Final confirmed price')
+    pricing_remark: str | None = Field(default=None, description='Pricing remark')
+
+
+class PurchaseDecisionConfirmResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str = Field(description='Split group no')
+    group_status: str = Field(description='Group status')
+    decision_confirmed_at: datetime | None = Field(default=None, description='Decision confirmed at')

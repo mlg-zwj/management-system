@@ -14,8 +14,9 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDelivery,
     PurchaseSupplierDeliveryException,
 )
+from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
-from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
+from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionSplitSubmitResultModel, PurchaseDecisionSubmitGroupModel
 from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchGroupAssignmentModel,
     PurchaseWorkbenchHistoryItemModel,
@@ -40,14 +41,14 @@ class PurchaseWorkbenchService:
     ACTIVE_REQUEST_STATUSES = (1, 2)
     OVERVIEW_NODE_TITLES = {
         'request': '采购申请',
-        'split': '拆单',
-        'decision': '供应商决策',
+        'split': '拆单分组',
+        'decision': '采购决策',
         'pricing': '定价确认',
         'order': '采购订单',
-        'delivery': '发货',
-        'arrival': '到货',
-        'inbound': '入库',
-        'exception': '异常',
+        'delivery': '发货处理',
+        'arrival': '到货确认',
+        'inbound': '入库确认',
+        'exception': '异常处理',
     }
 
     @staticmethod
@@ -925,7 +926,7 @@ class PurchaseWorkbenchService:
                     status_label='已发货' if str(row.get('status') or '') == 'received' else '发货中',
                     event_time=row.get('delivery_time') or row.get('created_at'),
                     summary=row.get('purchase_order_no'),
-                    path='/purchase/supplierDelivery',
+                    path='/purchase/arrival-confirm',
                     query={'focus': 'arrival', 'deliveryNo': str(row.get('delivery_no') or '')},
                 )
                 for row in delivery_rows
@@ -941,7 +942,7 @@ class PurchaseWorkbenchService:
                     status_label=cls._delivery_status_label(row.get('status'))[0],
                     event_time=row.get('expected_arrival_time') or row.get('delivery_time') or row.get('created_at'),
                     summary=row.get('purchase_order_no'),
-                    path='/purchase/supplierDelivery',
+                    path='/purchase/arrival-confirm',
                     query={'focus': 'arrival', 'deliveryNo': str(row.get('delivery_no') or '')},
                 )
                 for row in delivery_rows
@@ -1004,8 +1005,9 @@ class PurchaseWorkbenchService:
         assignments: list[PurchaseWorkbenchGroupAssignmentModel] | list[dict] | None = None,
         operator_id: int | None = None,
         operator_name: str | None = None,
-    ) -> PurchaseOrderBatchCreateResultModel:
-        detail_rows = await cls._load_request_detail_rows(db)
+    ) -> PurchaseDecisionSplitSubmitResultModel:
+        await PurchaseRequestSplitGroupDao.ensure_schema(db)
+        detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
         scoped_rows = [row for row in detail_rows if int(row.get('request_id') or 0) == int(request_id)]
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
@@ -1022,11 +1024,19 @@ class PurchaseWorkbenchService:
         candidates = cls._build_split_candidates_from_workbench_rows(ready_rows)
         groups = PurchaseOrderService._build_split_groups(candidates)
         final_groups = cls._apply_group_assignments(groups, assignments or [])
-        return await PurchaseOrderService.create_purchase_orders_from_workbench_groups_services(
+        persisted_groups = await PurchaseRequestSplitGroupDao.replace_request_groups(
             db,
-            final_groups,
+            request_id=request_id,
+            groups=final_groups,
             operator_id=operator_id,
-            operator_name=operator_name,
+        )
+        return PurchaseDecisionSplitSubmitResultModel(
+            request_id=int(request_id),
+            group_count=len(persisted_groups),
+            groups=[
+                PurchaseDecisionSubmitGroupModel(group_id=int(item.id), group_no=str(item.group_no))
+                for item in persisted_groups
+            ],
         )
 
     @classmethod
@@ -1079,7 +1089,7 @@ class PurchaseWorkbenchService:
             title=cls._clean_text(row.get('delivery_no')) or f"发货单#{row.get('delivery_id')}",
             subtitle=' | '.join(subtitle_pieces) if subtitle_pieces else None,
             badge=f'待处理 {pending_qty:g}',
-            path='/purchase/supplierDelivery',
+            path='/purchase/arrival-confirm',
             query={
                 'focus': 'arrival',
                 'deliveryNo': cls._clean_text(row.get('delivery_no')) or '',
@@ -1185,7 +1195,7 @@ class PurchaseWorkbenchService:
                 title='待到货确认',
                 count=len(arrival_rows),
                 description='供应商已发货、仍在途或部分处理中的发货单',
-                path='/purchase/supplierDelivery',
+                path='/purchase/arrival-confirm',
                 query={'focus': 'arrival'},
             ),
             PurchaseWorkbenchMetricModel(

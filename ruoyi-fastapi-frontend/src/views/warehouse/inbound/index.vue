@@ -1,5 +1,15 @@
 <template>
   <div class="app-container">
+    <section class="page-header-card">
+      <div>
+        <div class="page-header-card__eyebrow">入库确认</div>
+        <h1 class="page-header-card__title">入库确认</h1>
+        <p class="page-header-card__desc">
+          这里只处理已到货数量的入库或退回，不再把“发货数量”直接当成“可入库数量”。
+        </p>
+      </div>
+    </section>
+
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="入库单号" prop="inboundNo">
         <el-input
@@ -697,9 +707,11 @@ function normalizeMaterial(source = {}) {
 
 function normalizeSupplierDelivery(source = {}) {
   const deliveryQty = toNumber(source.deliveryQty ?? source.delivery_qty, 3);
+  const arrivalConfirmedQty = toNumber(source.arrivalConfirmedQty ?? source.arrival_confirmed_qty, 3);
+  const arrivalExceptionQty = toNumber(source.arrivalExceptionQty ?? source.arrival_exception_qty, 3);
   const receivedQty = toNumber(source.receivedQty ?? source.received_qty, 3);
   const returnQty = toNumber(source.returnQty ?? source.return_qty, 3);
-  const remainingQty = Math.max(toNumber(deliveryQty - receivedQty - returnQty, 3), 0);
+  const remainingQty = Math.max(toNumber(source.pendingInboundQty ?? source.pending_inbound_qty ?? arrivalConfirmedQty - receivedQty - returnQty, 3), 0);
   const deliveryNo = source.deliveryNo ?? source.delivery_no;
   const purchaseOrderNo = source.purchaseOrderNo ?? source.purchase_order_no;
   return {
@@ -709,7 +721,10 @@ function normalizeSupplierDelivery(source = {}) {
     partnerId: source.partnerId ?? source.partner_id,
     partnerName: source.partnerName ?? source.partner_name,
     status: source.status,
+    arrivalStatus: source.arrivalStatus ?? source.arrival_status,
     deliveryQty,
+    arrivalConfirmedQty,
+    arrivalExceptionQty,
     receivedQty,
     returnQty,
     remainingQty,
@@ -857,6 +872,8 @@ function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
 
 function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined) {
   const deliveryQuantity = toNumber(source.deliveryQty ?? source.delivery_qty, 3);
+  const arrivalConfirmedQuantity = toNumber(source.arrivalConfirmedQty ?? source.arrival_confirmed_qty, 3);
+  const arrivalExceptionQuantity = toNumber(source.arrivalExceptionQty ?? source.arrival_exception_qty, 3);
   const receivedQuantity = toNumber(source.receivedQty ?? source.received_qty, 3);
   const returnQuantity = toNumber(source.returnQty ?? source.return_qty, 3);
   const currentInboundQuantity = toNumber(currentDetail?.inboundQuantity ?? currentDetail?.inbound_quantity, 3);
@@ -864,7 +881,10 @@ function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined)
     toNumber(receivedQuantity + returnQuantity - (currentDetail && !isReadOnly.value ? currentInboundQuantity : 0), 3),
     0
   );
-  const remainingQuantity = Math.max(toNumber(deliveryQuantity - occupiedForRemaining, 3), 0);
+  const remainingQuantity = Math.max(
+    toNumber(source.pendingInboundQty ?? source.pending_inbound_qty ?? arrivalConfirmedQuantity - occupiedForRemaining, 3),
+    0
+  );
   const inboundQuantity = currentDetail ? currentInboundQuantity : remainingQuantity;
   return applyMaterialSnapshot(withDetailUiState({
     id: currentDetail?.id,
@@ -882,6 +902,8 @@ function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined)
     moldNo: source.moldNo ?? source.mold_no ?? currentDetail?.moldNo ?? currentDetail?.mold_no,
     partName: source.partName ?? source.part_name ?? currentDetail?.partName ?? currentDetail?.part_name,
     orderQuantity: deliveryQuantity,
+    arrivalConfirmedQuantity,
+    arrivalExceptionQuantity,
     receivedQuantity,
     occupiedQuantity: toNumber(receivedQuantity + returnQuantity, 3),
     remainingQuantity,
@@ -1134,7 +1156,7 @@ async function loadSupplierDeliveryOptions(partnerId, currentDetails = [], showT
   });
   supplierDeliveryOptions.value = (response.rows || [])
     .map(item => normalizeSupplierDelivery(item))
-    .filter(item => ["shipping", "partial_received"].includes(String(item.status || "")) && Number(item.remainingQty || 0) > 0);
+    .filter(item => ["pending_arrival_confirm", "partial_arrival_confirmed", "arrival_confirmed"].includes(String(item.arrivalStatus || "")) && Number(item.remainingQty || 0) > 0);
   if (showTips && !supplierDeliveryOptions.value.length) {
     ElMessage.warning("该供应商暂无待入库发货单");
   }
@@ -1581,14 +1603,14 @@ function handleAdd() {
   reset("purchaseOrder");
   dialogMode.value = "edit";
   open.value = true;
-  title.value = "采购订单入库";
+  title.value = "新增入库确认";
 }
 
 function handleSupplierInboundAdd() {
   reset("supplier");
   dialogMode.value = "edit";
   open.value = true;
-  title.value = "供应商入库";
+  title.value = "新增入库确认";
 }
 
 async function openInboundDialog(row, mode = "edit") {
@@ -1633,7 +1655,7 @@ async function openInboundDialog(row, mode = "edit") {
   }
   syncOtherInboundMode();
   open.value = true;
-  title.value = dialogMode.value === "view" ? "查看物料入库" : "修改物料入库";
+  title.value = dialogMode.value === "view" ? "查看入库确认" : "修改入库确认";
 }
 
 async function handleUpdate(row) {
@@ -1657,6 +1679,34 @@ async function handleView(row) {
 }
 
 async function handleRouteAutoOpen() {
+  if (route.query.supplierEntry === "1") {
+    const deliveryId = Number(route.query.deliveryId);
+    if (deliveryId) {
+      reset("supplier");
+      dialogMode.value = "edit";
+      open.value = true;
+      title.value = "新增入库确认";
+      const deliveryResponse = await getPurchaseSupplierDelivery(deliveryId);
+      const deliveryData = deliveryResponse.data || deliveryResponse || {};
+      form.value.partnerId = deliveryData.partnerId ?? deliveryData.partner_id;
+      form.value.partnerName = deliveryData.partnerName ?? deliveryData.partner_name;
+      await loadSupplierDeliveryOptions(form.value.partnerId, [], false);
+      if (!supplierDeliveryOptions.value.find(item => Number(item.id) === deliveryId)) {
+        supplierDeliveryOptions.value.unshift(normalizeSupplierDelivery(deliveryData));
+      }
+      form.value.deliveryId = deliveryId;
+      await loadSupplierDeliveryDetailList(deliveryId, [], false);
+      const nextSupplierQuery = { ...route.query };
+      delete nextSupplierQuery.supplierEntry;
+      delete nextSupplierQuery.deliveryId;
+      delete nextSupplierQuery.t;
+      await router.replace({
+        path: route.path,
+        query: nextSupplierQuery
+      });
+      return;
+    }
+  }
   if (route.query.autoOpen !== "1") {
     return;
   }
@@ -1903,6 +1953,35 @@ watch(
 </script>
 
 <style scoped>
+.page-header-card {
+  margin-bottom: 16px;
+  padding: 20px 24px;
+  border: 1px solid #e4e8f1;
+  border-radius: 18px;
+  background: #fff;
+}
+
+.page-header-card__eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: #6b7280;
+  text-transform: uppercase;
+}
+
+.page-header-card__title {
+  margin: 10px 0 12px;
+  font-size: 28px;
+  line-height: 1.1;
+  color: #111827;
+}
+
+.page-header-card__desc {
+  margin: 0;
+  max-width: 860px;
+  color: #4b5563;
+  line-height: 1.7;
+}
+
 .inbound-detail-header {
   display: flex;
   align-items: center;

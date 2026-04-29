@@ -9,6 +9,7 @@ from module_admin.dao.part_dao import PartDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_supplier_arrival_confirm_dao import PurchaseSupplierArrivalConfirmDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
     PurchaseSupplierDeliveryDao,
     PurchaseSupplierDeliveryDetailDao,
@@ -96,6 +97,7 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def _ensure_third_version_schema(cls, db: AsyncSession) -> None:
+        await PurchaseSupplierArrivalConfirmDao.ensure_schema(db)
         await db.execute(
             text(
                 """
@@ -482,6 +484,11 @@ class PurchaseSupplierDeliveryService:
                 detail_model.mold_no = order_detail.mold_no
             if not detail_model.part_no and order_detail is not None and order_detail.part_id is not None:
                 detail_model.part_no = part_no_map.get(int(order_detail.part_id))
+            pending_snapshot = cls._build_delivery_pending_snapshot(detail_model)
+            detail_model.arrival_confirmed_qty = pending_snapshot.get('arrival_confirmed_qty')
+            detail_model.arrival_exception_qty = pending_snapshot.get('arrival_exception_qty')
+            detail_model.pending_arrival_qty = pending_snapshot.get('pending_arrival_qty')
+            detail_model.pending_inbound_qty = pending_snapshot.get('pending_inbound_qty')
             enriched_detail_list.append(detail_model)
         return enriched_detail_list
 
@@ -1441,6 +1448,20 @@ class PurchaseSupplierDeliveryService:
                     'updated_at': datetime.now(),
                 },
             )
+
+    @classmethod
+    def _build_delivery_pending_snapshot(cls, delivery) -> dict[str, float]:
+        delivery_qty = round(float(getattr(delivery, 'delivery_qty', 0) or 0), 3)
+        arrival_confirmed_qty = round(float(getattr(delivery, 'arrival_confirmed_qty', 0) or 0), 3)
+        arrival_exception_qty = round(float(getattr(delivery, 'arrival_exception_qty', 0) or 0), 3)
+        received_qty = round(float(getattr(delivery, 'received_qty', 0) or 0), 3)
+        return_qty = round(float(getattr(delivery, 'return_qty', 0) or 0), 3)
+        return {
+            'arrival_confirmed_qty': arrival_confirmed_qty,
+            'arrival_exception_qty': arrival_exception_qty,
+            'pending_arrival_qty': round(max(delivery_qty - arrival_confirmed_qty - arrival_exception_qty, 0), 3),
+            'pending_inbound_qty': round(max(arrival_confirmed_qty - received_qty - return_qty, 0), 3),
+        }
 
     @classmethod
     async def get_supplier_inbound_list_services(
