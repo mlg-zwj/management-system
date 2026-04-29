@@ -1,16 +1,5 @@
 <template>
   <div class="app-container">
-    <section class="page-header-card">
-      <div>
-        <div class="page-header-card__eyebrow">发货处理</div>
-        <h1 class="page-header-card__title">发货处理</h1>
-        <p class="page-header-card__desc">
-          这里负责查看供应商发货执行情况，不直接替代到货确认和入库确认。
-          到货后请进入“到货确认”，入库只在“入库确认”页继续处理。
-        </p>
-      </div>
-    </section>
-
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="发货单号" prop="deliveryNo">
         <el-input v-model="queryParams.deliveryNo" placeholder="请输入发货单号" clearable style="width: 220px" @keyup.enter="handleQuery" />

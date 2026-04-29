@@ -2,12 +2,7 @@
   <div class="purchase-overview-page">
     <section class="overview-hero">
       <div>
-        <div class="overview-eyebrow">采购工作台</div>
         <h1 class="overview-title">采购工作台</h1>
-        <p class="overview-desc">
-          这里看采购待办和流程节点，不直接完成重操作。
-          当前按模具追踪采购申请、拆单分组、采购决策、发货处理、到货确认、入库确认和异常处理整条主线。
-        </p>
       </div>
       <div class="overview-actions">
         <el-input v-model="keyword" clearable placeholder="筛选模具号 / 项目 / 合同" class="overview-search" />
