@@ -1,15 +1,5 @@
 <template>
   <div class="app-container">
-    <section class="page-header-card">
-      <div>
-        <div class="page-header-card__eyebrow">异常处理</div>
-        <h1 class="page-header-card__title">异常处理</h1>
-        <p class="page-header-card__desc">
-          这里统一处理发货退回、到货缺失、到货破损等异常记录，保持异常与发货执行闭环一致。
-        </p>
-      </div>
-    </section>
-
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="发货单号" prop="deliveryNo">
         <el-input v-model="queryParams.deliveryNo" placeholder="请输入发货单号" clearable style="width: 220px" @keyup.enter="handleQuery" />

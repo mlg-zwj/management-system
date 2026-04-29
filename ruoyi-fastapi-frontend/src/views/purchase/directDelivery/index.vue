@@ -1,15 +1,5 @@
 <template>
   <div class="app-container">
-    <section class="page-header-card">
-      <div>
-        <div class="page-header-card__eyebrow">直送委外</div>
-        <h1 class="page-header-card__title">直送委外</h1>
-        <p class="page-header-card__desc">
-          这里处理“供应商直送委外加工商”的特殊采购执行分支，不属于常规“发货处理 -> 到货确认 -> 入库确认”主链。
-        </p>
-      </div>
-    </section>
-
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="直送单号" prop="deliveryNo">
         <el-input v-model="queryParams.deliveryNo" placeholder="请输入直送单号" clearable style="width: 200px" @keyup.enter="handleQuery" />

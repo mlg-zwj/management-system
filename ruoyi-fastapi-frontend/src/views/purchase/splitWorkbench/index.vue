@@ -2,12 +2,7 @@
   <div class="purchase-workbench-page">
     <section class="page-header">
       <div>
-        <div class="page-eyebrow">拆单分组</div>
         <h1 class="page-title">拆单分组</h1>
-        <p class="page-desc">
-          这里负责形成执行组，不负责最终价格确认。
-          先按申请单元看待办，再进入右侧抽屉完成分组确认，并把结果提交到采购决策页。
-        </p>
       </div>
       <div class="page-actions">
         <el-button type="primary" icon="Refresh" :loading="loading" @click="loadPage">刷新</el-button>

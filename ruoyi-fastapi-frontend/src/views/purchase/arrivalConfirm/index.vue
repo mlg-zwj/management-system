@@ -2,12 +2,7 @@
   <div class="purchase-arrival-page">
     <section class="page-header">
       <div>
-        <div class="page-eyebrow">到货确认</div>
         <h1 class="page-title">到货确认</h1>
-        <p class="page-desc">
-          这里确认货物是否到场，不等同于入库。
-          先确认发货单的实际到货数量，再让入库确认页只处理已到货数量。
-        </p>
       </div>
       <div class="page-actions">
         <el-button type="primary" icon="Refresh" :loading="loading" @click="getList">刷新</el-button>

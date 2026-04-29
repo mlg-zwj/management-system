@@ -1,15 +1,5 @@
 <template>
   <div class="app-container">
-    <section class="page-header-card">
-      <div>
-        <div class="page-header-card__eyebrow">入库确认</div>
-        <h1 class="page-header-card__title">入库确认</h1>
-        <p class="page-header-card__desc">
-          这里只处理已到货数量的入库或退回，不再把“发货数量”直接当成“可入库数量”。
-        </p>
-      </div>
-    </section>
-
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="入库单号" prop="inboundNo">
         <el-input
