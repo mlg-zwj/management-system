@@ -1057,7 +1057,7 @@ async function getPartOptions() {
 }
 
 async function getMaterialOptions() {
-  const response = await listMaterial({ pageNum: 1, pageSize: 2000 })
+  const response = await listMaterial({ pageNum: 1, pageSize: 2000, status: "active" })
   materialOptions.value = rowsOf(response)
 }
 

@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -146,6 +146,13 @@ class MaterialSupplierDao:
     async def delete(cls, db: AsyncSession, ids: list[int]) -> None:
         await cls.ensure_schema(db)
         await db.execute(update(MaterialSupplier).where(MaterialSupplier.id.in_(ids)).values(is_deleted=1))
+
+    @classmethod
+    async def hard_delete_by_material_ids(cls, db: AsyncSession, material_ids: list[int]) -> None:
+        await cls.ensure_schema(db)
+        if not material_ids:
+            return
+        await db.execute(delete(MaterialSupplier).where(MaterialSupplier.material_id.in_(material_ids)))
 
     @classmethod
     async def clear_default_by_material_id(

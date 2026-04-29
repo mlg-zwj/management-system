@@ -542,6 +542,10 @@ class WorkOrderDao:
                     (mold_common_transit_subquery.c.mold_id.is_not(None), mold_common_transit_subquery.c.latest_expected_date),
                     else_=None,
                 ).label('latest_expected_date'),
+                Part.nc_program_status,
+                Part.nc_program_status_label,
+                Part.nc_program_verified_at,
+                Part.nc_program_check_message,
             )
             .join(Mold, Mold.id == Part.mold_id)
             .outerjoin(operation_count_subquery, operation_count_subquery.c.part_id == Part.id)

@@ -42,6 +42,22 @@ class PartService:
     零件管理服务层
     """
 
+    NC_PROGRAM_STATUS_UNKNOWN = 'unknown'
+    NC_PROGRAM_STATUS_READY = 'ready'
+    NC_PROGRAM_STATUS_MISSING = 'missing_program'
+    NC_PROGRAM_STATUS_NOT_REQUIRED = 'not_required'
+    NC_PROGRAM_STATUS_VERIFYING = 'verifying'
+    NC_PROGRAM_STATUS_VERIFY_FAILED = 'verify_failed'
+
+    NC_PROGRAM_STATUS_LABEL_MAP = {
+        NC_PROGRAM_STATUS_UNKNOWN: '待校验',
+        NC_PROGRAM_STATUS_READY: '齐全',
+        NC_PROGRAM_STATUS_MISSING: '缺失',
+        NC_PROGRAM_STATUS_NOT_REQUIRED: '不涉及',
+        NC_PROGRAM_STATUS_VERIFYING: '校验中',
+        NC_PROGRAM_STATUS_VERIFY_FAILED: '校验失败',
+    }
+
     QUOTE_SHEET_NC_FIELD_MAPPING = {
         'NC主视图(h)': {'field': 'nc_main_view_hours', 'face_code': 'A'},
         'NC背面(h)': {'field': 'nc_back_view_hours', 'face_code': 'B'},
@@ -211,6 +227,10 @@ class PartService:
                 'last_import_error': None,
                 'last_import_task_id': getattr(latest_task, 'task_id', None),
                 'last_verified_at': datetime.now(),
+                'nc_program_status': cls.NC_PROGRAM_STATUS_VERIFYING,
+                'nc_program_status_label': cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_VERIFYING],
+                'nc_program_check_message': None,
+                'nc_program_missing_names': None,
                 'updated_by': current_user_id,
             },
         )
@@ -239,6 +259,10 @@ class PartService:
                     'last_import_error': str(exc)[:500],
                     'last_import_task_id': getattr(latest_task, 'task_id', None),
                     'last_verified_at': datetime.now(),
+                    'nc_program_status': cls.NC_PROGRAM_STATUS_VERIFY_FAILED,
+                    'nc_program_status_label': cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_VERIFY_FAILED],
+                    'nc_program_check_message': str(exc)[:1000],
+                    'nc_program_missing_names': None,
                     'updated_by': current_user_id,
                 },
             )
@@ -260,22 +284,111 @@ class PartService:
         return cls._attach_reserve_hours_formulas(enriched_operations)
 
     @classmethod
+    def build_nc_program_snapshot(
+        cls,
+        part: Any,
+        process_operations: list[ProcessOperationModel] | None,
+    ) -> dict[str, Any]:
+        if not process_operations:
+            return {
+                'nc_program_status': cls.NC_PROGRAM_STATUS_UNKNOWN,
+                'nc_program_status_label': cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_UNKNOWN],
+                'nc_program_check_message': '未配置工艺工序',
+                'nc_program_missing_names': None,
+            }
+
+        enriched_operations = ProgramSheetCheckService.enrich_operations(part, process_operations)
+        should_check_program_sheet = any(
+            int(getattr(item, 'requires_program_sheet', 0) or 0) == 1
+            and (getattr(item, 'program_sheet_type', None) or '') == 'nc_program'
+            and (getattr(item, 'program_check_mode', None) or 'by_requirement') == 'by_requirement'
+            for item in enriched_operations
+        )
+        if not should_check_program_sheet:
+            return {
+                'nc_program_status': cls.NC_PROGRAM_STATUS_NOT_REQUIRED,
+                'nc_program_status_label': cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_NOT_REQUIRED],
+                'nc_program_check_message': None,
+                'nc_program_missing_names': None,
+            }
+
+        missing_names = sorted(
+            {
+                str(program_name).strip()
+                for item in enriched_operations
+                for program_name in (getattr(item, 'missing_program_names', None) or [])
+                if str(program_name or '').strip()
+            }
+        )
+        check_messages = [
+            str(getattr(item, 'program_sheet_check_message', '') or '').strip()
+            for item in enriched_operations
+            if str(getattr(item, 'program_sheet_check_message', '') or '').strip()
+        ]
+        has_missing_program = any(
+            (getattr(item, 'operation_status', None) or '') == cls.NC_PROGRAM_STATUS_MISSING
+            for item in enriched_operations
+        )
+        status = cls.NC_PROGRAM_STATUS_MISSING if has_missing_program else cls.NC_PROGRAM_STATUS_READY
+        return {
+            'nc_program_status': status,
+            'nc_program_status_label': cls.NC_PROGRAM_STATUS_LABEL_MAP[status],
+            'nc_program_check_message': '；'.join(dict.fromkeys(check_messages))[:1000] or None,
+            'nc_program_missing_names': json.dumps(missing_names, ensure_ascii=False) if missing_names else None,
+        }
+
+    @classmethod
+    async def refresh_part_nc_program_snapshot(
+        cls,
+        db: AsyncSession,
+        *,
+        part_id: int,
+        process_id: int | None,
+        part_context: Any,
+        source: str,
+        current_user_id: int | None = None,
+        current_status: str | None = None,
+    ) -> dict[str, Any]:
+        process_operations = await ProcessDao.get_process_operations(db, process_id) if process_id is not None else []
+        snapshot = cls.build_nc_program_snapshot(part_context, process_operations)
+        next_status = str(current_status or '').strip()
+        if snapshot['nc_program_status'] == cls.NC_PROGRAM_STATUS_MISSING:
+            if next_status not in {'machining', 'completed'}:
+                next_status = cls.NC_PROGRAM_STATUS_MISSING
+        elif next_status == cls.NC_PROGRAM_STATUS_MISSING:
+            next_status = 'pending'
+
+        update_payload = {
+            'id': part_id,
+            'nc_program_status': snapshot['nc_program_status'],
+            'nc_program_status_label': snapshot['nc_program_status_label'],
+            'nc_program_check_message': snapshot['nc_program_check_message'],
+            'nc_program_missing_names': snapshot['nc_program_missing_names'],
+            'nc_program_verified_at': datetime.now(),
+            'nc_program_check_source': source,
+            'nc_program_check_version': 'v1',
+            'last_verified_at': datetime.now(),
+        }
+        if current_user_id is not None:
+            update_payload['updated_by'] = current_user_id
+        if next_status:
+            update_payload['status'] = next_status
+        await PartDao.edit_part_dao(db, update_payload)
+        return snapshot
+
+    @classmethod
     async def resolve_runtime_part_status(cls, db: AsyncSession, part: Any) -> str:
         quantity = cls._parse_int(cls._read_attr(part, 'quantity'))
         completed_quantity = cls._parse_int(cls._read_attr(part, 'completed_quantity', 'completedQuantity')) or 0
         current_status = str(cls._read_attr(part, 'status') or '').strip()
+        nc_program_status = str(cls._read_attr(part, 'nc_program_status', 'ncProgramStatus') or '').strip()
 
         if quantity and completed_quantity >= quantity:
             return 'completed'
         if current_status == 'completed':
             return 'completed'
-
-        process_id = cls._parse_int(cls._read_attr(part, 'process_id', 'processId'))
-        if process_id is not None:
-            operations = await ProcessDao.get_process_operations(db, process_id)
-            enriched_operations = ProgramSheetCheckService.enrich_operations(part, operations)
-            if any((item.operation_status or '') == 'missing_program' for item in enriched_operations):
-                return 'missing_program'
+        if nc_program_status == cls.NC_PROGRAM_STATUS_MISSING:
+            return cls.NC_PROGRAM_STATUS_MISSING
 
         part_id = cls._parse_int(cls._read_attr(part, 'id'))
         if part_id is not None:
@@ -636,6 +749,10 @@ class PartService:
                     'last_import_task_id': import_task_id,
                     'last_import_error': None,
                     'last_verified_at': datetime.now(),
+                    'nc_program_status': cls.NC_PROGRAM_STATUS_VERIFYING,
+                    'nc_program_status_label': cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_VERIFYING],
+                    'nc_program_check_message': None,
+                    'nc_program_missing_names': None,
                     'is_deleted': 0,
                     'updated_by': current_user_id,
                 },
@@ -663,12 +780,35 @@ class PartService:
                 importStatus='ready',
                 lastImportTaskId=import_task_id,
                 lastImportError=None,
+                ncProgramStatus=cls.NC_PROGRAM_STATUS_VERIFYING,
+                ncProgramStatusLabel=cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_VERIFYING],
                 lastVerifiedAt=datetime.now(),
                 createdBy=current_user_id,
             )
             await cls.validate_part_uniqueness(db, part_model)
             db_part = await PartDao.add_part_dao(db, part_model)
             part_id = int(db_part.id)
+
+        part_runtime_context = {
+            'id': part_id,
+            'part_no': part_no,
+            'mold_no': mold_no,
+            'part_name': resolved_part_name,
+            'program_sheet_root': program_sheet_root,
+            'program_nc_root': program_nc_root,
+            'program_sheet_lookup_index': program_sheet_lookup_index,
+            'program_nc_directory_index': program_nc_directory_index,
+            'program_nc_program_lookup_cache': program_nc_program_lookup_cache,
+        }
+        await cls.refresh_part_nc_program_snapshot(
+            db,
+            part_id=part_id,
+            process_id=process_id_value,
+            part_context=part_runtime_context,
+            source='mold_import',
+            current_user_id=current_user_id,
+            current_status=getattr(existed_part, 'status', None) if existed_part else 'pending',
+        )
 
         await db.commit()
         return {
@@ -748,6 +888,10 @@ class PartService:
                     'import_status': 'skeleton_only',
                     'last_import_task_id': import_task_id,
                     'last_import_error': None,
+                    'nc_program_status': cls.NC_PROGRAM_STATUS_UNKNOWN,
+                    'nc_program_status_label': cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_UNKNOWN],
+                    'nc_program_check_message': None,
+                    'nc_program_missing_names': None,
                     'is_deleted': 0,
                     'updated_by': current_user_id,
                 },
@@ -769,6 +913,8 @@ class PartService:
                 importStatus='skeleton_only',
                 lastImportTaskId=import_task_id,
                 lastImportError=None,
+                ncProgramStatus=cls.NC_PROGRAM_STATUS_UNKNOWN,
+                ncProgramStatusLabel=cls.NC_PROGRAM_STATUS_LABEL_MAP[cls.NC_PROGRAM_STATUS_UNKNOWN],
                 createdBy=current_user_id,
             )
             await cls.validate_part_uniqueness(db, part_model)

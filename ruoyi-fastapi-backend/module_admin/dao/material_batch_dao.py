@@ -15,6 +15,10 @@ class MaterialBatchDao:
     """
     _schema_ready = False
 
+    @staticmethod
+    def _batch_column_names() -> set[str]:
+        return {column.name for column in MaterialBatch.__table__.columns}
+
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
         if cls._schema_ready:
@@ -89,8 +93,14 @@ class MaterialBatchDao:
     @classmethod
     async def add_material_batch_dao(cls, db: AsyncSession, material_batch: MaterialBatchModel) -> MaterialBatch:
         await cls.ensure_schema(db)
+        allowed_columns = cls._batch_column_names()
+        payload = {
+            key: value
+            for key, value in material_batch.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True).items()
+            if key in allowed_columns
+        }
         db_material_batch = MaterialBatch(
-            **material_batch.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+            **payload
         )
         db.add(db_material_batch)
         await db.flush()

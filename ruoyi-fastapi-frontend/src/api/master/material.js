@@ -38,6 +38,44 @@ export function delMaterial(id) {
   })
 }
 
+export function disableMaterial(id, data) {
+  return request({
+    url: '/system/material/' + id + '/disable',
+    method: 'post',
+    data: data
+  })
+}
+
+export function enableMaterial(id) {
+  return request({
+    url: '/system/material/' + id + '/enable',
+    method: 'post'
+  })
+}
+
+export function scanOrphanMaterials() {
+  return request({
+    url: '/system/material/cleanup/orphans',
+    method: 'get'
+  })
+}
+
+export function previewMaterialCleanup(query) {
+  return request({
+    url: '/system/material/cleanup/preview',
+    method: 'get',
+    params: query
+  })
+}
+
+export function hardDeleteDirtyMaterials(data) {
+  return request({
+    url: '/system/material/cleanup/hard-delete',
+    method: 'post',
+    data: data
+  })
+}
+
 export function listMaterialSupplier(query) {
   return request({
     url: '/system/material/supplier/list',

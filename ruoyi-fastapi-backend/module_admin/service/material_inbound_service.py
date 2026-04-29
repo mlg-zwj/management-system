@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.material_dao import MaterialDao
+from module_admin.dao.material_batch_dao import MaterialBatchDao
 from module_admin.dao.material_inbound_dao import MaterialInboundDao
 from module_admin.dao.material_inbound_detail_dao import MaterialInboundDetailDao
 from module_admin.dao.mold_dao import MoldDao
@@ -742,10 +743,7 @@ class MaterialInboundService:
                     status='available',
                     remark=detail.remark or material_inbound.remark,
                 )
-                db_material_batch = MaterialBatch(
-                    **batch_model.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
-                )
-                db.add(db_material_batch)
+                db_material_batch = await MaterialBatchDao.add_material_batch_dao(db, batch_model)
                 affected_material_ids.add(int(detail.material_id))
 
         await db.flush()
