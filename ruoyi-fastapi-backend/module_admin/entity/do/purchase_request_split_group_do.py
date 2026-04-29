@@ -1,0 +1,61 @@
+from datetime import datetime
+
+from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String
+
+from config.database import Base
+
+
+class PurchaseRequestSplitGroup(Base):
+    __tablename__ = 'purchase_request_split_group'
+    __table_args__ = {'comment': '采购申请拆单分组表'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='Primary key')
+    group_no = Column(String(40), nullable=False, comment='Split group no')
+    request_id = Column(BigInteger, nullable=False, comment='Purchase request ID')
+    request_no = Column(String(100), nullable=True, comment='Purchase request no')
+    group_status = Column(String(30), nullable=False, default='pending_supplier_confirm', comment='Group status')
+    supplier_id = Column(BigInteger, nullable=False, comment='Supplier ID')
+    supplier_name = Column(String(200), nullable=True, comment='Supplier name')
+    mold_id = Column(BigInteger, nullable=False, comment='Mold ID')
+    mold_no = Column(String(100), nullable=True, comment='Mold no')
+    receive_mode = Column(String(50), nullable=True, default='company_warehouse', comment='Receive mode')
+    detail_count = Column(BigInteger, nullable=True, default=0, comment='Detail count')
+    total_quantity = Column(Numeric(18, 3), nullable=True, default=0, comment='Total quantity')
+    total_amount = Column(Numeric(18, 2), nullable=True, default=0, comment='Total amount')
+    delivery_region = Column(String(100), nullable=True, comment='Delivery region')
+    delivery_date = Column(DateTime, nullable=True, comment='Delivery date')
+    pricing_mode = Column(String(50), nullable=True, comment='Pricing mode')
+    suggested_price = Column(Numeric(18, 2), nullable=True, comment='Suggested price')
+    final_confirmed_price = Column(Numeric(18, 2), nullable=True, comment='Final confirmed price')
+    pricing_remark = Column(String(500), nullable=True, comment='Pricing remark')
+    decision_confirmed_by = Column(BigInteger, nullable=True, comment='Decision confirmed by')
+    decision_confirmed_at = Column(DateTime, nullable=True, comment='Decision confirmed at')
+    decision_version = Column(String(50), nullable=True, default='phase4_v1', comment='Decision version')
+    order_id = Column(BigInteger, nullable=True, comment='Generated purchase order ID')
+    order_no = Column(String(100), nullable=True, comment='Generated purchase order no')
+    created_by = Column(BigInteger, nullable=True, comment='Created by')
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment='Created at')
+    updated_by = Column(BigInteger, nullable=True, comment='Updated by')
+    updated_at = Column(DateTime, nullable=True, default=datetime.now, onupdate=datetime.now, comment='Updated at')
+    is_deleted = Column(SmallInteger, nullable=True, default=0, comment='Is deleted')
+
+
+class PurchaseRequestSplitGroupDetail(Base):
+    __tablename__ = 'purchase_request_split_group_detail'
+    __table_args__ = {'comment': '采购申请拆单分组明细表'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='Primary key')
+    group_id = Column(BigInteger, nullable=False, comment='Split group ID')
+    request_detail_id = Column(BigInteger, nullable=False, comment='Purchase request detail ID')
+    group_quantity = Column(Numeric(18, 3), nullable=True, default=0, comment='Grouped quantity')
+    sorted_no = Column(BigInteger, nullable=True, default=0, comment='Sorted no')
+    snapshot_supplier_id = Column(BigInteger, nullable=True, comment='Snapshot supplier ID')
+    snapshot_supplier_name = Column(String(200), nullable=True, comment='Snapshot supplier name')
+    snapshot_receive_mode = Column(String(50), nullable=True, comment='Snapshot receive mode')
+    material_no = Column(String(100), nullable=True, comment='Material no')
+    material_name = Column(String(200), nullable=True, comment='Material name')
+    specification = Column(String(500), nullable=True, comment='Specification')
+    part_name = Column(String(200), nullable=True, comment='Part name')
+    unit_price = Column(Numeric(18, 4), nullable=True, comment='Snapshot unit price')
+    total_price = Column(Numeric(18, 2), nullable=True, comment='Snapshot total price')
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment='Created at')

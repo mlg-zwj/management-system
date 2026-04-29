@@ -2,11 +2,11 @@
   <div class="purchase-overview-page">
     <section class="overview-hero">
       <div>
-        <div class="overview-eyebrow">采购总览</div>
-        <h1 class="overview-title">模具级采购流程追踪</h1>
+        <div class="overview-eyebrow">采购工作台</div>
+        <h1 class="overview-title">采购工作台</h1>
         <p class="overview-desc">
-          这里按模具查看采购申请、拆单、决策、定价、订单、发货、到货、入库和异常的整条链路。
-          每个节点都能先看历史轨迹，再跳去具体业务页面处理。
+          这里看采购待办和流程节点，不直接完成重操作。
+          当前按模具追踪采购申请、拆单分组、采购决策、发货处理、到货确认、入库确认和异常处理整条主线。
         </p>
       </div>
       <div class="overview-actions">
@@ -19,7 +19,7 @@
       <div class="overview-card__header">
         <div>
           <div class="overview-card__title">模具采购流程总览</div>
-          <div class="overview-card__desc">一行一个模具，每个节点独立展示状态和历史数量。</div>
+          <div class="overview-card__desc">一行一个模具，每个节点独立展示状态和历史数量，先看轨迹，再进入具体处理页。</div>
         </div>
       </div>
 
@@ -121,14 +121,14 @@ const router = useRouter();
 
 const NODE_COLUMNS = [
   { code: "request", title: "采购申请" },
-  { code: "split", title: "拆单" },
-  { code: "decision", title: "供应商决策" },
+  { code: "split", title: "拆单分组" },
+  { code: "decision", title: "采购决策" },
   { code: "pricing", title: "定价确认" },
   { code: "order", title: "采购订单" },
-  { code: "delivery", title: "发货" },
-  { code: "arrival", title: "到货" },
-  { code: "inbound", title: "入库" },
-  { code: "exception", title: "异常" },
+  { code: "delivery", title: "发货处理" },
+  { code: "arrival", title: "到货确认" },
+  { code: "inbound", title: "入库确认" },
+  { code: "exception", title: "异常处理" },
 ];
 
 const loading = ref(false);

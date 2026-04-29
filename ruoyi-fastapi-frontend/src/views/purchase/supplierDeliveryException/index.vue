@@ -1,5 +1,15 @@
 <template>
   <div class="app-container">
+    <section class="page-header-card">
+      <div>
+        <div class="page-header-card__eyebrow">异常处理</div>
+        <h1 class="page-header-card__title">异常处理</h1>
+        <p class="page-header-card__desc">
+          这里统一处理发货退回、到货缺失、到货破损等异常记录，保持异常与发货执行闭环一致。
+        </p>
+      </div>
+    </section>
+
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="发货单号" prop="deliveryNo">
         <el-input v-model="queryParams.deliveryNo" placeholder="请输入发货单号" clearable style="width: 220px" @keyup.enter="handleQuery" />
@@ -186,7 +196,7 @@ function applyWorkbenchFocus() {
   if (route.query.purchaseOrderNo && !queryParams.value.purchaseOrderNo) {
     queryParams.value.purchaseOrderNo = String(route.query.purchaseOrderNo);
   }
-  ElMessage.info("当前从采购工作台进入，请优先处理发货异常和退回记录。");
+  ElMessage.info("当前从采购工作台进入，请优先处理异常记录并回到发货执行闭环。");
 }
 
 async function submitAction() {
@@ -207,3 +217,34 @@ onMounted(async () => {
   getList();
 });
 </script>
+
+<style scoped>
+.page-header-card {
+  margin-bottom: 16px;
+  padding: 20px 24px;
+  border: 1px solid #e4e8f1;
+  border-radius: 18px;
+  background: #fff;
+}
+
+.page-header-card__eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: #6b7280;
+  text-transform: uppercase;
+}
+
+.page-header-card__title {
+  margin: 10px 0 12px;
+  font-size: 28px;
+  line-height: 1.1;
+  color: #111827;
+}
+
+.page-header-card__desc {
+  margin: 0;
+  max-width: 860px;
+  color: #4b5563;
+  line-height: 1.7;
+}
+</style>

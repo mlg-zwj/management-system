@@ -9,7 +9,7 @@ from common.aspect.pre_auth import CurrentUserDependency
 from common.aspect.pre_auth import PreAuthDependency
 from common.router import APIRouterPro
 from common.vo import DataResponseModel
-from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
+from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionSplitSubmitResultModel
 from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchNodeHistoryModel,
     PurchaseWorkbenchOverviewRowModel,
@@ -111,8 +111,8 @@ async def get_purchase_workbench_split_detail(
 
 @purchase_workbench_controller.post(
     '/split/confirm',
-    summary='Confirm split workbench result and create orders',
-    response_model=DataResponseModel[PurchaseOrderBatchCreateResultModel],
+    summary='Confirm split workbench result and save decision groups',
+    response_model=DataResponseModel[PurchaseDecisionSplitSubmitResultModel],
     dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
 )
 async def confirm_purchase_workbench_split(
@@ -129,4 +129,4 @@ async def confirm_purchase_workbench_split(
         operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
     )
     logger.info('Confirm purchase workbench split successfully')
-    return ResponseUtil.success(data=result, msg='拆单并生成订单成功')
+    return ResponseUtil.success(data=result, msg='拆单已提交，请进入采购决策')

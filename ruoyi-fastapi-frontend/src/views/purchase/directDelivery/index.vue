@@ -1,5 +1,15 @@
 <template>
   <div class="app-container">
+    <section class="page-header-card">
+      <div>
+        <div class="page-header-card__eyebrow">直送委外</div>
+        <h1 class="page-header-card__title">直送委外</h1>
+        <p class="page-header-card__desc">
+          这里处理“供应商直送委外加工商”的特殊采购执行分支，不属于常规“发货处理 -> 到货确认 -> 入库确认”主链。
+        </p>
+      </div>
+    </section>
+
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="直送单号" prop="deliveryNo">
         <el-input v-model="queryParams.deliveryNo" placeholder="请输入直送单号" clearable style="width: 200px" @keyup.enter="handleQuery" />
@@ -20,7 +30,7 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:directDelivery:add']">新增直送</el-button>
+        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:directDelivery:add']">新增直送委外</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
@@ -231,7 +241,7 @@ function reset() {
 async function handleAdd() {
   reset();
   await getOrderOptions();
-  title.value = "新增直送单";
+  title.value = "新增直送委外单";
   open.value = true;
 }
 
@@ -307,3 +317,34 @@ onMounted(async () => {
   getList();
 });
 </script>
+
+<style scoped>
+.page-header-card {
+  margin-bottom: 16px;
+  padding: 20px 24px;
+  border: 1px solid #e4e8f1;
+  border-radius: 18px;
+  background: #fff;
+}
+
+.page-header-card__eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: #6b7280;
+  text-transform: uppercase;
+}
+
+.page-header-card__title {
+  margin: 10px 0 12px;
+  font-size: 28px;
+  line-height: 1.1;
+  color: #111827;
+}
+
+.page-header-card__desc {
+  margin: 0;
+  max-width: 860px;
+  color: #4b5563;
+  line-height: 1.7;
+}
+</style>
