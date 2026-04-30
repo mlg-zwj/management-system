@@ -14,12 +14,15 @@ class AppVersionReleaseService:
 
         release = await AppVersionReleaseDao.get_latest_published_release(query_db, query.app_code, platform)
         if not release:
+            release = await AppVersionReleaseDao.get_latest_published_release_by_platform(query_db, platform)
+
+        if not release:
             return AppVersionCheckResultModel(
                 hasUpdate=False,
                 appCode=query.app_code,
                 platform=platform,
-                latestVersionName=None,
-                latestVersionCode=None,
+                versionName=None,
+                versionCode=None,
                 releaseNotes=None,
                 publishedAt=None,
                 downloadUrl=None,
@@ -29,10 +32,10 @@ class AppVersionReleaseService:
         cls._validate_release_urls(platform, release.download_url, release.install_url)
         return AppVersionCheckResultModel(
             hasUpdate=int(release.version_code) > int(query.current_version_code),
-            appCode=query.app_code,
+            appCode=release.app_code,
             platform=platform,
-            latestVersionName=release.version_name,
-            latestVersionCode=int(release.version_code),
+            versionName=release.version_name,
+            versionCode=int(release.version_code),
             releaseNotes=release.release_notes,
             publishedAt=release.published_at,
             downloadUrl=release.download_url,

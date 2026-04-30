@@ -2,12 +2,7 @@
   <div class="purchase-decision-page">
     <section class="page-header">
       <div>
-        <div class="page-eyebrow">采购决策</div>
         <h1 class="page-title">采购决策</h1>
-        <p class="page-desc">
-          这里负责确认供应商、交期和价格，确认后才能下单。
-          当前首版以拆单组为中心，先完成组级决策，再生成采购订单。
-        </p>
       </div>
       <div class="page-actions">
         <el-button type="primary" icon="Refresh" :loading="loading" @click="loadPage">刷新</el-button>

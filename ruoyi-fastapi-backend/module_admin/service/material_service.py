@@ -27,6 +27,13 @@ class MaterialService:
     MATERIAL_CATEGORY_AUXILIARY = 'auxiliary'
     MATERIAL_CATEGORY_PROJECT = 'project_custom'
     MATERIAL_CATEGORY_OUTSOURCE = 'outsource_supply'
+    MATERIAL_CATEGORY_MOLD = 'mold'
+    MATERIAL_CATEGORY_TRIAL = 'trial_material'
+    MATERIAL_CATEGORY_FIXED_ASSET = 'fixed_asset'
+    MATERIAL_CATEGORY_OFFICE_SUPPLY = 'office_supply'
+    MATERIAL_CATEGORY_SERVICE = 'service'
+    MATERIAL_CATEGORY_MISC = 'misc'
+    MATERIAL_CATEGORY_PACKAGING = 'packaging_material'
 
     INVENTORY_MODE_BY_MATERIAL = 'by_material'
     INVENTORY_MODE_BY_INSTANCE = 'by_instance'
@@ -40,6 +47,13 @@ class MaterialService:
         MATERIAL_CATEGORY_AUXILIARY: 'FL',
         MATERIAL_CATEGORY_PROJECT: 'XM',
         MATERIAL_CATEGORY_OUTSOURCE: 'WW',
+        MATERIAL_CATEGORY_MOLD: 'MJ',
+        MATERIAL_CATEGORY_TRIAL: 'SM',
+        MATERIAL_CATEGORY_FIXED_ASSET: 'GD',
+        MATERIAL_CATEGORY_OFFICE_SUPPLY: 'BG',
+        MATERIAL_CATEGORY_SERVICE: 'FW',
+        MATERIAL_CATEGORY_MISC: 'ZX',
+        MATERIAL_CATEGORY_PACKAGING: 'BZ',
     }
 
     DIMENSION_CONTROL_NONE = 'none'
@@ -52,6 +66,13 @@ class MaterialService:
         MATERIAL_CATEGORY_AUXILIARY: '\u8f85\u6599',
         MATERIAL_CATEGORY_PROJECT: '\u9879\u76ee\u5b9a\u5236',
         MATERIAL_CATEGORY_OUTSOURCE: '\u59d4\u5916\u4f9b\u6599',
+        MATERIAL_CATEGORY_MOLD: '\u6a21\u5177',
+        MATERIAL_CATEGORY_TRIAL: '\u8bd5\u6a21\u6599',
+        MATERIAL_CATEGORY_FIXED_ASSET: '\u56fa\u5b9a\u8d44\u4ea7',
+        MATERIAL_CATEGORY_OFFICE_SUPPLY: '\u529e\u516c\u7528\u54c1',
+        MATERIAL_CATEGORY_SERVICE: '\u670d\u52a1',
+        MATERIAL_CATEGORY_MISC: '\u6742\u9879',
+        MATERIAL_CATEGORY_PACKAGING: '\u5305\u88c5\u7269\u6599',
     }
 
     OWNERSHIP_MODE_LABEL_MAP = {
@@ -83,6 +104,24 @@ class MaterialService:
         if lowered in cls.CATEGORY_LABEL_MAP:
             return lowered
         if not normalized:
+            return cls.MATERIAL_CATEGORY_HARDWARE
+        if '\u6a21\u5177' in normalized or lowered == cls.MATERIAL_CATEGORY_MOLD:
+            return cls.MATERIAL_CATEGORY_MOLD
+        if '\u8bd5\u6a21' in normalized or lowered == cls.MATERIAL_CATEGORY_TRIAL:
+            return cls.MATERIAL_CATEGORY_TRIAL
+        if '\u56fa\u5b9a\u8d44\u4ea7' in normalized or lowered == cls.MATERIAL_CATEGORY_FIXED_ASSET:
+            return cls.MATERIAL_CATEGORY_FIXED_ASSET
+        if '\u529e\u516c\u7528\u54c1' in normalized or lowered == cls.MATERIAL_CATEGORY_OFFICE_SUPPLY:
+            return cls.MATERIAL_CATEGORY_OFFICE_SUPPLY
+        if '\u670d\u52a1' in normalized or lowered == cls.MATERIAL_CATEGORY_SERVICE:
+            return cls.MATERIAL_CATEGORY_SERVICE
+        if '\u6742\u9879' in normalized or lowered == cls.MATERIAL_CATEGORY_MISC:
+            return cls.MATERIAL_CATEGORY_MISC
+        if '\u5305\u88c5\u7269\u6599' in normalized or '\u5305\u88c5' in normalized or lowered == cls.MATERIAL_CATEGORY_PACKAGING:
+            return cls.MATERIAL_CATEGORY_PACKAGING
+        if '\u751f\u4ea7\u76f8\u5173' in normalized:
+            return cls.MATERIAL_CATEGORY_AUXILIARY
+        if '\u4e94\u91d1\u4ef6' in normalized:
             return cls.MATERIAL_CATEGORY_HARDWARE
         if '\u8f85' in normalized or '\u8017\u6750' in normalized or 'aux' in lowered:
             return cls.MATERIAL_CATEGORY_AUXILIARY

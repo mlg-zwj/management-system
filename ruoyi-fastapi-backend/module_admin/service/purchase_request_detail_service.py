@@ -30,6 +30,13 @@ class PurchaseRequestDetailService:
     MATERIAL_CATEGORY_AUXILIARY = 'auxiliary'
     MATERIAL_CATEGORY_PROJECT = 'project_custom'
     MATERIAL_CATEGORY_OUTSOURCE = 'outsource_supply'
+    MATERIAL_CATEGORY_MOLD = 'mold'
+    MATERIAL_CATEGORY_TRIAL = 'trial_material'
+    MATERIAL_CATEGORY_FIXED_ASSET = 'fixed_asset'
+    MATERIAL_CATEGORY_OFFICE_SUPPLY = 'office_supply'
+    MATERIAL_CATEGORY_SERVICE = 'service'
+    MATERIAL_CATEGORY_MISC = 'misc'
+    MATERIAL_CATEGORY_PACKAGING = 'packaging_material'
 
     @classmethod
     async def get_purchase_request_detail_list_services(
@@ -108,8 +115,33 @@ class PurchaseRequestDetailService:
             cls.MATERIAL_CATEGORY_AUXILIARY,
             cls.MATERIAL_CATEGORY_PROJECT,
             cls.MATERIAL_CATEGORY_OUTSOURCE,
+            cls.MATERIAL_CATEGORY_MOLD,
+            cls.MATERIAL_CATEGORY_TRIAL,
+            cls.MATERIAL_CATEGORY_FIXED_ASSET,
+            cls.MATERIAL_CATEGORY_OFFICE_SUPPLY,
+            cls.MATERIAL_CATEGORY_SERVICE,
+            cls.MATERIAL_CATEGORY_MISC,
+            cls.MATERIAL_CATEGORY_PACKAGING,
         }:
             return lowered
+        if '\u6a21\u5177' in normalized:
+            return cls.MATERIAL_CATEGORY_MOLD
+        if '\u8bd5\u6a21' in normalized:
+            return cls.MATERIAL_CATEGORY_TRIAL
+        if '\u56fa\u5b9a\u8d44\u4ea7' in normalized:
+            return cls.MATERIAL_CATEGORY_FIXED_ASSET
+        if '\u529e\u516c\u7528\u54c1' in normalized:
+            return cls.MATERIAL_CATEGORY_OFFICE_SUPPLY
+        if '\u670d\u52a1' in normalized:
+            return cls.MATERIAL_CATEGORY_SERVICE
+        if '\u6742\u9879' in normalized:
+            return cls.MATERIAL_CATEGORY_MISC
+        if '\u5305\u88c5\u7269\u6599' in normalized or '\u5305\u88c5' in normalized:
+            return cls.MATERIAL_CATEGORY_PACKAGING
+        if '\u751f\u4ea7\u76f8\u5173' in normalized:
+            return cls.MATERIAL_CATEGORY_AUXILIARY
+        if '\u4e94\u91d1\u4ef6' in normalized:
+            return cls.MATERIAL_CATEGORY_HARDWARE
         if '辅' in normalized or 'aux' in lowered:
             return cls.MATERIAL_CATEGORY_AUXILIARY
         if '钢' in normalized or '板' in normalized or 'steel' in lowered or 'plate' in lowered or '模架' in normalized:
@@ -142,6 +174,13 @@ class PurchaseRequestDetailService:
             cls.MATERIAL_CATEGORY_AUXILIARY,
             cls.MATERIAL_CATEGORY_PROJECT,
             cls.MATERIAL_CATEGORY_OUTSOURCE,
+            cls.MATERIAL_CATEGORY_MOLD,
+            cls.MATERIAL_CATEGORY_TRIAL,
+            cls.MATERIAL_CATEGORY_FIXED_ASSET,
+            cls.MATERIAL_CATEGORY_OFFICE_SUPPLY,
+            cls.MATERIAL_CATEGORY_SERVICE,
+            cls.MATERIAL_CATEGORY_MISC,
+            cls.MATERIAL_CATEGORY_PACKAGING,
         }:
             return lowered
         return cls._normalize_material_category(normalized)

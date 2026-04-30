@@ -794,10 +794,17 @@ function normalizeRequestFormPayload(source = {}) {
 }
 
 const PROCUREMENT_META_LABELS = {
+  project_custom: "项目非标",
+  mold: "模具",
   hardware_standard: "五金",
   steel_plate: "钢料",
+  trial_material: "试模料",
+  fixed_asset: "固定资产",
   auxiliary: "辅料",
-  project_custom: "项目非标",
+  office_supply: "办公用品",
+  service: "服务",
+  misc: "杂项",
+  packaging_material: "包装物料",
   outsource_supply: "委外供料",
 };
 
@@ -805,6 +812,33 @@ function normalizeMaterialCategory(value, fallbackRequestType = 1, materialId = 
   const normalized = String(value || "").trim().toLowerCase();
   if (PROCUREMENT_META_LABELS[normalized]) {
     return normalized;
+  }
+  if (normalized.includes("模具")) {
+    return "mold";
+  }
+  if (normalized.includes("试模")) {
+    return "trial_material";
+  }
+  if (normalized.includes("固定资产")) {
+    return "fixed_asset";
+  }
+  if (normalized.includes("办公用品")) {
+    return "office_supply";
+  }
+  if (normalized.includes("服务")) {
+    return "service";
+  }
+  if (normalized.includes("杂项")) {
+    return "misc";
+  }
+  if (normalized.includes("包装物料") || normalized.includes("包装")) {
+    return "packaging_material";
+  }
+  if (normalized.includes("生产相关")) {
+    return "auxiliary";
+  }
+  if (normalized.includes("五金件")) {
+    return "hardware_standard";
   }
   if (fallbackRequestType === 3) {
     return "steel_plate";

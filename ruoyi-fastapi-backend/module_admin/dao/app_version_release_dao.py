@@ -23,3 +23,21 @@ class AppVersionReleaseDao:
             )
         )
         return result.scalars().first()
+
+    @classmethod
+    async def get_latest_published_release_by_platform(
+        cls, db: AsyncSession, platform: str
+    ) -> AppVersionRelease | None:
+        result = await db.execute(
+            select(AppVersionRelease)
+            .where(
+                AppVersionRelease.platform == platform,
+                AppVersionRelease.is_published == 'Y',
+            )
+            .order_by(
+                AppVersionRelease.version_code.desc(),
+                AppVersionRelease.published_at.desc(),
+                AppVersionRelease.id.desc(),
+            )
+        )
+        return result.scalars().first()

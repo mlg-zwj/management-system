@@ -87,7 +87,8 @@ class AppVersionReleaseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(result.has_update)
-        self.assertEqual(result.latest_version_code, 10203)
+        self.assertEqual(result.version_code, 10203)
+        self.assertEqual(result.version_name, '1.2.3')
         self.assertEqual(result.download_url, 'https://example.com/app/mes-app-1.2.3.apk')
         self.assertIsNone(result.install_url)
 
@@ -142,6 +143,9 @@ class AppVersionReleaseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         with patch(
             'module_admin.service.app_version_release_service.AppVersionReleaseDao.get_latest_published_release',
             AsyncMock(return_value=None),
+        ), patch(
+            'module_admin.service.app_version_release_service.AppVersionReleaseDao.get_latest_published_release_by_platform',
+            AsyncMock(return_value=None),
         ):
             result = await AppVersionReleaseService.check_version_services(
                 SimpleNamespace(),
@@ -149,9 +153,39 @@ class AppVersionReleaseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertFalse(result.has_update)
-        self.assertIsNone(result.latest_version_code)
+        self.assertIsNone(result.version_code)
+        self.assertIsNone(result.version_name)
         self.assertIsNone(result.download_url)
         self.assertIsNone(result.install_url)
+
+    async def test_falls_back_to_platform_release_when_app_code_has_no_match(self):
+        release = SimpleNamespace(
+            app_code='mes-app',
+            platform='android',
+            version_name='1.0.2',
+            version_code=10101,
+            release_notes='修复若干问题',
+            download_url='/app/android/__UNI__502F1B1__20260426095437.apk',
+            install_url=None,
+            published_at=datetime(2026, 4, 29, 13, 4, 48),
+        )
+
+        with patch(
+            'module_admin.service.app_version_release_service.AppVersionReleaseDao.get_latest_published_release',
+            AsyncMock(return_value=None),
+        ), patch(
+            'module_admin.service.app_version_release_service.AppVersionReleaseDao.get_latest_published_release_by_platform',
+            AsyncMock(return_value=release),
+        ):
+            result = await AppVersionReleaseService.check_version_services(
+                SimpleNamespace(),
+                AppVersionCheckQueryModel(appCode='__UNI__502F1B1', platform='android', currentVersionCode=10000),
+            )
+
+        self.assertTrue(result.has_update)
+        self.assertEqual(result.version_code, 10101)
+        self.assertEqual(result.version_name, '1.0.2')
+        self.assertEqual(result.download_url, '/app/android/__UNI__502F1B1__20260426095437.apk')
 
     async def test_invalid_platform_raises_service_exception(self):
         with self.assertRaises(ServiceException):
