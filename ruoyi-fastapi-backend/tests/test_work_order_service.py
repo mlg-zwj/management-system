@@ -191,17 +191,23 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             status=0,
             part_id=922002,
         )
+        generated_work_order = SimpleNamespace(id=201, order_no='WO202604300002')
 
         with (
             patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
             patch(
                 'module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_order_no',
-                AsyncMock(return_value=[work_order, sibling_order]),
+                AsyncMock(side_effect=[[work_order, sibling_order], [generated_work_order]]),
             ),
             patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()) as edit_dao,
             patch(
                 'module_admin.service.work_order_service.WorkOrderService.generate_work_order_services',
-                AsyncMock(return_value={'generatedWorkOrderCount': 2}),
+                AsyncMock(
+                    return_value={
+                        'generatedWorkOrderCount': 2,
+                        'generatedDetails': [{'orderNo': 'WO202604300002'}],
+                    }
+                ),
             ) as generate_service,
             patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
         ):
@@ -216,6 +222,8 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(generated_model.part_ids, [922001, 922002])
         self.assertEqual(edit_dao.await_args_list[0].args[1]['status'], 4)
         self.assertEqual(edit_dao.await_args_list[0].args[1]['reschedule_request_status'], 2)
+        self.assertEqual(edit_dao.await_args_list[-1].args[1]['parent_order_id'], 101)
+        self.assertEqual(edit_dao.await_args_list[-1].args[1]['parent_order_no'], 'WO202604290006')
         self.assertEqual(result['generatedWorkOrderCount'], 2)
 
     async def test_auto_reschedule_keeps_source_order_identifiers_after_nested_commit(self):

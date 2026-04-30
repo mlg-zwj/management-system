@@ -15,6 +15,7 @@ from middlewares.handle import handle_middleware
 from module_admin.service.log_service import LogAggregatorService
 from module_admin.service.material_inbound_push_service import MaterialInboundPushService
 from module_admin.service.mold_import_task_service import MoldImportTaskService
+from module_admin.service.production_exception_auto_consume_service import ProductionExceptionAutoConsumeService
 from sub_applications.handle import handle_sub_applications
 from utils.common_util import worship
 from utils.log_util import logger
@@ -30,6 +31,7 @@ async def _start_background_tasks(app: FastAPI) -> None:
     """
     await SchedulerUtil.init_system_scheduler(app.state.redis)
     app.state.log_aggregator_task = asyncio.create_task(LogAggregatorService.consume_stream(app.state.redis))
+    await ProductionExceptionAutoConsumeService.start_polling()
     await MaterialInboundPushService.start_table_watch()
     await MoldImportTaskService.resume_incomplete_tasks()
     app.state.mold_import_watch_task = asyncio.create_task(MoldImportTaskService.watch_incomplete_tasks())
@@ -56,6 +58,7 @@ async def _stop_background_tasks(app: FastAPI) -> None:
             await mold_import_watch_task
         except asyncio.CancelledError:
             pass
+    await ProductionExceptionAutoConsumeService.stop_polling()
     await MaterialInboundPushService.stop_table_watch()
     lock_task = getattr(app.state, 'lock_renewal_task', None)
     if lock_task:
