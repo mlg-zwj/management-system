@@ -109,7 +109,7 @@
           <div class="purchase-order-section-header">
             <div>
               <div class="purchase-order-section-title">基础信息</div>
-              <div class="purchase-order-section-desc">直接下单时：合同必填、模具必填、项目可空；从采购申请转订单时会自动带出上下文。</div>
+              <div class="purchase-order-section-desc">手工新增时：合同必填、模具必填、项目可空；标准采购订单应由拆单分组与采购决策结果生成。</div>
             </div>
           </div>
 
@@ -278,7 +278,7 @@ import { listPartner } from "@/api/system/partner";
 import { getProject, listProject } from "@/api/system/project";
 import { deptTreeSelect, getUser, listUser } from "@/api/system/user";
 import { listMaterial } from "@/api/master/material";
-import { addPurchaseOrder, confirmPurchaseOrder, createPurchaseOrderSplit, delPurchaseOrder, getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder, previewPurchaseOrderSplit, updatePurchaseOrder } from "@/api/purchase/order";
+import { addPurchaseOrder, confirmPurchaseOrder, delPurchaseOrder, getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder, updatePurchaseOrder } from "@/api/purchase/order";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -713,116 +713,6 @@ async function handleAdd() {
   title.value = "新增采购订单";
 }
 
-async function handleAddFromRequest(requestId) {
-  await openOrderFromRequests([requestId]);
-}
-
-function getSplitReceiveModeLabel(receiveMode) {
-  return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
-}
-
-async function openOrderFromRequests(requestIds = []) {
-  try {
-    const normalizedRequestIds = [...new Set(requestIds.map(item => Number(item)).filter(item => Number.isInteger(item) && item > 0))];
-    if (!normalizedRequestIds.length) {
-      ElMessage.warning("请选择采购申请");
-      router.replace({ path: "/purchase/order" });
-      return;
-    }
-
-    const modeAction = await ElMessageBox.confirm(
-      [
-        "请选择采购订单生成方式。",
-        "",
-        "自动拆单：按供应商 + 模具 + 收货方式生成多张订单。",
-        "不拆单：要求所选明细属于同一个供应商、同一个模具、同一种收货方式。",
-        "",
-        "提示：只有已确认最终供应商的采购申请明细才能生成采购订单。",
-      ].join("<br/>"),
-      "生成采购订单",
-      {
-        confirmButtonText: "自动拆单",
-        cancelButtonText: "不拆单",
-        distinguishCancelAndClose: true,
-        type: "info",
-        dangerouslyUseHTMLString: true,
-      }
-    ).catch(action => action);
-    if (modeAction === "close") {
-      router.replace({ path: "/purchase/order" });
-      return;
-    }
-    const splitMode = modeAction === "confirm" ? "auto_split" : "no_split";
-    const isAutoSplit = splitMode === "auto_split";
-    const payload = { requestIds: normalizedRequestIds, splitMode, receiveMode: "company_warehouse" };
-    const previewResponse = await previewPurchaseOrderSplit(payload);
-    const previewData = previewResponse.data || previewResponse || {};
-    const previewGroups = previewData.groups || previewData.group_list || [];
-    const groupCount = Number(previewData.groupCount ?? previewData.group_count ?? previewGroups.length ?? 0);
-    const totalDetailCount = Number(previewData.totalDetailCount ?? previewData.total_detail_count ?? 0);
-    const totalQuantity = Number(previewData.totalQuantity ?? previewData.total_quantity ?? 0);
-    const totalAmount = Number(previewData.totalAmount ?? previewData.total_amount ?? 0);
-
-    if (!previewGroups.length || groupCount <= 0) {
-      ElMessage.warning("当前选中的采购申请没有可下单明细");
-      router.replace({ path: "/purchase/order" });
-      return;
-    }
-
-    const previewLines = previewGroups.slice(0, 10).map((group, index) => {
-      const supplierName = group.supplierName ?? group.supplier_name ?? "-";
-      const moldNo = group.moldNo ?? group.mold_no ?? "-";
-      const receiveModeLabel = getSplitReceiveModeLabel(group.receiveMode ?? group.receive_mode);
-      const detailCount = Number(group.detailCount ?? group.detail_count ?? 0);
-      const amount = Number(group.totalAmount ?? group.total_amount ?? 0).toFixed(2);
-      return `${index + 1}. 供应商: ${supplierName}，模具: ${moldNo}，收货: ${receiveModeLabel}，明细: ${detailCount} 条，金额: ${amount}`;
-    });
-    const hasMoreGroups = previewGroups.length > 10;
-    const previewMessage = [
-      isAutoSplit ? `将按“供应商 + 模具 + 收货方式”拆成 ${groupCount} 张订单。` : "将按“不拆单”生成 1 张订单。",
-      `总明细 ${totalDetailCount} 条，总数量 ${totalQuantity}，总金额 ${totalAmount.toFixed(2)}。`,
-      "",
-      ...previewLines,
-      ...(hasMoreGroups ? [`... 其余 ${previewGroups.length - 10} 个分组请在明细页查看`] : []),
-    ].join("<br/>");
-
-    await ElMessageBox.confirm(previewMessage, "拆单预览", {
-      confirmButtonText: "确认生成订单",
-      cancelButtonText: "取消",
-      type: isAutoSplit ? "warning" : "info",
-      dangerouslyUseHTMLString: true,
-    });
-
-    const createResponse = await createPurchaseOrderSplit(payload);
-    const createData = createResponse.data || createResponse || {};
-    const orders = createData.orders || [];
-    const orderCount = Number(createData.orderCount ?? createData.order_count ?? orders.length ?? 0);
-    const orderNos = orders.map(item => item.orderNo ?? item.order_no).filter(Boolean);
-    const orderNoText = orderNos.length > 8 ? `${orderNos.slice(0, 8).join("、")} 等` : orderNos.join("、");
-    ElMessage.success(orderNoText ? `已生成 ${orderCount} 张采购订单：${orderNoText}` : `已生成 ${orderCount} 张采购订单`);
-
-    await getList();
-    router.replace({ path: "/purchase/order" });
-  } catch (error) {
-    if (error === "cancel" || error?.toString?.() === "cancel") {
-      router.replace({ path: "/purchase/order" });
-      return;
-    }
-    console.error("拆单生成采购订单失败:", error);
-    const rawMessage = String(error?.message || "");
-    if (
-      rawMessage.includes("未确认最终供应商") ||
-      rawMessage.includes("尚未确认最终供应商") ||
-      rawMessage.includes("缺少最终供应商")
-    ) {
-      ElMessage.error("当前阶段，只有已确认最终供应商的采购申请明细才能生成采购订单，请先回到采购申请中完成供应商确认。");
-    } else {
-      ElMessage.error(error?.message || "拆单生成采购订单失败");
-    }
-    router.replace({ path: "/purchase/order" });
-  }
-}
-
 async function handleUpdate(row) {
   reset();
   const orderId = row?.id || ids.value[0];
@@ -924,13 +814,8 @@ onMounted(async () => {
   }
   getList();
   if (route.query.fromRequest === "1") {
-    if (route.query.requestIds) {
-      const requestIds = String(route.query.requestIds).split(",").map(item => Number(item)).filter(item => Number.isInteger(item) && item > 0);
-      if (requestIds.length) await openOrderFromRequests(requestIds);
-    } else if (route.query.requestId) {
-      const requestId = Number(route.query.requestId);
-      if (requestId) await handleAddFromRequest(requestId);
-    }
+    ElMessage.warning("采购申请已不再直接转采购订单，请先完成拆单分组与采购决策。");
+    router.replace({ path: "/purchase/order", query: route.query.orderNo ? { orderNo: String(route.query.orderNo) } : {} });
   }
 });
 </script>

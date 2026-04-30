@@ -2,7 +2,7 @@
   <div class="purchase-view-page">
     <section class="hero">
       <div>
-        <div class="hero__eyebrow">采购视图</div>
+        <div class="hero__eyebrow">采购执行视图</div>
         <h1 class="hero__title">在途、到货、异常</h1>
         <p class="hero__desc">
           这里不做重操作，只集中看采购执行里最关键的三个轻量视图，再跳到对应页面继续处理。
@@ -18,7 +18,7 @@
         <div class="metric-card__title">在途发货单</div>
         <div class="metric-card__count">{{ transitCount }}</div>
         <div class="metric-card__desc">仍在发货执行中，尚未走完到货确认。</div>
-        <el-button link type="primary" @click="openTransit">进入发货处理</el-button>
+        <el-button link type="primary" @click="openTransit">进入到货确认</el-button>
       </article>
       <article class="metric-card">
         <div class="metric-card__title">待到货确认</div>
@@ -139,7 +139,7 @@ async function loadPage() {
 }
 
 function openTransit() {
-  router.push({ path: "/purchase/supplierDelivery", query: { focus: "delivery" } });
+  router.push({ path: "/purchase/arrival-confirm/index", query: { focus: "arrival" } });
 }
 
 function openArrival() {

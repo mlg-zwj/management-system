@@ -2,6 +2,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
@@ -143,6 +144,7 @@ class PurchaseDecisionService:
         if getattr(group, 'supplier_id', None) is None:
             raise ValueError('当前拆单组缺少供应商，不能确认决策')
 
+        group_no = str(group.group_no)
         now = datetime.now()
         await PurchaseRequestSplitGroupDao.update_group(
             db,
@@ -164,7 +166,7 @@ class PurchaseDecisionService:
         await db.commit()
         return PurchaseDecisionConfirmResultModel(
             group_id=int(group_id),
-            group_no=str(group.group_no),
+            group_no=group_no,
             group_status='decision_confirmed',
             decision_confirmed_at=now,
         )
@@ -184,6 +186,10 @@ class PurchaseDecisionService:
         normalized_status = cls._normalize_group_status(group)
         if normalized_status != 'decision_confirmed':
             raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')
+
+        purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(group.request_id))
+        if not purchase_request:
+            raise ValueError(f'当前拆单组关联的采购申请已失效，请重新拆单: {int(group.request_id)}')
 
         details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
         group_payload = {

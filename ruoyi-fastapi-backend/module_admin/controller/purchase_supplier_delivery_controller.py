@@ -125,7 +125,7 @@ async def create_inbound_from_supplier_delivery(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info('Create inbound from supplier delivery successfully')
-    return ResponseUtil.success(msg='已生成入库单')
+    return ResponseUtil.success(msg='发货单直入库入口已停用，请先完成到货确认后再进入入库页面')
 
 
 @purchase_supplier_delivery_controller.post(
@@ -150,7 +150,7 @@ async def process_purchase_supplier_delivery(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info('Process purchase supplier delivery successfully')
-    return ResponseUtil.success(msg='澶勭悊鎴愬姛', dict_content=result)
+    return ResponseUtil.success(msg='发货处理入口已停用，请前往到货确认页面处理', dict_content=result)
 
 
 @purchase_supplier_delivery_controller.put(

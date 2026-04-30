@@ -42,10 +42,10 @@
         <el-button type="info" plain icon="Close" :disabled="single" @click="handleCancel()" v-hasPermi="['purchase:request:cancel']">取消</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="warning" plain icon="ShoppingCart" :disabled="multiple" @click="handleConvertToOrder()" v-hasPermi="['purchase:order:add']">转采购订单</el-button>
+        <el-button type="warning" plain icon="Connection" :disabled="single" @click="handleOpenSplitWorkbench()" v-hasPermi="['purchase:workbench:list']">进入拆单分组</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="info" plain icon="Connection" :disabled="single" @click="handleOpenDecision()" v-hasPermi="['purchase:request:edit']">供应商决策</el-button>
+        <el-button type="info" plain icon="Connection" :disabled="single" @click="handleAdvanceRequest()" v-hasPermi="['purchase:request:edit']">下一步推进</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
@@ -103,11 +103,11 @@
           <el-tooltip content="取消" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1">
             <el-button link type="info" icon="Close" @click="handleCancel(scope.row)" v-hasPermi="['purchase:request:cancel']"></el-button>
           </el-tooltip>
-          <el-tooltip content="转采购订单" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
-            <el-button link type="warning" icon="ShoppingCart" @click="handleConvertToOrder(scope.row)" v-hasPermi="['purchase:order:add']"></el-button>
+          <el-tooltip content="进入拆单分组" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
+            <el-button link type="warning" icon="Connection" @click="handleOpenSplitWorkbench(scope.row)" v-hasPermi="['purchase:workbench:list']"></el-button>
           </el-tooltip>
-          <el-tooltip content="供应商决策" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
-            <el-button link type="info" icon="Connection" @click="handleOpenDecision(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
+          <el-tooltip :content="getRequestNextActionLabel(scope.row)" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
+            <el-button link type="info" icon="Connection" @click="handleAdvanceRequest(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -1389,6 +1389,28 @@ async function handleOpenDecision(row) {
   await openDecisionDialog(row);
 }
 
+async function handleAdvanceRequest(row) {
+  const selectedRows = getSelectedRequestRows(row);
+  if (!selectedRows.length) {
+    ElMessage.warning("请至少选择一条物料采购");
+    return;
+  }
+  if (selectedRows.length !== 1) {
+    ElMessage.warning("一次只能推进一条采购申请，请只选择一条记录");
+    return;
+  }
+  const currentRow = selectedRows[0];
+  if (![0, 1, 2].includes(getRequestRowStatus(currentRow))) {
+    ElMessage.warning("当前状态不支持继续推进");
+    return;
+  }
+  if (String(currentRow?.decisionStatus || "").trim() === "confirmed") {
+    await handleOpenSplitWorkbench(currentRow);
+    return;
+  }
+  await handleOpenDecision(currentRow);
+}
+
 async function handleDecisionMatchAll() {
   if (!decisionRequestRow.value?.id) {
     return;
@@ -2062,7 +2084,7 @@ async function handleCancel(row) {
   }
 }
 
-async function handleConvertToOrder(row) {
+async function handleOpenSplitWorkbench(row) {
   const selectedRows = getSelectedRequestRows(row);
   if (!selectedRows.length) {
     ElMessage.warning("请至少选择一条物料采购");
@@ -2070,20 +2092,32 @@ async function handleConvertToOrder(row) {
   }
   const invalidRow = selectedRows.find(item => ![1, 2].includes(getRequestRowStatus(item)));
   if (invalidRow) {
-    ElMessage.warning("只有已审批或采购中的物料采购才能转采购订单");
+    ElMessage.warning("只有已审批或采购中的物料采购才能进入拆单分组");
     return;
   }
-  const requestIds = selectedRows
-    .map(item => item.id)
-    .filter(item => item !== undefined && item !== null);
+  if (selectedRows.length !== 1) {
+    ElMessage.warning("拆单分组一次只能进入一条采购申请，请只选择一条记录");
+    return;
+  }
+  const requestId = selectedRows[0]?.id;
+  if (!requestId) {
+    ElMessage.warning("未找到对应的采购申请");
+    return;
+  }
   router.push({
-    path: '/purchase/order',
+    path: '/purchase/split-workbench/index',
     query: {
-      fromRequest: '1',
-      requestId: requestIds.length === 1 ? String(requestIds[0]) : undefined,
-      requestIds: requestIds.length > 1 ? requestIds.join(',') : undefined
+      requestId: String(requestId),
     }
   });
+}
+
+function getRequestNextActionLabel(row = {}) {
+  const decisionStatus = String(row?.decisionStatus || "").trim();
+  if (decisionStatus === "confirmed") {
+    return "进入拆单分组";
+  }
+  return "供应商决策";
 }
 
 function cancel() {

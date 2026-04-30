@@ -15,21 +15,6 @@ export function getPurchaseSupplierDelivery(id) {
   })
 }
 
-export function createInboundFromSupplierDelivery(id) {
-  return request({
-    url: '/purchase/supplier-delivery/' + id + '/inbound',
-    method: 'post'
-  })
-}
-
-export function processPurchaseSupplierDelivery(id, data) {
-  return request({
-    url: '/purchase/supplier-delivery/' + id + '/process',
-    method: 'post',
-    data
-  })
-}
-
 export function listPurchaseSupplierDeliveryException(query) {
   return request({
     url: '/purchase/supplier-delivery/exception/list',

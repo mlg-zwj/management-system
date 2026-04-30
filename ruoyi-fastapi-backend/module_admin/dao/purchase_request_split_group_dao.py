@@ -10,6 +10,13 @@ from module_admin.entity.do.purchase_request_split_group_do import (
 
 
 class PurchaseRequestSplitGroupDao:
+    @staticmethod
+    def _build_group_snapshot(group: PurchaseRequestSplitGroup) -> dict:
+        return {
+            'id': int(group.id),
+            'group_no': str(group.group_no),
+        }
+
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
         await db.execute(
@@ -121,7 +128,7 @@ class PurchaseRequestSplitGroupDao:
         request_id: int,
         groups: list[dict],
         operator_id: int | None = None,
-    ) -> list[PurchaseRequestSplitGroup]:
+    ) -> list[dict]:
         await cls.ensure_schema(db)
         existing_rows = (
             await db.execute(
@@ -143,7 +150,7 @@ class PurchaseRequestSplitGroupDao:
                 .values(is_deleted=1, updated_by=operator_id, updated_at=datetime.now())
             )
 
-        created_groups: list[PurchaseRequestSplitGroup] = []
+        created_group_models: list[PurchaseRequestSplitGroup] = []
         now = datetime.now()
         for group in groups:
             request_nos = group.get('request_nos') or []
@@ -188,9 +195,15 @@ class PurchaseRequestSplitGroupDao:
                         created_at=now,
                     )
                 )
-            created_groups.append(db_group)
+            created_group_models.append(db_group)
+
+        created_group_snapshots = [
+            cls._build_group_snapshot(group)
+            for group in created_group_models
+            if getattr(group, 'id', None) is not None and getattr(group, 'group_no', None) is not None
+        ]
         await db.commit()
-        return created_groups
+        return created_group_snapshots
 
     @classmethod
     async def list_group_rows(cls, db: AsyncSession) -> list[PurchaseRequestSplitGroup]:
@@ -222,6 +235,36 @@ class PurchaseRequestSplitGroupDao:
             .order_by(PurchaseRequestSplitGroupDetail.sorted_no.asc(), PurchaseRequestSplitGroupDetail.id.asc())
         )
         return list(rows.scalars().all())
+
+    @classmethod
+    async def delete_groups_by_request_ids(
+        cls, db: AsyncSession, request_ids: list[int] | set[int], operator_id: int | None = None
+    ) -> None:
+        await cls.ensure_schema(db)
+        normalized_request_ids = [int(request_id) for request_id in request_ids if request_id is not None]
+        if not normalized_request_ids:
+            return
+
+        existing_rows = (
+            await db.execute(
+                select(PurchaseRequestSplitGroup).where(
+                    PurchaseRequestSplitGroup.request_id.in_(normalized_request_ids),
+                    PurchaseRequestSplitGroup.is_deleted == 0,
+                )
+            )
+        ).scalars().all()
+        existing_group_ids = [int(row.id) for row in existing_rows if getattr(row, 'id', None) is not None]
+        if not existing_group_ids:
+            return
+
+        await db.execute(
+            delete(PurchaseRequestSplitGroupDetail).where(PurchaseRequestSplitGroupDetail.group_id.in_(existing_group_ids))
+        )
+        await db.execute(
+            update(PurchaseRequestSplitGroup)
+            .where(PurchaseRequestSplitGroup.id.in_(existing_group_ids))
+            .values(is_deleted=1, updated_by=operator_id, updated_at=datetime.now())
+        )
 
     @classmethod
     async def update_group(cls, db: AsyncSession, group_id: int, payload: dict) -> None:
