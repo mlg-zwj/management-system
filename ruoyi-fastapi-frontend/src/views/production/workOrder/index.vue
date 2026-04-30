@@ -225,7 +225,7 @@
           <el-input v-model="candidateQuery.partNo" clearable style="width: 180px" @keyup.enter="getCandidateList" />
         </el-form-item>
         <el-form-item label="零件名称" prop="partName">
-          <el-input v-model="candidateQuery.partName" clearable style="width: 180px" @keyup.enter="getCandidateList" />
+          <el-input v-model="candidateQuery.partName" clearable style="width: 150px" @keyup.enter="getCandidateList" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" icon="Search" @click="getCandidateList">搜索</el-button>
