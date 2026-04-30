@@ -22,6 +22,13 @@ class PurchaseRequestService:
     """
 
     PROCUREMENT_META_LABELS = {
+        'mold': '\u6a21\u5177',
+        'trial_material': '\u8bd5\u6a21\u6599',
+        'fixed_asset': '\u56fa\u5b9a\u8d44\u4ea7',
+        'office_supply': '\u529e\u516c\u7528\u54c1',
+        'service': '\u670d\u52a1',
+        'misc': '\u6742\u9879',
+        'packaging_material': '\u5305\u88c5\u7269\u6599',
         'hardware_standard': '五金',
         'steel_plate': '钢料',
         'auxiliary': '辅料',

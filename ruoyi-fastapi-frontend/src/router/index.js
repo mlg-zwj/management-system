@@ -244,6 +244,7 @@ export const dynamicRoutes = [
   },
   {
     path: '/purchase/split-workbench',
+    redirect: '/purchase/split-workbench/index',
     component: Layout,
     hidden: true,
     permissions: ['purchase:workbench:list'],
@@ -258,6 +259,7 @@ export const dynamicRoutes = [
   },
   {
     path: '/purchase/decision',
+    redirect: '/purchase/decision/index',
     component: Layout,
     hidden: true,
     permissions: ['purchase:workbench:list'],
@@ -272,6 +274,7 @@ export const dynamicRoutes = [
   },
   {
     path: '/purchase/arrival-confirm',
+    redirect: '/purchase/arrival-confirm/index',
     component: Layout,
     hidden: true,
     permissions: ['purchase:supplierDelivery:list'],
@@ -286,6 +289,7 @@ export const dynamicRoutes = [
   },
   {
     path: '/purchase/overview',
+    redirect: '/purchase/overview/index',
     component: Layout,
     hidden: true,
     permissions: ['purchase:workbench:list'],
