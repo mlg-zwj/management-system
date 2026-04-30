@@ -66,6 +66,46 @@ from module_admin.service.work_order_service import WorkOrderService
 
 
 class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_evaluate_work_order_delete_policy_blocks_non_pending_status(self):
+        work_order = SimpleNamespace(status=3)
+
+        result = WorkOrderService._evaluate_work_order_delete_policy(
+            work_order,
+            {'hasIssuedOrConsumed': False},
+        )
+
+        self.assertFalse(result['allowed'])
+        self.assertEqual(result['reason'], '只有待开工工单允许删除')
+
+    def test_evaluate_work_order_delete_policy_blocks_issued_materials(self):
+        work_order = SimpleNamespace(status=0)
+
+        result = WorkOrderService._evaluate_work_order_delete_policy(
+            work_order,
+            {'hasIssuedOrConsumed': True},
+        )
+
+        self.assertFalse(result['allowed'])
+        self.assertEqual(result['reason'], '当前工单已领料或已消耗，不能直接删除')
+
+    def test_resolve_execution_current_node_prefers_quality_and_archive_states(self):
+        quality_order = SimpleNamespace(status=5, abnormal_status=0, reschedule_request_status=0)
+        archive_order = SimpleNamespace(status=3, abnormal_status=0, reschedule_request_status=0)
+
+        quality_node = WorkOrderService._resolve_work_order_execution_current_node(
+            work_order=quality_order,
+            reservation_summary={'activeCount': 0},
+            allocation_summary={'hasIssuedOrConsumed': False},
+        )
+        archive_node = WorkOrderService._resolve_work_order_execution_current_node(
+            work_order=archive_order,
+            reservation_summary={'activeCount': 0},
+            allocation_summary={'hasIssuedOrConsumed': False},
+        )
+
+        self.assertEqual(quality_node['code'], 'quality')
+        self.assertEqual(archive_node['code'], 'archive')
+
     def test_resolve_generated_plan_start_time_uses_part_first_and_normalizes_date(self):
         result = WorkOrderService._resolve_generated_plan_start_time(
             part_id=11,

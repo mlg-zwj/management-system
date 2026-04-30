@@ -124,6 +124,12 @@
           </el-tooltip>
         </template>
       </el-table-column>
+      <el-table-column label="操作" align="center" fixed="right" min-width="150">
+        <template #default="scope">
+          <el-button link type="primary" @click="handleExecutionDetail(scope.row)" v-hasPermi="['production:workOrder:query']">执行详情</el-button>
+          <el-button link type="danger" @click="handleDelete(scope.row)" v-hasPermi="['production:workOrder:remove']">删除</el-button>
+        </template>
+      </el-table-column>
     </el-table>
 
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="handlePageChange" />
@@ -1347,6 +1353,13 @@ function openGenerateWorkspace() {
     path: '/production/workOrder-workspace/index',
     query
   })
+}
+
+function handleExecutionDetail(row) {
+  const targetRow = row || selectedRows.value[0]
+  const workOrderId = targetRow?.id || ids.value[0]
+  if (!workOrderId) return
+  router.push(`/production/workOrder-execution/index/${workOrderId}`)
 }
 
 function candidateSelectable(row) {
