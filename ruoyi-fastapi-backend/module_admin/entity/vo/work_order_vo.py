@@ -222,7 +222,7 @@ class WorkOrderRescheduleRequestModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     order_id: int = Field(description="Work order ID")
-    request_reason: str = Field(description="Request reason")
+    request_reason: str | None = Field(default=None, description="Request reason")
 
 
 class WorkOrderRescheduleHandleModel(BaseModel):

@@ -69,6 +69,10 @@
             <el-tag :type="levelTagType(row.level)">{{ levelLabel(row.level) }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="工单" prop="workId" min-width="150" show-overflow-tooltip />
+        <el-table-column label="零件" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatPartIdDisplay(row.partId) }}</template>
+        </el-table-column>
         <el-table-column label="影响资源/工序" prop="affectedResource" min-width="160" show-overflow-tooltip />
         <el-table-column label="异常描述" prop="description" min-width="260" show-overflow-tooltip />
         <el-table-column label="处理类型" min-width="140" align="center">
@@ -132,6 +136,37 @@
             <el-form-item label="严重程度" prop="level">
               <el-select v-model="addForm.level" style="width: 100%">
                 <el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="工单">
+              <el-select
+                v-model="addForm.workId"
+                filterable
+                clearable
+                :loading="workOrderLoading"
+                placeholder="请选择工单"
+                style="width: 100%"
+                @change="handleWorkOrderChange"
+              >
+                <el-option v-for="item in workOrderOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="零件">
+              <el-select
+                v-model="addForm.partId"
+                filterable
+                clearable
+                :disabled="!addForm.workId"
+                placeholder="请选择零件"
+                style="width: 100%"
+              >
+                <el-option v-for="item in partOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -254,6 +289,8 @@
         <el-descriptions-item label="严重程度">
           <el-tag :type="levelTagType(detailRow.level)">{{ levelLabel(detailRow.level) }}</el-tag>
         </el-descriptions-item>
+        <el-descriptions-item label="工单">{{ detailRow.workId || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="零件">{{ formatPartIdDisplay(detailRow.partId) }}</el-descriptions-item>
         <el-descriptions-item label="状态">
           <el-tag :type="statusTagType(detailRow.status)">{{ statusLabel(detailRow.status) }}</el-tag>
         </el-descriptions-item>
@@ -305,6 +342,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
 import useUserStore from '@/store/modules/user'
 import { listEquipment } from '@/api/system/equipment'
+import { listWorkOrder } from '@/api/production/workOrder'
 import {
   addProductionException,
   delProductionException,
@@ -312,6 +350,7 @@ import {
   listProductionException,
   updateProductionException
 } from '@/api/production/exception'
+import { buildPartOptionsByWorkOrder, buildWorkOrderOptions } from './workOrderSelector'
 
 const route = useRoute()
 const router = useRouter()
@@ -320,7 +359,9 @@ const userStore = useUserStore()
 const loading = ref(false)
 const saving = ref(false)
 const equipmentLoading = ref(false)
+const workOrderLoading = ref(false)
 const rows = ref([])
+const workOrderRows = ref([])
 const detailRow = ref(null)
 const currentRow = ref(null)
 const equipmentOptions = ref([])
@@ -385,6 +426,8 @@ const resourceKeyword = computed(() => {
   const value = route.query.resource
   return typeof value === 'string' ? value.trim() : ''
 })
+const workOrderOptions = computed(() => buildWorkOrderOptions(workOrderRows.value))
+const partOptions = computed(() => buildPartOptionsByWorkOrder(workOrderRows.value, addForm.workId))
 
 const addForm = reactive(createEmptyAddForm())
 const actionForm = reactive(createEmptyActionForm())
@@ -446,6 +489,8 @@ function createEmptyAddForm() {
     type: '',
     level: 'normal',
     handleType: 'manual_followup',
+    workId: '',
+    partId: '',
     affectedResource: resourceKeyword.value,
     machineFaultDetail: {
       resourceId: undefined,
@@ -486,6 +531,8 @@ function normalizeRow(row) {
     id: row.id,
     type: row.type || '',
     level: row.level || 'normal',
+    workId: row.workId ?? row.work_id ?? '',
+    partId: row.partId ?? row.part_id ?? '',
     affectedResource: row.affectedResource ?? row.affected_resource ?? '',
     description: row.description || '',
     estHours: row.estHours ?? row.est_hours,
@@ -533,6 +580,16 @@ function formatHours(value, suffix = '') {
   return `${Number(value).toFixed(1)}${suffix}`
 }
 
+function formatPartIdDisplay(value) {
+  const normalized = String(value || '').trim()
+  if (!normalized) return '-'
+  const segments = normalized.split('-').filter(Boolean)
+  if (segments.length >= 2) {
+    return segments.slice(-2).join('-')
+  }
+  return normalized
+}
+
 async function loadEquipmentOptions() {
   equipmentLoading.value = true
   try {
@@ -555,6 +612,29 @@ async function loadEquipmentOptions() {
   } finally {
     equipmentLoading.value = false
   }
+}
+
+async function loadWorkOrderOptions() {
+  workOrderLoading.value = true
+  try {
+    const response = await listWorkOrder({
+      pageNum: 1,
+      pageSize: 1000
+    })
+    workOrderRows.value = response.rows || []
+  } finally {
+    workOrderLoading.value = false
+  }
+}
+
+function handleWorkOrderChange(value) {
+  const normalized = String(value || '').trim()
+  addForm.workId = normalized
+  const matchedPartOptions = buildPartOptionsByWorkOrder(workOrderRows.value, normalized)
+  if (matchedPartOptions.some((item) => item.value === addForm.partId)) {
+    return
+  }
+  addForm.partId = matchedPartOptions.length === 1 ? matchedPartOptions[0].value : ''
 }
 
 function handleMachineFaultEquipmentChange(value) {
@@ -607,13 +687,17 @@ function resetActionForm(row = null) {
 
 async function openAddDialog() {
   resetAddForm()
-  await loadEquipmentOptions()
+  await Promise.all([loadEquipmentOptions(), loadWorkOrderOptions()])
   addDialogVisible.value = true
 }
 
 async function submitAdd() {
   const valid = await addFormRef.value?.validate().catch(() => false)
   if (!valid) return
+  if (addForm.handleType === 'work_order_reschedule' && !String(addForm.workId || '').trim()) {
+    ElMessage.warning('处理类型为工单重排时必须填写工单')
+    return
+  }
 
   saving.value = true
   try {
@@ -621,6 +705,8 @@ async function submitAdd() {
       type: addForm.type,
       level: addForm.level,
       handleType: addForm.handleType,
+      workId: addForm.workId || undefined,
+      partId: addForm.partId || undefined,
       affectedResource: addForm.affectedResource || undefined,
       machineFaultDetail:
         addForm.type === 'machine_fault'

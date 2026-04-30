@@ -7,6 +7,7 @@ from exceptions.exception import ServiceException
 from module_admin.dao.equipment_dao import EquipmentDao
 from module_admin.dao.production_exception_dao import ProductionExceptionDao
 from module_admin.dao.production_exception_machine_fault_dao import ProductionExceptionMachineFaultDao
+from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.entity.vo.production_exception_vo import (
     ProductionExceptionActionModel,
     ProductionExceptionListQueryModel,
@@ -14,12 +15,15 @@ from module_admin.entity.vo.production_exception_vo import (
     ProductionExceptionModel,
     ProductionExceptionSaveModel,
 )
+from module_admin.service.work_order_service import WorkOrderService
 
 
 class ProductionExceptionService:
     LEVELS = {'urgent', 'important', 'normal'}
     ACTIONS = {'process', 'progress', 'close'}
     HANDLE_TYPES = {'manual_followup', 'auto_schedule', 'work_order_reschedule'}
+    AUTO_PROCESSING_HANDLE_TYPES = {'work_order_reschedule'}
+    AUTO_PROCESSING_RESOLUTION = '已自动触发工单重排，待人工确认关闭'
 
     @staticmethod
     def _clean_text(value: str | None) -> str:
@@ -31,6 +35,16 @@ class ProductionExceptionService:
         if handle_type not in cls.HANDLE_TYPES:
             raise ServiceException(message='处理类型不合法')
         return handle_type
+
+    @classmethod
+    def _resolve_initial_status(cls, handle_type: str) -> str:
+        return 'processing' if handle_type in cls.AUTO_PROCESSING_HANDLE_TYPES else 'open'
+
+    @classmethod
+    def _resolve_initial_resolution(cls, handle_type: str) -> str | None:
+        if handle_type in cls.AUTO_PROCESSING_HANDLE_TYPES:
+            return cls.AUTO_PROCESSING_RESOLUTION
+        return None
 
     @classmethod
     def _build_result(
@@ -123,22 +137,34 @@ class ProductionExceptionService:
             raise ServiceException(message='异常等级不合法')
 
         handle_type = cls._normalize_handle_type(payload.handle_type)
+        work_id = cls._clean_text(payload.work_id) or None
+        part_id = cls._clean_text(payload.part_id) or None
         affected_resource = cls._clean_text(payload.affected_resource) or None
         machine_fault_detail_payload: dict[str, Any] | None = None
+        source_work_order = None
 
         if exception_type == 'machine_fault':
             machine_fault_detail_payload = await cls._prepare_machine_fault_detail(db, payload)
             affected_resource = machine_fault_detail_payload['affected_resource']
+        if handle_type == 'work_order_reschedule':
+            if not work_id:
+                raise ServiceException(message='工单重排必须填写工单号')
+            source_work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_id)
+            if not source_work_order:
+                raise ServiceException(message='未找到对应工单，无法自动重排')
 
         now = datetime.now()
         model = ProductionExceptionModel(
             type=exception_type,
             level=level,
+            work_id=work_id,
+            part_id=part_id,
             affected_resource=affected_resource,
             description=description,
             est_hours=payload.est_hours,
             handle_type=handle_type,
-            status='open',
+            status=cls._resolve_initial_status(handle_type),
+            resolution=cls._resolve_initial_resolution(handle_type),
             source='manual',
             created_at=now,
             lastmodified=now,
@@ -159,6 +185,13 @@ class ProductionExceptionService:
                     remark=machine_fault_detail_payload['remark'],
                     created_at=now,
                 ),
+            )
+
+        if handle_type == 'work_order_reschedule' and source_work_order and getattr(source_work_order, 'id', None) is not None:
+            await WorkOrderService.auto_reschedule_work_order_services(
+                db,
+                order_id=int(source_work_order.id),
+                request_reason=description,
             )
 
         await db.commit()
