@@ -58,37 +58,46 @@
 
     <el-card shadow="never" class="content-card">
       <el-table v-loading="loading" :data="filteredRows" row-key="id">
-        <el-table-column label="编号" prop="id" width="80" align="center" />
-        <el-table-column label="异常类型" min-width="120">
+        <el-table-column label="编号" prop="displayNo" width="70" align="center" />
+        <el-table-column label="异常类型" min-width="110" align="center">
           <template #default="{ row }">
             <el-tag effect="plain">{{ typeLabel(row.type) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="严重程度" width="110" align="center">
+        <el-table-column label="严重程度" min-width="100" align="center">
           <template #default="{ row }">
             <el-tag :type="levelTagType(row.level)">{{ levelLabel(row.level) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="工单" prop="workId" min-width="150" show-overflow-tooltip />
-        <el-table-column label="零件" min-width="180" show-overflow-tooltip>
+        <el-table-column label="工单" prop="workId" min-width="160" show-overflow-tooltip align="center" />
+        <el-table-column label="零件" min-width="110" show-overflow-tooltip align="center">
           <template #default="{ row }">{{ formatPartIdDisplay(row.partId) }}</template>
         </el-table-column>
-        <el-table-column label="影响资源/工序" prop="affectedResource" min-width="160" show-overflow-tooltip />
-        <el-table-column label="异常描述" prop="description" min-width="260" show-overflow-tooltip />
-        <el-table-column label="处理类型" min-width="140" align="center">
+        <el-table-column label="故障设备" min-width="120" show-overflow-tooltip align="center">
+          <template #default="{ row }">{{ formatFaultDevice(row) }}</template>
+        </el-table-column>
+        <el-table-column label="处理类型" min-width="120" align="center">
           <template #default="{ row }">
             <el-tag effect="plain" type="info">{{ handleTypeLabel(row.handleType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="110" align="center">
+        <el-table-column label="状态" min-width="100" align="center">
           <template #default="{ row }">
             <el-tag :type="statusTagType(row.status)">{{ statusLabel(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="流转节点" min-width="130" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.autoProcessingSummary" :type="autoResultTagType(row.autoProcessingSummary)">
+              {{ row.autoProcessingSummary.label }}
+            </el-tag>
+            <span v-else>-</span>
           </template>
         </el-table-column>
         <el-table-column label="上报时间" min-width="170" align="center">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="280" align="center" fixed="right">
+        <el-table-column label="操作" min-width="170" align="center">
           <template #default="{ row }">
             <el-button link type="primary" @click="showDetail(row)">详情</el-button>
             <el-button
@@ -282,9 +291,9 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="异常详情" size="520px" destroy-on-close>
+    <el-drawer v-model="detailVisible" title="异常详情" size="760px" destroy-on-close>
       <el-descriptions v-if="detailRow" :column="1" border>
-        <el-descriptions-item label="编号">{{ detailRow.id }}</el-descriptions-item>
+        <el-descriptions-item label="编号">{{ detailRow.displayNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="异常类型">{{ typeLabel(detailRow.type) }}</el-descriptions-item>
         <el-descriptions-item label="严重程度">
           <el-tag :type="levelTagType(detailRow.level)">{{ levelLabel(detailRow.level) }}</el-tag>
@@ -319,6 +328,40 @@
         <el-descriptions-item label="关闭时间">{{ formatDateTime(detailRow.closedAt) }}</el-descriptions-item>
       </el-descriptions>
 
+      <div v-if="detailRow?.autoProcessingSummary" class="auto-flow-panel">
+        <div class="auto-flow-title">工单重排流转节点</div>
+        <div class="auto-flow-node-list">
+          <div
+            v-for="node in detailRow.autoFlowNodes"
+            :key="node.key"
+            class="auto-flow-node"
+            :class="`is-${node.state}`"
+          >
+            <span class="auto-flow-dot" />
+            <span class="auto-flow-label">{{ node.label }}</span>
+          </div>
+        </div>
+        <el-alert
+          :type="autoSummaryAlertType(detailRow.autoProcessingSummary)"
+          :closable="false"
+          show-icon
+          :title="detailRow.autoProcessingSummary.label"
+          :description="detailRow.autoProcessingSummary.summary"
+          class="auto-flow-alert"
+        />
+        <div class="auto-flow-next">{{ detailRow.autoProcessingSummary.nextStep }}</div>
+        <div class="auto-flow-actions">
+          <el-button
+            v-if="detailRow.workId"
+            type="primary"
+            plain
+            @click="openWorkOrderPage(detailRow)"
+          >
+            查看工单
+          </el-button>
+        </div>
+      </div>
+
       <div v-if="detailRow" class="detail-timeline">
         <div class="timeline-title">处理时间线</div>
         <el-timeline>
@@ -350,6 +393,7 @@ import {
   listProductionException,
   updateProductionException
 } from '@/api/production/exception'
+import { buildAutoFlowNodes, buildAutoProcessingSummary, buildWorkOrderRouteTarget } from './autoProcessingSummary'
 import { buildPartOptionsByWorkOrder, buildWorkOrderOptions } from './workOrderSelector'
 
 const route = useRoute()
@@ -471,7 +515,7 @@ const filteredRows = computed(() => {
     list = list.filter((item) => String(item.affectedResource || '').includes(resourceKeyword.value))
   }
 
-  return list.sort((left, right) => {
+  const sortedList = list.sort((left, right) => {
     const statusDiff = (statusPriority[left.status] ?? 99) - (statusPriority[right.status] ?? 99)
     if (statusDiff !== 0) return statusDiff
 
@@ -480,6 +524,11 @@ const filteredRows = computed(() => {
 
     return new Date(right.lastmodified || right.createdAt || 0) - new Date(left.lastmodified || left.createdAt || 0)
   })
+
+  return sortedList.map((item, index) => ({
+    ...item,
+    displayNo: sortedList.length - index
+  }))
 })
 
 const actionDialogTitle = computed(() => (actionMode.value === 'close' ? '关闭异常' : '处理异常'))
@@ -527,7 +576,7 @@ function normalizeMachineFaultDetail(detail) {
 }
 
 function normalizeRow(row) {
-  return {
+  const normalized = {
     id: row.id,
     type: row.type || '',
     level: row.level || 'normal',
@@ -545,6 +594,9 @@ function normalizeRow(row) {
     closedAt: row.closedAt ?? row.closed_at,
     lastmodified: row.lastmodified
   }
+  normalized.autoProcessingSummary = buildAutoProcessingSummary(normalized)
+  normalized.autoFlowNodes = buildAutoFlowNodes(normalized)
+  return normalized
 }
 
 function typeLabel(value) {
@@ -571,6 +623,26 @@ function statusTagType(value) {
   return { open: 'danger', processing: 'warning', closed: 'success' }[value] || 'info'
 }
 
+function autoResultTagType(summary) {
+  if (!summary) return 'info'
+  return {
+    success: 'success',
+    warning: 'warning',
+    danger: 'danger',
+    info: 'info'
+  }[summary.tone] || 'info'
+}
+
+function autoSummaryAlertType(summary) {
+  if (!summary) return 'info'
+  return {
+    success: 'success',
+    warning: 'warning',
+    danger: 'error',
+    info: 'info'
+  }[summary.tone] || 'info'
+}
+
 function formatDateTime(value) {
   return value ? parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') || '-' : '-'
 }
@@ -588,6 +660,18 @@ function formatPartIdDisplay(value) {
     return segments.slice(-2).join('-')
   }
   return normalized
+}
+
+function formatFaultDevice(row = {}) {
+  if (row.type !== 'machine_fault') {
+    return '-'
+  }
+  return (
+    row.machineFaultDetail?.resourceName ||
+    row.machineFaultDetail?.resourceId ||
+    row.affectedResource ||
+    '-'
+  )
 }
 
 async function loadEquipmentOptions() {
@@ -730,9 +814,21 @@ async function submitAdd() {
 
 async function showDetail(row) {
   const response = await getProductionException(row.id)
-  detailRow.value = normalizeRow(response.data || {})
+  detailRow.value = {
+    ...normalizeRow(response.data || {}),
+    displayNo: row.displayNo
+  }
   replaceResourceQuery(detailRow.value.affectedResource || '')
   detailVisible.value = true
+}
+
+function openWorkOrderPage(row) {
+  const target = buildWorkOrderRouteTarget(row)
+  if (!target) {
+    ElMessage.warning('当前异常未关联工单')
+    return
+  }
+  router.push(target)
 }
 
 function openActionDialog(row, mode) {
@@ -795,6 +891,12 @@ onMounted(() => {
 <style lang="scss" scoped>
 .abnormal-report {
   animation: fade-in 0.24s ease;
+
+  :deep(.el-descriptions__label.el-descriptions__cell.is-bordered-label) {
+    width: 120px;
+    min-width: 120px;
+    white-space: nowrap;
+  }
 
   .toolbar-card,
   .content-card,
@@ -881,6 +983,70 @@ onMounted(() => {
 
   .detail-timeline {
     margin-top: 24px;
+  }
+
+  .auto-flow-panel {
+    margin-top: 20px;
+    padding: 16px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+    border: 1px solid #e5e7eb;
+  }
+
+  .auto-flow-title {
+    margin-bottom: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #1f2937;
+  }
+
+  .auto-flow-node-list {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .auto-flow-node {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: #6b7280;
+  }
+
+  .auto-flow-node.is-success,
+  .auto-flow-node.is-process {
+    color: #111827;
+  }
+
+  .auto-flow-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: #d1d5db;
+    flex: 0 0 auto;
+  }
+
+  .auto-flow-node.is-success .auto-flow-dot {
+    background: #10b981;
+  }
+
+  .auto-flow-node.is-process .auto-flow-dot {
+    background: #f59e0b;
+  }
+
+  .auto-flow-alert {
+    margin-bottom: 10px;
+  }
+
+  .auto-flow-next {
+    font-size: 13px;
+    line-height: 1.6;
+    color: #4b5563;
+  }
+
+  .auto-flow-actions {
+    margin-top: 12px;
   }
 
   .timeline-title {

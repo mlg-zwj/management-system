@@ -7,6 +7,7 @@ from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.dao.production_exception_dao import ProductionExceptionDao
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.dao.work_report_dao import WorkReportDao
 from module_admin.entity.do.work_report_do import WorkReport
@@ -179,6 +180,13 @@ class WorkReportService:
 
         await WorkReportDao.add_work_report_dao(db, work_report)
         await WorkOrderDao.edit_work_order_dao(db, update_data)
+        if report_type == 1:
+            await cls._auto_close_reschedule_exceptions_after_start(
+                db,
+                work_order=work_order,
+                started_work_order_no=str(work_order.order_no or ''),
+                handler_name=str(work_report.worker_name or '') or None,
+            )
         await cls._refresh_part_and_mold_status(db, work_order.part_id, work_order.mold_id)
         await cls._refresh_parent_work_order_by_rework(db, work_order)
         await db.commit()
@@ -486,3 +494,42 @@ class WorkReportService:
             if int(parent_order.status or 0) == 2:
                 update_data['status'] = 0
         await WorkOrderDao.edit_work_order_dao(db, update_data)
+
+    @classmethod
+    async def _auto_close_reschedule_exceptions_after_start(
+        cls,
+        db: AsyncSession,
+        *,
+        work_order,
+        started_work_order_no: str,
+        handler_name: str | None = None,
+    ) -> None:
+        parent_order_no = str(getattr(work_order, 'parent_order_no', '') or '').strip()
+        if not parent_order_no:
+            return
+
+        exceptions = await ProductionExceptionDao.get_processing_exceptions_by_work_id_and_handle_type(
+            db,
+            work_id=parent_order_no,
+            handle_type='work_order_reschedule',
+        )
+        if not exceptions:
+            return
+
+        normalized_handler_name = str(handler_name or '').strip() or '系统自动处理'
+        resolution_suffix = f'；新工单 {started_work_order_no} 已报开工，异常自动关闭'
+        for exception_row in exceptions:
+            existing_resolution = str(getattr(exception_row, 'resolution', '') or '').strip()
+            next_resolution = existing_resolution or '新工单已报开工，异常自动关闭'
+            if resolution_suffix not in next_resolution:
+                next_resolution = f'{next_resolution}{resolution_suffix}'
+            await ProductionExceptionDao.edit_production_exception_dao(
+                db,
+                int(exception_row.id),
+                {
+                    'status': 'closed',
+                    'handler': normalized_handler_name,
+                    'resolution': next_resolution,
+                    'closed_at': datetime.now(),
+                },
+            )

@@ -474,7 +474,7 @@
 
 <script setup name="WorkOrder">
 import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
@@ -486,6 +486,7 @@ const VIEW_CACHE_KEY = 'production:workOrder:index'
 const VIEW_CACHE_TTL = 2 * 60 * 1000
 
 const { proxy } = getCurrentInstance()
+const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
 const candidateLoading = ref(false)
@@ -1218,6 +1219,16 @@ function refreshWorkOrderPage(options = {}) {
   ])
 }
 
+function applyRouteOrderNoFilter() {
+  const routeOrderNo = String(route.query.orderNo || '').trim()
+  if (!routeOrderNo) {
+    return false
+  }
+  queryParams.value.pageNum = 1
+  queryParams.value.orderNo = routeOrderNo
+  return true
+}
+
 function getCandidateList() {
   candidateLoading.value = true
   candidateIds.value = []
@@ -1819,7 +1830,8 @@ function submitReschedule() {
 }
 
 onMounted(() => {
-  if (restoreViewState()) {
+  const hasRouteOrderNo = applyRouteOrderNoFilter()
+  if (!hasRouteOrderNo && restoreViewState()) {
     loading.value = false
     boardLoading.value = false
     loadWorkOrderBoard({ silent: true, includeBomOverview: false })
@@ -1829,6 +1841,22 @@ onMounted(() => {
   refreshWorkOrderPage({ includeBomOverview: false })
   loadWorkOrderBomOverview({ silent: true })
 })
+
+watch(
+  () => route.query.orderNo,
+  (value, oldValue) => {
+    if (value === oldValue) {
+      return
+    }
+    const routeOrderNo = String(value || '').trim()
+    if (!routeOrderNo || queryParams.value.orderNo === routeOrderNo) {
+      return
+    }
+    queryParams.value.pageNum = 1
+    queryParams.value.orderNo = routeOrderNo
+    getList()
+  }
+)
 
 watch(
   () => reportForm.value.reportType,

@@ -3111,6 +3111,13 @@ class WorkOrderService:
             GenerateWorkOrderModel(part_ids=target_part_ids),
             operator_id=operator_id,
         )
+        await cls._link_reschedule_generated_work_orders(
+            db,
+            source_order_id=int(source_order_id),
+            source_order_no=str(source_order_no or ''),
+            result=result,
+            operator_id=operator_id,
+        )
         result['sourceOrderId'] = source_order_id
         result['sourceOrderNo'] = source_order_no
         return result
@@ -3192,6 +3199,42 @@ class WorkOrderService:
         qualified_quantity = Decimal(str(getattr(work_order, 'qualified_quantity', 0) or 0))
         pending_quantity = plan_quantity - qualified_quantity
         return pending_quantity if pending_quantity > 0 else Decimal('0')
+
+    @classmethod
+    async def _link_reschedule_generated_work_orders(
+        cls,
+        db: AsyncSession,
+        *,
+        source_order_id: int,
+        source_order_no: str,
+        result: dict[str, Any],
+        operator_id: int | None = None,
+    ) -> None:
+        generated_details = result.get('generatedDetails') or []
+        generated_order_nos: list[str] = []
+        seen_order_nos: set[str] = set()
+        for item in generated_details:
+            order_no = str(item.get('orderNo') or '').strip()
+            if not order_no or order_no in seen_order_nos:
+                continue
+            seen_order_nos.add(order_no)
+            generated_order_nos.append(order_no)
+
+        if not generated_order_nos:
+            return
+
+        for order_no in generated_order_nos:
+            generated_work_orders = await WorkOrderDao.get_work_order_list_by_order_no(db, order_no)
+            for generated_work_order in generated_work_orders:
+                await WorkOrderDao.edit_work_order_dao(
+                    db,
+                    {
+                        'id': generated_work_order.id,
+                        'parent_order_id': source_order_id,
+                        'parent_order_no': source_order_no,
+                        'updated_by': operator_id,
+                    },
+                )
 
     @classmethod
     async def _count_work_orders(cls, db: AsyncSession, conditions: list) -> int:
