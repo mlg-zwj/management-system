@@ -88,6 +88,18 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['allowed'])
         self.assertEqual(result['reason'], '当前工单已领料或已消耗，不能直接删除')
 
+    def test_evaluate_work_order_delete_policy_blocks_archived_work_order(self):
+        work_order = SimpleNamespace(status=0)
+
+        result = WorkOrderService._evaluate_work_order_delete_policy(
+            work_order,
+            {'hasIssuedOrConsumed': False},
+            {'archivedAt': datetime(2026, 4, 30, 10, 0)},
+        )
+
+        self.assertFalse(result['allowed'])
+        self.assertEqual(result['reason'], '已归档工单不允许删除')
+
     def test_resolve_execution_current_node_prefers_quality_and_archive_states(self):
         quality_order = SimpleNamespace(status=5, abnormal_status=0, reschedule_request_status=0)
         archive_order = SimpleNamespace(status=3, abnormal_status=0, reschedule_request_status=0)
@@ -105,6 +117,19 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(quality_node['code'], 'quality')
         self.assertEqual(archive_node['code'], 'archive')
+
+    def test_resolve_execution_current_node_prefers_archived_snapshot(self):
+        archived_order = SimpleNamespace(status=1, abnormal_status=0, reschedule_request_status=0)
+
+        archived_node = WorkOrderService._resolve_work_order_execution_current_node(
+            work_order=archived_order,
+            reservation_summary={'activeCount': 1},
+            allocation_summary={'hasIssuedOrConsumed': True},
+            archive_snapshot={'archivedAt': datetime(2026, 4, 30, 10, 0)},
+        )
+
+        self.assertEqual(archived_node['code'], 'archive')
+        self.assertEqual(archived_node['label'], '已归档')
 
     def test_resolve_generated_plan_start_time_uses_part_first_and_normalizes_date(self):
         result = WorkOrderService._resolve_generated_plan_start_time(

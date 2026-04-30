@@ -37,6 +37,22 @@ export function getWorkOrderExecutionDetail(id) {
   })
 }
 
+export function submitWorkOrderMaterialAction(data) {
+  return request({
+    url: '/production/workOrder/material-action',
+    method: 'post',
+    data
+  })
+}
+
+export function archiveWorkOrder(data) {
+  return request({
+    url: '/production/workOrder/archive',
+    method: 'post',
+    data
+  })
+}
+
 export function getWorkOrderWorkspaceFocusDetails(params) {
   return request({
     url: '/production/workOrder/workspace/focus-details',
