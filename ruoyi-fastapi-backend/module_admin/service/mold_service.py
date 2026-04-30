@@ -29,6 +29,12 @@ from module_admin.service.program_sheet_check_service import ProgramSheetCheckSe
 class MoldService:
     ZIP_MOLD_NO_PATTERN = re.compile(r'(M[^-\\\/]+-P\d+)', re.IGNORECASE)
     STANDARD_JSON_DIR_NAME = 'JSON\u6570\u636e_Enriched'
+    PROJECT_TYPE_TO_MOLD_TYPE = {
+        1: '新模开发',
+        2: '备模制作',
+        3: '模具改模',
+        4: '其他',
+    }
 
     @classmethod
     async def get_mold_list_services(
@@ -255,6 +261,17 @@ class MoldService:
             raise ServiceException('关联项目不存在')
 
         mold.project_no = project.project_no
+        derived_mold_type = cls._derive_mold_type_from_project(project)
+        if cls._is_blank_mold_type(mold.mold_type) and derived_mold_type:
+            mold.mold_type = derived_mold_type
+
+    @staticmethod
+    def _is_blank_mold_type(value: str | None) -> bool:
+        return value is None or str(value).strip() == ''
+
+    @classmethod
+    def _derive_mold_type_from_project(cls, project) -> str | None:
+        return cls.PROJECT_TYPE_TO_MOLD_TYPE.get(getattr(project, 'project_type', None))
 
     @classmethod
     async def _decorate_mold_collection_runtime_status(

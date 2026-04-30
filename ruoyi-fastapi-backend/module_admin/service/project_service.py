@@ -25,6 +25,12 @@ from utils.excel_util import ExcelUtil
 
 
 class ProjectService:
+    PROJECT_TYPE_TO_MOLD_TYPE = {
+        1: '新模开发',
+        2: '备模制作',
+        3: '模具改模',
+        4: '其他',
+    }
     """
     项目管理模块服务层
     """
@@ -46,6 +52,7 @@ class ProjectService:
         """
         cls._normalize_outsource_fields(project)
         db_project = await ProjectDao.add_project_dao(db, project)
+        await cls._sync_mold_types_for_project(db, getattr(db_project, 'id', None), project.project_type)
         await OutsourcePackageOrderService.sync_package_by_project_services(
             db, ProjectModel.model_validate(db_project), project.created_by
         )
@@ -64,6 +71,11 @@ class ProjectService:
         await ProjectDao.edit_project_dao(db, project_dict)
         db_project = await ProjectDao.get_project_by_id(db, project.id)
         if db_project:
+            await cls._sync_mold_types_for_project(
+                db,
+                getattr(db_project, 'id', None),
+                getattr(db_project, 'project_type', None),
+            )
             await cls._handle_project_status_notice(db, old_project, db_project, project.updated_by)
             await OutsourcePackageOrderService.sync_package_by_project_services(
                 db, ProjectModel.model_validate(db_project), project.updated_by
@@ -255,11 +267,13 @@ class ProjectService:
                 )
                 payload['id'] = exists_project.id
                 await ProjectDao.edit_project_dao(db, payload)
+                await cls._sync_mold_types_for_project(db, exists_project.id, project_type)
                 update_count += 1
             else:
                 project_data.created_by = current_user_id
                 project_data.created_at = datetime.now()
-                await ProjectDao.add_project_dao(db, project_data)
+                db_project = await ProjectDao.add_project_dao(db, project_data)
+                await cls._sync_mold_types_for_project(db, getattr(db_project, 'id', None), project_type)
                 create_count += 1
 
         await db.commit()
@@ -479,3 +493,15 @@ class ProjectService:
         if isinstance(value, datetime):
             return value.strftime('%Y-%m-%d')
         return str(value)
+
+    @classmethod
+    async def _sync_mold_types_for_project(
+        cls, db: AsyncSession, project_id: int | None, project_type: int | None
+    ) -> None:
+        if project_id is None:
+            return
+        await MoldDao.sync_mold_type_by_project_id(
+            db,
+            int(project_id),
+            cls.PROJECT_TYPE_TO_MOLD_TYPE.get(project_type),
+        )

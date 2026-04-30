@@ -114,6 +114,33 @@ class MoldDao:
         return list((await db.execute(query)).scalars().all())
 
     @classmethod
+    async def fill_empty_mold_type_by_project_id(cls, db: AsyncSession, project_id: int, mold_type: str) -> None:
+        if project_id is None or not mold_type:
+            return
+        await db.execute(
+            update(Mold)
+            .where(
+                Mold.project_id == project_id,
+                Mold.is_deleted == 0,
+                or_(Mold.mold_type.is_(None), Mold.mold_type == ''),
+            )
+            .values(mold_type=mold_type)
+        )
+
+    @classmethod
+    async def sync_mold_type_by_project_id(cls, db: AsyncSession, project_id: int, mold_type: str | None) -> None:
+        if project_id is None:
+            return
+        await db.execute(
+            update(Mold)
+            .where(
+                Mold.project_id == project_id,
+                Mold.is_deleted == 0,
+            )
+            .values(mold_type=mold_type)
+        )
+
+    @classmethod
     async def get_mold_amount(cls, db: AsyncSession, mold_id: int) -> MoldAmount | None:
         query = select(MoldAmount).where(MoldAmount.mold_id == mold_id, MoldAmount.is_deleted == 0)
         return (await db.execute(query)).scalars().first()

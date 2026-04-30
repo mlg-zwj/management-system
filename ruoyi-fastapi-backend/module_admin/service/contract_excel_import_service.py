@@ -19,6 +19,12 @@ from module_admin.entity.do.project_do import Project
 
 
 class ContractExcelImportService:
+    PROJECT_TYPE_TO_MOLD_TYPE = {
+        1: '新模开发',
+        2: '备模制作',
+        3: '模具改模',
+        4: '其他',
+    }
     """
     合同Excel导入服务
     """
@@ -458,6 +464,7 @@ class ContractExcelImportService:
             '单价': cls._clean(row.get('单价')),
         }
         mold_material = cls._extract_mold_material(row=row, description_payload=description_payload)
+        derived_mold_type = cls._derive_mold_type_from_project(project)
 
         if not mold:
             mold = Mold(
@@ -465,6 +472,7 @@ class ContractExcelImportService:
                 mold_name=cls._clean(row.get('零件名称')) or mold_no,
                 project_id=project.id,
                 project_no=project.project_no,
+                mold_type=derived_mold_type,
                 cavity_num=cls._parse_cavity_num(row.get('型腔数')),
                 material=mold_material,
                 drawing_no=cls._clean(row.get('零件图号')) or None,
@@ -479,6 +487,7 @@ class ContractExcelImportService:
         mold.mold_name = cls._clean(row.get('零件名称')) or mold.mold_name
         mold.project_id = project.id
         mold.project_no = project.project_no
+        mold.mold_type = derived_mold_type
         mold.cavity_num = cls._parse_cavity_num(row.get('型腔数'))
         mold.material = mold_material or mold.material
         mold.drawing_no = cls._clean(row.get('零件图号')) or mold.drawing_no
@@ -503,6 +512,10 @@ class ContractExcelImportService:
             if column in mold_df.columns:
                 return column
         return '客户模具编号'
+
+    @classmethod
+    def _derive_mold_type_from_project(cls, project: Project) -> str | None:
+        return cls.PROJECT_TYPE_TO_MOLD_TYPE.get(getattr(project, 'project_type', None))
 
     @classmethod
     def _normalize_mold_no(cls, value: str) -> str:
