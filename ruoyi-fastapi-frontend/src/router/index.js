@@ -243,6 +243,20 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/production/workOrder-execution',
+    component: Layout,
+    hidden: true,
+    permissions: ['production:workOrder:query'],
+    children: [
+      {
+        path: 'index/:workOrderId(\\d+)',
+        component: () => import('@/views/production/workOrder/execution'),
+        name: 'WorkOrderExecution',
+        meta: { title: '工单执行详情', activeMenu: '/production/workOrder' }
+      }
+    ]
+  },
+  {
     path: '/purchase/split-workbench',
     redirect: '/purchase/split-workbench/index',
     component: Layout,

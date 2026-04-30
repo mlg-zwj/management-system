@@ -51,6 +51,7 @@ from module_admin.entity.vo.work_order_vo import (
 )
 from module_admin.entity.vo.bom_vo import BomPageQueryModel, BomReportQueryModel
 from module_admin.entity.vo.work_order_material_reservation_vo import WorkOrderMaterialReservationModel
+from module_admin.entity.vo.work_report_vo import WorkReportModel
 
 
 class WorkOrderService:
@@ -295,6 +296,18 @@ class WorkOrderService:
         if work_order_id_list:
             order_ids = [int(work_order_id) for work_order_id in work_order_id_list]
             work_orders = await WorkOrderDao.get_work_order_list_by_ids(db, order_ids)
+            invalid_status_orders = [
+                str(item.order_no or item.id)
+                for item in work_orders
+                if int(getattr(item, 'status', 0) or 0) != 0
+            ]
+            if invalid_status_orders:
+                raise ServiceException(message=f'只有待开工工单允许删除：{", ".join(invalid_status_orders)}')
+
+            issued_material_orders = await cls._find_work_orders_with_issued_materials(db, work_orders)
+            if issued_material_orders:
+                raise ServiceException(message=f'以下工单已领料或已消耗，不能删除：{", ".join(issued_material_orders)}')
+
             in_progress_orders = [
                 str(item.order_no or item.id)
                 for item in work_orders
@@ -587,6 +600,59 @@ class WorkOrderService:
         return await cls._serialize_work_order_material_reservations(db, reservations)
 
     @classmethod
+    async def get_work_order_execution_detail_services(
+        cls, db: AsyncSession, work_order_id: int
+    ) -> dict[str, Any] | None:
+        work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
+        if not work_order:
+            return None
+
+        work_order_detail = await cls.get_work_order_detail_services(db, work_order_id)
+        if not work_order_detail:
+            return None
+
+        report_rows = (
+            await db.execute(
+                select(WorkReport)
+                .where(WorkReport.order_id == work_order_id)
+                .order_by(WorkReport.id.desc())
+            )
+        ).scalars().all()
+        work_reports = [
+            WorkReportModel.model_validate(item).model_dump(by_alias=True)
+            for item in report_rows
+        ]
+
+        reservations = list(work_order_detail.get('materialReservations') or [])
+        reservation_summary = cls._build_material_reservation_summary(reservations)
+        allocation_summary = await cls._get_work_order_allocation_status_summary(db, reservations)
+        delete_policy = cls._evaluate_work_order_delete_policy(work_order, allocation_summary)
+
+        return {
+            'workOrder': work_order_detail,
+            'currentNode': cls._resolve_work_order_execution_current_node(
+                work_order=work_order,
+                reservation_summary=reservation_summary,
+                allocation_summary=allocation_summary,
+            ),
+            'nodeSummary': cls._build_work_order_execution_nodes(
+                work_order=work_order,
+                reservation_summary=reservation_summary,
+                allocation_summary=allocation_summary,
+                work_reports=work_reports,
+            ),
+            'materialReservationSummary': reservation_summary,
+            'materialAllocationSummary': allocation_summary,
+            'workReports': work_reports,
+            'actionState': cls._build_work_order_execution_action_state(
+                work_order=work_order,
+                allocation_summary=allocation_summary,
+                delete_policy=delete_policy,
+            ),
+            'deletePolicy': delete_policy,
+        }
+
+    @classmethod
     async def get_workspace_focus_details_services(cls, db: AsyncSession, mold_ids: list[int]) -> dict[str, list[dict[str, Any]]]:
         normalized_mold_ids = sorted({int(mold_id) for mold_id in mold_ids if int(mold_id) > 0})
         if not normalized_mold_ids:
@@ -730,6 +796,399 @@ class WorkOrderService:
         if requirement and requirement.get('material_name'):
             return str(requirement.get('material_name'))
         return '-'
+
+    @classmethod
+    def _build_material_reservation_summary(cls, reservations: list[dict[str, Any]]) -> dict[str, Any]:
+        total_count = len(reservations)
+        active_rows = [item for item in reservations if int(item.get('reservationStatus') or 0) == 0]
+        released_rows = [item for item in reservations if int(item.get('reservationStatus') or 0) != 0]
+        active_quantity = sum(float(item.get('reservedQuantity') or 0) for item in active_rows)
+        released_quantity = sum(float(item.get('releasedQuantity') or 0) for item in released_rows)
+        latest_time_candidates = [
+            item.get('updatedAt') or item.get('releasedAt') or item.get('createdAt')
+            for item in reservations
+            if item.get('updatedAt') or item.get('releasedAt') or item.get('createdAt')
+        ]
+        latest_time = max(latest_time_candidates) if latest_time_candidates else None
+        if active_rows:
+            status_label = '已预占'
+            status_type = 'warning'
+        elif released_rows:
+            status_label = '已释放'
+            status_type = 'info'
+        else:
+            status_label = '未预占'
+            status_type = 'info'
+        return {
+            'totalCount': total_count,
+            'activeCount': len(active_rows),
+            'releasedCount': len(released_rows),
+            'activeQuantity': round(active_quantity, 3),
+            'releasedQuantity': round(released_quantity, 3),
+            'latestTime': latest_time,
+            'statusLabel': status_label,
+            'statusType': status_type,
+        }
+
+    @classmethod
+    async def _get_work_order_allocation_status_summary(
+        cls, db: AsyncSession, reservations: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        active_allocation_ids = sorted(
+            {
+                int(item.get('inboundAllocationId'))
+                for item in reservations
+                if int(item.get('reservationStatus') or 0) == 0 and item.get('inboundAllocationId') is not None
+            }
+        )
+        if not active_allocation_ids:
+            return {
+                'allocationCount': 0,
+                'allocatedCount': 0,
+                'issuedCount': 0,
+                'consumedCount': 0,
+                'hasIssuedOrConsumed': False,
+                'latestTime': None,
+            }
+
+        rows = (
+            await db.execute(
+                select(
+                    InboundAllocation.id.label('id'),
+                    InboundAllocation.status.label('status'),
+                    InboundAllocation.updated_at.label('updated_at'),
+                    InboundAllocation.created_at.label('created_at'),
+                ).where(InboundAllocation.id.in_(active_allocation_ids))
+            )
+        ).mappings().all()
+
+        allocated_count = 0
+        issued_count = 0
+        consumed_count = 0
+        latest_time_candidates: list[datetime] = []
+        for row in rows:
+            status = int(row.get('status') or 0)
+            if status == 2:
+                consumed_count += 1
+            elif status == 1:
+                issued_count += 1
+            else:
+                allocated_count += 1
+            if row.get('updated_at') or row.get('created_at'):
+                latest_time_candidates.append(row.get('updated_at') or row.get('created_at'))
+
+        latest_time = max(latest_time_candidates) if latest_time_candidates else None
+        return {
+            'allocationCount': len(rows),
+            'allocatedCount': allocated_count,
+            'issuedCount': issued_count,
+            'consumedCount': consumed_count,
+            'hasIssuedOrConsumed': (issued_count + consumed_count) > 0,
+            'latestTime': latest_time,
+        }
+
+    @classmethod
+    def _build_work_order_execution_nodes(
+        cls,
+        *,
+        work_order: WorkOrder,
+        reservation_summary: dict[str, Any],
+        allocation_summary: dict[str, Any],
+        work_reports: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        def latest_report_time(report_type: int) -> datetime | None:
+            candidates = [
+                item.get('createdAt') or item.get('endTime') or item.get('startTime')
+                for item in work_reports
+                if int(item.get('reportType') or 0) == report_type
+            ]
+            return max(candidates) if candidates else None
+
+        def count_report(report_type: int) -> int:
+            return len([item for item in work_reports if int(item.get('reportType') or 0) == report_type])
+
+        abnormal_status = int(getattr(work_order, 'abnormal_status', 0) or 0)
+        reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
+        if reschedule_status == 1:
+            abnormal_label = '待处理重排'
+            abnormal_type = 'warning'
+            abnormal_summary = '已提交重排申请，等待排产处理'
+        elif reschedule_status == 2:
+            abnormal_label = '已重排'
+            abnormal_type = 'info'
+            abnormal_summary = '该工单已进入重排流程'
+        elif abnormal_status == 1 and getattr(work_order, 'repair_order_id', None):
+            abnormal_label = '整修处理中'
+            abnormal_type = 'danger'
+            abnormal_summary = f'关联整修单 {getattr(work_order, "repair_order_no", "") or "-"}'
+        elif abnormal_status == 1:
+            abnormal_label = '异常处理中'
+            abnormal_type = 'danger'
+            abnormal_summary = '当前工单存在未闭环异常'
+        else:
+            abnormal_label = '正常'
+            abnormal_type = 'success'
+            abnormal_summary = '当前未发现异常或重排阻塞'
+
+        archive_ready = int(getattr(work_order, 'status', 0) or 0) == 3
+        archive_label = '可归档' if archive_ready else '未归档'
+        archive_type = 'success' if archive_ready else 'info'
+
+        return [
+            {
+                'code': 'info',
+                'title': '工单信息',
+                'statusLabel': cls._format_execution_status(int(getattr(work_order, 'status', 0) or 0)),
+                'statusType': 'primary',
+                'historyCount': 1,
+                'eventTime': getattr(work_order, 'updated_at', None) or getattr(work_order, 'created_at', None),
+                'summary': '展示工单基础信息、计划信息和执行主状态',
+            },
+            {
+                'code': 'reservation',
+                'title': '物料预占',
+                'statusLabel': reservation_summary.get('statusLabel'),
+                'statusType': reservation_summary.get('statusType'),
+                'historyCount': int(reservation_summary.get('totalCount') or 0),
+                'eventTime': reservation_summary.get('latestTime'),
+                'summary': f'活动 {reservation_summary.get("activeCount", 0)} 条，已释放 {reservation_summary.get("releasedCount", 0)} 条',
+            },
+            {
+                'code': 'issue',
+                'title': '领料/出库',
+                'statusLabel': cls._format_issue_status_label(allocation_summary),
+                'statusType': cls._format_issue_status_type(allocation_summary),
+                'historyCount': int(allocation_summary.get('allocationCount') or 0),
+                'eventTime': allocation_summary.get('latestTime'),
+                'summary': (
+                    f'已分配 {allocation_summary.get("allocatedCount", 0)}，'
+                    f'已领料 {allocation_summary.get("issuedCount", 0)}，'
+                    f'已消耗 {allocation_summary.get("consumedCount", 0)}'
+                ),
+            },
+            {
+                'code': 'start',
+                'title': '开工',
+                'statusLabel': '已开工' if getattr(work_order, 'actual_start_time', None) else '未开工',
+                'statusType': 'success' if getattr(work_order, 'actual_start_time', None) else 'info',
+                'historyCount': count_report(1),
+                'eventTime': latest_report_time(1) or getattr(work_order, 'actual_start_time', None),
+                'summary': '开工后工单进入进行中',
+            },
+            {
+                'code': 'finish',
+                'title': '完工',
+                'statusLabel': '待完工' if int(getattr(work_order, 'status', 0) or 0) in [0, 1] else '已完工登记',
+                'statusType': 'success' if count_report(3) > 0 else 'info',
+                'historyCount': count_report(3),
+                'eventTime': latest_report_time(3) or getattr(work_order, 'actual_end_time', None),
+                'summary': f'累计完工 {float(getattr(work_order, "completed_quantity", 0) or 0):g}',
+            },
+            {
+                'code': 'quality',
+                'title': '质检',
+                'statusLabel': cls._format_quality_status_label(work_order),
+                'statusType': cls._format_quality_status_type(work_order),
+                'historyCount': count_report(5),
+                'eventTime': latest_report_time(5),
+                'summary': (
+                    f'合格 {float(getattr(work_order, "qualified_quantity", 0) or 0):g}，'
+                    f'不合格 {float(getattr(work_order, "unqualified_quantity", 0) or 0):g}'
+                ),
+            },
+            {
+                'code': 'abnormal',
+                'title': '异常/重排',
+                'statusLabel': abnormal_label,
+                'statusType': abnormal_type,
+                'historyCount': 1 if (abnormal_status or reschedule_status) else 0,
+                'eventTime': (
+                    getattr(work_order, 'reschedule_processed_time', None)
+                    or getattr(work_order, 'reschedule_request_time', None)
+                    or getattr(work_order, 'updated_at', None)
+                ),
+                'summary': abnormal_summary,
+            },
+            {
+                'code': 'archive',
+                'title': '归档',
+                'statusLabel': archive_label,
+                'statusType': archive_type,
+                'historyCount': 0,
+                'eventTime': None,
+                'summary': '第一阶段仅提供归档占位，后续再补正式归档动作',
+            },
+        ]
+
+    @classmethod
+    def _resolve_work_order_execution_current_node(
+        cls,
+        *,
+        work_order: WorkOrder,
+        reservation_summary: dict[str, Any],
+        allocation_summary: dict[str, Any],
+    ) -> dict[str, Any]:
+        status = int(getattr(work_order, 'status', 0) or 0)
+        abnormal_status = int(getattr(work_order, 'abnormal_status', 0) or 0)
+        reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
+
+        if reschedule_status == 1:
+            return {'code': 'abnormal', 'label': '待处理重排', 'description': '当前工单已提交重排申请，等待排产处理。'}
+        if abnormal_status == 1:
+            return {'code': 'abnormal', 'label': '异常处理中', 'description': '当前工单存在异常或整修处理，请优先完成异常闭环。'}
+        if status == 5:
+            return {'code': 'quality', 'label': '待质检', 'description': '本次完工已登记，下一步需要录入质检结果。'}
+        if status == 3:
+            return {'code': 'archive', 'label': '已完成待归档', 'description': '当前工单业务上已完成，第一阶段仅提供归档占位提示。'}
+        if status == 1:
+            return {'code': 'finish', 'label': '进行中', 'description': '当前工单正在执行，可继续登记完工、异常或重排。'}
+        if allocation_summary.get('hasIssuedOrConsumed'):
+            return {'code': 'start', 'label': '待开工', 'description': '当前已存在领料/消耗迹象，可进入开工处理。'}
+        if int(reservation_summary.get('activeCount') or 0) > 0:
+            return {'code': 'issue', 'label': '待领料', 'description': '当前已有物料预占，但尚未形成领料记录。'}
+        return {'code': 'reservation', 'label': '待预占', 'description': '当前工单尚未形成明确的物料执行闭环。'}
+
+    @classmethod
+    def _build_work_order_execution_action_state(
+        cls,
+        *,
+        work_order: WorkOrder,
+        allocation_summary: dict[str, Any],
+        delete_policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        status = int(getattr(work_order, 'status', 0) or 0)
+        reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
+        can_start = status == 0 and bool(allocation_summary.get('hasIssuedOrConsumed'))
+        start_block_reason = None
+        if status != 0:
+            start_block_reason = '只有待开工工单允许开工'
+        elif not allocation_summary.get('hasIssuedOrConsumed'):
+            start_block_reason = '当前未形成领料记录，第一阶段默认不允许直接开工'
+
+        return {
+            'canStart': can_start,
+            'startBlockReason': start_block_reason,
+            'canFinish': status == 1,
+            'finishBlockReason': None if status == 1 else '只有进行中的工单允许完工',
+            'canQuality': status == 5,
+            'qualityBlockReason': None if status == 5 else '只有待质检工单允许录入质检',
+            'canReschedule': status not in [3, 4] and reschedule_status == 0,
+            'rescheduleBlockReason': '当前工单已提交重排申请' if reschedule_status > 0 else (
+                None if status not in [3, 4] else '已完成或已关闭工单不支持再次提交重排'
+            ),
+            'canCreateRepair': status != 2,
+            'repairBlockReason': None if status != 2 else '暂停状态工单暂不允许重复发起整修',
+            'canArchive': status == 3,
+            'archiveBlockReason': None if status == 3 else '只有已完成工单才会进入可归档状态',
+            'canDelete': bool(delete_policy.get('allowed')),
+            'deleteBlockReason': delete_policy.get('reason'),
+        }
+
+    @classmethod
+    async def _find_work_orders_with_issued_materials(
+        cls, db: AsyncSession, work_orders: list[WorkOrder]
+    ) -> list[str]:
+        work_order_ids = [int(item.id) for item in work_orders if getattr(item, 'id', None) is not None]
+        if not work_order_ids:
+            return []
+
+        reservations = await WorkOrderMaterialReservationDao.get_by_work_order_ids(
+            db,
+            work_order_ids,
+            include_released=False,
+        )
+        allocation_ids = sorted(
+            {
+                int(getattr(item, 'inbound_allocation_id'))
+                for item in reservations
+                if getattr(item, 'inbound_allocation_id', None) is not None
+            }
+        )
+        if not allocation_ids:
+            return []
+
+        allocation_rows = (
+            await db.execute(
+                select(InboundAllocation.id, InboundAllocation.status).where(InboundAllocation.id.in_(allocation_ids))
+            )
+        ).all()
+        allocation_status_map = {int(row.id): int(row.status or 0) for row in allocation_rows}
+        blocked_order_nos: list[str] = []
+        for work_order in work_orders:
+            work_order_id = getattr(work_order, 'id', None)
+            if work_order_id is None:
+                continue
+            related_reservations = [
+                item for item in reservations if int(getattr(item, 'work_order_id', 0) or 0) == int(work_order_id)
+            ]
+            has_issued_or_consumed = any(
+                allocation_status_map.get(int(getattr(item, 'inbound_allocation_id')), 0) in [1, 2]
+                for item in related_reservations
+                if getattr(item, 'inbound_allocation_id', None) is not None
+            )
+            if has_issued_or_consumed:
+                blocked_order_nos.append(str(getattr(work_order, 'order_no', None) or work_order_id))
+        return blocked_order_nos
+
+    @classmethod
+    def _evaluate_work_order_delete_policy(
+        cls, work_order: WorkOrder, allocation_summary: dict[str, Any]
+    ) -> dict[str, Any]:
+        status = int(getattr(work_order, 'status', 0) or 0)
+        if status != 0:
+            return {'allowed': False, 'reason': '只有待开工工单允许删除'}
+        if allocation_summary.get('hasIssuedOrConsumed'):
+            return {'allowed': False, 'reason': '当前工单已领料或已消耗，不能直接删除'}
+        return {'allowed': True, 'reason': None}
+
+    @classmethod
+    def _format_execution_status(cls, status: int) -> str:
+        return {
+            0: '待开工',
+            1: '进行中',
+            2: '暂停',
+            3: '已完成',
+            4: '已关闭',
+            5: '待质检',
+        }.get(status, '未设置')
+
+    @classmethod
+    def _format_issue_status_label(cls, allocation_summary: dict[str, Any]) -> str:
+        if int(allocation_summary.get('consumedCount') or 0) > 0:
+            return '已消耗'
+        if int(allocation_summary.get('issuedCount') or 0) > 0:
+            return '已领料'
+        if int(allocation_summary.get('allocationCount') or 0) > 0:
+            return '待领料'
+        return '未领料'
+
+    @classmethod
+    def _format_issue_status_type(cls, allocation_summary: dict[str, Any]) -> str:
+        if int(allocation_summary.get('consumedCount') or 0) > 0:
+            return 'success'
+        if int(allocation_summary.get('issuedCount') or 0) > 0:
+            return 'warning'
+        if int(allocation_summary.get('allocationCount') or 0) > 0:
+            return 'info'
+        return 'info'
+
+    @classmethod
+    def _format_quality_status_label(cls, work_order: WorkOrder) -> str:
+        status = int(getattr(work_order, 'status', 0) or 0)
+        if status == 5:
+            return '待质检'
+        if float(getattr(work_order, 'qualified_quantity', 0) or 0) > 0 or float(getattr(work_order, 'unqualified_quantity', 0) or 0) > 0:
+            return '已质检'
+        return '未质检'
+
+    @classmethod
+    def _format_quality_status_type(cls, work_order: WorkOrder) -> str:
+        status = int(getattr(work_order, 'status', 0) or 0)
+        if status == 5:
+            return 'warning'
+        if float(getattr(work_order, 'qualified_quantity', 0) or 0) > 0 or float(getattr(work_order, 'unqualified_quantity', 0) or 0) > 0:
+            return 'success'
+        return 'info'
 
     @classmethod
     async def get_work_order_candidate_list_services(

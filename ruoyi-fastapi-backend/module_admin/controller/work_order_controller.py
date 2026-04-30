@@ -399,6 +399,23 @@ async def get_work_order_material_reservations(
 
 
 @work_order_controller.get(
+    '/{work_order_id}/execution-detail',
+    summary='获取工单执行详情接口',
+    description='用于获取工单节点化执行详情、预占、报工历史和动作状态',
+    response_model=ResultModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:query')],
+)
+async def get_work_order_execution_detail(
+    request: Request,
+    work_order_id: Annotated[int, Path(description='工单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()]
+) -> Response:
+    result = await WorkOrderService.get_work_order_execution_detail_services(query_db, work_order_id)
+    logger.info('获取工单执行详情成功')
+    return ResultModel.ok(result)
+
+
+@work_order_controller.get(
     '/workspace/focus-details',
     summary='获取生成工单工作台焦点联动详情接口',
     description='用于按模具聚合返回 BOM 明细与采购联动数据',
