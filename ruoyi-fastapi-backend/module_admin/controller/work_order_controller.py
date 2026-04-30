@@ -25,6 +25,8 @@ from module_admin.entity.vo.work_order_vo import (
     WorkOrderPageQueryModel,
     DeleteWorkOrderModel,
     WorkOrderCandidateModel,
+    WorkOrderMaterialActionSubmitModel,
+    WorkOrderArchiveModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.work_order_service import WorkOrderService
@@ -413,6 +415,54 @@ async def get_work_order_execution_detail(
     result = await WorkOrderService.get_work_order_execution_detail_services(query_db, work_order_id)
     logger.info('获取工单执行详情成功')
     return ResultModel.ok(result)
+
+
+@work_order_controller.post(
+    '/material-action',
+    summary='提交工单物料动作接口',
+    description='用于登记工单领料、退料、补料、损耗等动作',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def submit_work_order_material_action(
+    request: Request,
+    submit_model: WorkOrderMaterialActionSubmitModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    result = await WorkOrderService.submit_work_order_material_action_services(
+        query_db,
+        submit_model,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('提交工单物料动作成功')
+    return ResponseUtil.success(msg='提交成功', data=result)
+
+
+@work_order_controller.post(
+    '/archive',
+    summary='归档工单接口',
+    description='用于归档已完成工单',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:edit')],
+)
+@Log(title='工单管理', business_type=BusinessType.UPDATE)
+async def archive_work_order(
+    request: Request,
+    archive_model: WorkOrderArchiveModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    result = await WorkOrderService.archive_work_order_services(
+        query_db,
+        archive_model,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('归档工单成功')
+    return ResponseUtil.success(msg='归档成功', data=result)
 
 
 @work_order_controller.get(

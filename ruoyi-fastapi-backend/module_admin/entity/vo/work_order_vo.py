@@ -234,3 +234,27 @@ class WorkOrderRescheduleHandleModel(BaseModel):
     schedule_no: str | None = Field(default=None, description="Schedule number")
     plan_start_time: datetime | None = Field(default=None, description="Planned start time")
     plan_end_time: datetime | None = Field(default=None, description="Planned end time")
+
+
+class WorkOrderMaterialActionItemModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    reservation_id: int = Field(description='Reservation ID')
+    quantity: float = Field(description='Action quantity')
+    remark: str | None = Field(default=None, description='Action remark')
+
+
+class WorkOrderMaterialActionSubmitModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    order_id: int = Field(description='Work order ID')
+    action_type: Literal['issue', 'return', 'supplement', 'loss'] = Field(description='Material action type')
+    remark: str | None = Field(default=None, description='Header remark')
+    items: list[WorkOrderMaterialActionItemModel] = Field(default_factory=list, description='Action items')
+
+
+class WorkOrderArchiveModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    order_id: int = Field(description='Work order ID')
+    archive_reason: str | None = Field(default=None, description='Archive reason')

@@ -89,6 +89,31 @@
             <el-button type="danger" plain :disabled="!actionState.canCreateRepair" @click="openRepairDialog">发起整修</el-button>
           </span>
         </el-tooltip>
+        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+          <span>
+            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('issue')">领料</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+          <span>
+            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('return')">退料</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+          <span>
+            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('supplement')">补料</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+          <span>
+            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('loss')">损耗</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip :content="actionState.archiveBlockReason || '归档工单'" placement="top">
+          <span>
+            <el-button type="success" plain :disabled="!actionState.canArchive" @click="openArchiveDialog">归档</el-button>
+          </span>
+        </el-tooltip>
       </div>
     </el-card>
 
@@ -237,13 +262,51 @@
           </el-descriptions>
         </el-tab-pane>
 
-        <el-tab-pane label="归档占位" name="archive">
-          <el-alert
-            title="第一阶段仅提供归档占位说明，后续会补正式归档动作、归档时间、归档人和冻结规则。"
-            type="info"
-            :closable="false"
-            show-icon
-          />
+        <el-tab-pane label="物料动作" name="materialAction">
+          <div class="summary-grid material-action-summary">
+            <div class="summary-pill">
+              <span class="summary-pill__label">领料</span>
+              <strong>{{ formatQuantity(materialActionTotals.issue) }}</strong>
+            </div>
+            <div class="summary-pill">
+              <span class="summary-pill__label">退料</span>
+              <strong>{{ formatQuantity(materialActionTotals.return) }}</strong>
+            </div>
+            <div class="summary-pill">
+              <span class="summary-pill__label">补料</span>
+              <strong>{{ formatQuantity(materialActionTotals.supplement) }}</strong>
+            </div>
+            <div class="summary-pill">
+              <span class="summary-pill__label">损耗</span>
+              <strong>{{ formatQuantity(materialActionTotals.loss) }}</strong>
+            </div>
+          </div>
+          <el-table :data="materialActions" size="small" border>
+            <el-table-column label="类型" width="90">
+              <template #default="scope">
+                <el-tag :type="materialActionTag(scope.row.actionType)">{{ scope.row.actionLabel || '--' }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="物料编号" prop="materialNo" min-width="110" />
+            <el-table-column label="物料名称" prop="materialName" min-width="130" show-overflow-tooltip />
+            <el-table-column label="批次" prop="batchNo" min-width="100" />
+            <el-table-column label="数量" prop="quantity" width="90" />
+            <el-table-column label="操作人" prop="createdByName" min-width="100" />
+            <el-table-column label="时间" min-width="150">
+              <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
+            </el-table-column>
+            <el-table-column label="备注" prop="remark" min-width="160" show-overflow-tooltip />
+          </el-table>
+          <el-empty v-if="!materialActions.length" description="当前暂无物料动作记录" :image-size="72" />
+        </el-tab-pane>
+
+        <el-tab-pane label="归档" name="archive">
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="归档状态">{{ workOrder.archivedAt ? '已归档' : '未归档' }}</el-descriptions-item>
+            <el-descriptions-item label="归档时间">{{ formatDateTime(workOrder.archivedAt) }}</el-descriptions-item>
+            <el-descriptions-item label="归档人">{{ formatDisplayValue(workOrder.archivedByName) }}</el-descriptions-item>
+            <el-descriptions-item label="归档说明" :span="2">{{ formatDisplayValue(workOrder.archiveReason) }}</el-descriptions-item>
+          </el-descriptions>
         </el-tab-pane>
       </el-tabs>
     </el-card>
@@ -301,6 +364,54 @@
         <el-button type="primary" :loading="rescheduleSubmitting" @click="submitReschedule">确定</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="materialActionDialogOpen" :title="materialActionDialogTitle" width="760px" append-to-body>
+      <el-form ref="materialActionFormRef" :model="materialActionForm" :rules="materialActionRules" label-width="90px">
+        <el-form-item label="工单号">
+          <el-input :model-value="workOrder.orderNo || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="统一备注">
+          <el-input v-model="materialActionForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <el-table :data="materialActionLines" size="small" border>
+        <el-table-column label="物料编号" prop="materialNo" min-width="110" />
+        <el-table-column label="物料名称" prop="materialName" min-width="130" show-overflow-tooltip />
+        <el-table-column label="批次" prop="batchNo" min-width="100" />
+        <el-table-column label="可操作数量" min-width="110">
+          <template #default="scope">{{ formatQuantity(scope.row.availableQuantity) }}</template>
+        </el-table-column>
+        <el-table-column label="本次数量" min-width="140">
+          <template #default="scope">
+            <el-input-number v-model="scope.row.actionQuantity" :min="0" :max="Number(scope.row.availableQuantity || 0)" :precision="3" controls-position="right" style="width: 100%" />
+          </template>
+        </el-table-column>
+        <el-table-column label="行备注" min-width="150">
+          <template #default="scope">
+            <el-input v-model="scope.row.remark" />
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="materialActionDialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="materialActionSubmitting" @click="submitMaterialAction">确定</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="archiveDialogOpen" title="归档工单" width="520px" append-to-body>
+      <el-form ref="archiveFormRef" :model="archiveForm" :rules="archiveRules" label-width="90px">
+        <el-form-item label="工单号">
+          <el-input :model-value="workOrder.orderNo || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="归档说明" prop="archiveReason">
+          <el-input v-model="archiveForm.archiveReason" type="textarea" :rows="4" placeholder="请填写归档说明" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="archiveDialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="archiveSubmitting" @click="submitArchive">确定</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -309,7 +420,7 @@ import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
-import { getWorkOrderExecutionDetail, submitRescheduleRequest } from '@/api/production/workOrder'
+import { archiveWorkOrder, getWorkOrderExecutionDetail, submitRescheduleRequest, submitWorkOrderMaterialAction } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import { getMold } from '@/api/system/mold'
 
@@ -320,11 +431,18 @@ const loading = ref(false)
 const activeTab = ref('reservation')
 const reportDialogOpen = ref(false)
 const rescheduleDialogOpen = ref(false)
+const materialActionDialogOpen = ref(false)
+const archiveDialogOpen = ref(false)
 const reportSubmitting = ref(false)
 const rescheduleSubmitting = ref(false)
+const materialActionSubmitting = ref(false)
+const archiveSubmitting = ref(false)
 const reportFormRef = ref()
 const rescheduleFormRef = ref()
+const materialActionFormRef = ref()
+const archiveFormRef = ref()
 const currentReportType = ref(1)
+const currentMaterialActionType = ref('issue')
 
 const executionDetail = ref({
   workOrder: {},
@@ -332,6 +450,8 @@ const executionDetail = ref({
   nodeSummary: [],
   materialReservationSummary: {},
   materialAllocationSummary: {},
+  materialActions: [],
+  materialActionSummary: {},
   workReports: [],
   actionState: {},
   deletePolicy: {},
@@ -360,6 +480,14 @@ const rescheduleForm = reactive({
   requestReason: '',
 })
 
+const materialActionForm = reactive({
+  remark: '',
+})
+
+const archiveForm = reactive({
+  archiveReason: '',
+})
+
 const reportRules = {
   reportQuantity: [{ validator: validateReportQuantity, trigger: ['blur', 'change'] }],
   qualifiedQuantity: [{ validator: validateQualifiedQuantity, trigger: ['blur', 'change'] }],
@@ -370,13 +498,23 @@ const rescheduleRules = {
   requestReason: [{ required: true, message: '请填写重排原因', trigger: 'blur' }],
 }
 
+const materialActionRules = {}
+
+const archiveRules = {
+  archiveReason: [{ required: true, message: '请填写归档说明', trigger: 'blur' }],
+}
+
 const workOrder = computed(() => executionDetail.value.workOrder || {})
 const currentNode = computed(() => executionDetail.value.currentNode || {})
 const nodeSummary = computed(() => executionDetail.value.nodeSummary || [])
 const reservationSummary = computed(() => executionDetail.value.materialReservationSummary || {})
 const allocationSummary = computed(() => executionDetail.value.materialAllocationSummary || {})
+const materialActions = computed(() => executionDetail.value.materialActions || [])
+const materialActionSummary = computed(() => executionDetail.value.materialActionSummary || {})
 const workReports = computed(() => executionDetail.value.workReports || [])
 const actionState = computed(() => executionDetail.value.actionState || {})
+const materialActionTotals = computed(() => materialActionSummary.value.totals || { issue: 0, return: 0, supplement: 0, loss: 0 })
+const materialActionLines = ref([])
 const materialReservations = computed(() => {
   const rows = Array.isArray(workOrder.value.materialReservations) ? workOrder.value.materialReservations : []
   return [...rows].sort((a, b) => {
@@ -390,6 +528,14 @@ const reportDialogTitle = computed(() => {
   if (currentReportType.value === 3) return '工单完工'
   if (currentReportType.value === 5) return '工单质检'
   return '工单执行'
+})
+const materialActionDialogTitle = computed(() => {
+  return ({
+    issue: '登记领料',
+    return: '登记退料',
+    supplement: '登记补料',
+    loss: '登记损耗',
+  }[currentMaterialActionType.value] || '登记物料动作')
 })
 
 function dataOf(res) {
@@ -432,6 +578,10 @@ function normalizeWorkOrder(source = {}) {
     rescheduleRequestTime: source.rescheduleRequestTime ?? source.reschedule_request_time,
     rescheduleProcessedTime: source.rescheduleProcessedTime ?? source.reschedule_processed_time,
     rescheduleProcessedNote: source.rescheduleProcessedNote ?? source.reschedule_processed_note,
+    archivedAt: source.archivedAt ?? source.archived_at,
+    archivedBy: source.archivedBy ?? source.archived_by,
+    archivedByName: source.archivedByName ?? source.archived_by_name,
+    archiveReason: source.archiveReason ?? source.archive_reason,
     remark: source.remark,
     materialReservations: Array.isArray(source.materialReservations ?? source.material_reservations)
       ? (source.materialReservations ?? source.material_reservations)
@@ -489,6 +639,10 @@ function workReportTypeLabel(type) {
 
 function workReportTypeTag(type) {
   return ({ 1: 'primary', 2: 'info', 3: 'warning', 4: 'danger', 5: 'success' }[Number(type)] || 'info')
+}
+
+function materialActionTag(type) {
+  return ({ issue: 'warning', return: 'info', supplement: 'primary', loss: 'danger' }[String(type)] || 'info')
 }
 
 function formatDisplayValue(value) {
@@ -620,6 +774,8 @@ async function loadDetail() {
       nodeSummary: Array.isArray(payload.nodeSummary) ? payload.nodeSummary : [],
       materialReservationSummary: payload.materialReservationSummary || {},
       materialAllocationSummary: payload.materialAllocationSummary || {},
+      materialActions: Array.isArray(payload.materialActions) ? payload.materialActions : [],
+      materialActionSummary: payload.materialActionSummary || {},
       workReports: Array.isArray(payload.workReports) ? payload.workReports.map((item) => normalizeReport(item)) : [],
       actionState: payload.actionState || {},
       deletePolicy: payload.deletePolicy || {},
@@ -640,6 +796,41 @@ function openReportDialog(reportType) {
 function openRescheduleDialog() {
   rescheduleForm.requestReason = ''
   rescheduleDialogOpen.value = true
+}
+
+function openMaterialActionDialog(actionType) {
+  currentMaterialActionType.value = String(actionType)
+  materialActionForm.remark = ''
+  const balanceMap = new Map(
+    (materialActionSummary.value.reservationBalances || []).map((item) => [Number(item.reservationId), item])
+  )
+  materialActionLines.value = materialReservations.value
+    .map((item) => {
+      const balance = balanceMap.get(Number(item.id)) || {}
+      const availableQuantity = ['issue', 'supplement'].includes(currentMaterialActionType.value)
+        ? Number(balance.issueCapacity ?? 0)
+        : Number(balance.issuedBalance ?? 0)
+      return {
+        reservationId: Number(item.id),
+        materialNo: item.materialNo,
+        materialName: item.materialName,
+        batchNo: item.batchNo,
+        availableQuantity,
+        actionQuantity: 0,
+        remark: '',
+      }
+    })
+    .filter((item) => item.availableQuantity > 0)
+  if (!materialActionLines.value.length) {
+    ElMessage.warning('当前没有可执行的物料记录')
+    return
+  }
+  materialActionDialogOpen.value = true
+}
+
+function openArchiveDialog() {
+  archiveForm.archiveReason = ''
+  archiveDialogOpen.value = true
 }
 
 async function openRepairDialog() {
@@ -718,6 +909,52 @@ function submitReschedule() {
       await loadDetail()
     } finally {
       rescheduleSubmitting.value = false
+    }
+  })
+}
+
+async function submitMaterialAction() {
+  const items = materialActionLines.value
+    .filter((item) => Number(item.actionQuantity || 0) > 0)
+    .map((item) => ({
+      reservationId: item.reservationId,
+      quantity: Number(Number(item.actionQuantity || 0).toFixed(3)),
+      remark: item.remark || undefined,
+    }))
+  if (!items.length) {
+    ElMessage.warning('请至少填写一条物料动作数量')
+    return
+  }
+  materialActionSubmitting.value = true
+  try {
+    await submitWorkOrderMaterialAction({
+      orderId: workOrder.value.id,
+      actionType: currentMaterialActionType.value,
+      remark: materialActionForm.remark || undefined,
+      items,
+    })
+    ElMessage.success('物料动作登记成功')
+    materialActionDialogOpen.value = false
+    await loadDetail()
+  } finally {
+    materialActionSubmitting.value = false
+  }
+}
+
+function submitArchive() {
+  archiveFormRef.value.validate(async (valid) => {
+    if (!valid) return
+    archiveSubmitting.value = true
+    try {
+      await archiveWorkOrder({
+        orderId: workOrder.value.id,
+        archiveReason: archiveForm.archiveReason,
+      })
+      ElMessage.success('工单已归档')
+      archiveDialogOpen.value = false
+      await loadDetail()
+    } finally {
+      archiveSubmitting.value = false
     }
   })
 }
@@ -843,6 +1080,10 @@ loadDetail()
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
+}
+
+.material-action-summary {
+  margin-bottom: 12px;
 }
 
 .node-item {

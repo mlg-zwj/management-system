@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Any
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -48,6 +48,8 @@ from module_admin.entity.vo.work_order_vo import (
     WorkOrderModel,
     WorkOrderPageQueryModel,
     DeleteWorkOrderModel,
+    WorkOrderMaterialActionSubmitModel,
+    WorkOrderArchiveModel,
 )
 from module_admin.entity.vo.bom_vo import BomPageQueryModel, BomReportQueryModel
 from module_admin.entity.vo.work_order_material_reservation_vo import WorkOrderMaterialReservationModel
@@ -66,6 +68,49 @@ class WorkOrderService:
         'bom_requirement': '标准物料需求',
         'steel_requirement': '钢料需求',
     }
+
+    MATERIAL_ACTION_LABELS = {
+        'issue': '领料',
+        'return': '退料',
+        'supplement': '补料',
+        'loss': '损耗',
+    }
+    _execution_schema_ready = False
+
+    @classmethod
+    async def _ensure_execution_schema(cls, db: AsyncSession) -> None:
+        if cls._execution_schema_ready:
+            return
+        statements = [
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP",
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archived_by BIGINT",
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archived_by_name VARCHAR(64)",
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archive_reason TEXT",
+            """
+            CREATE TABLE IF NOT EXISTS work_order_material_action (
+                id BIGSERIAL PRIMARY KEY,
+                work_order_id BIGINT NOT NULL,
+                order_no VARCHAR(50),
+                reservation_id BIGINT,
+                inbound_allocation_id BIGINT,
+                material_id BIGINT,
+                material_no VARCHAR(50),
+                material_name VARCHAR(200),
+                batch_no VARCHAR(50),
+                action_type VARCHAR(30) NOT NULL,
+                quantity NUMERIC(10, 3) NOT NULL DEFAULT 0,
+                remark TEXT,
+                created_at TIMESTAMP DEFAULT now(),
+                created_by BIGINT,
+                created_by_name VARCHAR(64)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_work_order_material_action_order ON work_order_material_action (work_order_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_work_order_material_action_reservation ON work_order_material_action (reservation_id)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+        cls._execution_schema_ready = True
 
     @staticmethod
     def _normalize_reschedule_reason(value: str | None) -> str | None:
@@ -292,6 +337,7 @@ class WorkOrderService:
     async def delete_work_order_services(
         cls, db: AsyncSession, delete_work_order: DeleteWorkOrderModel, operator_id: int | None = None
     ) -> None:
+        await cls._ensure_execution_schema(db)
         work_order_id_list = delete_work_order.ids.split(',') if delete_work_order.ids else []
         if work_order_id_list:
             order_ids = [int(work_order_id) for work_order_id in work_order_id_list]
@@ -603,6 +649,7 @@ class WorkOrderService:
     async def get_work_order_execution_detail_services(
         cls, db: AsyncSession, work_order_id: int
     ) -> dict[str, Any] | None:
+        await cls._ensure_execution_schema(db)
         work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
         if not work_order:
             return None
@@ -626,7 +673,14 @@ class WorkOrderService:
         reservations = list(work_order_detail.get('materialReservations') or [])
         reservation_summary = cls._build_material_reservation_summary(reservations)
         allocation_summary = await cls._get_work_order_allocation_status_summary(db, reservations)
-        delete_policy = cls._evaluate_work_order_delete_policy(work_order, allocation_summary)
+        archive_snapshot = await cls._get_work_order_archive_snapshot(db, work_order_id)
+        delete_policy = cls._evaluate_work_order_delete_policy(work_order, allocation_summary, archive_snapshot)
+        material_actions = await cls._list_work_order_material_actions(db, work_order_id)
+        material_action_summary = cls._build_work_order_material_action_summary(reservations, material_actions)
+        work_order_detail['archivedAt'] = archive_snapshot.get('archivedAt')
+        work_order_detail['archivedBy'] = archive_snapshot.get('archivedBy')
+        work_order_detail['archivedByName'] = archive_snapshot.get('archivedByName')
+        work_order_detail['archiveReason'] = archive_snapshot.get('archiveReason')
 
         return {
             'workOrder': work_order_detail,
@@ -634,22 +688,218 @@ class WorkOrderService:
                 work_order=work_order,
                 reservation_summary=reservation_summary,
                 allocation_summary=allocation_summary,
+                archive_snapshot=archive_snapshot,
             ),
             'nodeSummary': cls._build_work_order_execution_nodes(
                 work_order=work_order,
                 reservation_summary=reservation_summary,
                 allocation_summary=allocation_summary,
                 work_reports=work_reports,
+                archive_snapshot=archive_snapshot,
+                material_action_summary=material_action_summary,
             ),
             'materialReservationSummary': reservation_summary,
             'materialAllocationSummary': allocation_summary,
+            'materialActions': material_actions,
+            'materialActionSummary': material_action_summary,
             'workReports': work_reports,
             'actionState': cls._build_work_order_execution_action_state(
                 work_order=work_order,
                 allocation_summary=allocation_summary,
                 delete_policy=delete_policy,
+                archive_snapshot=archive_snapshot,
             ),
             'deletePolicy': delete_policy,
+        }
+
+    @classmethod
+    async def submit_work_order_material_action_services(
+        cls,
+        db: AsyncSession,
+        submit_model: WorkOrderMaterialActionSubmitModel,
+        operator_id: int | None = None,
+        operator_name: str | None = None,
+    ) -> dict[str, Any]:
+        await cls._ensure_execution_schema(db)
+        work_order = await WorkOrderDao.get_work_order_by_id(db, submit_model.order_id)
+        if not work_order or work_order.is_deleted == 1:
+            raise ServiceException(message='工单不存在')
+
+        archive_snapshot = await cls._get_work_order_archive_snapshot(db, submit_model.order_id)
+        if archive_snapshot.get('archivedAt'):
+            raise ServiceException(message='已归档工单不允许继续执行物料动作')
+
+        if not submit_model.items:
+            raise ServiceException(message='请至少选择一条物料记录')
+
+        reservations = await cls.get_work_order_material_reservations_services(
+            db,
+            submit_model.order_id,
+            include_released=True,
+        )
+        reservation_map = {
+            int(item.get('id')): item
+            for item in reservations
+            if item.get('id') is not None
+        }
+        material_actions = await cls._list_work_order_material_actions(db, submit_model.order_id)
+        action_summary = cls._build_work_order_material_action_summary(reservations, material_actions)
+        balance_map = {
+            int(item.get('reservationId')): item
+            for item in action_summary.get('reservationBalances', [])
+            if item.get('reservationId') is not None
+        }
+
+        action_type = str(submit_model.action_type or '').strip()
+        if action_type not in cls.MATERIAL_ACTION_LABELS:
+            raise ServiceException(message='不支持的物料动作类型')
+
+        inserted_count = 0
+        touched_allocation_ids: set[int] = set()
+        now = datetime.now()
+        for item in submit_model.items:
+            reservation = reservation_map.get(int(item.reservation_id))
+            if not reservation:
+                raise ServiceException(message=f'预占记录不存在：{item.reservation_id}')
+            quantity = Decimal(str(item.quantity or 0))
+            if quantity <= Decimal('0'):
+                raise ServiceException(message='物料动作数量必须大于 0')
+
+            balance = balance_map.get(int(item.reservation_id), {})
+            issue_capacity = Decimal(str(balance.get('issueCapacity') or 0))
+            issued_balance = Decimal(str(balance.get('issuedBalance') or 0))
+            if action_type in {'issue', 'supplement'} and quantity > issue_capacity:
+                raise ServiceException(
+                    message=(
+                        f'{cls.MATERIAL_ACTION_LABELS.get(action_type)}数量不能大于可操作数量：'
+                        f'{issue_capacity:g}'
+                    )
+                )
+            if action_type in {'return', 'loss'} and quantity > issued_balance:
+                raise ServiceException(
+                    message=(
+                        f'{cls.MATERIAL_ACTION_LABELS.get(action_type)}数量不能大于已领未结数量：'
+                        f'{issued_balance:g}'
+                    )
+                )
+
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO work_order_material_action
+                        (
+                            work_order_id,
+                            order_no,
+                            reservation_id,
+                            inbound_allocation_id,
+                            material_id,
+                            material_no,
+                            material_name,
+                            batch_no,
+                            action_type,
+                            quantity,
+                            remark,
+                            created_at,
+                            created_by,
+                            created_by_name
+                        )
+                    VALUES
+                        (
+                            :work_order_id,
+                            :order_no,
+                            :reservation_id,
+                            :inbound_allocation_id,
+                            :material_id,
+                            :material_no,
+                            :material_name,
+                            :batch_no,
+                            :action_type,
+                            :quantity,
+                            :remark,
+                            :created_at,
+                            :created_by,
+                            :created_by_name
+                        )
+                    """
+                ),
+                {
+                    'work_order_id': submit_model.order_id,
+                    'order_no': getattr(work_order, 'order_no', None),
+                    'reservation_id': int(item.reservation_id),
+                    'inbound_allocation_id': reservation.get('inboundAllocationId'),
+                    'material_id': reservation.get('materialId'),
+                    'material_no': reservation.get('materialNo'),
+                    'material_name': reservation.get('materialName'),
+                    'batch_no': reservation.get('batchNo'),
+                    'action_type': action_type,
+                    'quantity': quantity,
+                    'remark': str(item.remark or submit_model.remark or '').strip() or None,
+                    'created_at': now,
+                    'created_by': operator_id,
+                    'created_by_name': operator_name,
+                },
+            )
+            if reservation.get('inboundAllocationId') is not None:
+                touched_allocation_ids.add(int(reservation.get('inboundAllocationId')))
+            inserted_count += 1
+
+        await cls._sync_inbound_allocation_status_from_actions(db, submit_model.order_id, touched_allocation_ids)
+        await db.commit()
+        return {
+            'actionType': action_type,
+            'actionLabel': cls.MATERIAL_ACTION_LABELS.get(action_type, action_type),
+            'count': inserted_count,
+        }
+
+    @classmethod
+    async def archive_work_order_services(
+        cls,
+        db: AsyncSession,
+        archive_model: WorkOrderArchiveModel,
+        operator_id: int | None = None,
+        operator_name: str | None = None,
+    ) -> dict[str, Any]:
+        await cls._ensure_execution_schema(db)
+        work_order = await WorkOrderDao.get_work_order_by_id(db, archive_model.order_id)
+        if not work_order or work_order.is_deleted == 1:
+            raise ServiceException(message='工单不存在')
+        if int(getattr(work_order, 'status', 0) or 0) != 3:
+            raise ServiceException(message='只有已完成工单允许归档')
+
+        archive_snapshot = await cls._get_work_order_archive_snapshot(db, archive_model.order_id)
+        if archive_snapshot.get('archivedAt'):
+            raise ServiceException(message='该工单已归档')
+
+        now = datetime.now()
+        await db.execute(
+            text(
+                """
+                UPDATE work_order
+                SET archived_at = :archived_at,
+                    archived_by = :archived_by,
+                    archived_by_name = :archived_by_name,
+                    archive_reason = :archive_reason,
+                    updated_at = :updated_at,
+                    updated_by = :updated_by
+                WHERE id = :work_order_id
+                """
+            ),
+            {
+                'work_order_id': archive_model.order_id,
+                'archived_at': now,
+                'archived_by': operator_id,
+                'archived_by_name': operator_name,
+                'archive_reason': cls._normalize_reschedule_reason(archive_model.archive_reason),
+                'updated_at': now,
+                'updated_by': operator_id,
+            },
+        )
+        await db.commit()
+        return {
+            'workOrderId': archive_model.order_id,
+            'archivedAt': now,
+            'archivedBy': operator_id,
+            'archivedByName': operator_name,
         }
 
     @classmethod
@@ -831,6 +1081,140 @@ class WorkOrderService:
         }
 
     @classmethod
+    async def _get_work_order_archive_snapshot(cls, db: AsyncSession, work_order_id: int) -> dict[str, Any]:
+        await cls._ensure_execution_schema(db)
+        row = (
+            await db.execute(
+                text(
+                    """
+                    SELECT archived_at, archived_by, archived_by_name, archive_reason
+                    FROM work_order
+                    WHERE id = :work_order_id
+                    """
+                ),
+                {'work_order_id': work_order_id},
+            )
+        ).mappings().first()
+        data = dict(row) if row else {}
+        return {
+            'archivedAt': data.get('archived_at'),
+            'archivedBy': data.get('archived_by'),
+            'archivedByName': data.get('archived_by_name'),
+            'archiveReason': data.get('archive_reason'),
+        }
+
+    @classmethod
+    async def _list_work_order_material_actions(
+        cls, db: AsyncSession, work_order_id: int
+    ) -> list[dict[str, Any]]:
+        await cls._ensure_execution_schema(db)
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        work_order_id,
+                        order_no,
+                        reservation_id,
+                        inbound_allocation_id,
+                        material_id,
+                        material_no,
+                        material_name,
+                        batch_no,
+                        action_type,
+                        quantity,
+                        remark,
+                        created_at,
+                        created_by,
+                        created_by_name
+                    FROM work_order_material_action
+                    WHERE work_order_id = :work_order_id
+                    ORDER BY created_at DESC, id DESC
+                    """
+                ),
+                {'work_order_id': work_order_id},
+            )
+        ).mappings().all()
+        archive_snapshot = archive_snapshot or {}
+        material_action_summary = material_action_summary or {'totals': {}, 'reservationBalances': []}
+        is_archived = bool(archive_snapshot.get('archivedAt'))
+        archive_label = '已归档' if is_archived else archive_label
+        archive_type = 'success' if is_archived else archive_type
+
+        return [
+            {
+                'id': int(row.get('id')),
+                'workOrderId': int(row.get('work_order_id')),
+                'orderNo': row.get('order_no'),
+                'reservationId': row.get('reservation_id'),
+                'inboundAllocationId': row.get('inbound_allocation_id'),
+                'materialId': row.get('material_id'),
+                'materialNo': row.get('material_no'),
+                'materialName': row.get('material_name'),
+                'batchNo': row.get('batch_no'),
+                'actionType': row.get('action_type'),
+                'actionLabel': cls.MATERIAL_ACTION_LABELS.get(str(row.get('action_type') or ''), row.get('action_type')),
+                'quantity': float(row.get('quantity') or 0),
+                'remark': row.get('remark'),
+                'createdAt': row.get('created_at'),
+                'createdBy': row.get('created_by'),
+                'createdByName': row.get('created_by_name'),
+            }
+            for row in rows
+        ]
+
+    @classmethod
+    def _build_work_order_material_action_summary(
+        cls, reservations: list[dict[str, Any]], material_actions: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        totals = {'issue': 0.0, 'return': 0.0, 'supplement': 0.0, 'loss': 0.0}
+        reservation_balances: list[dict[str, Any]] = []
+        action_group: dict[int, list[dict[str, Any]]] = {}
+        for action in material_actions:
+            action_type = str(action.get('actionType') or '')
+            quantity = float(action.get('quantity') or 0)
+            if action_type in totals:
+                totals[action_type] += quantity
+            reservation_id = action.get('reservationId')
+            if reservation_id is None:
+                continue
+            action_group.setdefault(int(reservation_id), []).append(action)
+
+        for reservation in reservations:
+            reservation_id = reservation.get('id')
+            if reservation_id is None:
+                continue
+            rows = action_group.get(int(reservation_id), [])
+            reserved_quantity = float(reservation.get('reservedQuantity') or 0)
+            released_quantity = float(reservation.get('releasedQuantity') or 0)
+            active_reserved_quantity = max(reserved_quantity - released_quantity, 0)
+            issue_quantity = sum(float(item.get('quantity') or 0) for item in rows if item.get('actionType') == 'issue')
+            return_quantity = sum(float(item.get('quantity') or 0) for item in rows if item.get('actionType') == 'return')
+            supplement_quantity = sum(float(item.get('quantity') or 0) for item in rows if item.get('actionType') == 'supplement')
+            loss_quantity = sum(float(item.get('quantity') or 0) for item in rows if item.get('actionType') == 'loss')
+            issued_total = issue_quantity + supplement_quantity
+            issued_balance = max(issued_total - return_quantity - loss_quantity, 0)
+            issue_capacity = max(active_reserved_quantity - issued_total + return_quantity, 0)
+            reservation_balances.append(
+                {
+                    'reservationId': int(reservation_id),
+                    'reservedQuantity': round(active_reserved_quantity, 3),
+                    'issueQuantity': round(issue_quantity, 3),
+                    'returnQuantity': round(return_quantity, 3),
+                    'supplementQuantity': round(supplement_quantity, 3),
+                    'lossQuantity': round(loss_quantity, 3),
+                    'issuedBalance': round(issued_balance, 3),
+                    'issueCapacity': round(issue_capacity, 3),
+                }
+            )
+
+        return {
+            'totals': {key: round(value, 3) for key, value in totals.items()},
+            'reservationBalances': reservation_balances,
+        }
+
+    @classmethod
     async def _get_work_order_allocation_status_summary(
         cls, db: AsyncSession, reservations: list[dict[str, Any]]
     ) -> dict[str, Any]:
@@ -888,6 +1272,55 @@ class WorkOrderService:
         }
 
     @classmethod
+    async def _sync_inbound_allocation_status_from_actions(
+        cls, db: AsyncSession, work_order_id: int, touched_allocation_ids: set[int] | None = None
+    ) -> None:
+        reservations = await cls.get_work_order_material_reservations_services(
+            db,
+            work_order_id,
+            include_released=True,
+        )
+        material_actions = await cls._list_work_order_material_actions(db, work_order_id)
+        action_summary = cls._build_work_order_material_action_summary(reservations, material_actions)
+        balance_map = {
+            int(item.get('reservationId')): item
+            for item in action_summary.get('reservationBalances', [])
+            if item.get('reservationId') is not None
+        }
+        update_ids = touched_allocation_ids or set()
+        for reservation in reservations:
+            allocation_id = reservation.get('inboundAllocationId')
+            reservation_id = reservation.get('id')
+            if allocation_id is None or reservation_id is None:
+                continue
+            allocation_id = int(allocation_id)
+            if touched_allocation_ids and allocation_id not in touched_allocation_ids:
+                continue
+            update_ids.add(allocation_id)
+            balance = balance_map.get(int(reservation_id), {})
+            loss_quantity = float(balance.get('lossQuantity') or 0)
+            issued_balance = float(balance.get('issuedBalance') or 0)
+            next_status = 0
+            if loss_quantity > 0:
+                next_status = 2
+            elif issued_balance > 0:
+                next_status = 1
+            await db.execute(
+                text(
+                    """
+                    UPDATE inbound_allocation
+                    SET status = :status,
+                        updated_at = now()
+                    WHERE id = :allocation_id
+                    """
+                ),
+                {
+                    'allocation_id': allocation_id,
+                    'status': next_status,
+                },
+            )
+
+    @classmethod
     def _build_work_order_execution_nodes(
         cls,
         *,
@@ -895,6 +1328,8 @@ class WorkOrderService:
         reservation_summary: dict[str, Any],
         allocation_summary: dict[str, Any],
         work_reports: list[dict[str, Any]],
+        archive_snapshot: dict[str, Any] | None = None,
+        material_action_summary: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         def latest_report_time(report_type: int) -> datetime | None:
             candidates = [
@@ -967,6 +1402,19 @@ class WorkOrderService:
                 ),
             },
             {
+                'code': 'materialAction',
+                'title': '退补料/损耗',
+                'statusLabel': '已记录' if any(float(material_action_summary.get('totals', {}).get(key) or 0) > 0 for key in ['return', 'supplement', 'loss']) else '未记录',
+                'statusType': 'success' if any(float(material_action_summary.get('totals', {}).get(key) or 0) > 0 for key in ['return', 'supplement', 'loss']) else 'info',
+                'historyCount': len(material_action_summary.get('reservationBalances', []) or []),
+                'eventTime': None,
+                'summary': (
+                    f'退料 {float(material_action_summary.get("totals", {}).get("return") or 0):g}，'
+                    f'补料 {float(material_action_summary.get("totals", {}).get("supplement") or 0):g}，'
+                    f'损耗 {float(material_action_summary.get("totals", {}).get("loss") or 0):g}'
+                ),
+            },
+            {
                 'code': 'start',
                 'title': '开工',
                 'statusLabel': '已开工' if getattr(work_order, 'actual_start_time', None) else '未开工',
@@ -1027,10 +1475,18 @@ class WorkOrderService:
         work_order: WorkOrder,
         reservation_summary: dict[str, Any],
         allocation_summary: dict[str, Any],
+        archive_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        archive_snapshot = archive_snapshot or {}
+        archive_snapshot = archive_snapshot or {}
+        if archive_snapshot.get('archivedAt'):
+            return {'allowed': False, 'reason': '已归档工单不允许删除'}
         status = int(getattr(work_order, 'status', 0) or 0)
         abnormal_status = int(getattr(work_order, 'abnormal_status', 0) or 0)
         reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
+
+        if archive_snapshot.get('archivedAt'):
+            return {'code': 'archive', 'label': '已归档', 'description': '当前工单已归档冻结，不再允许继续执行普通业务动作。'}
 
         if reschedule_status == 1:
             return {'code': 'abnormal', 'label': '待处理重排', 'description': '当前工单已提交重排申请，等待排产处理。'}
@@ -1055,12 +1511,17 @@ class WorkOrderService:
         work_order: WorkOrder,
         allocation_summary: dict[str, Any],
         delete_policy: dict[str, Any],
+        archive_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        archive_snapshot = archive_snapshot or {}
         status = int(getattr(work_order, 'status', 0) or 0)
         reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
-        can_start = status == 0 and bool(allocation_summary.get('hasIssuedOrConsumed'))
+        is_archived = bool(archive_snapshot.get('archivedAt'))
+        can_start = status == 0 and bool(allocation_summary.get('hasIssuedOrConsumed')) and not is_archived
         start_block_reason = None
-        if status != 0:
+        if is_archived:
+            start_block_reason = '已归档工单不允许继续执行'
+        if status != 0 and not is_archived:
             start_block_reason = '只有待开工工单允许开工'
         elif not allocation_summary.get('hasIssuedOrConsumed'):
             start_block_reason = '当前未形成领料记录，第一阶段默认不允许直接开工'
@@ -1068,18 +1529,20 @@ class WorkOrderService:
         return {
             'canStart': can_start,
             'startBlockReason': start_block_reason,
-            'canFinish': status == 1,
+            'canFinish': status == 1 and not is_archived,
             'finishBlockReason': None if status == 1 else '只有进行中的工单允许完工',
-            'canQuality': status == 5,
+            'canQuality': status == 5 and not is_archived,
             'qualityBlockReason': None if status == 5 else '只有待质检工单允许录入质检',
-            'canReschedule': status not in [3, 4] and reschedule_status == 0,
+            'canReschedule': status not in [3, 4] and reschedule_status == 0 and not is_archived,
             'rescheduleBlockReason': '当前工单已提交重排申请' if reschedule_status > 0 else (
                 None if status not in [3, 4] else '已完成或已关闭工单不支持再次提交重排'
             ),
-            'canCreateRepair': status != 2,
+            'canCreateRepair': status != 2 and not is_archived,
             'repairBlockReason': None if status != 2 else '暂停状态工单暂不允许重复发起整修',
-            'canArchive': status == 3,
+            'canArchive': status == 3 and not is_archived,
             'archiveBlockReason': None if status == 3 else '只有已完成工单才会进入可归档状态',
+            'canMaterialAction': status not in [4] and not is_archived,
+            'materialActionBlockReason': None if status not in [4] and not is_archived else ('已归档工单不允许继续执行' if is_archived else '已关闭工单不支持继续记录物料动作'),
             'canDelete': bool(delete_policy.get('allowed')),
             'deleteBlockReason': delete_policy.get('reason'),
         }
@@ -1132,7 +1595,7 @@ class WorkOrderService:
 
     @classmethod
     def _evaluate_work_order_delete_policy(
-        cls, work_order: WorkOrder, allocation_summary: dict[str, Any]
+        cls, work_order: WorkOrder, allocation_summary: dict[str, Any], archive_snapshot: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         status = int(getattr(work_order, 'status', 0) or 0)
         if status != 0:
@@ -1189,6 +1652,234 @@ class WorkOrderService:
         if float(getattr(work_order, 'qualified_quantity', 0) or 0) > 0 or float(getattr(work_order, 'unqualified_quantity', 0) or 0) > 0:
             return 'success'
         return 'info'
+
+    @classmethod
+    def _build_work_order_execution_nodes(
+        cls,
+        *,
+        work_order: WorkOrder,
+        reservation_summary: dict[str, Any],
+        allocation_summary: dict[str, Any],
+        work_reports: list[dict[str, Any]],
+        archive_snapshot: dict[str, Any] | None = None,
+        material_action_summary: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        archive_snapshot = archive_snapshot or {}
+        material_action_summary = material_action_summary or {'totals': {}, 'reservationBalances': []}
+
+        def latest_report_time(report_type: int) -> datetime | None:
+            candidates = [
+                item.get('createdAt') or item.get('endTime') or item.get('startTime')
+                for item in work_reports
+                if int(item.get('reportType') or 0) == report_type
+            ]
+            return max(candidates) if candidates else None
+
+        def count_report(report_type: int) -> int:
+            return len([item for item in work_reports if int(item.get('reportType') or 0) == report_type])
+
+        abnormal_status = int(getattr(work_order, 'abnormal_status', 0) or 0)
+        reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
+        if reschedule_status == 1:
+            abnormal_label, abnormal_type, abnormal_summary = '待处理重排', 'warning', '已提交重排申请，等待排产处理'
+        elif reschedule_status == 2:
+            abnormal_label, abnormal_type, abnormal_summary = '已重排', 'info', '该工单已进入重排流程'
+        elif abnormal_status == 1 and getattr(work_order, 'repair_order_id', None):
+            abnormal_label, abnormal_type, abnormal_summary = '整修处理中', 'danger', f'关联整修单 {getattr(work_order, "repair_order_no", "") or "-"}'
+        elif abnormal_status == 1:
+            abnormal_label, abnormal_type, abnormal_summary = '异常处理中', 'danger', '当前工单存在未闭环异常'
+        else:
+            abnormal_label, abnormal_type, abnormal_summary = '正常', 'success', '当前未发现异常或重排阻塞'
+
+        is_archived = bool(archive_snapshot.get('archivedAt'))
+        archive_ready = int(getattr(work_order, 'status', 0) or 0) == 3
+        archive_label = '已归档' if is_archived else ('可归档' if archive_ready else '未归档')
+        archive_type = 'success' if is_archived or archive_ready else 'info'
+        action_totals = material_action_summary.get('totals', {})
+        has_material_action = any(float(action_totals.get(key) or 0) > 0 for key in ['return', 'supplement', 'loss'])
+
+        return [
+            {
+                'code': 'info',
+                'title': '工单信息',
+                'statusLabel': cls._format_execution_status(int(getattr(work_order, 'status', 0) or 0)),
+                'statusType': 'primary',
+                'historyCount': 1,
+                'eventTime': getattr(work_order, 'updated_at', None) or getattr(work_order, 'created_at', None),
+                'summary': '展示工单基础信息、计划信息和执行主状态',
+            },
+            {
+                'code': 'reservation',
+                'title': '物料预占',
+                'statusLabel': reservation_summary.get('statusLabel'),
+                'statusType': reservation_summary.get('statusType'),
+                'historyCount': int(reservation_summary.get('totalCount') or 0),
+                'eventTime': reservation_summary.get('latestTime'),
+                'summary': f'活动 {reservation_summary.get("activeCount", 0)} 条，已释放 {reservation_summary.get("releasedCount", 0)} 条',
+            },
+            {
+                'code': 'issue',
+                'title': '领料/出库',
+                'statusLabel': cls._format_issue_status_label(allocation_summary),
+                'statusType': cls._format_issue_status_type(allocation_summary),
+                'historyCount': int(allocation_summary.get('allocationCount') or 0),
+                'eventTime': allocation_summary.get('latestTime'),
+                'summary': (
+                    f'已分配 {allocation_summary.get("allocatedCount", 0)}，'
+                    f'已领料 {allocation_summary.get("issuedCount", 0)}，'
+                    f'已消耗 {allocation_summary.get("consumedCount", 0)}'
+                ),
+            },
+            {
+                'code': 'materialAction',
+                'title': '退补料/损耗',
+                'statusLabel': '已记录' if has_material_action else '未记录',
+                'statusType': 'success' if has_material_action else 'info',
+                'historyCount': len(material_action_summary.get('reservationBalances', []) or []),
+                'eventTime': None,
+                'summary': (
+                    f'退料 {float(action_totals.get("return") or 0):g}，'
+                    f'补料 {float(action_totals.get("supplement") or 0):g}，'
+                    f'损耗 {float(action_totals.get("loss") or 0):g}'
+                ),
+            },
+            {
+                'code': 'start',
+                'title': '开工',
+                'statusLabel': '已开工' if getattr(work_order, 'actual_start_time', None) else '未开工',
+                'statusType': 'success' if getattr(work_order, 'actual_start_time', None) else 'info',
+                'historyCount': count_report(1),
+                'eventTime': latest_report_time(1) or getattr(work_order, 'actual_start_time', None),
+                'summary': '开工后工单进入进行中',
+            },
+            {
+                'code': 'finish',
+                'title': '完工',
+                'statusLabel': '待完工' if int(getattr(work_order, 'status', 0) or 0) in [0, 1] else '已完工登记',
+                'statusType': 'success' if count_report(3) > 0 else 'info',
+                'historyCount': count_report(3),
+                'eventTime': latest_report_time(3) or getattr(work_order, 'actual_end_time', None),
+                'summary': f'累计完工 {float(getattr(work_order, "completed_quantity", 0) or 0):g}',
+            },
+            {
+                'code': 'quality',
+                'title': '质检',
+                'statusLabel': cls._format_quality_status_label(work_order),
+                'statusType': cls._format_quality_status_type(work_order),
+                'historyCount': count_report(5),
+                'eventTime': latest_report_time(5),
+                'summary': (
+                    f'合格 {float(getattr(work_order, "qualified_quantity", 0) or 0):g}，'
+                    f'不合格 {float(getattr(work_order, "unqualified_quantity", 0) or 0):g}'
+                ),
+            },
+            {
+                'code': 'abnormal',
+                'title': '异常/重排',
+                'statusLabel': abnormal_label,
+                'statusType': abnormal_type,
+                'historyCount': 1 if (abnormal_status or reschedule_status) else 0,
+                'eventTime': getattr(work_order, 'reschedule_processed_time', None) or getattr(work_order, 'reschedule_request_time', None) or getattr(work_order, 'updated_at', None),
+                'summary': abnormal_summary,
+            },
+            {
+                'code': 'archive',
+                'title': '归档',
+                'statusLabel': archive_label,
+                'statusType': archive_type,
+                'historyCount': 1 if is_archived else 0,
+                'eventTime': archive_snapshot.get('archivedAt'),
+                'summary': archive_snapshot.get('archiveReason') or ('已归档' if is_archived else '当前尚未归档'),
+            },
+        ]
+
+    @classmethod
+    def _resolve_work_order_execution_current_node(
+        cls,
+        *,
+        work_order: WorkOrder,
+        reservation_summary: dict[str, Any],
+        allocation_summary: dict[str, Any],
+        archive_snapshot: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        archive_snapshot = archive_snapshot or {}
+        status = int(getattr(work_order, 'status', 0) or 0)
+        abnormal_status = int(getattr(work_order, 'abnormal_status', 0) or 0)
+        reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
+
+        if archive_snapshot.get('archivedAt'):
+            return {'code': 'archive', 'label': '已归档', 'description': '当前工单已归档冻结，不再允许继续执行普通业务动作。'}
+        if reschedule_status == 1:
+            return {'code': 'abnormal', 'label': '待处理重排', 'description': '当前工单已提交重排申请，等待排产处理。'}
+        if abnormal_status == 1:
+            return {'code': 'abnormal', 'label': '异常处理中', 'description': '当前工单存在异常或整修处理，请优先完成异常闭环。'}
+        if status == 5:
+            return {'code': 'quality', 'label': '待质检', 'description': '本次完工已登记，下一步需要录入质检结果。'}
+        if status == 3:
+            return {'code': 'archive', 'label': '已完成待归档', 'description': '当前工单业务上已完成，可以进入归档。'}
+        if status == 1:
+            return {'code': 'finish', 'label': '进行中', 'description': '当前工单正在执行，可继续登记完工、异常或重排。'}
+        if allocation_summary.get('hasIssuedOrConsumed'):
+            return {'code': 'start', 'label': '待开工', 'description': '当前已存在领料或消耗迹象，可进入开工处理。'}
+        if int(reservation_summary.get('activeCount') or 0) > 0:
+            return {'code': 'issue', 'label': '待领料', 'description': '当前已有物料预占，但尚未形成领料记录。'}
+        return {'code': 'reservation', 'label': '待预占', 'description': '当前工单尚未形成明确的物料执行闭环。'}
+
+    @classmethod
+    def _build_work_order_execution_action_state(
+        cls,
+        *,
+        work_order: WorkOrder,
+        allocation_summary: dict[str, Any],
+        delete_policy: dict[str, Any],
+        archive_snapshot: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        archive_snapshot = archive_snapshot or {}
+        status = int(getattr(work_order, 'status', 0) or 0)
+        reschedule_status = int(getattr(work_order, 'reschedule_request_status', 0) or 0)
+        is_archived = bool(archive_snapshot.get('archivedAt'))
+        can_start = status == 0 and bool(allocation_summary.get('hasIssuedOrConsumed')) and not is_archived
+        if is_archived:
+            start_block_reason = '已归档工单不允许继续执行'
+        elif status != 0:
+            start_block_reason = '只有待开工工单允许开工'
+        elif not allocation_summary.get('hasIssuedOrConsumed'):
+            start_block_reason = '当前未形成领料记录，第二阶段默认先补物料动作后再开工'
+        else:
+            start_block_reason = None
+
+        return {
+            'canStart': can_start,
+            'startBlockReason': start_block_reason,
+            'canFinish': status == 1 and not is_archived,
+            'finishBlockReason': None if status == 1 and not is_archived else ('已归档工单不允许继续执行' if is_archived else '只有进行中的工单允许完工'),
+            'canQuality': status == 5 and not is_archived,
+            'qualityBlockReason': None if status == 5 and not is_archived else ('已归档工单不允许继续执行' if is_archived else '只有待质检工单允许录入质检'),
+            'canReschedule': status not in [3, 4] and reschedule_status == 0 and not is_archived,
+            'rescheduleBlockReason': '当前工单已提交重排申请' if reschedule_status > 0 else ('已归档工单不允许继续执行' if is_archived else (None if status not in [3, 4] else '已完成或已关闭工单不支持再次提交重排')),
+            'canCreateRepair': status != 2 and not is_archived,
+            'repairBlockReason': None if status != 2 and not is_archived else ('已归档工单不允许继续执行' if is_archived else '暂停状态工单暂不允许重复发起整修'),
+            'canArchive': status == 3 and not is_archived,
+            'archiveBlockReason': '当前工单已归档' if is_archived else (None if status == 3 else '只有已完成工单才允许归档'),
+            'canMaterialAction': status not in [4] and not is_archived,
+            'materialActionBlockReason': None if status not in [4] and not is_archived else ('已归档工单不允许继续执行' if is_archived else '已关闭工单不支持继续记录物料动作'),
+            'canDelete': bool(delete_policy.get('allowed')),
+            'deleteBlockReason': delete_policy.get('reason'),
+        }
+
+    @classmethod
+    def _evaluate_work_order_delete_policy(
+        cls, work_order: WorkOrder, allocation_summary: dict[str, Any], archive_snapshot: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        archive_snapshot = archive_snapshot or {}
+        if archive_snapshot.get('archivedAt'):
+            return {'allowed': False, 'reason': '已归档工单不允许删除'}
+        status = int(getattr(work_order, 'status', 0) or 0)
+        if status != 0:
+            return {'allowed': False, 'reason': '只有待开工工单允许删除'}
+        if allocation_summary.get('hasIssuedOrConsumed'):
+            return {'allowed': False, 'reason': '当前工单已领料或已消耗，不能直接删除'}
+        return {'allowed': True, 'reason': None}
 
     @classmethod
     async def get_work_order_candidate_list_services(
