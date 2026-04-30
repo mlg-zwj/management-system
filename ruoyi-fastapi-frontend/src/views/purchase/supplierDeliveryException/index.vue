@@ -186,7 +186,7 @@ function applyWorkbenchFocus() {
   if (route.query.purchaseOrderNo && !queryParams.value.purchaseOrderNo) {
     queryParams.value.purchaseOrderNo = String(route.query.purchaseOrderNo);
   }
-  ElMessage.info("当前从采购工作台进入，请优先处理异常记录并回到发货执行闭环。");
+  ElMessage.info("当前从采购工作台进入，请优先处理异常记录，再回到到货确认或入库环节继续推进。");
 }
 
 async function submitAction() {

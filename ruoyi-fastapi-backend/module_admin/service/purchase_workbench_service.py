@@ -45,7 +45,7 @@ class PurchaseWorkbenchService:
         'decision': '采购决策',
         'pricing': '定价确认',
         'order': '采购订单',
-        'delivery': '发货处理',
+        'delivery': '发货执行',
         'arrival': '到货确认',
         'inbound': '入库确认',
         'exception': '异常处理',
@@ -394,9 +394,9 @@ class PurchaseWorkbenchService:
     @staticmethod
     def _delivery_status_label(status: str | None) -> tuple[str, str]:
         mapping = {
-            'shipping': ('待到货', 'warning'),
-            'partial_received': ('部分到货', 'primary'),
-            'received': ('已到货', 'success'),
+            'shipping': ('已发货', 'warning'),
+            'partial_received': ('部分收货', 'primary'),
+            'received': ('收货完成', 'success'),
             'cancelled': ('已取消', 'info'),
         }
         return mapping.get(str(status or '').strip(), ('未开始', 'info'))
@@ -923,7 +923,7 @@ class PurchaseWorkbenchService:
                 cls._build_overview_history_item(
                     item_id=f"delivery-{row.get('delivery_id')}",
                     record_no=row.get('delivery_no') or f"发货#{row.get('delivery_id')}",
-                    status_label='已发货' if str(row.get('status') or '') == 'received' else '发货中',
+                    status_label=cls._delivery_status_label(str(row.get('status') or ''))[0],
                     event_time=row.get('delivery_time') or row.get('created_at'),
                     summary=row.get('purchase_order_no'),
                     path='/purchase/arrival-confirm',
@@ -1034,7 +1034,10 @@ class PurchaseWorkbenchService:
             request_id=int(request_id),
             group_count=len(persisted_groups),
             groups=[
-                PurchaseDecisionSubmitGroupModel(group_id=int(item.id), group_no=str(item.group_no))
+                PurchaseDecisionSubmitGroupModel(
+                    group_id=int(item['id']) if isinstance(item, dict) else int(item.id),
+                    group_no=str(item['group_no']) if isinstance(item, dict) else str(item.group_no),
+                )
                 for item in persisted_groups
             ],
         )
@@ -1194,13 +1197,13 @@ class PurchaseWorkbenchService:
                 code='pending_arrival',
                 title='待到货确认',
                 count=len(arrival_rows),
-                description='供应商已发货、仍在途或部分处理中的发货单',
+                description='供应商已发货、待到货确认或部分到货确认的发货单',
                 path='/purchase/arrival-confirm',
                 query={'focus': 'arrival'},
             ),
             PurchaseWorkbenchMetricModel(
                 code='open_exception',
-                title='异常/退回待处理',
+                title='待跟进异常记录',
                 count=len(exception_rows),
                 description='尚未关闭的发货异常或退回记录',
                 path='/purchase/supplierDeliveryException',

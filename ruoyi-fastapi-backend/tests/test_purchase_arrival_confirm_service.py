@@ -71,6 +71,42 @@ from module_admin.service.purchase_supplier_delivery_service import PurchaseSupp
 
 
 class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_arrival_detail_exposes_logistics_and_exception_summary(self):
+        db = SimpleNamespace()
+        delivery = SimpleNamespace(
+            id=1,
+            delivery_no='PSD202604290001',
+            purchase_order_no='PO20260429001',
+            partner_name='供应商A',
+            logistics_no='SF123456',
+            delivery_time=datetime(2026, 4, 29, 9, 30),
+            expected_arrival_time=datetime(2026, 4, 30, 13, 0),
+            delivery_qty=10,
+            arrival_confirmed_qty=8,
+            arrival_exception_qty=2,
+            received_qty=3,
+            return_qty=1,
+            status='shipping',
+            detail_list=[],
+            exception_list=[SimpleNamespace(id=9001), SimpleNamespace(id=9002)],
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierArrivalConfirmDao.ensure_schema',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierDeliveryService.get_delivery_detail_services',
+                AsyncMock(return_value=delivery),
+            ),
+        ):
+            result = await PurchaseArrivalConfirmService.get_arrival_delivery_detail_services(db, 1)
+
+        self.assertEqual(result.logistics_no, 'SF123456')
+        self.assertEqual(result.exception_count, 2)
+        self.assertEqual(result.pending_inbound_qty, 4)
+
     async def test_confirm_arrival_updates_delivery_arrival_fields(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         delivery = SimpleNamespace(

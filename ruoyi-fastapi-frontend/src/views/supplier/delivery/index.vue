@@ -6,9 +6,9 @@
       </el-form-item>
       <el-form-item label="状态" prop="status">
         <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 160px">
-          <el-option label="待处理" value="shipping" />
-          <el-option label="部分处理" value="partial_received" />
-          <el-option label="全部处理" value="received" />
+          <el-option label="已发货" value="shipping" />
+          <el-option label="部分收货" value="partial_received" />
+          <el-option label="收货完成" value="received" />
           <el-option label="已取消" value="cancelled" />
         </el-select>
       </el-form-item>
@@ -40,10 +40,10 @@
       </el-table-column>
       <el-table-column label="状态" align="center" prop="status" width="110">
         <template #default="scope">
-          <el-tag v-if="scope.row.status === 'received'" type="success">全部处理</el-tag>
-          <el-tag v-else-if="scope.row.status === 'partial_received'" type="warning">部分处理</el-tag>
+          <el-tag v-if="scope.row.status === 'received'" type="success">收货完成</el-tag>
+          <el-tag v-else-if="scope.row.status === 'partial_received'" type="warning">部分收货</el-tag>
           <el-tag v-else-if="scope.row.status === 'cancelled'" type="info">已取消</el-tag>
-          <el-tag v-else type="primary">待处理</el-tag>
+          <el-tag v-else type="primary">已发货</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" align="center" width="180">
@@ -90,7 +90,7 @@
         <el-table-column label="发货数量" prop="deliveryQty" width="100" />
         <el-table-column label="已入库" prop="receivedQty" width="100" />
         <el-table-column label="已退回" prop="returnQty" width="100" />
-        <el-table-column label="待处理" prop="pendingQty" width="100" />
+        <el-table-column label="待收货" prop="pendingQty" width="100" />
       </el-table>
       <div v-if="historyExceptionList.length" class="detail-section-title">退回/异常记录</div>
       <el-table v-if="historyExceptionList.length" :data="historyExceptionList" border style="margin-top: 12px">

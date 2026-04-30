@@ -120,7 +120,7 @@ const NODE_COLUMNS = [
   { code: "decision", title: "采购决策" },
   { code: "pricing", title: "定价确认" },
   { code: "order", title: "采购订单" },
-  { code: "delivery", title: "发货处理" },
+  { code: "delivery", title: "发货执行" },
   { code: "arrival", title: "到货确认" },
   { code: "inbound", title: "入库确认" },
   { code: "exception", title: "异常处理" },

@@ -2,7 +2,7 @@ BEGIN;
 
 -- 第5版阶段六：菜单与页面口径统一
 -- 目标：
--- 1. 让采购管理菜单更贴近“工作台 -> 申请 -> 拆单分组 -> 决策 -> 订单执行 -> 发货处理 -> 到货确认 -> 异常处理”
+-- 1. 让采购管理菜单更贴近“工作台 -> 申请 -> 拆单分组 -> 决策 -> 订单执行 -> 发货执行 -> 到货确认 -> 异常处理”
 -- 2. 保留既有页面与权限，不做大规模权限重构
 -- 3. 入库确认仍归属仓储管理，不在采购管理下重复挂载
 -- 4. 采购视图作为辅助页保留路由，不挂一级菜单
@@ -37,7 +37,7 @@ SET menu_name = '发货处理',
     order_num = 6,
     update_by = 'phase6_navigation',
     update_time = now(),
-    remark = '发货处理'
+    remark = '旧发货处理入口'
 WHERE component = 'purchase/supplierDelivery/index';
 
 UPDATE sys_menu

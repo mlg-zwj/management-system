@@ -65,6 +65,9 @@ from module_admin.service.purchase_workbench_service import PurchaseWorkbenchSer
 
 
 class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_delivery_node_title_uses_execution_wording(self):
+        self.assertEqual(PurchaseWorkbenchService.OVERVIEW_NODE_TITLES['delivery'], '发货执行')
+
     async def test_list_mold_overview_rows_builds_node_statuses(self):
         db = SimpleNamespace()
         detail_rows = [
@@ -381,6 +384,52 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(persisted_groups), 1)
         self.assertEqual({detail['request_detail_id'] for detail in persisted_groups[0]['details']}, {11, 12})
 
+    async def test_confirm_split_workbench_accepts_snapshot_groups_after_persist(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 11,
+                'request_id': 100,
+                'request_no': 'PR100',
+                'quantity': 8,
+                'supplier_id': 9,
+                'supplier_name': '供应商A',
+                'supplier_confirmed_flag': 1,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'MAT-1',
+                'material_name': '材料1',
+                'specification': '10x10',
+                'part_name': '零件1',
+                'expected_date': None,
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.ensure_schema',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
+                AsyncMock(return_value=[{'id': 1, 'group_no': 'PG20260430001'}]),
+            ),
+        ):
+            result = await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=100,
+                assignments=[],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        self.assertEqual(result.group_count, 1)
+        self.assertEqual(result.groups[0].group_id, 1)
+        self.assertEqual(result.groups[0].group_no, 'PG20260430001')
+
     async def test_workbench_arrival_items_point_to_arrival_confirm_page(self):
         db = SimpleNamespace()
         arrival_rows = [
@@ -408,6 +457,39 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             summary = await PurchaseWorkbenchService.get_summary_services(db)
 
         self.assertEqual(summary.arrivalItems[0].path, '/purchase/arrival-confirm')
+
+    async def test_delivery_history_uses_shipment_wording(self):
+        db = SimpleNamespace()
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch.object(PurchaseWorkbenchService, '_load_order_overview_rows', AsyncMock(return_value=[])),
+            patch.object(
+                PurchaseWorkbenchService,
+                '_load_delivery_overview_rows',
+                AsyncMock(
+                    return_value=[
+                        {
+                            'delivery_id': 300,
+                            'delivery_no': 'DL300',
+                            'status': 'shipping',
+                            'purchase_order_id': 200,
+                            'purchase_order_no': 'PO200',
+                            'mold_id': 5,
+                            'mold_no': 'M-05',
+                            'created_at': None,
+                            'delivery_time': None,
+                            'expected_arrival_time': None,
+                        }
+                    ]
+                ),
+            ),
+            patch.object(PurchaseWorkbenchService, '_load_inbound_overview_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_exception_overview_rows', AsyncMock(return_value=[])),
+        ):
+            history = await PurchaseWorkbenchService.get_mold_node_history_services(db, mold_id=5, node_code='delivery')
+
+        self.assertEqual(history.items[0].statusLabel, '已发货')
 
 
 if __name__ == '__main__':

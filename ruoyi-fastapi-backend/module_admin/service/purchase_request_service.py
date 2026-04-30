@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.vo.purchase_request_vo import (
     PurchaseRequestModel,
@@ -221,6 +222,7 @@ class PurchaseRequestService:
             if detail_ids:
                 await PurchaseRequestDetailService.cleanup_stage4_artifacts_for_details(db, detail_ids)
                 await PurchaseRequestDetailDao.delete_purchase_request_detail_dao(db, detail_ids)
+            await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, request_ids)
             await PurchaseRequestDao.delete_purchase_request_dao(db, request_ids)
             await PurchaseRequestDetailService._sync_bom_purchase_state(db, bom_ids)
             await db.commit()

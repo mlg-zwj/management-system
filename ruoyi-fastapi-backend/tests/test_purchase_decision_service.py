@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from sqlalchemy.exc import MissingGreenlet
 from sqlalchemy.orm import DeclarativeBase
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +105,106 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.group_id, 1)
         self.assertEqual(result.group_status, 'decision_confirmed')
         update_group.assert_awaited_once()
+
+    async def test_confirm_group_decision_keeps_group_no_after_commit_expiration(self):
+        class ExpiringGroup:
+            def __init__(self):
+                self.id = 1
+                self.supplier_id = 9
+                self.supplier_name = '渚涘簲鍟咥'
+                self.group_status = 'pending_delivery_confirm'
+                self._expired = False
+
+            def expire(self):
+                self._expired = True
+
+            @property
+            def group_no(self):
+                if self._expired:
+                    raise MissingGreenlet(
+                        "greenlet_spawn has not been called; can't call await_only() here."
+                    )
+                return 'PG20260429001'
+
+        group = ExpiringGroup()
+
+        async def expire_group_on_commit():
+            group.expire()
+
+        db = SimpleNamespace(commit=AsyncMock(side_effect=expire_group_on_commit), rollback=AsyncMock())
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ),
+        ):
+            result = await PurchaseDecisionService.confirm_group_decision_services(
+                db,
+                group_id=1,
+                payload=PurchaseDecisionConfirmModel(
+                    deliveryRegion='闈掑矝',
+                    deliveryDate=datetime(2026, 5, 1, 8, 0, 0),
+                    pricingMode='fixed_total',
+                    finalConfirmedPrice=1234.5,
+                    pricingRemark='鎸夌粍鎬讳环',
+                ),
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        self.assertEqual(result.group_no, 'PG20260429001')
+        db.commit.assert_awaited_once()
+
+    async def test_create_purchase_order_from_group_rejects_missing_request(self):
+        group = SimpleNamespace(
+            id=19,
+            request_id=48,
+            request_no='PR202604300001',
+            supplier_id=9,
+            supplier_name='渚涘簲鍟咥',
+            mold_id=3,
+            mold_no='M-01',
+            receive_mode='company_warehouse',
+            total_quantity=10,
+            total_amount=100,
+            delivery_date=datetime(2026, 5, 1, 8, 0, 0),
+            final_confirmed_price=1234.5,
+            pricing_remark='鎸夌粍鎬讳环',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(),
+            ) as list_group_details,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(),
+            ) as create_orders,
+        ):
+            with self.assertRaisesRegex(ValueError, '采购申请'):
+                await PurchaseDecisionService.create_purchase_order_from_group_services(
+                    SimpleNamespace(),
+                    group_id=19,
+                    operator_id=7,
+                    operator_name='tester',
+                )
+
+        list_group_details.assert_not_awaited()
+        create_orders.assert_not_awaited()
 
 
 if __name__ == '__main__':

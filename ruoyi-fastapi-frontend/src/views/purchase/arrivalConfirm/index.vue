@@ -92,8 +92,36 @@
               <span class="summary-item__value">{{ detail.deliveryQty }}</span>
             </div>
             <div class="summary-item">
+              <span class="summary-item__label">物流单号</span>
+              <span class="summary-item__value">{{ detail.logisticsNo || "-" }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">发货时间</span>
+              <span class="summary-item__value">{{ parseTime(detail.deliveryTime, "{y}-{m}-{d} {h}:{i}") || "-" }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">预计到货</span>
+              <span class="summary-item__value">{{ parseTime(detail.expectedArrivalTime, "{y}-{m}-{d} {h}:{i}") || "-" }}</span>
+            </div>
+            <div class="summary-item">
               <span class="summary-item__label">到货状态</span>
               <span class="summary-item__value">{{ detail.arrivalStatusLabel }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">已入库</span>
+              <span class="summary-item__value">{{ detail.receivedQty }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">已退回</span>
+              <span class="summary-item__value">{{ detail.returnQty }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">待入库</span>
+              <span class="summary-item__value">{{ detail.pendingInboundQty }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-item__label">异常记录数</span>
+              <span class="summary-item__value">{{ detail.exceptionCount }}</span>
             </div>
           </section>
 
@@ -112,6 +140,9 @@
             <el-table-column prop="arrivalConfirmedQty" label="累计到货" width="100" />
             <el-table-column prop="arrivalExceptionQty" label="累计异常" width="100" />
             <el-table-column prop="pendingArrivalQty" label="待确认" width="100" />
+            <el-table-column prop="receivedQty" label="已入库" width="100" />
+            <el-table-column prop="returnQty" label="已退回" width="100" />
+            <el-table-column prop="pendingInboundQty" label="待入库" width="100" />
             <el-table-column label="本次到货" width="120">
               <template #default="{ row }">
                 <el-input-number v-model="row.confirmedArrivalQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" style="width: 100%" />
@@ -211,15 +242,19 @@ function normalizeDetail(source = {}) {
     deliveryNo: source.deliveryNo ?? source.delivery_no ?? "",
     purchaseOrderNo: source.purchaseOrderNo ?? source.purchase_order_no ?? "",
     partnerName: source.partnerName ?? source.partner_name ?? "",
+    logisticsNo: source.logisticsNo ?? source.logistics_no ?? "",
     deliveryTime: source.deliveryTime ?? source.delivery_time,
     expectedArrivalTime: source.expectedArrivalTime ?? source.expected_arrival_time,
     deliveryQty: Number(source.deliveryQty ?? source.delivery_qty ?? 0),
     arrivalConfirmedQty: Number(source.arrivalConfirmedQty ?? source.arrival_confirmed_qty ?? 0),
     arrivalExceptionQty: Number(source.arrivalExceptionQty ?? source.arrival_exception_qty ?? 0),
     pendingArrivalQty: Number(source.pendingArrivalQty ?? source.pending_arrival_qty ?? 0),
+    receivedQty: Number(source.receivedQty ?? source.received_qty ?? 0),
+    returnQty: Number(source.returnQty ?? source.return_qty ?? 0),
     pendingInboundQty: Number(source.pendingInboundQty ?? source.pending_inbound_qty ?? 0),
     arrivalStatus: source.arrivalStatus ?? source.arrival_status ?? "pending_arrival_confirm",
     arrivalStatusLabel: source.arrivalStatusLabel ?? source.arrival_status_label ?? "待到货确认",
+    exceptionCount: Number(source.exceptionCount ?? source.exception_count ?? 0),
     details: (source.details || []).map(item => ({
       deliveryDetailId: Number(item.id || 0),
       purchaseOrderNo: item.purchaseOrderNo ?? item.purchase_order_no ?? "",
