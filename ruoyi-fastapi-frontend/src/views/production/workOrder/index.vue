@@ -1081,9 +1081,7 @@ const data = reactive({
     qualifiedQuantity: [{ validator: validateQualifiedQuantity, trigger: ['blur', 'change'] }],
     unqualifiedQuantity: [{ validator: validateUnqualifiedQuantity, trigger: ['blur', 'change'] }]
   },
-  rescheduleRules: {
-    requestReason: [{ required: true, message: '申请原因不能为空', trigger: 'blur' }]
-  },
+  rescheduleRules: {},
 })
 
 const { queryParams, candidateQuery, form, reportForm, rescheduleForm, rules, reportRules, rescheduleRules } = toRefs(data)

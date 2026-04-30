@@ -66,6 +66,11 @@ class WorkOrderService:
         'steel_requirement': '钢料需求',
     }
 
+    @staticmethod
+    def _normalize_reschedule_reason(value: str | None) -> str | None:
+        normalized = str(value or '').strip()
+        return normalized or None
+
     @classmethod
     async def get_work_order_list_services(
         cls, db: AsyncSession, query_object: WorkOrderPageQueryModel, is_page: bool = False
@@ -3022,6 +3027,7 @@ class WorkOrderService:
         active_related_orders = [item for item in related_orders if int(item.status or 0) not in [3, 4]]
         target_orders = active_related_orders or [work_order]
         request_time = datetime.now()
+        request_reason = cls._normalize_reschedule_reason(request_model.request_reason)
         for related_order in target_orders:
             await WorkOrderDao.edit_work_order_dao(
                 db,
@@ -3030,7 +3036,7 @@ class WorkOrderService:
                     'status': 4,
                     'abnormal_status': 4,
                     'reschedule_request_status': 1,
-                    'reschedule_request_reason': request_model.request_reason,
+                    'reschedule_request_reason': request_reason,
                     'reschedule_request_time': request_time,
                     'updated_by': operator_id,
                 },
@@ -3038,11 +3044,76 @@ class WorkOrderService:
         await cls._create_system_notice(
             db,
             title=f'工单重排申请-{work_order.order_no}',
-            content=f'工单 {work_order.order_no} 已提交重排申请，原因：{request_model.request_reason}',
+            content=f'工单 {work_order.order_no} 已提交重排申请，原因：{request_reason or "未填写原因"}',
             create_by=str(operator_id or 'system'),
             remark='通知排产组处理',
         )
         await db.commit()
+
+    @classmethod
+    async def auto_reschedule_work_order_services(
+        cls,
+        db: AsyncSession,
+        order_id: int,
+        request_reason: str | None = None,
+        operator_id: int | None = None,
+    ) -> dict:
+        work_order = await WorkOrderDao.get_work_order_by_id(db, order_id)
+        if not work_order or work_order.is_deleted == 1:
+            raise ServiceException(message='工单不存在')
+
+        source_order_id = work_order.id
+        source_order_no = work_order.order_no
+        remaining_quantity = cls._get_pending_reschedule_quantity(work_order)
+        if remaining_quantity <= 0:
+            raise ServiceException(message='当前工单已无待补数量，不能重排')
+
+        related_orders = await WorkOrderDao.get_work_order_list_by_order_no(db, str(work_order.order_no or ''))
+        active_related_orders = [item for item in related_orders if int(item.status or 0) not in [3, 4]]
+        target_orders = active_related_orders or [work_order]
+        target_part_ids = list(
+            dict.fromkeys(
+                int(item.part_id)
+                for item in target_orders
+                if getattr(item, 'part_id', None) not in (None, '')
+            )
+        )
+        if not target_part_ids:
+            raise ServiceException(message='当前工单未关联零件，不能自动重排')
+
+        processed_time = datetime.now()
+        normalized_reason = cls._normalize_reschedule_reason(request_reason)
+        for related_order in target_orders:
+            await WorkOrderDao.edit_work_order_dao(
+                db,
+                {
+                    'id': related_order.id,
+                    'status': 4,
+                    'abnormal_status': 4,
+                    'reschedule_request_status': 2,
+                    'reschedule_request_reason': normalized_reason,
+                    'reschedule_request_time': processed_time,
+                    'reschedule_processed_time': processed_time,
+                    'reschedule_processed_note': '异常上报自动触发重排',
+                    'updated_by': operator_id,
+                },
+            )
+
+        await cls._create_system_notice(
+            db,
+            title=f'工单自动重排-{work_order.order_no}',
+            content=f'工单 {work_order.order_no} 已按异常上报自动重排，原因：{normalized_reason or "未填写原因"}',
+            create_by=str(operator_id or 'system'),
+            remark='异常上报自动重排',
+        )
+        result = await cls.generate_work_order_services(
+            db,
+            GenerateWorkOrderModel(part_ids=target_part_ids),
+            operator_id=operator_id,
+        )
+        result['sourceOrderId'] = source_order_id
+        result['sourceOrderNo'] = source_order_no
+        return result
 
     @classmethod
     async def handle_reschedule_request_services(

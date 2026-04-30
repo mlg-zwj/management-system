@@ -33,6 +33,8 @@ class ProductionExceptionDao:
                 ProductionException.status == query.status if query.status else True,
                 ProductionException.status.in_(('open', 'processing')) if int(query.active_only or 0) else True,
                 or_(
+                    ProductionException.work_id.like(f'%{keyword}%'),
+                    ProductionException.part_id.like(f'%{keyword}%'),
                     ProductionException.affected_resource.like(f'%{keyword}%'),
                     ProductionException.description.like(f'%{keyword}%'),
                     ProductionException.handler.like(f'%{keyword}%'),

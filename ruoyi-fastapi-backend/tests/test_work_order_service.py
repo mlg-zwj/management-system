@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from sqlalchemy.exc import MissingGreenlet
 from sqlalchemy.orm import DeclarativeBase
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -60,7 +61,7 @@ pydantic_validation_stub.Size = _passthrough_validator
 pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
-from module_admin.entity.vo.work_order_vo import GenerateWorkOrderModel
+from module_admin.entity.vo.work_order_vo import GenerateWorkOrderModel, WorkOrderRescheduleRequestModel
 from module_admin.service.work_order_service import WorkOrderService
 
 
@@ -105,7 +106,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch('module_admin.service.work_order_service.BomDao.get_boms_by_part_ids', AsyncMock(return_value=[])),
             patch('module_admin.service.work_order_service.BomDao.get_common_boms_by_mold_ids', AsyncMock(return_value=[])),
             patch(
-                'module_admin.service.work_order_service.WorkOrderService._list_material_requirements_by_part_ids',
+                'module_admin.service.work_order_service.WorkOrderService._list_material_requirements_for_work_order_context',
                 AsyncMock(return_value=[]),
             ),
             patch(
@@ -141,6 +142,139 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved_model.plan_start_time, expected_arrival)
         self.assertEqual(result['generatedWorkOrderCount'], 1)
         db.commit.assert_awaited_once()
+
+    async def test_submit_reschedule_request_allows_empty_reason(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        work_order = SimpleNamespace(
+            id=101,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=1,
+        )
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_order_no',
+                AsyncMock(return_value=[work_order]),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()) as edit_dao,
+            patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
+        ):
+            await WorkOrderService.submit_reschedule_request_services(
+                db,
+                WorkOrderRescheduleRequestModel(order_id=101, request_reason=None),
+                operator_id=7,
+            )
+
+        self.assertIsNone(edit_dao.await_args_list[0].args[1]['reschedule_request_reason'])
+        db.commit.assert_awaited_once()
+
+    async def test_auto_reschedule_closes_source_order_and_regenerates_work_orders(self):
+        work_order = SimpleNamespace(
+            id=101,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=1,
+            part_id=922001,
+        )
+        sibling_order = SimpleNamespace(
+            id=102,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=0,
+            part_id=922002,
+        )
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_order_no',
+                AsyncMock(return_value=[work_order, sibling_order]),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()) as edit_dao,
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService.generate_work_order_services',
+                AsyncMock(return_value={'generatedWorkOrderCount': 2}),
+            ) as generate_service,
+            patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
+        ):
+            result = await WorkOrderService.auto_reschedule_work_order_services(
+                SimpleNamespace(),
+                order_id=101,
+                request_reason='异常上报触发重排',
+                operator_id=7,
+            )
+
+        generated_model = generate_service.await_args.args[1]
+        self.assertEqual(generated_model.part_ids, [922001, 922002])
+        self.assertEqual(edit_dao.await_args_list[0].args[1]['status'], 4)
+        self.assertEqual(edit_dao.await_args_list[0].args[1]['reschedule_request_status'], 2)
+        self.assertEqual(result['generatedWorkOrderCount'], 2)
+
+    async def test_auto_reschedule_keeps_source_order_identifiers_after_nested_commit(self):
+        class ExpiringWorkOrder:
+            def __init__(self):
+                self.is_deleted = 0
+                self.plan_quantity = 10
+                self.qualified_quantity = 2
+                self.status = 1
+                self.part_id = 922001
+                self._expired = False
+
+            def expire(self):
+                self._expired = True
+
+            @property
+            def id(self):
+                if self._expired:
+                    raise MissingGreenlet(
+                        "greenlet_spawn has not been called; can't call await_only() here."
+                    )
+                return 101
+
+            @property
+            def order_no(self):
+                if self._expired:
+                    raise MissingGreenlet(
+                        "greenlet_spawn has not been called; can't call await_only() here."
+                    )
+                return 'WO202604290006'
+
+        work_order = ExpiringWorkOrder()
+
+        async def expire_source_order(*args, **kwargs):
+            work_order.expire()
+            return {'generatedWorkOrderCount': 1}
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_order_no',
+                AsyncMock(return_value=[work_order]),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService.generate_work_order_services',
+                AsyncMock(side_effect=expire_source_order),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
+        ):
+            result = await WorkOrderService.auto_reschedule_work_order_services(
+                SimpleNamespace(),
+                order_id=101,
+                request_reason='异常上报触发重排',
+                operator_id=7,
+            )
+
+        self.assertEqual(result['sourceOrderId'], 101)
+        self.assertEqual(result['sourceOrderNo'], 'WO202604290006')
 
 
 if __name__ == '__main__':
