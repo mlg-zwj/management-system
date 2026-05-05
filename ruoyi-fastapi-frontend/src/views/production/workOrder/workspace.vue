@@ -71,7 +71,7 @@
             ref="candidateTableRef"
             v-loading="candidateLoading"
             :data="candidateTreeRoots"
-            height="100%"
+            :max-height="candidateTableMaxHeight"
             size="small"
             row-key="rowKey"
             lazy
@@ -189,7 +189,7 @@
 
             <el-tabs v-model="detailTab" class="detail-tabs">
               <el-tab-pane label="物料汇总" name="summary">
-                <el-table :data="mergedBomSummaryList" size="small" border max-height="280">
+                <el-table :data="mergedBomSummaryList" size="small" border :max-height="detailTableMaxHeight">
                   <el-table-column label="模具" align="center" prop="moldNo" min-width="110" />
                   <el-table-column label="物料编号" align="center" prop="materialNo" min-width="110" />
                   <el-table-column label="物料名称" align="center" prop="materialName" min-width="130" show-overflow-tooltip />
@@ -216,7 +216,7 @@
               </el-tab-pane>
 
               <el-tab-pane label="物料明细" name="bom">
-                <el-table :data="mergedBomDetailList" size="small" border max-height="280">
+                <el-table :data="mergedBomDetailList" size="small" border :max-height="detailTableMaxHeight">
                   <el-table-column label="模具" align="center" prop="moldNo" min-width="110" />
                   <el-table-column label="零件" align="center" prop="partName" min-width="120" show-overflow-tooltip />
                   <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" show-overflow-tooltip />
@@ -248,7 +248,7 @@
               </el-tab-pane>
 
               <el-tab-pane label="采购在途" name="purchase">
-                <el-table :data="inTransitPurchaseList" size="small" border max-height="280">
+                <el-table :data="inTransitPurchaseList" size="small" border :max-height="detailTableMaxHeight">
                   <el-table-column label="模具" align="center" prop="moldNo" min-width="110" />
                   <el-table-column label="物料名称" align="center" prop="materialName" min-width="130" show-overflow-tooltip />
                   <el-table-column label="缺口" align="center" prop="shortageQuantity" width="90">
@@ -280,7 +280,7 @@
               </el-tab-pane>
 
               <el-tab-pane label="最近入库" name="inbound">
-                <el-table :data="recentInboundPreview" size="small" border max-height="280">
+                <el-table :data="recentInboundPreview" size="small" border :max-height="detailTableMaxHeight">
                   <el-table-column label="模具" align="center" prop="moldNo" min-width="110" />
                   <el-table-column label="入库单号" align="center" prop="inboundNo" min-width="130" />
                   <el-table-column label="订单号" align="center" prop="orderNo" min-width="120" />
@@ -346,6 +346,8 @@ const detailWorkspacePayloadCache = new Map()
 const detailInboundCache = new Map()
 const candidateTreeChildrenCache = new Map()
 const candidateExpandedRowKeys = ref([])
+const candidateTableMaxHeight = computed(() => 635)
+const detailTableMaxHeight = computed(() => 170)
 
 function buildRouteCandidateQuery() {
   return {
@@ -1790,6 +1792,7 @@ onActivated(async () => {
   min-height: 0;
   align-items: stretch;
   overflow: hidden;
+  height: 100%;
 }
 
 .workspace-primary-col,
@@ -1797,10 +1800,15 @@ onActivated(async () => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
+  height: 100%;
 }
 
 .workspace-primary-panel {
   flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  max-height: 100%;
 }
 
 .workspace-primary-panel :deep(.el-card__body) {
@@ -1808,12 +1816,20 @@ onActivated(async () => {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  height: 100%;
   overflow: hidden;
 }
 
-.workspace-primary-panel :deep(.el-table) {
+.workspace-candidate-table-wrap {
   flex: 1;
   min-height: 0;
+  overflow: auto;
+}
+
+.workspace-primary-panel :deep(.el-table) {
+  flex: none;
+  min-height: 0;
+  height: 100% !important;
   background-color: #fff !important;
 }
 
@@ -1892,6 +1908,7 @@ onActivated(async () => {
 .focus-panel {
   flex: 0 0 auto;
   margin-bottom: 0;
+  overflow: hidden;
 }
 
 .focus-panel :deep(.focus-descriptions .el-descriptions__cell) {
@@ -1925,6 +1942,7 @@ onActivated(async () => {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .detail-panel :deep(.el-card__body) {

@@ -442,6 +442,7 @@ const importProgressTimer = ref(null);
 const importProgressAnimationTimer = ref(null);
 const importProgressData = ref(newImportProgress());
 const importProgressDisplayPercent = ref(0);
+const activeImportTaskId = ref("");
 const IMPORT_TASK_STORAGE_KEY = "system:mold:active-import-task";
 
 const statusOptions = [
@@ -1037,7 +1038,7 @@ function isImportTaskFinished(status) {
 function importProgressStatusLabel(status) {
   return {
     part_enriching: "零件补齐中",
-    requirement_syncing: "共料同步中",
+    requirement_syncing: "钢料同步中",
     completed: "导入完成",
     partial_failed: "部分失败",
     failed: "导入失败",
@@ -1131,6 +1132,9 @@ function importStatusTag(status) {
 async function pollImportProgress(taskId) {
   try {
     const response = await getMoldImportTask(taskId);
+    if (String(taskId || "") !== activeImportTaskId.value) {
+      return;
+    }
     importProgressData.value = normalizeImportProgressTask(response?.data || newImportProgress());
     persistActiveImportTask(importProgressData.value);
     await getList({ silent: true });
@@ -1143,9 +1147,15 @@ async function pollImportProgress(taskId) {
     }
     const pollInterval = getImportProgressPollInterval(importProgressData.value);
     importProgressTimer.value = setTimeout(() => {
+      if (String(taskId || "") !== activeImportTaskId.value) {
+        return;
+      }
       pollImportProgress(taskId);
     }, pollInterval);
   } catch (error) {
+    if (String(taskId || "") !== activeImportTaskId.value) {
+      return;
+    }
     clearImportProgressTimer();
     ElMessage.error(`获取导入进度失败：${error.message || "未知错误"}`);
   }
@@ -1153,6 +1163,7 @@ async function pollImportProgress(taskId) {
 
 function startImportProgressPolling(taskId) {
   clearImportProgressTimer();
+  activeImportTaskId.value = String(taskId || "");
   importProgressOpen.value = true;
   pollImportProgress(taskId);
 }

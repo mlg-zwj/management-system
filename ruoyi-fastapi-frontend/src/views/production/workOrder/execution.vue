@@ -14,8 +14,10 @@
 
     <el-card shadow="never" class="summary-card">
       <div class="summary-card__top">
-        <div>
-          <div class="summary-order-no">{{ workOrder.orderNo || '--' }}</div>
+        <div class="summary-main">
+          <div class="summary-title-row">
+            <div class="summary-order-no">{{ workOrder.orderNo || '--' }}</div>
+          </div>
           <div class="summary-meta">
             <span>项目 {{ workOrder.projectNo || '--' }}</span>
             <span>模具 {{ workOrder.moldNo || '--' }}</span>
@@ -23,9 +25,60 @@
             <span>{{ workOrder.partName || '--' }}</span>
           </div>
         </div>
-        <div class="summary-status">
-          <el-tag :type="workOrderStatusTag(workOrder.status)">{{ formatWorkOrderStatus(workOrder.status) }}</el-tag>
-          <el-tag :type="currentNodeTag(currentNode)">{{ currentNode.label || '未定位' }}</el-tag>
+        <div class="summary-top-right">
+          <div class="action-row action-row--summary">
+            <span class="action-row__label">快捷动作</span>
+            <el-tooltip :content="actionState.startBlockReason || '执行开工'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" :disabled="!actionState.canStart" @click="openReportDialog(1)">开工</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.finishBlockReason || '登记完工数量'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" :disabled="!actionState.canFinish" @click="openReportDialog(3)">完工</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.qualityBlockReason || '录入质检结果'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" :disabled="!actionState.canQuality" @click="openReportDialog(5)">质检</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.archiveBlockReason || '归档工单'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" plain :disabled="!actionState.canArchive" @click="openArchiveDialog">归档</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.rescheduleBlockReason || '提交重排申请'" placement="top">
+              <span>
+                <el-button type="warning" plain :disabled="!actionState.canReschedule" @click="openRescheduleDialog">申请重排</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.repairBlockReason || '发起整修单'" placement="top">
+              <span>
+                <el-button type="danger" plain :disabled="!actionState.canCreateRepair" @click="openRepairDialog">发起整修</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('issue')">领料</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('return')">退料</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('supplement')">补料</el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
+              <span>
+                <el-button class="quick-action-btn" plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('loss')">损耗</el-button>
+              </span>
+            </el-tooltip>
+          </div>
         </div>
       </div>
       <div class="summary-card__desc">{{ currentNode.description || '当前暂无可展示的节点说明。' }}</div>
@@ -47,157 +100,107 @@
           <strong>{{ formatQuantity(workOrder.unqualifiedQuantity) }}</strong>
         </div>
         <div class="summary-pill">
-          <span class="summary-pill__label">删除规则</span>
-          <strong>{{ actionState.canDelete ? '允许删除' : '禁止删除' }}</strong>
-          <div class="summary-pill__foot">{{ actionState.deleteBlockReason || '仅待开工且无领料迹象时允许删除' }}</div>
-        </div>
-        <div class="summary-pill">
           <span class="summary-pill__label">归档状态</span>
           <strong>{{ actionState.canArchive ? '可归档' : '未归档' }}</strong>
-          <div class="summary-pill__foot">第一阶段仅提供归档占位说明</div>
         </div>
       </div>
     </el-card>
 
-    <el-card shadow="never" class="action-card">
-      <template #header>
-        <div class="section-title">快捷动作</div>
-      </template>
-      <div class="action-row">
-        <el-tooltip :content="actionState.startBlockReason || '执行开工'" placement="top">
-          <span>
-            <el-button type="primary" :disabled="!actionState.canStart" @click="openReportDialog(1)">开工</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.finishBlockReason || '登记完工数量'" placement="top">
-          <span>
-            <el-button type="warning" :disabled="!actionState.canFinish" @click="openReportDialog(3)">完工</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.qualityBlockReason || '录入质检结果'" placement="top">
-          <span>
-            <el-button type="success" :disabled="!actionState.canQuality" @click="openReportDialog(5)">质检</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.rescheduleBlockReason || '提交重排申请'" placement="top">
-          <span>
-            <el-button type="warning" plain :disabled="!actionState.canReschedule" @click="openRescheduleDialog">重排申请</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.repairBlockReason || '发起整修单'" placement="top">
-          <span>
-            <el-button type="danger" plain :disabled="!actionState.canCreateRepair" @click="openRepairDialog">发起整修</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
-          <span>
-            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('issue')">领料</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
-          <span>
-            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('return')">退料</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
-          <span>
-            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('supplement')">补料</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.materialActionBlockReason || '登记领退补损耗'" placement="top">
-          <span>
-            <el-button plain :disabled="!actionState.canMaterialAction" @click="openMaterialActionDialog('loss')">损耗</el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip :content="actionState.archiveBlockReason || '归档工单'" placement="top">
-          <span>
-            <el-button type="success" plain :disabled="!actionState.canArchive" @click="openArchiveDialog">归档</el-button>
-          </span>
-        </el-tooltip>
-      </div>
-    </el-card>
+    <section class="node-overview">
+      <div class="section-title node-overview__title">节点概览</div>
+      <div class="overview-layout">
+        <section class="overview-panel overview-panel--flow">
+          <div class="overview-panel__head">
+            <div>
+              <div class="overview-panel__title">1. 主流程节点</div>
+              <div class="overview-panel__sub">
+                反映工单从下达到归档的业务推进状态，用于判断当前执行位置和下一步应处理事项。
+              </div>
+            </div>
+            <el-tag class="overview-panel__tag" type="primary" effect="light">当前主线：{{ currentNode.label || '未定位' }}</el-tag>
+          </div>
+          <div class="flow-strip">
+            <div class="flow-strip__line"></div>
+            <div class="flow-strip__list">
+              <article
+                v-for="node in mainFlowNodes"
+                :key="node.key"
+                class="flow-node"
+                :class="[`is-${node.stepState}`]"
+              >
+                <div class="flow-node__head">
+                  <span class="flow-node__step">{{ node.step }}</span>
+                  <span class="flow-node__state" :class="`is-${node.stepState}`">{{ node.badgeLabel }}</span>
+                </div>
+                <div class="flow-node__title-row">
+                  <div class="flow-node__point"></div>
+                  <div class="flow-node__title">{{ node.title }}</div>
+                </div>
+                <div class="flow-node__desc">{{ node.description }}</div>
+              </article>
+            </div>
+          </div>
+        </section>
 
-    <el-card shadow="never" class="node-card">
-      <template #header>
-        <div class="section-title">节点概览</div>
-      </template>
-      <div class="node-grid">
-        <div v-for="node in nodeSummary" :key="node.code" class="node-item">
-          <div class="node-item__head">
-            <span class="node-item__title">{{ node.title }}</span>
-            <el-tag size="small" :type="nodeTag(node.statusType)">{{ node.statusLabel || '--' }}</el-tag>
-          </div>
-          <div class="node-item__summary">{{ node.summary || '--' }}</div>
-          <div class="node-item__foot">
-            <span>历史 {{ node.historyCount || 0 }}</span>
-            <span>{{ formatDateTime(node.eventTime) }}</span>
-          </div>
+        <div class="overview-lower">
+          <section class="overview-panel">
+            <div class="overview-panel__head">
+              <div>
+                <div class="overview-panel__title">2. 辅助物料动作</div>
+                <div class="overview-panel__sub">
+                  记录执行过程中发生的退料、补料、损耗等物料动作，用于追踪实际用料变化。
+                </div>
+              </div>
+              <el-tag class="overview-panel__tag" type="success" effect="light">动作汇总</el-tag>
+            </div>
+            <div class="material-band__grid">
+              <div v-for="item in materialActionCards" :key="item.key" class="material-chip">
+                <div class="material-chip__top">
+                  <span class="material-chip__name">{{ item.name }}</span>
+                  <el-tag size="small" :type="item.tagType" effect="light">{{ item.tagText }}</el-tag>
+                </div>
+                <div class="material-chip__quantity">{{ item.quantity }}</div>
+                <div class="material-chip__desc">{{ item.description }}</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="overview-panel">
+            <div class="overview-panel__head">
+              <div>
+                <div class="overview-panel__title">3. 异常 / 整修 / 重排</div>
+                <div class="overview-panel__sub">
+                  记录执行过程中需要转入异常处理的事项，包括整修处理和重排申请进度。
+                </div>
+              </div>
+              <el-tag class="overview-panel__tag" type="danger" effect="light">异常分支</el-tag>
+            </div>
+            <div class="branch-stack">
+              <article class="branch-card">
+                <div class="branch-card__top">
+                  <div class="branch-card__title">整修</div>
+                  <el-tag size="small" :type="repairBranchTag.type" effect="light">{{ repairBranchTag.text }}</el-tag>
+                </div>
+                <div class="branch-card__desc">
+                  用于处理加工异常、尺寸不符、返修返工等情况，整修完成后再决定继续生产或关闭问题。
+                </div>
+                <div class="branch-card__hint">{{ repairBranchHint }}</div>
+              </article>
+              <article class="branch-card">
+                <div class="branch-card__top">
+                  <div class="branch-card__title">重排</div>
+                  <el-tag size="small" :type="rescheduleBranchTag.type" effect="light">{{ rescheduleBranchTag.text }}</el-tag>
+                </div>
+                <div class="branch-card__desc">
+                  当当前工单无法按原计划继续执行时，可提交重排申请，由排产重新分配后续生产安排。
+                </div>
+                <div class="branch-card__hint">{{ rescheduleBranchHint }}</div>
+              </article>
+            </div>
+          </section>
         </div>
       </div>
-    </el-card>
-
-    <el-row :gutter="16">
-      <el-col :xs="24" :lg="10">
-        <el-card shadow="never" class="detail-card">
-          <template #header>
-            <div class="section-title">工单信息</div>
-          </template>
-          <el-descriptions :column="2" border size="small">
-            <el-descriptions-item label="工单号">{{ formatDisplayValue(workOrder.orderNo) }}</el-descriptions-item>
-            <el-descriptions-item label="项目号">{{ formatDisplayValue(workOrder.projectNo) }}</el-descriptions-item>
-            <el-descriptions-item label="模具号">{{ formatDisplayValue(workOrder.moldNo) }}</el-descriptions-item>
-            <el-descriptions-item label="零件号">{{ formatDisplayValue(workOrder.partNo) }}</el-descriptions-item>
-            <el-descriptions-item label="零件名称">{{ formatDisplayValue(workOrder.partName) }}</el-descriptions-item>
-            <el-descriptions-item label="工艺">{{ formatDisplayValue(workOrder.processName) }}</el-descriptions-item>
-            <el-descriptions-item label="计划开始">{{ formatDateTime(workOrder.planStartTime) }}</el-descriptions-item>
-            <el-descriptions-item label="计划结束">{{ formatDateTime(workOrder.planEndTime) }}</el-descriptions-item>
-            <el-descriptions-item label="实际开始">{{ formatDateTime(workOrder.actualStartTime) }}</el-descriptions-item>
-            <el-descriptions-item label="实际结束">{{ formatDateTime(workOrder.actualEndTime) }}</el-descriptions-item>
-            <el-descriptions-item label="排产单号">{{ formatDisplayValue(workOrder.scheduleNo) }}</el-descriptions-item>
-            <el-descriptions-item label="重排状态">{{ formatRescheduleStatus(workOrder.rescheduleRequestStatus) }}</el-descriptions-item>
-            <el-descriptions-item label="整修单号">{{ formatDisplayValue(workOrder.repairOrderNo) }}</el-descriptions-item>
-            <el-descriptions-item label="备注" :span="2">{{ formatDisplayValue(workOrder.remark) }}</el-descriptions-item>
-          </el-descriptions>
-        </el-card>
-      </el-col>
-
-      <el-col :xs="24" :lg="14">
-        <el-card shadow="never" class="detail-card">
-          <template #header>
-            <div class="section-title">物料执行摘要</div>
-          </template>
-          <div class="summary-grid">
-            <div class="summary-pill">
-              <span class="summary-pill__label">预占记录</span>
-              <strong>{{ reservationSummary.totalCount || 0 }}</strong>
-              <div class="summary-pill__foot">活动 {{ reservationSummary.activeCount || 0 }} / 已释放 {{ reservationSummary.releasedCount || 0 }}</div>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">活动预占量</span>
-              <strong>{{ formatQuantity(reservationSummary.activeQuantity) }}</strong>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">分配批次</span>
-              <strong>{{ allocationSummary.allocationCount || 0 }}</strong>
-              <div class="summary-pill__foot">待领 {{ allocationSummary.allocatedCount || 0 }}</div>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">已领料</span>
-              <strong>{{ allocationSummary.issuedCount || 0 }}</strong>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">已消耗</span>
-              <strong>{{ allocationSummary.consumedCount || 0 }}</strong>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">说明</span>
-              <strong>{{ allocationSummary.hasIssuedOrConsumed ? '已有领料迹象' : '暂无领料记录' }}</strong>
-              <div class="summary-pill__foot">第一阶段仅展示，不提供独立领料处理页</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    </section>
 
     <el-card shadow="never" class="history-card">
       <template #header>
@@ -225,7 +228,6 @@
             </el-table-column>
             <el-table-column label="释放原因" prop="releaseReason" min-width="140" show-overflow-tooltip />
           </el-table>
-          <el-empty v-if="!materialReservations.length" description="当前暂无物料预占记录" :image-size="72" />
         </el-tab-pane>
 
         <el-tab-pane label="报工历史" name="report">
@@ -248,7 +250,6 @@
             </el-table-column>
             <el-table-column label="备注" prop="remark" min-width="160" show-overflow-tooltip />
           </el-table>
-          <el-empty v-if="!workReports.length" description="当前暂无报工历史" :image-size="72" />
         </el-tab-pane>
 
         <el-tab-pane label="异常/重排" name="abnormal">
@@ -263,29 +264,14 @@
         </el-tab-pane>
 
         <el-tab-pane label="物料动作" name="materialAction">
-          <div class="summary-grid material-action-summary">
-            <div class="summary-pill">
-              <span class="summary-pill__label">领料</span>
-              <strong>{{ formatQuantity(materialActionTotals.issue) }}</strong>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">退料</span>
-              <strong>{{ formatQuantity(materialActionTotals.return) }}</strong>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">补料</span>
-              <strong>{{ formatQuantity(materialActionTotals.supplement) }}</strong>
-            </div>
-            <div class="summary-pill">
-              <span class="summary-pill__label">损耗</span>
-              <strong>{{ formatQuantity(materialActionTotals.loss) }}</strong>
-            </div>
-          </div>
           <el-table :data="materialActions" size="small" border>
             <el-table-column label="类型" width="90">
               <template #default="scope">
                 <el-tag :type="materialActionTag(scope.row.actionType)">{{ scope.row.actionLabel || '--' }}</el-tag>
               </template>
+            </el-table-column>
+            <el-table-column label="正式单据" min-width="150">
+              <template #default="scope">{{ scope.row.outboundNo || scope.row.inboundNo || '--' }}</template>
             </el-table-column>
             <el-table-column label="物料编号" prop="materialNo" min-width="110" />
             <el-table-column label="物料名称" prop="materialName" min-width="130" show-overflow-tooltip />
@@ -297,7 +283,6 @@
             </el-table-column>
             <el-table-column label="备注" prop="remark" min-width="160" show-overflow-tooltip />
           </el-table>
-          <el-empty v-if="!materialActions.length" description="当前暂无物料动作记录" :image-size="72" />
         </el-tab-pane>
 
         <el-tab-pane label="归档" name="archive">
@@ -365,7 +350,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="materialActionDialogOpen" :title="materialActionDialogTitle" width="760px" append-to-body>
+    <el-dialog v-model="materialActionDialogOpen" :title="materialActionDialogTitle" width="980px" append-to-body>
       <el-form ref="materialActionFormRef" :model="materialActionForm" :rules="materialActionRules" label-width="90px">
         <el-form-item label="工单号">
           <el-input :model-value="workOrder.orderNo || '--'" disabled />
@@ -375,18 +360,18 @@
         </el-form-item>
       </el-form>
       <el-table :data="materialActionLines" size="small" border>
-        <el-table-column label="物料编号" prop="materialNo" min-width="110" />
-        <el-table-column label="物料名称" prop="materialName" min-width="130" show-overflow-tooltip />
-        <el-table-column label="批次" prop="batchNo" min-width="100" />
-        <el-table-column label="可操作数量" min-width="110">
+        <el-table-column label="物料编号" prop="materialNo" min-width="130" />
+        <el-table-column label="物料名称" prop="materialName" min-width="150" show-overflow-tooltip />
+        <el-table-column label="批次" prop="batchNo" min-width="140" />
+        <el-table-column label="可操作数量" min-width="120">
           <template #default="scope">{{ formatQuantity(scope.row.availableQuantity) }}</template>
         </el-table-column>
-        <el-table-column label="本次数量" min-width="140">
+        <el-table-column label="本次数量" min-width="150">
           <template #default="scope">
             <el-input-number v-model="scope.row.actionQuantity" :min="0" :max="Number(scope.row.availableQuantity || 0)" :precision="3" controls-position="right" style="width: 100%" />
           </template>
         </el-table-column>
-        <el-table-column label="行备注" min-width="150">
+        <el-table-column label="行备注" min-width="180">
           <template #default="scope">
             <el-input v-model="scope.row.remark" />
           </template>
@@ -515,6 +500,168 @@ const workReports = computed(() => executionDetail.value.workReports || [])
 const actionState = computed(() => executionDetail.value.actionState || {})
 const materialActionTotals = computed(() => materialActionSummary.value.totals || { issue: 0, return: 0, supplement: 0, loss: 0 })
 const materialActionLines = ref([])
+const nodeSummaryMap = computed(() => {
+  const entries = Array.isArray(nodeSummary.value) ? nodeSummary.value : []
+  return entries.reduce((map, item) => {
+    map[item?.code] = item || {}
+    return map
+  }, {})
+})
+const mainFlowNodes = computed(() => {
+  const map = nodeSummaryMap.value
+  const activeReservationCount = Number(reservationSummary.value.activeCount || 0)
+  const issueNode = map.issue || {}
+  const startNode = map.start || {}
+  const finishNode = map.finish || {}
+  const qualityNode = map.quality || {}
+  const archiveNode = map.archive || {}
+  const normalizedCurrentLabel = String(currentNode.value?.label || '')
+  const archiveBadge = workOrder.value.archivedAt ? '已归档' : '未归档'
+  const currentKey = workOrder.value.archivedAt
+    ? 'archive'
+    : ['待处理重排', '异常处理中'].includes(normalizedCurrentLabel)
+      ? 'start'
+      : ({
+          待预占: 'reservation',
+          待领料: 'issue',
+          待开工: 'start',
+          进行中: 'start',
+          待质检: 'quality',
+          已完成待归档: 'archive',
+          已归档: 'archive',
+        }[normalizedCurrentLabel] || 'start')
+  const flowItems = [
+    {
+      key: 'reservation',
+      step: 'STEP 01',
+      title: '下工单 / 预占',
+      description: '工单下达后进入备料阶段，已预占的物料会锁定到当前工单，避免被其他需求占用。',
+      done: activeReservationCount > 0 || Number(reservationSummary.value.totalCount || 0) > 0,
+      current: currentKey === 'reservation',
+      statusLabel: (map.reservation || {}).statusLabel || '',
+      doneLabel: activeReservationCount > 0 ? '已预占' : '已下工单',
+      currentLabel: (map.reservation || {}).statusLabel || '待预占',
+      pendingLabel: '待预占',
+    },
+    {
+      key: 'issue',
+      step: 'STEP 02',
+      title: '领料 / 出库',
+      description: '领料出库后，工单进入可投产状态；未形成正式领料记录前，不应直接开工。',
+      done: Number(allocationSummary.value.issuedCount || 0) > 0 || Number(allocationSummary.value.consumedCount || 0) > 0,
+      current: currentKey === 'issue',
+      statusLabel: issueNode.statusLabel || '',
+      doneLabel: Number(allocationSummary.value.consumedCount || 0) > 0 ? '已消耗' : '已领料',
+      currentLabel: issueNode.statusLabel || '待领料',
+      pendingLabel: '待领料',
+    },
+    {
+      key: 'start',
+      step: 'STEP 03',
+      title: '开工 / 进行中',
+      description: '开工后表示现场已开始加工执行，可继续登记物料处理、异常上报、整修或报工。',
+      done: Boolean(workOrder.value.actualStartTime),
+      current: currentKey === 'start',
+      statusLabel: startNode.statusLabel || '',
+      doneLabel: '已开工',
+      currentLabel: normalizedCurrentLabel === '进行中' ? '已开工' : (startNode.statusLabel || '未开工'),
+      pendingLabel: '未开工',
+    },
+    {
+      key: 'finish',
+      step: 'STEP 04',
+      title: '完工',
+      description: '完工表示本次计划加工数量已经报完，但还需要等待质检确认结果后才能进入下一阶段。',
+      done: Number(finishNode.historyCount || 0) > 0 || Number(workOrder.value.completedQuantity || 0) > 0,
+      current: currentKey === 'finish',
+      statusLabel: finishNode.statusLabel || '',
+      doneLabel: '已完工',
+      currentLabel: finishNode.statusLabel || '待完工',
+      pendingLabel: '待完工',
+    },
+    {
+      key: 'quality',
+      step: 'STEP 05',
+      title: '质检',
+      description: '质检用于确认完工数量中的合格品和不合格品，结果会影响归档、整修或后续补做安排。',
+      done: currentNode.value?.code === 'archive' || Number(qualityNode.historyCount || 0) > 0,
+      current: currentKey === 'quality',
+      statusLabel: qualityNode.statusLabel || '',
+      doneLabel: '已质检',
+      currentLabel: qualityNode.statusLabel || '待质检',
+      pendingLabel: '待质检',
+    },
+    {
+      key: 'archive',
+      step: 'STEP 06',
+      title: '归档',
+      description: '归档表示本工单业务闭环完成，归档后执行数据冻结，不再继续记录普通生产动作。',
+      done: Boolean(workOrder.value.archivedAt),
+      current: currentKey === 'archive' && !workOrder.value.archivedAt,
+      statusLabel: archiveNode.statusLabel || '',
+      doneLabel: '已归档',
+      currentLabel: archiveBadge,
+      pendingLabel: '未归档',
+    },
+  ]
+  return flowItems.map((item) => {
+    const stepState = item.current ? 'current' : (item.done ? 'done' : 'pending')
+    const badgeLabel = item.current ? item.currentLabel : (item.done ? item.doneLabel : item.pendingLabel)
+    return {
+      ...item,
+      stepState,
+      badgeLabel,
+    }
+  })
+})
+const materialActionCards = computed(() => ([
+  {
+    key: 'return',
+    name: '退料',
+    quantity: formatQuantity(materialActionTotals.value.return),
+    tagText: materialActionTotals.value.return > 0 ? '已记录' : '未记录',
+    tagType: materialActionTotals.value.return > 0 ? 'info' : 'info',
+    description: '记录多领退回、剩余退回或异常中止后的退库数量。',
+  },
+  {
+    key: 'supplement',
+    name: '补料',
+    quantity: formatQuantity(materialActionTotals.value.supplement),
+    tagText: materialActionTotals.value.supplement > 0 ? '已记录' : '未记录',
+    tagType: materialActionTotals.value.supplement > 0 ? 'primary' : 'info',
+    description: '记录加工追加、设计变更、返工返修带来的追加领料数量。',
+  },
+  {
+    key: 'loss',
+    name: '损耗',
+    quantity: formatQuantity(materialActionTotals.value.loss),
+    tagText: materialActionTotals.value.loss > 0 ? '已记录' : '未记录',
+    tagType: materialActionTotals.value.loss > 0 ? 'danger' : 'info',
+    description: '记录生产过程中产生的非正常耗用、报废或超额消耗数量。',
+  },
+]))
+const repairBranchTag = computed(() => {
+  if (workOrder.value.repairOrderNo) return { text: '已有关联单', type: 'warning' }
+  if (Number(workOrder.value.abnormalStatus || 0) === 1) return { text: '可优先处理', type: 'danger' }
+  return { text: '按需触发', type: 'info' }
+})
+const repairBranchHint = computed(() => {
+  if (workOrder.value.repairOrderNo) return `关联整修单：${workOrder.value.repairOrderNo}`
+  if (Number(workOrder.value.abnormalStatus || 0) === 1) return '当前存在异常，可按需要发起整修处理'
+  return '当前未发起整修'
+})
+const rescheduleBranchTag = computed(() => {
+  const status = Number(workOrder.value.rescheduleRequestStatus || 0)
+  if (status === 1) return { text: '待处理重排', type: 'danger' }
+  if (status === 2) return { text: '已处理', type: 'warning' }
+  return { text: '未触发', type: 'info' }
+})
+const rescheduleBranchHint = computed(() => {
+  const status = Number(workOrder.value.rescheduleRequestStatus || 0)
+  if (status === 1) return '重排申请已提交，等待排产处理'
+  if (status === 2) return '重排申请已处理，请查看新的排产结果'
+  return '当前未提交重排申请'
+})
 const materialReservations = computed(() => {
   const rows = Array.isArray(workOrder.value.materialReservations) ? workOrder.value.materialReservations : []
   return [...rows].sort((a, b) => {
@@ -988,8 +1135,6 @@ loadDetail()
 }
 
 .summary-card,
-.action-card,
-.node-card,
 .detail-card,
 .history-card {
   border-radius: 14px;
@@ -1000,6 +1145,27 @@ loadDetail()
   justify-content: space-between;
   gap: 16px;
   align-items: flex-start;
+}
+
+.summary-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.summary-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.summary-top-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  max-width: 60%;
 }
 
 .summary-order-no {
@@ -1033,35 +1199,41 @@ loadDetail()
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
-  margin-top: 14px;
+  gap: 10px;
+  margin-top: 10px;
 }
 
 .summary-pill {
-  padding: 12px 14px;
+  padding: 8px 12px;
   border: 1px solid #e5e7eb;
   border-radius: 12px;
   background: #fafcff;
+  min-height: 64px;
 }
 
 .summary-pill__label {
   display: block;
   font-size: 12px;
   color: #667085;
-  margin-bottom: 6px;
+  margin-bottom: 2px;
 }
 
 .summary-pill strong {
   display: block;
   color: #111827;
-  font-size: 20px;
+  font-size: 15px;
+  line-height: 1.15;
 }
 
 .summary-pill__foot {
-  margin-top: 6px;
+  margin-top: 4px;
   color: #98a2b3;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .section-title {
@@ -1070,61 +1242,374 @@ loadDetail()
   color: #111827;
 }
 
+.node-overview {
+  display: grid;
+  gap: 12px;
+}
+
+.node-overview__title {
+  padding: 0 2px;
+}
+
 .action-row {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
 }
 
-.node-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
+.action-row--summary {
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.action-row__label {
+  color: #667085;
+  font-size: 12px;
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+:deep(.quick-action-btn.el-button) {
+  color: #2457c5;
+  border-color: #cfe0ff;
+  background: #eaf2ff;
+}
+
+:deep(.quick-action-btn.el-button:hover),
+:deep(.quick-action-btn.el-button:focus) {
+  color: #1f4db2;
+  border-color: #b9d1fb;
+  background: #dceaff;
+}
+
+:deep(.quick-action-btn.el-button.is-plain) {
+  color: #2457c5;
+  border-color: #cfe0ff;
+  background: #f4f8ff;
+}
+
+:deep(.quick-action-btn.el-button.is-disabled),
+:deep(.quick-action-btn.el-button.is-disabled:hover),
+:deep(.quick-action-btn.el-button.is-disabled:focus) {
+  color: #9db0d3;
+  border-color: #e3ebf8;
+  background: #f7faff;
 }
 
 .material-action-summary {
   margin-bottom: 12px;
 }
 
-.node-item {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  background: #fff;
-  padding: 14px;
+.overview-layout {
+  display: grid;
+  gap: 16px;
 }
 
-.node-item__head {
+.overview-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.overview-panel {
+  border: 1px solid #dbe5f3;
+  border-radius: 22px;
+  background: #ffffff;
+  padding: 18px;
+  height: 100%;
+}
+
+.overview-panel--flow {
+  background: #ffffff;
+}
+
+.overview-panel__head {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  align-items: center;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 10px;
 }
 
-.node-item__title {
+.overview-panel__title {
+  font-size: 18px;
   font-weight: 700;
-  color: #111827;
+  color: #10233f;
 }
 
-.node-item__summary {
-  margin-top: 10px;
-  color: #52606d;
+.overview-panel__sub {
+  margin-top: 4px;
+  color: #5b6b86;
   font-size: 13px;
-  min-height: 40px;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
-.node-item__foot {
+.overview-panel__tag {
+  flex-shrink: 0;
+}
+
+.flow-strip {
+  position: relative;
+}
+
+.flow-strip__line {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 67px;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d9e4f5 0%, #cbdaf1 45%, #b7c9e8 100%);
+}
+
+.flow-strip__list {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(200px, 1fr);
+  gap: 14px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+  align-items: stretch;
+}
+
+.flow-node {
+  position: relative;
+  min-height: 164px;
+  border: 1px solid #d8e2f1;
+  border-radius: 20px;
+  background: #ffffff;
+  padding: 10px 16px 6px;
+  height: 100%;
+}
+
+.flow-node__head {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
-  margin-top: 10px;
-  color: #98a2b3;
+  margin-bottom: 10px;
+}
+
+.flow-node__step {
+  color: #6f7f96;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.flow-node__state {
+  padding: 4px 10px;
+  border-radius: 999px;
   font-size: 12px;
+  font-weight: 700;
+  background: #f8fafc;
+  color: #6f7f96;
+}
+
+.flow-node__state.is-done {
+  background: #1f57d6;
+  color: #ffffff;
+}
+
+.flow-node__state.is-current {
+  background: #dceaff;
+  color: #1f57d6;
+}
+
+.flow-node__state.is-pending {
+  background: #f8fafc;
+  color: #94a3b8;
+}
+
+.flow-node__point {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 3px solid #d0d9e8;
+  background: #fff;
+  position: relative;
+  z-index: 2;
+  flex: 0 0 18px;
+}
+
+.flow-node.is-done .flow-node__point {
+  border-color: #1f57d6;
+  background: #1f57d6;
+  box-shadow: 0 0 0 4px rgba(31, 87, 214, 0.12);
+}
+
+.flow-node.is-current .flow-node__point {
+  border-color: #5d8ff0;
+  box-shadow: 0 0 0 5px rgba(93, 143, 240, 0.14);
+}
+
+.flow-node__title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.flow-node__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #10233f;
+}
+
+.flow-node__desc {
+  color: #5b6b86;
+  font-size: 13px;
+  line-height: 1.75;
+  min-height: 0;
+  margin-bottom: 0;
+}
+
+.material-band__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.material-chip {
+  border: 1px solid #dbe5f3;
+  border-radius: 16px;
+  background: #ffffff;
+  padding: 12px;
+}
+
+.material-chip__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.material-chip__name {
+  font-size: 18px;
+  font-weight: 700;
+  color: #10233f;
+  line-height: 1.2;
+}
+
+.material-chip__quantity {
+  margin-top: 8px;
+  font-size: 24px;
+  line-height: 1;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.material-chip__desc {
+  margin-top: 8px;
+  color: #5b6b86;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.material-band__foot {
+  margin-top: 10px;
+  color: #6f7f96;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.branch-stack {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+
+.branch-card {
+  border: 1px solid #dbe5f3;
+  border-radius: 18px;
+  background: #ffffff;
+  padding: 14px 16px;
+}
+
+.branch-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.branch-card__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #10233f;
+  line-height: 1.2;
+}
+
+.branch-card__desc {
+  margin-top: 8px;
+  color: #5b6b86;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.branch-card__hint {
+  margin-top: 10px;
+  color: #2457c5;
+  font-size: 13px;
+  line-height: 1.75;
+  font-weight: 600;
 }
 
 @media (max-width: 992px) {
   .summary-card__top {
     flex-direction: column;
+  }
+
+  .summary-title-row {
+    align-items: flex-start;
+  }
+
+  .summary-top-right {
+    flex-direction: column;
+    align-items: flex-start;
+    max-width: 100%;
+  }
+
+  .action-row--summary {
+    justify-content: flex-start;
+  }
+
+  .overview-lower {
+    grid-template-columns: 1fr;
+  }
+
+  .overview-panel__head {
+    flex-direction: column;
+  }
+
+  .material-band__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .branch-stack {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .overview-panel {
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .flow-strip__line {
+    left: 26px;
+    right: 26px;
+    top: 63px;
+  }
+
+  .flow-strip__list {
+    grid-auto-columns: minmax(240px, 1fr);
   }
 }
 </style>

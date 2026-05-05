@@ -60,7 +60,7 @@ export function processPdf(filename) {
     headers: {
       'Content-Type': 'multipart/form-data'
     },
-    timeout: 240000  // 240秒超时，OCR和LLM处理需要较长时间
+    timeout: 2400000  // 2400秒超时，OCR和LLM处理需要较长时间
   })
 }
 

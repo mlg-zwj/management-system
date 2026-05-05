@@ -66,6 +66,16 @@ from module_admin.service.work_order_service import WorkOrderService
 
 
 class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    class _MockMappingResult:
+        def __init__(self, row):
+            self._row = row
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self._row
+
     def test_evaluate_work_order_delete_policy_blocks_non_pending_status(self):
         work_order = SimpleNamespace(status=3)
 
@@ -130,6 +140,65 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(archived_node['code'], 'archive')
         self.assertEqual(archived_node['label'], '已归档')
+
+    def test_build_requirement_map_from_rows_unifies_shared_group_for_all_parts(self):
+        shared_anchor = SimpleNamespace(
+            id=101,
+            mold_id=2001,
+            part_id=3001,
+            scope_type='shared_group',
+            shared_group_code='DIE-01',
+            board_part_code='DIE-01',
+            material_id=9001,
+            quantity=1,
+        )
+        shared_linked = SimpleNamespace(
+            id=102,
+            mold_id=2001,
+            part_id=3002,
+            scope_type='shared_group',
+            shared_group_code='DIE-01',
+            board_part_code='DIE-01',
+            material_id=9002,
+            quantity=0,
+        )
+
+        result = WorkOrderService._build_requirement_map_from_rows([shared_anchor, shared_linked])
+
+        self.assertEqual([item.id for item in result[3001]], [101])
+        self.assertEqual([item.id for item in result[3002]], [101])
+
+    def test_shared_group_parts_share_same_material_shortage_result(self):
+        shared_anchor = SimpleNamespace(
+            id=101,
+            mold_id=2001,
+            part_id=3001,
+            scope_type='shared_group',
+            shared_group_code='DIE-01',
+            board_part_code='DIE-01',
+            material_id=9001,
+            quantity=1,
+            material_name='Cr12mov',
+        )
+        shared_linked = SimpleNamespace(
+            id=102,
+            mold_id=2001,
+            part_id=3002,
+            scope_type='shared_group',
+            shared_group_code='DIE-01',
+            board_part_code='DIE-01',
+            material_id=9002,
+            quantity=0,
+            material_name='Cr12mov',
+        )
+        requirement_map = WorkOrderService._build_requirement_map_from_rows([shared_anchor, shared_linked])
+
+        left_demands = WorkOrderService._build_material_demands(selected_boms=[], selected_requirements=requirement_map[3001])
+        right_demands = WorkOrderService._build_material_demands(selected_boms=[], selected_requirements=requirement_map[3002])
+
+        self.assertEqual([item['source_id'] for item in left_demands], [101])
+        self.assertEqual([item['source_id'] for item in right_demands], [101])
+        self.assertEqual(left_demands[0]['required_quantity'], right_demands[0]['required_quantity'])
 
     def test_resolve_generated_plan_start_time_uses_part_first_and_normalizes_date(self):
         result = WorkOrderService._resolve_generated_plan_start_time(
@@ -348,6 +417,108 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result['sourceOrderId'], 101)
         self.assertEqual(result['sourceOrderNo'], 'WO202604290006')
+
+    async def test_lock_batch_row_by_reservation_falls_back_to_available_stock_batch(self):
+        db = SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    self._MockMappingResult(None),
+                    self._MockMappingResult(
+                        {
+                            'id': 501,
+                            'batch_no': 'BATCH-001',
+                            'material_id': 120,
+                            'material_no': 'GL000120',
+                            'material_name': '45#',
+                            'specification': '760*715*37',
+                            'unit': 'PCS',
+                            'remaining_quantity': 10,
+                            'unit_price': 0,
+                            'warehouse': '默认仓',
+                            'status': 'available',
+                            'inbound_id': None,
+                            'inbound_no': None,
+                            'inbound_detail_id': None,
+                        }
+                    ),
+                ]
+            )
+        )
+
+        result = await WorkOrderService._lock_batch_row_by_reservation(
+            db,
+            {
+                'id': 9001,
+                'materialId': 120,
+                'allocationSourceType': 'material_stock',
+                'batchNo': None,
+            },
+        )
+
+        self.assertEqual(result['batch_no'], 'BATCH-001')
+        self.assertEqual(db.execute.await_count, 2)
+
+    async def test_submit_material_action_records_resolved_batch_no(self):
+        db = SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+        work_order = SimpleNamespace(id=101, order_no='WO202605050001', is_deleted=0)
+        reservation = {
+            'id': 9001,
+            'inboundAllocationId': None,
+            'materialId': 120,
+            'materialNo': 'GL000120',
+            'materialName': '45#',
+            'batchNo': None,
+            'reservedQuantity': 1,
+            'releasedQuantity': 0,
+        }
+        submit_model = SimpleNamespace(
+            order_id=101,
+            action_type='issue',
+            remark='test',
+            items=[SimpleNamespace(reservation_id=9001, quantity=1, remark=None)],
+        )
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderService._ensure_execution_schema', AsyncMock()),
+            patch('module_admin.service.work_order_service.WorkOrderService._ensure_work_order_material_action_table', AsyncMock()),
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
+            patch('module_admin.service.work_order_service.WorkOrderService._get_work_order_archive_snapshot', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService.get_work_order_material_reservations_services',
+                AsyncMock(return_value=[reservation]),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderService._list_work_order_material_actions', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._lock_batch_row_by_reservation',
+                AsyncMock(
+                    return_value={
+                        'id': 501,
+                        'batch_no': 'BATCH-REAL-001',
+                        'material_id': 120,
+                        'warehouse': '默认仓',
+                    }
+                ),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._create_material_outbound_documents_for_work_order_action',
+                AsyncMock(return_value={9001: {'outboundId': 1, 'outboundNo': 'CK202605050001', 'outboundDetailId': 2}}),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderService._sync_inbound_allocation_status_from_actions', AsyncMock()),
+            patch('module_admin.service.material_inbound_service.MaterialInboundService._refresh_material_stock', AsyncMock()),
+            patch('module_admin.service.work_order_service.BomService.sync_bom_and_mold_material_complete_by_material_ids', AsyncMock()),
+        ):
+            result = await WorkOrderService.submit_work_order_material_action_services(
+                db,
+                submit_model,
+                operator_id=7,
+                operator_name='tester',
+            )
+
+        insert_call = db.execute.await_args_list[0]
+        insert_params = insert_call.args[1]
+        self.assertEqual(insert_params['batch_no'], 'BATCH-REAL-001')
+        self.assertEqual(result['count'], 1)
+        db.commit.assert_awaited_once()
 
 
 if __name__ == '__main__':
