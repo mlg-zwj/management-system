@@ -5,6 +5,7 @@ import {
   getImportProgressPercent,
   getImportProgressPollInterval,
   getImportProgressStageLabel,
+  normalizeImportProgressTask,
 } from "../src/views/system/mold/importProgress.js";
 
 test("shows pending-to-first-part stages before any part is processed", () => {
@@ -15,9 +16,9 @@ test("shows pending-to-first-part stages before any part is processed", () => {
     processedPartCount: 0,
   };
 
-  assert.equal(getImportProgressStageLabel("pending"), "绛夊緟鍚庡彴浠诲姟鍚姩");
-  assert.equal(getImportProgressStageLabel("preparing_workspace"), "鍑嗗瀵煎叆宸ヤ綔鍖?");
-  assert.equal(getImportProgressStageLabel("awaiting_first_part"), "绛夊緟杩涘叆绗竴鏉￠浂浠惰ˉ榻?");
+  assert.equal(getImportProgressStageLabel("pending"), "等待后台任务启动");
+  assert.equal(getImportProgressStageLabel("preparing_workspace"), "准备导入工作区");
+  assert.equal(getImportProgressStageLabel("awaiting_first_part"), "等待进入第一条零件补齐");
 
   assert.equal(getImportProgressPercent({ ...baseTask, currentStage: "pending" }), 1);
   assert.equal(getImportProgressPercent({ ...baseTask, currentStage: "preparing_workspace" }), 3);
@@ -93,4 +94,23 @@ test("uses adaptive polling intervals by stage", () => {
   assert.equal(getImportProgressPollInterval({ currentStage: "part_enriching", status: "part_enriching" }), 500);
   assert.equal(getImportProgressPollInterval({ currentStage: "requirement_syncing", status: "requirement_syncing" }), 1000);
   assert.equal(getImportProgressPollInterval({ currentStage: "completed", status: "completed" }), 0);
+});
+
+test("treats impossible failed state as still enriching", () => {
+  const normalized = normalizeImportProgressTask({
+    taskId: "demo-task",
+    moldNo: "M250238-P7",
+    status: "failed",
+    currentPartNo: "DIE-10",
+    totalJsonFiles: 66,
+    processedPartCount: 3,
+    successPartCount: 3,
+    failedPartCount: 0,
+    errorSummary: "",
+  });
+
+  assert.equal(normalized.status, "part_enriching");
+  assert.equal(normalized.currentStage, "part_enriching");
+  assert.equal(getImportProgressPollInterval(normalized), 500);
+  assert.equal(getImportProgressPercent(normalized), 13.9);
 });

@@ -78,7 +78,37 @@ class WorkOrderService:
     _execution_schema_ready = False
 
     @classmethod
+    async def _ensure_work_order_material_io_schema(cls, db: AsyncSession) -> None:
+        statements = [
+            "ALTER TABLE material_outbound ADD COLUMN IF NOT EXISTS work_order_id BIGINT",
+            "ALTER TABLE material_outbound ADD COLUMN IF NOT EXISTS order_no VARCHAR(50)",
+            "ALTER TABLE material_outbound ADD COLUMN IF NOT EXISTS source_business_type VARCHAR(50)",
+            "ALTER TABLE material_outbound ADD COLUMN IF NOT EXISTS source_business_id BIGINT",
+            "ALTER TABLE material_outbound ADD COLUMN IF NOT EXISTS action_type VARCHAR(30)",
+            "ALTER TABLE material_outbound_detail ADD COLUMN IF NOT EXISTS work_order_id BIGINT",
+            "ALTER TABLE material_outbound_detail ADD COLUMN IF NOT EXISTS reservation_id BIGINT",
+            "ALTER TABLE material_outbound_detail ADD COLUMN IF NOT EXISTS inbound_allocation_id BIGINT",
+            "ALTER TABLE material_outbound_detail ADD COLUMN IF NOT EXISTS source_business_type VARCHAR(50)",
+            "ALTER TABLE material_outbound_detail ADD COLUMN IF NOT EXISTS source_business_id BIGINT",
+            "ALTER TABLE material_inbound ADD COLUMN IF NOT EXISTS work_order_id BIGINT",
+            "ALTER TABLE material_inbound ADD COLUMN IF NOT EXISTS source_business_type VARCHAR(50)",
+            "ALTER TABLE material_inbound ADD COLUMN IF NOT EXISTS source_business_id BIGINT",
+            "ALTER TABLE material_inbound ADD COLUMN IF NOT EXISTS action_type VARCHAR(30)",
+            "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS work_order_id BIGINT",
+            "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS reservation_id BIGINT",
+            "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS inbound_allocation_id BIGINT",
+            "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS source_business_type VARCHAR(50)",
+            "ALTER TABLE material_inbound_detail ADD COLUMN IF NOT EXISTS source_business_id BIGINT",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+
+    @classmethod
     async def _ensure_execution_schema(cls, db: AsyncSession) -> None:
+        from module_admin.service.material_mobile_service import MaterialMobileService
+
+        await MaterialMobileService._ensure_outbound_tables(db)
+        await cls._ensure_work_order_material_io_schema(db)
         if cls._execution_schema_ready:
             return
         statements = [
@@ -100,6 +130,13 @@ class WorkOrderService:
                 action_type VARCHAR(30) NOT NULL,
                 quantity NUMERIC(10, 3) NOT NULL DEFAULT 0,
                 remark TEXT,
+                outbound_id BIGINT,
+                outbound_no VARCHAR(50),
+                outbound_detail_id BIGINT,
+                inbound_id BIGINT,
+                inbound_no VARCHAR(50),
+                inbound_detail_id BIGINT,
+                warehouse VARCHAR(100),
                 created_at TIMESTAMP DEFAULT now(),
                 created_by BIGINT,
                 created_by_name VARCHAR(64)
@@ -111,6 +148,59 @@ class WorkOrderService:
         for statement in statements:
             await db.execute(text(statement))
         cls._execution_schema_ready = True
+
+    @classmethod
+    async def _ensure_work_order_archive_columns(cls, db: AsyncSession) -> None:
+        statements = [
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP",
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archived_by BIGINT",
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archived_by_name VARCHAR(64)",
+            "ALTER TABLE work_order ADD COLUMN IF NOT EXISTS archive_reason TEXT",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+
+    @classmethod
+    async def _ensure_work_order_material_action_table(cls, db: AsyncSession) -> None:
+        statements = [
+            """
+            CREATE TABLE IF NOT EXISTS work_order_material_action (
+                id BIGSERIAL PRIMARY KEY,
+                work_order_id BIGINT NOT NULL,
+                order_no VARCHAR(50),
+                reservation_id BIGINT,
+                inbound_allocation_id BIGINT,
+                material_id BIGINT,
+                material_no VARCHAR(50),
+                material_name VARCHAR(200),
+                batch_no VARCHAR(50),
+                action_type VARCHAR(30) NOT NULL,
+                quantity NUMERIC(10, 3) NOT NULL DEFAULT 0,
+                remark TEXT,
+                outbound_id BIGINT,
+                outbound_no VARCHAR(50),
+                outbound_detail_id BIGINT,
+                inbound_id BIGINT,
+                inbound_no VARCHAR(50),
+                inbound_detail_id BIGINT,
+                warehouse VARCHAR(100),
+                created_at TIMESTAMP DEFAULT now(),
+                created_by BIGINT,
+                created_by_name VARCHAR(64)
+            )
+            """,
+            "ALTER TABLE work_order_material_action ADD COLUMN IF NOT EXISTS outbound_id BIGINT",
+            "ALTER TABLE work_order_material_action ADD COLUMN IF NOT EXISTS outbound_no VARCHAR(50)",
+            "ALTER TABLE work_order_material_action ADD COLUMN IF NOT EXISTS outbound_detail_id BIGINT",
+            "ALTER TABLE work_order_material_action ADD COLUMN IF NOT EXISTS inbound_id BIGINT",
+            "ALTER TABLE work_order_material_action ADD COLUMN IF NOT EXISTS inbound_no VARCHAR(50)",
+            "ALTER TABLE work_order_material_action ADD COLUMN IF NOT EXISTS inbound_detail_id BIGINT",
+            "ALTER TABLE work_order_material_action ADD COLUMN IF NOT EXISTS warehouse VARCHAR(100)",
+            "CREATE INDEX IF NOT EXISTS idx_work_order_material_action_order ON work_order_material_action (work_order_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_work_order_material_action_reservation ON work_order_material_action (reservation_id)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
 
     @staticmethod
     def _normalize_reschedule_reason(value: str | None) -> str | None:
@@ -650,6 +740,7 @@ class WorkOrderService:
         cls, db: AsyncSession, work_order_id: int
     ) -> dict[str, Any] | None:
         await cls._ensure_execution_schema(db)
+        await cls._ensure_work_order_material_action_table(db)
         work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
         if not work_order:
             return None
@@ -721,6 +812,7 @@ class WorkOrderService:
         operator_name: str | None = None,
     ) -> dict[str, Any]:
         await cls._ensure_execution_schema(db)
+        await cls._ensure_work_order_material_action_table(db)
         work_order = await WorkOrderDao.get_work_order_by_id(db, submit_model.order_id)
         if not work_order or work_order.is_deleted == 1:
             raise ServiceException(message='工单不存在')
@@ -754,9 +846,7 @@ class WorkOrderService:
         if action_type not in cls.MATERIAL_ACTION_LABELS:
             raise ServiceException(message='不支持的物料动作类型')
 
-        inserted_count = 0
-        touched_allocation_ids: set[int] = set()
-        now = datetime.now()
+        prepared_items: list[dict[str, Any]] = []
         for item in submit_model.items:
             reservation = reservation_map.get(int(item.reservation_id))
             if not reservation:
@@ -769,20 +859,58 @@ class WorkOrderService:
             issue_capacity = Decimal(str(balance.get('issueCapacity') or 0))
             issued_balance = Decimal(str(balance.get('issuedBalance') or 0))
             if action_type in {'issue', 'supplement'} and quantity > issue_capacity:
-                raise ServiceException(
-                    message=(
-                        f'{cls.MATERIAL_ACTION_LABELS.get(action_type)}数量不能大于可操作数量：'
-                        f'{issue_capacity:g}'
-                    )
-                )
+                raise ServiceException(message=f'{cls.MATERIAL_ACTION_LABELS.get(action_type)}数量不能大于可操作数量：{issue_capacity:g}')
             if action_type in {'return', 'loss'} and quantity > issued_balance:
-                raise ServiceException(
-                    message=(
-                        f'{cls.MATERIAL_ACTION_LABELS.get(action_type)}数量不能大于已领未结数量：'
-                        f'{issued_balance:g}'
-                    )
-                )
+                raise ServiceException(message=f'{cls.MATERIAL_ACTION_LABELS.get(action_type)}数量不能大于已领未结数量：{issued_balance:g}')
 
+            batch_row = await cls._lock_batch_row_by_reservation(db, reservation)
+            prepared_items.append(
+                {
+                    'reservation': reservation,
+                    'submitItem': item,
+                    'quantity': quantity,
+                    'batchRow': batch_row,
+                    'remark': str(item.remark or submit_model.remark or '').strip() or None,
+                }
+            )
+
+        inserted_count = 0
+        touched_allocation_ids: set[int] = set()
+        affected_material_ids: set[int] = set()
+        now = datetime.now()
+
+        if action_type in {'issue', 'supplement'}:
+            outbound_links = await cls._create_material_outbound_documents_for_work_order_action(
+                db=db,
+                work_order=work_order,
+                action_type=action_type,
+                prepared_items=prepared_items,
+                operator_id=operator_id,
+                operator_name=operator_name,
+                action_time=now,
+                affected_material_ids=affected_material_ids,
+            )
+        else:
+            outbound_links = {}
+
+        if action_type == 'return':
+            inbound_links = await cls._create_material_inbound_documents_for_work_order_return(
+                db=db,
+                work_order=work_order,
+                prepared_items=prepared_items,
+                operator_id=operator_id,
+                operator_name=operator_name,
+                action_time=now,
+                affected_material_ids=affected_material_ids,
+            )
+        else:
+            inbound_links = {}
+
+        for prepared in prepared_items:
+            reservation = prepared['reservation']
+            batch_row = prepared['batchRow']
+            reservation_id = int(prepared['submitItem'].reservation_id)
+            link = outbound_links.get(reservation_id) or inbound_links.get(reservation_id) or {}
             await db.execute(
                 text(
                     """
@@ -799,6 +927,13 @@ class WorkOrderService:
                             action_type,
                             quantity,
                             remark,
+                            outbound_id,
+                            outbound_no,
+                            outbound_detail_id,
+                            inbound_id,
+                            inbound_no,
+                            inbound_detail_id,
+                            warehouse,
                             created_at,
                             created_by,
                             created_by_name
@@ -816,6 +951,13 @@ class WorkOrderService:
                             :action_type,
                             :quantity,
                             :remark,
+                            :outbound_id,
+                            :outbound_no,
+                            :outbound_detail_id,
+                            :inbound_id,
+                            :inbound_no,
+                            :inbound_detail_id,
+                            :warehouse,
                             :created_at,
                             :created_by,
                             :created_by_name
@@ -825,15 +967,22 @@ class WorkOrderService:
                 {
                     'work_order_id': submit_model.order_id,
                     'order_no': getattr(work_order, 'order_no', None),
-                    'reservation_id': int(item.reservation_id),
+                    'reservation_id': reservation_id,
                     'inbound_allocation_id': reservation.get('inboundAllocationId'),
                     'material_id': reservation.get('materialId'),
                     'material_no': reservation.get('materialNo'),
                     'material_name': reservation.get('materialName'),
-                    'batch_no': reservation.get('batchNo'),
+                    'batch_no': batch_row.get('batch_no'),
                     'action_type': action_type,
-                    'quantity': quantity,
-                    'remark': str(item.remark or submit_model.remark or '').strip() or None,
+                    'quantity': prepared['quantity'],
+                    'remark': prepared['remark'],
+                    'outbound_id': link.get('outboundId'),
+                    'outbound_no': link.get('outboundNo'),
+                    'outbound_detail_id': link.get('outboundDetailId'),
+                    'inbound_id': link.get('inboundId'),
+                    'inbound_no': link.get('inboundNo'),
+                    'inbound_detail_id': link.get('inboundDetailId'),
+                    'warehouse': batch_row.get('warehouse'),
                     'created_at': now,
                     'created_by': operator_id,
                     'created_by_name': operator_name,
@@ -841,9 +990,20 @@ class WorkOrderService:
             )
             if reservation.get('inboundAllocationId') is not None:
                 touched_allocation_ids.add(int(reservation.get('inboundAllocationId')))
+            if reservation.get('materialId') is not None:
+                affected_material_ids.add(int(reservation.get('materialId')))
             inserted_count += 1
 
         await cls._sync_inbound_allocation_status_from_actions(db, submit_model.order_id, touched_allocation_ids)
+        if affected_material_ids:
+            from module_admin.service.material_inbound_service import MaterialInboundService
+
+            await MaterialInboundService._refresh_material_stock(db, affected_material_ids)
+            await BomService.sync_bom_and_mold_material_complete_by_material_ids(
+                db,
+                affected_material_ids,
+                updated_by=operator_id,
+            )
         await db.commit()
         return {
             'actionType': action_type,
@@ -860,6 +1020,7 @@ class WorkOrderService:
         operator_name: str | None = None,
     ) -> dict[str, Any]:
         await cls._ensure_execution_schema(db)
+        await cls._ensure_work_order_archive_columns(db)
         work_order = await WorkOrderDao.get_work_order_by_id(db, archive_model.order_id)
         if not work_order or work_order.is_deleted == 1:
             raise ServiceException(message='工单不存在')
@@ -1083,6 +1244,7 @@ class WorkOrderService:
     @classmethod
     async def _get_work_order_archive_snapshot(cls, db: AsyncSession, work_order_id: int) -> dict[str, Any]:
         await cls._ensure_execution_schema(db)
+        await cls._ensure_work_order_archive_columns(db)
         row = (
             await db.execute(
                 text(
@@ -1108,6 +1270,7 @@ class WorkOrderService:
         cls, db: AsyncSession, work_order_id: int
     ) -> list[dict[str, Any]]:
         await cls._ensure_execution_schema(db)
+        await cls._ensure_work_order_material_action_table(db)
         rows = (
             await db.execute(
                 text(
@@ -1125,6 +1288,13 @@ class WorkOrderService:
                         action_type,
                         quantity,
                         remark,
+                        outbound_id,
+                        outbound_no,
+                        outbound_detail_id,
+                        inbound_id,
+                        inbound_no,
+                        inbound_detail_id,
+                        warehouse,
                         created_at,
                         created_by,
                         created_by_name
@@ -1157,6 +1327,13 @@ class WorkOrderService:
                 'actionLabel': cls.MATERIAL_ACTION_LABELS.get(str(row.get('action_type') or ''), row.get('action_type')),
                 'quantity': float(row.get('quantity') or 0),
                 'remark': row.get('remark'),
+                'outboundId': row.get('outbound_id'),
+                'outboundNo': row.get('outbound_no'),
+                'outboundDetailId': row.get('outbound_detail_id'),
+                'inboundId': row.get('inbound_id'),
+                'inboundNo': row.get('inbound_no'),
+                'inboundDetailId': row.get('inbound_detail_id'),
+                'warehouse': row.get('warehouse'),
                 'createdAt': row.get('created_at'),
                 'createdBy': row.get('created_by'),
                 'createdByName': row.get('created_by_name'),
@@ -1321,6 +1498,510 @@ class WorkOrderService:
             )
 
     @classmethod
+    async def _lock_batch_row_by_reservation(cls, db: AsyncSession, reservation: dict[str, Any]) -> dict[str, Any]:
+        material_id = reservation.get('materialId')
+        if material_id is None:
+            raise ServiceException(message='预占记录缺少批次或物料信息，无法执行正式库存联动')
+
+        async def _query_batch_by_no(target_batch_no: str) -> dict[str, Any] | None:
+            row = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT
+                            id,
+                            batch_no,
+                            material_id,
+                            material_no,
+                            material_name,
+                            specification,
+                            unit,
+                            remaining_quantity,
+                            unit_price,
+                            warehouse,
+                            status,
+                            inbound_id,
+                            inbound_no,
+                            inbound_detail_id
+                        FROM material_batch
+                        WHERE batch_no = :batch_no
+                          AND material_id = :material_id
+                        LIMIT 1
+                        FOR UPDATE
+                        """
+                    ),
+                    {
+                        'batch_no': target_batch_no,
+                        'material_id': int(material_id),
+                    },
+                )
+            ).mappings().first()
+            return dict(row) if row else None
+
+        batch_no = str(reservation.get('batchNo') or '').strip()
+        if batch_no:
+            row = await _query_batch_by_no(batch_no)
+            if row:
+                return row
+            raise ServiceException(message=f'未找到预占对应批次：{batch_no}')
+
+        reservation_id = reservation.get('id')
+        if reservation_id is not None:
+            latest_action_batch = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT batch_no
+                        FROM work_order_material_action
+                        WHERE reservation_id = :reservation_id
+                          AND COALESCE(batch_no, '') != ''
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {'reservation_id': int(reservation_id)},
+                )
+            ).mappings().first()
+            latest_batch_no = str((latest_action_batch or {}).get('batch_no') or '').strip()
+            if latest_batch_no:
+                row = await _query_batch_by_no(latest_batch_no)
+                if row:
+                    return row
+
+        if str(reservation.get('allocationSourceType') or '').strip() != 'material_stock':
+            raise ServiceException(message='预占记录缺少批次或物料信息，无法执行正式库存联动')
+
+        row = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        batch_no,
+                        material_id,
+                        material_no,
+                        material_name,
+                        specification,
+                        unit,
+                        remaining_quantity,
+                        unit_price,
+                        warehouse,
+                        status,
+                        inbound_id,
+                        inbound_no,
+                        inbound_detail_id
+                    FROM material_batch
+                    WHERE material_id = :material_id
+                      AND COALESCE(remaining_quantity, 0) > 0
+                      AND COALESCE(status, 'available') != 'depleted'
+                    ORDER BY updated_at DESC NULLS LAST, id DESC
+                    LIMIT 1
+                    FOR UPDATE
+                    """
+                ),
+                {'material_id': int(material_id)},
+            )
+        ).mappings().first()
+        if not row:
+            raise ServiceException(message='预占记录缺少可用批次，无法执行正式库存联动')
+        return dict(row)
+
+    @classmethod
+    async def _create_material_outbound_documents_for_work_order_action(
+        cls,
+        *,
+        db: AsyncSession,
+        work_order: WorkOrder,
+        action_type: str,
+        prepared_items: list[dict[str, Any]],
+        operator_id: int | None,
+        operator_name: str | None,
+        action_time: datetime,
+        affected_material_ids: set[int],
+    ) -> dict[int, dict[str, Any]]:
+        from module_admin.service.material_mobile_service import MaterialMobileService
+
+        await MaterialMobileService._ensure_outbound_tables(db)
+        grouped_items: dict[str, list[dict[str, Any]]] = {}
+        for item in prepared_items:
+            warehouse = str(item['batchRow'].get('warehouse') or '').strip() or '默认仓'
+            grouped_items.setdefault(warehouse, []).append(item)
+
+        links: dict[int, dict[str, Any]] = {}
+        for warehouse, items in grouped_items.items():
+            outbound_no = await MaterialMobileService._generate_outbound_no(db)
+            total_quantity = sum(float(item['quantity']) for item in items)
+            total_amount = round(
+                sum(float(item['quantity']) * float(item['batchRow'].get('unit_price') or 0) for item in items),
+                2,
+            )
+            header_row = (
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO material_outbound
+                            (
+                                outbound_no,
+                                warehouse,
+                                total_quantity,
+                                total_amount,
+                                status,
+                                purpose,
+                                remark,
+                                created_by,
+                                created_by_name,
+                                outbound_date,
+                                created_at,
+                                work_order_id,
+                                order_no,
+                                source_business_type,
+                                source_business_id,
+                                action_type
+                            )
+                        VALUES
+                            (
+                                :outbound_no,
+                                :warehouse,
+                                :total_quantity,
+                                :total_amount,
+                                1,
+                                :purpose,
+                                :remark,
+                                :created_by,
+                                :created_by_name,
+                                :outbound_date,
+                                :created_at,
+                                :work_order_id,
+                                :order_no,
+                                'work_order',
+                                :source_business_id,
+                                :action_type
+                            )
+                        RETURNING id
+                        """
+                    ),
+                    {
+                        'outbound_no': outbound_no,
+                        'warehouse': warehouse,
+                        'total_quantity': round(total_quantity, 3),
+                        'total_amount': total_amount,
+                        'purpose': f'工单{cls.MATERIAL_ACTION_LABELS.get(action_type)}',
+                        'remark': f'工单 {getattr(work_order, "order_no", "") or ""} {cls.MATERIAL_ACTION_LABELS.get(action_type)}',
+                        'created_by': operator_id,
+                        'created_by_name': operator_name,
+                        'outbound_date': action_time,
+                        'created_at': action_time,
+                        'work_order_id': int(work_order.id),
+                        'order_no': getattr(work_order, 'order_no', None),
+                        'source_business_id': int(work_order.id),
+                        'action_type': action_type,
+                    },
+                )
+            ).mappings().first()
+            outbound_id = int(header_row.get('id'))
+
+            for item in items:
+                batch_row = item['batchRow']
+                quantity = float(item['quantity'])
+                available_quantity = float(batch_row.get('remaining_quantity') or 0)
+                if quantity > available_quantity:
+                    raise ServiceException(message=f'批次[{batch_row.get("batch_no")}]库存不足，无法完成正式出库')
+                detail_row = (
+                    await db.execute(
+                        text(
+                            """
+                            INSERT INTO material_outbound_detail
+                                (
+                                    outbound_id,
+                                    outbound_no,
+                                    batch_id,
+                                    batch_no,
+                                    material_id,
+                                    material_no,
+                                    material_name,
+                                    specification,
+                                    unit,
+                                    warehouse,
+                                    available_quantity,
+                                    outbound_quantity,
+                                    unit_price,
+                                    total_price,
+                                    remark,
+                                    created_at,
+                                    work_order_id,
+                                    reservation_id,
+                                    inbound_allocation_id,
+                                    source_business_type,
+                                    source_business_id
+                                )
+                            VALUES
+                                (
+                                    :outbound_id,
+                                    :outbound_no,
+                                    :batch_id,
+                                    :batch_no,
+                                    :material_id,
+                                    :material_no,
+                                    :material_name,
+                                    :specification,
+                                    :unit,
+                                    :warehouse,
+                                    :available_quantity,
+                                    :outbound_quantity,
+                                    :unit_price,
+                                    :total_price,
+                                    :remark,
+                                    :created_at,
+                                    :work_order_id,
+                                    :reservation_id,
+                                    :inbound_allocation_id,
+                                    'work_order',
+                                    :source_business_id
+                                )
+                            RETURNING id
+                            """
+                        ),
+                        {
+                            'outbound_id': outbound_id,
+                            'outbound_no': outbound_no,
+                            'batch_id': batch_row.get('id'),
+                            'batch_no': batch_row.get('batch_no'),
+                            'material_id': batch_row.get('material_id'),
+                            'material_no': batch_row.get('material_no'),
+                            'material_name': batch_row.get('material_name'),
+                            'specification': batch_row.get('specification'),
+                            'unit': batch_row.get('unit'),
+                            'warehouse': warehouse,
+                            'available_quantity': round(available_quantity, 3),
+                            'outbound_quantity': round(quantity, 3),
+                            'unit_price': float(batch_row.get('unit_price') or 0),
+                            'total_price': round(quantity * float(batch_row.get('unit_price') or 0), 2),
+                            'remark': item['remark'],
+                            'created_at': action_time,
+                            'work_order_id': int(work_order.id),
+                            'reservation_id': int(item['submitItem'].reservation_id),
+                            'inbound_allocation_id': item['reservation'].get('inboundAllocationId'),
+                            'source_business_id': int(work_order.id),
+                        },
+                    )
+                ).mappings().first()
+                await db.execute(
+                    text(
+                        """
+                        UPDATE material_batch
+                        SET remaining_quantity = :remaining_quantity,
+                            status = :status,
+                            updated_at = now()
+                        WHERE id = :batch_id
+                        """
+                    ),
+                    {
+                        'batch_id': batch_row.get('id'),
+                        'remaining_quantity': max(round(available_quantity - quantity, 3), 0),
+                        'status': 'depleted' if available_quantity - quantity <= 0 else 'available',
+                    },
+                )
+                if batch_row.get('material_id') is not None:
+                    affected_material_ids.add(int(batch_row.get('material_id')))
+                links[int(item['submitItem'].reservation_id)] = {
+                    'outboundId': outbound_id,
+                    'outboundNo': outbound_no,
+                    'outboundDetailId': int(detail_row.get('id')),
+                }
+        return links
+
+    @classmethod
+    async def _create_material_inbound_documents_for_work_order_return(
+        cls,
+        *,
+        db: AsyncSession,
+        work_order: WorkOrder,
+        prepared_items: list[dict[str, Any]],
+        operator_id: int | None,
+        operator_name: str | None,
+        action_time: datetime,
+        affected_material_ids: set[int],
+    ) -> dict[int, dict[str, Any]]:
+        from module_admin.service.material_inbound_service import MaterialInboundService
+
+        grouped_items: dict[str, list[dict[str, Any]]] = {}
+        for item in prepared_items:
+            warehouse = str(item['batchRow'].get('warehouse') or '').strip() or '默认仓'
+            grouped_items.setdefault(warehouse, []).append(item)
+
+        links: dict[int, dict[str, Any]] = {}
+        for warehouse, items in grouped_items.items():
+            inbound_no = await MaterialInboundService.generate_inbound_no(db)
+            total_quantity = sum(float(item['quantity']) for item in items)
+            total_amount = round(
+                sum(float(item['quantity']) * float(item['batchRow'].get('unit_price') or 0) for item in items),
+                2,
+            )
+            header_row = (
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO material_inbound
+                            (
+                                inbound_no,
+                                inbound_type,
+                                total_quantity,
+                                total_amount,
+                                status,
+                                inbound_date,
+                                warehouse,
+                                inspect_result,
+                                remark,
+                                created_at,
+                                created_by,
+                                updated_by,
+                                work_order_id,
+                                source_business_type,
+                                source_business_id
+                            )
+                        VALUES
+                            (
+                                :inbound_no,
+                                2,
+                                :total_quantity,
+                                :total_amount,
+                                1,
+                                :inbound_date,
+                                :warehouse,
+                                1,
+                                :remark,
+                                :created_at,
+                                :created_by,
+                                :updated_by,
+                                :work_order_id,
+                                'work_order',
+                                :source_business_id
+                            )
+                        RETURNING id
+                        """
+                    ),
+                    {
+                        'inbound_no': inbound_no,
+                        'total_quantity': round(total_quantity, 3),
+                        'total_amount': total_amount,
+                        'inbound_date': action_time,
+                        'warehouse': warehouse,
+                        'remark': f'工单 {getattr(work_order, "order_no", "") or ""} 退料',
+                        'created_at': action_time,
+                        'created_by': operator_id,
+                        'updated_by': operator_id,
+                        'work_order_id': int(work_order.id),
+                        'source_business_id': int(work_order.id),
+                    },
+                )
+            ).mappings().first()
+            inbound_id = int(header_row.get('id'))
+
+            for index, item in enumerate(items):
+                batch_row = item['batchRow']
+                quantity = float(item['quantity'])
+                detail_batch_no = str(batch_row.get('batch_no') or '')
+                detail_row = (
+                    await db.execute(
+                        text(
+                            """
+                            INSERT INTO material_inbound_detail
+                                (
+                                    inbound_id,
+                                    inbound_no,
+                                    material_id,
+                                    material_no,
+                                    material_name,
+                                    specification,
+                                    unit,
+                                    inbound_quantity,
+                                    qualified_quantity,
+                                    unit_price,
+                                    total_price,
+                                    batch_no,
+                                    inspect_result,
+                                    remark,
+                                    created_at,
+                                    work_order_id,
+                                    reservation_id,
+                                    inbound_allocation_id,
+                                    source_business_type,
+                                    source_business_id
+                                )
+                            VALUES
+                                (
+                                    :inbound_id,
+                                    :inbound_no,
+                                    :material_id,
+                                    :material_no,
+                                    :material_name,
+                                    :specification,
+                                    :unit,
+                                    :inbound_quantity,
+                                    :qualified_quantity,
+                                    :unit_price,
+                                    :total_price,
+                                    :batch_no,
+                                    1,
+                                    :remark,
+                                    :created_at,
+                                    :work_order_id,
+                                    :reservation_id,
+                                    :inbound_allocation_id,
+                                    'work_order',
+                                    :source_business_id
+                                )
+                            RETURNING id
+                            """
+                        ),
+                        {
+                            'inbound_id': inbound_id,
+                            'inbound_no': inbound_no,
+                            'material_id': batch_row.get('material_id'),
+                            'material_no': batch_row.get('material_no'),
+                            'material_name': batch_row.get('material_name'),
+                            'specification': batch_row.get('specification'),
+                            'unit': batch_row.get('unit'),
+                            'inbound_quantity': round(quantity, 3),
+                            'qualified_quantity': round(quantity, 3),
+                            'unit_price': float(batch_row.get('unit_price') or 0),
+                            'total_price': round(quantity * float(batch_row.get('unit_price') or 0), 2),
+                            'batch_no': detail_batch_no,
+                            'remark': item['remark'],
+                            'created_at': action_time,
+                            'work_order_id': int(work_order.id),
+                            'reservation_id': int(item['submitItem'].reservation_id),
+                            'inbound_allocation_id': item['reservation'].get('inboundAllocationId'),
+                            'source_business_id': int(work_order.id),
+                        },
+                    )
+                ).mappings().first()
+                available_quantity = float(batch_row.get('remaining_quantity') or 0)
+                await db.execute(
+                    text(
+                        """
+                        UPDATE material_batch
+                        SET remaining_quantity = :remaining_quantity,
+                            status = 'available',
+                            updated_at = now()
+                        WHERE id = :batch_id
+                        """
+                    ),
+                    {
+                        'batch_id': batch_row.get('id'),
+                        'remaining_quantity': round(available_quantity + quantity, 3),
+                    },
+                )
+                if batch_row.get('material_id') is not None:
+                    affected_material_ids.add(int(batch_row.get('material_id')))
+                links[int(item['submitItem'].reservation_id)] = {
+                    'inboundId': inbound_id,
+                    'inboundNo': inbound_no,
+                    'inboundDetailId': int(detail_row.get('id')),
+                }
+        return links
+
+    @classmethod
     def _build_work_order_execution_nodes(
         cls,
         *,
@@ -1464,7 +2145,7 @@ class WorkOrderService:
                 'statusType': archive_type,
                 'historyCount': 0,
                 'eventTime': None,
-                'summary': '第一阶段仅提供归档占位，后续再补正式归档动作',
+                'summary': '归档已在执行详情页接入，可在完成后进入终态处理',
             },
         ]
 
@@ -1495,7 +2176,7 @@ class WorkOrderService:
         if status == 5:
             return {'code': 'quality', 'label': '待质检', 'description': '本次完工已登记，下一步需要录入质检结果。'}
         if status == 3:
-            return {'code': 'archive', 'label': '已完成待归档', 'description': '当前工单业务上已完成，第一阶段仅提供归档占位提示。'}
+            return {'code': 'archive', 'label': '已完成待归档', 'description': '当前工单业务上已完成，可进入归档流程。'}
         if status == 1:
             return {'code': 'finish', 'label': '进行中', 'description': '当前工单正在执行，可继续登记完工、异常或重排。'}
         if allocation_summary.get('hasIssuedOrConsumed'):
@@ -1524,7 +2205,7 @@ class WorkOrderService:
         if status != 0 and not is_archived:
             start_block_reason = '只有待开工工单允许开工'
         elif not allocation_summary.get('hasIssuedOrConsumed'):
-            start_block_reason = '当前未形成领料记录，第一阶段默认不允许直接开工'
+            start_block_reason = '当前未形成领料记录，暂不建议直接开工'
 
         return {
             'canStart': can_start,
@@ -1652,6 +2333,77 @@ class WorkOrderService:
         if float(getattr(work_order, 'qualified_quantity', 0) or 0) > 0 or float(getattr(work_order, 'unqualified_quantity', 0) or 0) > 0:
             return 'success'
         return 'info'
+
+    @classmethod
+    async def _list_work_order_material_actions(
+        cls, db: AsyncSession, work_order_id: int
+    ) -> list[dict[str, Any]]:
+        await cls._ensure_execution_schema(db)
+        await cls._ensure_work_order_material_action_table(db)
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        work_order_id,
+                        order_no,
+                        reservation_id,
+                        inbound_allocation_id,
+                        material_id,
+                        material_no,
+                        material_name,
+                        batch_no,
+                        action_type,
+                        quantity,
+                        remark,
+                        outbound_id,
+                        outbound_no,
+                        outbound_detail_id,
+                        inbound_id,
+                        inbound_no,
+                        inbound_detail_id,
+                        warehouse,
+                        created_at,
+                        created_by,
+                        created_by_name
+                    FROM work_order_material_action
+                    WHERE work_order_id = :work_order_id
+                    ORDER BY created_at DESC, id DESC
+                    """
+                ),
+                {'work_order_id': work_order_id},
+            )
+        ).mappings().all()
+
+        return [
+            {
+                'id': int(row.get('id')),
+                'workOrderId': int(row.get('work_order_id')),
+                'orderNo': row.get('order_no'),
+                'reservationId': row.get('reservation_id'),
+                'inboundAllocationId': row.get('inbound_allocation_id'),
+                'materialId': row.get('material_id'),
+                'materialNo': row.get('material_no'),
+                'materialName': row.get('material_name'),
+                'batchNo': row.get('batch_no'),
+                'actionType': row.get('action_type'),
+                'actionLabel': cls.MATERIAL_ACTION_LABELS.get(str(row.get('action_type') or ''), row.get('action_type')),
+                'quantity': float(row.get('quantity') or 0),
+                'remark': row.get('remark'),
+                'outboundId': row.get('outbound_id'),
+                'outboundNo': row.get('outbound_no'),
+                'outboundDetailId': row.get('outbound_detail_id'),
+                'inboundId': row.get('inbound_id'),
+                'inboundNo': row.get('inbound_no'),
+                'inboundDetailId': row.get('inbound_detail_id'),
+                'warehouse': row.get('warehouse'),
+                'createdAt': row.get('created_at'),
+                'createdBy': row.get('created_by'),
+                'createdByName': row.get('created_by_name'),
+            }
+            for row in rows
+        ]
 
     @classmethod
     def _build_work_order_execution_nodes(
@@ -1844,7 +2596,7 @@ class WorkOrderService:
         elif status != 0:
             start_block_reason = '只有待开工工单允许开工'
         elif not allocation_summary.get('hasIssuedOrConsumed'):
-            start_block_reason = '当前未形成领料记录，第二阶段默认先补物料动作后再开工'
+            start_block_reason = '当前未形成领料记录，建议先完成领料/补料后再开工'
         else:
             start_block_reason = None
 
@@ -2779,12 +3531,59 @@ class WorkOrderService:
     @staticmethod
     def _build_requirement_map_from_rows(requirement_rows: list[MaterialRequirement]) -> dict[int, list[MaterialRequirement]]:
         result: dict[int, list[MaterialRequirement]] = {}
+        shared_group_rows: dict[str, list[MaterialRequirement]] = {}
+
         for row in requirement_rows:
             part_id = getattr(row, 'part_id', None)
             material_id = getattr(row, 'material_id', None)
             if part_id is None or material_id is None:
                 continue
+            scope_type = str(getattr(row, 'scope_type', None) or '').strip()
+            if scope_type == 'shared_group':
+                group_code = str(getattr(row, 'shared_group_code', None) or '').strip() or str(
+                    getattr(row, 'board_part_code', None) or ''
+                ).strip()
+                mold_id = getattr(row, 'mold_id', None)
+                if mold_id is None or not group_code:
+                    result.setdefault(int(part_id), []).append(row)
+                    continue
+                shared_group_rows.setdefault(f'{int(mold_id)}|{group_code}', []).append(row)
+                continue
             result.setdefault(int(part_id), []).append(row)
+
+        for rows in shared_group_rows.values():
+            effective_rows = [
+                row for row in rows if Decimal(str(getattr(row, 'quantity', 0) or 0)) > 0
+            ] or rows
+            deduped_effective_rows: list[MaterialRequirement] = []
+            seen_requirement_ids: set[int] = set()
+            for row in effective_rows:
+                requirement_id = getattr(row, 'id', None)
+                if requirement_id is not None and int(requirement_id) in seen_requirement_ids:
+                    continue
+                if requirement_id is not None:
+                    seen_requirement_ids.add(int(requirement_id))
+                deduped_effective_rows.append(row)
+
+            part_ids_in_group = {
+                int(getattr(row, 'part_id'))
+                for row in rows
+                if getattr(row, 'part_id', None) is not None
+            }
+            for part_id in part_ids_in_group:
+                bucket = result.setdefault(int(part_id), [])
+                existing_ids = {
+                    int(getattr(item, 'id'))
+                    for item in bucket
+                    if getattr(item, 'id', None) is not None
+                }
+                for requirement in deduped_effective_rows:
+                    requirement_id = getattr(requirement, 'id', None)
+                    if requirement_id is not None and int(requirement_id) in existing_ids:
+                        continue
+                    bucket.append(requirement)
+                    if requirement_id is not None:
+                        existing_ids.add(int(requirement_id))
         return result
 
     @staticmethod

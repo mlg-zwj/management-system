@@ -40,13 +40,33 @@ function roundToOneDecimal(value) {
   return Math.round(value * 10) / 10;
 }
 
+function resolveImportProgressStatus(progress = {}) {
+  const status = String(progress.status || "").trim();
+  const totalJsonFiles = toNumber(progress.totalJsonFiles);
+  const processedPartCount = toNumber(progress.processedPartCount);
+  const failedPartCount = toNumber(progress.failedPartCount);
+  const errorSummary = String(progress.errorSummary || "").trim();
+  const looksLikeTransientFailedState = (
+    (status === "failed" || status === "partial_failed")
+    && totalJsonFiles > 0
+    && processedPartCount < totalJsonFiles
+    && failedPartCount <= 0
+    && !errorSummary
+  );
+
+  if (looksLikeTransientFailedState) {
+    return "part_enriching";
+  }
+  return status;
+}
+
 export function resolveImportProgressStage(progress = {}) {
   const currentStage = String(progress.currentStage || "").trim();
   if (currentStage) {
     return currentStage;
   }
 
-  const status = String(progress.status || "").trim();
+  const status = resolveImportProgressStatus(progress);
   if (status === "part_enriching") {
     const processedPartCount = toNumber(progress.processedPartCount);
     if (processedPartCount > 0 || progress.currentPartNo) {
@@ -66,7 +86,7 @@ export function getImportProgressStageLabel(progressOrStage) {
 }
 
 export function getImportProgressPollInterval(progress = {}) {
-  const status = String(progress.status || "").trim();
+  const status = resolveImportProgressStatus(progress);
   const stage = resolveImportProgressStage(progress);
 
   if (status === "completed" || status === "partial_failed" || status === "failed") {
@@ -82,7 +102,7 @@ export function getImportProgressPollInterval(progress = {}) {
 }
 
 export function getImportProgressPercent(progress = {}) {
-  const status = String(progress.status || "").trim();
+  const status = resolveImportProgressStatus(progress);
   const stage = resolveImportProgressStage(progress);
   const totalJsonFiles = toNumber(progress.totalJsonFiles);
 
@@ -118,12 +138,13 @@ export function getImportProgressPercent(progress = {}) {
 }
 
 export function normalizeImportProgressTask(task = {}) {
+  const status = resolveImportProgressStatus(task);
   return {
     taskId: task.taskId || "",
     moldId: task.moldId,
     moldNo: task.moldNo || "",
-    status: task.status || "",
-    currentStage: resolveImportProgressStage(task),
+    status,
+    currentStage: resolveImportProgressStage({ ...task, status }),
     currentPartNo: task.currentPartNo || "",
     totalJsonFiles: toNumber(task.totalJsonFiles),
     skeletonCreatedCount: toNumber(task.skeletonCreatedCount),
