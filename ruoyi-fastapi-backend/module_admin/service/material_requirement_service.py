@@ -7,17 +7,18 @@ from typing import Any
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config.env import ExternalHoursDbConfig
 from exceptions.exception import ServiceException
+from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
-from module_admin.entity.do.material_requirement_do import MaterialRequirement
+from module_admin.entity.do.material_requirement_do import MaterialRequirement, MaterialRequirementPartLink
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
@@ -46,8 +47,218 @@ class RemoteJobSelectionResult:
 
 class MaterialRequirementService:
     MANUAL_PART_SOURCE = 'manual_part'
+    MANUAL_SHARED_GROUP_SOURCE = 'manual_shared_group'
     REMOTE_SHARED_GROUP_SOURCE = 'remote_cost_db_shared_group'
     REMOTE_PART_SOURCE = 'remote_cost_db_part'
+
+    @classmethod
+    async def _try_switch_requirement_to_shared_group_by_material(
+        cls,
+        db: AsyncSession,
+        requirement: MaterialRequirement,
+        model: MaterialRequirementEditModel,
+    ) -> bool:
+        material_id = getattr(model, 'material_id', None)
+        if material_id is None:
+            return False
+
+        selected_material = await MaterialDao.get_by_id(db, int(material_id))
+        if not selected_material:
+            return False
+        if MaterialService.normalize_material_category(getattr(selected_material, 'material_category', None)) != MaterialService.MATERIAL_CATEGORY_STEEL:
+            return False
+
+        owner_part_id = getattr(selected_material, 'part_id', None)
+        current_part_id = getattr(requirement, 'part_id', None)
+        current_mold_id = getattr(requirement, 'mold_id', None)
+        if owner_part_id is None or current_part_id is None or current_mold_id is None:
+            return False
+        if int(owner_part_id) == int(current_part_id):
+            return False
+        if getattr(selected_material, 'mold_id', None) is not None and int(getattr(selected_material, 'mold_id')) != int(current_mold_id):
+            raise ServiceException('所选已有物料不属于当前模具')
+
+        owner_part = await PartDao.get_part_by_id(db, int(owner_part_id))
+        current_part = await PartDao.get_part_by_id(db, int(current_part_id))
+        if not owner_part or not current_part:
+            return False
+
+        owner_part_no = cls._clean(getattr(owner_part, 'part_no', None))
+        owner_part_name = cls._clean(getattr(owner_part, 'part_name', None))
+        current_part_no = cls._clean(getattr(current_part, 'part_no', None))
+        current_part_name = cls._clean(getattr(current_part, 'part_name', None))
+        if not owner_part_no or not current_part_no:
+            return False
+
+        mold_requirement_rows = await MaterialRequirementDao.list_requirements_by_mold_id(db, int(current_mold_id))
+        owner_requirement = next(
+            (
+                row for row in mold_requirement_rows
+                if getattr(row, 'id', None) != getattr(requirement, 'id', None)
+                and getattr(row, 'part_id', None) is not None
+                and int(getattr(row, 'part_id')) == int(owner_part_id)
+                and getattr(row, 'material_id', None) is not None
+                and int(getattr(row, 'material_id')) == int(material_id)
+                and int(getattr(row, 'is_deleted', 0) or 0) == 0
+            ),
+            None,
+        )
+        if owner_requirement is None:
+            return False
+
+        owner_quantity = cls._parse_decimal(getattr(owner_requirement, 'quantity', None)) or Decimal('1')
+        owner_payload = {
+            'scope_type': 'shared_group',
+            'shared_group_code': owner_part_no,
+            'board_part_code': owner_part_no,
+            'board_part_name': owner_part_name,
+            'source_type': cls.MANUAL_SHARED_GROUP_SOURCE,
+            'updated_by': model.updated_by,
+        }
+        await MaterialRequirementDao.edit_requirement_dao(db, int(owner_requirement.id), owner_payload)
+        await db.execute(
+            update(MaterialRequirementPartLink)
+            .where(
+                MaterialRequirementPartLink.requirement_id == int(owner_requirement.id),
+                MaterialRequirementPartLink.is_deleted == 0,
+            )
+            .values(
+                part_id=int(owner_part_id),
+                source_part_code=owner_part_no,
+                source_part_name=owner_part_name,
+                share_ratio=Decimal('1.0000'),
+                required_quantity=owner_quantity,
+                updated_by=model.updated_by,
+            )
+        )
+
+        current_payload = {
+            'scope_type': 'shared_group',
+            'shared_group_code': owner_part_no,
+            'board_part_code': owner_part_no,
+            'board_part_name': owner_part_name,
+            'source_type': cls.MANUAL_SHARED_GROUP_SOURCE,
+            'material_id': int(material_id),
+            'material_no': getattr(selected_material, 'material_no', None),
+            'material_name': getattr(selected_material, 'material_name', None),
+            'material_category': MaterialService.normalize_material_category(getattr(selected_material, 'material_category', None)),
+            'material_specification': getattr(selected_material, 'specification', None),
+            'unit': cls._clean(model.unit) or getattr(selected_material, 'unit', None) or getattr(requirement, 'unit', None),
+            'inventory_identity_key': getattr(owner_requirement, 'inventory_identity_key', None),
+            'board_type_label': cls._build_board_type_label('shared_group'),
+            'length': getattr(owner_requirement, 'length', None),
+            'width': getattr(owner_requirement, 'width', None),
+            'height': getattr(owner_requirement, 'height', None),
+            'weight': getattr(owner_requirement, 'weight', None),
+            'quantity': Decimal('0'),
+            'remark': model.remark,
+            'updated_by': model.updated_by,
+        }
+        await MaterialRequirementDao.edit_requirement_dao(db, model.id, current_payload)
+        await db.execute(
+            update(MaterialRequirementPartLink)
+            .where(
+                MaterialRequirementPartLink.requirement_id == model.id,
+                MaterialRequirementPartLink.is_deleted == 0,
+            )
+            .values(
+                part_id=int(current_part_id),
+                source_part_code=current_part_no,
+                source_part_name=current_part_name,
+                share_ratio=Decimal('0.0000'),
+                required_quantity=Decimal('0'),
+                updated_by=model.updated_by,
+            )
+        )
+
+        old_material_id = getattr(requirement, 'material_id', None)
+        if old_material_id is not None and int(old_material_id) != int(material_id):
+            usage_by_requirement = [
+                row for row in mold_requirement_rows
+                if getattr(row, 'id', None) != getattr(requirement, 'id', None)
+                and getattr(row, 'material_id', None) is not None
+                and int(getattr(row, 'material_id')) == int(old_material_id)
+                and int(getattr(row, 'is_deleted', 0) or 0) == 0
+            ]
+            usage_by_bom = await BomDao.get_boms_by_material_ids(db, [int(old_material_id)])
+            cleanup_summary = await MaterialDao.get_cleanup_relation_summary(db, [int(old_material_id)])
+            old_material_summary = cleanup_summary.get(int(old_material_id), {})
+            old_material = await MaterialDao.get_by_id(db, int(old_material_id))
+            old_stock_quantity = cls._parse_decimal(getattr(old_material, 'stock_quantity', None)) or Decimal('0')
+            reusable_old_material = (
+                old_material is not None
+                and old_stock_quantity <= 0
+                and not usage_by_requirement
+                and not usage_by_bom
+                and int(old_material_summary.get('total_usage_count', 0) or 0) == 0
+                and int(old_material_summary.get('material_supplier_count', 0) or 0) == 0
+                and int(old_material_summary.get('material_requirement_count', 0) or 0) <= 1
+            )
+            if reusable_old_material:
+                await MaterialDao.edit(
+                    db,
+                    {
+                        'id': int(old_material_id),
+                        'material_name': getattr(selected_material, 'material_name', None),
+                        'category': MaterialService.label_material_category(
+                            MaterialService.normalize_material_category(getattr(selected_material, 'material_category', None))
+                        ),
+                        'material_type': MaterialService.MATERIAL_TYPE_CUSTOM,
+                        'material_category': MaterialService.normalize_material_category(getattr(selected_material, 'material_category', None)),
+                        'inventory_mode': MaterialService.INVENTORY_MODE_BY_INSTANCE,
+                        'ownership_mode': MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN,
+                        'is_standard': 0,
+                        'mold_id': int(current_mold_id),
+                        'part_id': int(current_part_id),
+                        'inventory_identity_key': getattr(owner_requirement, 'inventory_identity_key', None),
+                        'specification': getattr(selected_material, 'specification', None),
+                        'unit': cls._clean(model.unit) or getattr(selected_material, 'unit', None) or getattr(requirement, 'unit', None),
+                        'remark': model.remark,
+                        'updated_by': model.updated_by,
+                    },
+                )
+                current_payload['material_id'] = int(old_material_id)
+                current_payload['material_no'] = getattr(old_material, 'material_no', None)
+                await MaterialRequirementDao.edit_requirement_dao(db, model.id, current_payload)
+            elif not usage_by_requirement and not usage_by_bom:
+                await MaterialDao.delete(db, [int(old_material_id)])
+
+        duplicate_boms = [
+            bom for bom in await BomDao.get_boms_by_material_ids(db, [int(material_id)])
+            if getattr(bom, 'mold_id', None) is not None
+            and getattr(bom, 'part_id', None) is not None
+            and int(getattr(bom, 'mold_id')) == int(current_mold_id)
+            and int(getattr(bom, 'part_id')) == int(current_part_id)
+        ]
+        if duplicate_boms:
+            await BomDao.delete_bom_dao(
+                db,
+                [int(getattr(bom, 'id')) for bom in duplicate_boms if getattr(bom, 'id', None) is not None],
+            )
+
+        material_identity_key = cls._build_scoped_inventory_identity_key(
+            inventory_identity_key=cls._build_inventory_identity_key(
+                material_no=cls._clean(getattr(selected_material, 'material_name', None)),
+                scope_type='shared_group',
+                shared_group_code=owner_part_no,
+                board_part_code=owner_part_no,
+                length=cls._parse_decimal(getattr(owner_requirement, 'length', None)),
+                width=cls._parse_decimal(getattr(owner_requirement, 'width', None)),
+                height=cls._parse_decimal(getattr(owner_requirement, 'height', None)),
+            ),
+            mold_id=int(current_mold_id),
+            part_id=int(owner_part_id),
+        )
+        await MaterialDao.edit(
+            db,
+            {
+                'id': int(material_id),
+                'inventory_identity_key': material_identity_key,
+                'part_id': int(owner_part_id),
+            },
+        )
+        await db.commit()
+        return True
 
     @classmethod
     async def create_requirement_services(
@@ -786,14 +997,27 @@ class MaterialRequirementService:
         requirement = await MaterialRequirementDao.get_requirement_by_id(db, model.id)
         if not requirement:
             raise ServiceException('钢料需求不存在')
+        if await cls._try_switch_requirement_to_shared_group_by_material(db, requirement, model):
+            return
 
-        scope_type = getattr(requirement, 'scope_type', None)
-        shared_group_code = getattr(requirement, 'shared_group_code', None)
+        requested_scope_type = cls._clean(getattr(model, 'scope_type', None))
+        scope_type = requested_scope_type or getattr(requirement, 'scope_type', None)
+        shared_group_code = getattr(requirement, 'shared_group_code', None) if scope_type == 'shared_group' else None
         board_part_code = getattr(requirement, 'board_part_code', None)
         material_name = cls._clean(model.material_name)
         length = cls._parse_decimal(model.length)
         width = cls._parse_decimal(model.width)
         height = cls._parse_decimal(model.height)
+        if length is None:
+            length = cls._parse_decimal(getattr(requirement, 'length', None))
+        if width is None:
+            width = cls._parse_decimal(getattr(requirement, 'width', None))
+        if height is None:
+            height = cls._parse_decimal(getattr(requirement, 'height', None))
+        if scope_type != 'shared_group' and getattr(requirement, 'part_id', None) is not None:
+            current_part = await PartDao.get_part_by_id(db, int(getattr(requirement, 'part_id')))
+            if current_part:
+                board_part_code = cls._clean(getattr(current_part, 'part_no', None)) or board_part_code
         snapshot = cls._build_requirement_snapshot(
             material_name=material_name,
             scope_type=scope_type,
@@ -816,8 +1040,13 @@ class MaterialRequirementService:
             unit=cls._clean(model.unit) or snapshot['unit'],
             created_by=model.updated_by,
             remark=model.remark,
+            current_material_id=int(getattr(requirement, 'material_id')) if getattr(requirement, 'material_id', None) is not None else None,
+            updated_by=model.updated_by,
         )
         payload = {
+            'scope_type': scope_type,
+            'shared_group_code': shared_group_code,
+            'board_part_code': board_part_code,
             'material_id': int(material.id),
             'material_no': material.material_no,
             'material_name': snapshot['material_name'],
@@ -1037,16 +1266,7 @@ class MaterialRequirementService:
     ) -> list[MaterialRequirementModel]:
         grouped: dict[str, MaterialRequirementModel] = {}
         for row in rows:
-            key = '|'.join(
-                [
-                    str(row.mold_id or ''),
-                    str(row.scope_type or ''),
-                    str(row.source_job_id or ''),
-                    str(row.shared_group_code or ''),
-                    str(row.board_part_code or ''),
-                    str(row.part_id or ''),
-                ]
-            )
+            key = cls._build_requirement_dedupe_key(row)
             existing = grouped.get(key)
             if existing is None:
                 grouped[key] = row
@@ -1061,8 +1281,39 @@ class MaterialRequirementService:
         return list(grouped.values())
 
     @classmethod
+    def _build_requirement_dedupe_key(cls, row: MaterialRequirementModel) -> str:
+        if row.scope_type == 'shared_group':
+            # Shared-group rows can come from remote sync and later manual linking.
+            # They should still collapse into one logical board record for the same mold/group.
+            return '|'.join(
+                [
+                    str(row.mold_id or ''),
+                    str(row.scope_type or ''),
+                    str(row.shared_group_code or ''),
+                    str(row.board_part_code or ''),
+                    str(row.material_category or ''),
+                    str(row.material_name or ''),
+                ]
+            )
+
+        return '|'.join(
+            [
+                str(row.mold_id or ''),
+                str(row.scope_type or ''),
+                str(row.source_job_id or ''),
+                str(row.shared_group_code or ''),
+                str(row.board_part_code or ''),
+                str(row.part_id or ''),
+            ]
+        )
+
+    @classmethod
     def _score_requirement_model(cls, row: MaterialRequirementModel) -> int:
         score = 0
+        if row.scope_type == 'shared_group' and cls._parse_decimal(row.quantity) and cls._parse_decimal(row.quantity) > 0:
+            score += 3
+        if row.source_job_id:
+            score += 1
         if row.mold_no or row.mold_name:
             score += 1
         if row.board_part_name:
@@ -1229,23 +1480,73 @@ class MaterialRequirementService:
         unit: str | None,
         created_by: int | None,
         remark: str | None,
+        current_material_id: int | None = None,
+        updated_by: int | None = None,
     ):
-        identity_key = cls._build_scoped_inventory_identity_key(
-            inventory_identity_key=inventory_identity_key,
-            mold_id=mold_id,
-            part_id=part_id,
-        )
-        if identity_key:
-            existing_material = await MaterialDao.get_by_inventory_identity_key(db, identity_key)
-            if existing_material:
-                return existing_material
-
         normalized_material_category = MaterialService.normalize_material_category(
             material_category or MaterialService.MATERIAL_CATEGORY_STEEL
         )
         normalized_unit = cls._clean(unit) or 'PCS'
         normalized_material_name = cls._clean(material_name) or '钢料'
+        identity_key = cls._build_scoped_inventory_identity_key(
+            inventory_identity_key=inventory_identity_key,
+            mold_id=mold_id,
+            part_id=part_id,
+        )
         specification = cls._build_material_specification(length=length, width=width, height=height)
+
+        candidate_material_ids: list[int] = []
+        if part_id is not None:
+            sibling_materials = await MaterialDao.list_by_mold_part(db, mold_id, int(part_id))
+            candidate_material_ids.extend(
+                int(getattr(item, 'id')) for item in sibling_materials if getattr(item, 'id', None) is not None
+            )
+        if current_material_id is not None:
+            candidate_material_ids.append(int(current_material_id))
+        seen_candidate_ids: set[int] = set()
+        for candidate_material_id in candidate_material_ids:
+            if candidate_material_id in seen_candidate_ids:
+                continue
+            seen_candidate_ids.add(candidate_material_id)
+            candidate_material = await MaterialDao.get_by_id(db, int(candidate_material_id))
+            if not candidate_material:
+                continue
+            cleanup_summary = await MaterialDao.get_cleanup_relation_summary(db, [int(candidate_material_id)])
+            candidate_summary = cleanup_summary.get(int(candidate_material_id), {})
+            if (
+                int(candidate_summary.get('total_usage_count', 0) or 0) == 0
+                and int(candidate_summary.get('bom_count', 0) or 0) == 0
+                and int(candidate_summary.get('material_supplier_count', 0) or 0) == 0
+                and int(candidate_summary.get('material_requirement_count', 0) or 0) <= 1
+            ):
+                await MaterialDao.edit(
+                    db,
+                    {
+                        'id': int(candidate_material_id),
+                        'material_name': normalized_material_name,
+                        'category': MaterialService.label_material_category(normalized_material_category),
+                        'material_type': MaterialService.MATERIAL_TYPE_CUSTOM,
+                        'material_category': normalized_material_category,
+                        'inventory_mode': MaterialService.INVENTORY_MODE_BY_INSTANCE,
+                        'ownership_mode': MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN,
+                        'is_standard': 0,
+                        'mold_id': mold_id,
+                        'part_id': part_id,
+                        'inventory_identity_key': identity_key,
+                        'specification': specification,
+                        'unit': normalized_unit,
+                        'remark': remark,
+                        'updated_by': updated_by or created_by,
+                    },
+                )
+                await db.flush()
+                reused_material = await MaterialDao.get_by_id(db, int(candidate_material_id))
+                if reused_material:
+                    return reused_material
+        if identity_key:
+            existing_material = await MaterialDao.get_by_inventory_identity_key(db, identity_key)
+            if existing_material:
+                return existing_material
 
         material_model = await MaterialService.prepare_model_for_create(
             db,

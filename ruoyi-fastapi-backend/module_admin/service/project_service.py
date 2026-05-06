@@ -124,16 +124,20 @@ class ProjectService:
         project_id_list = delete_project.ids.split(',') if delete_project.ids else []
         if project_id_list:
             project_ids = [int(project_id) for project_id in project_id_list]
-            molds = await MoldDao.get_molds_by_project_ids(db, project_ids)
-            mold_ids = [int(mold.id) for mold in molds if getattr(mold, 'id', None) is not None]
-
-            if mold_ids:
-                await MoldService.cascade_delete_molds(db, mold_ids)
-            await MoldDao.delete_mold_amounts_by_relation_ids(db, project_ids=project_ids, mold_ids=mold_ids)
-
-            await OutsourcePackageOrderDao.delete_outsource_packages_by_project_ids(db, project_ids)
-            await ProjectDao.delete_project_dao(db, project_ids)
+            await cls._cascade_delete_project_ids(db, project_ids)
             await db.commit()
+
+    @classmethod
+    async def _cascade_delete_project_ids(cls, db: AsyncSession, project_ids: list[int]) -> None:
+        molds = await MoldDao.get_molds_by_project_ids(db, project_ids)
+        mold_ids = [int(mold.id) for mold in molds if getattr(mold, 'id', None) is not None]
+
+        if mold_ids:
+            await MoldService.cascade_delete_molds(db, mold_ids)
+        await MoldDao.delete_mold_amounts_by_relation_ids(db, project_ids=project_ids, mold_ids=mold_ids)
+
+        await OutsourcePackageOrderDao.delete_outsource_packages_by_project_ids(db, project_ids)
+        await ProjectDao.delete_project_dao(db, project_ids)
 
     @classmethod
     async def get_project_detail_services(cls, db: AsyncSession, project_id: int) -> Project | None:

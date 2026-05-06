@@ -11,7 +11,7 @@ function safeNumber(value, fallback = 0) {
 }
 
 export function getMaterialDemandTypeLabel(row = {}) {
-  if ((row.sourceType || '').startsWith('steel')) {
+  if ((row.sourceType || '').startsWith('steel') || row.materialCategory === 'steel_plate') {
     return row.scopeType === 'shared_group' ? '共料板' : '独占料'
   }
   return '标准需求'
@@ -34,7 +34,7 @@ export function mapBomToMaterialDemandRow(row = {}, options = {}) {
     sourceType: 'bom',
     sourceId: row.id ?? row.bomId ?? row.bom_id,
     rowKey: getMaterialDemandRowKey({ sourceType: 'bom', sourceId: row.id ?? row.bomId ?? row.bom_id }),
-    demandTypeLabel: '标准需求',
+    demandTypeLabel: getMaterialDemandTypeLabel({ ...enriched, sourceType: 'bom' }),
     moldId: moldId ?? options.moldId,
     moldNo: row.moldNo ?? row.mold_no ?? moldMeta.moldNo ?? options.moldNo,
     moldName: row.moldName ?? row.mold_name ?? moldMeta.moldName ?? options.moldName,
@@ -70,18 +70,21 @@ export function mapRequirementToMaterialDemandRow(row = {}, options = {}) {
   const firstLinkedPart = linkedParts[0] || {}
   const moldId = row.moldId ?? row.mold_id
   const moldMeta = options.moldMap?.[String(moldId ?? '')] || {}
+  const displayPartId = row.displayPartId ?? row.display_part_id
+  const displayPartNo = row.displayPartCode ?? row.display_part_code
+  const displayPartName = row.displayPartName ?? row.display_part_name
   return {
     ...enriched,
     sourceType: 'steel_requirement',
     sourceId: row.id,
     rowKey: getMaterialDemandRowKey({ sourceType: 'steel_requirement', sourceId: row.id }),
-    demandTypeLabel: row.scopeType === 'shared_group' ? '共料板' : '独占料',
+    demandTypeLabel: getMaterialDemandTypeLabel({ ...enriched, sourceType: 'steel_requirement', scopeType: row.scopeType }),
     moldId: moldId ?? options.moldId,
     moldNo: row.moldNo ?? row.mold_no ?? moldMeta.moldNo ?? options.moldNo,
     moldName: row.moldName ?? row.mold_name ?? moldMeta.moldName ?? options.moldName,
-    partId: row.partId ?? row.part_id ?? firstLinkedPart.partId,
-    partNo: safeText(row.partNo ?? row.part_no ?? firstLinkedPart.partNo ?? firstLinkedPart.sourcePartCode ?? row.boardPartCode),
-    partName: safeText(row.partName ?? row.part_name ?? firstLinkedPart.partName ?? firstLinkedPart.sourcePartName ?? row.boardPartName),
+    partId: displayPartId ?? row.partId ?? row.part_id ?? firstLinkedPart.partId,
+    partNo: safeText(displayPartNo ?? row.partNo ?? row.part_no ?? firstLinkedPart.partNo ?? firstLinkedPart.sourcePartCode ?? row.boardPartCode),
+    partName: safeText(displayPartName ?? row.partName ?? row.part_name ?? firstLinkedPart.partName ?? firstLinkedPart.sourcePartName ?? row.boardPartName),
     materialDisplay: row.materialName || '-',
     specificationText: row.materialSpecification ?? row.material_specification ?? '-',
     dimensionText: [row.length, row.width, row.height].filter((item) => item !== undefined && item !== null && item !== '').join(' × ') || '-',
@@ -110,6 +113,10 @@ export function mapRequirementToMaterialDemandRow(row = {}, options = {}) {
     linkedParts,
     boardPartCode: row.boardPartCode,
     boardPartName: row.boardPartName,
+    displayPartId,
+    displayPartCode: displayPartNo,
+    displayPartName,
+    isBoardRow: row.isBoardRow,
   }
 }
 

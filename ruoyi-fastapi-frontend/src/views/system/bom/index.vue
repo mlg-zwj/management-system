@@ -103,12 +103,22 @@
         </el-table-column>
         <el-table-column key="bom-part-code-column" label="零件编号" align="center" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
-            <span>{{ formatPartNoDisplay(row) }}</span>
+            <div class="bom-demand-table__part-cell">
+              <span>{{ formatPartNoDisplay(row) }}</span>
+              <span v-if="isSharedFollowerRow(row)" class="bom-demand-table__shared-hint">
+                共料于 {{ row.boardPartCode || '-' }}
+              </span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column key="bom-part-name-column" label="零件名称" align="center" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
-            <span>{{ formatPartNameDisplay(row) }}</span>
+            <div class="bom-demand-table__part-cell">
+              <span>{{ formatPartNameDisplay(row) }}</span>
+              <span v-if="isSharedFollowerRow(row)" class="bom-demand-table__shared-hint">
+                使用共料板
+              </span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column key="bom-category-column" label="物料种类" align="center" prop="materialCategoryLabel" width="110" />
@@ -158,12 +168,12 @@
         </el-table-column>
         <el-table-column label="采购状态" align="center" min-width="110">
           <template #default="{ row }">
-            <el-tag :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
+            <el-tag v-if="showDemandBusinessFields(row)" :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
           <template #default="{ row }">
-            <span>{{ parseTime(row.expectedDate, '{y}-{m}-{d}') || '-' }}</span>
+            <span>{{ showDemandBusinessFields(row) ? (parseTime(row.expectedDate, '{y}-{m}-{d}') || '-') : '' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
@@ -532,14 +542,19 @@ const partOptionMap = computed(() =>
 
 const materialDemandRows = computed(() => mergeMaterialDemandRows({
   bomRows: detailRows.value,
-  requirementRows: sharedRequirementRows.value,
+  requirementRows: activeTab.value === 'demand' ? sharedDisplayRows.value : sharedRequirementRows.value,
   options: {
     moldMap: moldOptionMap.value,
     partMap: partOptionMap.value,
   }
 }))
 
-const filteredMaterialDemandRows = computed(() => materialDemandRows.value.filter((row) => matchesDemandQuery(row)))
+const demandTableRows = computed(() => materialDemandRows.value.map((row) => normalizeDemandDisplayRow(row)))
+
+const filteredMaterialDemandRows = computed(() => {
+  const rows = activeTab.value === 'demand' ? demandTableRows.value : materialDemandRows.value
+  return rows.filter((row) => matchesDemandQuery(row))
+})
 const materialSummaryRows = computed(() => {
   if (!detailRows.value.length && summarySnapshotRows.value.length) {
     return summarySnapshotRows.value
@@ -588,6 +603,71 @@ const summaryCards = computed(() => {
     { label: '已进入采购闭环', value: purchasedItems, type: 'primary' },
     { label: '总缺料数量', value: totalShortage.toFixed(3), type: 'danger' }
   ]
+})
+
+const sharedDisplayRows = computed(() => {
+  const normalRows = []
+  const sharedGroups = new Map()
+
+  sharedRequirementRows.value.forEach((row) => {
+    if (row.scopeType !== 'shared_group') {
+      normalRows.push({
+        ...row,
+        displayPartCode: row.boardPartCode || '-',
+        displayPartName: row.boardPartName || '-',
+        isBoardRow: true
+      })
+      return
+    }
+
+    const linkedParts = normalizeLinkedParts(row.linkedParts || [])
+    const groupKey = [
+      row.moldId || row.mold_id || '',
+      row.sourceJobId || row.source_job_id || '',
+      row.sharedGroupCode || row.shared_group_code || '',
+      row.boardPartCode || row.board_part_code || '',
+      row.materialName || row.material_name || ''
+    ].join('|')
+
+    const existing = sharedGroups.get(groupKey)
+    if (!existing) {
+      sharedGroups.set(groupKey, {
+        ...row,
+        linkedParts
+      })
+      return
+    }
+
+    const mergedLinkedParts = mergeLinkedParts(existing.linkedParts || [], linkedParts)
+    const currentQuantity = Number(row.quantity ?? 0)
+    const existingQuantity = Number(existing.quantity ?? 0)
+    const chosen = currentQuantity > existingQuantity ? row : existing
+    sharedGroups.set(groupKey, {
+      ...chosen,
+      linkedParts: mergedLinkedParts
+    })
+  })
+
+  const sharedRows = []
+  Array.from(sharedGroups.values()).forEach((row) => {
+    sharedRows.push({
+      ...row,
+      displayPartCode: row.boardPartCode || '-',
+      displayPartName: row.boardPartName || '-',
+      isBoardRow: true
+    })
+
+    getSharedFollowerParts(row).forEach((item) => {
+      sharedRows.push({
+        ...row,
+        displayPartCode: item.partNo || item.sourcePartCode || '-',
+        displayPartName: item.partName || item.sourcePartName || '-',
+        isBoardRow: false
+      })
+    })
+  })
+
+  return [...normalRows, ...sharedRows]
 })
 
 const displayRequirementRows = computed(() => {
@@ -968,11 +1048,11 @@ function formatMoldDisplay(row = {}) {
 }
 
 function formatPartNoDisplay(row = {}) {
-  return row.partNo || row.part_no || '-'
+  return row.displayPartCode || row.partNo || row.part_no || '-'
 }
 
 function formatPartNameDisplay(row = {}) {
-  return row.partName || row.part_name || '-'
+  return row.displayPartName || row.partName || row.part_name || '-'
 }
 
 function findPartOption(row = {}, moldId) {
@@ -1299,6 +1379,59 @@ function isSharedBoardRow(row = {}) {
   return Boolean(displayPartCode) && Boolean(boardPartCode) && displayPartCode === boardPartCode
 }
 
+function isSharedFollowerRow(row = {}) {
+  return row.scopeType === 'shared_group' && !isSharedBoardRow(row)
+}
+
+function getSharedFollowerParts(row = {}) {
+  const boardPartCode = String(row.boardPartCode || '').trim().toUpperCase()
+  return normalizeLinkedParts(row.linkedParts || row.linked_parts || []).filter((item) => {
+    const partCode = String(item.partNo || item.sourcePartCode || '').trim().toUpperCase()
+    const partName = String(item.partName || item.sourcePartName || '').trim()
+    if (!partCode && !partName) {
+      return false
+    }
+    return !boardPartCode || partCode !== boardPartCode
+  })
+}
+
+function showDemandBusinessFields(row = {}) {
+  return !isSharedFollowerRow(row)
+}
+
+function demandDisplayValue(row = {}, value, fallback = '') {
+  return showDemandBusinessFields(row) ? (value ?? fallback) : fallback
+}
+
+function demandQuantityClass(row = {}, value) {
+  if (!showDemandBusinessFields(row)) {
+    return ''
+  }
+  return Number(value || 0) > 0 ? 'text-danger' : 'text-success'
+}
+
+function normalizeDemandDisplayRow(row = {}) {
+  if (!isSharedFollowerRow(row)) {
+    return row
+  }
+  return {
+    ...row,
+    materialDisplay: '',
+    dimensionText: '',
+    specificationText: '',
+    quantityText: '',
+    unit: '',
+    stockQuantity: '',
+    assignedQuantity: '',
+    allocatedQuantity: '',
+    availableQuantity: '',
+    unassignedQuantity: '',
+    shortageQuantity: '',
+    purchaseStatus: '',
+    expectedDate: '',
+  }
+}
+
 function normalizeSharedRequirementRows(rows = []) {
   const partRows = rows
     .filter((row) => row.scopeType !== 'shared_group')
@@ -1537,6 +1670,19 @@ init()
   font-size: 14px;
   font-weight: 700;
   color: var(--el-text-color-primary);
+}
+
+.bom-demand-table__part-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.bom-demand-table__shared-hint {
+  font-size: 12px;
+  color: #d9822b;
+  line-height: 1.2;
 }
 
 .text-danger {
