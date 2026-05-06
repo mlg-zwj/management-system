@@ -1,0 +1,178 @@
+import io
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from openpyxl import Workbook
+from sqlalchemy.orm import DeclarativeBase
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType("config.database")
+config_database_stub.Base = _TestBase
+sys.modules["config.database"] = config_database_stub
+
+from module_admin.entity.do.design_upload_session_do import DesignUploadSession
+from module_admin.service.design_upload_parse_service import DesignUploadParseService
+from module_admin.service.design_upload_validation_service import DesignUploadValidationService
+
+
+class DummyUploadFile:
+    def __init__(self, filename: str, content: bytes):
+        self.filename = filename
+        self._content = content
+
+    async def read(self):
+        return self._content
+
+
+class _FakeDb:
+    def __init__(self):
+        self.added = []
+        self.flush_count = 0
+        self.commit_count = 0
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    async def flush(self):
+        self.flush_count += 1
+        if self.added:
+            self.added[-1].id = 321
+
+    async def commit(self):
+        self.commit_count += 1
+        if self.added and hasattr(self.added[-1], "expire"):
+            self.added[-1].expire()
+
+
+class _ExpiringDesignUploadSession:
+    def __init__(self, **kwargs):
+        object.__setattr__(self, "_data", dict(kwargs))
+        object.__setattr__(self, "_expired", False)
+
+    def expire(self):
+        object.__setattr__(self, "_expired", True)
+
+    def __getattr__(self, item):
+        data = object.__getattribute__(self, "_data")
+        if item not in data:
+            raise AttributeError(item)
+        if object.__getattribute__(self, "_expired"):
+            raise AssertionError(f"expired attr accessed: {item}")
+        return data[item]
+
+    def __setattr__(self, key, value):
+        object.__getattribute__(self, "_data")[key] = value
+
+
+class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_design_upload_session_has_required_fields(self):
+        columns = DesignUploadSession.__table__.columns.keys()
+        self.assertIn("file_name", columns)
+        self.assertIn("sheet_type", columns)
+        self.assertIn("mold_code", columns)
+        self.assertIn("parsed_payload_json", columns)
+        self.assertIn("warnings_json", columns)
+        self.assertIn("errors_json", columns)
+        self.assertIn("status", columns)
+
+    async def test_build_parse_result_returns_card_payload(self):
+        upload_file = DummyUploadFile(
+            "M250230-P1-hardware.csv",
+            "materialname,specification,qty,unit,remark\nGuidePin,20x120,2,pcs,test".encode("utf-8"),
+        )
+
+        result = await DesignUploadParseService.build_parse_result(
+            db=None,
+            file=upload_file,
+            sheet_type="hardware",
+            user_id=1,
+        )
+
+        self.assertEqual(result.file_name, "M250230-P1-hardware.csv")
+        self.assertEqual(result.sheet_type, "hardware")
+        self.assertEqual(result.mold_code, "M250230-P1")
+        self.assertTrue(result.mold_code_matched)
+        self.assertEqual(len(result.preview_rows), 1)
+        self.assertEqual(result.preview_rows[0]["item_name"], "GuidePin")
+        self.assertEqual(result.preview_rows[0]["spec_raw"], "20x120")
+        self.assertEqual(result.preview_rows[0]["qty"], 2.0)
+
+    async def test_build_parse_result_supports_legacy_steel_sheet_layout(self):
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.append(["", "", "", "", "", "", "", "", "", "", ""])
+        worksheet.append([1, "U1-01", "上托板", "45#", "1400L*1450W*40T", 1, "", "", "", "", ""])
+        worksheet.append([2, "U2-01", "上垫脚", "45#", "47L*1050W*81T", 2, "", "", "", "", ""])
+
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        upload_file = DummyUploadFile("M260013-P3--20260122料单.xlsx", buffer.getvalue())
+
+        result = await DesignUploadParseService.build_parse_result(
+            db=None,
+            file=upload_file,
+            sheet_type="steel",
+            user_id=1,
+        )
+
+        self.assertEqual(result.mold_code, "M260013-P3")
+        self.assertEqual(len(result.preview_rows), 2)
+        self.assertEqual(result.preview_rows[0]["item_code_full"], "U1-01")
+        self.assertEqual(result.preview_rows[0]["item_name"], "上托板")
+        self.assertEqual(result.preview_rows[0]["material_mark"], "45#")
+        self.assertEqual(result.preview_rows[0]["spec_raw"], "1400L*1450W*40T")
+        self.assertEqual(result.preview_rows[0]["qty"], 1.0)
+        self.assertEqual(result.preview_rows[0]["material_type"], "方料")
+        self.assertEqual(result.preview_rows[0]["brand"], "国产")
+        self.assertEqual(result.preview_rows[0]["post_treatment"], "否")
+        self.assertEqual(result.preview_rows[0]["weight"], 637.42)
+        self.assertEqual(result.preview_rows[1]["item_name"], "上垫脚")
+
+    async def test_parse_upload_services_reads_session_id_before_commit_expiration(self):
+        fake_db = _FakeDb()
+        parse_result = types.SimpleNamespace(
+            session_id=0,
+            file_name="M250230-P1-hardware.csv",
+            sheet_type="hardware",
+            mold_code="M250230-P1",
+            preview_rows=[{"materialName": "GuidePin"}],
+            warnings=[],
+            errors=[],
+        )
+
+        with (
+            patch.object(DesignUploadParseService, "build_parse_result", AsyncMock(return_value=parse_result)),
+            patch("module_admin.service.design_upload_parse_service.DesignUploadSession", _ExpiringDesignUploadSession),
+        ):
+            result = await DesignUploadParseService.parse_upload_services(
+                db=fake_db,
+                file=DummyUploadFile("ignored.csv", b""),
+                sheet_type="hardware",
+                user_id=1,
+            )
+
+        self.assertEqual(result.session_id, 321)
+        self.assertEqual(fake_db.flush_count, 1)
+        self.assertEqual(fake_db.commit_count, 1)
+
+    def test_validation_flags_empty_specification(self):
+        rows = [{"materialName": "GuidePin", "specification": "", "quantity": 1}]
+        result = DesignUploadValidationService.validate_preview_rows(rows, "M250230-P1", "hardware")
+        self.assertTrue(result["warnings"])
+        self.assertGreater(len(result["warnings"][0]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

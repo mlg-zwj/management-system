@@ -83,6 +83,21 @@ export const constantRoutes = [
         meta: { title: '个人中心', icon: 'user' }
       }
     ]
+  },
+  {
+    path: '/design/upload',
+    redirect: '/design/upload/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['design:upload:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/design/upload/index.vue'),
+        name: 'DesignUpload',
+        meta: { title: '设计上传', activeMenu: '/design/upload' }
+      }
+    ]
   }
 ]
 

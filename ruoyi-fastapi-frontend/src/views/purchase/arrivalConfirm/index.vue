@@ -376,7 +376,7 @@ async function submitArrival() {
 
 function openInbound(row) {
   router.push({
-    path: "/warehouse/inbound/index",
+    path: "/warehouse/inbound",
     query: {
       supplierEntry: "1",
       deliveryId: String(row.id),
