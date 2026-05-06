@@ -1,0 +1,601 @@
+import csv
+import io
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from openpyxl import load_workbook
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from exceptions.exception import ServiceException
+from module_admin.entity.do.design_upload_session_do import DesignUploadSession
+from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.entity.vo.design_upload_vo import DesignUploadParseResultModel
+
+
+class DesignUploadParseService:
+    MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})[-._]?(P\d{1,3})", re.IGNORECASE)
+    CONTENT_MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})(?:[-._]?\s*(P\d{1,3}))?", re.IGNORECASE)
+
+    COLUMN_PATTERNS = {
+        "item_name": ("名称", "品名", "物料名称", "零件名称", "itemname", "materialname"),
+        "item_code_full": ("编码", "物料编码", "料号", "图号", "编号", "itemcode", "materialno"),
+        "spec_raw": ("规格", "规格型号", "材质", "型号", "尺寸", "spec", "specification"),
+        "qty": ("数量", "qty", "采购数量", "用量"),
+        "unit": ("单位", "unit"),
+        "brand": ("品牌", "brand"),
+        "remark": ("备注", "说明", "note", "remark"),
+    }
+
+    STEEL_HEADER_KEYWORDS = {
+        "seq": ["序号", "序", "NO", "#"],
+        "code": ["代码", "编码", "编号", "零件号", "CODE"],
+        "name": ["名称", "零件名", "名字", "NAME"],
+        "material": ["材质", "材料", "MATERIAL"],
+        "spec": ["规格", "尺寸", "SIZE", "SPEC"],
+        "qty": ["数量", "数", "QTY", "PCS"],
+        "milling": ["铣面", "铣", "MILL"],
+        "grinding": ["研磨", "磨", "GRIND"],
+        "chamfer": ["倒角", "C角", "CHAMFER"],
+        "heat_treat": ["热处理", "度数", "硬度", "HRC", "HEAT"],
+        "cryogenic": ["深冷", "CRYO"],
+        "note": ["备注", "说明", "NOTE", "REMARK"],
+    }
+
+    @classmethod
+    async def parse_upload_services(
+        cls,
+        db: AsyncSession,
+        file,
+        sheet_type: str,
+        user_id: int | None,
+    ) -> DesignUploadParseResultModel:
+        result = await cls.build_parse_result(db, file, sheet_type, user_id)
+        session = DesignUploadSession(
+            file_name=result.file_name,
+            sheet_type=result.sheet_type,
+            mold_code=result.mold_code,
+            parsed_payload_json=json.dumps(result.preview_rows, ensure_ascii=False),
+            warnings_json=json.dumps(result.warnings, ensure_ascii=False),
+            errors_json=json.dumps(result.errors, ensure_ascii=False),
+            status="parsed",
+            created_by=user_id,
+        )
+        db.add(session)
+        await db.flush()
+        session_id = int(session.id or 0)
+        await db.commit()
+        result.session_id = session_id
+        return result
+
+    @classmethod
+    async def build_parse_result(
+        cls,
+        db,
+        file,
+        sheet_type: str,
+        user_id: int | None,
+    ) -> DesignUploadParseResultModel:
+        del user_id
+        file_name = getattr(file, "filename", "") or "unknown"
+        mold_code = cls._extract_mold_code(file_name)
+        warnings: list[str] = []
+        errors: list[str] = []
+        preview_rows: list[dict] = []
+
+        try:
+            content = await file.read()
+            payload = cls._build_preview_payload(file_name, content, sheet_type)
+            preview_rows = payload["rows"]
+            if payload.get("mold_code"):
+                mold_code = payload["mold_code"]
+            warnings.extend(payload.get("warnings", []))
+            if not preview_rows:
+                warnings.append("未识别到可导入明细，请检查列名或文件内容")
+        except ServiceException as exc:
+            errors.append(str(exc))
+        except Exception as exc:
+            errors.append(f"解析失败：{exc}")
+
+        has_existing_purchase_context = False
+        if db is not None and mold_code:
+            has_existing_purchase_context = await cls._has_existing_purchase_context(db, mold_code)
+
+        can_import = not errors and bool(preview_rows)
+        return DesignUploadParseResultModel(
+            session_id=0,
+            file_name=file_name,
+            sheet_type=sheet_type,
+            mold_code=mold_code,
+            mold_code_matched=bool(mold_code),
+            warnings=warnings,
+            errors=errors,
+            preview_rows=preview_rows,
+            can_import=can_import,
+            has_existing_purchase_context=has_existing_purchase_context,
+        )
+
+    @classmethod
+    async def _has_existing_purchase_context(cls, db: AsyncSession, mold_code: str) -> bool:
+        result = await db.execute(
+            select(func.count(PurchaseRequest.id)).where(
+                PurchaseRequest.is_deleted == 0,
+                PurchaseRequest.title.like(f"%{mold_code}%"),
+            )
+        )
+        return int(result.scalar() or 0) > 0
+
+    @classmethod
+    def _extract_mold_code(cls, file_name: str) -> str | None:
+        matched = cls.MOLD_CODE_PATTERN.search(str(file_name or ""))
+        if not matched:
+            return None
+        return f"{matched.group(1).upper()}-{matched.group(2).upper()}"
+
+    @classmethod
+    def _extract_mold_code_from_rows(cls, rows: list[list[Any]], max_rows: int = 10) -> str | None:
+        for row in rows[:max_rows]:
+            text = " ".join(str(cell or "") for cell in row)
+            matched = re.search(r"(?:模具号|模号|项目号|编号)[：:\s]*(M\d{5,7})(?:[-._]?\s*(P\d{1,3}))?", text, re.IGNORECASE)
+            if matched:
+                project_code = matched.group(1).upper()
+                part_code = matched.group(2).upper() if matched.group(2) else None
+                return f"{project_code}-{part_code}" if part_code else project_code
+
+            matched = cls.CONTENT_MOLD_CODE_PATTERN.search(text)
+            if matched:
+                project_code = matched.group(1).upper()
+                part_code = matched.group(2).upper() if matched.group(2) else None
+                return f"{project_code}-{part_code}" if part_code else project_code
+        return None
+
+    @classmethod
+    def _build_preview_payload(cls, file_name: str, content: bytes, sheet_type: str) -> dict:
+        if sheet_type == "steel":
+            return cls._build_steel_preview_payload(file_name, content)
+        return cls._build_hardware_preview_payload(file_name, content)
+
+    @classmethod
+    def _build_hardware_preview_payload(cls, file_name: str, content: bytes) -> dict:
+        dataframe = cls._read_dataframe(file_name, content)
+        if dataframe.empty:
+            return {"mold_code": None, "rows": [], "warnings": []}
+
+        column_mapping = {field: cls._resolve_column_name(dataframe, field) for field in cls.COLUMN_PATTERNS}
+        rows: list[dict] = []
+        for index, row in enumerate(dataframe.to_dict(orient="records"), start=1):
+            preview_row = {
+                "rowIndex": index,
+                "item_code_full": cls._to_text(row.get(column_mapping["item_code_full"])) if column_mapping["item_code_full"] else "",
+                "item_name": cls._to_text(row.get(column_mapping["item_name"])) if column_mapping["item_name"] else "",
+                "material_mark": "",
+                "spec_raw": cls._to_text(row.get(column_mapping["spec_raw"])) if column_mapping["spec_raw"] else "",
+                "qty": cls._to_number(row.get(column_mapping["qty"])) if column_mapping["qty"] else None,
+                "unit": cls._to_text(row.get(column_mapping["unit"])) if column_mapping["unit"] else "",
+                "material_type": "",
+                "brand": cls._to_text(row.get(column_mapping["brand"])) if column_mapping["brand"] else "",
+                "post_treatment": "",
+                "weight": None,
+                "remark": cls._to_text(row.get(column_mapping["remark"])) if column_mapping["remark"] else "",
+            }
+            if not any(str(value or "").strip() for key, value in preview_row.items() if key != "rowIndex"):
+                continue
+            rows.append(preview_row)
+
+        cleaned_rows, clean_report = cls._clean_hardware_rows(rows)
+        mold_code = cls._extract_mold_code_from_rows(cls._read_rows(file_name, content))
+        return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report}
+
+    @classmethod
+    def _build_steel_preview_payload(cls, file_name: str, content: bytes) -> dict:
+        rows = cls._read_rows(file_name, content)
+        if not rows:
+            return {"mold_code": None, "rows": [], "warnings": []}
+
+        mold_code = cls._extract_mold_code_from_rows(rows)
+
+        header_index, column_map = cls._detect_steel_header(rows)
+        if header_index is not None:
+            parsed_rows = cls._parse_steel_rows_by_header(rows, header_index, column_map)
+            if parsed_rows:
+                cleaned_rows, clean_report = cls._clean_steel_rows(parsed_rows)
+                return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report}
+
+        cleaned_rows, clean_report = cls._clean_steel_rows(cls._parse_steel_rows_legacy(rows))
+        return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report}
+
+    @classmethod
+    def _read_rows(cls, file_name: str, content: bytes) -> list[list[Any]]:
+        suffix = Path(file_name).suffix.lower()
+        if suffix == ".csv":
+            for encoding in ("utf-8-sig", "utf-8", "gbk", "gb18030"):
+                try:
+                    text = content.decode(encoding)
+                    return list(csv.reader(io.StringIO(text)))
+                except UnicodeDecodeError:
+                    continue
+            raise ServiceException("CSV 文件编码无法识别")
+
+        if suffix in {".xlsx", ".xls"}:
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            try:
+                worksheet = workbook.active
+                return [list(row) for row in worksheet.iter_rows(values_only=True)]
+            finally:
+                workbook.close()
+
+        raise ServiceException("仅支持上传 xlsx、xls、csv 文件")
+
+    @classmethod
+    def _read_dataframe(cls, file_name: str, content: bytes) -> pd.DataFrame:
+        suffix = Path(file_name).suffix.lower()
+        if suffix == ".csv":
+            for encoding in ("utf-8-sig", "utf-8", "gbk"):
+                try:
+                    return pd.read_csv(io.BytesIO(content), encoding=encoding)
+                except UnicodeDecodeError:
+                    continue
+            raise ServiceException("CSV 文件编码无法识别")
+        if suffix in {".xlsx", ".xls"}:
+            return pd.read_excel(io.BytesIO(content))
+        raise ServiceException("仅支持上传 xlsx、xls、csv 文件")
+
+    @classmethod
+    def _detect_steel_header(cls, rows: list[list[Any]]) -> tuple[int | None, dict[str, int]]:
+        for row_index, row in enumerate(rows):
+            if not row:
+                continue
+            row_text = " ".join(str(cell or "") for cell in row).upper()
+            has_seq = any(keyword.upper() in row_text for keyword in cls.STEEL_HEADER_KEYWORDS["seq"])
+            has_name = any(keyword.upper() in row_text for keyword in cls.STEEL_HEADER_KEYWORDS["name"])
+            has_spec = any(keyword.upper() in row_text for keyword in cls.STEEL_HEADER_KEYWORDS["spec"])
+            if not (has_seq and (has_name or has_spec)):
+                continue
+
+            previous_row = rows[row_index - 1] if row_index > 0 else []
+            column_map: dict[str, int] = {}
+            for column_index, cell in enumerate(row):
+                field = cls._match_steel_header(cell)
+                if not field and column_index < len(previous_row):
+                    field = cls._match_steel_header(previous_row[column_index])
+                if field and field not in column_map:
+                    column_map[field] = column_index
+
+            return row_index, column_map
+
+        return None, {}
+
+    @classmethod
+    def _match_steel_header(cls, cell_value: Any) -> str | None:
+        text = str(cell_value or "").strip().upper()
+        if not text:
+            return None
+        for field, keywords in cls.STEEL_HEADER_KEYWORDS.items():
+            for keyword in keywords:
+                keyword_text = keyword.upper()
+                if keyword_text in text or text in keyword_text:
+                    return field
+        return None
+
+    @classmethod
+    def _parse_steel_rows_by_header(
+        cls,
+        rows: list[list[Any]],
+        header_index: int,
+        column_map: dict[str, int],
+    ) -> list[dict]:
+        parsed_rows: list[dict] = []
+        empty_count = 0
+
+        for row in rows[header_index + 1 :]:
+            if not row:
+                empty_count += 1
+                if empty_count >= 3:
+                    break
+                continue
+
+            seq_value = cls._steel_get(row, column_map, "seq")
+            try:
+                row_index = int(float(seq_value))
+                empty_count = 0
+            except (TypeError, ValueError):
+                empty_count += 1
+                if empty_count >= 3:
+                    break
+                continue
+
+            material_no = cls._steel_get(row, column_map, "code")
+            material_name = cls._steel_get(row, column_map, "name")
+            material_mark = cls._steel_get(row, column_map, "material")
+            specification = cls._steel_get(row, column_map, "spec")
+            quantity = cls._to_number(cls._steel_get(row, column_map, "qty")) or 1.0
+            remark = cls._steel_get(row, column_map, "note")
+
+            if not material_name and not specification:
+                continue
+
+            parsed_rows.append(
+                {
+                    "rowIndex": row_index,
+                    "item_code_full": material_no,
+                    "item_name": material_name,
+                    "material_mark": material_mark,
+                    "spec_raw": specification,
+                    "qty": quantity,
+                    "unit": "件",
+                    "material_type": cls._detect_steel_material_type(specification),
+                    "brand": cls._detect_steel_brand(material_mark),
+                    "post_treatment": cls._detect_post_treatment(remark),
+                    "weight": cls._calculate_steel_weight_kg(material_mark, specification, quantity),
+                    "remark": remark,
+                }
+            )
+
+        return parsed_rows
+
+    @classmethod
+    def _parse_steel_rows_legacy(cls, rows: list[list[Any]]) -> list[dict]:
+        data_start = None
+        for row_index, row in enumerate(rows):
+            if not row or row[0] is None:
+                continue
+            try:
+                first_value = str(row[0]).strip()
+                if int(float(first_value)) in {1, 1.0}:
+                    data_start = row_index
+                    break
+            except (TypeError, ValueError):
+                continue
+
+        if data_start is None:
+            return []
+
+        parsed_rows: list[dict] = []
+        for row in rows[data_start:]:
+            if not row or row[0] is None:
+                continue
+            try:
+                row_index = int(float(str(row[0]).strip()))
+            except (TypeError, ValueError):
+                continue
+
+            material_no = cls._legacy_cell(row, 1)
+            material_name = cls._legacy_cell(row, 2)
+            value3 = cls._legacy_cell(row, 3)
+            value4 = cls._legacy_cell(row, 4)
+
+            if cls._looks_like_steel_spec(value3):
+                material_mark = cls._legacy_cell(row, 5)
+                specification = value3
+                quantity = cls._to_number(value4) or 1.0
+            else:
+                material_mark = value3
+                specification = value4
+                quantity = cls._to_number(cls._legacy_cell(row, 5)) or 1.0
+
+            if not material_name and not specification:
+                continue
+
+            parsed_rows.append(
+                {
+                    "rowIndex": row_index,
+                    "item_code_full": material_no,
+                    "item_name": material_name,
+                    "material_mark": material_mark,
+                    "spec_raw": specification,
+                    "qty": quantity,
+                    "unit": "件",
+                    "material_type": cls._detect_steel_material_type(specification),
+                    "brand": cls._detect_steel_brand(material_mark),
+                    "post_treatment": "否",
+                    "weight": cls._calculate_steel_weight_kg(material_mark, specification, quantity),
+                    "remark": "",
+                }
+            )
+
+        return parsed_rows
+
+    @classmethod
+    def _legacy_cell(cls, row: list[Any], index: int) -> str:
+        if index >= len(row):
+            return ""
+        return cls._to_text(row[index])
+
+    @classmethod
+    def _steel_get(cls, row: list[Any], column_map: dict[str, int], field_name: str) -> str:
+        column_index = column_map.get(field_name)
+        if column_index is None or column_index >= len(row):
+            return ""
+        return cls._to_text(row[column_index])
+
+    @classmethod
+    def _looks_like_steel_spec(cls, value: str) -> bool:
+        return bool(re.search(r"\d+\.?\d*L?\*\d+\.?\d*W?\*\d+\.?\d*T?", str(value or ""), re.IGNORECASE))
+
+    @classmethod
+    def _detect_steel_brand(cls, material_mark: str) -> str:
+        import_keywords = ["SKD", "SKH", "NAK", "STAVAX", "ASSAB", "S136", "718H", "P20NI"]
+        material_upper = str(material_mark or "").upper()
+        return "进口" if any(keyword in material_upper for keyword in import_keywords) else "国产"
+
+    @classmethod
+    def _detect_steel_material_type(cls, specification: str) -> str:
+        spec_text = str(specification or "").upper()
+        if "Φ" in spec_text or "∅" in spec_text:
+            if spec_text.count("*") >= 2 or spec_text.count("X") >= 2 or spec_text.count("×") >= 2:
+                return "圆环"
+            return "圆料"
+        return "方料"
+
+    @classmethod
+    def _detect_post_treatment(cls, remark: str) -> str:
+        return "是" if "时效" in str(remark or "") else "否"
+
+    @classmethod
+    def _match_density(cls, material_mark: str) -> float:
+        normalized = str(material_mark or "").upper().replace(" ", "")
+        if any(keyword in normalized for keyword in ("CR12", "SKD", "DC53", "D2")):
+            return 7.7
+        return 7.85
+
+    @classmethod
+    def _calculate_steel_weight_kg(cls, material_mark: str, specification: str, quantity: float | None) -> float | None:
+        spec_text = str(specification or "").upper().replace(" ", "")
+        qty_value = quantity or 1
+        density = cls._match_density(material_mark)
+        try:
+            if "Φ" in spec_text or "∅" in spec_text:
+                cleaned = spec_text.replace("Φ", "").replace("∅", "")
+                parts = re.split(r"[*X×]", cleaned)
+                parts = [float(item.replace("L", "").replace("W", "").replace("T", "")) for item in parts if item]
+                if len(parts) >= 2:
+                    diameter = parts[0]
+                    length_value = parts[-1]
+                    volume = 3.1415926 * ((diameter / 2) ** 2) * length_value
+                    return round(volume * density / 1_000_000 * qty_value, 2)
+            match = re.match(r"(\d+\.?\d*)L?\*(\d+\.?\d*)W?\*(\d+\.?\d*)T?", spec_text)
+            if match:
+                length_value = float(match.group(1))
+                width_value = float(match.group(2))
+                thick_value = float(match.group(3))
+                volume = length_value * width_value * thick_value
+                return round(volume * density / 1_000_000 * qty_value, 2)
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    @classmethod
+    def _normalize_text(cls, text: str) -> str:
+        if not text:
+            return ""
+        result = []
+        for char in str(text):
+            code = ord(char)
+            if 0xFF01 <= code <= 0xFF5E:
+                result.append(chr(code - 0xFEE0))
+            elif char == "\u3000":
+                result.append(" ")
+            else:
+                result.append(char)
+        normalized = "".join(result).strip()
+        return re.sub(r"\s+", " ", normalized)
+
+    @classmethod
+    def _clean_material_mark(cls, material_mark: str) -> str:
+        material_map = {
+            "CR12MOV": "Cr12MoV",
+            "CR12": "Cr12",
+            "P20": "P20",
+            "S50C": "S50C",
+            "SKD11": "SKD11",
+            "SKD61": "SKD61",
+            "DC53": "DC53",
+            "D2": "D2",
+            "NAK80": "NAK80",
+            "S136": "S136",
+            "718H": "718H",
+            "45#": "45#",
+        }
+        normalized = cls._normalize_text(material_mark).upper().replace(" ", "")
+        return material_map.get(normalized, cls._normalize_text(material_mark))
+
+    @classmethod
+    def _clean_steel_rows(cls, rows: list[dict]) -> tuple[list[dict], list[str]]:
+        cleaned_rows: list[dict] = []
+        clean_report: list[str] = []
+        seen_keys: set[tuple[str, str, str, str]] = set()
+
+        for row in rows:
+            item_code_full = cls._normalize_text(str(row.get("item_code_full") or ""))
+            item_name = cls._normalize_text(str(row.get("item_name") or ""))
+            material_mark = cls._clean_material_mark(str(row.get("material_mark") or ""))
+            spec_raw = cls._normalize_text(str(row.get("spec_raw") or ""))
+            spec_raw = re.sub(r"\s*[xX×]\s*", "*", spec_raw)
+            remark = cls._normalize_text(str(row.get("remark") or ""))
+
+            row["item_code_full"] = item_code_full
+            row["item_name"] = item_name
+            row["material_mark"] = material_mark
+            row["spec_raw"] = spec_raw
+            row["remark"] = remark
+            row["material_type"] = cls._detect_steel_material_type(spec_raw)
+            row["brand"] = cls._detect_steel_brand(material_mark)
+            row["post_treatment"] = cls._detect_post_treatment(remark)
+            row["weight"] = cls._calculate_steel_weight_kg(material_mark, spec_raw, row.get("qty"))
+
+            dedup_key = (item_code_full, item_name, material_mark, spec_raw)
+            if all(dedup_key):
+                if dedup_key in seen_keys:
+                    clean_report.append(f"重复物料已去除：{item_name} {item_code_full}")
+                    continue
+                seen_keys.add(dedup_key)
+
+            cleaned_rows.append(row)
+
+        for index, row in enumerate(cleaned_rows, start=1):
+            row["rowIndex"] = index
+
+        return cleaned_rows, clean_report
+
+    @classmethod
+    def _clean_hardware_rows(cls, rows: list[dict]) -> tuple[list[dict], list[str]]:
+        cleaned_rows: list[dict] = []
+        clean_report: list[str] = []
+        brand_map = {
+            "MISUMI": "MISUMI",
+            "米思米": "MISUMI",
+            "HASCO": "HASCO",
+            "DME": "DME",
+        }
+
+        for row in rows:
+            row["item_code_full"] = cls._normalize_text(str(row.get("item_code_full") or ""))
+            row["item_name"] = cls._normalize_text(str(row.get("item_name") or ""))
+            row["spec_raw"] = cls._normalize_text(str(row.get("spec_raw") or ""))
+            row["material_mark"] = cls._normalize_text(str(row.get("material_mark") or ""))
+            row["remark"] = cls._normalize_text(str(row.get("remark") or ""))
+
+            brand = cls._normalize_text(str(row.get("brand") or ""))
+            row["brand"] = brand_map.get(brand.upper(), brand)
+            cleaned_rows.append(row)
+
+        return cleaned_rows, clean_report
+
+    @classmethod
+    def _normalize_column_name(cls, value: Any) -> str:
+        text = str(value or "").strip().lower()
+        return re.sub(r"[\s_\-()/（）【】\[\].]+", "", text)
+
+    @classmethod
+    def _resolve_column_name(cls, dataframe: pd.DataFrame, field_name: str) -> str | None:
+        patterns = cls.COLUMN_PATTERNS[field_name]
+        normalized_columns = {column: cls._normalize_column_name(column) for column in dataframe.columns}
+        for column, normalized in normalized_columns.items():
+            if any(cls._normalize_column_name(pattern) in normalized for pattern in patterns):
+                return column
+        return None
+
+    @classmethod
+    def _to_text(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, float) and pd.isna(value):
+            return ""
+        return str(value).strip()
+
+    @classmethod
+    def _to_number(cls, value: Any) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, float) and pd.isna(value):
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            return float(text)
+        except (TypeError, ValueError):
+            return None
