@@ -375,7 +375,11 @@
                       <el-button link type="primary" icon="Delete" @click.stop="handleBomDelete(scope.row)"></el-button>
                     </el-tooltip>
                   </template>
-                  <el-button v-else link type="primary" @click="handleSharedRequirementDetail(scope.row)">钢料视图</el-button>
+                  <template v-else>
+                    <el-button link type="primary" @click.stop.prevent="handleSharedRequirementDetail(scope.row)">钢料视图</el-button>
+                    <el-button link type="primary" @click.stop.prevent="handleRequirementEdit(scope.row)">编辑</el-button>
+                    <el-button link type="danger" @click.stop.prevent="handleRequirementDelete(scope.row)">删除</el-button>
+                  </template>
                 </template>
               </el-table-column>
             </el-table>
@@ -689,9 +693,14 @@
                 <el-option
                   v-for="item in materialOptions"
                   :key="item.id"
-                  :label="item.materialName"
+                  :label="materialOptionLabel(item)"
                   :value="item.id"
-                />
+                >
+                  <div class="material-option-inline">
+                    <span class="material-option-inline__main">{{ materialOptionLabel(item) }}</span>
+                    <span class="material-option-inline__owner">{{ materialOptionOwner(item) }}</span>
+                  </div>
+                </el-option>
               </el-select>
             </el-form-item>
           </el-col>
@@ -774,6 +783,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { parseTime } from '@/utils/ruoyi'
 import { getPart, getPartProcessOperations, listMaterialRequirementByPart, recheckPart, updatePart } from '@/api/system/part'
 import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
+import { getMaterialRequirement, updateMaterialRequirement, delMaterialRequirement } from '@/api/system/materialRequirement'
 import { listProcess, updateProcessOperations } from '@/api/system/process'
 import { listMold } from '@/api/system/mold'
 import { listMaterial } from '@/api/master/material'
@@ -1758,10 +1768,14 @@ function newBomForm() {
     bomNo: undefined,
     moldId: undefined,
     partId: undefined,
+    scopeType: undefined,
     materialSourceMode: 'existing',
     materialId: undefined,
     materialName: undefined,
     specification: undefined,
+    length: undefined,
+    width: undefined,
+    height: undefined,
     quantity: 1,
     unit: 'PCS',
     stockQuantity: 0,
@@ -1787,11 +1801,65 @@ function handleMaterialChange(materialId) {
     bomForm.value.bomNo = selected.materialNo || selected.material_no || bomForm.value.bomNo
     bomForm.value.materialName = selected.materialName
     bomForm.value.specification = selected.specification
+    bomForm.value.length = selected.length
+    bomForm.value.width = selected.width
+    bomForm.value.height = selected.height
     bomForm.value.unit = selected.unit
     bomForm.value.stockQuantity = selected.stockQuantity || 0
     return
   }
   bomForm.value.stockQuantity = 0
+}
+
+function materialOptionDimension(item = {}) {
+  const values = [item.length, item.width, item.height]
+    .map(value => {
+      if (value === undefined || value === null || value === '') {
+        return ''
+      }
+      return String(value).trim()
+    })
+    .filter(Boolean)
+  return values.length ? values.join(' * ') : ''
+}
+
+function materialOptionTitle(item = {}) {
+  const materialNo = item.materialNo || item.material_no || '-'
+  const materialName = item.materialName || item.material_name || '-'
+  return `${materialNo} | ${materialName}`
+}
+
+function materialOptionMeta(item = {}) {
+  const segments = []
+  const specification = String(item.specification || '').trim()
+  const dimension = materialOptionDimension(item)
+  if (specification) {
+    segments.push(specification)
+  }
+  if (dimension && dimension !== specification) {
+    segments.push(dimension)
+  }
+  const unit = String(item.unit || '').trim()
+  if (unit) {
+    segments.push(unit)
+  }
+  return segments.join(' | ')
+}
+
+function materialOptionLabel(item = {}) {
+  return [materialOptionTitle(item), materialOptionMeta(item)].filter(Boolean).join(' | ')
+}
+
+function materialOptionOwner(item = {}) {
+  const partCode = String(item.boardPartCode || item.board_part_code || '').trim()
+  const partName = String(item.boardPartName || item.board_part_name || '').trim()
+  if (!partCode && !partName) {
+    return '未绑定零件'
+  }
+  if (partCode && partName) {
+    return `${partCode} ${partName}`
+  }
+  return partCode || partName
 }
 
 function validateBomPayload() {
@@ -1817,7 +1885,12 @@ function validateBomPayload() {
 }
 
 async function loadMaterialOptions() {
-  const res = await listMaterial({ pageNum: 1, pageSize: 1000, status: "active" })
+  const res = await listMaterial({
+    pageNum: 1,
+    pageSize: 1000,
+    status: "active",
+    moldId: part.value?.moldId ?? part.value?.mold_id,
+  })
   materialOptions.value = res?.rows ?? []
 }
 
@@ -1908,6 +1981,47 @@ async function handleBomEdit(row) {
   bomDialogVisible.value = true
 }
 
+async function handleRequirementEdit(row) {
+  const rowId = row?.sourceId ?? row?.id
+  if (!rowId) {
+    ElMessage.warning('当前钢料需求缺少ID，无法编辑')
+    return
+  }
+  try {
+    await loadMaterialOptions()
+    const response = await getMaterialRequirement(rowId)
+    const detail = response?.data ?? response ?? {}
+    bomForm.value = {
+      ...newBomForm(),
+      id: detail.id,
+      scopeType: detail.scopeType ?? detail.scope_type,
+      materialSourceMode: detail.materialId ?? detail.material_id ? 'existing' : 'new',
+      moldId: part.value.moldId,
+      partId: Number(route.params.partId),
+      bomNo: detail.materialNo ?? detail.material_no ?? detail.boardPartCode ?? '',
+      materialName: detail.materialName ?? detail.material_name ?? '',
+      specification: detail.materialSpecification ?? detail.material_specification ?? formatSharedDimension(detail),
+      quantity: detail.quantity ?? 1,
+      unit: detail.unit ?? 'PCS',
+      remark: detail.remark ?? '',
+      materialId: detail.materialId ?? detail.material_id,
+      stockQuantity: detail.stockQuantity ?? detail.stock_quantity ?? 0,
+      length: detail.length,
+      width: detail.width,
+      height: detail.height,
+      sourceType: 'steel_requirement',
+    }
+    if (bomForm.value.materialSourceMode === 'existing' && bomForm.value.materialId) {
+      handleMaterialChange(bomForm.value.materialId)
+    }
+    bomDialogTitle.value = '修改钢料需求'
+    bomDialogVisible.value = true
+  } catch (error) {
+    console.error('打开钢料需求编辑失败:', error)
+    ElMessage.error(error?.message || '打开钢料需求编辑失败')
+  }
+}
+
 async function handleBomDelete(row) {
   ElMessageBox.confirm('是否确认删除该条物料信息？', '提示', { type: 'warning' })
     .then(() => delBom(row.id))
@@ -1918,23 +2032,70 @@ async function handleBomDelete(row) {
     .catch(() => {})
 }
 
+async function handleRequirementDelete(row) {
+  ElMessageBox.confirm('是否确认删除该条钢料需求信息？', '提示', { type: 'warning' })
+    .then(() => delMaterialRequirement(row.sourceId ?? row.id))
+    .then(async () => {
+      ElMessage.success('删除成功')
+      await Promise.all([getBomList(), getSharedRequirementList()])
+    })
+    .catch(() => {})
+}
+
 async function submitBomForm() {
   await bomFormRef.value?.validate(async valid => {
     if (!valid) return
     if (!validateBomPayload()) return
     bomSubmitting.value = true
     try {
-      const payload = {
-        ...bomForm.value,
-        moldId: part.value.moldId,
-        partId: Number(route.params.partId),
-        materialNo: bomForm.value.bomNo,
+      if (bomForm.value.sourceType === 'steel_requirement' && bomForm.value.id) {
+        if (bomForm.value.materialSourceMode === 'existing' && bomForm.value.materialId) {
+          await addBom({
+            bomNo: bomForm.value.bomNo,
+            moldId: part.value.moldId,
+            partId: Number(route.params.partId),
+            materialId: bomForm.value.materialId,
+            materialNo: bomForm.value.bomNo,
+            materialName: bomForm.value.materialName,
+            specification: bomForm.value.specification,
+            quantity: bomForm.value.quantity,
+            unit: bomForm.value.unit,
+            stockQuantity: bomForm.value.stockQuantity,
+            isPurchased: bomForm.value.isPurchased,
+            expectedDate: bomForm.value.expectedDate,
+            remark: bomForm.value.remark,
+          })
+          await delMaterialRequirement(bomForm.value.id)
+        } else {
+          await updateMaterialRequirement({
+            id: bomForm.value.id,
+            moldId: part.value.moldId,
+            partId: Number(route.params.partId),
+            scopeType: bomForm.value.materialSourceMode === 'new' ? 'part' : (bomForm.value.scopeType ?? 'part'),
+            materialId: bomForm.value.materialId,
+            materialName: bomForm.value.materialName,
+            materialCategory: 'steel_plate',
+            length: bomForm.value.length,
+            width: bomForm.value.width,
+            height: bomForm.value.height,
+            quantity: bomForm.value.quantity,
+            unit: bomForm.value.unit,
+            remark: bomForm.value.remark,
+          })
+        }
+      } else {
+        const payload = {
+          ...bomForm.value,
+          moldId: part.value.moldId,
+          partId: Number(route.params.partId),
+          materialNo: bomForm.value.bomNo,
+        }
+        const request = payload.id ? updateBom(payload) : addBom(payload)
+        await request
       }
-      const request = payload.id ? updateBom(payload) : addBom(payload)
-      await request
       ElMessage.success('提交成功')
       bomDialogVisible.value = false
-      await getBomList()
+      await Promise.all([getBomList(), getSharedRequirementList()])
     } finally {
       bomSubmitting.value = false
     }
@@ -1954,6 +2115,26 @@ onMounted(() => {
 .page-title {
   font-size: 18px;
   font-weight: 600;
+}
+
+.material-option-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+
+.material-option-inline__main {
+  min-width: 0;
+  color: var(--el-text-color-primary);
+}
+
+.material-option-inline__owner {
+  flex: none;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
 }
 
 .tabs-section {

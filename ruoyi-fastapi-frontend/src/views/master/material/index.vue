@@ -690,7 +690,7 @@
 </template>
 
 <script setup name="Material">
-import { computed, onMounted, ref } from "vue";
+import { computed, onActivated, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   addMaterial,
@@ -1017,10 +1017,12 @@ function normalizeRequirement(source = {}) {
   const length = source.length;
   const width = source.width;
   const height = source.height;
+  const linkedParts = Array.isArray(source.linkedParts) ? source.linkedParts : Array.isArray(source.linked_parts) ? source.linked_parts : [];
   return {
     rowType: "requirement",
     rowTypeLabel: "钢料需求",
     id: toNumber(source.id, source.id),
+    partId: toNumber(source.partId ?? source.part_id),
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
     materialCategory,
@@ -1057,6 +1059,7 @@ function normalizeRequirement(source = {}) {
     boardPartName: source.boardPartName ?? source.board_part_name ?? "",
     quantityText: formatQuantityText(source.quantity ?? source.requiredQuantity ?? source.required_quantity),
     inventoryIdentityKey: source.inventoryIdentityKey ?? source.inventory_identity_key ?? "",
+    linkedParts,
     createdAt: source.createdAt ?? source.created_at,
     remark: source.remark,
   };
@@ -1165,8 +1168,55 @@ function containsKeyword(values, keyword) {
     .some((item) => String(item).toLowerCase().includes(text));
 }
 
+const requirementByPartKey = computed(() => {
+  const map = new Map();
+  requirementList.value.forEach((item) => {
+    const partId = item.partId ?? item.part_id;
+    const partCode = item.boardPartCode;
+    const key = partId ? `id:${partId}` : partCode ? `code:${partCode}` : "";
+    if (!key) return;
+    if (item.scopeType === "shared_group" || !map.has(key)) {
+      map.set(key, item);
+    }
+  });
+  return map;
+});
+
+function applyRequirementRelationToMaterial(row = {}) {
+  const partId = row.partId ?? row.part_id;
+  const partCode = row.boardPartCode;
+  let requirement =
+    requirementByPartKey.value.get(partId ? `id:${partId}` : "") ||
+    requirementByPartKey.value.get(partCode ? `code:${partCode}` : "");
+  if (!requirement) {
+    requirement = requirementList.value.find((item) => {
+      const linkedParts = Array.isArray(item.linkedParts) ? item.linkedParts : Array.isArray(item.linked_parts) ? item.linked_parts : [];
+      return linkedParts.some((linked) => {
+        const linkedPartId = linked.partId ?? linked.part_id ?? linked.id;
+        const linkedPartCode = linked.partNo ?? linked.part_no ?? linked.sourcePartCode ?? linked.source_part_code;
+        if (partId && linkedPartId && String(linkedPartId) === String(partId)) {
+          return true;
+        }
+        if (partCode && linkedPartCode && normalizeCodeText(linkedPartCode) === normalizeCodeText(partCode)) {
+          return true;
+        }
+        return false;
+      });
+    });
+  }
+  if (!requirement) {
+    return row;
+  }
+  return {
+    ...row,
+    scopeType: requirement.scopeType ?? requirement.scope_type ?? row.scopeType,
+    sharedGroupCode: requirement.sharedGroupCode ?? requirement.shared_group_code ?? row.sharedGroupCode,
+    sharedBoardPartCode: requirement.boardPartCode ?? requirement.board_part_code ?? row.sharedBoardPartCode,
+  };
+}
+
 const unifiedRows = computed(() =>
-  [...materialList.value].sort((left, right) => {
+  [...materialList.value].map((row) => applyRequirementRelationToMaterial(row)).sort((left, right) => {
     const leftTime = left.createdAt ? new Date(left.createdAt).getTime() : 0;
     const rightTime = right.createdAt ? new Date(right.createdAt).getTime() : 0;
     if (leftTime !== rightTime) {
@@ -1324,12 +1374,8 @@ async function loadMaterialList() {
 }
 
 async function loadRequirementList() {
-  if (queryParams.value.demandType === "standard") {
-    requirementList.value = [];
-    return;
-  }
   const response = await listMaterialRequirement({
-    scopeType: queryParams.value.demandType || undefined,
+    scopeType: queryParams.value.demandType && queryParams.value.demandType !== "standard" ? queryParams.value.demandType : undefined,
   });
   requirementList.value = (response?.data ?? []).map((item) => normalizeRequirement(item));
 }
@@ -1337,7 +1383,7 @@ async function loadRequirementList() {
 async function getList() {
   loading.value = true;
   try {
-    await loadMaterialList();
+    await Promise.all([loadMaterialList(), loadRequirementList()]);
   } finally {
     loading.value = false;
   }
@@ -1771,6 +1817,10 @@ function handleRequirementDelete(row) {
 onMounted(() => {
   applyCategoryDefaults(form.value);
   loadSupplierPartnerOptions();
+  getList();
+});
+
+onActivated(() => {
   getList();
 });
 </script>

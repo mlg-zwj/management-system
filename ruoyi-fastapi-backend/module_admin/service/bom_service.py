@@ -8,6 +8,7 @@ from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.material_dao import MaterialDao
+from module_admin.dao.material_requirement_dao import MaterialRequirementDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
@@ -15,6 +16,7 @@ from module_admin.entity.do.material_do import Material
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel, DeleteBomModel
 from module_admin.entity.vo.material_vo import MaterialModel
+from module_admin.service.material_requirement_service import MaterialRequirementService
 from module_admin.service.material_service import MaterialService
 
 
@@ -35,6 +37,184 @@ class BomService:
     def _clean_text(value) -> str | None:
         text = str(value or '').strip()
         return text or None
+
+    @classmethod
+    async def _try_create_shared_group_requirement_from_existing_material(
+        cls, db: AsyncSession, bom: BomModel
+    ) -> bool:
+        if not bom.material_id or not bom.part_id or not bom.mold_id:
+            return False
+
+        material = await MaterialDao.get_by_id(db, int(bom.material_id))
+        if not material or MaterialService.normalize_material_category(getattr(material, 'material_category', None)) != MaterialService.MATERIAL_CATEGORY_STEEL:
+            return False
+
+        owner_part_id = getattr(material, 'part_id', None)
+        if owner_part_id is None or int(owner_part_id) == int(bom.part_id):
+            return False
+
+        owner_part = await PartDao.get_part_by_id(db, int(owner_part_id))
+        current_part = await PartDao.get_part_by_id(db, int(bom.part_id))
+        if not owner_part or not current_part:
+            return False
+
+        owner_part_no = cls._clean_text(getattr(owner_part, 'part_no', None))
+        current_part_no = cls._clean_text(getattr(current_part, 'part_no', None))
+        owner_part_name = cls._clean_text(getattr(owner_part, 'part_name', None))
+        current_part_name = cls._clean_text(getattr(current_part, 'part_name', None))
+        if not owner_part_no or not current_part_no:
+            return False
+
+        material_detail = await MaterialDao.get_detail_by_id(db, int(bom.material_id))
+        detail_source = material_detail or {
+            'material_name': getattr(material, 'material_name', None),
+            'specification': getattr(material, 'specification', None),
+            'unit': getattr(material, 'unit', None),
+        }
+
+        requirement_rows = await MaterialRequirementDao.list_requirements_by_mold_id(db, int(bom.mold_id))
+        owner_requirement = next(
+            (
+                row for row in requirement_rows
+                if str(getattr(row, 'scope_type', None) or '').strip() == 'shared_group'
+                and cls._clean_text(getattr(row, 'board_part_code', None)) == owner_part_no
+                and cls._clean_text(getattr(row, 'shared_group_code', None)) == owner_part_no
+            ),
+            None,
+        )
+
+        if owner_requirement is None:
+            snapshot = MaterialRequirementService._build_requirement_snapshot(
+                material_name=cls._clean_text(detail_source.get('material_name')),
+                scope_type='shared_group',
+                shared_group_code=owner_part_no,
+                board_part_code=owner_part_no,
+                length=MaterialRequirementService._parse_decimal(getattr(owner_part, 'length', None)),
+                width=MaterialRequirementService._parse_decimal(getattr(owner_part, 'width', None)),
+                height=MaterialRequirementService._parse_decimal(getattr(owner_part, 'height', None)),
+            )
+            owner_requirement = await MaterialRequirementDao.add_requirement_dao(
+                db,
+                {
+                    'mold_id': int(bom.mold_id),
+                    'part_id': int(owner_part_id),
+                    'scope_type': 'shared_group',
+                    'shared_group_code': owner_part_no,
+                    'source_type': 'manual_shared_group',
+                    'board_part_code': owner_part_no,
+                    'board_part_name': owner_part_name,
+                    'material_id': int(bom.material_id),
+                    'material_no': getattr(material, 'material_no', None),
+                    'material_name': snapshot['material_name'],
+                    'material_category': snapshot['material_category'],
+                    'material_specification': detail_source.get('specification'),
+                    'unit': cls._clean_text(detail_source.get('unit')) or snapshot['unit'],
+                    'board_type_label': snapshot['board_type_label'],
+                    'inventory_identity_key': snapshot['inventory_identity_key'],
+                    'length': MaterialRequirementService._parse_decimal(getattr(owner_part, 'length', None)),
+                    'width': MaterialRequirementService._parse_decimal(getattr(owner_part, 'width', None)),
+                    'height': MaterialRequirementService._parse_decimal(getattr(owner_part, 'height', None)),
+                    'weight': MaterialRequirementService._parse_decimal(getattr(owner_part, 'weight', None)),
+                    'quantity': cls._to_decimal(bom.quantity),
+                    'remark': cls._clean_text(bom.remark),
+                    'created_by': bom.created_by or bom.updated_by,
+                },
+            )
+            await MaterialRequirementDao.add_requirement_part_link_dao(
+                db,
+                {
+                    'requirement_id': int(owner_requirement.id),
+                    'part_id': int(owner_part_id),
+                    'source_part_code': owner_part_no,
+                    'source_part_name': owner_part_name,
+                    'share_ratio': Decimal('1.0000'),
+                    'required_quantity': cls._to_decimal(bom.quantity),
+                    'created_by': bom.created_by or bom.updated_by,
+                },
+            )
+
+        shared_material_id = getattr(owner_requirement, 'material_id', None) or getattr(material, 'id', None) or int(bom.material_id)
+        shared_material_no = getattr(owner_requirement, 'material_no', None) or getattr(material, 'material_no', None)
+        shared_material_name = getattr(owner_requirement, 'material_name', None) or cls._clean_text(detail_source.get('material_name'))
+        shared_material_category = getattr(owner_requirement, 'material_category', None) or MaterialService.MATERIAL_CATEGORY_STEEL
+        shared_material_specification = (
+            getattr(owner_requirement, 'material_specification', None) or detail_source.get('specification')
+        )
+        shared_unit = cls._clean_text(getattr(owner_requirement, 'unit', None)) or cls._clean_text(detail_source.get('unit'))
+        shared_inventory_identity_key = getattr(owner_requirement, 'inventory_identity_key', None)
+        shared_length = MaterialRequirementService._parse_decimal(getattr(owner_requirement, 'length', None))
+        shared_width = MaterialRequirementService._parse_decimal(getattr(owner_requirement, 'width', None))
+        shared_height = MaterialRequirementService._parse_decimal(getattr(owner_requirement, 'height', None))
+        shared_weight = MaterialRequirementService._parse_decimal(getattr(owner_requirement, 'weight', None))
+        shared_remark = cls._clean_text(getattr(owner_requirement, 'remark', None)) or cls._clean_text(bom.remark)
+        shared_payload = {
+            'mold_id': int(bom.mold_id),
+            'part_id': int(bom.part_id),
+            'scope_type': 'shared_group',
+            'shared_group_code': owner_part_no,
+            'source_type': 'manual_shared_group',
+            'source_job_id': getattr(owner_requirement, 'source_job_id', None),
+            'source_subgraph_id': getattr(owner_requirement, 'source_subgraph_id', None),
+            'board_part_code': owner_part_no,
+            'board_part_name': owner_part_name,
+            'material_id': int(shared_material_id) if shared_material_id is not None else None,
+            'material_no': shared_material_no,
+            'material_name': shared_material_name,
+            'material_category': shared_material_category,
+            'material_specification': shared_material_specification,
+            'unit': shared_unit,
+            'board_type_label': getattr(owner_requirement, 'board_type_label', None)
+            or MaterialRequirementService._build_board_type_label('shared_group'),
+            'inventory_identity_key': shared_inventory_identity_key,
+            'length': shared_length,
+            'width': shared_width,
+            'height': shared_height,
+            'weight': shared_weight,
+            'quantity': Decimal('0'),
+            'remark': shared_remark,
+        }
+
+        current_requirement = next(
+            (
+                row for row in requirement_rows
+                if str(getattr(row, 'scope_type', None) or '').strip() == 'shared_group'
+                and getattr(row, 'part_id', None) is not None
+                and int(getattr(row, 'part_id')) == int(bom.part_id)
+                and cls._clean_text(getattr(row, 'shared_group_code', None)) == owner_part_no
+            ),
+            None,
+        )
+        if current_requirement is None:
+            current_requirement = await MaterialRequirementDao.add_requirement_dao(
+                db,
+                {
+                    **shared_payload,
+                    'created_by': bom.created_by or bom.updated_by,
+                },
+            )
+            await MaterialRequirementDao.add_requirement_part_link_dao(
+                db,
+                {
+                    'requirement_id': int(current_requirement.id),
+                    'part_id': int(bom.part_id),
+                    'source_part_code': current_part_no,
+                    'source_part_name': current_part_name,
+                    'share_ratio': Decimal('0.0000'),
+                    'required_quantity': Decimal('0'),
+                    'created_by': bom.created_by or bom.updated_by,
+                },
+            )
+        else:
+            await MaterialRequirementDao.edit_requirement_dao(
+                db,
+                int(current_requirement.id),
+                {
+                    **shared_payload,
+                    'updated_by': bom.updated_by or bom.created_by,
+                },
+            )
+
+        return True
 
     @classmethod
     async def _ensure_material_for_bom(cls, db: AsyncSession, bom: BomModel) -> None:
@@ -488,6 +668,9 @@ class BomService:
         新增物料清单信息
         """
         await cls._validate_and_prepare_bom(db, bom)
+        if await cls._try_create_shared_group_requirement_from_existing_material(db, bom):
+            await db.commit()
+            return
         db_bom = await BomDao.add_bom_dao(db, bom)
         await cls.sync_bom_and_mold_material_complete_by_material_ids(
             db,

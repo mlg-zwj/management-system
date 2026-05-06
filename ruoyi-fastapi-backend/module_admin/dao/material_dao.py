@@ -145,6 +145,20 @@ class MaterialDao:
         return result
 
     @classmethod
+    async def list_by_mold_part(cls, db: AsyncSession, mold_id: int, part_id: int) -> list[Material]:
+        await cls.ensure_schema(db)
+        result = await db.execute(
+            select(Material)
+            .where(
+                Material.mold_id == mold_id,
+                Material.part_id == part_id,
+                Material.is_deleted == 0,
+            )
+            .order_by(Material.id.asc())
+        )
+        return list(result.scalars().all())
+
+    @classmethod
     async def get_latest_material_no_by_prefix(cls, db: AsyncSession, prefix: str) -> str | None:
         await cls.ensure_schema(db)
         if not str(prefix or '').strip():
