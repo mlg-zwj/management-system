@@ -1,41 +1,43 @@
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from config.database import Base
 
 
 class PurchaseRequest(Base):
     """
-    采购申请单表
+    Purchase request header table.
     """
 
     __tablename__ = "purchase_request"
-    __table_args__ = {"comment": "采购申请单表"}
+    __table_args__ = {"comment": "Purchase request header"}
 
-    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment="主键")
-    request_no = Column(String(50), nullable=False, unique=True, comment="采购申请单号")
-    request_type = Column(SmallInteger, nullable=True, default=1, comment="申请类型")
-    title = Column(String(200), nullable=True, comment="采购申请标题")
-    total_amount = Column(Numeric(12, 2), nullable=True, default=0, comment="总金额")
-    status = Column(SmallInteger, nullable=True, default=0, comment="状态")
-    applicant_id = Column(BigInteger, nullable=True, comment="申请人ID")
-    applicant_name = Column(String(50), nullable=True, comment="申请人姓名")
-    department = Column(String(100), nullable=True, comment="申请部门")
-    expected_date = Column(DateTime, nullable=True, comment="期望到货日期")
-    approval_id = Column(BigInteger, nullable=True, comment="审批人ID")
-    approval_name = Column(String(50), nullable=True, comment="审批人姓名")
-    approval_time = Column(DateTime, nullable=True, comment="审批时间")
-    source_system = Column(String(50), nullable=True, comment="来源系统")
-    source_type = Column(String(50), nullable=True, comment="来源类型")
-    change_reason_type = Column(String(50), nullable=True, comment="变更主类型")
-    change_reason_sub_type = Column(String(50), nullable=True, comment="变更子类型")
-    change_reason_text = Column(String(500), nullable=True, comment="变更原因说明")
-    urgency_level = Column(String(20), nullable=True, comment="紧急程度")
-    source_file_name = Column(String(255), nullable=True, comment="来源文件名")
-    remark = Column(Text, nullable=True, comment="备注")
-    created_at = Column(DateTime, nullable=True, default=datetime.now, comment="创建时间")
-    updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment="更新时间")
-    is_deleted = Column(SmallInteger, nullable=True, default=0, comment="删除标记")
-    created_by = Column(BigInteger, nullable=True, comment="创建人")
-    updated_by = Column(BigInteger, nullable=True, comment="更新人")
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment="Primary key")
+    request_no = Column(String(50), nullable=False, unique=True, comment="Purchase request no")
+    request_type = Column(SmallInteger, nullable=True, default=1, comment="Request type")
+    title = Column(String(200), nullable=True, comment="Purchase request title")
+    total_amount = Column(Numeric(12, 2), nullable=True, default=0, comment="Total amount")
+    status = Column(SmallInteger, nullable=True, default=0, comment="Status")
+    applicant_id = Column(BigInteger, nullable=True, comment="Applicant ID")
+    applicant_name = Column(String(50), nullable=True, comment="Applicant name")
+    department = Column(String(100), nullable=True, comment="Department")
+    expected_date = Column(DateTime, nullable=True, comment="Expected arrival date")
+    approval_id = Column(BigInteger, nullable=True, comment="Approval user ID")
+    approval_name = Column(String(50), nullable=True, comment="Approval user name")
+    approval_time = Column(DateTime, nullable=True, comment="Approval time")
+    source_system = Column(String(50), nullable=True, comment="Source system")
+    source_type = Column(String(50), nullable=True, comment="Source type")
+    change_reason_type = Column(String(50), nullable=True, comment="Change reason type")
+    change_reason_sub_type = Column(String(50), nullable=True, comment="Change reason sub type")
+    change_reason_text = Column(String(500), nullable=True, comment="Change reason text")
+    urgency_level = Column(String(20), nullable=True, comment="Urgency level")
+    source_file_name = Column(String(255), nullable=True, comment="Source file name")
+    tech_requirements = Column(JSONB, nullable=True, comment="Technical requirements snapshot at import time")
+    remark = Column(Text, nullable=True, comment="Remark")
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment="Created at")
+    updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment="Updated at")
+    is_deleted = Column(SmallInteger, nullable=True, default=0, comment="Deleted flag")
+    created_by = Column(BigInteger, nullable=True, comment="Created by")
+    updated_by = Column(BigInteger, nullable=True, comment="Updated by")

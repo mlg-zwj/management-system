@@ -10,7 +10,6 @@
       v-for="card in cards"
       :key="card.sessionId"
       :card="card"
-      @validate="handleValidateCard"
       @confirm-import="handleConfirmImport"
       @change-submit="handleChangeSubmit"
       @cancel="handleCancelCard"
@@ -26,7 +25,6 @@ import {
   confirmDesignUploadImport,
   parseDesignUpload,
   submitDesignUploadChange,
-  validateDesignUpload,
 } from "@/api/design/upload";
 import UploadDropZone from "./components/UploadDropZone.vue";
 import UploadResultCard from "./components/UploadResultCard.vue";
@@ -43,6 +41,13 @@ function normalizeCard(source = {}) {
     moldCodeMatched: Boolean(source.moldCodeMatched ?? source.mold_code_matched),
     warnings: Array.isArray(source.warnings) ? source.warnings : [],
     errors: Array.isArray(source.errors) ? source.errors : [],
+    riskItems: Array.isArray(source.riskItems ?? source.risk_items) ? (source.riskItems ?? source.risk_items) : [],
+    suggestions: Array.isArray(source.suggestions) ? source.suggestions : [],
+    techRequirements: source.techRequirements ?? source.tech_requirements ?? null,
+    technicalRequirements: Array.isArray(source.technicalRequirements ?? source.technical_requirements)
+      ? (source.technicalRequirements ?? source.technical_requirements)
+      : [],
+    existingOrders: source.existingOrders ?? source.existing_orders ?? null,
     previewRows: Array.isArray(source.previewRows) ? source.previewRows : [],
     canImport: Boolean(source.canImport ?? source.can_import),
     hasExistingPurchaseContext: Boolean(source.hasExistingPurchaseContext ?? source.has_existing_purchase_context),
@@ -74,31 +79,14 @@ async function handleFilesSelected(files) {
   }
 }
 
-async function handleValidateCard(card) {
-  try {
-    const response = await validateDesignUpload({
-      sessionId: card.sessionId,
-      sheetType: card.sheetType,
-      moldCode: card.moldCode,
-      previewRows: card.previewRows,
-    });
-    const data = response.data || response;
-    updateCard(card.sessionId, {
-      warnings: Array.isArray(data.warnings) ? data.warnings : [],
-      statusText: "已完成规则校验",
-    });
-    ElMessage.success("校验完成");
-  } catch (error) {
-    ElMessage.error(error?.message || "校验失败");
-  }
-}
-
 async function handleConfirmImport(card) {
   try {
     const response = await confirmDesignUploadImport({
       sessionId: card.sessionId,
       sheetType: card.sheetType,
       moldCode: card.moldCode,
+      hasExistingPurchaseContext: card.hasExistingPurchaseContext,
+      importMode: "new_request",
       previewRows: card.previewRows,
     });
     const data = response.data || response;
