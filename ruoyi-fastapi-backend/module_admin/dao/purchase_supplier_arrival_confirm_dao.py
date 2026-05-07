@@ -94,7 +94,6 @@ class PurchaseSupplierArrivalConfirmDao:
 
     @classmethod
     async def add_confirm(cls, db: AsyncSession, payload: dict) -> PurchaseSupplierArrivalConfirm:
-        await cls.ensure_schema(db)
         db_obj = PurchaseSupplierArrivalConfirm(**payload)
         db.add(db_obj)
         await db.flush()
@@ -102,7 +101,6 @@ class PurchaseSupplierArrivalConfirmDao:
 
     @classmethod
     async def add_confirm_detail(cls, db: AsyncSession, payload: dict) -> PurchaseSupplierArrivalConfirmDetail:
-        await cls.ensure_schema(db)
         db_obj = PurchaseSupplierArrivalConfirmDetail(**payload)
         db.add(db_obj)
         await db.flush()
@@ -110,7 +108,6 @@ class PurchaseSupplierArrivalConfirmDao:
 
     @classmethod
     async def list_confirms_by_delivery_id(cls, db: AsyncSession, delivery_id: int) -> list[PurchaseSupplierArrivalConfirm]:
-        await cls.ensure_schema(db)
         rows = await db.execute(
             select(PurchaseSupplierArrivalConfirm)
             .where(

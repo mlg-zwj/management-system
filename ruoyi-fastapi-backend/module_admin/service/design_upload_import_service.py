@@ -1,6 +1,5 @@
 from datetime import datetime
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
@@ -11,16 +10,6 @@ from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class DesignUploadImportService:
-    @classmethod
-    async def _ensure_purchase_request_design_schema(cls, db: AsyncSession) -> None:
-        await db.execute(text("ALTER TABLE purchase_request ADD COLUMN IF NOT EXISTS source_system VARCHAR(50)"))
-        await db.execute(text("ALTER TABLE purchase_request ADD COLUMN IF NOT EXISTS source_type VARCHAR(50)"))
-        await db.execute(text("ALTER TABLE purchase_request ADD COLUMN IF NOT EXISTS change_reason_type VARCHAR(50)"))
-        await db.execute(text("ALTER TABLE purchase_request ADD COLUMN IF NOT EXISTS change_reason_sub_type VARCHAR(50)"))
-        await db.execute(text("ALTER TABLE purchase_request ADD COLUMN IF NOT EXISTS change_reason_text VARCHAR(500)"))
-        await db.execute(text("ALTER TABLE purchase_request ADD COLUMN IF NOT EXISTS urgency_level VARCHAR(20)"))
-        await db.execute(text("ALTER TABLE purchase_request ADD COLUMN IF NOT EXISTS source_file_name VARCHAR(255)"))
-
     @classmethod
     async def _load_session(cls, db: AsyncSession, session_id: int) -> DesignUploadSession:
         session = await db.get(DesignUploadSession, session_id)
@@ -39,7 +28,6 @@ class DesignUploadImportService:
         user_id: int,
         user_name: str,
     ) -> dict:
-        await cls._ensure_purchase_request_design_schema(db)
         session = await cls._load_session(db, session_id)
         request_no = await PurchaseRequestService.generate_request_no(db)
         purchase_request = PurchaseRequest(

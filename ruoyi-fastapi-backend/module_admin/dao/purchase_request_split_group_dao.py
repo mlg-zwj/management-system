@@ -129,7 +129,6 @@ class PurchaseRequestSplitGroupDao:
         groups: list[dict],
         operator_id: int | None = None,
     ) -> list[dict]:
-        await cls.ensure_schema(db)
         existing_rows = (
             await db.execute(
                 select(PurchaseRequestSplitGroup).where(
@@ -207,7 +206,6 @@ class PurchaseRequestSplitGroupDao:
 
     @classmethod
     async def list_group_rows(cls, db: AsyncSession) -> list[PurchaseRequestSplitGroup]:
-        await cls.ensure_schema(db)
         rows = await db.execute(
             select(PurchaseRequestSplitGroup)
             .where(PurchaseRequestSplitGroup.is_deleted == 0)
@@ -217,7 +215,6 @@ class PurchaseRequestSplitGroupDao:
 
     @classmethod
     async def get_group_by_id(cls, db: AsyncSession, group_id: int) -> PurchaseRequestSplitGroup | None:
-        await cls.ensure_schema(db)
         row = await db.execute(
             select(PurchaseRequestSplitGroup).where(
                 PurchaseRequestSplitGroup.id == int(group_id),
@@ -228,7 +225,6 @@ class PurchaseRequestSplitGroupDao:
 
     @classmethod
     async def list_group_details(cls, db: AsyncSession, group_id: int) -> list[PurchaseRequestSplitGroupDetail]:
-        await cls.ensure_schema(db)
         rows = await db.execute(
             select(PurchaseRequestSplitGroupDetail)
             .where(PurchaseRequestSplitGroupDetail.group_id == int(group_id))
@@ -240,7 +236,6 @@ class PurchaseRequestSplitGroupDao:
     async def delete_groups_by_request_ids(
         cls, db: AsyncSession, request_ids: list[int] | set[int], operator_id: int | None = None
     ) -> None:
-        await cls.ensure_schema(db)
         normalized_request_ids = [int(request_id) for request_id in request_ids if request_id is not None]
         if not normalized_request_ids:
             return
@@ -268,7 +263,6 @@ class PurchaseRequestSplitGroupDao:
 
     @classmethod
     async def update_group(cls, db: AsyncSession, group_id: int, payload: dict) -> None:
-        await cls.ensure_schema(db)
         await db.execute(
             update(PurchaseRequestSplitGroup).where(PurchaseRequestSplitGroup.id == int(group_id)).values(**payload)
         )
@@ -283,7 +277,6 @@ class PurchaseRequestSplitGroupDao:
         order_no: str | None,
         operator_id: int | None = None,
     ) -> None:
-        await cls.ensure_schema(db)
         await db.execute(
             update(PurchaseRequestSplitGroup)
             .where(PurchaseRequestSplitGroup.id == int(group_id))

@@ -121,6 +121,29 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detail.weight, 637.42)
         db.commit.assert_awaited_once()
 
+    async def test_confirm_import_does_not_run_runtime_schema_patch(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="M260013-P3--20260122料单.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060002"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=2,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[{"item_name": "上托板", "spec_raw": "1400L*1450W*40T", "qty": 1}],
+                user_id=1,
+                user_name="admin",
+            )
+
+        db.execute.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

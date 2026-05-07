@@ -32,6 +32,7 @@ from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchTodoItemModel,
 )
 from module_admin.service.purchase_order_service import PurchaseOrderService
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
@@ -371,44 +372,52 @@ class PurchaseWorkbenchService:
 
     @staticmethod
     def _request_status_label(status: int | None) -> tuple[str, str]:
+        normalized = int(status or 0)
+        label = PurchaseStatusRegistry.label_request_status(normalized)
         mapping = {
-            0: ('待审批', 'warning'),
-            1: ('已审批', 'primary'),
-            2: ('采购中', 'primary'),
-            3: ('已完成', 'success'),
-            4: ('已关闭', 'info'),
+            0: 'warning',
+            1: 'primary',
+            2: 'primary',
+            3: 'success',
+            4: 'info',
         }
-        return mapping.get(int(status or 0), ('未开始', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @staticmethod
     def _order_status_label(status: int | None) -> tuple[str, str]:
+        normalized = int(status or 0)
+        label = PurchaseStatusRegistry.label_order_status(normalized)
         mapping = {
-            0: ('待确认', 'warning'),
-            1: ('已生成', 'primary'),
-            2: ('部分执行', 'primary'),
-            3: ('已完成', 'success'),
-            4: ('已取消', 'info'),
+            0: 'warning',
+            1: 'primary',
+            2: 'primary',
+            3: 'success',
+            4: 'info',
         }
-        return mapping.get(int(status or 0), ('未生成', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @staticmethod
     def _delivery_status_label(status: str | None) -> tuple[str, str]:
+        normalized = str(status or '').strip()
+        label = PurchaseStatusRegistry.label_delivery_status(normalized)
         mapping = {
-            'shipping': ('已发货', 'warning'),
-            'partial_received': ('部分收货', 'primary'),
-            'received': ('收货完成', 'success'),
-            'cancelled': ('已取消', 'info'),
+            'shipping': 'warning',
+            'partial_received': 'primary',
+            'received': 'success',
+            'cancelled': 'info',
         }
-        return mapping.get(str(status or '').strip(), ('未开始', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @staticmethod
     def _inbound_status_label(status: int | None) -> tuple[str, str]:
+        normalized = int(status or 0)
+        label = PurchaseStatusRegistry.label_inbound_status(normalized)
         mapping = {
-            0: ('待入库', 'warning'),
-            1: ('已入库', 'success'),
-            2: ('已取消', 'info'),
+            0: 'warning',
+            1: 'success',
+            2: 'info',
         }
-        return mapping.get(int(status or 0), ('未开始', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @classmethod
     def _build_request_node(cls, rows: list[dict]) -> PurchaseWorkbenchOverviewNodeModel:
@@ -425,7 +434,7 @@ class PurchaseWorkbenchService:
         elif all(status == 3 for status in statuses):
             label, type_ = ('已完成', 'success')
         else:
-            label, type_ = ('已关闭', 'info')
+            label, type_ = (PurchaseStatusRegistry.label_request_status(4), 'info')
         return cls._build_overview_node('request', label, type_, len(request_rows))
 
     @classmethod
@@ -1006,7 +1015,6 @@ class PurchaseWorkbenchService:
         operator_id: int | None = None,
         operator_name: str | None = None,
     ) -> PurchaseDecisionSplitSubmitResultModel:
-        await PurchaseRequestSplitGroupDao.ensure_schema(db)
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
         scoped_rows = [row for row in detail_rows if int(row.get('request_id') or 0) == int(request_id)]
         ordered_quantity_map = await cls._load_ordered_quantity_map(
@@ -1144,8 +1152,6 @@ class PurchaseWorkbenchService:
 
     @classmethod
     async def get_summary_services(cls, db: AsyncSession) -> PurchaseWorkbenchSummaryModel:
-        await PurchaseRequestDetailDao._ensure_stage4_schema(db)
-        await PurchaseSupplierDeliveryService._ensure_third_version_schema(db)
         detail_rows = await cls._load_request_detail_rows(db)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,

@@ -68,6 +68,13 @@ from module_admin.service.purchase_decision_service import PurchaseDecisionServi
 
 
 class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_build_status_label_uses_phase1_registry_labels(self):
+        group = SimpleNamespace(group_status='reconfirm_required')
+
+        result = PurchaseDecisionService._build_status_label(group)
+
+        self.assertEqual(result, '待重新确认')
+
     async def test_confirm_group_decision_marks_group_confirmed(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         group = SimpleNamespace(

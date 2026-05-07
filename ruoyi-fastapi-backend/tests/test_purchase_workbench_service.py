@@ -68,6 +68,32 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
     def test_delivery_node_title_uses_execution_wording(self):
         self.assertEqual(PurchaseWorkbenchService.OVERVIEW_NODE_TITLES['delivery'], '发货执行')
 
+    def test_request_status_label_uses_phase1_baseline(self):
+        label, status_type = PurchaseWorkbenchService._request_status_label(4)
+
+        self.assertEqual(label, '已取消')
+        self.assertEqual(status_type, 'info')
+
+    def test_build_request_node_uses_cancelled_wording_for_closed_requests(self):
+        node = PurchaseWorkbenchService._build_request_node(
+            [{'request_id': 1, 'request_status': 4}]
+        )
+
+        self.assertEqual(node.statusLabel, '已取消')
+        self.assertEqual(node.statusType, 'info')
+
+    def test_order_delivery_and_inbound_status_labels_use_phase1_baseline(self):
+        order_label, order_type = PurchaseWorkbenchService._order_status_label(4)
+        delivery_label, delivery_type = PurchaseWorkbenchService._delivery_status_label('received')
+        inbound_label, inbound_type = PurchaseWorkbenchService._inbound_status_label(2)
+
+        self.assertEqual(order_label, '已取消')
+        self.assertEqual(order_type, 'info')
+        self.assertEqual(delivery_label, '已收货')
+        self.assertEqual(delivery_type, 'success')
+        self.assertEqual(inbound_label, '已取消')
+        self.assertEqual(inbound_type, 'info')
+
     async def test_list_mold_overview_rows_builds_node_statuses(self):
         db = SimpleNamespace()
         detail_rows = [
@@ -359,10 +385,6 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
             patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.ensure_schema',
-                AsyncMock(return_value=None),
-            ),
-            patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
                 AsyncMock(return_value=[SimpleNamespace(id=1, group_no='PG20260429001')]),
             ) as replace_groups,
@@ -410,10 +432,6 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
             patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.ensure_schema',
-                AsyncMock(return_value=None),
-            ),
-            patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
                 AsyncMock(return_value=[{'id': 1, 'group_no': 'PG20260430001'}]),
             ),
@@ -447,8 +465,6 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]
 
         with (
-            patch('module_admin.service.purchase_workbench_service.PurchaseRequestDetailDao._ensure_stage4_schema', AsyncMock(return_value=None)),
-            patch('module_admin.service.purchase_workbench_service.PurchaseSupplierDeliveryService._ensure_third_version_schema', AsyncMock(return_value=None)),
             patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=[])),
             patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
             patch.object(PurchaseWorkbenchService, '_load_arrival_rows', AsyncMock(return_value=arrival_rows)),
@@ -489,7 +505,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ):
             history = await PurchaseWorkbenchService.get_mold_node_history_services(db, mold_id=5, node_code='delivery')
 
-        self.assertEqual(history.items[0].statusLabel, '已发货')
+        self.assertEqual(history.items[0].statusLabel, '发货中')
 
 
 if __name__ == '__main__':
