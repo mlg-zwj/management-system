@@ -71,10 +71,55 @@ class FakeDb:
         self.added.append(obj)
 
 
+class ExpiringPurchaseRequest:
+    def __init__(self, **kwargs):
+        object.__setattr__(self, "_data", dict(kwargs))
+        object.__setattr__(self, "_expired", False)
+
+    def expire(self):
+        object.__setattr__(self, "_expired", True)
+
+    def __getattr__(self, item):
+        data = object.__getattribute__(self, "_data")
+        if item not in data:
+            raise AttributeError(item)
+        if object.__getattribute__(self, "_expired"):
+            raise AssertionError(f"expired attr accessed: {item}")
+        return data[item]
+
+    def __setattr__(self, key, value):
+        object.__getattribute__(self, "_data")[key] = value
+
+    @property
+    def __class__(self):
+        return type("PurchaseRequest", (), {})
+
+    @property
+    def id(self):
+        data = object.__getattribute__(self, "_data")
+        if object.__getattribute__(self, "_expired"):
+            raise AssertionError("expired attr accessed: id")
+        return data.get("id")
+
+
+class ExpiringFakeDb(FakeDb):
+    async def commit(self):
+        for obj in self.added:
+            if hasattr(obj, "expire"):
+                obj.expire()
+        await super().commit()
+
+    async def flush(self):
+        await super().flush()
+        for obj in self.added:
+            if hasattr(obj, "_data"):
+                obj.id = 2001
+
+
 class DesignChangeSubmitServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_change_submit_creates_change_type_purchase_request(self):
         db = FakeDb()
-        session = SimpleNamespace(file_name="M250230-P1-五金清单.csv", status="parsed")
+        session = SimpleNamespace(file_name="M250230-P1-hardware.csv", status="parsed")
 
         with (
             patch.object(DesignChangeSubmitService, "_load_session", AsyncMock(return_value=session)),
@@ -90,9 +135,9 @@ class DesignChangeSubmitServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 sheet_type="hardware",
                 change_type="PROCESS_ABNORMAL",
                 change_sub_type="machining",
-                reason="加工过程中发现设计干涉，需要补采购",
-                urgency="加急",
-                preview_rows=[{"materialName": "导柱", "specification": "20x120", "quantity": 2}],
+                reason="need supplemental purchase",
+                urgency="high",
+                preview_rows=[{"materialName": "GuidePin", "specification": "20x120", "quantity": 2}],
                 user_id=1,
                 user_name="admin",
             )
@@ -101,7 +146,81 @@ class DesignChangeSubmitServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["requestNo"], "PR202605060002")
         self.assertEqual(session.status, "change_submitted")
         self.assertEqual(len(db.added), 2)
+        purchase_request = db.added[0]
+        detail = db.added[1]
+        self.assertEqual(purchase_request.request_type, 2)
+        self.assertEqual(purchase_request.source_type, "hardware:change_submit")
+        self.assertEqual(detail.material_name, "GuidePin")
+        self.assertEqual(detail.specification, "20x120")
+        self.assertEqual(detail.quantity, 2)
+        self.assertEqual(detail.mold_no, "M250230-P1")
         db.commit.assert_awaited_once()
+
+    async def test_change_submit_stores_technical_requirements_on_purchase_request(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="M260013-P3-steel.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignChangeSubmitService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_change_submit_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060005"),
+            ),
+        ):
+            await DesignChangeSubmitService.submit_change_services(
+                db=db,
+                session_id=2,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                change_type="PROCESS_ABNORMAL",
+                change_sub_type="machining",
+                reason="need change",
+                urgency="high",
+                preview_rows=[{
+                    "item_name": "Upper Plate",
+                    "spec_raw": "1400L*1450W*40T",
+                    "qty": 1,
+                    "tech_requirements": {
+                        "requirements": ["flatness <= 0.2"],
+                        "tolerance_table": [{"seq": 1, "spec": "500-", "length_tol": "+0.3/+0.6"}],
+                    },
+                }],
+                user_id=1,
+                user_name="admin",
+            )
+
+        purchase_request = db.added[0]
+        detail = db.added[1]
+        self.assertEqual(purchase_request.tech_requirements["requirements"][0], "flatness <= 0.2")
+        self.assertIsNone(detail.remark)
+
+    async def test_change_submit_reads_request_id_before_commit_expiration(self):
+        db = ExpiringFakeDb()
+        session = SimpleNamespace(file_name="M260013-P3-steel.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignChangeSubmitService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_change_submit_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060007"),
+            ),
+            patch("module_admin.service.design_change_submit_service.PurchaseRequest", ExpiringPurchaseRequest),
+        ):
+            result = await DesignChangeSubmitService.submit_change_services(
+                db=db,
+                session_id=3,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                change_type="PROCESS_ABNORMAL",
+                change_sub_type="machining",
+                reason="need change",
+                urgency="high",
+                preview_rows=[{"item_name": "Upper Plate", "spec_raw": "1400L*1450W*40T", "qty": 1}],
+                user_id=1,
+                user_name="admin",
+            )
+
+        self.assertEqual(result["requestId"], 2001)
 
 
 if __name__ == "__main__":

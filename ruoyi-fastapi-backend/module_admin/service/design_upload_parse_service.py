@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import re
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
+from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.vo.design_upload_vo import DesignUploadParseResultModel
 
@@ -19,6 +21,28 @@ from module_admin.entity.vo.design_upload_vo import DesignUploadParseResultModel
 class DesignUploadParseService:
     MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})[-._]?(P\d{1,3})", re.IGNORECASE)
     CONTENT_MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})(?:[-._]?\s*(P\d{1,3}))?", re.IGNORECASE)
+
+    DEFAULT_STEEL_TECH_REQUIREMENTS = {
+        "requirements": [
+            "1. flatness <= 0.2",
+            "2. chamfer by note",
+            "3. material and specification must match the request",
+            "4. stamp mold code, plate code, material and spec on the left side",
+        ],
+        "tolerance_table": [
+            {"seq": 1, "spec": "500(含)以下", "length_tol": "+0.3/+0.6", "thick_tol": "+0.3/+0.5", "diag_tol": "0°0.5"},
+            {"seq": 2, "spec": "500-800(含)", "length_tol": "+0.3/+0.8", "thick_tol": "+0.6/+0.9", "diag_tol": "0°0.5"},
+            {"seq": 3, "spec": "800以上", "length_tol": "+0.3/+1.0", "thick_tol": "+0.7/+1.0", "diag_tol": "0°0.5"},
+        ],
+    }
+
+    PURCHASE_STATUS_LABELS = {
+        0: "待下单",
+        1: "已审批",
+        2: "采购中",
+        3: "已完成",
+        4: "已取消",
+    }
 
     COLUMN_PATTERNS = {
         "item_name": ("名称", "品名", "物料名称", "零件名称", "itemname", "materialname"),
@@ -37,11 +61,6 @@ class DesignUploadParseService:
         "material": ["材质", "材料", "MATERIAL"],
         "spec": ["规格", "尺寸", "SIZE", "SPEC"],
         "qty": ["数量", "数", "QTY", "PCS"],
-        "milling": ["铣面", "铣", "MILL"],
-        "grinding": ["研磨", "磨", "GRIND"],
-        "chamfer": ["倒角", "C角", "CHAMFER"],
-        "heat_treat": ["热处理", "度数", "硬度", "HRC", "HEAT"],
-        "cryogenic": ["深冷", "CRYO"],
         "note": ["备注", "说明", "NOTE", "REMARK"],
     }
 
@@ -85,11 +104,15 @@ class DesignUploadParseService:
         warnings: list[str] = []
         errors: list[str] = []
         preview_rows: list[dict] = []
+        technical_requirements: list[str] = []
+        tech_requirements: dict | None = None
 
         try:
             content = await file.read()
             payload = cls._build_preview_payload(file_name, content, sheet_type)
             preview_rows = payload["rows"]
+            technical_requirements = payload.get("technical_requirements", [])
+            tech_requirements = payload.get("tech_requirements")
             if payload.get("mold_code"):
                 mold_code = payload["mold_code"]
             warnings.extend(payload.get("warnings", []))
@@ -100,9 +123,9 @@ class DesignUploadParseService:
         except Exception as exc:
             errors.append(f"解析失败：{exc}")
 
-        has_existing_purchase_context = False
+        existing_context = {"hasExistingPurchaseContext": False, "existingOrders": None}
         if db is not None and mold_code:
-            has_existing_purchase_context = await cls._has_existing_purchase_context(db, mold_code)
+            existing_context = await cls._get_existing_purchase_context(db, mold_code)
 
         can_import = not errors and bool(preview_rows)
         return DesignUploadParseResultModel(
@@ -113,20 +136,81 @@ class DesignUploadParseService:
             mold_code_matched=bool(mold_code),
             warnings=warnings,
             errors=errors,
+            tech_requirements=tech_requirements,
+            technical_requirements=technical_requirements,
             preview_rows=preview_rows,
             can_import=can_import,
-            has_existing_purchase_context=has_existing_purchase_context,
+            has_existing_purchase_context=bool(existing_context["hasExistingPurchaseContext"]),
+            existing_orders=existing_context["existingOrders"],
         )
 
     @classmethod
-    async def _has_existing_purchase_context(cls, db: AsyncSession, mold_code: str) -> bool:
-        result = await db.execute(
-            select(func.count(PurchaseRequest.id)).where(
-                PurchaseRequest.is_deleted == 0,
-                PurchaseRequest.title.like(f"%{mold_code}%"),
+    async def _get_existing_purchase_context(cls, db: AsyncSession, mold_code: str) -> dict:
+        request_rows = (
+            await db.execute(
+                select(
+                    PurchaseRequest.id,
+                    PurchaseRequest.request_no,
+                    PurchaseRequest.status,
+                    PurchaseRequest.created_at,
+                ).where(
+                    PurchaseRequest.is_deleted == 0,
+                    PurchaseRequest.title.like(f"%{mold_code}%"),
+                ).order_by(PurchaseRequest.created_at.desc(), PurchaseRequest.id.desc())
             )
-        )
-        return int(result.scalar() or 0) > 0
+        ).all()
+
+        if not request_rows:
+            return {"hasExistingPurchaseContext": False, "existingOrders": None}
+
+        request_ids = [int(row.id) for row in request_rows]
+        detail_rows = (
+            await db.execute(
+                select(
+                    PurchaseRequestDetail.request_id,
+                    PurchaseRequestDetail.status,
+                    PurchaseRequestDetail.ordered_quantity,
+                    PurchaseRequestDetail.inbound_quantity,
+                ).where(PurchaseRequestDetail.request_id.in_(request_ids))
+            )
+        ).all()
+
+        grouped_counts: dict[int, dict[str, int]] = defaultdict(lambda: {"itemCount": 0, "progressedCount": 0})
+        for row in detail_rows:
+            request_id = int(row.request_id or 0)
+            grouped_counts[request_id]["itemCount"] += 1
+            ordered_quantity = float(row.ordered_quantity or 0)
+            inbound_quantity = float(row.inbound_quantity or 0)
+            status_value = int(row.status or 0)
+            if ordered_quantity > 0 or inbound_quantity > 0 or status_value > 0:
+                grouped_counts[request_id]["progressedCount"] += 1
+
+        orders = []
+        for row in request_rows:
+            request_id = int(row.id)
+            counts = grouped_counts[request_id]
+            progressed_count = counts["progressedCount"]
+            hint = (
+                f"有{progressed_count}项物料已下单生产中，只能追加新增物料"
+                if progressed_count > 0
+                else "部分物料已在流程中，只能追加新增物料"
+            )
+            orders.append(
+                {
+                    "requestNo": row.request_no,
+                    "status": cls.PURCHASE_STATUS_LABELS.get(int(row.status or 0), str(row.status or "")),
+                    "itemCount": counts["itemCount"],
+                    "createdAt": row.created_at.strftime("%Y-%m-%d %H:%M") if getattr(row, "created_at", None) else "",
+                    "hint": hint,
+                }
+            )
+
+        return {
+            "hasExistingPurchaseContext": True,
+            "existingOrders": {
+                "orders": orders,
+            },
+        }
 
     @classmethod
     def _extract_mold_code(cls, file_name: str) -> str | None:
@@ -162,7 +246,7 @@ class DesignUploadParseService:
     def _build_hardware_preview_payload(cls, file_name: str, content: bytes) -> dict:
         dataframe = cls._read_dataframe(file_name, content)
         if dataframe.empty:
-            return {"mold_code": None, "rows": [], "warnings": []}
+            return {"mold_code": None, "rows": [], "warnings": [], "technical_requirements": []}
 
         column_mapping = {field: cls._resolve_column_name(dataframe, field) for field in cls.COLUMN_PATTERNS}
         rows: list[dict] = []
@@ -187,25 +271,105 @@ class DesignUploadParseService:
 
         cleaned_rows, clean_report = cls._clean_hardware_rows(rows)
         mold_code = cls._extract_mold_code_from_rows(cls._read_rows(file_name, content))
-        return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report}
+        return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report, "technical_requirements": []}
 
     @classmethod
     def _build_steel_preview_payload(cls, file_name: str, content: bytes) -> dict:
         rows = cls._read_rows(file_name, content)
         if not rows:
-            return {"mold_code": None, "rows": [], "warnings": []}
+            return {"mold_code": None, "rows": [], "warnings": [], "technical_requirements": []}
 
         mold_code = cls._extract_mold_code_from_rows(rows)
+        technical_requirements = cls._extract_technical_requirements(rows)
+        tech_requirements = cls._build_steel_tech_requirements(technical_requirements)
 
         header_index, column_map = cls._detect_steel_header(rows)
         if header_index is not None:
             parsed_rows = cls._parse_steel_rows_by_header(rows, header_index, column_map)
             if parsed_rows:
                 cleaned_rows, clean_report = cls._clean_steel_rows(parsed_rows)
-                return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report}
+                cls._attach_technical_requirements(cleaned_rows, tech_requirements)
+                return {
+                    "mold_code": mold_code,
+                    "rows": cleaned_rows,
+                    "warnings": clean_report,
+                    "technical_requirements": technical_requirements,
+                    "tech_requirements": tech_requirements,
+                }
 
         cleaned_rows, clean_report = cls._clean_steel_rows(cls._parse_steel_rows_legacy(rows))
-        return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report}
+        cls._attach_technical_requirements(cleaned_rows, tech_requirements)
+        return {
+            "mold_code": mold_code,
+            "rows": cleaned_rows,
+            "warnings": clean_report,
+            "technical_requirements": technical_requirements,
+            "tech_requirements": tech_requirements,
+        }
+
+    @classmethod
+    def _build_steel_tech_requirements(cls, requirements: list[str] | None = None) -> dict:
+        payload = {
+            "requirements": list(cls.DEFAULT_STEEL_TECH_REQUIREMENTS["requirements"]),
+            "tolerance_table": [dict(item) for item in cls.DEFAULT_STEEL_TECH_REQUIREMENTS["tolerance_table"]],
+        }
+        if requirements:
+            payload["requirements"] = list(requirements)
+        return payload
+
+    @classmethod
+    def _extract_technical_requirements(cls, rows: list[list[Any]], max_items: int = 20) -> list[str]:
+        requirements: list[str] = []
+        collecting = False
+
+        for row in rows:
+            cells = [str(cell or "").strip() for cell in row if str(cell or "").strip()]
+            if not cells:
+                if collecting and requirements:
+                    break
+                continue
+
+            row_text = " ".join(cells)
+            if "技术要求" in row_text:
+                collecting = True
+                tail = row_text.split("技术要求", 1)[1].strip(" ：:")
+                if tail:
+                    requirements.append(tail)
+                continue
+
+            if collecting:
+                if cls._looks_like_detail_header(row) or cls._looks_like_data_row(row):
+                    break
+                requirements.append(cells[0])
+                if len(requirements) >= max_items:
+                    break
+
+        return requirements
+
+    @classmethod
+    def _looks_like_detail_header(cls, row: list[Any]) -> bool:
+        row_text = " ".join(str(cell or "") for cell in row).upper()
+        return any(keyword in row_text for keyword in ("序号", "编码", "名称", "规格", "数量", "NO", "CODE", "QTY"))
+
+    @classmethod
+    def _looks_like_data_row(cls, row: list[Any]) -> bool:
+        if not row or row[0] is None:
+            return False
+        try:
+            int(float(str(row[0]).strip()))
+            return True
+        except (TypeError, ValueError):
+            return False
+
+    @classmethod
+    def _attach_technical_requirements(cls, rows: list[dict], tech_requirements: dict | None) -> None:
+        if not tech_requirements:
+            return
+        for row in rows:
+            row["tech_requirements"] = {
+                "requirements": list(tech_requirements.get("requirements") or []),
+                "tolerance_table": [dict(item) for item in tech_requirements.get("tolerance_table") or []],
+            }
 
     @classmethod
     def _read_rows(cls, file_name: str, content: bytes) -> list[list[Any]]:

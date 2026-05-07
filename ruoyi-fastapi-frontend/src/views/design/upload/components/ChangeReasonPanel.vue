@@ -8,7 +8,7 @@
           <el-option label="制程改善" value="PROCESS_IMPROVE" />
         </el-select>
       </el-form-item>
-      <el-form-item label="子类型">
+      <el-form-item v-if="showSubType" label="子类型">
         <el-select v-model="form.changeSubType" placeholder="可选">
           <el-option label="设计异常" value="design" />
           <el-option label="加工异常" value="machining" />
@@ -37,7 +37,7 @@
 </template>
 
 <script setup name="ChangeReasonPanel">
-import { reactive } from "vue";
+import { computed, reactive, watch } from "vue";
 
 defineEmits(["submit", "cancel"]);
 
@@ -47,6 +47,17 @@ const form = reactive({
   urgency: "普通",
   reason: "",
 });
+
+const showSubType = computed(() => form.changeType === "PROCESS_ABNORMAL");
+
+watch(
+  () => form.changeType,
+  (value) => {
+    if (value !== "PROCESS_ABNORMAL") {
+      form.changeSubType = "";
+    }
+  },
+);
 </script>
 
 <style scoped>

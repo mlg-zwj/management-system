@@ -113,12 +113,12 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         workbook = Workbook()
         worksheet = workbook.active
         worksheet.append(["", "", "", "", "", "", "", "", "", "", ""])
-        worksheet.append([1, "U1-01", "上托板", "45#", "1400L*1450W*40T", 1, "", "", "", "", ""])
-        worksheet.append([2, "U2-01", "上垫脚", "45#", "47L*1050W*81T", 2, "", "", "", "", ""])
+        worksheet.append([1, "U1-01", "Upper Plate", "45#", "1400L*1450W*40T", 1, "", "", "", "", ""])
+        worksheet.append([2, "U2-01", "Upper Foot", "45#", "47L*1050W*81T", 2, "", "", "", "", ""])
 
         buffer = io.BytesIO()
         workbook.save(buffer)
-        upload_file = DummyUploadFile("M260013-P3--20260122料单.xlsx", buffer.getvalue())
+        upload_file = DummyUploadFile("M260013-P3--20260122-material.xlsx", buffer.getvalue())
 
         result = await DesignUploadParseService.build_parse_result(
             db=None,
@@ -130,7 +130,7 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.mold_code, "M260013-P3")
         self.assertEqual(len(result.preview_rows), 2)
         self.assertEqual(result.preview_rows[0]["item_code_full"], "U1-01")
-        self.assertEqual(result.preview_rows[0]["item_name"], "上托板")
+        self.assertEqual(result.preview_rows[0]["item_name"], "Upper Plate")
         self.assertEqual(result.preview_rows[0]["material_mark"], "45#")
         self.assertEqual(result.preview_rows[0]["spec_raw"], "1400L*1450W*40T")
         self.assertEqual(result.preview_rows[0]["qty"], 1.0)
@@ -138,7 +138,66 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.preview_rows[0]["brand"], "国产")
         self.assertEqual(result.preview_rows[0]["post_treatment"], "否")
         self.assertEqual(result.preview_rows[0]["weight"], 637.42)
-        self.assertEqual(result.preview_rows[1]["item_name"], "上垫脚")
+        self.assertEqual(result.preview_rows[1]["item_name"], "Upper Foot")
+
+    async def test_build_parse_result_extracts_steel_technical_requirements(self):
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.append(["技术要求"])
+        worksheet.append(["1. flatness <= 0.2"])
+        worksheet.append(["2. chamfer by note"])
+        worksheet.append(["序号", "编码", "名称", "材质", "规格", "数量"])
+        worksheet.append([1, "U1-01", "Upper Plate", "45#", "1400L*1450W*40T", 1])
+
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        upload_file = DummyUploadFile("M260013-P3--20260122-material.xlsx", buffer.getvalue())
+
+        result = await DesignUploadParseService.build_parse_result(
+            db=None,
+            file=upload_file,
+            sheet_type="steel",
+            user_id=1,
+        )
+
+        self.assertEqual(result.tech_requirements["requirements"][0], "1. flatness <= 0.2")
+        self.assertEqual(result.tech_requirements["tolerance_table"][0]["length_tol"], "+0.3/+0.6")
+        self.assertEqual(result.preview_rows[0]["tech_requirements"]["requirements"][0], "1. flatness <= 0.2")
+
+    async def test_build_parse_result_includes_existing_orders_summary(self):
+        upload_file = DummyUploadFile(
+            "M250230-P1-hardware.csv",
+            "materialname,specification,qty,unit,remark\nGuidePin,20x120,2,pcs,test".encode("utf-8"),
+        )
+
+        with patch.object(
+            DesignUploadParseService,
+            "_get_existing_purchase_context",
+            AsyncMock(return_value={
+                "hasExistingPurchaseContext": True,
+                "existingOrders": {
+                    "orders": [
+                        {
+                            "requestNo": "PR202605070001",
+                            "status": "待下单",
+                            "itemCount": 64,
+                            "createdAt": "2026-05-07 11:00",
+                            "hint": "有1项物料已下单生产中，只能追加新增物料",
+                        }
+                    ]
+                },
+            }),
+        ):
+            result = await DesignUploadParseService.build_parse_result(
+                db=object(),
+                file=upload_file,
+                sheet_type="hardware",
+                user_id=1,
+            )
+
+        self.assertTrue(result.has_existing_purchase_context)
+        self.assertEqual(result.existing_orders["orders"][0]["requestNo"], "PR202605070001")
+        self.assertIn("只能追加", result.existing_orders["orders"][0]["hint"])
 
     async def test_parse_upload_services_reads_session_id_before_commit_expiration(self):
         fake_db = _FakeDb()

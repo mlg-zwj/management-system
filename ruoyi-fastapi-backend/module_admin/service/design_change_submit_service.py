@@ -27,31 +27,32 @@ class DesignChangeSubmitService:
         user_id: int,
         user_name: str,
     ) -> dict:
-        await DesignUploadImportService._ensure_purchase_request_design_schema(db)
         session = await cls._load_session(db, session_id)
         request_no = await PurchaseRequestService.generate_request_no(db)
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=2,
-            title=f"{mold_code or '未识别模号'}设计变更请购",
+            title=f"{mold_code or 'UNKNOWN-MOLD'} design change purchase request",
             status=0,
             applicant_id=user_id,
             applicant_name=user_name,
             source_system="design_upload",
-            source_type=sheet_type,
+            source_type=f"{sheet_type}:change_submit",
             source_file_name=session.file_name,
             change_reason_type=change_type,
             change_reason_sub_type=change_sub_type,
             change_reason_text=reason,
             urgency_level=urgency,
+            tech_requirements=DesignUploadImportService._extract_request_tech_requirements(preview_rows),
             created_at=datetime.now(),
             created_by=user_id,
         )
         db.add(purchase_request)
         await db.flush()
+        request_id = int(purchase_request.id or 0)
         await DesignUploadImportService.create_request_details(
             db,
-            purchase_request.id,
+            request_id,
             request_no,
             mold_code,
             sheet_type,
@@ -61,4 +62,4 @@ class DesignChangeSubmitService:
         session.status = "change_submitted"
         session.mold_code = mold_code
         await db.commit()
-        return {"requestId": purchase_request.id, "requestNo": request_no, "status": "change_submitted", "message": "变更提交成功"}
+        return {"requestId": request_id, "requestNo": request_no, "status": "change_submitted", "message": "Change submit succeeded"}

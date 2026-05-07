@@ -14,7 +14,7 @@ class DesignUploadImportService:
     async def _load_session(cls, db: AsyncSession, session_id: int) -> DesignUploadSession:
         session = await db.get(DesignUploadSession, session_id)
         if not session:
-            raise ServiceException("设计上传会话不存在")
+            raise ServiceException("Design upload session not found.")
         return session
 
     @classmethod
@@ -27,29 +27,42 @@ class DesignUploadImportService:
         preview_rows: list[dict],
         user_id: int,
         user_name: str,
+        import_mode: str = "new_request",
+        has_existing_purchase_context: bool = False,
     ) -> dict:
         session = await cls._load_session(db, session_id)
+        if import_mode == "change_submit":
+            raise ServiceException("Use /design/upload/change-submit for change-submit imports.")
+        if has_existing_purchase_context:
+            raise ServiceException("Existing purchase context must use /design/upload/change-submit.")
+        if import_mode not in {"new_request", "append_request"}:
+            raise ServiceException(f"Unsupported design upload import mode: {import_mode}")
+
         request_no = await PurchaseRequestService.generate_request_no(db)
+        source_type = sheet_type if import_mode == "new_request" else f"{sheet_type}:{import_mode}"
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=1,
-            title=f"{mold_code or '未识别模号'}设计上传请购",
+            title=f"{mold_code or 'UNKNOWN-MOLD'} design upload purchase request",
             status=0,
             applicant_id=user_id,
             applicant_name=user_name,
             source_system="design_upload",
-            source_type=sheet_type,
+            source_type=source_type,
             source_file_name=session.file_name,
+            tech_requirements=cls._extract_request_tech_requirements(preview_rows),
+            remark=f"design_upload_import_mode={import_mode}" if import_mode != "new_request" else None,
             created_at=datetime.now(),
             created_by=user_id,
         )
         db.add(purchase_request)
         await db.flush()
-        await cls.create_request_details(db, purchase_request.id, request_no, mold_code, sheet_type, preview_rows, user_id)
+        request_id = int(purchase_request.id or 0)
+        await cls.create_request_details(db, request_id, request_no, mold_code, sheet_type, preview_rows, user_id)
         session.status = "imported"
         session.mold_code = mold_code
         await db.commit()
-        return {"requestId": purchase_request.id, "requestNo": request_no, "createdMode": "new_request", "message": "导入成功"}
+        return {"requestId": request_id, "requestNo": request_no, "createdMode": import_mode, "message": "Import succeeded"}
 
     @classmethod
     async def create_request_details(
@@ -68,7 +81,7 @@ class DesignUploadImportService:
             quantity = row.get("qty", row.get("quantity"))
             material_no = str(row.get("item_code_full") or row.get("materialNo") or "").strip() or None
             material_name = str(row.get("item_name") or row.get("materialName") or "").strip() or None
-            remark = str(row.get("remark") or "").strip() or None
+            remark = cls._build_detail_remark(row)
             detail = PurchaseRequestDetail(
                 request_id=request_id,
                 request_no=request_no,
@@ -89,3 +102,16 @@ class DesignUploadImportService:
                 created_by=user_id,
             )
             db.add(detail)
+
+    @classmethod
+    def _extract_request_tech_requirements(cls, preview_rows: list[dict]) -> dict | None:
+        for row in preview_rows:
+            tech_requirements = row.get("tech_requirements") or row.get("techRequirements")
+            if isinstance(tech_requirements, dict) and tech_requirements:
+                return tech_requirements
+        return None
+
+    @classmethod
+    def _build_detail_remark(cls, row: dict) -> str | None:
+        remark = str(row.get("remark") or "").strip()
+        return remark or None
