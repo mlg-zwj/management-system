@@ -248,7 +248,7 @@
       />
     </el-card>
 
-    <el-dialog :title="title" v-model="open" width="820px" append-to-body>
+    <el-dialog :title="title" v-model="open" width="820px" append-to-body class="bom-edit-dialog">
       <el-form ref="bomRef" :model="form" :rules="rules" label-width="120px">
         <template v-if="isSteelRequirementForm">
           <el-row :gutter="20">
@@ -302,7 +302,61 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-row v-if="!isSteelRequirementForm" :gutter="20">
+        <el-row :gutter="20">
+          <el-col :span="24">
+            <el-form-item label="物料来源" prop="materialSourceMode">
+              <el-radio-group v-model="form.materialSourceMode" @change="handleMaterialSourceModeChange">
+                <el-radio label="existing">选择已有物料</el-radio>
+                <el-radio label="new">新建并同步仓储</el-radio>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row v-if="form.moldId" :gutter="20">
+          <el-col :span="24">
+            <el-form-item label="模具下零件">
+              <div class="bom-part-summary">
+                <template v-if="currentPartOptions.length">
+                  <span
+                    v-for="item in currentPartOptions"
+                    :key="item.id"
+                    class="bom-part-summary__tag"
+                  >
+                    {{ formatPartOptionLabel(item) }}
+                  </span>
+                </template>
+                <span v-else class="bom-part-summary__empty">当前模具下暂无零件</span>
+              </div>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row v-if="form.materialSourceMode === 'existing'" :gutter="20">
+          <el-col :span="24">
+            <el-form-item label="物料" prop="materialId">
+              <el-select
+                v-model="form.materialId"
+                placeholder="请选择物料"
+                style="width: 100%"
+                filterable
+                clearable
+                @change="handleMaterialChange"
+              >
+                <el-option
+                  v-for="item in materialOptions"
+                  :key="item.id"
+                  :label="materialOptionLabel(item)"
+                  :value="item.id"
+                >
+                  <div class="material-option-inline">
+                    <span class="material-option-inline__main">{{ materialOptionLabel(item) }}</span>
+                    <span class="material-option-inline__owner">{{ materialOptionOwner(item) }}</span>
+                  </div>
+                </el-option>
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row v-if="false" :gutter="20">
           <el-col :span="12">
             <el-form-item label="物料" prop="materialId">
               <el-select
@@ -326,12 +380,12 @@
         <el-row v-if="!isSteelRequirementForm" :gutter="20">
           <el-col :span="12">
             <el-form-item label="物料编号">
-              <el-input v-model="form.materialNo" disabled />
+              <el-input v-model="form.bomNo" :disabled="form.materialSourceMode === 'existing'" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="物料名称">
-              <el-input v-model="form.materialName" disabled />
+              <el-input v-model="form.materialName" :disabled="form.materialSourceMode === 'existing'" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -387,12 +441,12 @@
         <el-row v-else :gutter="20">
           <el-col :span="12">
             <el-form-item label="规格型号">
-              <el-input v-model="form.specification" disabled />
+              <el-input v-model="form.specification" :disabled="form.materialSourceMode === 'existing'" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="单位">
-              <el-input v-model="form.unit" disabled />
+              <el-input v-model="form.unit" :disabled="form.materialSourceMode === 'existing'" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -530,7 +584,8 @@ const data = reactive({
 
 const { form, queryParams, rules } = toRefs(data)
 const formSourceType = ref('bom')
-const isSteelRequirementForm = computed(() => formSourceType.value === 'steel_requirement')
+const isSteelRequirementForm = computed(() => false)
+const isSteelRequirementPayload = computed(() => formSourceType.value === 'steel_requirement' || form.value.sourceType === 'steel_requirement')
 
 const moldOptionMap = computed(() =>
   Object.fromEntries((moldOptions.value || []).map((item) => [String(item.id), item]))
@@ -727,10 +782,12 @@ function newForm() {
     id: undefined,
     moldId: undefined,
     partId: undefined,
+    bomNo: undefined,
     materialId: undefined,
     materialNo: undefined,
     materialName: undefined,
     specification: undefined,
+    materialSourceMode: 'existing',
     quantity: 1,
     unit: undefined,
     stockQuantity: 0,
@@ -1136,8 +1193,13 @@ async function getPartOptions() {
   allPartOptions.value = rowsOf(response)
 }
 
-async function getMaterialOptions() {
-  const response = await listMaterial({ pageNum: 1, pageSize: 2000, status: "active" })
+async function getMaterialOptions(moldId) {
+  const response = await listMaterial({
+    pageNum: 1,
+    pageSize: 2000,
+    status: "active",
+    ...(moldId ? { moldId } : {})
+  })
   materialOptions.value = rowsOf(response)
 }
 
@@ -1207,24 +1269,69 @@ function isDemandRowSelectable(row = {}) {
   return ['bom', 'steel_requirement'].includes(row.sourceType)
 }
 
+function normalizeId(value) {
+  if (value === undefined || value === null || value === '') {
+    return undefined
+  }
+  const next = Number(value)
+  return Number.isNaN(next) ? value : next
+}
+
 function handleMaterialChange(materialId) {
-  const selected = materialOptions.value.find(item => item.id === materialId)
+  const selected = materialOptions.value.find(item => normalizeId(item.id) === normalizeId(materialId))
   if (!selected) {
     return
   }
-  form.value.materialId = selected.id
-  form.value.materialNo = selected.materialNo
-  form.value.materialName = selected.materialName
+  form.value.materialId = normalizeId(selected.id)
+  form.value.bomNo = selected.materialNo ?? selected.material_no ?? form.value.bomNo
+  form.value.materialNo = selected.materialNo ?? selected.material_no
+  form.value.materialName = selected.materialName ?? selected.material_name
   form.value.specification = selected.specification
   form.value.unit = selected.unit
   form.value.stockQuantity = selected.stockQuantity || 0
 }
 
-function handleMoldChange(moldId) {
-  currentPartOptions.value = moldId ? allPartOptions.value.filter(item => item.moldId === moldId) : []
-  if (form.value.partId && !currentPartOptions.value.find(item => item.id === form.value.partId)) {
+function handleMaterialSourceModeChange(mode) {
+  if (mode === 'new') {
+    form.value.materialId = undefined
+    form.value.materialNo = undefined
+    form.value.stockQuantity = 0
+    return
+  }
+  form.value.materialId = undefined
+  form.value.stockQuantity = 0
+}
+
+function formatPartOptionLabel(item = {}) {
+  return `${item.partNo || '-'} / ${item.partName || '-'}`
+}
+
+function materialOptionLabel(item = {}) {
+  const materialNo = item.materialNo || item.material_no || '-'
+  const materialName = item.materialName || item.material_name || '-'
+  const specification = String(item.specification || '').trim()
+  const unit = String(item.unit || '').trim()
+  return [materialNo, materialName, specification, unit].filter(Boolean).join(' | ')
+}
+
+function materialOptionOwner(item = {}) {
+  const partCode = String(item.boardPartCode || item.board_part_code || '').trim()
+  const partName = String(item.boardPartName || item.board_part_name || '').trim()
+  if (!partCode && !partName) {
+    return '未绑定零件'
+  }
+  return [partCode, partName].filter(Boolean).join(' ')
+}
+
+async function handleMoldChange(moldId) {
+  const normalizedMoldId = normalizeId(moldId)
+  currentPartOptions.value = normalizedMoldId
+    ? allPartOptions.value.filter(item => normalizeId(item.moldId) === normalizedMoldId)
+    : []
+  if (form.value.partId && !currentPartOptions.value.find(item => normalizeId(item.id) === normalizeId(form.value.partId))) {
     form.value.partId = undefined
   }
+  await getMaterialOptions(normalizedMoldId)
 }
 
 function reset() {
@@ -1237,6 +1344,10 @@ function reset() {
 async function handleAdd() {
   reset()
   formSourceType.value = 'bom'
+  if (queryParams.value.moldId) {
+    form.value.moldId = queryParams.value.moldId
+    await handleMoldChange(form.value.moldId)
+  }
   open.value = true
   title.value = '新增物料需求'
 }
@@ -1248,12 +1359,16 @@ function buildSteelRequirementForm(row = {}, detail = {}) {
     ...source,
     id: source.id ?? row.sourceId,
     sourceType: 'steel_requirement',
-    moldId: source.moldId ?? source.mold_id,
+    moldId: normalizeId(source.moldId ?? source.mold_id),
     moldNo: source.moldNo ?? source.mold_no,
     moldName: source.moldName ?? source.mold_name,
-    partId: source.partId ?? source.part_id,
+    partId: normalizeId(source.partId ?? source.part_id),
     partNo: source.partNo ?? source.part_no,
     partName: source.partName ?? source.part_name,
+    materialId: normalizeId(source.materialId ?? source.material_id),
+    materialSourceMode: source.materialId ?? source.material_id ? 'existing' : 'new',
+    bomNo: source.materialNo ?? source.material_no ?? source.boardPartCode ?? '',
+    materialNo: source.materialNo ?? source.material_no,
     scopeType: source.scopeType ?? source.scope_type,
     scopeTypeLabel: source.scopeTypeLabel ?? demandTypeBadgeLabel({ sourceType: 'steel_requirement', scopeType: source.scopeType ?? source.scope_type }),
     boardPartCode: source.boardPartCode ?? source.board_part_code ?? source.partNo ?? source.part_no,
@@ -1263,6 +1378,9 @@ function buildSteelRequirementForm(row = {}, detail = {}) {
     materialCategoryLabel: source.materialCategoryLabel ?? source.categoryLabel ?? source.procurementCategoryLabel,
     unit: source.unit || 'KG',
     quantity: source.quantity ?? source.requiredQuantity ?? source.required_quantity ?? 1,
+    stockQuantity: source.stockQuantity ?? source.stock_quantity ?? 0,
+    expectedDate: source.expectedDate ?? source.expected_date,
+    isPurchased: source.isPurchased ?? source.is_purchased ?? 0,
     length: source.length,
     width: source.width,
     height: source.height,
@@ -1271,30 +1389,177 @@ function buildSteelRequirementForm(row = {}, detail = {}) {
   }
 }
 
+function buildRequirementBomForm(row = {}, detail = {}) {
+  const source = { ...row, ...detail }
+  const materialId = normalizeId(source.materialId ?? source.material_id)
+  return {
+    ...newForm(),
+    ...source,
+    id: source.id ?? row.sourceId,
+    sourceType: 'steel_requirement',
+    moldId: normalizeId(source.moldId ?? source.mold_id),
+    moldNo: source.moldNo ?? source.mold_no,
+    moldName: source.moldName ?? source.mold_name,
+    partId: normalizeId(source.partId ?? source.part_id),
+    partNo: source.partNo ?? source.part_no,
+    partName: source.partName ?? source.part_name,
+    materialId,
+    materialSourceMode: materialId ? 'existing' : 'new',
+    bomNo: source.materialNo ?? source.material_no ?? source.boardPartCode ?? '',
+    materialNo: source.materialNo ?? source.material_no,
+    scopeType: source.scopeType ?? source.scope_type,
+    boardPartCode: source.boardPartCode ?? source.board_part_code ?? source.partNo ?? source.part_no,
+    boardPartName: source.boardPartName ?? source.board_part_name ?? source.partName ?? source.part_name,
+    materialName: source.materialName ?? source.material_name ?? source.materialDisplay,
+    specification: source.materialSpecification ?? source.material_specification ?? '',
+    unit: source.unit || 'PCS',
+    quantity: source.quantity ?? source.requiredQuantity ?? source.required_quantity ?? 1,
+    stockQuantity: source.stockQuantity ?? source.stock_quantity ?? 0,
+    expectedDate: source.expectedDate ?? source.expected_date,
+    isPurchased: source.isPurchased ?? source.is_purchased ?? 0,
+    length: source.length,
+    width: source.width,
+    height: source.height,
+    weight: source.weight,
+    remark: source.remark,
+  }
+}
+
+function matchesRequirementSelection(selected = {}, detail = {}) {
+  if (!detail || (!detail.id && !detail.boardPartCode && !detail.partId && !detail.moldId)) {
+    return false
+  }
+  const selectedMoldId = normalizeId(selected.moldId ?? selected.mold_id)
+  const detailMoldId = normalizeId(detail.moldId ?? detail.mold_id)
+  if (selectedMoldId && detailMoldId && selectedMoldId !== detailMoldId) {
+    return false
+  }
+  const selectedPartId = normalizeId(selected.partId ?? selected.part_id)
+  const detailPartId = normalizeId(detail.partId ?? detail.part_id)
+  if (selectedPartId && detailPartId && selectedPartId !== detailPartId) {
+    return false
+  }
+  const selectedPartNo = String(selected.partNo ?? selected.part_no ?? selected.displayPartCode ?? '').trim().toUpperCase()
+  const detailPartNo = String(detail.partNo ?? detail.part_no ?? detail.boardPartCode ?? '').trim().toUpperCase()
+  if (selectedPartNo && detailPartNo && selectedPartNo !== detailPartNo) {
+    return false
+  }
+  return true
+}
+
 async function handleUpdate(row) {
   const selected = row || selectedRows.value[0]
-  const rowSourceType = selected?.sourceType || 'bom'
+  let rowSourceType = selected?.sourceType
+  if (!rowSourceType) {
+    rowSourceType = selected?.scopeType || selected?.boardPartCode || selected?.boardPartName ? 'steel_requirement' : 'bom'
+  }
   const rowId = selected?.sourceId ?? selected?.id ?? ids.value[0]
   if (!rowId) {
     return
   }
   reset()
-  formSourceType.value = rowSourceType
-  if (rowSourceType === 'steel_requirement') {
-    const response = await getMaterialRequirement(rowId)
-    form.value = buildSteelRequirementForm(selected, detailOf(response))
+  let requirementDetail = {}
+  try {
+    const requirementResponse = await getMaterialRequirement(rowId)
+    requirementDetail = detailOf(requirementResponse)
+  } catch (error) {
+    requirementDetail = {}
+  }
+  if (matchesRequirementSelection(selected, requirementDetail)) {
+    rowSourceType = 'steel_requirement'
+    formSourceType.value = rowSourceType
+    form.value = buildRequirementBomForm(selected, requirementDetail)
+    await handleMoldChange(form.value.moldId)
+    if (form.value.materialSourceMode === 'existing' && form.value.materialId) {
+      handleMaterialChange(form.value.materialId)
+    }
   } else {
+    formSourceType.value = 'bom'
     const response = await getBom(rowId)
-    form.value = { ...newForm(), ...detailOf(response) }
-    handleMoldChange(form.value.moldId)
+    const detail = detailOf(response)
+    form.value = {
+      ...newForm(),
+      ...detail,
+      moldId: normalizeId(detail.moldId ?? detail.mold_id),
+      partId: normalizeId(detail.partId ?? detail.part_id),
+      materialId: normalizeId(detail.materialId ?? detail.material_id),
+      bomNo: detail.bomNo ?? detail.bom_no,
+      materialNo: detail.materialNo ?? detail.material_no,
+      materialSourceMode: detail.materialId ?? detail.material_id ? 'existing' : 'new',
+    }
+    await handleMoldChange(form.value.moldId)
+    if (form.value.materialSourceMode === 'existing' && form.value.materialId) {
+      handleMaterialChange(form.value.materialId)
+    }
   }
   open.value = true
   title.value = rowSourceType === 'steel_requirement' ? '修改钢料需求' : '修改物料需求'
 }
 
+function validateBomPayload() {
+  if ((form.value.materialSourceMode || 'existing') === 'existing') {
+    if (!form.value.materialId) {
+      ElMessage.warning('请选择已有物料')
+      return false
+    }
+    return true
+  }
+  if (!String(form.value.materialName || '').trim()) {
+    ElMessage.warning('请输入物料名称')
+    return false
+  }
+  if (!String(form.value.unit || '').trim()) {
+    ElMessage.warning('请输入单位')
+    return false
+  }
+  return true
+}
+
 async function submitForm() {
   await bomRef.value?.validate()
-  if (isSteelRequirementForm.value) {
+  if (!validateBomPayload()) {
+    return
+  }
+  if (isSteelRequirementPayload.value) {
+    if (form.value.materialSourceMode === 'existing' && form.value.materialId) {
+      await addBom({
+        bomNo: form.value.bomNo,
+        moldId: form.value.moldId,
+        partId: form.value.partId,
+        materialId: form.value.materialId,
+        materialNo: form.value.bomNo,
+        materialName: form.value.materialName,
+        specification: form.value.specification,
+        quantity: form.value.quantity,
+        unit: form.value.unit,
+        stockQuantity: form.value.stockQuantity,
+        isPurchased: form.value.isPurchased,
+        expectedDate: form.value.expectedDate,
+        remark: form.value.remark,
+      })
+      await delMaterialRequirement(form.value.id)
+    } else {
+      await updateMaterialRequirement({
+        id: form.value.id,
+        moldId: form.value.moldId,
+        partId: form.value.partId,
+        scopeType: form.value.scopeType ?? 'part',
+        materialId: form.value.materialId,
+        materialNo: form.value.bomNo,
+        materialName: form.value.materialName,
+        materialCategory: 'steel_plate',
+        length: form.value.length,
+        width: form.value.width,
+        height: form.value.height,
+        quantity: form.value.quantity,
+        unit: form.value.unit,
+        remark: form.value.remark,
+      })
+    }
+    ElMessage.success('修改成功')
+    open.value = false
+    await loadActiveTab()
+    return
     await updateMaterialRequirement({
       id: form.value.id,
       materialName: form.value.materialName,
@@ -1309,10 +1574,16 @@ async function submitForm() {
     })
     ElMessage.success('修改成功')
   } else if (form.value.id) {
-    await updateBom(form.value)
+    await updateBom({
+      ...form.value,
+      materialNo: form.value.bomNo,
+    })
     ElMessage.success('修改成功')
   } else {
-    await addBom(form.value)
+    await addBom({
+      ...form.value,
+      materialNo: form.value.bomNo,
+    })
     ElMessage.success('新增成功')
   }
   open.value = false
@@ -1670,6 +1941,67 @@ init()
   font-size: 14px;
   font-weight: 700;
   color: var(--el-text-color-primary);
+}
+
+.bom-edit-dialog :deep(.el-dialog) {
+  margin-top: 4vh !important;
+  margin-bottom: 4vh;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.bom-edit-dialog :deep(.el-dialog__body) {
+  overflow-y: auto;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.material-option-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+
+.material-option-inline__main {
+  min-width: 0;
+  color: var(--el-text-color-primary);
+}
+
+.material-option-inline__owner {
+  flex: none;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+
+.bom-part-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 144px;
+  overflow-y: auto;
+  padding-right: 4px;
+  align-content: flex-start;
+}
+
+.bom-part-summary__tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #f4f7ff;
+  color: #3d63dd;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.bom-part-summary__empty {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .bom-demand-table__part-cell {

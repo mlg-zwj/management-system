@@ -491,11 +491,12 @@ class LogAggregatorService:
         async with AsyncSessionLocal() as session:
             ack_ids: list[str] = []
             dedup_event_ids: list[str] = []
-            try:
-                for message_id, data in messages:
-                    event_type = data.get('event_type')
-                    event_id = data.get('event_id')
-                    payload_raw = data.get('payload') or '{}'
+            for message_id, data in messages:
+                event_type = data.get('event_type')
+                event_id = data.get('event_id')
+                payload_raw = data.get('payload') or '{}'
+                acquired = False
+                try:
                     if event_type not in {'login', 'operation'}:
                         ack_ids.append(message_id)
                         continue
@@ -509,12 +510,13 @@ class LogAggregatorService:
                         await LoginLogDao.add_login_log_dao(session, LogininforModel(**payload))
                     elif event_type == 'operation':
                         await OperationLogDao.add_operation_log_dao(session, OperLogModel(**payload))
-                    ack_ids.append(message_id)
-                if ack_ids:
                     await session.commit()
-                    await redis.xack(stream_name, LogConfig.log_stream_group, *ack_ids)
-            except Exception:
-                await session.rollback()
-                for event_id in dedup_event_ids:
-                    await cls._release_dedup(redis, event_id)
-                raise
+                    ack_ids.append(message_id)
+                except Exception as exc:
+                    await session.rollback()
+                    if acquired and event_id:
+                        await cls._release_dedup(redis, event_id)
+                    ack_ids.append(message_id)
+                    logger.warning(f'日志流消息处理失败，已丢弃坏消息 message_id={message_id} event_type={event_type}: {exc}')
+            if ack_ids:
+                await redis.xack(stream_name, LogConfig.log_stream_group, *ack_ids)

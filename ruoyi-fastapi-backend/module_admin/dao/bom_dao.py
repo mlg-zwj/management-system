@@ -17,6 +17,7 @@ from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
+from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel
 from utils.common_util import CamelCaseUtil
@@ -88,7 +89,10 @@ class BomDao:
                 WorkOrderMaterialReservation.reservation_status == 0,
                 WorkOrderMaterialReservation.mold_id.is_not(None),
                 WorkOrderMaterialReservation.part_id.is_not(None),
+                WorkOrder.is_deleted == 0,
+                func.coalesce(WorkOrder.status, -1) != 4,
             )
+            .join(WorkOrder, WorkOrder.id == WorkOrderMaterialReservation.work_order_id)
             .group_by(
                 WorkOrderMaterialReservation.mold_id,
                 WorkOrderMaterialReservation.part_id,
@@ -114,7 +118,10 @@ class BomDao:
                 WorkOrderMaterialReservation.is_deleted == 0,
                 WorkOrderMaterialReservation.reservation_status == 0,
                 WorkOrderMaterialReservation.mold_id.is_not(None),
+                WorkOrder.is_deleted == 0,
+                func.coalesce(WorkOrder.status, -1) != 4,
             )
+            .join(WorkOrder, WorkOrder.id == WorkOrderMaterialReservation.work_order_id)
             .group_by(WorkOrderMaterialReservation.mold_id, WorkOrderMaterialReservation.material_id)
             .subquery()
         )

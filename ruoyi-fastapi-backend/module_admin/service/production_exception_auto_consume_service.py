@@ -121,14 +121,20 @@ class ProductionExceptionAutoConsumeService:
     @classmethod
     async def _process_claimed_exception(cls, db: Any, exception_row: Any) -> bool:
         exception_id = int(getattr(exception_row, 'id'))
+        work_order_id = getattr(exception_row, 'work_order_id', None)
         work_id = str(getattr(exception_row, 'work_id', '') or '').strip()
+        part_id = str(getattr(exception_row, 'part_id', '') or '').strip() or None
         description = str(getattr(exception_row, 'description', '') or '').strip() or None
 
         try:
-            if not work_id:
-                raise ServiceException(message='自动重排失败：异常记录缺少工单号')
-
-            source_work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_id)
+            source_work_order = None
+            if work_order_id not in (None, ''):
+                try:
+                    source_work_order = await WorkOrderDao.get_work_order_by_id(db, int(work_order_id))
+                except (TypeError, ValueError):
+                    source_work_order = None
+            if source_work_order is None and work_id:
+                source_work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_id)
             if not source_work_order or getattr(source_work_order, 'id', None) is None:
                 raise ServiceException(message=f'自动重排失败：未找到工单 {work_id}')
 
@@ -136,6 +142,7 @@ class ProductionExceptionAutoConsumeService:
                 db,
                 order_id=int(source_work_order.id),
                 request_reason=description,
+                target_part_no=part_id,
             )
             success_resolution = cls._build_success_resolution(work_id, result)
             await ProductionExceptionDao.edit_production_exception_dao(

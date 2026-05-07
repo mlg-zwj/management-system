@@ -29,6 +29,15 @@ class ProductionExceptionService:
     def _clean_text(value: str | None) -> str:
         return (value or '').strip()
 
+    @staticmethod
+    def _parse_int(value: Any) -> int | None:
+        if value in (None, ''):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
     @classmethod
     def _normalize_handle_type(cls, value: str | None) -> str:
         handle_type = cls._clean_text(value).lower() or 'manual_followup'
@@ -137,6 +146,7 @@ class ProductionExceptionService:
             raise ServiceException(message='异常等级不合法')
 
         handle_type = cls._normalize_handle_type(payload.handle_type)
+        work_order_id = cls._parse_int(payload.work_order_id)
         work_id = cls._clean_text(payload.work_id) or None
         part_id = cls._clean_text(payload.part_id) or None
         affected_resource = cls._clean_text(payload.affected_resource) or None
@@ -147,16 +157,20 @@ class ProductionExceptionService:
             machine_fault_detail_payload = await cls._prepare_machine_fault_detail(db, payload)
             affected_resource = machine_fault_detail_payload['affected_resource']
         if handle_type == 'work_order_reschedule':
-            if not work_id:
-                raise ServiceException(message='工单重排必须填写工单号')
-            source_work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_id)
+            if work_order_id is not None:
+                source_work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
+            if source_work_order is None and work_id:
+                source_work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_id)
             if not source_work_order:
                 raise ServiceException(message='未找到对应工单，无法自动重排')
+            work_order_id = int(getattr(source_work_order, 'id'))
+            work_id = cls._clean_text(getattr(source_work_order, 'order_no', None)) or work_id
 
         now = datetime.now()
         model = ProductionExceptionModel(
             type=exception_type,
             level=level,
+            work_order_id=work_order_id,
             work_id=work_id,
             part_id=part_id,
             affected_resource=affected_resource,
@@ -192,6 +206,7 @@ class ProductionExceptionService:
                 db,
                 order_id=int(source_work_order.id),
                 request_reason=description,
+                target_part_no=part_id,
             )
 
         await db.commit()

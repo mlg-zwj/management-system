@@ -3622,9 +3622,11 @@ class WorkOrderService:
         *,
         open_orders: list[WorkOrder],
         part_shared_work_order_group_key_map: dict[int, str],
+        ignored_shared_group_keys: set[str] | None = None,
     ) -> tuple[set[int], set[str]]:
         open_part_ids: set[int] = set()
         blocked_shared_work_order_group_keys: set[str] = set()
+        ignored_shared_group_keys = {str(item) for item in (ignored_shared_group_keys or set()) if str(item).strip()}
         ignored_order_nos: set[str] = set()
         for work_order in open_orders:
             normalized_order_no = str(getattr(work_order, 'order_no', '') or '').strip()
@@ -3640,8 +3642,10 @@ class WorkOrderService:
             if part_id is None:
                 continue
             normalized_part_id = int(part_id)
-            open_part_ids.add(normalized_part_id)
             shared_work_order_group_key = part_shared_work_order_group_key_map.get(normalized_part_id)
+            if shared_work_order_group_key and shared_work_order_group_key in ignored_shared_group_keys:
+                continue
+            open_part_ids.add(normalized_part_id)
             if shared_work_order_group_key:
                 blocked_shared_work_order_group_keys.add(shared_work_order_group_key)
         return open_part_ids, blocked_shared_work_order_group_keys
@@ -4532,9 +4536,25 @@ class WorkOrderService:
             part_mold_map=part_mold_map,
         )
         open_orders = await WorkOrderDao.get_open_work_orders_by_part_ids(db, list(part_mold_map.keys()))
+        ignored_open_order_ids = {
+            int(order_id)
+            for order_id in (generate_model.ignore_open_order_ids or [])
+            if order_id is not None
+        }
+        if ignored_open_order_ids:
+            open_orders = [
+                item for item in open_orders
+                if getattr(item, 'id', None) is None or int(getattr(item, 'id')) not in ignored_open_order_ids
+            ]
+        ignored_shared_group_keys = {
+            str(group_key)
+            for group_key in (generate_model.ignore_shared_group_keys or [])
+            if str(group_key).strip()
+        }
         open_part_ids, blocked_shared_work_order_group_keys = cls._resolve_open_work_order_block_sets(
             open_orders=open_orders,
             part_shared_work_order_group_key_map=part_shared_work_order_group_key_map,
+            ignored_shared_group_keys=ignored_shared_group_keys,
         )
         blocked_part_names = [
             cls._resolve_effective_part_name(part.part_name, part.part_no, part.id)
@@ -4967,35 +4987,31 @@ class WorkOrderService:
     ) -> None:
         work_order = await WorkOrderDao.get_work_order_by_id(db, request_model.order_id)
         if not work_order or work_order.is_deleted == 1:
-            raise ServiceException(message='工单不存在')
+            raise ServiceException(message='?????')
         pending_reschedule_quantity = cls._get_pending_reschedule_quantity(work_order)
         if pending_reschedule_quantity <= 0:
-            raise ServiceException(message='当前工单已无待补数量，不能提交重排申请')
+            raise ServiceException(message='???????????????????')
 
-        related_orders = await WorkOrderDao.get_work_order_list_by_order_no(db, str(work_order.order_no or ''))
-        active_related_orders = [item for item in related_orders if int(item.status or 0) not in [3, 4]]
-        target_orders = active_related_orders or [work_order]
         request_time = datetime.now()
         request_reason = cls._normalize_reschedule_reason(request_model.request_reason)
-        for related_order in target_orders:
-            await WorkOrderDao.edit_work_order_dao(
-                db,
-                {
-                    'id': related_order.id,
-                    'status': 4,
-                    'abnormal_status': 4,
-                    'reschedule_request_status': 1,
-                    'reschedule_request_reason': request_reason,
-                    'reschedule_request_time': request_time,
-                    'updated_by': operator_id,
-                },
-            )
+        await WorkOrderDao.edit_work_order_dao(
+            db,
+            {
+                'id': work_order.id,
+                'status': 4,
+                'abnormal_status': 4,
+                'reschedule_request_status': 1,
+                'reschedule_request_reason': request_reason,
+                'reschedule_request_time': request_time,
+                'updated_by': operator_id,
+            },
+        )
         await cls._create_system_notice(
             db,
-            title=f'工单重排申请-{work_order.order_no}',
-            content=f'工单 {work_order.order_no} 已提交重排申请，原因：{request_reason or "未填写原因"}',
+            title=f'??????-{work_order.order_no}',
+            content=f'?? {work_order.order_no} ???????????{request_reason or "?????"}',
             create_by=str(operator_id or 'system'),
-            remark='通知排产组处理',
+            remark='???????',
         )
         await db.commit()
 
@@ -5006,20 +5022,44 @@ class WorkOrderService:
         order_id: int,
         request_reason: str | None = None,
         operator_id: int | None = None,
+        target_part_no: str | None = None,
     ) -> dict:
         work_order = await WorkOrderDao.get_work_order_by_id(db, order_id)
         if not work_order or work_order.is_deleted == 1:
-            raise ServiceException(message='工单不存在')
+            raise ServiceException(message='?????')
+        if int(getattr(work_order, 'status', 0) or 0) in [3, 4]:
+            raise ServiceException(message='??????????????????')
+        if int(getattr(work_order, 'reschedule_request_status', 0) or 0) in [1, 2]:
+            raise ServiceException(message='????????????????????')
 
         source_order_id = work_order.id
         source_order_no = work_order.order_no
         remaining_quantity = cls._get_pending_reschedule_quantity(work_order)
         if remaining_quantity <= 0:
-            raise ServiceException(message='当前工单已无待补数量，不能重排')
+            raise ServiceException(message='???????????????')
 
         related_orders = await WorkOrderDao.get_work_order_list_by_order_no(db, str(work_order.order_no or ''))
+        normalized_target_part_no = str(target_part_no or '').strip().upper()
+        if normalized_target_part_no:
+            matched_orders = [
+                item for item in related_orders
+                if str(getattr(item, 'part_no', None) or '').strip().upper() == normalized_target_part_no
+                or (
+                    str(getattr(item, 'mold_no', None) or '').strip().upper()
+                    and str(getattr(item, 'part_no', None) or '').strip().upper()
+                    and f"{str(getattr(item, 'mold_no', None) or '').strip().upper()}-{str(getattr(item, 'part_no', None) or '').strip().upper()}" == normalized_target_part_no
+                )
+            ]
+            if not matched_orders:
+                raise ServiceException(message=f'????? {target_part_no} ????????????')
+            related_orders = matched_orders
+            work_order = matched_orders[0]
+            source_order_id = work_order.id
+            source_order_no = work_order.order_no
+
         active_related_orders = [item for item in related_orders if int(item.status or 0) not in [3, 4]]
         target_orders = active_related_orders or [work_order]
+        target_order_ids = [int(item.id) for item in target_orders if getattr(item, 'id', None) is not None]
         target_part_ids = list(
             dict.fromkeys(
                 int(item.part_id)
@@ -5028,7 +5068,7 @@ class WorkOrderService:
             )
         )
         if not target_part_ids:
-            raise ServiceException(message='当前工单未关联零件，不能自动重排')
+            raise ServiceException(message='????????????????')
 
         processed_time = datetime.now()
         normalized_reason = cls._normalize_reschedule_reason(request_reason)
@@ -5043,21 +5083,24 @@ class WorkOrderService:
                     'reschedule_request_reason': normalized_reason,
                     'reschedule_request_time': processed_time,
                     'reschedule_processed_time': processed_time,
-                    'reschedule_processed_note': '异常上报自动触发重排',
+                    'reschedule_processed_note': '??????????',
                     'updated_by': operator_id,
                 },
             )
 
         await cls._create_system_notice(
             db,
-            title=f'工单自动重排-{work_order.order_no}',
-            content=f'工单 {work_order.order_no} 已按异常上报自动重排，原因：{normalized_reason or "未填写原因"}',
+            title=f'??????-{source_order_no}',
+            content=f'?? {source_order_no} ??????????????{normalized_reason or "?????"}',
             create_by=str(operator_id or 'system'),
-            remark='异常上报自动重排',
+            remark='????????',
         )
         result = await cls.generate_work_order_services(
             db,
-            GenerateWorkOrderModel(part_ids=target_part_ids),
+            GenerateWorkOrderModel(
+                part_ids=target_part_ids,
+                ignore_open_order_ids=target_order_ids,
+            ),
             operator_id=operator_id,
         )
         await cls._link_reschedule_generated_work_orders(

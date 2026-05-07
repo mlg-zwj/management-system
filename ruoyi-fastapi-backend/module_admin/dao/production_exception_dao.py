@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import case, delete, or_, select, update
+from sqlalchemy import case, delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.production_exception_do import ProductionException
@@ -8,12 +8,22 @@ from module_admin.entity.vo.production_exception_vo import ProductionExceptionLi
 
 
 class ProductionExceptionDao:
-    """
-    生产异常数据访问层
-    """
+    """Production exception data access."""
+
+    _schema_ready = False
+
+    @classmethod
+    async def ensure_schema(cls, db: AsyncSession) -> None:
+        if cls._schema_ready:
+            return
+        await db.execute(
+            text("ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS work_order_id BIGINT")
+        )
+        cls._schema_ready = True
 
     @classmethod
     async def get_production_exception_by_id(cls, db: AsyncSession, exception_id: int) -> ProductionException | None:
+        await cls.ensure_schema(db)
         return (
             await db.execute(select(ProductionException).where(ProductionException.id == exception_id))
         ).scalars().first()
@@ -26,6 +36,7 @@ class ProductionExceptionDao:
         handle_type: str,
         limit: int = 20,
     ) -> list[ProductionException]:
+        await cls.ensure_schema(db)
         normalized_limit = max(1, min(int(limit or 20), 100))
         statement = (
             select(ProductionException)
@@ -48,6 +59,7 @@ class ProductionExceptionDao:
         work_id: str,
         handle_type: str,
     ) -> list[ProductionException]:
+        await cls.ensure_schema(db)
         normalized_work_id = str(work_id or '').strip()
         if not normalized_work_id:
             return []
@@ -66,6 +78,7 @@ class ProductionExceptionDao:
     async def get_production_exception_list(
         cls, db: AsyncSession, query: ProductionExceptionListQueryModel
     ) -> list[ProductionException]:
+        await cls.ensure_schema(db)
         keyword = (query.keyword or '').strip()
         limit = max(1, min(int(query.limit or 200), 500))
 
@@ -112,6 +125,7 @@ class ProductionExceptionDao:
     async def add_production_exception_dao(
         cls, db: AsyncSession, production_exception: ProductionExceptionModel
     ) -> ProductionException:
+        await cls.ensure_schema(db)
         db_production_exception = ProductionException(**production_exception.model_dump(exclude={'id'}, exclude_none=True))
         db.add(db_production_exception)
         await db.flush()
@@ -119,6 +133,7 @@ class ProductionExceptionDao:
 
     @classmethod
     async def edit_production_exception_dao(cls, db: AsyncSession, exception_id: int, payload: dict) -> None:
+        await cls.ensure_schema(db)
         await db.execute(
             update(ProductionException)
             .where(ProductionException.id == exception_id)
@@ -135,6 +150,7 @@ class ProductionExceptionDao:
         handler: str,
         resolution: str,
     ) -> bool:
+        await cls.ensure_schema(db)
         result = await db.execute(
             update(ProductionException)
             .where(
@@ -153,6 +169,7 @@ class ProductionExceptionDao:
 
     @classmethod
     async def delete_production_exception_dao(cls, db: AsyncSession, exception_ids: list[int]) -> None:
+        await cls.ensure_schema(db)
         normalized_ids = [int(item) for item in exception_ids if item is not None]
         if not normalized_ids:
             return

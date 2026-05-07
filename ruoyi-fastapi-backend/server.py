@@ -102,7 +102,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         )
 
     with logger.contextualize(startup_phase=True, startup_log_enabled=startup_log_enabled):
-        logger.info(f'⏰️ {AppConfig.app_name}开始启动')
+        logger.info(f'{AppConfig.app_name}开始启动')
         if startup_log_enabled:
             worship()
         await init_create_table()
@@ -114,7 +114,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if startup_log_enabled:
         # 短暂等待确保下面的启动日志在最后打印
         await asyncio.sleep(0.5)
-        logger.info(f'🚀 {AppConfig.app_name}启动成功')
+        logger.info(f'{AppConfig.app_name}启动成功')
         host = AppConfig.app_host
         port = AppConfig.app_port
         if host == '0.0.0.0':
@@ -124,23 +124,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             local_ip = host
             network_ips = [host]
 
-        app_links = [f'🏠 Local:    <cyan>http://{local_ip}:{port}</cyan>']
-        app_links.extend(f'📡 Network:  <cyan>http://{ip}:{port}</cyan>' for ip in network_ips)
-        logger.opt(colors=True).info('💻 应用地址:\n' + '\n'.join(app_links))
+        app_links = [f'Local:    <cyan>http://{local_ip}:{port}</cyan>']
+        app_links.extend(f'Network:  <cyan>http://{ip}:{port}</cyan>' for ip in network_ips)
+        logger.opt(colors=True).info('应用地址:\n' + '\n'.join(app_links))
 
         if not AppConfig.app_disable_swagger:
-            swagger_links = [f'🏠 Local:    <cyan>http://{local_ip}:{port}{APIDocsUtil.docs_url()}</cyan>']
+            swagger_links = [f'Local:    <cyan>http://{local_ip}:{port}{APIDocsUtil.docs_url()}</cyan>']
             swagger_links.extend(
-                f'📡 Network:  <cyan>http://{ip}:{port}{APIDocsUtil.docs_url()}</cyan>' for ip in network_ips
+                f'Network:  <cyan>http://{ip}:{port}{APIDocsUtil.docs_url()}</cyan>' for ip in network_ips
             )
-            logger.opt(colors=True).info('📄 Swagger文档:\n' + '\n'.join(swagger_links))
+            logger.opt(colors=True).info('Swagger文档:\n' + '\n'.join(swagger_links))
 
         if not AppConfig.app_disable_redoc:
-            redoc_links = [f'🏠 Local:    <cyan>http://{local_ip}:{port}{APIDocsUtil.redoc_url()}</cyan>']
+            redoc_links = [f'Local:    <cyan>http://{local_ip}:{port}{APIDocsUtil.redoc_url()}</cyan>']
             redoc_links.extend(
-                f'📡 Network:  <cyan>http://{ip}:{port}{APIDocsUtil.redoc_url()}</cyan>' for ip in network_ips
+                f'Network:  <cyan>http://{ip}:{port}{APIDocsUtil.redoc_url()}</cyan>' for ip in network_ips
             )
-            logger.opt(colors=True).info('📚 ReDoc文档:\n' + '\n'.join(redoc_links))
+            logger.opt(colors=True).info('ReDoc文档:\n' + '\n'.join(redoc_links))
     yield
     shutdown_log_enabled = getattr(app.state, 'startup_log_enabled', False)
     with logger.contextualize(startup_phase=True, startup_log_enabled=shutdown_log_enabled):

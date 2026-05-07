@@ -1869,7 +1869,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
         preferred_item_name = env_or('', 'DEMAND_ITEM_NAME', 'DEMAND_ITEM_ID')
         preferred_location_name = env_or('1', 'DEMAND_LOCATION_NAME', 'DEMAND_LOCATION_ID')
         if preferred_item_name:
-            log(f'[bridge] demand item override enabled: DEMAND_ITEM_NAME={preferred_item_name}')
+            log(f'[bridge] 已启用需求物料主数据覆盖：DEMAND_ITEM_NAME={preferred_item_name}')
         demand_customer_id = resolve_existing_master_name(
             remote_conn, 'customer', preferred_customer_name
         )
@@ -1894,7 +1894,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
             )
             writable_item_count = 1 if created else 0
             if created:
-                log(f'[bridge] item master upserted: name={remote_item_name}')
+                log(f'[bridge] 物料主数据已新增或更新：name={remote_item_name}')
 
     demand_row_sources: list[dict[str, Any]] = []
     if bridge_work_order.get('is_shared_steel_group') and bridge_work_order.get('shared_demand_parts'):
@@ -1971,7 +1971,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
                 )
                 if created:
                     writable_item_count += 1
-                    log(f'[bridge] item master upserted: name={item_name}')
+                    log(f'[bridge] 物料主数据已新增或更新：name={item_name}')
 
     if ENABLE_SYNC_DEMAND and remote_demand_columns:
         remote_demand_rows = build_remote_demand_payloads(
@@ -1994,7 +1994,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
                 )
                 if row_item_id:
                     log(
-                        f"[bridge] demand item fallback applied: part_no={row.get('part_code') or '-'} -> item={row_item_id}"
+                        f"[bridge] 需求物料回退已应用：part_no={row.get('part_code') or '-'} -> item={row_item_id}"
                     )
             if not row_item_id:
                 candidate_item_name = str(row.get('item_id') or '').strip()
@@ -2010,7 +2010,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
                             item_master_upsert_targets.get(candidate_item_name, bridge_work_order),
                         )
                         if created:
-                            log(f'[bridge] auto-created remote item master: name={candidate_item_name}')
+                            log(f'[bridge] 已自动创建远端物料主数据：name={candidate_item_name}')
                             row_item_id = resolve_existing_master_name(
                                 remote_conn, 'item', candidate_item_name, fallback_to_first=False
                             )
@@ -2026,7 +2026,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
     can_sync_remote_work_order = False
     skip_remote_work_order_sync = ENABLE_SYNC_WORK_ORDER and is_same_database(local_conn, remote_conn)
     if skip_remote_work_order_sync:
-        log('[bridge] local DB and bridge remote DB are the same, skip public.work_order sync to avoid polluting local work orders.')
+        log('[bridge] 本地数据库与桥接远端数据库相同，跳过 public.work_order 同步，避免污染本地工单数据。')
     if ENABLE_SYNC_WORK_ORDER and remote_work_order_columns and not skip_remote_work_order_sync:
         try:
             remote_work_order, remote_conflict_key = build_remote_work_order_payload(
@@ -2034,7 +2034,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
             )
             can_sync_remote_work_order = True
         except ValueError as exc:
-            log(f'[bridge] skip remote work_order sync: {exc}')
+            log(f'[bridge] 跳过远端 work_order 同步：{exc}')
     operation_item_id = remote_item_name or str(bridge_work_order.get('part_no') or bridge_work_order.get('steel_material') or '').strip() or None
     operation_location_id = demand_location_id or '1'
     remote_operation_p_rows = (
@@ -2064,13 +2064,13 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
         len(remote_operationplans) if (ENABLE_SYNC_OPERATIONPLAN and remote_operationplan_columns) else 0
     )
     if ENABLE_SYNC_ITEM and not remote_item_columns:
-        log('[bridge] remote table public.item not found, skip writing item.')
+        log('[bridge] 远端表 public.item 不存在，跳过写入 item。')
     if ENABLE_SYNC_DEMAND and not remote_demand_columns:
-        log('[bridge] remote table public.demand not found, skip writing demand.')
+        log('[bridge] 远端表 public.demand 不存在，跳过写入 demand。')
     if ENABLE_SYNC_OPERATION_P and not remote_operation_p_columns:
-        log('[bridge] remote table public.operation_p not found, skip writing operation_p.')
+        log('[bridge] 远端表 public.operation_p 不存在，跳过写入 operation_p。')
     if ENABLE_SYNC_OPERATIONPLAN and not remote_operationplan_columns:
-        log('[bridge] remote table public.operationplan not found, skip writing operationplan.')
+        log('[bridge] 远端表 public.operationplan 不存在，跳过写入 operationplan。')
 
     if dry_run:
         log(

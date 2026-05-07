@@ -98,6 +98,7 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             id=32,
             type='scrap',
             level='normal',
+            work_order_id=3201,
             work_id='WO202604290002',
             part_id='M250238-P4-DIE-01',
             affected_resource='CNC01',
@@ -128,6 +129,7 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 ProductionExceptionSaveModel(
                     type='scrap',
                     level='normal',
+                    work_order_id=3201,
                     work_id='WO202604290002',
                     part_id='M250238-P4-DIE-01',
                     affected_resource='CNC01',
@@ -138,6 +140,7 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         saved_model = add_dao.await_args.args[1]
+        self.assertEqual(saved_model.work_order_id, 3201)
         self.assertEqual(saved_model.work_id, 'WO202604290002')
         self.assertEqual(saved_model.part_id, 'M250238-P4-DIE-01')
         self.assertEqual(saved_model.status, 'open')
@@ -152,6 +155,7 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             id=33,
             type='rework',
             level='normal',
+            work_order_id=101,
             work_id='WO202604290006',
             part_id='M250238-P5-DIE-01',
             affected_resource='CNC01',
@@ -166,7 +170,7 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             source='manual',
             lastmodified=datetime(2026, 4, 29, 16, 30, 0),
         )
-        source_work_order = SimpleNamespace(id=101)
+        source_work_order = SimpleNamespace(id=101, order_no='WO202604290006')
 
         with (
             patch(
@@ -178,8 +182,12 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=saved_row),
             ),
             patch(
-                'module_admin.service.production_exception_service.WorkOrderDao.get_work_order_by_order_no',
+                'module_admin.service.production_exception_service.WorkOrderDao.get_work_order_by_id',
                 AsyncMock(return_value=source_work_order),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.WorkOrderDao.get_work_order_by_order_no',
+                AsyncMock(return_value=None),
             ),
             patch(
                 'module_admin.service.production_exception_service.WorkOrderService.auto_reschedule_work_order_services',
@@ -191,6 +199,7 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 ProductionExceptionSaveModel(
                     type='rework',
                     level='normal',
+                    work_order_id=101,
                     work_id='WO202604290006',
                     part_id='M250238-P5-DIE-01',
                     affected_resource='CNC01',
@@ -206,6 +215,7 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         auto_reschedule.assert_awaited_once()
         self.assertEqual(auto_reschedule.await_args.kwargs['order_id'], 101)
         self.assertEqual(auto_reschedule.await_args.kwargs['request_reason'], '需要重排')
+        self.assertEqual(auto_reschedule.await_args.kwargs['target_part_no'], 'M250238-P5-DIE-01')
 
 
 if __name__ == '__main__':
