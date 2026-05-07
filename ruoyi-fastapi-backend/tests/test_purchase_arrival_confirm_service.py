@@ -71,6 +71,36 @@ from module_admin.service.purchase_supplier_delivery_service import PurchaseSupp
 
 
 class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_build_arrival_status_label_uses_phase1_registry_labels(self):
+        result = PurchaseArrivalConfirmService._build_arrival_status_label('partial_arrival_confirmed')
+
+        self.assertEqual(result, '部分到货确认')
+
+    async def test_list_arrival_delivery_services_does_not_trigger_schema_patch(self):
+        db = SimpleNamespace()
+
+        with (
+            patch(
+                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierArrivalConfirmDao.ensure_schema',
+                AsyncMock(),
+            ) as ensure_schema,
+            patch(
+                'module_admin.service.purchase_arrival_confirm_service.PageUtil.paginate',
+                AsyncMock(return_value=SimpleNamespace(rows=[])),
+            ),
+            patch(
+                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierDeliveryService._get_delivery_display_map',
+                AsyncMock(return_value={}),
+            ),
+        ):
+            await PurchaseArrivalConfirmService.list_arrival_delivery_services(
+                db,
+                SimpleNamespace(delivery_no=None, partner_id=None, arrival_status=None, page_num=1, page_size=10),
+                is_page=True,
+            )
+
+        ensure_schema.assert_not_awaited()
+
     async def test_arrival_detail_exposes_logistics_and_exception_summary(self):
         db = SimpleNamespace()
         delivery = SimpleNamespace(

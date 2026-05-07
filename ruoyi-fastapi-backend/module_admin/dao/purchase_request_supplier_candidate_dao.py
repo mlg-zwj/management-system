@@ -124,7 +124,6 @@ class PurchaseRequestSupplierCandidateDao:
 
     @classmethod
     async def list_candidates_by_detail_id(cls, db: AsyncSession, request_detail_id: int) -> list[PurchaseRequestSupplierCandidate]:
-        await cls.ensure_schema(db)
         rows = await db.execute(
             select(PurchaseRequestSupplierCandidate)
             .where(PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id)
@@ -138,7 +137,6 @@ class PurchaseRequestSupplierCandidateDao:
 
     @classmethod
     async def delete_candidates_by_detail_id(cls, db: AsyncSession, request_detail_id: int) -> None:
-        await cls.ensure_schema(db)
         await db.execute(
             delete(PurchaseRequestSupplierCandidate).where(
                 PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id
@@ -150,7 +148,6 @@ class PurchaseRequestSupplierCandidateDao:
         normalized_ids = [int(item) for item in request_detail_ids if item is not None]
         if not normalized_ids:
             return
-        await cls.ensure_schema(db)
         await db.execute(
             delete(PurchaseRequestSupplierCandidate).where(
                 PurchaseRequestSupplierCandidate.request_detail_id.in_(normalized_ids)
@@ -159,7 +156,6 @@ class PurchaseRequestSupplierCandidateDao:
 
     @classmethod
     async def add_candidate(cls, db: AsyncSession, payload: dict) -> PurchaseRequestSupplierCandidate:
-        await cls.ensure_schema(db)
         db_obj = PurchaseRequestSupplierCandidate(**payload)
         db.add(db_obj)
         await db.flush()
@@ -169,7 +165,6 @@ class PurchaseRequestSupplierCandidateDao:
     async def get_candidate_by_detail_partner(
         cls, db: AsyncSession, request_detail_id: int, partner_id: int
     ) -> PurchaseRequestSupplierCandidate | None:
-        await cls.ensure_schema(db)
         row = await db.execute(
             select(PurchaseRequestSupplierCandidate).where(
                 PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id,
@@ -180,7 +175,6 @@ class PurchaseRequestSupplierCandidateDao:
 
     @classmethod
     async def clear_final_flags_by_detail_id(cls, db: AsyncSession, request_detail_id: int) -> None:
-        await cls.ensure_schema(db)
         await db.execute(
             update(PurchaseRequestSupplierCandidate)
             .where(PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id)
@@ -189,7 +183,6 @@ class PurchaseRequestSupplierCandidateDao:
 
     @classmethod
     async def update_candidate(cls, db: AsyncSession, candidate_id: int, payload: dict) -> None:
-        await cls.ensure_schema(db)
         await db.execute(
             update(PurchaseRequestSupplierCandidate)
             .where(PurchaseRequestSupplierCandidate.id == candidate_id)
@@ -200,7 +193,6 @@ class PurchaseRequestSupplierCandidateDao:
     async def list_rules(
         cls, db: AsyncSession, material_category: str | None, material_id: int | None
     ) -> list[PurchaseRequestSupplierMatchRule]:
-        await cls.ensure_schema(db)
         query = (
             select(PurchaseRequestSupplierMatchRule)
             .where(PurchaseRequestSupplierMatchRule.status == 'active')
@@ -223,7 +215,6 @@ class PurchaseRequestSupplierCandidateDao:
     async def get_rule_by_source(
         cls, db: AsyncSession, source_system: str, source_rule_id: int
     ) -> PurchaseRequestSupplierMatchRule | None:
-        await cls.ensure_schema(db)
         row = await db.execute(
             select(PurchaseRequestSupplierMatchRule).where(
                 PurchaseRequestSupplierMatchRule.source_system == source_system,
@@ -234,7 +225,6 @@ class PurchaseRequestSupplierCandidateDao:
 
     @classmethod
     async def add_rule(cls, db: AsyncSession, payload: dict) -> PurchaseRequestSupplierMatchRule:
-        await cls.ensure_schema(db)
         db_obj = PurchaseRequestSupplierMatchRule(**payload)
         db.add(db_obj)
         await db.flush()
@@ -242,7 +232,6 @@ class PurchaseRequestSupplierCandidateDao:
 
     @classmethod
     async def update_rule(cls, db: AsyncSession, rule_id: int, payload: dict) -> None:
-        await cls.ensure_schema(db)
         await db.execute(
             update(PurchaseRequestSupplierMatchRule)
             .where(PurchaseRequestSupplierMatchRule.id == rule_id)

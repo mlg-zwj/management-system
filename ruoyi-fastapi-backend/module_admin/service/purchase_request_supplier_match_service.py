@@ -377,7 +377,6 @@ class PurchaseRequestSupplierMatchService:
         request_detail_id: int,
         operator_id: int | None = None,
     ) -> PurchaseRequestSupplierMatchResultModel:
-        await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
         detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
         if not detail:
             raise ServiceWarning(message=f'采购申请明细不存在或已被删除：{request_detail_id}')
@@ -443,7 +442,6 @@ class PurchaseRequestSupplierMatchService:
         request_id: int,
         operator_id: int | None = None,
     ) -> PurchaseRequestSupplierBatchMatchResultModel:
-        await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
         detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
         detail_id_list = [int(detail.id) for detail in detail_list if getattr(detail, 'id', None) is not None]
         results: list[PurchaseRequestSupplierMatchResultModel] = []
@@ -469,7 +467,6 @@ class PurchaseRequestSupplierMatchService:
         db: AsyncSession,
         request_detail_id: int,
     ) -> list[PurchaseRequestSupplierCandidateModel]:
-        await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
         detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
         if not detail:
             raise ServiceWarning(message=f'采购申请明细不存在或已被删除：{request_detail_id}')
@@ -499,9 +496,6 @@ class PurchaseRequestSupplierMatchService:
         operator_id: int,
         operator_name: str | None = None,
     ) -> PurchaseRequestSupplierDecisionResultModel:
-        await PurchaseRequestSupplierCandidateDao.ensure_schema(db)
-        await PurchaseRequestSupplierDecisionDao.ensure_schema(db)
-
         detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, request_detail_id)
         if not detail:
             raise ServiceWarning(message=f'采购申请明细不存在或已被删除：{request_detail_id}')

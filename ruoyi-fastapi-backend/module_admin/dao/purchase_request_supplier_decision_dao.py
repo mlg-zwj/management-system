@@ -43,7 +43,6 @@ class PurchaseRequestSupplierDecisionDao:
 
     @classmethod
     async def add_decision(cls, db: AsyncSession, payload: dict) -> PurchaseRequestSupplierDecision:
-        await cls.ensure_schema(db)
         db_obj = PurchaseRequestSupplierDecision(**payload)
         db.add(db_obj)
         await db.flush()
@@ -51,7 +50,6 @@ class PurchaseRequestSupplierDecisionDao:
 
     @classmethod
     async def list_by_detail_id(cls, db: AsyncSession, request_detail_id: int) -> list[PurchaseRequestSupplierDecision]:
-        await cls.ensure_schema(db)
         rows = await db.execute(
             select(PurchaseRequestSupplierDecision)
             .where(PurchaseRequestSupplierDecision.request_detail_id == request_detail_id)
@@ -64,7 +62,6 @@ class PurchaseRequestSupplierDecisionDao:
         normalized_ids = [int(item) for item in request_detail_ids if item is not None]
         if not normalized_ids:
             return
-        await cls.ensure_schema(db)
         await db.execute(
             delete(PurchaseRequestSupplierDecision).where(
                 PurchaseRequestSupplierDecision.request_detail_id.in_(normalized_ids)

@@ -65,14 +65,27 @@ from module_admin.service.purchase_supplier_delivery_service import PurchaseSupp
 
 
 class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
-    async def test_process_delivery_services_requires_arrival_confirm_flow(self):
+    async def test_get_delivery_list_services_does_not_trigger_runtime_schema_patch(self):
+        query = types.SimpleNamespace()
+
         with (
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._ensure_third_version_schema',
-                AsyncMock(return_value=None),
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_list',
+                AsyncMock(return_value=types.SimpleNamespace(rows=[])),
             ),
-            self.assertRaisesRegex(ValueError, '到货确认'),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._get_delivery_display_map',
+                AsyncMock(return_value={}),
+            ),
         ):
+            await PurchaseSupplierDeliveryService.get_delivery_list_services(
+                db=object(),
+                query_object=query,
+                is_page=True,
+            )
+
+    async def test_process_delivery_services_requires_arrival_confirm_flow(self):
+        with self.assertRaisesRegex(ValueError, '到货确认'):
             await PurchaseSupplierDeliveryService.process_delivery_services(
                 db=object(),
                 delivery_id=1,
@@ -82,13 +95,7 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_create_inbound_from_delivery_services_requires_arrival_confirm_flow(self):
-        with (
-            patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._ensure_third_version_schema',
-                AsyncMock(return_value=None),
-            ),
-            self.assertRaisesRegex(ValueError, '到货确认'),
-        ):
+        with self.assertRaisesRegex(ValueError, '到货确认'):
             await PurchaseSupplierDeliveryService.create_inbound_from_delivery_services(
                 db=object(),
                 delivery_id=1,

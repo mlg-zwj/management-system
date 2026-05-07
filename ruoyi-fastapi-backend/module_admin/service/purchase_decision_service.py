@@ -13,6 +13,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 
 
 class PurchaseDecisionService:
@@ -31,14 +32,8 @@ class PurchaseDecisionService:
     @classmethod
     def _build_status_label(cls, group) -> str:
         status = cls._clean_text(getattr(group, 'group_status', None)) or 'pending_supplier_confirm'
-        mapping = {
-            'pending_supplier_confirm': '待确认供应商',
-            'pending_delivery_confirm': '待确认区域/交期',
-            'pending_pricing_confirm': '待确认定价',
-            'decision_confirmed': '决策已完成',
-            'ordered': '已生成采购订单',
-        }
-        return mapping.get(status, '待决策')
+        label = PurchaseStatusRegistry.label_split_group_status(status)
+        return label if label != status else '待决策'
 
     @classmethod
     def _normalize_group_status(cls, group) -> str:
