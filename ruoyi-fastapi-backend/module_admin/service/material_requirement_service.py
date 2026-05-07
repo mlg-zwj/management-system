@@ -23,6 +23,7 @@ from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
+from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.material_vo import MaterialModel
 from module_admin.service.material_service import MaterialService
@@ -872,10 +873,14 @@ class MaterialRequirementService:
                         ),
                         0,
                     ).label('reserved_quantity'),
-                ).where(
+                )
+                .join(WorkOrder, WorkOrder.id == WorkOrderMaterialReservation.work_order_id)
+                .where(
                     WorkOrderMaterialReservation.material_requirement_id.in_(normalized_ids),
                     WorkOrderMaterialReservation.is_deleted == 0,
                     WorkOrderMaterialReservation.reservation_status == 0,
+                    WorkOrder.is_deleted == 0,
+                    func.coalesce(WorkOrder.status, -1) != 4,
                 ).group_by(WorkOrderMaterialReservation.material_requirement_id)
             )
         ).all()

@@ -538,6 +538,7 @@ function createEmptyAddForm() {
     type: '',
     level: 'normal',
     handleType: 'manual_followup',
+    workOrderId: undefined,
     workId: '',
     partId: '',
     affectedResource: resourceKeyword.value,
@@ -580,6 +581,7 @@ function normalizeRow(row) {
     id: row.id,
     type: row.type || '',
     level: row.level || 'normal',
+    workOrderId: row.workOrderId ?? row.work_order_id,
     workId: row.workId ?? row.work_id ?? '',
     partId: row.partId ?? row.part_id ?? '',
     affectedResource: row.affectedResource ?? row.affected_resource ?? '',
@@ -714,6 +716,8 @@ async function loadWorkOrderOptions() {
 function handleWorkOrderChange(value) {
   const normalized = String(value || '').trim()
   addForm.workId = normalized
+  const selectedWorkOrder = workOrderOptions.value.find((item) => String(item.value || '').trim() === normalized)
+  addForm.workOrderId = selectedWorkOrder?.workOrderId ?? undefined
   const matchedPartOptions = buildPartOptionsByWorkOrder(workOrderRows.value, normalized)
   if (matchedPartOptions.some((item) => item.value === addForm.partId)) {
     return
@@ -789,6 +793,7 @@ async function submitAdd() {
       type: addForm.type,
       level: addForm.level,
       handleType: addForm.handleType,
+      workOrderId: addForm.workOrderId || undefined,
       workId: addForm.workId || undefined,
       partId: addForm.partId || undefined,
       affectedResource: addForm.affectedResource || undefined,

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.dao.material_batch_dao import MaterialBatchDao
 from module_admin.entity.do.material_batch_do import MaterialBatch
+from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.material_batch_vo import (
     MaterialBatchModel,
@@ -64,11 +65,14 @@ class MaterialBatchService:
                     WorkOrderMaterialReservation.batch_no,
                     func.coalesce(func.sum(active_reserved_expr), 0).label('reserved_quantity'),
                 )
+                .join(WorkOrder, WorkOrder.id == WorkOrderMaterialReservation.work_order_id)
                 .where(
                     WorkOrderMaterialReservation.material_id.in_(material_ids),
                     WorkOrderMaterialReservation.batch_no.in_(batch_nos),
                     WorkOrderMaterialReservation.is_deleted == 0,
                     WorkOrderMaterialReservation.reservation_status == 0,
+                    WorkOrder.is_deleted == 0,
+                    func.coalesce(WorkOrder.status, -1) != 4,
                 )
                 .group_by(WorkOrderMaterialReservation.material_id, WorkOrderMaterialReservation.batch_no)
             )

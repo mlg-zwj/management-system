@@ -13,6 +13,7 @@ from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel, DeleteBomModel
 from module_admin.entity.vo.material_vo import MaterialModel
@@ -340,12 +341,15 @@ class BomService:
                         0,
                     ).label('reserved_quantity'),
                 )
+                .join(WorkOrder, WorkOrder.id == WorkOrderMaterialReservation.work_order_id)
                 .where(
                     WorkOrderMaterialReservation.is_deleted == 0,
                     WorkOrderMaterialReservation.reservation_status == 0,
                     WorkOrderMaterialReservation.mold_id.is_not(None),
                     WorkOrderMaterialReservation.part_id.is_not(None),
                     WorkOrderMaterialReservation.material_id.in_(valid_material_ids),
+                    WorkOrder.is_deleted == 0,
+                    func.coalesce(WorkOrder.status, -1) != 4,
                 )
                 .group_by(
                     WorkOrderMaterialReservation.mold_id,
@@ -375,11 +379,14 @@ class BomService:
                         0,
                     ).label('reserved_quantity'),
                 )
+                .join(WorkOrder, WorkOrder.id == WorkOrderMaterialReservation.work_order_id)
                 .where(
                     WorkOrderMaterialReservation.is_deleted == 0,
                     WorkOrderMaterialReservation.reservation_status == 0,
                     WorkOrderMaterialReservation.mold_id.is_not(None),
                     WorkOrderMaterialReservation.material_id.in_(valid_material_ids),
+                    WorkOrder.is_deleted == 0,
+                    func.coalesce(WorkOrder.status, -1) != 4,
                 )
                 .group_by(
                     WorkOrderMaterialReservation.mold_id,

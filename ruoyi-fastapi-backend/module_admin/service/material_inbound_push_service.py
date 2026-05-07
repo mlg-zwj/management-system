@@ -288,7 +288,7 @@ class MaterialInboundPushService:
         if cls._table_watch_task and not cls._table_watch_task.done():
             return
         cls._table_watch_task = asyncio.create_task(cls._watch_material_inbound_table())
-        logger.info('material inbound table watcher started')
+        logger.info('物料入库表监听已启动')
 
     @classmethod
     async def stop_table_watch(cls) -> None:
@@ -301,7 +301,7 @@ class MaterialInboundPushService:
             pass
         finally:
             cls._table_watch_task = None
-        logger.info('material inbound table watcher stopped')
+        logger.info('物料入库表监听已停止')
 
     @classmethod
     def build_event(cls, *, action: str, row: dict[str, Any] | None, operator_name: str | None = None) -> dict[str, Any]:

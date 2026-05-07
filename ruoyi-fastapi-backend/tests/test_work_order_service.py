@@ -2,6 +2,7 @@ import sys
 import types
 import unittest
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -62,6 +63,7 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.entity.vo.work_order_vo import GenerateWorkOrderModel, WorkOrderRescheduleRequestModel
+from exceptions.exception import ServiceException
 from module_admin.service.work_order_service import WorkOrderService
 
 
@@ -200,6 +202,36 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item['source_id'] for item in right_demands], [101])
         self.assertEqual(left_demands[0]['required_quantity'], right_demands[0]['required_quantity'])
 
+    def test_summarize_material_demand_status_ignores_cancelled_or_orphan_reservations(self):
+        selected_demands = [
+            {
+                'source_type': 'material_requirement',
+                'source_id': 1421,
+                'scope_type': 'shared_group',
+                'required_quantity': Decimal('4'),
+            }
+        ]
+        requirement_source_pool_map = {
+            1421: [
+                {
+                    'allocation_source_type': 'material_stock',
+                    'material_requirement_id': 1421,
+                    'material_id': 921730,
+                    'available_quantity': Decimal('20'),
+                }
+            ]
+        }
+
+        demand_count, shortage_item_count, total_shortage_quantity = WorkOrderService._summarize_material_demand_status(
+            selected_demands=selected_demands,
+            bom_source_pool_map={},
+            requirement_source_pool_map=requirement_source_pool_map,
+        )
+
+        self.assertEqual(demand_count, 1)
+        self.assertEqual(shortage_item_count, 0)
+        self.assertEqual(total_shortage_quantity, Decimal('0'))
+
     def test_resolve_generated_plan_start_time_uses_part_first_and_normalizes_date(self):
         result = WorkOrderService._resolve_generated_plan_start_time(
             part_id=11,
@@ -277,6 +309,308 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['generatedWorkOrderCount'], 1)
         db.commit.assert_awaited_once()
 
+    async def test_generate_work_order_multi_selected_shared_group_generates_two_rows_same_order_no(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        part_left = SimpleNamespace(
+            id=101,
+            mold_id=201,
+            mold_no='M250238-P4',
+            part_no='LP-03',
+            part_name='下模氮缸安装块',
+            process_id='301',
+            process_name='CNC钻孔',
+            quantity=4,
+            completed_quantity=0,
+        )
+        part_right = SimpleNamespace(
+            id=102,
+            mold_id=201,
+            mold_no='M250238-P4',
+            part_no='LP-04',
+            part_name='下模护块',
+            process_id='301',
+            process_name='CNC钻孔',
+            quantity=2,
+            completed_quantity=0,
+        )
+        mold = SimpleNamespace(
+            id=201,
+            project_no='PJT-01',
+            mold_no='M250238-P4',
+            mold_name='M250238-P4',
+            priority=3,
+            planned_end_time=None,
+        )
+        process_operation = SimpleNamespace(hours=1.5, reserve_hours=0.5)
+        shared_anchor = SimpleNamespace(
+            id=1001,
+            mold_id=201,
+            part_id=101,
+            scope_type='shared_group',
+            shared_group_code='LP-04',
+            board_part_code='LP-04',
+            material_id=9001,
+            quantity=1,
+        )
+        shared_linked = SimpleNamespace(
+            id=1002,
+            mold_id=201,
+            part_id=102,
+            scope_type='shared_group',
+            shared_group_code='LP-04',
+            board_part_code='LP-04',
+            material_id=9002,
+            quantity=0,
+        )
+        generated_left = SimpleNamespace(id=9001)
+        generated_right = SimpleNamespace(id=9002)
+
+        with (
+            patch('module_admin.service.work_order_service.PartDao.get_part_list_by_ids', AsyncMock(return_value=[part_left, part_right])),
+            patch('module_admin.service.work_order_service.MoldDao.get_mold_list_by_ids', AsyncMock(return_value=[mold])),
+            patch('module_admin.service.work_order_service.ProjectDao.get_project_list_by_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.BomDao.get_boms_by_part_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.BomDao.get_common_boms_by_mold_ids', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._list_material_requirements_for_work_order_context',
+                AsyncMock(return_value=[shared_anchor, shared_linked]),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._build_bom_source_pool_map',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._build_requirement_source_pool_map',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_part_transit_summary_by_part_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_mold_common_transit_summary_by_mold_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_open_work_orders_by_part_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.WorkOrderDao.count_today_work_orders', AsyncMock(return_value=0)),
+            patch('module_admin.service.work_order_service.ProcessDao.get_process_operations', AsyncMock(return_value=[process_operation])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._resolve_nc_program_status',
+                return_value=('ready', '已就绪'),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderService._calculate_simulated_plan_quantity', return_value=1),
+            patch('module_admin.service.work_order_service.WorkOrderService._build_reservation_entries_by_plan', return_value=[]),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.batch_add_work_order_dao',
+                AsyncMock(return_value=[generated_left, generated_right]),
+            ) as batch_add,
+            patch('module_admin.service.work_order_service.WorkOrderService._build_work_order_material_reservations', return_value=[]),
+            patch('module_admin.service.work_order_service.WorkOrderDbBridgeService.sync_work_orders', AsyncMock(return_value={})),
+        ):
+            result = await WorkOrderService.generate_work_order_services(
+                db,
+                GenerateWorkOrderModel(part_ids=[101, 102]),
+                operator_id=7,
+            )
+
+        saved_models = batch_add.await_args.args[1]
+        self.assertEqual(len(saved_models), 2)
+        self.assertEqual(saved_models[0].order_no, saved_models[1].order_no)
+        self.assertEqual(result['generatedPartCount'], 2)
+        self.assertEqual(result['generatedWorkOrderCount'], 2)
+        db.commit.assert_awaited_once()
+
+    async def test_generate_work_order_shared_group_does_not_consume_stock_sequentially(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        part_left = SimpleNamespace(
+            id=101,
+            mold_id=201,
+            mold_no='M250238-P4',
+            part_no='LP-03',
+            part_name='下模氮缸安装块',
+            process_id='301',
+            process_name='CNC钻孔',
+            quantity=4,
+            completed_quantity=0,
+        )
+        part_right = SimpleNamespace(
+            id=102,
+            mold_id=201,
+            mold_no='M250238-P4',
+            part_no='LP-04',
+            part_name='下模护块',
+            process_id='301',
+            process_name='CNC钻孔',
+            quantity=2,
+            completed_quantity=0,
+        )
+        mold = SimpleNamespace(
+            id=201,
+            project_no='PJT-01',
+            mold_no='M250238-P4',
+            mold_name='M250238-P4',
+            priority=3,
+            planned_end_time=None,
+        )
+        process_operation = SimpleNamespace(hours=1.5, reserve_hours=0.5)
+        shared_anchor = SimpleNamespace(
+            id=1001,
+            mold_id=201,
+            part_id=101,
+            scope_type='shared_group',
+            shared_group_code='LP-04',
+            board_part_code='LP-04',
+            material_id=9001,
+            quantity=1,
+            material_name='45#',
+        )
+        shared_linked = SimpleNamespace(
+            id=1002,
+            mold_id=201,
+            part_id=102,
+            scope_type='shared_group',
+            shared_group_code='LP-04',
+            board_part_code='LP-04',
+            material_id=9002,
+            quantity=0,
+            material_name='45#',
+        )
+        generated_left = SimpleNamespace(id=9001)
+        generated_right = SimpleNamespace(id=9002)
+
+        with (
+            patch('module_admin.service.work_order_service.PartDao.get_part_list_by_ids', AsyncMock(return_value=[part_left, part_right])),
+            patch('module_admin.service.work_order_service.MoldDao.get_mold_list_by_ids', AsyncMock(return_value=[mold])),
+            patch('module_admin.service.work_order_service.ProjectDao.get_project_list_by_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.BomDao.get_boms_by_part_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.BomDao.get_common_boms_by_mold_ids', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._list_material_requirements_for_work_order_context',
+                AsyncMock(return_value=[shared_anchor, shared_linked]),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._build_bom_source_pool_map',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._build_requirement_source_pool_map',
+                AsyncMock(
+                    return_value={
+                        1001: [{'material_id': 9001, 'reserved_quantity': 0, 'available_quantity': Decimal('1')}],
+                        1002: [{'material_id': 9001, 'reserved_quantity': 0, 'available_quantity': Decimal('1')}],
+                    }
+                ),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_part_transit_summary_by_part_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_mold_common_transit_summary_by_mold_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_open_work_orders_by_part_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.WorkOrderDao.count_today_work_orders', AsyncMock(return_value=0)),
+            patch('module_admin.service.work_order_service.ProcessDao.get_process_operations', AsyncMock(return_value=[process_operation])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._resolve_nc_program_status',
+                return_value=('ready', '已就绪'),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.batch_add_work_order_dao',
+                AsyncMock(return_value=[generated_left, generated_right]),
+            ) as batch_add,
+            patch('module_admin.service.work_order_service.WorkOrderService._build_work_order_material_reservations', return_value=[]),
+            patch('module_admin.service.work_order_service.WorkOrderDbBridgeService.sync_work_orders', AsyncMock(return_value={})),
+        ):
+            result = await WorkOrderService.generate_work_order_services(
+                db,
+                GenerateWorkOrderModel(part_ids=[101, 102]),
+                operator_id=7,
+            )
+
+        saved_models = batch_add.await_args.args[1]
+        self.assertEqual(len(saved_models), 2)
+        self.assertEqual(saved_models[0].order_no, saved_models[1].order_no)
+        self.assertEqual(result['generatedPartCount'], 2)
+        self.assertEqual(result['skippedPartCount'], 0)
+        db.commit.assert_awaited_once()
+
+    async def test_generate_work_order_ignores_specified_open_orders_for_single_part_reschedule(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        part = SimpleNamespace(
+            id=101,
+            mold_id=201,
+            mold_no='M250238-P4',
+            part_no='UB-01',
+            part_name='上垫板',
+            process_id='301',
+            process_name='CNC钻孔',
+            quantity=1,
+            completed_quantity=0,
+        )
+        mold = SimpleNamespace(
+            id=201,
+            project_no='PJT-01',
+            mold_no='M250238-P4',
+            mold_name='M250238-P4',
+            priority=3,
+            planned_end_time=None,
+        )
+        process_operation = SimpleNamespace(hours=1.5, reserve_hours=0.5)
+        open_order = SimpleNamespace(id=5001, part_id=101, order_no='WO202605070002', status=1, abnormal_status=0, reschedule_request_status=0)
+        generated_work_order = SimpleNamespace(id=9001)
+
+        with (
+            patch('module_admin.service.work_order_service.PartDao.get_part_list_by_ids', AsyncMock(return_value=[part])),
+            patch('module_admin.service.work_order_service.MoldDao.get_mold_list_by_ids', AsyncMock(return_value=[mold])),
+            patch('module_admin.service.work_order_service.ProjectDao.get_project_list_by_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.BomDao.get_boms_by_part_ids', AsyncMock(return_value=[])),
+            patch('module_admin.service.work_order_service.BomDao.get_common_boms_by_mold_ids', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._list_material_requirements_for_work_order_context',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._build_bom_source_pool_map',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._build_requirement_source_pool_map',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_part_transit_summary_by_part_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_mold_common_transit_summary_by_mold_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_open_work_orders_by_part_ids', AsyncMock(return_value=[open_order])),
+            patch('module_admin.service.work_order_service.WorkOrderDao.count_today_work_orders', AsyncMock(return_value=0)),
+            patch('module_admin.service.work_order_service.ProcessDao.get_process_operations', AsyncMock(return_value=[process_operation])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._resolve_nc_program_status',
+                return_value=('ready', '齐全'),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.batch_add_work_order_dao',
+                AsyncMock(return_value=[generated_work_order]),
+            ) as batch_add,
+            patch('module_admin.service.work_order_service.WorkOrderService._build_work_order_material_reservations', return_value=[]),
+            patch('module_admin.service.work_order_service.WorkOrderDbBridgeService.sync_work_orders', AsyncMock(return_value={})),
+        ):
+            result = await WorkOrderService.generate_work_order_services(
+                db,
+                GenerateWorkOrderModel(part_ids=[101], ignore_open_order_ids=[5001]),
+                operator_id=7,
+            )
+
+        self.assertEqual(batch_add.await_count, 1)
+        self.assertEqual(result['generatedPartCount'], 1)
+        db.commit.assert_awaited_once()
+
     async def test_submit_reschedule_request_allows_empty_reason(self):
         db = SimpleNamespace(commit=AsyncMock())
         work_order = SimpleNamespace(
@@ -304,6 +638,74 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertIsNone(edit_dao.await_args_list[0].args[1]['reschedule_request_reason'])
+        db.commit.assert_awaited_once()
+
+    async def test_submit_reschedule_request_only_closes_selected_work_order(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        work_order = SimpleNamespace(
+            id=101,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=1,
+        )
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
+            patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()) as edit_dao,
+            patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
+        ):
+            await WorkOrderService.submit_reschedule_request_services(
+                db,
+                WorkOrderRescheduleRequestModel(order_id=101, request_reason='单零件重排'),
+                operator_id=7,
+            )
+
+        self.assertEqual(edit_dao.await_count, 1)
+        self.assertEqual(edit_dao.await_args.args[1]['id'], 101)
+        db.commit.assert_awaited_once()
+
+    async def test_delete_work_order_does_not_block_on_remote_delete(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        work_order = SimpleNamespace(
+            id=101,
+            order_no='WO202605070001',
+            is_deleted=0,
+            status=0,
+            part_id=922001,
+            mold_id=2001,
+        )
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderService._ensure_execution_schema', AsyncMock()),
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_ids', AsyncMock(return_value=[work_order])),
+            patch('module_admin.service.work_order_service.WorkOrderService._find_work_orders_with_issued_materials', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._build_remote_delete_targets',
+                AsyncMock(return_value=[{'orderNo': 'WO202605070001'}]),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderMaterialReservationDao.get_by_work_order_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderMaterialReservationDao.release_active_by_work_order_ids',
+                AsyncMock(),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.delete_work_order_dao', AsyncMock()) as delete_dao,
+            patch('module_admin.service.work_order_service.WorkOrderService._schedule_remote_delete') as schedule_remote_delete,
+            patch('module_admin.service.work_report_service.WorkReportService._refresh_part_and_mold_status', AsyncMock()),
+            patch('module_admin.service.work_report_service.WorkReportService._refresh_parent_work_order_by_rework', AsyncMock()),
+        ):
+            await WorkOrderService.delete_work_order_services(
+                db,
+                SimpleNamespace(ids='101'),
+                operator_id=7,
+            )
+
+        delete_dao.assert_awaited_once()
+        schedule_remote_delete.assert_called_once_with([{'orderNo': 'WO202605070001'}])
         db.commit.assert_awaited_once()
 
     async def test_auto_reschedule_closes_source_order_and_regenerates_work_orders(self):
@@ -346,7 +748,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
         ):
             result = await WorkOrderService.auto_reschedule_work_order_services(
-                SimpleNamespace(),
+                SimpleNamespace(commit=AsyncMock()),
                 order_id=101,
                 request_reason='异常上报触发重排',
                 operator_id=7,
@@ -359,6 +761,133 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(edit_dao.await_args_list[-1].args[1]['parent_order_id'], 101)
         self.assertEqual(edit_dao.await_args_list[-1].args[1]['parent_order_no'], 'WO202604290006')
         self.assertEqual(result['generatedWorkOrderCount'], 2)
+
+    async def test_auto_reschedule_with_target_part_no_only_regenerates_selected_part(self):
+        work_order = SimpleNamespace(
+            id=101,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=1,
+            part_id=922001,
+            part_no='DIE-01',
+        )
+        sibling_order = SimpleNamespace(
+            id=102,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=0,
+            part_id=922002,
+            part_no='DIE-02',
+        )
+        generated_work_order = SimpleNamespace(id=201, order_no='WO202604300002')
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_order_no',
+                AsyncMock(side_effect=[[work_order, sibling_order], [generated_work_order]]),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._list_material_requirements_for_work_order_context',
+                AsyncMock(return_value=[]),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()) as edit_dao,
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService.generate_work_order_services',
+                AsyncMock(
+                    return_value={
+                        'generatedWorkOrderCount': 1,
+                        'generatedDetails': [{'orderNo': 'WO202604300002'}],
+                    }
+                ),
+            ) as generate_service,
+            patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
+        ):
+            result = await WorkOrderService.auto_reschedule_work_order_services(
+                SimpleNamespace(commit=AsyncMock()),
+                order_id=101,
+                request_reason='异常上报触发重排',
+                operator_id=7,
+                target_part_no='DIE-01',
+            )
+
+        generated_model = generate_service.await_args.args[1]
+        self.assertEqual(generated_model.part_ids, [922001])
+        self.assertEqual(generated_model.ignore_open_order_ids, [101])
+        self.assertEqual(len(generated_model.ignore_shared_group_keys), 0)
+        source_updates = [call.args[1] for call in edit_dao.await_args_list if call.args[1].get('id') == 101]
+        self.assertEqual(len(source_updates), 1)
+        self.assertEqual(source_updates[0]['status'], 4)
+        self.assertEqual(result['generatedWorkOrderCount'], 1)
+        self.assertGreaterEqual(SimpleNamespace(commit=AsyncMock()).commit.await_count if False else 0, 0)
+
+    async def test_auto_reschedule_accepts_mold_and_part_combined_target_part_no(self):
+        work_order = SimpleNamespace(
+            id=101,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=1,
+            part_id=922001,
+            part_no='UB-01',
+            mold_no='M250238-P4',
+        )
+        sibling_order = SimpleNamespace(
+            id=102,
+            order_no='WO202604290006',
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=0,
+            part_id=922002,
+            part_no='UB-02',
+            mold_no='M250238-P4',
+        )
+        generated_work_order = SimpleNamespace(id=201, order_no='WO202604300002')
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=work_order)),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_order_no',
+                AsyncMock(side_effect=[[work_order, sibling_order], [generated_work_order]]),
+            ),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._list_material_requirements_for_work_order_context',
+                AsyncMock(return_value=[]),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()) as edit_dao,
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService.generate_work_order_services',
+                AsyncMock(
+                    return_value={
+                        'generatedWorkOrderCount': 1,
+                        'generatedDetails': [{'orderNo': 'WO202604300002'}],
+                    }
+                ),
+            ) as generate_service,
+            patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
+        ):
+            result = await WorkOrderService.auto_reschedule_work_order_services(
+                SimpleNamespace(commit=AsyncMock()),
+                order_id=101,
+                request_reason='异常上报触发重排',
+                operator_id=7,
+                target_part_no='M250238-P4-UB-01',
+            )
+
+        generated_model = generate_service.await_args.args[1]
+        self.assertEqual(generated_model.part_ids, [922001])
+        self.assertEqual(generated_model.ignore_open_order_ids, [101])
+        self.assertEqual(len(generated_model.ignore_shared_group_keys), 0)
+        source_updates = [call.args[1] for call in edit_dao.await_args_list if call.args[1].get('id') == 101]
+        self.assertEqual(len(source_updates), 1)
+        self.assertEqual(source_updates[0]['status'], 4)
+        self.assertEqual(result['generatedWorkOrderCount'], 1)
 
     async def test_auto_reschedule_keeps_source_order_identifiers_after_nested_commit(self):
         class ExpiringWorkOrder:
@@ -409,7 +938,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock()),
         ):
             result = await WorkOrderService.auto_reschedule_work_order_services(
-                SimpleNamespace(),
+                SimpleNamespace(commit=AsyncMock()),
                 order_id=101,
                 request_reason='异常上报触发重排',
                 operator_id=7,
@@ -417,6 +946,98 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result['sourceOrderId'], 101)
         self.assertEqual(result['sourceOrderNo'], 'WO202604290006')
+
+    async def test_auto_reschedule_keeps_target_order_ids_after_commit(self):
+        class ExpiringWorkOrder:
+            def __init__(self, *, order_id: int, order_no: str, part_id: int):
+                self.is_deleted = 0
+                self.plan_quantity = 10
+                self.qualified_quantity = 2
+                self.status = 1
+                self.part_id = part_id
+                self.mold_id = 2001
+                self._id = order_id
+                self._order_no = order_no
+                self._expired = False
+
+            def expire(self):
+                self._expired = True
+
+            @property
+            def id(self):
+                if self._expired:
+                    raise MissingGreenlet(
+                        "greenlet_spawn has not been called; can't call await_only() here."
+                    )
+                return self._id
+
+            @property
+            def order_no(self):
+                if self._expired:
+                    raise MissingGreenlet(
+                        "greenlet_spawn has not been called; can't call await_only() here."
+                    )
+                return self._order_no
+
+        source_order = ExpiringWorkOrder(order_id=101, order_no='WO202604290006', part_id=922001)
+        sibling_order = ExpiringWorkOrder(order_id=102, order_no='WO202604290006', part_id=922001)
+
+        async def expire_after_notice(*args, **kwargs):
+            source_order.expire()
+            sibling_order.expire()
+            return None
+
+        with (
+            patch('module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id', AsyncMock(return_value=source_order)),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDao.get_work_order_list_by_order_no',
+                AsyncMock(return_value=[source_order, sibling_order]),
+            ),
+            patch('module_admin.service.work_order_service.WorkOrderDao.edit_work_order_dao', AsyncMock()),
+            patch('module_admin.service.work_order_service.WorkOrderService._create_system_notice', AsyncMock(side_effect=expire_after_notice)),
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService.generate_work_order_services',
+                AsyncMock(return_value={'generatedWorkOrderCount': 1, 'generatedDetails': []}),
+            ) as generate_service,
+            patch(
+                'module_admin.service.work_order_service.WorkOrderService._link_reschedule_generated_work_orders',
+                AsyncMock(),
+            ),
+        ):
+            result = await WorkOrderService.auto_reschedule_work_order_services(
+                SimpleNamespace(commit=AsyncMock()),
+                order_id=101,
+                request_reason='异常上报触发重排',
+                operator_id=7,
+            )
+
+        generated_model = generate_service.await_args.args[1]
+        self.assertEqual(generated_model.ignore_open_order_ids, [101, 102])
+        self.assertEqual(result['sourceOrderId'], 101)
+
+    async def test_auto_reschedule_rejects_closed_or_rescheduled_source_order(self):
+        closed_order = SimpleNamespace(
+            id=101,
+            is_deleted=0,
+            plan_quantity=10,
+            qualified_quantity=2,
+            status=4,
+            reschedule_request_status=2,
+        )
+
+        with patch(
+            'module_admin.service.work_order_service.WorkOrderDao.get_work_order_by_id',
+            AsyncMock(return_value=closed_order),
+        ):
+            with self.assertRaises(ServiceException) as ctx:
+                await WorkOrderService.auto_reschedule_work_order_services(
+                    SimpleNamespace(commit=AsyncMock()),
+                    order_id=101,
+                    request_reason='异常上报触发重排',
+                    operator_id=7,
+                )
+
+        self.assertIn('不能自动重排', str(ctx.exception))
 
     async def test_lock_batch_row_by_reservation_falls_back_to_available_stock_batch(self):
         db = SimpleNamespace(

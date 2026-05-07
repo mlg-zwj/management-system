@@ -4,6 +4,8 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from config.env import DataBaseConfig
+from exceptions.exception import ServiceException
 from module_admin.entity.do.part_do import Part
 from module_admin.entity.vo.part_vo import PartModel, PartPageQueryModel
 from utils.page_util import PageUtil
@@ -18,18 +20,49 @@ class PartDao:
 
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
-        statements = [
-            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_status VARCHAR(32)",
-            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_status_label VARCHAR(32)",
-            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_check_message VARCHAR(1000)",
-            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_missing_names VARCHAR(2000)",
-            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_verified_at TIMESTAMP",
-            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_check_source VARCHAR(64)",
-            "ALTER TABLE part ADD COLUMN IF NOT EXISTS nc_program_check_version VARCHAR(32)",
+        if cls._schema_ready:
+            return
+        required_columns = [
+            'nc_program_status',
+            'nc_program_status_label',
+            'nc_program_check_message',
+            'nc_program_missing_names',
+            'nc_program_verified_at',
+            'nc_program_check_source',
+            'nc_program_check_version',
         ]
-        for statement in statements:
-            await db.execute(text(statement))
+        existing_columns = await cls._get_table_columns(db, 'part')
+        missing_columns = [column for column in required_columns if column not in existing_columns]
+        if missing_columns:
+            raise ServiceException(
+                message=(
+                    'part 表缺少 NC 校验相关字段：'
+                    f'{", ".join(missing_columns)}，请先执行数据库变更后再重试'
+                )
+            )
         cls._schema_ready = True
+
+    @classmethod
+    async def _get_table_columns(cls, db: AsyncSession, table_name: str) -> set[str]:
+        schema_condition = "table_schema = current_schema()" if DataBaseConfig.db_type == 'postgresql' else "table_schema = DATABASE()"
+        rows = (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE {schema_condition}
+                      AND table_name = :table_name
+                    """
+                ),
+                {'table_name': table_name},
+            )
+        ).all()
+        return {
+            str(row[0]).strip()
+            for row in rows
+            if row and row[0] is not None
+        }
 
     @classmethod
     async def get_part_by_id(cls, db: AsyncSession, part_id: int) -> Part | None:

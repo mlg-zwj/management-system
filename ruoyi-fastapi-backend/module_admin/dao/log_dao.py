@@ -124,6 +124,24 @@ class LoginLogDao:
     """
     登录日志管理模块数据库操作层
     """
+    _TEXT_LIMITS = {
+        'user_name': 50,
+        'ipaddr': 128,
+        'login_location': 255,
+        'browser': 50,
+        'os': 50,
+        'status': 1,
+        'msg': 255,
+    }
+
+    @classmethod
+    def _trim_login_log(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        sanitized = dict(payload)
+        for field, max_len in cls._TEXT_LIMITS.items():
+            value = sanitized.get(field)
+            if value is not None and len(str(value)) > max_len:
+                sanitized[field] = str(value)[:max_len]
+        return sanitized
 
     @classmethod
     async def get_login_log_list(
@@ -178,7 +196,7 @@ class LoginLogDao:
         :param login_log: 登录日志对象
         :return: 新增校验结果
         """
-        db_login_log = SysLogininfor(**login_log.model_dump())
+        db_login_log = SysLogininfor(**cls._trim_login_log(login_log.model_dump()))
         db.add(db_login_log)
         await db.flush()
 

@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config.env import DataBaseConfig
 from exceptions.exception import ServiceException
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
@@ -22,6 +23,7 @@ class MaterialMobileService:
     """
     移动端物料出入库服务层
     """
+    _outbound_schema_ready = False
 
     @staticmethod
     def _normalize_limit(limit: int | None, default: int, maximum: int) -> int:
@@ -46,77 +48,92 @@ class MaterialMobileService:
 
     @classmethod
     async def _ensure_outbound_tables(cls, db: AsyncSession) -> None:
-        await db.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS material_outbound (
-                    id BIGSERIAL PRIMARY KEY,
-                    outbound_no VARCHAR(50) NOT NULL UNIQUE,
-                    warehouse VARCHAR(100),
-                    total_quantity NUMERIC(10, 3) DEFAULT 0,
-                    total_amount NUMERIC(12, 2) DEFAULT 0,
-                    status SMALLINT DEFAULT 1,
-                    purpose VARCHAR(100),
-                    remark TEXT,
-                    created_by BIGINT,
-                    created_by_name VARCHAR(50),
-                    outbound_date TIMESTAMP,
-                    created_at TIMESTAMP DEFAULT now(),
-                    updated_by BIGINT,
-                    updated_at TIMESTAMP
-                )
-                """
+        if cls._outbound_schema_ready:
+            return
+        await cls._ensure_required_table_columns(
+            db,
+            {
+                'material_outbound': {
+                    'id',
+                    'outbound_no',
+                    'warehouse',
+                    'total_quantity',
+                    'total_amount',
+                    'status',
+                    'purpose',
+                    'remark',
+                    'created_by',
+                    'created_by_name',
+                    'outbound_date',
+                    'created_at',
+                    'updated_by',
+                    'updated_at',
+                },
+                'material_outbound_detail': {
+                    'id',
+                    'outbound_id',
+                    'outbound_no',
+                    'batch_id',
+                    'batch_no',
+                    'material_id',
+                    'material_no',
+                    'material_name',
+                    'specification',
+                    'unit',
+                    'warehouse',
+                    'available_quantity',
+                    'outbound_quantity',
+                    'unit_price',
+                    'total_price',
+                    'remark',
+                    'created_at',
+                    'updated_at',
+                },
+            },
+        )
+        cls._outbound_schema_ready = True
+
+    @classmethod
+    async def _ensure_required_table_columns(
+        cls,
+        db: AsyncSession,
+        table_requirements: dict[str, set[str]],
+    ) -> None:
+        missing_messages: list[str] = []
+        for table_name, required_columns in table_requirements.items():
+            existing_columns = await cls._get_table_columns(db, table_name)
+            if not existing_columns:
+                missing_messages.append(f'{table_name}(table missing)')
+                continue
+            missing_columns = sorted(column for column in required_columns if column not in existing_columns)
+            if missing_columns:
+                missing_messages.append(f'{table_name}: {", ".join(missing_columns)}')
+        if missing_messages:
+            raise ServiceException(
+                message='当前数据库结构未完成迁移，请先补齐以下表结构后再操作：' + '; '.join(missing_messages)
             )
-        )
-        await db.execute(
-            text(
-                """
-                ALTER TABLE material_outbound
-                ADD COLUMN IF NOT EXISTS outbound_date TIMESTAMP
-                """
+
+    @classmethod
+    async def _get_table_columns(cls, db: AsyncSession, table_name: str) -> set[str]:
+        schema_condition = "table_schema = current_schema()" if DataBaseConfig.db_type == 'postgresql' else "table_schema = DATABASE()"
+        rows = (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE {schema_condition}
+                      AND table_name = :table_name
+                    """
+                ),
+                {'table_name': table_name},
             )
-        )
-        await db.execute(
-            text(
-                """
-                UPDATE material_outbound
-                SET outbound_date = created_at
-                WHERE outbound_date IS NULL
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS material_outbound_detail (
-                    id BIGSERIAL PRIMARY KEY,
-                    outbound_id BIGINT NOT NULL,
-                    outbound_no VARCHAR(50),
-                    batch_id BIGINT,
-                    batch_no VARCHAR(50),
-                    material_id BIGINT,
-                    material_no VARCHAR(50),
-                    material_name VARCHAR(200),
-                    specification VARCHAR(200),
-                    unit VARCHAR(20),
-                    warehouse VARCHAR(100),
-                    available_quantity NUMERIC(10, 3),
-                    outbound_quantity NUMERIC(10, 3),
-                    unit_price NUMERIC(10, 2),
-                    total_price NUMERIC(12, 2),
-                    remark VARCHAR(500),
-                    created_at TIMESTAMP DEFAULT now(),
-                    updated_at TIMESTAMP
-                )
-                """
-            )
-        )
-        await db.execute(
-            text('CREATE INDEX IF NOT EXISTS idx_material_outbound_date ON material_outbound (outbound_date DESC)')
-        )
-        await db.execute(
-            text('CREATE INDEX IF NOT EXISTS idx_material_outbound_detail_outbound_id ON material_outbound_detail (outbound_id)')
-        )
+        ).all()
+        return {
+            str(row[0]).strip()
+            for row in rows
+            if row and row[0] is not None
+        }
 
     @classmethod
     async def _generate_outbound_no(cls, db: AsyncSession) -> str:

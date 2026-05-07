@@ -207,7 +207,7 @@ class SchedulerUtil:
         :return:
         """
         cls._redis = redis
-        logger.info(f'🔎 Worker {cls._worker_id} 尝试获取 Application 锁...')
+        logger.info(f'Worker {cls._worker_id} 尝试获取 Application 锁...')
 
         acquired = await StartupUtil.acquire_startup_log_gate(
             redis=redis,
@@ -220,7 +220,7 @@ class SchedulerUtil:
             await cls._start_scheduler_as_leader(redis)
         else:
             cls._is_leader = False
-            logger.info(f'⏸️ Worker {cls._worker_id} 未持有 Application 锁，跳过 Scheduler 启动')
+            logger.info(f'Worker {cls._worker_id} 未持有 Application 锁，跳过 Scheduler 启动')
 
     @classmethod
     async def _start_scheduler_as_leader(cls, redis: aioredis.Redis) -> None:
@@ -232,7 +232,7 @@ class SchedulerUtil:
         """
         cls._is_leader = True
         cls._disposed_sync_engines = False
-        logger.info(f'🎯 Worker {cls._worker_id} 持有 Application 锁，开始启动定时任务...')
+        logger.info(f'Worker {cls._worker_id} 持有 Application 锁，开始启动定时任务...')
         # 懒加载配置 scheduler
         cls._configure_scheduler()
         scheduler.start()
@@ -258,7 +258,7 @@ class SchedulerUtil:
             )
             cls._sync_listener_task = asyncio.create_task(cls._listen_sync_channel(redis))
 
-        logger.info('✅️ 系统初始定时任务加载成功')
+        logger.info('系统初始定时任务加载成功')
 
     @classmethod
     def on_lock_lost(cls) -> None:
@@ -270,7 +270,7 @@ class SchedulerUtil:
         if not cls._is_leader:
             return
         cls._is_leader = False
-        logger.warning(f'⚠️ Worker {cls._worker_id} 失去 Application 锁')
+        logger.warning(f'Worker {cls._worker_id} 失去 Application 锁')
         if cls._lock_lost_task:
             cls._lock_lost_task.cancel()
         cls._lock_lost_task = asyncio.create_task(cls._handle_lock_lost())
@@ -765,13 +765,13 @@ class SchedulerUtil:
             cls._lock_lost_task = None
         if getattr(scheduler, 'running', False):
             scheduler.shutdown()
-            logger.info('✅️ 关闭定时任务成功')
+            logger.info('关闭定时任务成功')
         # 释放锁
         if cls._redis:
             current_holder = await cls._redis.get(LockConstant.APP_STARTUP_LOCK_KEY)
             if current_holder == cls._worker_id:
                 await cls._redis.delete(LockConstant.APP_STARTUP_LOCK_KEY)
-                logger.info(f'🔓 Worker {cls._worker_id} 释放 Application 锁')
+                logger.info(f'Worker {cls._worker_id} 释放 Application 锁')
 
     @classmethod
     def _import_function(cls, func_path: str) -> Callable[..., Any]:

@@ -154,6 +154,8 @@ class GenerateWorkOrderModel(BaseModel):
     part_ids: list[int] = Field(default_factory=list, description="Selected part IDs")
     targets: list[GenerateWorkOrderTargetModel] = Field(default_factory=list, description="Generate targets")
     candidate_query: WorkOrderCandidateQueryModel | None = Field(default=None, description="Candidate filters")
+    ignore_open_order_ids: list[int] = Field(default_factory=list, description="Open work order IDs to ignore internally")
+    ignore_shared_group_keys: list[str] = Field(default_factory=list, description="Shared work-order group keys to ignore internally")
 
 
 class ScheduleWritebackItemModel(BaseModel):
