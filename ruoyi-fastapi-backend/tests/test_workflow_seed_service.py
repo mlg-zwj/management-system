@@ -1,0 +1,56 @@
+import sys
+import types
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+from sqlalchemy.orm import DeclarativeBase
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType('config.database')
+config_database_stub.Base = _TestBase
+sys.modules['config.database'] = config_database_stub
+
+from module_admin.service.workflow_seed_service import WorkflowSeedService
+
+
+class _ScalarResult:
+    def __init__(self, value):
+        self._value = value
+
+    def scalar_one_or_none(self):
+        return self._value
+
+
+class WorkflowSeedServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_ensure_purchase_request_approval_process_creates_definition_when_missing(self):
+        db = SimpleNamespace(
+            execute=AsyncMock(return_value=_ScalarResult(None)),
+            add=Mock(),
+            flush=AsyncMock(side_effect=self._assign_ids),
+        )
+
+        self.created_ids = iter([11, 12, 13, 14])
+        await WorkflowSeedService.ensure_purchase_request_approval_process(db)
+
+        self.assertGreaterEqual(db.add.call_count, 3)
+        self.assertGreaterEqual(db.flush.await_count, 3)
+        created_nodes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'node_code')]
+        approval_node = next(node for node in created_nodes if node.node_code == 'PURCHASE_MANAGER_APPROVAL')
+        self.assertEqual(approval_node.role_ids, '1')
+
+    async def _assign_ids(self):
+        return None
+
+
+if __name__ == '__main__':
+    unittest.main()

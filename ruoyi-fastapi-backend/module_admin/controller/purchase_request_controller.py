@@ -171,6 +171,23 @@ async def cancel_purchase_request(
 
 
 @purchase_request_controller.post(
+    '/{purchase_request_id}/resubmit-approval',
+    summary='Resubmit rejected purchase request approval',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:request:edit')],
+)
+@Log(title='Purchase Request', business_type=BusinessType.UPDATE)
+async def resubmit_purchase_request_approval(
+    request: Request,
+    purchase_request_id: Annotated[int, Path(description='Purchase request ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    await PurchaseRequestService.resubmit_purchase_request_approval_services(query_db, purchase_request_id)
+    logger.info('Resubmit purchase request approval successfully')
+    return ResponseUtil.success(msg='重新提交成功')
+
+
+@purchase_request_controller.post(
     '/{purchase_request_id}/supplier-match',
     summary='Match supplier candidates for purchase request',
     response_model=DataResponseModel[PurchaseRequestSupplierBatchMatchResultModel],

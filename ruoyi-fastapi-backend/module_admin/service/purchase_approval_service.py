@@ -1,0 +1,305 @@
+from datetime import datetime
+
+from common.vo import PageModel
+from module_admin.dao.purchase_request_dao import PurchaseRequestDao
+from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.workflow_dao import WorkflowDao
+from module_admin.entity.vo.purchase_approval_vo import PurchaseApprovalActionModel, PurchaseApprovalTodoQueryModel
+from module_admin.entity.vo.workflow_vo import ApproveModel, StartProcessModel, TodoTaskPageQueryModel
+from module_admin.service.workflow_service import WorkflowService
+from utils.page_util import PageUtil
+
+
+class PurchaseApprovalService:
+    LEGACY_SOURCE_MODE = 'legacy_pending'
+    WORKFLOW_SOURCE_MODE = 'workflow'
+    LEGACY_NODE_NAME = '审批确认'
+
+    @classmethod
+    def _value(cls, row, field_name: str):
+        if isinstance(row, dict):
+            return row.get(field_name)
+        return getattr(row, field_name, None)
+
+    @classmethod
+    def _normalize_approval_status(cls, row) -> str | None:
+        approval_status = cls._value(row, 'approval_status')
+        if approval_status:
+            return approval_status
+        if int(cls._value(row, 'status') or 0) == 0:
+            return 'pending'
+        return None
+
+    @classmethod
+    def _build_request_payload(cls, purchase_request) -> dict:
+        return {
+            'id': cls._value(purchase_request, 'id'),
+            'requestId': cls._value(purchase_request, 'id'),
+            'requestNo': cls._value(purchase_request, 'request_no'),
+            'title': cls._value(purchase_request, 'title'),
+            'applicantId': cls._value(purchase_request, 'applicant_id'),
+            'applicantName': cls._value(purchase_request, 'applicant_name'),
+            'department': cls._value(purchase_request, 'department'),
+            'totalAmount': cls._value(purchase_request, 'total_amount'),
+            'expectedDate': cls._value(purchase_request, 'expected_date'),
+            'approvalStatus': cls._normalize_approval_status(purchase_request),
+            'workflowInstanceId': cls._value(purchase_request, 'workflow_instance_id'),
+            'remark': cls._value(purchase_request, 'remark'),
+            'createdAt': cls._value(purchase_request, 'created_at'),
+        }
+
+    @classmethod
+    def _build_workflow_todo_row(cls, task, purchase_request) -> dict:
+        request_payload = cls._build_request_payload(purchase_request) if purchase_request else {}
+        return {
+            'taskId': task.id,
+            'requestId': int(getattr(task, 'business_id', 0) or 0),
+            'instanceId': task.instance_id,
+            'businessType': task.business_type,
+            'businessId': task.business_id,
+            'businessNo': getattr(task, 'business_no', None) or request_payload.get('requestNo'),
+            'title': getattr(task, 'title', None) or request_payload.get('title'),
+            'nodeName': task.node_name,
+            'createdAt': getattr(task, 'created_at', None),
+            'applicantName': request_payload.get('applicantName'),
+            'department': request_payload.get('department'),
+            'totalAmount': request_payload.get('totalAmount'),
+            'expectedDate': request_payload.get('expectedDate'),
+            'approvalStatus': request_payload.get('approvalStatus'),
+            'sourceMode': cls.WORKFLOW_SOURCE_MODE,
+            'sourceLabel': 'workflow审批待办',
+        }
+
+    @classmethod
+    def _build_legacy_todo_row(cls, purchase_request: dict) -> dict:
+        request_payload = cls._build_request_payload(purchase_request)
+        return {
+            'taskId': None,
+            'requestId': request_payload.get('requestId'),
+            'instanceId': request_payload.get('workflowInstanceId'),
+            'businessType': 'purchase_request',
+            'businessId': request_payload.get('requestId'),
+            'businessNo': request_payload.get('requestNo'),
+            'title': request_payload.get('title'),
+            'nodeName': cls.LEGACY_NODE_NAME,
+            'createdAt': request_payload.get('createdAt'),
+            'applicantName': request_payload.get('applicantName'),
+            'department': request_payload.get('department'),
+            'totalAmount': request_payload.get('totalAmount'),
+            'expectedDate': request_payload.get('expectedDate'),
+            'approvalStatus': request_payload.get('approvalStatus'),
+            'sourceMode': cls.LEGACY_SOURCE_MODE,
+            'sourceLabel': '旧待审批主单',
+        }
+
+    @classmethod
+    def _sort_key(cls, row: dict) -> tuple[int, str]:
+        created_at = row.get('createdAt')
+        if created_at is None:
+            return (0, '')
+        if isinstance(created_at, datetime):
+            return (1, created_at.isoformat())
+        return (1, str(created_at))
+
+    @classmethod
+    async def _filter_unbootstrapped_legacy_rows(cls, db, rows: list[dict]) -> list[dict]:
+        filtered_rows: list[dict] = []
+        for row in rows:
+            request_id = int(cls._value(row, 'id') or 0)
+            if request_id <= 0:
+                continue
+            instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', request_id)
+            if instance:
+                continue
+            filtered_rows.append(row)
+        return filtered_rows
+
+    @classmethod
+    async def _resolve_task_id_for_action(
+        cls,
+        db,
+        action_model: PurchaseApprovalActionModel,
+        user_id: int,
+    ) -> int:
+        if action_model.task_id:
+            return int(action_model.task_id)
+        if not action_model.request_id:
+            raise ValueError('缺少待办任务ID或采购申请ID')
+
+        request_row = await PurchaseRequestDao.get_purchase_request_base_by_id(db, int(action_model.request_id))
+        if not request_row:
+            raise ValueError('采购申请不存在')
+
+        instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', int(action_model.request_id))
+        if not instance:
+            start_data = StartProcessModel(
+                process_code='purchase_request_approval',
+                business_type='purchase_request',
+                business_id=int(action_model.request_id),
+                business_no=cls._value(request_row, 'request_no'),
+                title=cls._value(request_row, 'title') or f"采购申请审批-{cls._value(request_row, 'request_no')}",
+            )
+            applicant_id = int(cls._value(request_row, 'applicant_id') or 0)
+            applicant_name = cls._value(request_row, 'applicant_name') or str(applicant_id or '系统')
+            instance = await WorkflowService.start_process_services(
+                db,
+                start_data,
+                applicant_id,
+                applicant_name,
+            )
+            await PurchaseRequestDao.edit_purchase_request_dao(
+                db,
+                {
+                    'id': int(action_model.request_id),
+                    'workflow_instance_id': instance.id,
+                    'approval_status': 'pending',
+                    'approval_comment': None,
+                    'last_approval_time': None,
+                },
+            )
+
+        pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, instance.id)
+        current_user_task = next(
+            (task for task in pending_tasks if int(getattr(task, 'assignee_id', 0) or 0) == int(user_id)),
+            None,
+        )
+        if not current_user_task:
+            raise ValueError('当前用户没有可处理的采购审批任务，请先完成审批角色初始化')
+        return int(current_user_task.id)
+
+    @classmethod
+    async def get_todo_list_services(cls, db, query: PurchaseApprovalTodoQueryModel, user_id: int):
+        todo_query = TodoTaskPageQueryModel(
+            business_type='purchase_request',
+            status='pending',
+            assignee_id=user_id,
+            page_num=1,
+            page_size=max(int(query.page_size or 10), 1000),
+        )
+        result = await WorkflowDao.get_todo_task_list(db, todo_query)
+
+        if isinstance(result, PageModel):
+            rows = list(result.rows or [])
+        else:
+            rows = list(result or [])
+
+        business_ids = [int(getattr(item, 'business_id', 0) or 0) for item in rows if getattr(item, 'business_id', None)]
+        request_map = await PurchaseRequestDao.get_purchase_request_map_by_ids(db, business_ids)
+
+        workflow_rows = []
+        for item in rows:
+            business_id = int(getattr(item, 'business_id', 0) or 0)
+            purchase_request = request_map.get(business_id)
+            workflow_rows.append(cls._build_workflow_todo_row(item, purchase_request))
+
+        if query.request_no:
+            workflow_rows = [row for row in workflow_rows if query.request_no in str(row.get('businessNo') or '')]
+        if query.applicant_name:
+            workflow_rows = [row for row in workflow_rows if query.applicant_name in str(row.get('applicantName') or '')]
+
+        legacy_rows = await PurchaseRequestDao.get_legacy_pending_purchase_request_list(
+            db,
+            request_no=query.request_no,
+            applicant_name=query.applicant_name,
+        )
+        legacy_rows = await cls._filter_unbootstrapped_legacy_rows(db, legacy_rows)
+        merged_rows = workflow_rows + [cls._build_legacy_todo_row(row) for row in legacy_rows]
+        merged_rows.sort(key=cls._sort_key, reverse=True)
+
+        return PageUtil.get_page_obj(merged_rows, query.page_num, query.page_size)
+
+    @classmethod
+    async def approve_task_services(
+        cls,
+        db,
+        action_model: PurchaseApprovalActionModel,
+        user_id: int,
+        user_name: str | None,
+    ) -> None:
+        task_id = await cls._resolve_task_id_for_action(db, action_model, user_id)
+        approve_model = ApproveModel(task_id=task_id, action='approve', comment=action_model.comment)
+        await WorkflowService.approve_services(db, approve_model, user_id, user_name or str(user_id))
+        await db.commit()
+
+    @classmethod
+    async def reject_task_services(
+        cls,
+        db,
+        action_model: PurchaseApprovalActionModel,
+        user_id: int,
+        user_name: str | None,
+    ) -> None:
+        task_id = await cls._resolve_task_id_for_action(db, action_model, user_id)
+        approve_model = ApproveModel(task_id=task_id, action='reject', comment=action_model.comment)
+        await WorkflowService.approve_services(db, approve_model, user_id, user_name or str(user_id))
+        await db.commit()
+
+    @classmethod
+    async def get_task_detail_services(cls, db, task_id: int, user_id: int) -> dict:
+        task = await WorkflowDao.get_todo_task_by_id(db, task_id)
+        if not task:
+            raise ValueError('待办任务不存在')
+        if int(task.assignee_id or 0) != int(user_id):
+            raise ValueError('无权查看该待办任务')
+
+        instance = await WorkflowDao.get_process_instance_by_id(db, task.instance_id)
+        if not instance:
+            raise ValueError('审批实例不存在')
+
+        purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(task.business_id))
+        if not purchase_request:
+            raise ValueError('采购申请不存在')
+
+        details = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, int(task.business_id))
+        records = await WorkflowDao.get_approval_records_by_instance_id(db, task.instance_id)
+
+        return {
+            'task': {
+                'taskId': task.id,
+                'instanceId': task.instance_id,
+                'nodeName': task.node_name,
+                'approvalStatus': cls._normalize_approval_status(purchase_request),
+                'sourceMode': cls.WORKFLOW_SOURCE_MODE,
+            },
+            'request': cls._build_request_payload(purchase_request),
+            'details': details,
+            'records': records,
+            'instance': instance,
+        }
+
+    @classmethod
+    async def get_request_detail_services(cls, db, request_id: int, user_id: int) -> dict:
+        purchase_request = await PurchaseRequestDao.get_purchase_request_base_by_id(db, request_id)
+        if not purchase_request:
+            raise ValueError('采购申请不存在')
+
+        details = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
+        instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', request_id)
+        records = []
+        pending_task = None
+        source_mode = cls.LEGACY_SOURCE_MODE
+        node_name = cls.LEGACY_NODE_NAME
+
+        if instance:
+            source_mode = cls.WORKFLOW_SOURCE_MODE
+            node_name = getattr(instance, 'current_node_name', None) or cls.LEGACY_NODE_NAME
+            records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
+            pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, instance.id)
+            pending_task = next(
+                (task for task in pending_tasks if int(getattr(task, 'assignee_id', 0) or 0) == int(user_id)),
+                None,
+            )
+
+        return {
+            'task': {
+                'taskId': getattr(pending_task, 'id', None),
+                'instanceId': getattr(instance, 'id', None),
+                'nodeName': node_name,
+                'approvalStatus': cls._normalize_approval_status(purchase_request),
+                'sourceMode': source_mode,
+            },
+            'request': cls._build_request_payload(purchase_request),
+            'details': details,
+            'records': records,
+            'instance': instance,
+        }

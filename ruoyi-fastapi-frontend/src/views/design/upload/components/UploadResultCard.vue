@@ -75,7 +75,7 @@
       </div>
     </div>
 
-    <upload-preview-table :rows="card.previewRows || []" />
+    <upload-preview-table :rows="card.previewRows || []" :sheet-type="card.sheetType" />
 
     <div v-if="techRequirements" class="upload-result-card__technical">
       <div class="upload-result-card__section-title">技术要求</div>

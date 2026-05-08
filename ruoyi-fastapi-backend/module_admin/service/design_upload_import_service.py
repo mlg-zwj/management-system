@@ -113,5 +113,11 @@ class DesignUploadImportService:
 
     @classmethod
     def _build_detail_remark(cls, row: dict) -> str | None:
+        parts: list[str] = []
+        drawing_flag = str(row.get("drawing_flag") or row.get("drawingFlag") or row.get("drawing_no") or row.get("drawingNo") or "").strip()
         remark = str(row.get("remark") or "").strip()
-        return remark or None
+        if drawing_flag:
+            parts.append(f"图纸:{drawing_flag}")
+        if remark:
+            parts.append(remark)
+        return " | ".join(parts) or None

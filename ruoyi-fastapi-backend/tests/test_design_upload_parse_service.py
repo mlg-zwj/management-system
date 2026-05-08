@@ -93,12 +93,13 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             "materialname,specification,qty,unit,remark\nGuidePin,20x120,2,pcs,test".encode("utf-8"),
         )
 
-        result = await DesignUploadParseService.build_parse_result(
-            db=None,
-            file=upload_file,
-            sheet_type="hardware",
-            user_id=1,
-        )
+        with patch.object(DesignUploadParseService, "_match_hardware_drawing", return_value=None):
+            result = await DesignUploadParseService.build_parse_result(
+                db=None,
+                file=upload_file,
+                sheet_type="hardware",
+                user_id=1,
+            )
 
         self.assertEqual(result.file_name, "M250230-P1-hardware.csv")
         self.assertEqual(result.sheet_type, "hardware")
@@ -108,6 +109,100 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.preview_rows[0]["item_name"], "GuidePin")
         self.assertEqual(result.preview_rows[0]["spec_raw"], "20x120")
         self.assertEqual(result.preview_rows[0]["qty"], 2.0)
+
+    async def test_build_parse_result_supports_procurecrab_hardware_sheet_layout(self):
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.append(["物料清单 - M260013.P3"])
+        worksheet.append(["模具编号: M260013.P3  交期: 2026-05-06  供应商: 青岛邓澳模具制造有限公司  区域: 青岛"])
+        worksheet.append(["序号", "料号", "品名", "规格", "数量", "单位", "单价", "备注"])
+        worksheet.append([1, "HW-035", "-", "含code:LP-02", 4, "件", 0.73, ""])
+        worksheet.append([2, "HW-036", "-", "52", 38, "件", 0.73, ""])
+        worksheet.append(["合计", "", "", "", 42, "", "", ""])
+
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        upload_file = DummyUploadFile("M260013-P3-五金清单.xlsx", buffer.getvalue())
+
+        with patch.object(
+            DesignUploadParseService,
+            "_match_hardware_drawing",
+            return_value={"item_name": "螺旋弹簧", "pdf_path": "D:/drawings/spiral-spring.pdf", "category": "螺旋弹簧"},
+        ):
+            result = await DesignUploadParseService.build_parse_result(
+                db=None,
+                file=upload_file,
+                sheet_type="hardware",
+                user_id=1,
+            )
+
+        self.assertEqual(result.mold_code, "M260013-P3")
+        self.assertEqual(len(result.preview_rows), 2)
+        self.assertEqual(result.preview_rows[0]["item_code_full"], "HW-035")
+        self.assertEqual(result.preview_rows[0]["item_name"], "-")
+        self.assertEqual(result.preview_rows[0]["spec_raw"], "含code:LP-02")
+        self.assertEqual(result.preview_rows[0]["qty"], 4.0)
+        self.assertEqual(result.preview_rows[0]["unit"], "件")
+        self.assertFalse(result.warnings)
+
+    async def test_build_parse_result_supports_procurecrab_hardware_csv_layout(self):
+        upload_file = DummyUploadFile(
+            "M260013-P3--20260122五金.CSV",
+            (
+                "如您电脑上无法使用定制版EXCEL表格，那就只能用标准版表格,再用手工将数据复制到您公司的订购单格式中使用!,,,,,,,,,,,\n"
+                "可以偿试下重新EXCEL2007 或装个WPS试，特别办公软件有些是绿色安装的,是无法调用的!,,,,,,,,,,,\n"
+                "序号,名称,规格,数量(PCS),品牌,备注,,,,,,,\n"
+                "001,黄色弹簧,SWF 12-30,6,-,-,,,,,,,\n"
+                "002,黄色弹簧,SWF 14-30,8,-,-,,,,,,,\n"
+            ).encode("gb18030"),
+        )
+
+        result = await DesignUploadParseService.build_parse_result(
+            db=None,
+            file=upload_file,
+            sheet_type="hardware",
+            user_id=1,
+        )
+
+        self.assertEqual(result.mold_code, "M260013-P3")
+        self.assertEqual(len(result.preview_rows), 2)
+        self.assertEqual(result.preview_rows[0]["item_code_full"], "")
+        self.assertEqual(result.preview_rows[0]["item_name"], "黄色弹簧")
+        self.assertEqual(result.preview_rows[0]["spec_raw"], "SWF 12-30")
+        self.assertEqual(result.preview_rows[0]["qty"], 6.0)
+        self.assertEqual(result.preview_rows[0]["brand"], "-")
+        self.assertTrue(result.preview_rows[0]["drawing_match"])
+        self.assertEqual(result.preview_rows[0]["drawing_flag"], "有图")
+        self.assertFalse(result.warnings)
+
+    async def test_build_parse_result_supports_hardware_headers_without_item_code(self):
+        upload_file = DummyUploadFile(
+            "M260013-P3-五金清单.CSV",
+            (
+                "名称,规格,数量,品牌,图纸,备注\n"
+                "黄色弹簧,SWF 12-30,6,MISUMI,有图,常规件\n"
+                "红色弹簧,SWM 10-30,4,-,-,-\n"
+            ).encode("utf-8"),
+        )
+
+        with patch.object(DesignUploadParseService, "_match_hardware_drawing", return_value=None):
+            result = await DesignUploadParseService.build_parse_result(
+                db=None,
+                file=upload_file,
+                sheet_type="hardware",
+                user_id=1,
+            )
+
+        self.assertEqual(result.mold_code, "M260013-P3")
+        self.assertEqual(len(result.preview_rows), 2)
+        self.assertEqual(result.preview_rows[0]["item_code_full"], "")
+        self.assertEqual(result.preview_rows[0]["item_name"], "黄色弹簧")
+        self.assertEqual(result.preview_rows[0]["spec_raw"], "SWF 12-30")
+        self.assertEqual(result.preview_rows[0]["qty"], 6.0)
+        self.assertEqual(result.preview_rows[0]["brand"], "MISUMI")
+        self.assertEqual(result.preview_rows[0]["drawing_flag"], "有图")
+        self.assertEqual(result.preview_rows[0]["remark"], "常规件")
+        self.assertFalse(result.warnings)
 
     async def test_build_parse_result_supports_legacy_steel_sheet_layout(self):
         workbook = Workbook()
