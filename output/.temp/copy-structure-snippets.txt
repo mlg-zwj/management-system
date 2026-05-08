@@ -1,0 +1,466 @@
+===== showTrendExecution @ 25066 =====
+trong>
+              </div>
+            </div>
+            <div class="legend">
+              <span><i style="background:#409eff"></i>璁″垝涓庢墽琛岀姸鎬?/span>
+              <span><i style="background:#e6a23c"></i>寰呭鐞嗚妭鐐?/span>
+              <span><i style="background:#f56c6c"></i>寮傚父闃诲</span>
+            </div>
+          </article>
+
+          <article class="card panel show-tile show-tile--trend">
+            <div class="chart-shell">
+              <div class="chart-canvas">
+                <div id="showTrendExecution" class="echart-box" aria-label="鎵ц鎬佸娍瓒嬪娍鍥?></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card panel show-tile show-tile--line broadcast-panel">
+            <div class="section-head">
+              <div>
+                <h2>閲嶇偣鎾姤</h2>
+              </div>
+            </div>
+            <div class="broadcast-list">
+              <div class="broadcast-item">
+                <i class="broadcast-dot" style="background:#f56c6c"></i>
+                <div class="broadcast-item-body">
+                  <strong>绮惧姞宸ュ伐娈垫柊澧?2 鍗曞紓甯告寕璧凤紝寤鸿鍏虫敞 WO-20260508-017 骞朵紭鍏堝缃簿鍔犲伐娈垫寕璧峰伐鍗?/strong>
+                </div>
+              </div>
+              <div class="broadcast-item">
+                <i class="broadcast-dot" style="background:#e6a23c"></i>
+                <div class="broadcast-item-body">
+                  <strong>瑁呴厤鍓嶉綈濂楅樆濉炲崌鑷?17 鍗曪紝褰撳墠缂烘枡 8 鍗曘€佹浛浠ｄ欢寰呯‘璁?3 鍗曪紝闇€鍚屾榻愬涓庢潵鏂欒妭鐐?/strong>
+                </div>
+              </div>
+              <div class="broadcast-item">
+                <i class="broadcast-dot" style="background:#409eff"></i>
+                <div class="broadcast-item-body">
+                  <strong>浠婃棩寮€
+
+===== showTrendHours @ 28331 =====
+trong>
+              </div>
+            </div>
+            <div class="legend">
+              <span><i style="background:#f56c6c"></i>寮傚父绫婚闄?/span>
+              <span><i style="background:#e6a23c"></i>棰勮绫婚闄?/span>
+              <span><i style="background:#409eff"></i>缁撴瀯鍙樻洿褰卞搷</span>
+            </div>
+          </article>
+
+          <article class="card panel show-tile show-tile--trend">
+            <div class="chart-shell">
+              <div class="chart-canvas">
+                <div id="showTrendHours" class="echart-box" aria-label="鎶ュ伐宸ユ椂瓒嬪娍鍥?></div>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="show-chart-grid">
+          <article class="card panel show-tile show-tile--trend">
+            <div class="chart-shell">
+              <div class="chart-canvas">
+                <div id="showTrendWarning" class="echart-box" aria-label="寤舵湡棰勮瓒嬪娍鍥?></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card panel show-tile show-tile--donut">
+            <div class="section-head">
+              <div>
+                <div class="head-note">榻愬鍒嗘瀽</div>
+                <h2>榻愬闃诲鏉ユ簮鍗犳瘮</h2>
+              </div>
+              <div class="section-tag">闃诲缁撴瀯鎷嗚В</div>
+            </div>
+            <div class="chart-shell">
+              <div class="chart-meta">
+                <span>榻愬闃诲宸ュ崟 17 鍗?/span>
+                <span>BOM / 缂烘枡 / 鏇夸唬浠?/span>
+              </div>
+              <svg viewBox="0 0 620 170" aria-label="榻愬闃诲鏉ユ簮鍗犳瘮鍥?>
+                <g transform="translate(138,88)">
+                  <circle r="54" fill="none" stroke="#edf2f8" stroke-width="18"></circle>
+    
+
+===== showTrendWarning @ 28690 =====
+d panel show-tile show-tile--trend">
+            <div class="chart-shell">
+              <div class="chart-canvas">
+                <div id="showTrendHours" class="echart-box" aria-label="鎶ュ伐宸ユ椂瓒嬪娍鍥?></div>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="show-chart-grid">
+          <article class="card panel show-tile show-tile--trend">
+            <div class="chart-shell">
+              <div class="chart-canvas">
+                <div id="showTrendWarning" class="echart-box" aria-label="寤舵湡棰勮瓒嬪娍鍥?></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card panel show-tile show-tile--donut">
+            <div class="section-head">
+              <div>
+                <div class="head-note">榻愬鍒嗘瀽</div>
+                <h2>榻愬闃诲鏉ユ簮鍗犳瘮</h2>
+              </div>
+              <div class="section-tag">闃诲缁撴瀯鎷嗚В</div>
+            </div>
+            <div class="chart-shell">
+              <div class="chart-meta">
+                <span>榻愬闃诲宸ュ崟 17 鍗?/span>
+                <span>BOM / 缂烘枡 / 鏇夸唬浠?/span>
+              </div>
+              <svg viewBox="0 0 620 170" aria-label="榻愬闃诲鏉ユ簮鍗犳瘮鍥?>
+                <g transform="translate(138,88)">
+                  <circle r="54" fill="none" stroke="#edf2f8" stroke-width="18"></circle>
+                  <circle r="54" fill="none" stroke="#409eff" stroke-width="18" stroke-linecap="round"
+                    stroke-dasharray="110 490" transform="rotate(-90)"></circle>
+                  <circle r="54" fill="none" stroke="#e6a23c" stroke-width="18" stroke-linecap="round"
+                    stroke-dasharray="148 452" stroke-dashoffset="-122" tran
+
+===== broadcast-grid @ 5505 =====
+h3,
+    .section-head h2 {
+      font-size: 18px;
+      line-height: 1.2;
+    }
+
+    .filter-row,
+    .route-row,
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .filter-chip {
+      padding: 10px 14px;
+    }
+
+    .filter-chip.active {
+      border-color: #9bc4fa;
+      background: var(--blue-soft);
+      color: var(--blue);
+    }
+
+    .route-btn,
+    .action-btn {
+      padding: 12px 14px;
+      min-width: 150px;
+      text-align: left;
+    }
+
+    .broadcast-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 14px;
+      align-items: start;
+    }
+
+    .show-chart-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+
+    .broadcast-list,
+    .show-rank-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .broadcast-item,
+    .show-rank-item {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 12px;
+      align-items: center;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fbfdff;
+    }
+
+    .broadcast-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+    }
+
+    .broadcast-item strong,
+    .show-rank-item strong {
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    .broadcast-item span,
+    .show-rank-item span {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .broadcast-panel .section-head {
+      margin-bottom: 8px;
+      align-items: center;
+    }
+
+    .broadcast-panel .head-note,
+    .broadcast-panel .section-tag,
+    .broadcast-item-meta,
+    .broadcast-item-tag {
+      display: none;
+    }
+
+    .broadcas
+
+===== table-area @ 13970 =====
+{
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .signal-card {
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: #fbfdff;
+    }
+
+    .signal-card strong {
+      display: block;
+      margin-top: 10px;
+      font-size: 28px;
+      line-height: 1;
+    }
+
+    .signal-card .hint {
+      margin-top: 8px;
+      color: var(--muted);
+      line-height: 1.65;
+      font-size: 12px;
+    }
+
+    .table-area {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(320px, 0.75fr);
+      gap: 14px;
+      align-items: start;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      background: #fff;
+    }
+
+    thead th {
+      padding: 12px 10px;
+      text-align: left;
+      color: #6f89a8;
+      font-weight: 600;
+      border-bottom: 1px solid var(--line);
+      background: #fbfdff;
+    }
+
+    tbody td {
+      padding: 14px 10px;
+      border-bottom: 1px solid #edf2f8;
+      vertical-align: top;
+    }
+
+    .risk-row {
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    .risk-row:hover {
+      background: #f8fbff;
+    }
+
+    .risk-row.is-active {
+      background: #f1f7ff;
+      box-shadow: inset 2px 0 0 var(--blue);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid transparent;
+    }
+
+    .badge.blue {
+      color: var(--blue);
+      background: var(--blue-soft);
+      border-color: #d6e8ff;
+    }
+
+    .badge.green {
+      color: var(--green);
+      background: var(--gre
+
+===== risk-row is-active @ 45822 =====
+湅鏉裤€?/div>
+        <div class="table-area">
+          <div class="risk-table-box">
+            <table>
+              <thead>
+                <tr>
+                  <th>宸ュ崟缂栧彿</th>
+                  <th>椤圭洰 / 浜у搧</th>
+                  <th>褰撳墠鐜妭</th>
+                  <th>椋庨櫓绫诲瀷</th>
+                  <th>璐ｄ换鐝粍</th>
+                  <th>棰勮寤舵湡</th>
+                  <th>寤鸿涓嬮捇</th>
+                </tr>
+              </thead>
+              <tbody id="riskTableBody">
+                <tr class="risk-row is-active" data-risk="寮傚父鎸傝捣" data-code="WO-20260508-017" data-project="鏂拌兘婧愮數姹犵洅妯″叿 A12" data-step="绮惧姞宸? data-team="浜岃溅闂寸櫧鐝? data-delay="18 灏忔椂" data-route="宸ュ崟鎵ц璇︽儏" data-path="/production/workOrder-execution/index/1782" data-reason="璁惧涓昏酱鎸姩瓒呴槇鍊硷紝褰撳墠宸ュ簭鎸傝捣锛屽凡瑙﹀彂缁翠慨鍗忓悓銆?>
+                  <td>WO-20260508-017<div class="route-chip">/production/workOrder-execution/index/1782</div></td>
+                  <td>鏂拌兘婧愮數姹犵洅妯″叿 A12</td>
+                  <td>绮惧姞宸?/td>
+                  <td><span class="badge red">寮傚父鎸傝捣</span></td>
+                  <td>浜岃溅闂寸櫧鐝?/td>
+                  <td>18 灏忔椂</td>
+                  <td class="route-text">宸ュ崟鎵ц璇︽儏</td>
+                </tr>
+                <tr class="risk-row" data-risk="榻愬闃诲" data-code="WO-20260508-009" data-project="鍖荤枟澶栧３妯″叿 C07" data-step="瑁呴厤鍓嶉綈濂? data-team="瑁呴厤缁? data-delay="12 灏忔椂" data-route="闆朵欢榻愬妫€鏌? data-path="/production/partCheck/index" data-reason="闀朵欢缂烘枡涓旀浛浠ｄ欢寰呯‘璁わ紝宸插奖鍝嶈閰嶅紑宸ョ獥鍙ｃ€?>
+                  <td>WO-20260508-009<div class="route-chip">/production/partCheck/index</div></td>
+                  <td>鍖荤枟澶栧３妯″叿 C07</td>
+                  <td>瑁呴厤鍓嶉綈濂?/td>
+                  <td><span class="badge amber">榻愬闃
+
+===== chartTypeStorageKey @ 52306 =====
+   const detailStep = document.getElementById("detailStep");
+    const detailRisk = document.getElementById("detailRisk");
+    const detailTeam = document.getElementById("detailTeam");
+    const detailReason = document.getElementById("detailReason");
+    const detailRouteName = document.getElementById("detailRouteName");
+    const detailPath = document.getElementById("detailPath");
+    const detailFilterText = document.getElementById("detailFilterText");
+    const chartInstances = [];
+    const chartTypeStorageKey = "production-visual-screen-chart-types";
+
+    function formatDate(date) {
+      const pad = (value) => String(value).padStart(2, "0");
+      const week = ["鏃?, "涓€", "浜?, "涓?, "鍥?, "浜?, "鍏?][date.getDay()];
+      return {
+        time: [pad(date.getHours()), pad(date.getMinutes()), pad(date.getSeconds())].join(":"),
+        date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} 鏄熸湡${week}`
+      };
+    }
+
+    function tick() {
+      const now = new Date();
+      const formatted = formatDate(now);
+      clockNode.textContent = formatted.time;
+      dateNode.textContent = formatted.date;
+      updateStamp.textContent = `妯℃嫙鏁版嵁鏇存柊鏃堕棿: ${formatted.date} ${formatted.time}`;
+    }
+
+    function setMode(mode) {
+      if (mode === "drive") {
+        screen.classList.remove("show-mode");
+        screen.classList.add("drive-mode");
+      } else {
+        screen.classList.add("show-mode");
+        screen.classList.remove("drive-mode");
+      }
+    }
+
+    function setActiveRow(row) {
+      riskRows.forEach((item) => item.classList.remove("is-active"));
+      row.classList.add("is-active");
+      detailCode.textContent = row.dataset.code || "--";
+  
+
+===== magicType @ 57506 =====
+ "#6e86a3",
+            fontSize: 9,
+            lineHeight: noSubtext ? 0 : 14
+          }
+        },
+        tooltip: {
+          trigger: "axis"
+        },
+        toolbox: {
+          show: true,
+          top: 0,
+          right: 6,
+          itemSize: 14,
+          itemGap: 10,
+          iconStyle: {
+            borderColor: "#7f9fc9"
+          },
+          emphasis: {
+            iconStyle: {
+              borderColor: "#409eff"
+            }
+          },
+          feature: {
+            magicType: {
+              type: ["line", "bar"]
+            },
+            dataView: {
+              readOnly: true
+            },
+            restore: {},
+            saveAsImage: {}
+          }
+        },
+        legend: {
+          data: legend,
+          top: 2,
+          left: 8,
+          itemWidth: 10,
+          itemHeight: 10,
+          textStyle: {
+            color: "#6e86a3",
+            fontSize: 11
+          }
+        },
+        grid: {
+          containLabel: true,
+          left: 12,
+          right: 14,
+          top: noSubtext ? 34 : 48,
+          bottom: 12
+        },
+        xAxis: {
+          type: "category",
+          boundaryGap: boundaryGap,
+          data: ["05/02", "05/03", "05/04", "05/05", "05/06", "05/07", "05/08"],
+          axisLine: {
+            lineStyle: { color: "#d9e6f3" }
+          },
+          axisTick: { show: false },
+          axisLabel: {
+            color: "#89a1bf",
+            fontSize: 10,
+            margin: 4,
+            interval: 0,
+            hideOverlap: false,
+            showMinLabel: true,
+            showMaxLabel: true
+          }
+        },
+        yAxis: {
+          type: "value",
+          max: yMax,
+          axisLine: 
