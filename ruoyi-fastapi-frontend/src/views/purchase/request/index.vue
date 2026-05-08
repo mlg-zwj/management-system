@@ -1,10 +1,10 @@
 ﻿<template>
   <div class="app-container">
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
-      <el-form-item label="申请单号" prop="requestNo">
+      <el-form-item label="主单编号" prop="requestNo">
         <el-input
           v-model="queryParams.requestNo"
-          placeholder="请输入申请单号"
+          placeholder="请输入主单编号"
           clearable
           style="width: 200px"
           @keyup.enter="handleQuery"
@@ -27,7 +27,7 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:request:add']">新增</el-button>
+        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:request:add']">新增主单</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['purchase:request:edit']">修改</el-button>
@@ -36,7 +36,7 @@
         <el-button type="danger" plain icon="Delete" :disabled="deleteDisabled" @click="handleDelete()" v-hasPermi="['purchase:request:remove']">删除</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="success" plain icon="Check" :disabled="single" @click="handleApprove()" v-hasPermi="['purchase:request:approve']">审批</el-button>
+        <el-button type="success" plain icon="Check" :disabled="single" @click="handleApprove()" v-hasPermi="['purchase:request:approve']">去采购审批</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="info" plain icon="Close" :disabled="single" @click="handleCancel()" v-hasPermi="['purchase:request:cancel']">取消</el-button>
@@ -52,8 +52,8 @@
 
     <el-table v-loading="loading" :data="requestList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="申请单号" align="center" prop="requestNo" width="160" />
-      <el-table-column label="申请标题" align="center" prop="title" min-width="180" :show-overflow-tooltip="true" />
+      <el-table-column label="主单编号" align="center" prop="requestNo" width="160" />
+      <el-table-column label="主单标题" align="center" prop="title" min-width="180" :show-overflow-tooltip="true" />
       <el-table-column label="关联模具" align="center" prop="moldNo" width="130" />
       <el-table-column label="物料种类" align="center" prop="materialCategorySummary" width="100">
         <template #default="scope">
@@ -75,13 +75,11 @@
           <span>{{ parseTime(scope.row.expectedDate, '{y}-{m}-{d}') }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" align="center" prop="status" width="90">
+      <el-table-column label="状态" align="center" prop="currentStatusLabel" width="110">
         <template #default="scope">
-          <el-tag v-if="scope.row.status === 0" type="warning">待审批</el-tag>
-          <el-tag v-else-if="scope.row.status === 1" type="primary">已审批</el-tag>
-          <el-tag v-else-if="scope.row.status === 2" type="info">已下单</el-tag>
-          <el-tag v-else-if="scope.row.status === 3" type="success">已完成</el-tag>
-          <el-tag v-else type="danger">已取消</el-tag>
+          <el-tag :type="requestStatusTagType(scope.row)">
+            {{ scope.row.currentStatusLabel || scope.row.currentStageLabel || "-" }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="创建时间" align="center" prop="createdAt" width="180">
@@ -97,7 +95,7 @@
           <el-tooltip content="删除" placement="top" v-if="canDeleteRequest(scope.row)">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:request:remove']"></el-button>
           </el-tooltip>
-          <el-tooltip content="审批" placement="top" v-if="scope.row.status === 0">
+          <el-tooltip content="去采购审批" placement="top" v-if="scope.row.status === 0">
             <el-button link type="success" icon="Check" @click="handleApprove(scope.row)" v-hasPermi="['purchase:request:approve']"></el-button>
           </el-tooltip>
           <el-tooltip content="取消" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1">
@@ -686,12 +684,38 @@ const canNextStep = computed(() => {
 function getList() {
   loading.value = true;
   listPurchaseRequest(queryParams.value).then(response => {
-    requestList.value = response.rows;
+    requestList.value = (response.rows || []).map(item => normalizeRequestRow(item));
     total.value = response.total;
     loading.value = false;
   }).catch(() => {
     loading.value = false;
   });
+}
+
+function normalizeRequestRow(row = {}) {
+  return {
+    ...row,
+    currentStageCode: row.currentStageCode ?? row.current_stage_code ?? "",
+    currentStageLabel: row.currentStageLabel ?? row.current_stage_label ?? "",
+    currentStatusLabel: row.currentStatusLabel ?? row.current_status_label ?? "",
+  };
+}
+
+function requestStatusTagType(row = {}) {
+  const statusLabel = String(row?.currentStatusLabel || row?.currentStageLabel || "").trim();
+  if (statusLabel === "已取消") {
+    return "danger";
+  }
+  if (["完工入库", "已入库"].includes(statusLabel)) {
+    return "success";
+  }
+  if (["跟单中", "跟单催货"].includes(statusLabel)) {
+    return "warning";
+  }
+  if (["发货物流", "收货验收", "已下单"].includes(statusLabel)) {
+    return "primary";
+  }
+  return "info";
 }
 
 function getRequestTypeLabel(requestType) {
@@ -2044,16 +2068,13 @@ async function handleApprove(row) {
     ElMessage.warning("只有待审批状态的物料采购才能审批");
     return;
   }
-  try {
-    await ElMessageBox.confirm('是否确认审批通过该物料采购？', '提示', {
-      type: 'warning'
-    });
-    await approvePurchaseRequest(requestId);
-    ElMessage.success("审批成功");
-    getList();
-  } catch {
-    // 用户取消
-  }
+  router.push({
+    path: '/purchase/approval',
+    query: {
+      requestId: String(requestId),
+      requestNo: selectedRow.requestNo || '',
+    }
+  });
 }
 
 async function handleCancel(row) {

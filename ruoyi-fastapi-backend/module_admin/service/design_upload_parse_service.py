@@ -1,7 +1,9 @@
 import csv
 import io
 import json
+import os
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,8 @@ from module_admin.entity.vo.design_upload_vo import DesignUploadParseResultModel
 class DesignUploadParseService:
     MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})[-._]?(P\d{1,3})", re.IGNORECASE)
     CONTENT_MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})(?:[-._]?\s*(P\d{1,3}))?", re.IGNORECASE)
+    _DRAWING_SEARCH_READY = False
+    _DRAWING_SEARCH_FUNC = None
 
     DEFAULT_STEEL_TECH_REQUIREMENTS = {
         "requirements": [
@@ -51,8 +55,11 @@ class DesignUploadParseService:
         "qty": ("数量", "qty", "采购数量", "用量"),
         "unit": ("单位", "unit"),
         "brand": ("品牌", "brand"),
+        "drawing_flag": ("图纸", "图号", "drawing", "drawingno", "drawingcode"),
         "remark": ("备注", "说明", "note", "remark"),
     }
+
+    HARDWARE_HEADER_REQUIRED_FIELDS = ("spec_raw", "qty")
 
     STEEL_HEADER_KEYWORDS = {
         "seq": ["序号", "序", "NO", "#"],
@@ -244,7 +251,7 @@ class DesignUploadParseService:
 
     @classmethod
     def _build_hardware_preview_payload(cls, file_name: str, content: bytes) -> dict:
-        dataframe = cls._read_dataframe(file_name, content)
+        dataframe = cls._read_hardware_dataframe(file_name, content)
         if dataframe.empty:
             return {"mold_code": None, "rows": [], "warnings": [], "technical_requirements": []}
 
@@ -261,17 +268,45 @@ class DesignUploadParseService:
                 "unit": cls._to_text(row.get(column_mapping["unit"])) if column_mapping["unit"] else "",
                 "material_type": "",
                 "brand": cls._to_text(row.get(column_mapping["brand"])) if column_mapping["brand"] else "",
+                "drawing_flag": cls._to_text(row.get(column_mapping["drawing_flag"])) if column_mapping["drawing_flag"] else "",
                 "post_treatment": "",
                 "weight": None,
                 "remark": cls._to_text(row.get(column_mapping["remark"])) if column_mapping["remark"] else "",
             }
-            if not any(str(value or "").strip() for key, value in preview_row.items() if key != "rowIndex"):
+            has_material_content = any(
+                str(preview_row.get(field) or "").strip()
+                for field in ("item_code_full", "item_name", "spec_raw", "unit", "brand", "drawing_flag", "remark")
+            )
+            if not has_material_content:
                 continue
             rows.append(preview_row)
 
         cleaned_rows, clean_report = cls._clean_hardware_rows(rows)
+        cls._enrich_hardware_rows_with_drawings(cleaned_rows)
         mold_code = cls._extract_mold_code_from_rows(cls._read_rows(file_name, content))
         return {"mold_code": mold_code, "rows": cleaned_rows, "warnings": clean_report, "technical_requirements": []}
+
+    @classmethod
+    def _read_hardware_dataframe(cls, file_name: str, content: bytes) -> pd.DataFrame:
+        suffix = Path(file_name).suffix.lower()
+        if suffix == ".csv":
+            rows = cls._read_rows(file_name, content)
+            header_index = cls._detect_hardware_header_index(rows)
+            if header_index is None:
+                return cls._read_dataframe(file_name, content)
+            for encoding in ("utf-8-sig", "utf-8", "gbk", "gb18030"):
+                try:
+                    return pd.read_csv(io.BytesIO(content), encoding=encoding, header=header_index)
+                except UnicodeDecodeError:
+                    continue
+            raise ServiceException("CSV 文件编码无法识别")
+
+        rows = cls._read_rows(file_name, content)
+        header_index = cls._detect_hardware_header_index(rows)
+        if header_index is None:
+            return cls._read_dataframe(file_name, content)
+
+        return pd.read_excel(io.BytesIO(content), header=header_index)
 
     @classmethod
     def _build_steel_preview_payload(cls, file_name: str, content: bytes) -> dict:
@@ -431,6 +466,39 @@ class DesignUploadParseService:
             return row_index, column_map
 
         return None, {}
+
+    @classmethod
+    def _detect_hardware_header_index(cls, rows: list[list[Any]]) -> int | None:
+        for row_index, row in enumerate(rows):
+            if not row:
+                continue
+
+            normalized_cells = [cls._normalize_column_name(cell) for cell in row]
+            if not any(normalized_cells):
+                continue
+
+            matched_fields = {
+                field_name
+                for field_name, patterns in cls.COLUMN_PATTERNS.items()
+                if cls._row_contains_field_pattern(normalized_cells, patterns)
+            }
+            has_identity_field = "item_name" in matched_fields or "item_code_full" in matched_fields
+            if has_identity_field and all(field in matched_fields for field in cls.HARDWARE_HEADER_REQUIRED_FIELDS) and len(matched_fields) >= 3:
+                return row_index
+
+        return None
+
+    @classmethod
+    def _row_contains_field_pattern(cls, normalized_cells: list[str], patterns: tuple[str, ...]) -> bool:
+        normalized_patterns = [cls._normalize_column_name(pattern) for pattern in patterns]
+        return any(
+            normalized_cell
+            and any(
+                pattern in normalized_cell or normalized_cell in pattern
+                for pattern in normalized_patterns
+            )
+            for normalized_cell in normalized_cells
+        )
 
     @classmethod
     def _match_steel_header(cls, cell_value: Any) -> str | None:
@@ -722,11 +790,94 @@ class DesignUploadParseService:
             row["material_mark"] = cls._normalize_text(str(row.get("material_mark") or ""))
             row["remark"] = cls._normalize_text(str(row.get("remark") or ""))
 
+            if row["item_code_full"] in {"鍚堣", "合计"}:
+                continue
+
             brand = cls._normalize_text(str(row.get("brand") or ""))
             row["brand"] = brand_map.get(brand.upper(), brand)
             cleaned_rows.append(row)
 
         return cleaned_rows, clean_report
+
+    @classmethod
+    def _enrich_hardware_rows_with_drawings(cls, rows: list[dict]) -> None:
+        for row in rows:
+            drawing_flag = cls._normalize_text(str(row.get("drawing_flag") or ""))
+            if drawing_flag and drawing_flag not in {"-", "无图", "否", "false", "0"}:
+                row["drawing_match"] = True
+                row["drawing_flag"] = drawing_flag
+                continue
+
+            match = cls._match_hardware_drawing(
+                str(row.get("item_name") or ""),
+                str(row.get("spec_raw") or ""),
+            )
+            if match:
+                row["drawing_match"] = True
+                row["drawing_name"] = match.get("item_name") or ""
+                row["drawing_pdf"] = match.get("pdf_path") or ""
+                row["drawing_category"] = match.get("category") or ""
+                row["drawing_flag"] = "有图"
+            else:
+                row["drawing_match"] = False
+                row["drawing_flag"] = drawing_flag or "-"
+
+    @classmethod
+    def _match_hardware_drawing(cls, item_name: str, spec_raw: str) -> dict | None:
+        search_drawings = cls._get_drawing_search_func()
+        if search_drawings is None:
+            return None
+        try:
+            results = search_drawings(item_name=item_name, specification=spec_raw)
+        except Exception:
+            return None
+        if not results:
+            return None
+
+        best = results[0]
+        for result in results:
+            pdf_path = str(result.get("pdf_path") or "")
+            if pdf_path and "output_pdf" in pdf_path:
+                best = result
+                break
+        return best if best.get("pdf_path") else None
+
+    @classmethod
+    def _get_drawing_search_func(cls):
+        if cls._DRAWING_SEARCH_READY:
+            return cls._DRAWING_SEARCH_FUNC
+
+        cls._DRAWING_SEARCH_READY = True
+        workspace_root = Path(__file__).resolve().parents[4]
+        total_dir = workspace_root / "total"
+        if not total_dir.exists():
+            return None
+
+        quotation_db_path = None
+        procurecrab_root = None
+        for entry in os.scandir(total_dir):
+            if not entry.is_dir():
+                continue
+            if entry.name == "报价数据库":
+                quotation_db_path = entry.path
+            elif entry.name == "procurecrab":
+                procurecrab_root = entry.path
+
+        if not quotation_db_path or not procurecrab_root:
+            return None
+
+        if procurecrab_root not in sys.path:
+            sys.path.insert(0, procurecrab_root)
+
+        try:
+            from skills.integration.drawing_db import init_drawing_db, search_drawings
+
+            init_drawing_db(quotation_db_path)
+            cls._DRAWING_SEARCH_FUNC = search_drawings
+        except Exception:
+            cls._DRAWING_SEARCH_FUNC = None
+
+        return cls._DRAWING_SEARCH_FUNC
 
     @classmethod
     def _normalize_column_name(cls, value: Any) -> str:

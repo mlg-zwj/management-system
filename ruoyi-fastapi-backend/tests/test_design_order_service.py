@@ -1,0 +1,287 @@
+import sys
+import types
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy.orm import DeclarativeBase
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType("config.database")
+config_database_stub.Base = _TestBase
+sys.modules["config.database"] = config_database_stub
+
+loguru_stub = types.ModuleType("loguru")
+loguru_stub.logger = types.SimpleNamespace(
+    info=lambda *args, **kwargs: None,
+    error=lambda *args, **kwargs: None,
+    warning=lambda *args, **kwargs: None,
+    debug=lambda *args, **kwargs: None,
+    exception=lambda *args, **kwargs: None,
+    add=lambda *args, **kwargs: None,
+    remove=lambda *args, **kwargs: None,
+)
+sys.modules["loguru"] = loguru_stub
+
+log_util_stub = types.ModuleType("utils.log_util")
+log_util_stub.logger = loguru_stub.logger
+sys.modules["utils.log_util"] = log_util_stub
+
+from common.vo import PageModel
+from module_admin.service.design_order_service import DesignOrderService
+
+
+class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_build_stage_progress_payload_marks_supplier_decision_as_current(self):
+        payload = DesignOrderService._build_stage_progress_payload(
+            request_status=1,
+            split_group_count=2,
+            supplier_decision_done=False,
+            purchase_order_count=0,
+            accepted_order_count=0,
+            delivery_count=0,
+            arrival_count=0,
+            inbound_count=0,
+        )
+
+        self.assertEqual(payload["currentStageCode"], "supplier_decision")
+        self.assertEqual(payload["currentStageLabel"], "供应商决策")
+        self.assertEqual(payload["nodes"][0]["status"], "completed")
+        self.assertEqual(payload["nodes"][1]["status"], "completed")
+        self.assertEqual(payload["nodes"][2]["status"], "completed")
+        self.assertEqual(payload["nodes"][3]["status"], "current")
+        self.assertEqual(payload["nodes"][4]["status"], "pending")
+
+    def test_build_item_status_label_prefers_inbound_then_arrival_then_tracking(self):
+        self.assertEqual(
+            DesignOrderService._build_item_status_label(
+                ordered_quantity=1,
+                inbound_quantity=1,
+                arrival_confirmed_quantity=1,
+                has_supplier_exception=False,
+            ),
+            "已入库",
+        )
+        self.assertEqual(
+            DesignOrderService._build_item_status_label(
+                ordered_quantity=1,
+                inbound_quantity=0,
+                arrival_confirmed_quantity=1,
+                has_supplier_exception=False,
+            ),
+            "已收货",
+        )
+        self.assertEqual(
+            DesignOrderService._build_item_status_label(
+                ordered_quantity=1,
+                inbound_quantity=0,
+                arrival_confirmed_quantity=0,
+                has_supplier_exception=False,
+            ),
+            "跟单中",
+        )
+        self.assertEqual(
+            DesignOrderService._build_item_status_label(
+                ordered_quantity=0,
+                inbound_quantity=0,
+                arrival_confirmed_quantity=0,
+                has_supplier_exception=False,
+            ),
+            "待下单",
+        )
+
+    def test_build_detail_summary_groups_items_by_unified_status(self):
+        summary = DesignOrderService._build_detail_summary(
+            [
+                {"statusLabel": "已入库"},
+                {"statusLabel": "跟单中"},
+                {"statusLabel": "已收货"},
+                {"statusLabel": "待下单"},
+                {"statusLabel": "异常中"},
+            ]
+        )
+
+        self.assertEqual(summary["completedCount"], 1)
+        self.assertEqual(summary["trackingCount"], 2)
+        self.assertEqual(summary["arrivedCount"], 1)
+        self.assertEqual(summary["pendingOrderCount"], 1)
+        self.assertEqual(summary["totalCount"], 5)
+
+    async def test_get_design_order_list_services_maps_first_batch_pending_orders(self):
+        query_model = types.SimpleNamespace(page_num=1, page_size=20)
+        raw_page = PageModel(
+            rows=[
+                {
+                    "id": 12,
+                    "request_no": "PR202605080001",
+                    "mold_no": "M260013.P3",
+                    "source_type": "steel",
+                    "change_reason_type": None,
+                    "change_reason_sub_type": None,
+                    "detail_count": 64,
+                    "total_amount": None,
+                    "created_at": datetime(2026, 5, 8, 9, 11),
+                    "split_group_count": 1,
+                    "supplier_decision_done": True,
+                    "purchase_order_count": 0,
+                    "accepted_order_count": 0,
+                    "delivery_count": 0,
+                    "arrival_count": 0,
+                    "inbound_count": 0,
+                }
+            ],
+            pageNum=1,
+            pageSize=20,
+            total=1,
+            hasNext=False,
+        )
+
+        with patch.object(
+            DesignOrderService,
+            "_query_design_order_rows",
+            AsyncMock(return_value=raw_page),
+        ):
+            result = await DesignOrderService.get_design_order_list_services(
+                db=object(),
+                query_object=query_model,
+                is_page=True,
+            )
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.rows[0]["orderNo"], "PR202605080001")
+        self.assertEqual(result.rows[0]["moldNo"], "M260013.P3")
+        self.assertEqual(result.rows[0]["typeLabel"], "钢料")
+        self.assertEqual(result.rows[0]["itemCount"], 64)
+        self.assertEqual(result.rows[0]["sourceLabel"], "首批")
+        self.assertEqual(result.rows[0]["statusLabel"], "待下单")
+        self.assertEqual(result.rows[0]["amountDisplay"], "-")
+
+    async def test_get_design_order_list_services_maps_change_submit_tracking_orders(self):
+        query_model = types.SimpleNamespace(page_num=1, page_size=20)
+        raw_page = PageModel(
+            rows=[
+                {
+                    "id": 18,
+                    "request_no": "PR202605080018",
+                    "mold_no": "M260013.P3",
+                    "source_type": "hardware:change_submit",
+                    "change_reason_type": "PROCESS_ABNORMAL",
+                    "change_reason_sub_type": "machining",
+                    "detail_count": 40,
+                    "total_amount": 0,
+                    "created_at": datetime(2026, 5, 8, 17, 11),
+                    "split_group_count": 1,
+                    "supplier_decision_done": True,
+                    "purchase_order_count": 1,
+                    "accepted_order_count": 1,
+                    "delivery_count": 0,
+                    "arrival_count": 0,
+                    "inbound_count": 0,
+                }
+            ],
+            pageNum=1,
+            pageSize=20,
+            total=1,
+            hasNext=False,
+        )
+
+        with patch.object(
+            DesignOrderService,
+            "_query_design_order_rows",
+            AsyncMock(return_value=raw_page),
+        ):
+            result = await DesignOrderService.get_design_order_list_services(
+                db=object(),
+                query_object=query_model,
+                is_page=True,
+            )
+
+        self.assertEqual(result.rows[0]["typeLabel"], "五金")
+        self.assertEqual(result.rows[0]["sourceLabel"], "加工异常")
+        self.assertEqual(result.rows[0]["statusLabel"], "跟单中")
+        self.assertEqual(result.rows[0]["purchaseOrderCount"], 1)
+
+    async def test_get_design_order_detail_services_returns_unified_detail_payload(self):
+        header_row = {
+            "id": 18,
+            "request_no": "PR202605080018",
+            "status": 1,
+            "source_type": "hardware:change_submit",
+            "change_reason_type": "PROCESS_ABNORMAL",
+            "change_reason_sub_type": "machining",
+            "total_amount": 0,
+            "created_at": datetime(2026, 5, 8, 17, 11),
+            "mold_no": "M260013.P3",
+            "detail_count": 2,
+            "split_group_count": 1,
+            "purchase_order_count": 1,
+            "accepted_order_count": 1,
+            "delivery_count": 0,
+            "arrival_count": 0,
+            "inbound_count": 0,
+            "supplier_decision_done": True,
+        }
+        detail_rows = [
+            {
+                "id": 101,
+                "material_no": "U1-01",
+                "material_name": "上托板",
+                "material_mark": "45#",
+                "specification": "1400L*1450W*40T",
+                "quantity": 1,
+                "supplier_name": "S02.0080",
+                "ordered_quantity": 1,
+                "arrival_confirmed_quantity": 0,
+                "inbound_quantity": 0,
+                "has_supplier_exception": False,
+            },
+            {
+                "id": 102,
+                "material_no": "UB-01",
+                "material_name": "上垫板",
+                "material_mark": "45#",
+                "specification": "50L*150W*85.8T",
+                "quantity": 4,
+                "supplier_name": "S02.0080",
+                "ordered_quantity": 0,
+                "arrival_confirmed_quantity": 0,
+                "inbound_quantity": 0,
+                "has_supplier_exception": False,
+            },
+        ]
+
+        with patch.object(
+            DesignOrderService,
+            "_query_design_order_detail_header",
+            AsyncMock(return_value=header_row),
+        ), patch.object(
+            DesignOrderService,
+            "_query_design_order_detail_rows",
+            AsyncMock(return_value=detail_rows),
+        ):
+            result = await DesignOrderService.get_design_order_detail_services(object(), 18)
+
+        self.assertEqual(result["requestId"], 18)
+        self.assertEqual(result["orderNo"], "PR202605080018")
+        self.assertEqual(result["currentStageCode"], "follow_up")
+        self.assertEqual(result["currentStageLabel"], "跟单催货")
+        self.assertEqual(result["currentStatusLabel"], "跟单中")
+        self.assertEqual(result["summary"]["trackingCount"], 1)
+        self.assertEqual(result["summary"]["pendingOrderCount"], 1)
+        self.assertEqual(len(result["nodes"]), 9)
+        self.assertEqual(result["items"][0]["statusLabel"], "跟单中")
+        self.assertEqual(result["items"][1]["statusLabel"], "待下单")
+
+
+if __name__ == "__main__":
+    unittest.main()

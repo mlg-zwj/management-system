@@ -73,6 +73,99 @@ from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_add_purchase_request_starts_workflow_and_sets_pending_approval_fields(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        purchase_request = SimpleNamespace(
+            request_no='PR202605080001',
+            status=0,
+            applicant_name='张三',
+            created_by=12,
+            applicant_id=12,
+            title='测试采购申请',
+            id=3001,
+        )
+        request_model = SimpleNamespace(
+            request_no=None,
+            status=None,
+            applicant_name='张三',
+            created_by=12,
+            applicant_id=12,
+            title='测试采购申请',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestService.generate_request_no',
+                AsyncMock(return_value='PR202605080001'),
+            ),
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDao.add_purchase_request_dao',
+                AsyncMock(return_value=purchase_request),
+            ),
+            patch(
+                'module_admin.service.purchase_request_service.WorkflowService.start_process_services',
+                AsyncMock(return_value=SimpleNamespace(id=9001)),
+            ) as start_process,
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDao.edit_purchase_request_dao',
+                AsyncMock(),
+            ) as edit_request,
+            patch(
+                'module_admin.service.purchase_request_service.MessageCenterService.create_business_trace',
+                AsyncMock(),
+            ),
+        ):
+            result = await PurchaseRequestService.add_purchase_request_services(db, request_model)
+
+        self.assertEqual(result, 3001)
+        start_process.assert_awaited_once()
+        edit_request.assert_awaited_once()
+        self.assertEqual(request_model.status, 0)
+
+    async def test_enrich_purchase_request_rows_adds_unified_stage_fields(self):
+        rows = [
+            {
+                'id': 18,
+                'status': 1,
+                'request_no': 'PR202605080018',
+            }
+        ]
+        detail = SimpleNamespace(
+            request_id=18,
+            supplier_confirmed_flag=1,
+            supplier_name='S02.0080',
+            material_category='hardware_standard',
+            procurement_strategy='hardware_standard',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_ids',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestService._load_request_execution_snapshot_map',
+                AsyncMock(
+                    return_value={
+                        18: {
+                            'split_group_count': 1,
+                            'purchase_order_count': 1,
+                            'accepted_order_count': 1,
+                            'delivery_count': 0,
+                            'arrival_count': 0,
+                            'inbound_count': 0,
+                        }
+                    }
+                ),
+            ),
+        ):
+            enriched = await PurchaseRequestService._enrich_purchase_request_rows(SimpleNamespace(), rows)
+
+        self.assertEqual(enriched[0]['decisionStatus'], 'confirmed')
+        self.assertEqual(enriched[0]['currentStageCode'], 'follow_up')
+        self.assertEqual(enriched[0]['currentStageLabel'], '跟单催货')
+        self.assertEqual(enriched[0]['currentStatusLabel'], '跟单中')
+
     async def test_delete_purchase_request_cleans_split_groups(self):
         db = SimpleNamespace(commit=AsyncMock())
         purchase_request = SimpleNamespace(id=48, status=0)
@@ -119,6 +212,39 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         delete_groups.assert_awaited_once_with(db, [48])
         db.commit.assert_awaited_once()
+
+    async def test_resubmit_rejected_purchase_request_creates_new_workflow_instance(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        request = SimpleNamespace(
+            id=21,
+            request_no='PR202605080021',
+            approval_status='rejected',
+            applicant_id=12,
+            applicant_name='张三',
+            title='重提测试',
+            status=0,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=request),
+            ),
+            patch(
+                'module_admin.service.purchase_request_service.WorkflowService.start_process_services',
+                AsyncMock(return_value=SimpleNamespace(id=9010)),
+            ) as start_process,
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDao.edit_purchase_request_dao',
+                AsyncMock(),
+            ) as edit_request,
+        ):
+            await PurchaseRequestService.resubmit_purchase_request_approval_services(db, 21)
+
+        start_process.assert_awaited_once()
+        update_dict = edit_request.await_args.args[1]
+        self.assertEqual(update_dict['workflow_instance_id'], 9010)
+        self.assertEqual(update_dict['approval_status'], 'pending')
 
 
 if __name__ == '__main__':

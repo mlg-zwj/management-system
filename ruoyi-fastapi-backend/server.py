@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from common.constant import LockConstant
 from common.router import auto_register_routers
+from config.database import AsyncSessionLocal
 from config.env import AppConfig
 from config.get_db import close_async_engine, init_create_table
 from config.get_redis import RedisUtil
@@ -16,6 +17,7 @@ from module_admin.service.log_service import LogAggregatorService
 from module_admin.service.material_inbound_push_service import MaterialInboundPushService
 from module_admin.service.mold_import_task_service import MoldImportTaskService
 from module_admin.service.production_exception_auto_consume_service import ProductionExceptionAutoConsumeService
+from module_admin.service.workflow_seed_service import WorkflowSeedService
 from sub_applications.handle import handle_sub_applications
 from utils.common_util import worship
 from utils.log_util import logger
@@ -35,6 +37,12 @@ async def _start_background_tasks(app: FastAPI) -> None:
     await MaterialInboundPushService.start_table_watch()
     await MoldImportTaskService.resume_incomplete_tasks()
     app.state.mold_import_watch_task = asyncio.create_task(MoldImportTaskService.watch_incomplete_tasks())
+
+
+async def _seed_system_data() -> None:
+    async with AsyncSessionLocal() as db:
+        await WorkflowSeedService.ensure_purchase_request_approval_process(db)
+        await db.commit()
 
 
 async def _stop_background_tasks(app: FastAPI) -> None:
@@ -109,6 +117,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await RedisUtil.check_redis_connection(app.state.redis, log_enabled=startup_log_enabled)
         await RedisUtil.init_sys_dict(app.state.redis)
         await RedisUtil.init_sys_config(app.state.redis)
+        await _seed_system_data()
         await _start_background_tasks(app)
 
     if startup_log_enabled:

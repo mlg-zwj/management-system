@@ -237,6 +237,37 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(purchase_request.source_type, "hardware:append_request")
         self.assertIn("append_request", purchase_request.remark)
 
+    async def test_confirm_import_persists_hardware_drawing_in_detail_remark(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="M250230-P1-hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060005"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=8,
+                mold_code="M250230-P1",
+                sheet_type="hardware",
+                preview_rows=[{
+                    "item_name": "GuidePin",
+                    "spec_raw": "20x120",
+                    "qty": 2,
+                    "brand": "MISUMI",
+                    "drawing_flag": "有图",
+                    "remark": "常规件",
+                }],
+                user_id=1,
+                user_name="admin",
+            )
+
+        detail = db.added[1]
+        self.assertEqual(detail.remark, "图纸:有图 | 常规件")
+
     async def test_confirm_import_rejects_change_submit_mode(self):
         db = FakeDb()
         session = SimpleNamespace(file_name="M250230-P1-hardware.csv", status="parsed")
