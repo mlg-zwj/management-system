@@ -1,0 +1,1455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>生产可视化大屏 - 静态原型</title>
+  <style>
+    :root {
+      --bg: #07111f;
+      --bg-soft: #0d1b31;
+      --panel: rgba(12, 26, 47, 0.82);
+      --panel-strong: rgba(10, 22, 39, 0.94);
+      --line: rgba(131, 184, 255, 0.16);
+      --cyan: #51e3ff;
+      --blue: #4d85ff;
+      --teal: #25c7a8;
+      --amber: #f3b23f;
+      --red: #ff6b7a;
+      --text: #e8f3ff;
+      --muted: #89a4c4;
+      --shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 12% 18%, rgba(77, 133, 255, 0.2), transparent 24%),
+        radial-gradient(circle at 84% 14%, rgba(81, 227, 255, 0.16), transparent 18%),
+        radial-gradient(circle at 68% 78%, rgba(37, 199, 168, 0.12), transparent 20%),
+        linear-gradient(180deg, #06101d 0%, #081423 42%, #050c17 100%);
+      color: var(--text);
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+
+    body {
+      padding: 4px;
+    }
+
+    .screen {
+      position: relative;
+      width: 100%;
+      min-height: calc(100vh - 8px);
+      margin: 0;
+      padding: 16px;
+      border: 1px solid rgba(119, 177, 255, 0.14);
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(8, 18, 34, 0.9), rgba(6, 16, 31, 0.94));
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .screen::before,
+    .screen::after {
+      content: "";
+      position: absolute;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    .screen::before {
+      top: -120px;
+      left: -80px;
+      width: 280px;
+      height: 280px;
+      background: radial-gradient(circle, rgba(77, 133, 255, 0.18), transparent 70%);
+    }
+
+    .screen::after {
+      right: -120px;
+      bottom: -120px;
+      width: 320px;
+      height: 320px;
+      background: radial-gradient(circle, rgba(81, 227, 255, 0.14), transparent 72%);
+    }
+
+    .header {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(360px, 0.9fr);
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    .hero,
+    .hero-side,
+    .panel {
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: var(--panel);
+      backdrop-filter: blur(10px);
+    }
+
+    .hero {
+      padding: 18px 20px;
+      background:
+        linear-gradient(135deg, rgba(13, 32, 61, 0.92), rgba(13, 28, 50, 0.86)),
+        linear-gradient(120deg, rgba(77, 133, 255, 0.12), rgba(81, 227, 255, 0.08));
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border: 1px solid rgba(129, 201, 255, 0.18);
+      border-radius: 999px;
+      color: #9fceff;
+      font-size: 12px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    .title-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-start;
+      margin-top: 16px;
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+
+    .title-block h1 {
+      font-size: 34px;
+      line-height: 1.08;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+
+    .title-block p {
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.75;
+      max-width: 760px;
+    }
+
+    .phase-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .phase-chip {
+      padding: 9px 12px;
+      border: 1px solid rgba(131, 184, 255, 0.14);
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.03);
+      min-width: 120px;
+    }
+
+    .phase-chip strong {
+      display: block;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .phase-chip span {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .phase-chip.active {
+      border-color: rgba(81, 227, 255, 0.36);
+      background: linear-gradient(180deg, rgba(81, 227, 255, 0.12), rgba(77, 133, 255, 0.08));
+      box-shadow: inset 0 0 0 1px rgba(81, 227, 255, 0.12);
+    }
+
+    .hero-side {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 12px;
+      padding: 16px;
+      background: var(--panel-strong);
+    }
+
+    .clock {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .clock strong {
+      display: block;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    .clock span,
+    .meta-item span,
+    .panel-head small,
+    .legend span,
+    .table-hint,
+    .list-route,
+    .mini-note {
+      color: var(--muted);
+    }
+
+    .mode-box {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .mode-btn,
+    .ghost-btn {
+      border: 1px solid rgba(131, 184, 255, 0.16);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      font-size: 13px;
+      padding: 9px 12px;
+      cursor: pointer;
+      transition: 0.2s ease;
+    }
+
+    .mode-btn.active,
+    .mode-btn:hover,
+    .ghost-btn:hover {
+      border-color: rgba(81, 227, 255, 0.38);
+      background: rgba(81, 227, 255, 0.1);
+    }
+
+    .hero-side-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .meta-item {
+      padding: 12px;
+      border: 1px solid rgba(131, 184, 255, 0.12);
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .meta-item strong {
+      display: block;
+      margin-top: 6px;
+      font-size: 16px;
+      color: #cfe8ff;
+    }
+
+    .grid {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      gap: 16px;
+    }
+
+    .drive-toolbar {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 16px;
+    }
+
+    .toolbar-block {
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: rgba(10, 22, 39, 0.72);
+    }
+
+    .toolbar-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: flex-start;
+      margin-bottom: 14px;
+    }
+
+    .toolbar-head h3 {
+      font-size: 17px;
+      line-height: 1.2;
+    }
+
+    .filter-row,
+    .quick-route-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .filter-chip,
+    .route-card {
+      border: 1px solid rgba(131, 184, 255, 0.14);
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .filter-chip {
+      padding: 10px 14px;
+      border-radius: 12px;
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+      transition: 0.2s ease;
+    }
+
+    .filter-chip.active,
+    .filter-chip:hover {
+      border-color: rgba(81, 227, 255, 0.36);
+      background: rgba(81, 227, 255, 0.1);
+    }
+
+    .route-card {
+      flex: 1 1 180px;
+      min-height: 94px;
+      padding: 14px;
+      border-radius: 16px;
+      cursor: pointer;
+      transition: 0.2s ease;
+    }
+
+    .route-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(81, 227, 255, 0.34);
+      background: rgba(81, 227, 255, 0.08);
+    }
+
+    .route-card strong {
+      display: block;
+      font-size: 15px;
+    }
+
+    .route-card span {
+      display: block;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(9, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .kpi {
+      padding: 14px 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(13, 28, 50, 0.82), rgba(8, 19, 35, 0.86));
+      min-height: 110px;
+    }
+
+    .kpi .label {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .kpi .value {
+      margin-top: 14px;
+      font-size: 32px;
+      line-height: 1;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+
+    .kpi .delta {
+      margin-top: 10px;
+      font-size: 12px;
+    }
+
+    .up { color: var(--teal); }
+    .warn { color: var(--amber); }
+    .danger { color: var(--red); }
+    .primary { color: var(--cyan); }
+
+    .mid-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 1.2fr 0.9fr;
+      gap: 16px;
+    }
+
+    .panel {
+      padding: 16px;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: flex-start;
+      margin-bottom: 14px;
+    }
+
+    .panel-head h2 {
+      font-size: 18px;
+      line-height: 1.2;
+    }
+
+    .panel-tag {
+      padding: 6px 10px;
+      border: 1px solid rgba(131, 184, 255, 0.16);
+      border-radius: 999px;
+      font-size: 12px;
+      color: #cbe0ff;
+      white-space: nowrap;
+    }
+
+    .dist-list,
+    .risk-list {
+      display: grid;
+      gap: 12px;
+    }
+
+    .dist-item {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr) 52px;
+      gap: 10px;
+      align-items: center;
+      font-size: 13px;
+    }
+
+    .bar {
+      position: relative;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+
+    .bar > span {
+      position: absolute;
+      inset: 0 auto 0 0;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #2bd2ff, #4d85ff);
+    }
+
+    .legend {
+      display: flex;
+      gap: 14px;
+      margin-top: 14px;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
+    .legend i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      margin-right: 6px;
+      border-radius: 50%;
+      vertical-align: -1px;
+    }
+
+    .chart-box {
+      padding: 12px;
+      border: 1px solid rgba(131, 184, 255, 0.12);
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01));
+    }
+
+    .chart-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .chart-stat {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+
+    .chart-stat strong {
+      color: var(--text);
+    }
+
+    svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .exec-grid {
+      display: grid;
+      gap: 12px;
+    }
+
+    .exec-card {
+      padding: 14px;
+      border: 1px solid rgba(131, 184, 255, 0.12);
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .exec-card strong {
+      display: block;
+      margin-top: 8px;
+      font-size: 28px;
+      line-height: 1;
+    }
+
+    .sub-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 16px;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .signal-card {
+      padding: 14px;
+      border: 1px solid rgba(131, 184, 255, 0.12);
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.02));
+    }
+
+    .signal-card strong {
+      display: block;
+      margin-top: 10px;
+      font-size: 30px;
+      line-height: 1;
+    }
+
+    .signal-card .hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    .alarm-rack {
+      display: grid;
+      gap: 12px;
+    }
+
+    .alarm-row {
+      display: grid;
+      grid-template-columns: 110px minmax(0, 1fr) 50px;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .alarm-row .bar > span.teal { background: linear-gradient(90deg, #25c7a8, #51e3ff); }
+    .alarm-row .bar > span.amber { background: linear-gradient(90deg, #f3b23f, #ffd67a); }
+    .alarm-row .bar > span.red { background: linear-gradient(90deg, #ff6b7a, #ff8d84); }
+
+    .bottom-panel .panel-head {
+      margin-bottom: 8px;
+    }
+
+    .risk-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(320px, 0.7fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .table-shell {
+      min-width: 0;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 13px;
+    }
+
+    thead th {
+      padding: 12px 10px;
+      text-align: left;
+      color: #a9c3e6;
+      font-weight: 600;
+      border-bottom: 1px solid rgba(131, 184, 255, 0.12);
+    }
+
+    tbody td {
+      padding: 14px 10px;
+      border-bottom: 1px solid rgba(131, 184, 255, 0.08);
+      vertical-align: middle;
+    }
+
+    tbody tr:hover {
+      background: rgba(81, 227, 255, 0.04);
+    }
+
+    tbody tr.is-active {
+      background: rgba(81, 227, 255, 0.08);
+      box-shadow: inset 0 0 0 1px rgba(81, 227, 255, 0.18);
+    }
+
+    .risk-row {
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid transparent;
+    }
+
+    .badge.red {
+      color: #ffd4d8;
+      background: rgba(255, 107, 122, 0.12);
+      border-color: rgba(255, 107, 122, 0.18);
+    }
+
+    .badge.amber {
+      color: #ffe2a9;
+      background: rgba(243, 178, 63, 0.12);
+      border-color: rgba(243, 178, 63, 0.18);
+    }
+
+    .badge.blue {
+      color: #d0e2ff;
+      background: rgba(77, 133, 255, 0.12);
+      border-color: rgba(77, 133, 255, 0.18);
+    }
+
+    .route-chip {
+      display: inline-flex;
+      margin-top: 4px;
+      padding: 4px 8px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      color: #bfdbff;
+      font-size: 12px;
+    }
+
+    .footer-note {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 14px;
+      color: var(--muted);
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
+    .detail-panel {
+      padding: 16px;
+      border: 1px solid rgba(131, 184, 255, 0.14);
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(13, 28, 50, 0.72), rgba(7, 18, 33, 0.84));
+    }
+
+    .detail-panel h3 {
+      font-size: 18px;
+    }
+
+    .detail-code {
+      margin-top: 8px;
+      color: #cfe6ff;
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .detail-list {
+      display: grid;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .detail-item {
+      padding: 12px 14px;
+      border: 1px solid rgba(131, 184, 255, 0.12);
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .detail-item span {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .detail-item strong {
+      display: block;
+      margin-top: 6px;
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+
+    .detail-actions {
+      display: grid;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .detail-action {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: center;
+      padding: 12px 14px;
+      border: 1px solid rgba(131, 184, 255, 0.14);
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.04);
+      cursor: pointer;
+      transition: 0.2s ease;
+    }
+
+    .detail-action:hover {
+      border-color: rgba(81, 227, 255, 0.34);
+      background: rgba(81, 227, 255, 0.08);
+    }
+
+    .detail-action strong {
+      font-size: 14px;
+    }
+
+    .detail-action span {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .show-mode .interactive {
+      opacity: 0.7;
+      pointer-events: none;
+    }
+
+    .show-mode .pulse {
+      animation: pulse 2s infinite;
+    }
+
+    .show-mode .drive-only {
+      display: none;
+    }
+
+    .drive-mode .drive-only {
+      display: block;
+    }
+
+    .drive-mode .route-card,
+    .drive-mode .detail-action,
+    .drive-mode .risk-row,
+    .drive-mode .filter-chip,
+    .drive-mode .ghost-btn {
+      pointer-events: auto;
+    }
+
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(255, 107, 122, 0.24); }
+      70% { box-shadow: 0 0 0 10px rgba(255, 107, 122, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(255, 107, 122, 0); }
+    }
+
+    @media (max-width: 1400px) {
+      .kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 1180px) {
+      .header,
+      .mid-grid,
+      .sub-grid,
+      .drive-toolbar,
+      .risk-workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 860px) {
+      body {
+        padding: 6px;
+      }
+
+      .screen {
+        min-height: calc(100vh - 12px);
+        padding: 12px;
+        border-radius: 14px;
+      }
+
+      .title-row,
+      .clock,
+      .panel-head,
+      .footer-note {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .hero-side-grid,
+      .two-col,
+      .kpi-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .title-block h1 {
+        font-size: 26px;
+      }
+
+      table {
+        display: block;
+        overflow-x: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="screen show-mode" id="screen">
+    <section class="header">
+      <div class="hero">
+        <div class="eyebrow">Production Visual Screen</div>
+        <div class="title-row">
+          <div class="title-block">
+            <h1>生产可视化大屏</h1>
+            <p>按方案第一阶段收敛为工单主视角，聚焦总览、执行态势、齐套与异常、重点风险工单，不承担录入和复杂处理，只负责暴露问题与快速下钻。</p>
+          </div>
+          <button class="ghost-btn interactive" type="button">模拟全屏</button>
+        </div>
+        <div class="phase-strip">
+          <div class="phase-chip active">
+            <strong>阶段一</strong>
+            <span>工单总览与风险暴露</span>
+          </div>
+          <div class="phase-chip">
+            <strong>阶段二</strong>
+            <span>工序执行与延期预警</span>
+          </div>
+          <div class="phase-chip">
+            <strong>阶段三</strong>
+            <span>排产委外试模交付协同</span>
+          </div>
+          <div class="phase-chip">
+            <strong>阶段四</strong>
+            <span>实时化与现场展示优化</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="hero-side">
+        <div class="clock">
+          <div>
+            <strong id="clock">--:--:--</strong>
+            <span id="dateText">--</span>
+          </div>
+          <div class="mode-box">
+            <button class="mode-btn active" type="button" data-mode="show">展示模式</button>
+            <button class="mode-btn" type="button" data-mode="drive">驾驶模式</button>
+          </div>
+        </div>
+        <div class="hero-side-grid">
+          <div class="meta-item">
+            <span>数据口径</span>
+            <strong>工单级聚合</strong>
+          </div>
+          <div class="meta-item">
+            <span>刷新建议</span>
+            <strong>30-60 秒</strong>
+          </div>
+          <div class="meta-item">
+            <span>一期边界</span>
+            <strong>不接设备/OEE</strong>
+          </div>
+          <div class="meta-item">
+            <span>下钻落点</span>
+            <strong>工单/执行详情</strong>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="grid">
+      <section class="drive-toolbar drive-only">
+        <article class="toolbar-block">
+          <div class="toolbar-head">
+            <div>
+              <small>驾驶模式专属</small>
+              <h3>风险筛选</h3>
+            </div>
+            <div class="panel-tag">静态交互示意</div>
+          </div>
+          <div class="filter-row">
+            <button class="filter-chip active" type="button" data-filter="all">全部风险</button>
+            <button class="filter-chip" type="button" data-filter="异常挂起">异常挂起</button>
+            <button class="filter-chip" type="button" data-filter="齐套阻塞">齐套阻塞</button>
+            <button class="filter-chip" type="button" data-filter="待处理重排">待处理重排</button>
+            <button class="filter-chip" type="button" data-filter="返工工单">返工工单</button>
+            <button class="filter-chip" type="button" data-filter="受设变影响">受设变影响</button>
+          </div>
+        </article>
+        <article class="toolbar-block">
+          <div class="toolbar-head">
+            <div>
+              <small>固定下钻落点</small>
+              <h3>快捷入口</h3>
+            </div>
+            <div class="panel-tag">对应方案第 7 节</div>
+          </div>
+          <div class="quick-route-grid">
+            <div class="route-card interactive">
+              <strong>工单管理</strong>
+              <span>/production/workOrder<br>查看待排产、执行中、重排状态。</span>
+            </div>
+            <div class="route-card interactive">
+              <strong>执行详情</strong>
+              <span>/production/workOrder-execution/index/:id<br>定位单张风险工单堵点。</span>
+            </div>
+            <div class="route-card interactive">
+              <strong>齐套检查</strong>
+              <span>/production/partCheck/index<br>处理齐套与缺料问题。</span>
+            </div>
+            <div class="route-card interactive">
+              <strong>异常上报</strong>
+              <span>/production/exception/index<br>追踪异常挂起与返工。</span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="kpi-grid">
+        <article class="kpi">
+          <div class="label">工单总数</div>
+          <div class="value">248</div>
+          <div class="delta up">较昨日 +12</div>
+        </article>
+        <article class="kpi">
+          <div class="label">待排产</div>
+          <div class="value">36</div>
+          <div class="delta warn">需优先处理 8 单</div>
+        </article>
+        <article class="kpi">
+          <div class="label">已排产</div>
+          <div class="value">81</div>
+          <div class="delta primary">排产覆盖率 69%</div>
+        </article>
+        <article class="kpi">
+          <div class="label">执行中</div>
+          <div class="value">97</div>
+          <div class="delta up">在制工单占比 39%</div>
+        </article>
+        <article class="kpi">
+          <div class="label">暂停</div>
+          <div class="value">14</div>
+          <div class="delta danger">异常挂起 9 单</div>
+        </article>
+        <article class="kpi">
+          <div class="label">待质检</div>
+          <div class="value">18</div>
+          <div class="delta warn">当日新增 5 单</div>
+        </article>
+        <article class="kpi">
+          <div class="label">已完工</div>
+          <div class="value">72</div>
+          <div class="delta up">今日完工 11 单</div>
+        </article>
+        <article class="kpi">
+          <div class="label">已关闭</div>
+          <div class="value">11</div>
+          <div class="delta primary">正常关闭率 100%</div>
+        </article>
+        <article class="kpi">
+          <div class="label">工单完成率</div>
+          <div class="value">78%</div>
+          <div class="delta up">较上周 +4.6%</div>
+        </article>
+      </section>
+
+      <section class="mid-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <small>阶段一核心区域</small>
+              <h2>工单状态分布</h2>
+            </div>
+            <div class="panel-tag">落点: /production/workOrder</div>
+          </div>
+          <div class="dist-list">
+            <div class="dist-item">
+              <span>待排产</span>
+              <div class="bar"><span style="width: 32%"></span></div>
+              <strong>36</strong>
+            </div>
+            <div class="dist-item">
+              <span>已排产</span>
+              <div class="bar"><span style="width: 68%"></span></div>
+              <strong>81</strong>
+            </div>
+            <div class="dist-item">
+              <span>执行中</span>
+              <div class="bar"><span style="width: 84%"></span></div>
+              <strong>97</strong>
+            </div>
+            <div class="dist-item">
+              <span>暂停</span>
+              <div class="bar"><span style="width: 18%; background: linear-gradient(90deg, #ff6b7a, #ff8d84)"></span></div>
+              <strong>14</strong>
+            </div>
+            <div class="dist-item">
+              <span>待质检</span>
+              <div class="bar"><span style="width: 22%; background: linear-gradient(90deg, #f3b23f, #ffd67a)"></span></div>
+              <strong>18</strong>
+            </div>
+            <div class="dist-item">
+              <span>已完工</span>
+              <div class="bar"><span style="width: 58%; background: linear-gradient(90deg, #25c7a8, #51e3ff)"></span></div>
+              <strong>72</strong>
+            </div>
+          </div>
+          <div class="legend">
+            <span><i style="background:#4d85ff"></i>计划与执行状态</span>
+            <span><i style="background:#f3b23f"></i>待处理节点</span>
+            <span><i style="background:#ff6b7a"></i>异常阻塞</span>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <small>今日开工 / 完工 / 工时</small>
+              <h2>执行态势趋势</h2>
+            </div>
+            <div class="panel-tag">落点: /production/procedureWorkReport/index</div>
+          </div>
+          <div class="chart-box">
+            <div class="chart-meta">
+              <div class="chart-stat">
+                <span><strong>开工 19</strong> 单</span>
+                <span><strong>完工 11</strong> 单</span>
+                <span><strong>报工 126</strong> 工时</span>
+              </div>
+              <div class="table-hint">最近 7 天</div>
+            </div>
+            <svg viewBox="0 0 620 240" aria-label="执行态势趋势图">
+              <defs>
+                <linearGradient id="lineA" x1="0" x2="1">
+                  <stop offset="0%" stop-color="#51e3ff"></stop>
+                  <stop offset="100%" stop-color="#4d85ff"></stop>
+                </linearGradient>
+                <linearGradient id="areaA" x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stop-color="rgba(81,227,255,0.35)"></stop>
+                  <stop offset="100%" stop-color="rgba(81,227,255,0.02)"></stop>
+                </linearGradient>
+              </defs>
+              <g stroke="rgba(137,164,196,0.16)" stroke-width="1">
+                <line x1="48" y1="30" x2="48" y2="200"></line>
+                <line x1="48" y1="200" x2="590" y2="200"></line>
+                <line x1="48" y1="72" x2="590" y2="72"></line>
+                <line x1="48" y1="114" x2="590" y2="114"></line>
+                <line x1="48" y1="156" x2="590" y2="156"></line>
+              </g>
+              <g fill="#7f9bbe" font-size="11">
+                <text x="18" y="204">0</text>
+                <text x="12" y="160">10</text>
+                <text x="12" y="118">20</text>
+                <text x="12" y="76">30</text>
+                <text x="68" y="220">05/02</text>
+                <text x="145" y="220">05/03</text>
+                <text x="222" y="220">05/04</text>
+                <text x="299" y="220">05/05</text>
+                <text x="376" y="220">05/06</text>
+                <text x="453" y="220">05/07</text>
+                <text x="530" y="220">05/08</text>
+              </g>
+              <path d="M68 170 L145 148 L222 156 L299 124 L376 118 L453 132 L530 98 L530 200 L68 200 Z" fill="rgba(81, 227, 255, 0.12)"></path>
+              <path d="M68 170 L145 148 L222 156 L299 124 L376 118 L453 132 L530 98" fill="none" stroke="url(#lineA)" stroke-width="4" stroke-linecap="round"></path>
+              <path d="M68 178 L145 168 L222 162 L299 150 L376 142 L453 146 L530 134" fill="none" stroke="#25c7a8" stroke-width="3" stroke-dasharray="0"></path>
+              <g fill="#51e3ff">
+                <circle cx="68" cy="170" r="4"></circle>
+                <circle cx="145" cy="148" r="4"></circle>
+                <circle cx="222" cy="156" r="4"></circle>
+                <circle cx="299" cy="124" r="4"></circle>
+                <circle cx="376" cy="118" r="4"></circle>
+                <circle cx="453" cy="132" r="4"></circle>
+                <circle cx="530" cy="98" r="5"></circle>
+              </g>
+              <g fill="#25c7a8">
+                <circle cx="68" cy="178" r="4"></circle>
+                <circle cx="145" cy="168" r="4"></circle>
+                <circle cx="222" cy="162" r="4"></circle>
+                <circle cx="299" cy="150" r="4"></circle>
+                <circle cx="376" cy="142" r="4"></circle>
+                <circle cx="453" cy="146" r="4"></circle>
+                <circle cx="530" cy="134" r="5"></circle>
+              </g>
+            </svg>
+            <div class="legend">
+              <span><i style="background:#51e3ff"></i>开工数量</span>
+              <span><i style="background:#25c7a8"></i>完工数量</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <small>执行态势摘要</small>
+              <h2>重点数字</h2>
+            </div>
+            <div class="panel-tag">按工单口径</div>
+          </div>
+          <div class="exec-grid">
+            <div class="exec-card">
+              <span class="mini-note">当前在制工单</span>
+              <strong class="primary">97</strong>
+              <span class="mini-note">主链路稳定运行</span>
+            </div>
+            <div class="exec-card pulse">
+              <span class="mini-note">当前超期工单</span>
+              <strong class="danger">12</strong>
+              <span class="mini-note">需下钻到执行详情</span>
+            </div>
+            <div class="exec-card">
+              <span class="mini-note">即将延期工单</span>
+              <strong class="warn">21</strong>
+              <span class="mini-note">24 小时内重点跟踪</span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="sub-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <small>齐套与异常</small>
+              <h2>阻塞信号区</h2>
+            </div>
+            <div class="panel-tag">落点: partCheck / exception</div>
+          </div>
+          <div class="two-col">
+            <div class="signal-card">
+              <span class="mini-note">齐套阻塞工单</span>
+              <strong class="warn">17</strong>
+              <div class="hint">其中 BOM 结构缺项 6 单，来料不足 8 单，替代件待确认 3 单。</div>
+            </div>
+            <div class="signal-card">
+              <span class="mini-note">缺料工单</span>
+              <strong class="danger">9</strong>
+              <div class="hint">对执行计划影响最大，建议与排产联动处理。</div>
+            </div>
+            <div class="signal-card">
+              <span class="mini-note">异常挂起工单</span>
+              <strong class="danger">14</strong>
+              <div class="hint">设备异常 5 单，工艺异常 4 单，质量异常 3 单，其它 2 单。</div>
+            </div>
+            <div class="signal-card">
+              <span class="mini-note">返工工单</span>
+              <strong class="warn">7</strong>
+              <div class="hint">返工集中在精加工与装配段，需结合工序报工跟踪。</div>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <small>风险口径统一</small>
+              <h2>预警分布</h2>
+            </div>
+            <div class="panel-tag">一期建议统一定义</div>
+          </div>
+          <div class="alarm-rack">
+            <div class="alarm-row">
+              <span>待处理重排</span>
+              <div class="bar"><span class="amber" style="width: 48%"></span></div>
+              <strong>8</strong>
+            </div>
+            <div class="alarm-row">
+              <span>受设变影响</span>
+              <div class="bar"><span class="red" style="width: 36%"></span></div>
+              <strong>5</strong>
+            </div>
+            <div class="alarm-row">
+              <span>已延期</span>
+              <div class="bar"><span class="red" style="width: 72%"></span></div>
+              <strong>12</strong>
+            </div>
+            <div class="alarm-row">
+              <span>即将延期</span>
+              <div class="bar"><span class="amber" style="width: 80%"></span></div>
+              <strong>21</strong>
+            </div>
+            <div class="alarm-row">
+              <span>BOM 阻塞</span>
+              <div class="bar"><span class="teal" style="width: 52%"></span></div>
+              <strong>6</strong>
+            </div>
+          </div>
+          <div class="footer-note">
+            <span>建议由聚合接口输出统一风险口径，避免前端拼装。</span>
+            <span>推荐接口: `GET /production/visual-screen/overview`</span>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel bottom-panel">
+        <div class="panel-head">
+          <div>
+            <small>底部重点工单风险区</small>
+            <h2>风险工单列表</h2>
+          </div>
+          <div class="panel-tag">落点: workOrder / execution-detail</div>
+        </div>
+        <div class="table-hint">静态原型里用示例数据表达结构，正式开发建议只返回前 N 条高风险工单。</div>
+        <div class="risk-workspace">
+          <div class="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th>工单编号</th>
+                  <th>项目 / 产品</th>
+                  <th>当前环节</th>
+                  <th>风险类型</th>
+                  <th>责任班组</th>
+                  <th>预计延期</th>
+                  <th>建议下钻</th>
+                </tr>
+              </thead>
+              <tbody id="riskTableBody">
+                <tr class="risk-row is-active" data-risk="异常挂起" data-code="WO-20260508-017" data-project="新能源电池盒模具 A12" data-step="精加工" data-team="二车间白班" data-delay="18 小时" data-route="工单执行详情" data-path="/production/workOrder-execution/index/1782" data-reason="设备主轴振动超阈值，当前工序挂起，已触发维修协同。">
+                  <td>
+                    WO-20260508-017
+                    <div class="route-chip">/production/workOrder-execution/index/1782</div>
+                  </td>
+                  <td>新能源电池盒模具 A12</td>
+                  <td>精加工</td>
+                  <td><span class="badge red">异常挂起</span></td>
+                  <td>二车间白班</td>
+                  <td>18 小时</td>
+                  <td class="list-route">工单执行详情</td>
+                </tr>
+                <tr class="risk-row" data-risk="齐套阻塞" data-code="WO-20260508-009" data-project="医疗外壳模具 C07" data-step="装配前齐套" data-team="装配组" data-delay="12 小时" data-route="零件齐套检查" data-path="/production/partCheck/index" data-reason="镶件缺料且替代件待确认，已影响装配开工窗口。">
+                  <td>
+                    WO-20260508-009
+                    <div class="route-chip">/production/partCheck/index</div>
+                  </td>
+                  <td>医疗外壳模具 C07</td>
+                  <td>装配前齐套</td>
+                  <td><span class="badge amber">齐套阻塞</span></td>
+                  <td>装配组</td>
+                  <td>12 小时</td>
+                  <td class="list-route">零件齐套检查</td>
+                </tr>
+                <tr class="risk-row" data-risk="待处理重排" data-code="WO-20260508-023" data-project="家电面板模具 B03" data-step="排产待确认" data-team="计划调度组" data-delay="6 小时" data-route="工单管理" data-path="/production/workOrder" data-reason="前序资源冲突，排产批次需要人工确认重排策略。">
+                  <td>
+                    WO-20260508-023
+                    <div class="route-chip">/production/workOrder</div>
+                  </td>
+                  <td>家电面板模具 B03</td>
+                  <td>排产待确认</td>
+                  <td><span class="badge blue">待处理重排</span></td>
+                  <td>计划调度组</td>
+                  <td>6 小时</td>
+                  <td class="list-route">工单管理</td>
+                </tr>
+                <tr class="risk-row" data-risk="返工工单" data-code="WO-20260508-031" data-project="连接器端子模具 D19" data-step="试切后修模" data-team="修模组" data-delay="9 小时" data-route="异常上报" data-path="/production/exception/index" data-reason="试切尺寸偏差超差，返工后需重新校模并复检。">
+                  <td>
+                    WO-20260508-031
+                    <div class="route-chip">/production/exception/index</div>
+                  </td>
+                  <td>连接器端子模具 D19</td>
+                  <td>试切后修模</td>
+                  <td><span class="badge red">返工工单</span></td>
+                  <td>修模组</td>
+                  <td>9 小时</td>
+                  <td class="list-route">异常上报</td>
+                </tr>
+                <tr class="risk-row" data-risk="受设变影响" data-code="WO-20260508-004" data-project="消费电子结构件模具 E02" data-step="BOM 校核" data-team="工程工艺组" data-delay="24 小时" data-route="工单工作台" data-path="/production/workOrder-workspace/index" data-reason="客户变更结构参数，BOM 与工艺卡需同步修订后才能放行。">
+                  <td>
+                    WO-20260508-004
+                    <div class="route-chip">/production/workOrder-workspace/index</div>
+                  </td>
+                  <td>消费电子结构件模具 E02</td>
+                  <td>BOM 校核</td>
+                  <td><span class="badge amber">受设变影响</span></td>
+                  <td>工程工艺组</td>
+                  <td>24 小时</td>
+                  <td class="list-route">工单工作台</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <aside class="detail-panel drive-only" id="detailPanel">
+            <small>驾驶模式联动详情</small>
+            <h3>风险工单聚焦</h3>
+            <div class="detail-code" id="detailCode">WO-20260508-017</div>
+            <div class="detail-list">
+              <div class="detail-item">
+                <span>项目 / 产品</span>
+                <strong id="detailProject">新能源电池盒模具 A12</strong>
+              </div>
+              <div class="detail-item">
+                <span>当前环节</span>
+                <strong id="detailStep">精加工</strong>
+              </div>
+              <div class="detail-item">
+                <span>风险类型</span>
+                <strong id="detailRisk">异常挂起</strong>
+              </div>
+              <div class="detail-item">
+                <span>责任班组 / 预计延期</span>
+                <strong id="detailTeam">二车间白班 / 18 小时</strong>
+              </div>
+              <div class="detail-item">
+                <span>风险说明</span>
+                <strong id="detailReason">设备主轴振动超阈值，当前工序挂起，已触发维修协同。</strong>
+              </div>
+            </div>
+            <div class="detail-actions">
+              <div class="detail-action interactive">
+                <div>
+                  <strong id="detailRouteName">进入工单执行详情</strong>
+                  <span>静态原型中的建议下钻入口</span>
+                </div>
+                <span id="detailPath">/production/workOrder-execution/index/1782</span>
+              </div>
+              <div class="detail-action interactive">
+                <div>
+                  <strong>查看同类风险</strong>
+                  <span>可映射到带筛选条件的业务列表页</span>
+                </div>
+                <span id="detailFilterText">筛选: 异常挂起</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+        <div class="footer-note">
+          <span>页面边界: 只展示、预警、跳转，不在大屏直接录入执行动作。</span>
+          <span id="updateStamp">模拟数据更新时间: --</span>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script>
+    const screen = document.getElementById("screen");
+    const clockNode = document.getElementById("clock");
+    const dateNode = document.getElementById("dateText");
+    const updateStamp = document.getElementById("updateStamp");
+    const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
+    const filterButtons = Array.from(document.querySelectorAll(".filter-chip"));
+    const riskRows = Array.from(document.querySelectorAll(".risk-row"));
+    const detailCode = document.getElementById("detailCode");
+    const detailProject = document.getElementById("detailProject");
+    const detailStep = document.getElementById("detailStep");
+    const detailRisk = document.getElementById("detailRisk");
+    const detailTeam = document.getElementById("detailTeam");
+    const detailReason = document.getElementById("detailReason");
+    const detailRouteName = document.getElementById("detailRouteName");
+    const detailPath = document.getElementById("detailPath");
+    const detailFilterText = document.getElementById("detailFilterText");
+
+    function formatDate(date) {
+      const pad = (value) => String(value).padStart(2, "0");
+      const week = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
+      return {
+        time: [pad(date.getHours()), pad(date.getMinutes()), pad(date.getSeconds())].join(":"),
+        date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} 星期${week}`
+      };
+    }
+
+    function tick() {
+      const now = new Date();
+      const formatted = formatDate(now);
+      clockNode.textContent = formatted.time;
+      dateNode.textContent = formatted.date;
+      updateStamp.textContent = `模拟数据更新时间: ${formatted.date} ${formatted.time}`;
+    }
+
+    function setMode(mode) {
+      if (mode === "drive") {
+        screen.classList.remove("show-mode");
+        screen.classList.add("drive-mode");
+      } else {
+        screen.classList.add("show-mode");
+        screen.classList.remove("drive-mode");
+      }
+    }
+
+    function setActiveRow(row) {
+      riskRows.forEach((item) => item.classList.remove("is-active"));
+      row.classList.add("is-active");
+
+      detailCode.textContent = row.dataset.code || "--";
+      detailProject.textContent = row.dataset.project || "--";
+      detailStep.textContent = row.dataset.step || "--";
+      detailRisk.textContent = row.dataset.risk || "--";
+      detailTeam.textContent = `${row.dataset.team || "--"} / ${row.dataset.delay || "--"}`;
+      detailReason.textContent = row.dataset.reason || "--";
+      detailRouteName.textContent = `进入${row.dataset.route || "目标页面"}`;
+      detailPath.textContent = row.dataset.path || "--";
+      detailFilterText.textContent = `筛选: ${row.dataset.risk || "--"}`;
+    }
+
+    function applyFilter(filter) {
+      let visibleRows = [];
+      riskRows.forEach((row) => {
+        const matched = filter === "all" || row.dataset.risk === filter;
+        row.style.display = matched ? "" : "none";
+        if (matched) visibleRows.push(row);
+      });
+
+      const activeVisible = visibleRows.find((row) => row.classList.contains("is-active"));
+      if (!activeVisible && visibleRows[0]) {
+        setActiveRow(visibleRows[0]);
+      }
+    }
+
+    modeButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        modeButtons.forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        setMode(button.dataset.mode);
+      });
+    });
+
+    filterButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        filterButtons.forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        applyFilter(button.dataset.filter);
+      });
+    });
+
+    riskRows.forEach((row) => {
+      row.addEventListener("click", () => setActiveRow(row));
+    });
+
+    setMode("show");
+    setActiveRow(riskRows[0]);
+    applyFilter("all");
+    tick();
+    window.setInterval(tick, 1000);
+  </script>
+</body>
+</html>
