@@ -35,6 +35,42 @@ from module_admin.service.purchase_approval_hook_service import PurchaseApproval
 
 
 class PurchaseApprovalHookServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_on_approved_updates_unified_request_stage_to_split_group(self):
+        db = SimpleNamespace()
+        request = {'id': 18, 'request_no': 'PR18', 'status': 0}
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_hook_service.PurchaseRequestDao.get_purchase_request_base_by_id',
+                AsyncMock(return_value=request),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_hook_service.UnifiedProcurementFlowService.build_request_flow_fields',
+                return_value={
+                    'current_stage_code': 'split_group',
+                    'stage_snapshot': {'currentStageCode': 'split_group', 'nodes': []},
+                    'abnormal_flag': False,
+                    'abnormal_reason': None,
+                    'abnormal_note': None,
+                },
+            ) as build_flow,
+            patch(
+                'module_admin.service.purchase_approval_hook_service.PurchaseRequestDao.edit_purchase_request_dao',
+                AsyncMock(),
+            ) as edit_request,
+            patch(
+                'module_admin.service.purchase_approval_hook_service.MessageCenterService.create_business_trace',
+                AsyncMock(),
+            ),
+        ):
+            await PurchaseApprovalHookService.on_approved(db, 18, '通过', 7, '李主管')
+
+        build_flow.assert_called_once()
+        update_dict = edit_request.await_args.args[1]
+        self.assertEqual(update_dict['current_stage_code'], 'split_group')
+        self.assertEqual(update_dict['stage_snapshot']['currentStageCode'], 'split_group')
+        self.assertFalse(update_dict['abnormal_flag'])
+
     async def test_on_rejected_keeps_stage_pending_and_sets_rejected_status(self):
         db = SimpleNamespace()
         request = SimpleNamespace(id=18, request_no='PR18', status=0)

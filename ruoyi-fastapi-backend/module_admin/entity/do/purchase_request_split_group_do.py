@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Numeric, SmallInteger, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from config.database import Base
 
@@ -14,6 +15,12 @@ class PurchaseRequestSplitGroup(Base):
     request_id = Column(BigInteger, nullable=False, comment='Purchase request ID')
     request_no = Column(String(100), nullable=True, comment='Purchase request no')
     group_status = Column(String(30), nullable=False, default='pending_supplier_confirm', comment='Group status')
+    current_stage_code = Column(String(32), nullable=True, comment='Unified current stage code')
+    stage_snapshot = Column(JSONB, nullable=True, comment='Unified stage snapshot')
+    abnormal_flag = Column(Boolean, nullable=True, default=False, comment='Whether abnormal')
+    abnormal_reason = Column(String(100), nullable=True, comment='Abnormal reason')
+    abnormal_note = Column(Text, nullable=True, comment='Abnormal note')
+    frozen_flag = Column(Boolean, nullable=True, default=False, comment='Frozen after execution starts')
     supplier_id = Column(BigInteger, nullable=False, comment='Supplier ID')
     supplier_name = Column(String(200), nullable=True, comment='Supplier name')
     mold_id = Column(BigInteger, nullable=False, comment='Mold ID')
