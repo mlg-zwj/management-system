@@ -7,6 +7,7 @@ from module_admin.entity.do.purchase_request_split_group_do import (
     PurchaseRequestSplitGroup,
     PurchaseRequestSplitGroupDetail,
 )
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class PurchaseRequestSplitGroupDao:
@@ -153,11 +154,28 @@ class PurchaseRequestSplitGroupDao:
         now = datetime.now()
         for group in groups:
             request_nos = group.get('request_nos') or []
+            flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
+                group_status='pending_supplier_confirm',
+                has_order=False,
+                has_delivery=False,
+                has_arrival=False,
+                has_inbound=False,
+                abnormal_flag=False,
+                abnormal_reason=None,
+                abnormal_note=None,
+                frozen_flag=False,
+            )
             db_group = PurchaseRequestSplitGroup(
                 group_no=await cls._generate_group_no(db),
                 request_id=int(request_id),
                 request_no=request_nos[0] if request_nos else None,
                 group_status='pending_supplier_confirm',
+                current_stage_code=flow_fields['current_stage_code'],
+                stage_snapshot=flow_fields['stage_snapshot'],
+                abnormal_flag=flow_fields['abnormal_flag'],
+                abnormal_reason=flow_fields['abnormal_reason'],
+                abnormal_note=flow_fields['abnormal_note'],
+                frozen_flag=flow_fields['frozen_flag'],
                 supplier_id=int(group['supplier_id']),
                 supplier_name=group.get('supplier_name'),
                 mold_id=int(group['mold_id']),
@@ -277,6 +295,17 @@ class PurchaseRequestSplitGroupDao:
         order_no: str | None,
         operator_id: int | None = None,
     ) -> None:
+        flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
+            group_status='ordered',
+            has_order=True,
+            has_delivery=False,
+            has_arrival=False,
+            has_inbound=False,
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+            frozen_flag=True,
+        )
         await db.execute(
             update(PurchaseRequestSplitGroup)
             .where(PurchaseRequestSplitGroup.id == int(group_id))
@@ -284,6 +313,9 @@ class PurchaseRequestSplitGroupDao:
                 group_status='ordered',
                 order_id=order_id,
                 order_no=order_no,
+                current_stage_code=flow_fields['current_stage_code'],
+                stage_snapshot=flow_fields['stage_snapshot'],
+                frozen_flag=flow_fields['frozen_flag'],
                 updated_by=operator_id,
                 updated_at=datetime.now(),
             )

@@ -166,6 +166,62 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(enriched[0]['currentStageLabel'], '跟单催货')
         self.assertEqual(enriched[0]['currentStatusLabel'], '跟单中')
 
+    async def test_enrich_purchase_request_rows_prefers_persisted_unified_fields(self):
+        rows = [
+            {
+                'id': 18,
+                'status': 1,
+                'approval_status': 'approved',
+                'current_stage_code': 'split_group',
+                'stage_snapshot': {
+                    'currentStageCode': 'split_group',
+                    'nodes': [
+                        {'code': 'upload_import', 'label': '上传导入', 'completed': True, 'status': 'completed'},
+                        {'code': 'approval_confirm', 'label': '审批确认', 'completed': True, 'status': 'completed'},
+                        {'code': 'split_group', 'label': '拆单分组', 'completed': False, 'status': 'current'},
+                    ],
+                },
+                'abnormal_flag': False,
+                'abnormal_reason': None,
+            }
+        ]
+
+        with (
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_ids',
+                AsyncMock(
+                    return_value=[
+                        SimpleNamespace(
+                            request_id=18,
+                            supplier_confirmed_flag=1,
+                            supplier_name='S02.0080',
+                            material_category='hardware_standard',
+                            procurement_strategy='hardware_standard',
+                        )
+                    ]
+                ),
+            ),
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestService._load_request_execution_snapshot_map',
+                AsyncMock(
+                    return_value={
+                        18: {
+                            'split_group_count': 1,
+                            'purchase_order_count': 1,
+                            'accepted_order_count': 1,
+                            'delivery_count': 0,
+                            'arrival_count': 0,
+                            'inbound_count': 0,
+                        }
+                    }
+                ),
+            ),
+        ):
+            enriched = await PurchaseRequestService._enrich_purchase_request_rows(SimpleNamespace(), rows)
+
+        self.assertEqual(enriched[0]['currentStageCode'], 'split_group')
+        self.assertEqual(enriched[0]['currentStageLabel'], '拆单分组')
+
     async def test_delete_purchase_request_cleans_split_groups(self):
         db = SimpleNamespace(commit=AsyncMock())
         purchase_request = SimpleNamespace(id=48, status=0)

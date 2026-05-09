@@ -14,6 +14,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class PurchaseDecisionService:
@@ -141,6 +142,17 @@ class PurchaseDecisionService:
 
         group_no = str(group.group_no)
         now = datetime.now()
+        flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
+            group_status='decision_confirmed',
+            has_order=False,
+            has_delivery=False,
+            has_arrival=False,
+            has_inbound=False,
+            abnormal_flag=bool(getattr(group, 'abnormal_flag', False)),
+            abnormal_reason=getattr(group, 'abnormal_reason', None),
+            abnormal_note=getattr(group, 'abnormal_note', None),
+            frozen_flag=False,
+        )
         await PurchaseRequestSplitGroupDao.update_group(
             db,
             group_id,
@@ -154,6 +166,12 @@ class PurchaseDecisionService:
                 'pricing_remark': cls._clean_text(payload.pricing_remark),
                 'decision_confirmed_by': operator_id,
                 'decision_confirmed_at': now,
+                'current_stage_code': flow_fields['current_stage_code'],
+                'stage_snapshot': flow_fields['stage_snapshot'],
+                'abnormal_flag': flow_fields['abnormal_flag'],
+                'abnormal_reason': flow_fields['abnormal_reason'],
+                'abnormal_note': flow_fields['abnormal_note'],
+                'frozen_flag': flow_fields['frozen_flag'],
                 'updated_by': operator_id,
                 'updated_at': now,
             },

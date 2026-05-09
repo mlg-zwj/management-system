@@ -211,6 +211,67 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[0]["statusLabel"], "跟单中")
         self.assertEqual(result.rows[0]["purchaseOrderCount"], 1)
 
+    async def test_get_design_order_detail_services_prefers_persisted_stage_snapshot(self):
+        header_row = {
+            "id": 18,
+            "request_no": "PR202605080018",
+            "status": 1,
+            "source_type": "hardware:change_submit",
+            "change_reason_type": "PROCESS_ABNORMAL",
+            "change_reason_sub_type": "machining",
+            "total_amount": 0,
+            "created_at": datetime(2026, 5, 8, 17, 11),
+            "mold_no": "M260013.P3",
+            "detail_count": 1,
+            "split_group_count": 1,
+            "purchase_order_count": 1,
+            "accepted_order_count": 1,
+            "delivery_count": 0,
+            "arrival_count": 0,
+            "inbound_count": 0,
+            "supplier_decision_done": True,
+            "current_stage_code": "split_group",
+            "stage_snapshot": {
+                "currentStageCode": "split_group",
+                "nodes": [
+                    {"code": "upload_import", "label": "上传导入", "status": "completed", "completed": True},
+                    {"code": "approval_confirm", "label": "审批确认", "status": "completed", "completed": True},
+                    {"code": "split_group", "label": "拆单分组", "status": "current", "completed": False},
+                ],
+            },
+            "abnormal_flag": False,
+            "abnormal_reason": None,
+        }
+        detail_rows = [
+            {
+                "id": 101,
+                "material_no": "U1-01",
+                "material_name": "上托板",
+                "material_mark": "45#",
+                "specification": "1400L*1450W*40T",
+                "quantity": 1,
+                "supplier_name": "S02.0080",
+                "ordered_quantity": 1,
+                "arrival_confirmed_quantity": 0,
+                "inbound_quantity": 0,
+                "has_supplier_exception": False,
+            }
+        ]
+
+        with patch.object(
+            DesignOrderService,
+            "_query_design_order_detail_header",
+            AsyncMock(return_value=header_row),
+        ), patch.object(
+            DesignOrderService,
+            "_query_design_order_detail_rows",
+            AsyncMock(return_value=detail_rows),
+        ):
+            result = await DesignOrderService.get_design_order_detail_services(object(), 18)
+
+        self.assertEqual(result["currentStageCode"], "split_group")
+        self.assertEqual(result["currentStageLabel"], "拆单分组")
+
     async def test_get_design_order_detail_services_returns_unified_detail_payload(self):
         header_row = {
             "id": 18,

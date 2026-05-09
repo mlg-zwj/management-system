@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Numeric, SmallInteger, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from config.database import Base
@@ -31,6 +31,11 @@ class PurchaseRequest(Base):
     approval_status = Column(String(32), nullable=True, comment="Approval status")
     approval_comment = Column(Text, nullable=True, comment="Latest approval comment")
     last_approval_time = Column(DateTime, nullable=True, comment="Latest approval action time")
+    current_stage_code = Column(String(32), nullable=True, comment="Unified current stage code")
+    stage_snapshot = Column(JSONB, nullable=True, comment="Unified stage snapshot")
+    abnormal_flag = Column(Boolean, nullable=True, default=False, comment="Whether abnormal")
+    abnormal_reason = Column(String(100), nullable=True, comment="Abnormal reason")
+    abnormal_note = Column(Text, nullable=True, comment="Abnormal note")
     source_system = Column(String(50), nullable=True, comment="Source system")
     source_type = Column(String(50), nullable=True, comment="Source type")
     change_reason_type = Column(String(50), nullable=True, comment="Change reason type")

@@ -22,6 +22,7 @@ from module_admin.entity.vo.workflow_vo import StartProcessModel
 from module_admin.service.design_order_service import DesignOrderService
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 from module_admin.service.workflow_service import WorkflowService
 
 
@@ -256,6 +257,49 @@ class PurchaseRequestService:
         return snapshot_map
 
     @classmethod
+    def _build_request_progress_fields(cls, row: dict, execution_snapshot: dict, summary: dict) -> dict:
+        current_stage_code = row.get('current_stage_code')
+        stage_snapshot = row.get('stage_snapshot')
+        if current_stage_code and stage_snapshot:
+            nodes = list(stage_snapshot.get('nodes', [])) if isinstance(stage_snapshot, dict) else []
+            current_stage_label = next(
+                (
+                    str(node.get('label'))
+                    for node in nodes
+                    if str(node.get('code') or '').strip() == str(current_stage_code).strip()
+                ),
+                UnifiedProcurementFlowService.stage_label(current_stage_code) or str(current_stage_code),
+            )
+            return {
+                'currentStageCode': current_stage_code,
+                'currentStageLabel': current_stage_label,
+                'currentStatusLabel': current_stage_label,
+            }
+
+        progress_payload = DesignOrderService._build_stage_progress_payload(
+            request_status=row.get('status'),
+            split_group_count=execution_snapshot.get('split_group_count'),
+            supplier_decision_done=summary.get('decisionStatus') == 'confirmed',
+            purchase_order_count=execution_snapshot.get('purchase_order_count'),
+            accepted_order_count=execution_snapshot.get('accepted_order_count'),
+            delivery_count=execution_snapshot.get('delivery_count'),
+            arrival_count=execution_snapshot.get('arrival_count'),
+            inbound_count=execution_snapshot.get('inbound_count'),
+        )
+        return {
+            'currentStageCode': progress_payload.get('currentStageCode'),
+            'currentStageLabel': progress_payload.get('currentStageLabel'),
+            'currentStatusLabel': DesignOrderService._build_order_status_label(
+                request_status=row.get('status'),
+                purchase_order_count=execution_snapshot.get('purchase_order_count'),
+                accepted_order_count=execution_snapshot.get('accepted_order_count'),
+                delivery_count=execution_snapshot.get('delivery_count'),
+                arrival_count=execution_snapshot.get('arrival_count'),
+                inbound_count=execution_snapshot.get('inbound_count'),
+            ),
+        }
+
+    @classmethod
     async def _enrich_purchase_request_rows(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
         request_ids = [int(item.get('id')) for item in rows if item.get('id') is not None]
         detail_map: dict[int, list] = {request_id: [] for request_id in request_ids}
@@ -282,30 +326,14 @@ class PurchaseRequestService:
                     'inbound_count': 0,
                 },
             )
-            progress_payload = DesignOrderService._build_stage_progress_payload(
-                request_status=row.get('status'),
-                split_group_count=execution_snapshot.get('split_group_count'),
-                supplier_decision_done=summary.get('decisionStatus') == 'confirmed',
-                purchase_order_count=execution_snapshot.get('purchase_order_count'),
-                accepted_order_count=execution_snapshot.get('accepted_order_count'),
-                delivery_count=execution_snapshot.get('delivery_count'),
-                arrival_count=execution_snapshot.get('arrival_count'),
-                inbound_count=execution_snapshot.get('inbound_count'),
-            )
+            progress_payload = cls._build_request_progress_fields(row, execution_snapshot, summary)
             enriched_rows.append(
                 {
                     **row,
                     **summary,
                     'currentStageCode': progress_payload.get('currentStageCode'),
                     'currentStageLabel': progress_payload.get('currentStageLabel'),
-                    'currentStatusLabel': DesignOrderService._build_order_status_label(
-                        request_status=row.get('status'),
-                        purchase_order_count=execution_snapshot.get('purchase_order_count'),
-                        accepted_order_count=execution_snapshot.get('accepted_order_count'),
-                        delivery_count=execution_snapshot.get('delivery_count'),
-                        arrival_count=execution_snapshot.get('arrival_count'),
-                        inbound_count=execution_snapshot.get('inbound_count'),
-                    ),
+                    'currentStatusLabel': progress_payload.get('currentStatusLabel'),
                 }
             )
         return enriched_rows
