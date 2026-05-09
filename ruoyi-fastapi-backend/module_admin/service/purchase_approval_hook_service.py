@@ -2,6 +2,7 @@ from datetime import datetime
 
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class PurchaseApprovalHookService:
@@ -25,6 +26,20 @@ class PurchaseApprovalHookService:
             raise ValueError('采购申请不存在')
 
         now = datetime.now()
+        flow_fields = UnifiedProcurementFlowService.build_request_flow_fields(
+            request_status=1,
+            approval_status='approved',
+            split_group_count=0,
+            supplier_decision_done=False,
+            purchase_order_count=0,
+            accepted_order_count=0,
+            delivery_count=0,
+            arrival_count=0,
+            inbound_count=0,
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+        )
         await PurchaseRequestDao.edit_purchase_request_dao(
             db,
             {
@@ -36,6 +51,11 @@ class PurchaseApprovalHookService:
                 'approval_name': operator_name,
                 'approval_time': now,
                 'last_approval_time': now,
+                'current_stage_code': flow_fields['current_stage_code'],
+                'stage_snapshot': flow_fields['stage_snapshot'],
+                'abnormal_flag': flow_fields['abnormal_flag'],
+                'abnormal_reason': flow_fields['abnormal_reason'],
+                'abnormal_note': flow_fields['abnormal_note'],
             },
         )
         await MessageCenterService.create_business_trace(
@@ -68,6 +88,20 @@ class PurchaseApprovalHookService:
             raise ValueError('采购申请不存在')
 
         now = datetime.now()
+        flow_fields = UnifiedProcurementFlowService.build_request_flow_fields(
+            request_status=0,
+            approval_status='rejected',
+            split_group_count=0,
+            supplier_decision_done=False,
+            purchase_order_count=0,
+            accepted_order_count=0,
+            delivery_count=0,
+            arrival_count=0,
+            inbound_count=0,
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+        )
         await PurchaseRequestDao.edit_purchase_request_dao(
             db,
             {
@@ -79,6 +113,11 @@ class PurchaseApprovalHookService:
                 'approval_name': operator_name,
                 'approval_time': now,
                 'last_approval_time': now,
+                'current_stage_code': flow_fields['current_stage_code'],
+                'stage_snapshot': flow_fields['stage_snapshot'],
+                'abnormal_flag': flow_fields['abnormal_flag'],
+                'abnormal_reason': flow_fields['abnormal_reason'],
+                'abnormal_note': flow_fields['abnormal_note'],
             },
         )
         await MessageCenterService.create_business_trace(

@@ -38,6 +38,10 @@ class PurchaseDecisionRowModel(BaseModel):
     final_confirmed_price: float | None = Field(default=None, description='Final confirmed price')
     group_status: str = Field(description='Group status')
     decision_status_label: str = Field(description='Decision status label')
+    current_stage_code: str | None = Field(default=None, description='Unified current stage code')
+    abnormal_flag: bool = Field(default=False, description='Whether abnormal')
+    abnormal_reason: str | None = Field(default=None, description='Abnormal reason')
+    frozen_flag: bool = Field(default=False, description='Whether group is frozen')
 
 
 class PurchaseDecisionDetailItemModel(BaseModel):
@@ -73,6 +77,10 @@ class PurchaseDecisionDetailModel(BaseModel):
     pricing_remark: str | None = Field(default=None, description='Pricing remark')
     group_status: str = Field(description='Group status')
     decision_status_label: str = Field(description='Decision status label')
+    current_stage_code: str | None = Field(default=None, description='Unified current stage code')
+    abnormal_flag: bool = Field(default=False, description='Whether abnormal')
+    abnormal_reason: str | None = Field(default=None, description='Abnormal reason')
+    frozen_flag: bool = Field(default=False, description='Whether group is frozen')
     order_no: str | None = Field(default=None, description='Generated order no')
     details: list[PurchaseDecisionDetailItemModel] = Field(default_factory=list, description='Grouped details')
 
