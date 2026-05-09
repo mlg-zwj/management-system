@@ -11,6 +11,17 @@ from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 
 
 class PurchaseStatusRegistryTestCase(unittest.TestCase):
+    def test_phase1_status_constants_are_canonical(self):
+        self.assertEqual(PurchaseStatusRegistry.REQUEST_STATUS_PENDING, 0)
+        self.assertEqual(PurchaseStatusRegistry.REQUEST_STATUS_APPROVED, 1)
+        self.assertEqual(PurchaseStatusRegistry.REQUEST_STATUS_PURCHASING, 2)
+        self.assertEqual(PurchaseStatusRegistry.REQUEST_STATUS_FINISHED, 3)
+        self.assertEqual(PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED, 4)
+
+        self.assertEqual(PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM, 'pending_supplier_confirm')
+        self.assertEqual(PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED, 'decision_confirmed')
+        self.assertEqual(PurchaseStatusRegistry.GROUP_STATUS_ORDERED, 'ordered')
+
     def test_request_status_labels_match_phase1_baseline(self):
         self.assertEqual(PurchaseStatusRegistry.label_request_status(0), '待审批')
         self.assertEqual(PurchaseStatusRegistry.label_request_status(1), '已审批')

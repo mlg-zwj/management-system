@@ -59,10 +59,6 @@ class PurchaseRequestSupplierMatchServiceTestCase(unittest.IsolatedAsyncioTestCa
 
         with (
             patch(
-                'module_admin.service.purchase_request_supplier_match_service.PurchaseRequestSupplierCandidateDao.ensure_schema',
-                AsyncMock(),
-            ) as ensure_schema,
-            patch(
                 'module_admin.service.purchase_request_supplier_match_service.PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id',
                 AsyncMock(return_value=[detail]),
             ),
@@ -82,7 +78,6 @@ class PurchaseRequestSupplierMatchServiceTestCase(unittest.IsolatedAsyncioTestCa
             result = await PurchaseRequestSupplierMatchService.match_request_services(db, request_id=1001)
 
         self.assertEqual(result.request_id, 1001)
-        ensure_schema.assert_not_awaited()
 
 
 if __name__ == '__main__':

@@ -22,6 +22,7 @@ from module_admin.entity.vo.workflow_vo import StartProcessModel
 from module_admin.service.design_order_service import DesignOrderService
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 from module_admin.service.workflow_service import WorkflowService
 
@@ -104,7 +105,7 @@ class PurchaseRequestService:
                     final_supplier_values.append(supplier_name)
 
         request_status = int(request_row.get('status') or 0)
-        if request_status == 4:
+        if request_status == PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED:
             decision_status = 'cancelled'
         elif detail_count == 0 or confirmed_detail_count == 0:
             decision_status = 'pending'
@@ -356,7 +357,7 @@ class PurchaseRequestService:
         if not purchase_request.request_no:
             purchase_request.request_no = await cls.generate_request_no(db)
         if purchase_request.status is None:
-            purchase_request.status = 0
+            purchase_request.status = PurchaseStatusRegistry.REQUEST_STATUS_PENDING
         db_purchase_request = await PurchaseRequestDao.add_purchase_request_dao(db, purchase_request)
         purchase_request_id = db_purchase_request.id
         operator_name = purchase_request.applicant_name or str(purchase_request.created_by or '系统')
@@ -533,7 +534,10 @@ class PurchaseRequestService:
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, purchase_request_id)
         if not purchase_request:
             raise ValueError('采购申请不存在')
-        if purchase_request.status not in [0, 1]:
+        if purchase_request.status not in [
+            PurchaseStatusRegistry.REQUEST_STATUS_PENDING,
+            PurchaseStatusRegistry.REQUEST_STATUS_APPROVED,
+        ]:
             raise ValueError('只有待审批或已审批状态的采购申请才能取消')
         update_dict = {
             'id': purchase_request_id,
@@ -570,20 +574,23 @@ class PurchaseRequestService:
                 continue
 
             current_status = int(purchase_request.status or 0)
-            if current_status in (0, 4):
+            if current_status in (
+                PurchaseStatusRegistry.REQUEST_STATUS_PENDING,
+                PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED,
+            ):
                 continue
 
             detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
             if not detail_list:
-                next_status = 1
+                next_status = PurchaseStatusRegistry.REQUEST_STATUS_APPROVED
             else:
                 detail_statuses = [int(detail.status or 0) for detail in detail_list]
-                if detail_statuses and all(status >= 4 for status in detail_statuses):
-                    next_status = 3
+                if detail_statuses and all(status >= PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED for status in detail_statuses):
+                    next_status = PurchaseStatusRegistry.REQUEST_STATUS_FINISHED
                 elif any(status > 0 for status in detail_statuses):
-                    next_status = 2
+                    next_status = PurchaseStatusRegistry.REQUEST_STATUS_PURCHASING
                 else:
-                    next_status = 1
+                    next_status = PurchaseStatusRegistry.REQUEST_STATUS_APPROVED
 
             if current_status != next_status:
                 await PurchaseRequestDao.edit_purchase_request_dao(

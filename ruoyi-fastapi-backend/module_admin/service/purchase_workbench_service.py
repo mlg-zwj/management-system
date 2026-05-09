@@ -375,11 +375,11 @@ class PurchaseWorkbenchService:
         normalized = int(status or 0)
         label = PurchaseStatusRegistry.label_request_status(normalized)
         mapping = {
-            0: 'warning',
-            1: 'primary',
-            2: 'primary',
-            3: 'success',
-            4: 'info',
+            PurchaseStatusRegistry.REQUEST_STATUS_PENDING: 'warning',
+            PurchaseStatusRegistry.REQUEST_STATUS_APPROVED: 'primary',
+            PurchaseStatusRegistry.REQUEST_STATUS_PURCHASING: 'primary',
+            PurchaseStatusRegistry.REQUEST_STATUS_FINISHED: 'success',
+            PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED: 'info',
         }
         return label, mapping.get(normalized, 'info')
 
@@ -388,11 +388,11 @@ class PurchaseWorkbenchService:
         normalized = int(status or 0)
         label = PurchaseStatusRegistry.label_order_status(normalized)
         mapping = {
-            0: 'warning',
-            1: 'primary',
-            2: 'primary',
-            3: 'success',
-            4: 'info',
+            PurchaseStatusRegistry.ORDER_STATUS_PENDING: 'warning',
+            PurchaseStatusRegistry.ORDER_STATUS_CONFIRMED: 'primary',
+            PurchaseStatusRegistry.ORDER_STATUS_PARTIAL_INBOUND: 'primary',
+            PurchaseStatusRegistry.ORDER_STATUS_FINISHED: 'success',
+            PurchaseStatusRegistry.ORDER_STATUS_CANCELLED: 'info',
         }
         return label, mapping.get(normalized, 'info')
 
@@ -401,10 +401,10 @@ class PurchaseWorkbenchService:
         normalized = str(status or '').strip()
         label = PurchaseStatusRegistry.label_delivery_status(normalized)
         mapping = {
-            'shipping': 'warning',
-            'partial_received': 'primary',
-            'received': 'success',
-            'cancelled': 'info',
+            PurchaseStatusRegistry.DELIVERY_STATUS_SHIPPING: 'warning',
+            PurchaseStatusRegistry.DELIVERY_STATUS_PARTIAL_RECEIVED: 'primary',
+            PurchaseStatusRegistry.DELIVERY_STATUS_RECEIVED: 'success',
+            PurchaseStatusRegistry.DELIVERY_STATUS_CANCELLED: 'info',
         }
         return label, mapping.get(normalized, 'info')
 
@@ -413,9 +413,9 @@ class PurchaseWorkbenchService:
         normalized = int(status or 0)
         label = PurchaseStatusRegistry.label_inbound_status(normalized)
         mapping = {
-            0: 'warning',
-            1: 'success',
-            2: 'info',
+            PurchaseStatusRegistry.INBOUND_STATUS_PENDING: 'warning',
+            PurchaseStatusRegistry.INBOUND_STATUS_FINISHED: 'success',
+            PurchaseStatusRegistry.INBOUND_STATUS_CANCELLED: 'info',
         }
         return label, mapping.get(normalized, 'info')
 
@@ -425,16 +425,19 @@ class PurchaseWorkbenchService:
         if not request_rows:
             return cls._build_overview_node('request', '未开始', 'info', 0)
         statuses = [int(row.get('request_status') or 0) for row in request_rows.values()]
-        if 0 in statuses:
+        if PurchaseStatusRegistry.REQUEST_STATUS_PENDING in statuses:
             label, type_ = ('待审批', 'warning')
-        elif 2 in statuses:
+        elif PurchaseStatusRegistry.REQUEST_STATUS_PURCHASING in statuses:
             label, type_ = ('采购中', 'primary')
-        elif 1 in statuses:
+        elif PurchaseStatusRegistry.REQUEST_STATUS_APPROVED in statuses:
             label, type_ = ('已审批', 'primary')
-        elif all(status == 3 for status in statuses):
+        elif all(status == PurchaseStatusRegistry.REQUEST_STATUS_FINISHED for status in statuses):
             label, type_ = ('已完成', 'success')
         else:
-            label, type_ = (PurchaseStatusRegistry.label_request_status(4), 'info')
+            label, type_ = (
+                PurchaseStatusRegistry.label_request_status(PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED),
+                'info',
+            )
         return cls._build_overview_node('request', label, type_, len(request_rows))
 
     @classmethod
@@ -443,7 +446,8 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            and float(row.get('remaining_quantity') or 0) > 0
         ]
         ready_request_count = len({int(row['request_id']) for row in ready_rows if row.get('request_id') is not None})
         order_count = len({int(row['order_id']) for row in order_rows if row.get('order_id') is not None})
@@ -462,7 +466,13 @@ class PurchaseWorkbenchService:
         if not request_rows:
             return cls._build_overview_node('decision', '未开始', 'info', 0)
         total = len(request_rows)
-        confirmed = len([row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) == 1])
+        confirmed = len(
+            [
+                row
+                for row in request_rows
+                if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            ]
+        )
         if confirmed == 0:
             return cls._build_overview_node('decision', '待决策', 'warning', total)
         if confirmed < total:
@@ -471,7 +481,11 @@ class PurchaseWorkbenchService:
 
     @classmethod
     def _build_pricing_node(cls, request_rows: list[dict]) -> PurchaseWorkbenchOverviewNodeModel:
-        confirmed_rows = [row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) == 1]
+        confirmed_rows = [
+            row
+            for row in request_rows
+            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+        ]
         if not confirmed_rows:
             return cls._build_overview_node('pricing', '未开始', 'info', 0)
         priced = len([row for row in confirmed_rows if cls._clean_text(row.get('final_price_source'))])
@@ -486,11 +500,11 @@ class PurchaseWorkbenchService:
         if not order_rows:
             return cls._build_overview_node('order', '未生成', 'info', 0)
         statuses = {int(row.get('status') or 0) for row in order_rows}
-        if statuses == {3}:
+        if statuses == {PurchaseStatusRegistry.ORDER_STATUS_FINISHED}:
             return cls._build_overview_node('order', '已完成', 'success', len(order_rows))
-        if statuses == {4}:
+        if statuses == {PurchaseStatusRegistry.ORDER_STATUS_CANCELLED}:
             return cls._build_overview_node('order', '已取消', 'info', len(order_rows))
-        if 2 in statuses:
+        if PurchaseStatusRegistry.ORDER_STATUS_PARTIAL_INBOUND in statuses:
             return cls._build_overview_node('order', '部分执行', 'primary', len(order_rows))
         return cls._build_overview_node('order', '已生成', 'primary', len(order_rows))
 
@@ -511,9 +525,9 @@ class PurchaseWorkbenchService:
         if not delivery_rows:
             return cls._build_overview_node('arrival', '未开始', 'info', 0)
         statuses = {str(row.get('status') or '') for row in delivery_rows}
-        if statuses == {'received'}:
+        if statuses == {PurchaseStatusRegistry.DELIVERY_STATUS_RECEIVED}:
             return cls._build_overview_node('arrival', '已到货', 'success', len(delivery_rows))
-        if 'partial_received' in statuses:
+        if PurchaseStatusRegistry.DELIVERY_STATUS_PARTIAL_RECEIVED in statuses:
             return cls._build_overview_node('arrival', '部分到货', 'primary', len(delivery_rows))
         return cls._build_overview_node('arrival', '待到货', 'warning', len(delivery_rows))
 
@@ -525,7 +539,7 @@ class PurchaseWorkbenchService:
                 return cls._build_overview_node('inbound', '未入库', 'warning', 0)
             return cls._build_overview_node('inbound', '未开始', 'info', 0)
         statuses = {int(row.get('status') or 0) for row in inbound_rows}
-        if statuses == {1}:
+        if statuses == {PurchaseStatusRegistry.INBOUND_STATUS_FINISHED}:
             return cls._build_overview_node('inbound', '已入库', 'success', inbound_count)
         if 0 in statuses:
             return cls._build_overview_node('inbound', '待入库', 'warning', inbound_count)
@@ -706,7 +720,8 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            and float(row.get('remaining_quantity') or 0) > 0
         ]
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
@@ -730,7 +745,8 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            and float(row.get('remaining_quantity') or 0) > 0
         ]
         grouped_rows: dict[int, list[dict]] = {}
         for row in ready_rows:
@@ -880,7 +896,11 @@ class PurchaseWorkbenchService:
             order_rows = [row for row in await cls._load_order_overview_rows(db) if int(row.get('mold_id') or 0) == mold_id]
             request_map = {}
             for row in request_rows:
-                if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0:
+                if (
+                    int(row.get('supplier_confirmed_flag') or 0)
+                    == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+                    and float(row.get('remaining_quantity') or 0) > 0
+                ):
                     request_map.setdefault(int(row['request_id']), []).append(row)
             items = []
             for request_id, rows in request_map.items():
@@ -901,7 +921,10 @@ class PurchaseWorkbenchService:
                 cls._build_overview_history_item(
                     item_id=f"decision-{row.get('detail_id')}",
                     record_no=row.get('request_no') or f"明细#{row.get('detail_id')}",
-                    status_label='已确认' if int(row.get('supplier_confirmed_flag') or 0) == 1 else '待决策',
+                    status_label=
+                    '已确认'
+                    if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+                    else '待决策',
                     event_time=row.get('approval_time') or row.get('expected_date'),
                     summary=row.get('material_name') or row.get('material_no'),
                     path='/purchase/request',
@@ -922,7 +945,7 @@ class PurchaseWorkbenchService:
                     query={'focus': 'pricing', 'requestId': str(row.get('request_id') or '')},
                 )
                 for row in request_rows
-                if int(row.get('supplier_confirmed_flag') or 0) == 1
+                if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
             ]
             node = cls._build_pricing_node(request_rows)
         elif node_code == 'delivery':
@@ -1025,7 +1048,8 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            and float(row.get('remaining_quantity') or 0) > 0
         ]
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
@@ -1067,7 +1091,12 @@ class PurchaseWorkbenchService:
                 )
                 .where(
                     PurchaseSupplierDelivery.is_deleted == 0,
-                    PurchaseSupplierDelivery.status.in_(('shipping', 'partial_received')),
+                    PurchaseSupplierDelivery.status.in_(
+                        (
+                            PurchaseStatusRegistry.DELIVERY_STATUS_SHIPPING,
+                            PurchaseStatusRegistry.DELIVERY_STATUS_PARTIAL_RECEIVED,
+                        )
+                    ),
                 )
                 .order_by(
                     PurchaseSupplierDelivery.expected_arrival_time.asc().nullslast(),
@@ -1160,10 +1189,16 @@ class PurchaseWorkbenchService:
         request_rows = cls._decorate_request_rows(detail_rows, ordered_quantity_map)
 
         pending_decision_rows = [
-            row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) != 1 and row.get('remaining_quantity', 0) > 0
+            row
+            for row in request_rows
+            if int(row.get('supplier_confirmed_flag') or 0) != PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            and row.get('remaining_quantity', 0) > 0
         ]
         ready_split_rows = [
-            row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) == 1 and row.get('remaining_quantity', 0) > 0
+            row
+            for row in request_rows
+            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            and row.get('remaining_quantity', 0) > 0
         ]
         pending_pricing_rows = [
             row

@@ -81,10 +81,6 @@ class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierArrivalConfirmDao.ensure_schema',
-                AsyncMock(),
-            ) as ensure_schema,
-            patch(
                 'module_admin.service.purchase_arrival_confirm_service.PageUtil.paginate',
                 AsyncMock(return_value=SimpleNamespace(rows=[])),
             ),
@@ -98,8 +94,6 @@ class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 SimpleNamespace(delivery_no=None, partner_id=None, arrival_status=None, page_num=1, page_size=10),
                 is_page=True,
             )
-
-        ensure_schema.assert_not_awaited()
 
     async def test_arrival_detail_exposes_logistics_and_exception_summary(self):
         db = SimpleNamespace()
@@ -122,10 +116,6 @@ class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         with (
-            patch(
-                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierArrivalConfirmDao.ensure_schema',
-                AsyncMock(return_value=None),
-            ),
             patch(
                 'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierDeliveryService.get_delivery_detail_services',
                 AsyncMock(return_value=delivery),
@@ -162,10 +152,6 @@ class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         with (
-            patch(
-                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierArrivalConfirmDao.ensure_schema',
-                AsyncMock(return_value=None),
-            ),
             patch(
                 'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierArrivalConfirmDao.generate_arrival_confirm_no',
                 AsyncMock(return_value='PAC202604290001'),

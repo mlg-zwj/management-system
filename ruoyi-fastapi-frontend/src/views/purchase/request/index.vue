@@ -14,7 +14,7 @@
         <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 150px">
           <el-option label="待审批" :value="0" />
           <el-option label="已审批" :value="1" />
-          <el-option label="已下单" :value="2" />
+          <el-option label="采购中" :value="2" />
           <el-option label="已完成" :value="3" />
           <el-option label="已取消" :value="4" />
         </el-select>
@@ -89,22 +89,22 @@
       </el-table-column>
       <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
         <template #default="scope">
-          <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
+          <el-tooltip content="修改" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
           <el-tooltip content="删除" placement="top" v-if="canDeleteRequest(scope.row)">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:request:remove']"></el-button>
           </el-tooltip>
-          <el-tooltip content="去采购审批" placement="top" v-if="scope.row.status === 0">
+          <el-tooltip content="去采购审批" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING">
             <el-button link type="success" icon="Check" @click="handleApprove(scope.row)" v-hasPermi="['purchase:request:approve']"></el-button>
           </el-tooltip>
-          <el-tooltip content="取消" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1">
+          <el-tooltip content="取消" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING || scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED">
             <el-button link type="info" icon="Close" @click="handleCancel(scope.row)" v-hasPermi="['purchase:request:cancel']"></el-button>
           </el-tooltip>
-          <el-tooltip content="进入拆单分组" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
+          <el-tooltip content="进入拆单分组" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED || scope.row.status === PURCHASE_REQUEST_STATUS.PURCHASING">
             <el-button link type="warning" icon="Connection" @click="handleOpenSplitWorkbench(scope.row)" v-hasPermi="['purchase:workbench:list']"></el-button>
           </el-tooltip>
-          <el-tooltip :content="getRequestNextActionLabel(scope.row)" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
+          <el-tooltip :content="getRequestNextActionLabel(scope.row)" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING || scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED || scope.row.status === PURCHASE_REQUEST_STATUS.PURCHASING">
             <el-button link type="info" icon="Connection" @click="handleAdvanceRequest(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
         </template>
@@ -554,6 +554,7 @@ import { getMold } from "@/api/system/mold";
 import { listPart } from "@/api/system/part";
 import { listMaterialSupplierOptions } from "@/api/master/material";
 import { listMaterialRequirementByMold } from "@/api/system/materialRequirement";
+import { PURCHASE_REQUEST_STATUS, requestStageTagType } from "@/utils/purchaseFlow";
 import { parseTime } from "@/utils/ruoyi";
 import { mergeMaterialDemandRows } from "@/utils/materialDemand";
 import { ref, reactive, toRefs, computed, getCurrentInstance, nextTick, onMounted } from 'vue';
@@ -702,20 +703,7 @@ function normalizeRequestRow(row = {}) {
 }
 
 function requestStatusTagType(row = {}) {
-  const statusLabel = String(row?.currentStatusLabel || row?.currentStageLabel || "").trim();
-  if (statusLabel === "已取消") {
-    return "danger";
-  }
-  if (["完工入库", "已入库"].includes(statusLabel)) {
-    return "success";
-  }
-  if (["跟单中", "跟单催货"].includes(statusLabel)) {
-    return "warning";
-  }
-  if (["发货物流", "收货验收", "已下单"].includes(statusLabel)) {
-    return "primary";
-  }
-  return "info";
+  return requestStageTagType(row);
 }
 
 function getRequestTypeLabel(requestType) {
