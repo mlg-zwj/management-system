@@ -32,21 +32,27 @@ class PurchaseDecisionService:
 
     @classmethod
     def _build_status_label(cls, group) -> str:
-        status = cls._clean_text(getattr(group, 'group_status', None)) or 'pending_supplier_confirm'
+        status = (
+            cls._clean_text(getattr(group, 'group_status', None))
+            or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+        )
         label = PurchaseStatusRegistry.label_split_group_status(status)
         return label if label != status else '待决策'
 
     @classmethod
     def _normalize_group_status(cls, group) -> str:
-        status = cls._clean_text(getattr(group, 'group_status', None)) or 'pending_supplier_confirm'
-        if status == 'ordered':
+        status = (
+            cls._clean_text(getattr(group, 'group_status', None))
+            or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+        )
+        if status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED:
             return status
         if getattr(group, 'final_confirmed_price', None) is not None and getattr(group, 'delivery_date', None):
-            return 'decision_confirmed'
+            return PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
         if getattr(group, 'delivery_date', None):
-            return 'pending_pricing_confirm'
+            return PurchaseStatusRegistry.GROUP_STATUS_PENDING_PRICING_CONFIRM
         if getattr(group, 'supplier_id', None):
-            return 'pending_delivery_confirm'
+            return PurchaseStatusRegistry.GROUP_STATUS_PENDING_DELIVERY_CONFIRM
         return status
 
     @classmethod
@@ -135,7 +141,7 @@ class PurchaseDecisionService:
         group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
-        if cls._clean_text(getattr(group, 'group_status', None)) == 'ordered':
+        if cls._clean_text(getattr(group, 'group_status', None)) == PurchaseStatusRegistry.GROUP_STATUS_ORDERED:
             raise ValueError('已生成采购订单的分组不支持再次确认决策')
         if getattr(group, 'supplier_id', None) is None:
             raise ValueError('当前拆单组缺少供应商，不能确认决策')
@@ -143,7 +149,7 @@ class PurchaseDecisionService:
         group_no = str(group.group_no)
         now = datetime.now()
         flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
-            group_status='decision_confirmed',
+            group_status=PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
             has_order=False,
             has_delivery=False,
             has_arrival=False,
@@ -157,7 +163,7 @@ class PurchaseDecisionService:
             db,
             group_id,
             {
-                'group_status': 'decision_confirmed',
+                'group_status': PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
                 'delivery_region': payload.delivery_region,
                 'delivery_date': payload.delivery_date,
                 'pricing_mode': payload.pricing_mode,
@@ -180,7 +186,7 @@ class PurchaseDecisionService:
         return PurchaseDecisionConfirmResultModel(
             group_id=int(group_id),
             group_no=group_no,
-            group_status='decision_confirmed',
+            group_status=PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
             decision_confirmed_at=now,
         )
 
@@ -197,7 +203,7 @@ class PurchaseDecisionService:
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
         normalized_status = cls._normalize_group_status(group)
-        if normalized_status != 'decision_confirmed':
+        if normalized_status != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
             raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')
 
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(group.request_id))

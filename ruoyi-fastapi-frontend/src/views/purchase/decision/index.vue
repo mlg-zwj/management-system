@@ -37,7 +37,7 @@
         <el-table-column label="操作" fixed="right" width="240">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDecisionDrawer(row)">决策处理</el-button>
-            <el-button link type="primary" :disabled="row.groupStatus !== 'decision_confirmed'" @click="createOrder(row)">
+            <el-button link type="primary" :disabled="!isDecisionConfirmed(row.groupStatus)" @click="createOrder(row)">
               生成采购订单
             </el-button>
           </template>
@@ -138,7 +138,7 @@
 
           <section class="drawer-actions">
             <el-button type="primary" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
-            <el-button :disabled="detail.groupStatus !== 'decision_confirmed'" :loading="creatingOrder" @click="createOrder(detail)">
+            <el-button :disabled="!isDecisionConfirmed(detail.groupStatus)" :loading="creatingOrder" @click="createOrder(detail)">
               生成采购订单
             </el-button>
           </section>
@@ -152,6 +152,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import { PURCHASE_GROUP_STATUS, decisionGroupTagType, isDecisionConfirmed } from "@/utils/purchaseFlow";
 import { parseTime } from "@/utils/ruoyi";
 import {
   createPurchaseDecisionOrder,
@@ -200,7 +201,7 @@ function normalizeRow(item = {}) {
     deliveryDate: item.deliveryDate ?? item.delivery_date ?? "",
     pricingMode: item.pricingMode ?? item.pricing_mode ?? "",
     finalConfirmedPrice: item.finalConfirmedPrice ?? item.final_confirmed_price,
-    groupStatus: item.groupStatus ?? item.group_status ?? "pending_supplier_confirm",
+    groupStatus: item.groupStatus ?? item.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: item.decisionStatusLabel ?? item.decision_status_label ?? "待决策",
   };
 }
@@ -224,7 +225,7 @@ function normalizeDetail(source = {}) {
     suggestedPrice: source.suggestedPrice ?? source.suggested_price,
     finalConfirmedPrice: source.finalConfirmedPrice ?? source.final_confirmed_price,
     pricingRemark: source.pricingRemark ?? source.pricing_remark ?? "",
-    groupStatus: source.groupStatus ?? source.group_status ?? "pending_supplier_confirm",
+    groupStatus: source.groupStatus ?? source.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: source.decisionStatusLabel ?? source.decision_status_label ?? "待决策",
     orderNo: source.orderNo ?? source.order_no ?? "",
     details: (source.details || []).map(item => ({
@@ -241,14 +242,7 @@ function normalizeDetail(source = {}) {
 const drawerTitle = computed(() => activeRow.value?.groupNo ? `采购决策 · ${activeRow.value.groupNo}` : "采购决策");
 
 function decisionTagType(status) {
-  const map = {
-    pending_supplier_confirm: "warning",
-    pending_delivery_confirm: "warning",
-    pending_pricing_confirm: "warning",
-    decision_confirmed: "success",
-    ordered: "info",
-  };
-  return map[status] || "info";
+  return decisionGroupTagType(status);
 }
 
 function receiveModeLabel(receiveMode) {

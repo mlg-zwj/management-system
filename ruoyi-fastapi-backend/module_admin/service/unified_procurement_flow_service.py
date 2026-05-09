@@ -1,3 +1,6 @@
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
+
+
 class UnifiedProcurementFlowService:
     STAGES = [
         ('upload_import', '上传导入'),
@@ -61,7 +64,7 @@ class UnifiedProcurementFlowService:
         abnormal_note: str | None,
     ) -> dict:
         completed_codes = {'upload_import'}
-        if approval_status == 'approved' or int(request_status or 0) >= 1:
+        if approval_status == 'approved' or int(request_status or 0) >= PurchaseStatusRegistry.REQUEST_STATUS_APPROVED:
             completed_codes.add('approval_confirm')
         if int(split_group_count or 0) > 0:
             completed_codes.add('split_group')
@@ -108,14 +111,17 @@ class UnifiedProcurementFlowService:
     ) -> dict:
         normalized_status = str(group_status or '').strip()
         completed_codes = {'upload_import', 'approval_confirm', 'split_group'}
-        if normalized_status in {'decision_confirmed', 'ordered'} or has_order:
+        if normalized_status in {
+            PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
+            PurchaseStatusRegistry.GROUP_STATUS_ORDERED,
+        } or has_order:
             completed_codes.add('supplier_decision')
-        if normalized_status == 'ordered' or has_order:
+        if normalized_status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED or has_order:
             completed_codes.add('place_order')
         if has_delivery or has_arrival or has_inbound:
             completed_codes.add('follow_up')
             completed_codes.add('shipping_logistics')
-        elif normalized_status == 'ordered' or has_order:
+        elif normalized_status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED or has_order:
             completed_codes.add('follow_up')
         if has_arrival or has_inbound:
             completed_codes.add('receiving_inspection')

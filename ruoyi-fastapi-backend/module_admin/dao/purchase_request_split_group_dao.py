@@ -1,12 +1,13 @@
 from datetime import datetime
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.purchase_request_split_group_do import (
     PurchaseRequestSplitGroup,
     PurchaseRequestSplitGroupDetail,
 )
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
@@ -17,93 +18,6 @@ class PurchaseRequestSplitGroupDao:
             'id': int(group.id),
             'group_no': str(group.group_no),
         }
-
-    @classmethod
-    async def ensure_schema(cls, db: AsyncSession) -> None:
-        await db.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS purchase_request_split_group (
-                    id BIGSERIAL PRIMARY KEY,
-                    group_no VARCHAR(40) NOT NULL,
-                    request_id BIGINT NOT NULL,
-                    request_no VARCHAR(100),
-                    group_status VARCHAR(30) NOT NULL DEFAULT 'pending_supplier_confirm',
-                    supplier_id BIGINT NOT NULL,
-                    supplier_name VARCHAR(200),
-                    mold_id BIGINT NOT NULL,
-                    mold_no VARCHAR(100),
-                    receive_mode VARCHAR(50) DEFAULT 'company_warehouse',
-                    detail_count BIGINT DEFAULT 0,
-                    total_quantity NUMERIC(18, 3) DEFAULT 0,
-                    total_amount NUMERIC(18, 2) DEFAULT 0,
-                    delivery_region VARCHAR(100),
-                    delivery_date TIMESTAMP,
-                    pricing_mode VARCHAR(50),
-                    suggested_price NUMERIC(18, 2),
-                    final_confirmed_price NUMERIC(18, 2),
-                    pricing_remark VARCHAR(500),
-                    decision_confirmed_by BIGINT,
-                    decision_confirmed_at TIMESTAMP,
-                    decision_version VARCHAR(50) DEFAULT 'phase4_v1',
-                    order_id BIGINT,
-                    order_no VARCHAR(100),
-                    created_by BIGINT,
-                    created_at TIMESTAMP DEFAULT now(),
-                    updated_by BIGINT,
-                    updated_at TIMESTAMP DEFAULT now(),
-                    is_deleted SMALLINT DEFAULT 0
-                )
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS purchase_request_split_group_detail (
-                    id BIGSERIAL PRIMARY KEY,
-                    group_id BIGINT NOT NULL,
-                    request_detail_id BIGINT NOT NULL,
-                    group_quantity NUMERIC(18, 3) DEFAULT 0,
-                    sorted_no BIGINT DEFAULT 0,
-                    snapshot_supplier_id BIGINT,
-                    snapshot_supplier_name VARCHAR(200),
-                    snapshot_receive_mode VARCHAR(50),
-                    material_no VARCHAR(100),
-                    material_name VARCHAR(200),
-                    specification VARCHAR(500),
-                    part_name VARCHAR(200),
-                    unit_price NUMERIC(18, 4),
-                    total_price NUMERIC(18, 2),
-                    created_at TIMESTAMP DEFAULT now()
-                )
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE INDEX IF NOT EXISTS idx_purchase_request_split_group_request_id
-                ON purchase_request_split_group (request_id, is_deleted)
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE INDEX IF NOT EXISTS idx_purchase_request_split_group_status
-                ON purchase_request_split_group (group_status, is_deleted)
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE INDEX IF NOT EXISTS idx_purchase_request_split_group_detail_group_id
-                ON purchase_request_split_group_detail (group_id)
-                """
-            )
-        )
 
     @classmethod
     async def _generate_group_no(cls, db: AsyncSession) -> str:
@@ -135,7 +49,7 @@ class PurchaseRequestSplitGroupDao:
                 select(PurchaseRequestSplitGroup).where(
                     PurchaseRequestSplitGroup.request_id == int(request_id),
                     PurchaseRequestSplitGroup.is_deleted == 0,
-                    PurchaseRequestSplitGroup.group_status != 'ordered',
+                    PurchaseRequestSplitGroup.group_status != PurchaseStatusRegistry.GROUP_STATUS_ORDERED,
                 )
             )
         ).scalars().all()
@@ -155,7 +69,7 @@ class PurchaseRequestSplitGroupDao:
         for group in groups:
             request_nos = group.get('request_nos') or []
             flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
-                group_status='pending_supplier_confirm',
+                group_status=PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
                 has_order=False,
                 has_delivery=False,
                 has_arrival=False,
@@ -169,7 +83,7 @@ class PurchaseRequestSplitGroupDao:
                 group_no=await cls._generate_group_no(db),
                 request_id=int(request_id),
                 request_no=request_nos[0] if request_nos else None,
-                group_status='pending_supplier_confirm',
+                group_status=PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
                 current_stage_code=flow_fields['current_stage_code'],
                 stage_snapshot=flow_fields['stage_snapshot'],
                 abnormal_flag=flow_fields['abnormal_flag'],
@@ -296,7 +210,7 @@ class PurchaseRequestSplitGroupDao:
         operator_id: int | None = None,
     ) -> None:
         flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
-            group_status='ordered',
+            group_status=PurchaseStatusRegistry.GROUP_STATUS_ORDERED,
             has_order=True,
             has_delivery=False,
             has_arrival=False,
@@ -310,7 +224,7 @@ class PurchaseRequestSplitGroupDao:
             update(PurchaseRequestSplitGroup)
             .where(PurchaseRequestSplitGroup.id == int(group_id))
             .values(
-                group_status='ordered',
+                group_status=PurchaseStatusRegistry.GROUP_STATUS_ORDERED,
                 order_id=order_id,
                 order_no=order_no,
                 current_stage_code=flow_fields['current_stage_code'],

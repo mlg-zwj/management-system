@@ -2,7 +2,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from sqlalchemy.orm import DeclarativeBase
 
@@ -52,31 +52,27 @@ class _FakeDb:
 
 
 class PurchaseRequestSupplierDecisionDaoTestCase(unittest.IsolatedAsyncioTestCase):
-    async def test_list_by_detail_id_does_not_trigger_schema_patch(self):
+    async def test_list_by_detail_id_reads_directly(self):
         db = _FakeDb([])
 
-        with patch.object(PurchaseRequestSupplierDecisionDao, 'ensure_schema', AsyncMock()) as ensure_schema:
-            result = await PurchaseRequestSupplierDecisionDao.list_by_detail_id(db, 11)
+        result = await PurchaseRequestSupplierDecisionDao.list_by_detail_id(db, 11)
 
         self.assertEqual(result, [])
-        ensure_schema.assert_not_awaited()
 
-    async def test_add_decision_does_not_trigger_schema_patch(self):
+    async def test_add_decision_flushes_without_schema_side_effects(self):
         db = _FakeDb()
 
-        with patch.object(PurchaseRequestSupplierDecisionDao, 'ensure_schema', AsyncMock()) as ensure_schema:
-            await PurchaseRequestSupplierDecisionDao.add_decision(
-                db,
-                {
-                    'request_detail_id': 11,
-                    'partner_id': 9,
-                    'partner_name': '供应商A',
-                },
-            )
+        await PurchaseRequestSupplierDecisionDao.add_decision(
+            db,
+            {
+                'request_detail_id': 11,
+                'partner_id': 9,
+                'partner_name': '渚涘簲鍟咥',
+            },
+        )
 
         self.assertEqual(len(db.added), 1)
         db.flush.assert_awaited_once()
-        ensure_schema.assert_not_awaited()
 
 
 if __name__ == '__main__':

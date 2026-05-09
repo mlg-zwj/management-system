@@ -95,21 +95,13 @@ class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_list_group_rows_does_not_trigger_schema_patch(self):
         db = _FakeDb([])
-
-        with patch.object(PurchaseRequestSplitGroupDao, 'ensure_schema', AsyncMock()) as ensure_schema:
-            result = await PurchaseRequestSplitGroupDao.list_group_rows(db)
-
+        result = await PurchaseRequestSplitGroupDao.list_group_rows(db)
         self.assertEqual(result, [])
-        ensure_schema.assert_not_awaited()
 
     async def test_get_group_by_id_does_not_trigger_schema_patch(self):
         db = _FakeDb([])
-
-        with patch.object(PurchaseRequestSplitGroupDao, 'ensure_schema', AsyncMock()) as ensure_schema:
-            result = await PurchaseRequestSplitGroupDao.get_group_by_id(db, 11)
-
+        result = await PurchaseRequestSplitGroupDao.get_group_by_id(db, 11)
         self.assertIsNone(result)
-        ensure_schema.assert_not_awaited()
 
     async def test_replace_request_groups_seeds_unified_supplier_decision_stage(self):
         db = _FakeWorkDb()

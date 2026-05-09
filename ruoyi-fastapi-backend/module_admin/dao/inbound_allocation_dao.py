@@ -17,26 +17,8 @@ from utils.common_util import CamelCaseUtil
 
 
 class InboundAllocationDao:
-    _schema_ready = False
-
-    @classmethod
-    async def ensure_schema(cls, db: AsyncSession) -> None:
-        if cls._schema_ready:
-            return
-        statements = [
-            "ALTER TABLE inbound_allocation ADD COLUMN IF NOT EXISTS source_type VARCHAR(50)",
-            "ALTER TABLE inbound_allocation ADD COLUMN IF NOT EXISTS ownership_mode_snapshot VARCHAR(50)",
-            "ALTER TABLE inbound_allocation ADD COLUMN IF NOT EXISTS target_requirement_type VARCHAR(50)",
-            "ALTER TABLE inbound_allocation ADD COLUMN IF NOT EXISTS target_requirement_id BIGINT",
-            "ALTER TABLE inbound_allocation ADD COLUMN IF NOT EXISTS material_requirement_id BIGINT",
-        ]
-        for statement in statements:
-            await db.execute(text(statement))
-        cls._schema_ready = True
-
     @classmethod
     async def get_allocation_list(cls, db: AsyncSession, query_object: InboundAllocationPageQueryModel, is_page: bool = False) -> PageModel | list[InboundAllocationModel]:
-        await cls.ensure_schema(db)
         query = select(InboundAllocation)
         if query_object.inbound_id:
             query = query.where(InboundAllocation.inbound_id == query_object.inbound_id)
@@ -102,13 +84,11 @@ class InboundAllocationDao:
 
     @classmethod
     async def get_allocation_by_id(cls, db: AsyncSession, allocation_id: int) -> InboundAllocation | None:
-        await cls.ensure_schema(db)
         allocation = await db.execute(select(InboundAllocation).where(InboundAllocation.id == allocation_id))
         return allocation.scalar_one_or_none()
 
     @classmethod
     async def get_allocations_by_ids(cls, db: AsyncSession, allocation_ids: list[int]) -> list[InboundAllocation]:
-        await cls.ensure_schema(db)
         if not allocation_ids:
             return []
         result = await db.execute(select(InboundAllocation).where(InboundAllocation.id.in_(allocation_ids)))
@@ -118,7 +98,6 @@ class InboundAllocationDao:
     async def get_allocations_by_inbound_detail_ids(
         cls, db: AsyncSession, inbound_detail_ids: list[int]
     ) -> list[InboundAllocation]:
-        await cls.ensure_schema(db)
         if not inbound_detail_ids:
             return []
         result = await db.execute(
@@ -128,36 +107,30 @@ class InboundAllocationDao:
 
     @classmethod
     async def add_allocation_dao(cls, db: AsyncSession, allocation: InboundAllocation) -> InboundAllocation:
-        await cls.ensure_schema(db)
         db.add(allocation)
         await db.flush()
         return allocation
 
     @classmethod
     async def add_allocations_dao(cls, db: AsyncSession, allocations: list[InboundAllocation]) -> None:
-        await cls.ensure_schema(db)
         db.add_all(allocations)
 
     @classmethod
     async def update_allocation_dao(cls, db: AsyncSession, allocation: dict) -> None:
-        await cls.ensure_schema(db)
         await db.execute(
             InboundAllocation.__table__.update().where(InboundAllocation.id == allocation['id']).values(**allocation)
         )
 
     @classmethod
     async def delete_allocation_dao(cls, db: AsyncSession, allocation_ids: list[int]) -> None:
-        await cls.ensure_schema(db)
         await db.execute(delete(InboundAllocation).where(InboundAllocation.id.in_(allocation_ids)))
 
     @classmethod
     async def delete_by_inbound_detail_dao(cls, db: AsyncSession, inbound_detail_id: int) -> None:
-        await cls.ensure_schema(db)
         await db.execute(delete(InboundAllocation).where(InboundAllocation.inbound_detail_id == inbound_detail_id))
 
     @classmethod
     async def get_target_requirements(cls, db: AsyncSession, material_id: int) -> list[dict]:
-        await cls.ensure_schema(db)
         from module_admin.entity.do.bom_do import Bom
         from module_admin.entity.do.mold_do import Mold
 

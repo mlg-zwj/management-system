@@ -1,46 +1,10 @@
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.purchase_request_supplier_decision_do import PurchaseRequestSupplierDecision
 
 
 class PurchaseRequestSupplierDecisionDao:
-    @classmethod
-    async def ensure_schema(cls, db: AsyncSession) -> None:
-        await db.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS purchase_request_supplier_decision (
-                    id BIGSERIAL PRIMARY KEY,
-                    request_id BIGINT,
-                    request_detail_id BIGINT NOT NULL,
-                    candidate_id BIGINT,
-                    partner_id BIGINT NOT NULL,
-                    partner_name VARCHAR(200),
-                    decision_type VARCHAR(50),
-                    supplier_source VARCHAR(50),
-                    source_type VARCHAR(100),
-                    rank_no BIGINT,
-                    match_score NUMERIC(10, 2) DEFAULT 0,
-                    rank_score NUMERIC(10, 2) DEFAULT 0,
-                    total_score NUMERIC(10, 2) DEFAULT 0,
-                    decision_remark TEXT,
-                    confirmed_by BIGINT,
-                    confirmed_at TIMESTAMP,
-                    created_at TIMESTAMP DEFAULT now()
-                )
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE INDEX IF NOT EXISTS idx_purchase_request_supplier_decision_detail_id
-                ON purchase_request_supplier_decision (request_detail_id, id DESC)
-                """
-            )
-        )
-
     @classmethod
     async def add_decision(cls, db: AsyncSession, payload: dict) -> PurchaseRequestSupplierDecision:
         db_obj = PurchaseRequestSupplierDecision(**payload)
