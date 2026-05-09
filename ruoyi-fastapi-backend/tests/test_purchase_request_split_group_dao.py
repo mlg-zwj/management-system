@@ -28,6 +28,7 @@ common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=
 common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
+from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 
 
@@ -45,9 +46,43 @@ class _FakeScalarResult:
         return self._rows[0] if self._rows else None
 
 
+class _FakeMappingResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def scalars(self):
+        return _FakeScalarResult(self._rows)
+
+    def scalar_one_or_none(self):
+        return self._rows[0] if self._rows else None
+
+
 class _FakeDb:
     def __init__(self, rows=None):
         self.execute = AsyncMock(return_value=_FakeScalarResult(rows or []))
+
+
+class _FakeWorkDb:
+    def __init__(self):
+        self.added = []
+        self._flush_id = 100
+        self.commit = AsyncMock()
+        self.execute = AsyncMock(side_effect=self._execute)
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    async def flush(self):
+        for obj in self.added:
+            if isinstance(obj, PurchaseRequestSplitGroup) and getattr(obj, 'id', None) is None:
+                obj.id = self._flush_id
+                self._flush_id += 1
+
+    async def _execute(self, statement):
+        statement_text = str(statement)
+        if 'FROM purchase_request_split_group' in statement_text and 'ORDER BY purchase_request_split_group.group_no DESC' in statement_text:
+            return _FakeMappingResult([])
+        return _FakeScalarResult([])
 
 
 class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
@@ -75,6 +110,80 @@ class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(result)
         ensure_schema.assert_not_awaited()
+
+    async def test_replace_request_groups_seeds_unified_supplier_decision_stage(self):
+        db = _FakeWorkDb()
+
+        with patch(
+            'module_admin.dao.purchase_request_split_group_dao.UnifiedProcurementFlowService.build_group_flow_fields',
+            return_value={
+                'current_stage_code': 'supplier_decision',
+                'stage_snapshot': {'currentStageCode': 'supplier_decision', 'nodes': []},
+                'abnormal_flag': False,
+                'abnormal_reason': None,
+                'abnormal_note': None,
+                'frozen_flag': False,
+            },
+        ):
+            await PurchaseRequestSplitGroupDao.replace_request_groups(
+                db,
+                request_id=18,
+                groups=[
+                    {
+                        'supplier_id': 920201,
+                        'supplier_name': '供应商A',
+                        'mold_id': 33,
+                        'mold_no': 'M-01',
+                        'detail_count': 1,
+                        'total_quantity': 2,
+                        'total_amount': 88,
+                        'request_nos': ['PR18'],
+                        'details': [
+                            {
+                                'request_detail_id': 501,
+                                'remaining_quantity': 2,
+                                'supplier_id': 920201,
+                                'supplier_name': '供应商A',
+                                'receive_mode': 'company_warehouse',
+                            }
+                        ],
+                    }
+                ],
+                operator_id=7,
+            )
+
+        created_group = next(obj for obj in db.added if isinstance(obj, PurchaseRequestSplitGroup))
+        self.assertEqual(created_group.current_stage_code, 'supplier_decision')
+        self.assertEqual(created_group.stage_snapshot['currentStageCode'], 'supplier_decision')
+        self.assertFalse(created_group.frozen_flag)
+
+    async def test_mark_group_ordered_persists_follow_up_stage_and_frozen_flag(self):
+        db = SimpleNamespace(execute=AsyncMock())
+
+        with patch(
+            'module_admin.dao.purchase_request_split_group_dao.UnifiedProcurementFlowService.build_group_flow_fields',
+            return_value={
+                'current_stage_code': 'follow_up',
+                'stage_snapshot': {'currentStageCode': 'follow_up', 'nodes': []},
+                'abnormal_flag': False,
+                'abnormal_reason': None,
+                'abnormal_note': None,
+                'frozen_flag': True,
+            },
+        ):
+            await PurchaseRequestSplitGroupDao.mark_group_ordered(
+                db,
+                group_id=9,
+                order_id=101,
+                order_no='PO101',
+                operator_id=7,
+            )
+
+        statement = db.execute.await_args.args[0]
+        params = statement.compile().params
+        self.assertEqual(params['group_status'], 'ordered')
+        self.assertEqual(params['current_stage_code'], 'follow_up')
+        self.assertTrue(params['frozen_flag'])
 
 
 if __name__ == '__main__':

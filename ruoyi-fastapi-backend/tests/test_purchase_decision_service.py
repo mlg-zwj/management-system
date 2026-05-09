@@ -113,6 +113,62 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.group_status, 'decision_confirmed')
         update_group.assert_awaited_once()
 
+    async def test_confirm_group_decision_advances_group_to_place_order(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=15,
+            group_no='PG20260509001',
+            request_id=18,
+            supplier_id=920201,
+            group_status='pending_supplier_confirm',
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+            frozen_flag=False,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.UnifiedProcurementFlowService.build_group_flow_fields',
+                return_value={
+                    'current_stage_code': 'place_order',
+                    'stage_snapshot': {'currentStageCode': 'place_order', 'nodes': []},
+                    'abnormal_flag': False,
+                    'abnormal_reason': None,
+                    'abnormal_note': None,
+                    'frozen_flag': False,
+                },
+            ) as build_flow,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+        ):
+            await PurchaseDecisionService.confirm_group_decision_services(
+                db,
+                group_id=15,
+                payload=PurchaseDecisionConfirmModel(
+                    deliveryRegion='青岛',
+                    deliveryDate=datetime(2026, 5, 20, 10, 0, 0),
+                    pricingMode='fixed',
+                    suggestedPrice=100,
+                    finalConfirmedPrice=98,
+                    pricingRemark='ok',
+                ),
+                operator_id=7,
+                operator_name='采购员A',
+            )
+
+        build_flow.assert_called_once()
+        update_dict = update_group.await_args.args[2]
+        self.assertEqual(update_dict['current_stage_code'], 'place_order')
+        self.assertEqual(update_dict['stage_snapshot']['currentStageCode'], 'place_order')
+        self.assertFalse(update_dict['frozen_flag'])
+
     async def test_confirm_group_decision_keeps_group_no_after_commit_expiration(self):
         class ExpiringGroup:
             def __init__(self):

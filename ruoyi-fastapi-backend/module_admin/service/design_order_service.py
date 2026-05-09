@@ -28,6 +28,7 @@ from module_admin.entity.vo.design_order_vo import (
     DesignOrderStageNodeModel,
     DesignOrderSummaryModel,
 )
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class DesignOrderService:
@@ -167,6 +168,52 @@ class DesignOrderService:
         }
 
     @classmethod
+    def _progress_from_persisted_snapshot(cls, row: dict) -> dict | None:
+        stage_snapshot = row.get("stage_snapshot")
+        current_stage_code = row.get("current_stage_code")
+        if not stage_snapshot or not current_stage_code or not isinstance(stage_snapshot, dict):
+            return None
+        raw_nodes = list(stage_snapshot.get("nodes", []))
+        node_map = {
+            str(node.get("code") or "").strip(): node
+            for node in raw_nodes
+            if str(node.get("code") or "").strip()
+        }
+        nodes: list[dict] = []
+        for index, (code, label) in enumerate(cls.UNIFIED_STAGE_DEFINITIONS, start=1):
+            raw_node = node_map.get(code, {})
+            status = str(raw_node.get("status") or "").strip()
+            completed = bool(raw_node.get("completed"))
+            if not status:
+                if completed:
+                    status = "completed"
+                elif code == current_stage_code:
+                    status = "current"
+                else:
+                    status = "pending"
+            nodes.append(
+                DesignOrderStageNodeModel(
+                    code=code,
+                    label=str(raw_node.get("label") or label),
+                    step=index,
+                    status=status,
+                ).model_dump(by_alias=True)
+            )
+        current_stage_label = next(
+            (
+                str(node.get("label"))
+                for node in nodes
+                if str(node.get("code") or "").strip() == str(current_stage_code).strip()
+            ),
+            UnifiedProcurementFlowService.stage_label(str(current_stage_code)) or str(current_stage_code),
+        )
+        return {
+            "currentStageCode": current_stage_code,
+            "currentStageLabel": current_stage_label,
+            "nodes": nodes,
+        }
+
+    @classmethod
     def _build_order_status_label(
         cls,
         *,
@@ -241,7 +288,7 @@ class DesignOrderService:
         request_id = row.get("id")
         request_no = row.get("request_no")
         source_type = row.get("source_type")
-        progress_payload = cls._build_stage_progress_payload(
+        progress_payload = cls._progress_from_persisted_snapshot(row) or cls._build_stage_progress_payload(
             request_status=row.get("status"),
             split_group_count=row.get("split_group_count"),
             supplier_decision_done=bool(row.get("supplier_decision_done")),
@@ -391,6 +438,10 @@ class DesignOrderService:
                 PurchaseRequest.change_reason_sub_type,
                 PurchaseRequest.total_amount,
                 PurchaseRequest.created_at,
+                PurchaseRequest.current_stage_code,
+                PurchaseRequest.stage_snapshot,
+                PurchaseRequest.abnormal_flag,
+                PurchaseRequest.abnormal_reason,
                 func.coalesce(detail_subquery.c.detail_count, 0).label("detail_count"),
                 detail_subquery.c.mold_no.label("mold_no"),
                 func.coalesce(order_subquery.c.purchase_order_count, 0).label("purchase_order_count"),
@@ -565,6 +616,10 @@ class DesignOrderService:
                 PurchaseRequest.change_reason_sub_type,
                 PurchaseRequest.total_amount,
                 PurchaseRequest.created_at,
+                PurchaseRequest.current_stage_code,
+                PurchaseRequest.stage_snapshot,
+                PurchaseRequest.abnormal_flag,
+                PurchaseRequest.abnormal_reason,
                 func.coalesce(detail_subquery.c.detail_count, 0).label("detail_count"),
                 detail_subquery.c.mold_no.label("mold_no"),
                 func.coalesce(split_subquery.c.split_group_count, 0).label("split_group_count"),
@@ -698,7 +753,7 @@ class DesignOrderService:
             raise ValueError("设计订单不存在")
 
         detail_rows = await cls._query_design_order_detail_rows(db, request_id)
-        progress_payload = cls._build_stage_progress_payload(
+        progress_payload = cls._progress_from_persisted_snapshot(header) or cls._build_stage_progress_payload(
             request_status=header.get("status"),
             split_group_count=header.get("split_group_count"),
             supplier_decision_done=bool(header.get("supplier_decision_done")),
@@ -750,8 +805,8 @@ class DesignOrderService:
             ),
             current_stage_code=progress_payload.get("currentStageCode"),
             current_stage_label=progress_payload.get("currentStageLabel"),
-            abnormal_flag=False,
-            abnormal_reason=None,
+            abnormal_flag=bool(header.get("abnormal_flag")),
+            abnormal_reason=header.get("abnormal_reason"),
             created_at=header.get("created_at"),
             nodes=[
                 DesignOrderStageNodeModel.model_validate(node)
