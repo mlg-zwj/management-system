@@ -185,7 +185,7 @@ class WorkflowService:
                 assignee_ids.extend([u.user_id for u in users])
         for assignee_id in set(assignee_ids):
             from module_admin.dao.user_dao import UserDao
-            user = await UserDao.get_user_by_id(db, assignee_id)
+            user = await UserDao.get_user_basic_by_id(db, assignee_id)
             if user:
                 task = TodoTask(
                     instance_id=instance.id,
@@ -318,7 +318,7 @@ class WorkflowService:
         user_id: int
     ):
         from module_admin.dao.user_dao import UserDao
-        user = await UserDao.get_user_by_id(db, transfer_to)
+        user = await UserDao.get_user_basic_by_id(db, transfer_to)
         if not user:
             raise ValueError('目标用户不存在')
         new_task = TodoTask(
