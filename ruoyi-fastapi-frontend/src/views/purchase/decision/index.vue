@@ -356,6 +356,12 @@ onMounted(async () => {
   if (matched) {
     await openDecisionDrawer(matched);
   }
+  const nextQuery = { ...route.query };
+  delete nextQuery.groupId;
+  await router.replace({
+    path: route.path,
+    query: nextQuery,
+  });
 });
 </script>
 

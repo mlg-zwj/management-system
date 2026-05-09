@@ -162,6 +162,7 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
             enriched = await PurchaseRequestService._enrich_purchase_request_rows(SimpleNamespace(), rows)
 
         self.assertEqual(enriched[0]['decisionStatus'], 'confirmed')
+        self.assertEqual(enriched[0]['assignedDetailCount'], 1)
         self.assertEqual(enriched[0]['currentStageCode'], 'follow_up')
         self.assertEqual(enriched[0]['currentStageLabel'], '跟单催货')
         self.assertEqual(enriched[0]['currentStatusLabel'], '跟单中')
@@ -301,6 +302,15 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
         update_dict = edit_request.await_args.args[1]
         self.assertEqual(update_dict['workflow_instance_id'], 9010)
         self.assertEqual(update_dict['approval_status'], 'pending')
+
+    async def test_direct_approve_purchase_request_service_is_blocked_in_phase2(self):
+        with self.assertRaisesRegex(ValueError, '采购审批中心'):
+            await PurchaseRequestService.approve_purchase_request_services(
+                SimpleNamespace(),
+                purchase_request_id=18,
+                approval_id=7,
+                approval_name='审批人',
+            )
 
 
 if __name__ == '__main__':

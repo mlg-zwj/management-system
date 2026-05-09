@@ -229,7 +229,6 @@ import { Search } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { getMessageDetail, listMessage, markAllMessageRead, markMessageRead } from '@/api/system/message'
-import { approvePurchaseRequest } from '@/api/purchase/request'
 import { confirmMaterialInbound } from '@/api/material/inbound'
 import { parseTime } from '@/utils/ruoyi'
 
@@ -458,12 +457,30 @@ async function goToSource(row) {
   await router.push(location)
 }
 
+async function openPurchaseApprovalFromMessage(row) {
+  if (!row?.businessId) return
+  if (row.supportsRead !== false && !row.readFlag) {
+    await handleMarkRead(row, true)
+  }
+  detailOpen.value = false
+  await router.push({
+    path: '/purchase/approval',
+    query: {
+      requestId: String(row.businessId),
+      requestNo: row.businessNo || '',
+      from: 'message',
+      t: Date.now()
+    }
+  })
+}
+
 async function handleApprove(row) {
   if (!canApproveRow(row)) return
   try {
     if (row.actionCode === 'approve_purchase_request') {
       await ElMessageBox.confirm('是否确认审批通过该采购申请？', '提示', { type: 'warning' })
-      await approvePurchaseRequest(row.businessId)
+      await openPurchaseApprovalFromMessage(row)
+      return
     } else if (row.actionCode === 'approve_material_inbound') {
       await ElMessageBox.confirm('是否确认审批通过该入库申请？', '提示', { type: 'warning' })
       await confirmMaterialInbound(row.businessId)

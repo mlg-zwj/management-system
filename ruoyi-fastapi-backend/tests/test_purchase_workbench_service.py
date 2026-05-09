@@ -287,10 +287,39 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ):
             rows = await PurchaseWorkbenchService.list_split_workbench_rows_services(db)
 
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0].requestId, 100)
         self.assertEqual(rows[0].pendingDetailCount, 2)
         self.assertEqual(rows[0].quantity, 14.0)
+        self.assertEqual(rows[1].requestId, 200)
+
+    async def test_list_split_workbench_rows_accepts_supplier_assigned_details_before_confirmation(self):
+        db = SimpleNamespace()
+        detail_rows = [
+            {
+                'detail_id': 21,
+                'request_id': 300,
+                'request_no': 'PR300',
+                'quantity': 5,
+                'supplier_id': 88,
+                'supplier_name': '渚涘簲鍟咥',
+                'supplier_confirmed_flag': 0,
+                'mold_id': 7,
+                'mold_no': 'M-07',
+                'material_name': '鏉愭枡7',
+                'expected_date': None,
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+        ):
+            rows = await PurchaseWorkbenchService.list_split_workbench_rows_services(db)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].requestId, 300)
+        self.assertEqual(rows[0].pendingDetailCount, 1)
 
     async def test_get_split_workbench_detail_groups_rows_by_request(self):
         db = SimpleNamespace()
@@ -341,6 +370,38 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.pendingDetails), 2)
         self.assertEqual(len(result.groups), 2)
         self.assertEqual(result.groups[0].detailCount, 1)
+
+    async def test_get_split_workbench_detail_accepts_supplier_assigned_details_before_confirmation(self):
+        db = SimpleNamespace()
+        detail_rows = [
+            {
+                'detail_id': 31,
+                'request_id': 310,
+                'request_no': 'PR310',
+                'quantity': 3,
+                'supplier_id': 66,
+                'supplier_name': '渚涘簲鍟咰',
+                'supplier_confirmed_flag': 0,
+                'mold_id': 8,
+                'mold_no': 'M-08',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'MAT-8',
+                'material_name': '鏉愭枡8',
+                'specification': '8x8',
+                'part_name': '闆朵欢8',
+                'expected_date': None,
+            },
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+        ):
+            result = await PurchaseWorkbenchService.get_split_workbench_detail_services(db, 310)
+
+        self.assertEqual(result.requestId, 310)
+        self.assertEqual(len(result.pendingDetails), 1)
+        self.assertEqual(result.groups[0].supplierId, 66)
 
     async def test_confirm_split_workbench_persists_groups_for_decision_flow(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())

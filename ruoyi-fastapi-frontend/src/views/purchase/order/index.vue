@@ -307,7 +307,7 @@ const currentBuyer = ref({});
 
 const data = reactive({
   form: {},
-  queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, partnerId: undefined, status: undefined },
+  queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, partnerId: undefined, requestId: undefined, status: undefined },
   rules: {
     orderNo: [{ required: true, message: "订单号不能为空", trigger: "blur" }],
     contractId: [{ validator: (_r, v, cb) => { if (!form.value.requestId && !v) return cb(new Error("请选择合同")); cb(); }, trigger: "change" }],
@@ -811,6 +811,9 @@ onMounted(async () => {
   await Promise.all([getCurrentBuyerInfo(), getContractOptions(), getPartnerOptions(), getOutsourcerOptions(), getMaterialOptions(), loadBuyerDeptOptions()]);
   if (route.query.orderNo && !queryParams.value.orderNo) {
     queryParams.value.orderNo = String(route.query.orderNo);
+  }
+  if (route.query.requestId && !queryParams.value.requestId) {
+    queryParams.value.requestId = Number(route.query.requestId);
   }
   getList();
   if (route.query.fromRequest === "1") {

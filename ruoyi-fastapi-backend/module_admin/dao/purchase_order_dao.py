@@ -146,6 +146,7 @@ class PurchaseOrderDao:
                 PurchaseOrder.supplier_confirm_status == query_object.supplier_confirm_status
                 if query_object.supplier_confirm_status is not None
                 else True,
+                PurchaseOrder.request_id == query_object.request_id if query_object.request_id is not None else True,
                 PurchaseOrder.status == query_object.status if query_object.status is not None else True,
                 PurchaseOrder.buyer_id == query_object.buyer_id if query_object.buyer_id is not None else True,
                 PurchaseOrder.is_deleted == 0,
