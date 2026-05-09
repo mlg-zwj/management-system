@@ -139,6 +139,7 @@
 </template>
 
 <script setup>
+import { useRoute, useRouter } from 'vue-router'
 import {
   listPurchaseApprovalTodo,
   getPurchaseApprovalTaskDetail,
@@ -148,6 +149,8 @@ import {
 } from '@/api/purchase/approval'
 
 const { proxy } = getCurrentInstance()
+const route = useRoute()
+const router = useRouter()
 const todoList = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -173,15 +176,15 @@ const data = reactive({
 
 const { queryParams, actionForm } = toRefs(data)
 
-function getList() {
+async function getList() {
   loading.value = true
-  listPurchaseApprovalTodo(queryParams.value).then(response => {
+  try {
+    const response = await listPurchaseApprovalTodo(queryParams.value)
     todoList.value = response.rows || []
     total.value = response.total || 0
+  } finally {
     loading.value = false
-  }).catch(() => {
-    loading.value = false
-  })
+  }
 }
 
 function handleQuery() {
@@ -219,6 +222,44 @@ function loadDetail(row) {
   requestFn.then(response => {
     detailData.value = response.data || { request: null, details: [], records: [] }
     detailOpen.value = true
+  })
+}
+
+function resetPendingAction() {
+  pendingActionRow.value = null
+  actionForm.value.taskId = undefined
+  actionForm.value.requestId = undefined
+  actionForm.value.sourceMode = undefined
+  actionForm.value.comment = ''
+}
+
+async function openRequestDetailByRoute(requestId) {
+  if (!requestId) {
+    return
+  }
+  const matchedRow = todoList.value.find(item => Number(item.requestId || 0) === Number(requestId))
+  if (matchedRow) {
+    handleView(matchedRow)
+    return
+  }
+  resetPendingAction()
+  const response = await getPurchaseApprovalRequestDetail(requestId)
+  detailData.value = response.data || { request: null, details: [], records: [] }
+  detailOpen.value = true
+}
+
+async function handleRouteAutoOpen() {
+  const requestId = Number(route.query.requestId || 0)
+  if (requestId <= 0) {
+    return
+  }
+  await openRequestDetailByRoute(requestId)
+  const nextQuery = { ...route.query }
+  delete nextQuery.requestId
+  delete nextQuery.requestNo
+  await router.replace({
+    path: route.path,
+    query: nextQuery
   })
 }
 
@@ -282,5 +323,11 @@ function approvalSourceLabel(sourceMode) {
   return '-'
 }
 
-getList()
+onMounted(async () => {
+  if (route.query.requestNo && !queryParams.value.requestNo) {
+    queryParams.value.requestNo = String(route.query.requestNo)
+  }
+  await getList()
+  await handleRouteAutoOpen()
+})
 </script>

@@ -77,11 +77,22 @@ class PurchaseRequestService:
         return f"{'、'.join(summary_values[:3])}等{len(summary_values)}项"
 
     @classmethod
+    def _has_assigned_supplier(cls, detail) -> bool:
+        supplier_id = getattr(detail, 'supplier_id', None)
+        try:
+            if supplier_id is not None and int(supplier_id) > 0:
+                return True
+        except (TypeError, ValueError):
+            pass
+        return bool(str(getattr(detail, 'supplier_name', '') or '').strip())
+
+    @classmethod
     def _build_request_summary(cls, request_row: dict, request_details: list) -> dict:
         detail_count = len(request_details)
         confirmed_detail_count = sum(
             1 for detail in request_details if int(getattr(detail, 'supplier_confirmed_flag', 0) or 0) == 1
         )
+        assigned_detail_count = sum(1 for detail in request_details if cls._has_assigned_supplier(detail))
 
         material_category_values: list[str] = []
         procurement_strategy_values: list[str] = []
@@ -122,6 +133,7 @@ class PurchaseRequestService:
             'finalSupplierSummary': cls._join_summary_values(final_supplier_values) or '待确认',
             'detailCount': detail_count,
             'confirmedDetailCount': confirmed_detail_count,
+            'assignedDetailCount': assigned_detail_count,
         }
 
     @classmethod
@@ -496,6 +508,7 @@ class PurchaseRequestService:
     async def approve_purchase_request_services(
         cls, db: AsyncSession, purchase_request_id: int, approval_id: int, approval_name: str
     ) -> None:
+        raise ValueError('采购申请已切换到采购审批中心，请通过 workflow 待办在采购审批中心处理')
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, purchase_request_id)
         if not purchase_request:
             raise ValueError('采购申请不存在')

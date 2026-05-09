@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const source = readFileSync(
-  resolve("src/views/design/upload/index.vue"),
+  resolve("ruoyi-fastapi-frontend/src/views/design/upload/index.vue"),
   "utf8",
 );
 
@@ -15,15 +15,15 @@ assert.doesNotMatch(source, /@validate=/, "page should no longer listen for vali
 assert.doesNotMatch(source, /handleValidateCard/, "page should remove validate handler implementation");
 
 const cardSource = readFileSync(
-  resolve("src/views/design/upload/components/UploadResultCard.vue"),
+  resolve("ruoyi-fastapi-frontend/src/views/design/upload/components/UploadResultCard.vue"),
   "utf8",
 );
 const previewTableSource = readFileSync(
-  resolve("src/views/design/upload/components/UploadPreviewTable.vue"),
+  resolve("ruoyi-fastapi-frontend/src/views/design/upload/components/UploadPreviewTable.vue"),
   "utf8",
 );
 const changePanelSource = readFileSync(
-  resolve("src/views/design/upload/components/ChangeReasonPanel.vue"),
+  resolve("ruoyi-fastapi-frontend/src/views/design/upload/components/ChangeReasonPanel.vue"),
   "utf8",
 );
 

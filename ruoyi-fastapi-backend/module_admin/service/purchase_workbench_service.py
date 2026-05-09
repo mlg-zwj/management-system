@@ -65,6 +65,14 @@ class PurchaseWorkbenchService:
         return text or None
 
     @classmethod
+    def _has_split_supplier(cls, row: dict) -> bool:
+        supplier_id = row.get('supplier_id')
+        try:
+            return supplier_id is not None and int(supplier_id) > 0
+        except (TypeError, ValueError):
+            return False
+
+    @classmethod
     async def _load_request_detail_rows(cls, db: AsyncSession, *, include_all_statuses: bool = False) -> list[dict]:
         conditions = [PurchaseRequest.is_deleted == 0]
         if not include_all_statuses:
@@ -446,8 +454,7 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
-            and float(row.get('remaining_quantity') or 0) > 0
+            if cls._has_split_supplier(row) and float(row.get('remaining_quantity') or 0) > 0
         ]
         ready_request_count = len({int(row['request_id']) for row in ready_rows if row.get('request_id') is not None})
         order_count = len({int(row['order_id']) for row in order_rows if row.get('order_id') is not None})
@@ -720,8 +727,7 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
-            and float(row.get('remaining_quantity') or 0) > 0
+            if cls._has_split_supplier(row) and float(row.get('remaining_quantity') or 0) > 0
         ]
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
@@ -745,8 +751,7 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
-            and float(row.get('remaining_quantity') or 0) > 0
+            if cls._has_split_supplier(row) and float(row.get('remaining_quantity') or 0) > 0
         ]
         grouped_rows: dict[int, list[dict]] = {}
         for row in ready_rows:
@@ -897,8 +902,7 @@ class PurchaseWorkbenchService:
             request_map = {}
             for row in request_rows:
                 if (
-                    int(row.get('supplier_confirmed_flag') or 0)
-                    == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+                    cls._has_split_supplier(row)
                     and float(row.get('remaining_quantity') or 0) > 0
                 ):
                     request_map.setdefault(int(row['request_id']), []).append(row)
@@ -1048,8 +1052,7 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
-            and float(row.get('remaining_quantity') or 0) > 0
+            if cls._has_split_supplier(row) and float(row.get('remaining_quantity') or 0) > 0
         ]
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
@@ -1191,14 +1194,12 @@ class PurchaseWorkbenchService:
         pending_decision_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) != PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
-            and row.get('remaining_quantity', 0) > 0
+            if not cls._has_split_supplier(row) and row.get('remaining_quantity', 0) > 0
         ]
         ready_split_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
-            and row.get('remaining_quantity', 0) > 0
+            if cls._has_split_supplier(row) and row.get('remaining_quantity', 0) > 0
         ]
         pending_pricing_rows = [
             row

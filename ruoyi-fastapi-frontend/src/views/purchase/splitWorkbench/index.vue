@@ -508,6 +508,12 @@ onMounted(async () => {
   if (matched) {
     await openSplitDrawer(matched);
   }
+  const nextQuery = { ...route.query };
+  delete nextQuery.requestId;
+  await router.replace({
+    path: route.path,
+    query: nextQuery,
+  });
 });
 </script>
 

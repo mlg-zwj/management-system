@@ -18,6 +18,9 @@ assert.match(pageSource, /approvePurchaseApprovalTask/, "purchase approval page 
 assert.match(pageSource, /rejectPurchaseApprovalTask/, "purchase approval page should support reject action");
 assert.match(pageSource, /sourceMode/, "purchase approval page should distinguish workflow and legacy pending rows");
 assert.match(pageSource, /requestId/, "purchase approval page should support request-based detail and actions");
+assert.match(pageSource, /useRoute/, "purchase approval page should read route query for deep links");
+assert.match(pageSource, /route\.query\.requestId/, "purchase approval page should support requestId deep link");
+assert.match(pageSource, /getPurchaseApprovalRequestDetail/, "purchase approval page should fetch request detail for deep link opening");
 
 assert.match(apiSource, /\/purchase\/approval\/todo\/list/, "purchase approval API should call todo list endpoint");
 assert.match(apiSource, /\/purchase\/approval\/task\//, "purchase approval API should call task detail endpoint");

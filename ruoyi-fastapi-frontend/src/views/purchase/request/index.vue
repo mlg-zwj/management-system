@@ -542,7 +542,6 @@ import {
   delPurchaseRequestDetail,
   listMoldForPurchase,
   getMoldBomShortage,
-  approvePurchaseRequest,
   cancelPurchaseRequest,
   matchPurchaseRequestSuppliers,
   matchPurchaseRequestDetailSuppliers,
@@ -1416,7 +1415,7 @@ async function handleAdvanceRequest(row) {
     ElMessage.warning("当前状态不支持继续推进");
     return;
   }
-  if (String(currentRow?.decisionStatus || "").trim() === "confirmed") {
+  if (canAdvanceRequestToSplit(currentRow)) {
     await handleOpenSplitWorkbench(currentRow);
     return;
   }
@@ -2122,11 +2121,16 @@ async function handleOpenSplitWorkbench(row) {
 }
 
 function getRequestNextActionLabel(row = {}) {
-  const decisionStatus = String(row?.decisionStatus || "").trim();
-  if (decisionStatus === "confirmed") {
+  if (canAdvanceRequestToSplit(row)) {
     return "进入拆单分组";
   }
   return "供应商决策";
+}
+
+function canAdvanceRequestToSplit(row = {}) {
+  const detailCount = Number(row?.detailCount || 0);
+  const assignedDetailCount = Number(row?.assignedDetailCount || 0);
+  return detailCount > 0 && assignedDetailCount >= detailCount;
 }
 
 function cancel() {
