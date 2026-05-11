@@ -55,6 +55,24 @@ class PurchaseDecisionDetailItemModel(BaseModel):
     group_quantity: float = Field(default=0, description='Grouped quantity')
 
 
+class PurchaseDecisionGroupCandidateModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
+
+    id: int | None = Field(default=None, description='Candidate ID')
+    partner_id: int | None = Field(default=None, description='Supplier ID')
+    partner_name: str | None = Field(default=None, description='Supplier name')
+    rank_no: int | None = Field(default=None, description='Rank number')
+    match_score: float | None = Field(default=None, description='Match score')
+    price_score: float | None = Field(default=None, description='Price score')
+    delivery_score: float | None = Field(default=None, description='Delivery score')
+    quality_score: float | None = Field(default=None, description='Quality score')
+    cooperation_score: float | None = Field(default=None, description='Cooperation score')
+    total_score: float | None = Field(default=None, description='Total score')
+    status: str | None = Field(default=None, description='Candidate status')
+    source_type: str | None = Field(default=None, description='Source type')
+    match_reason: str | None = Field(default=None, description='Match reason')
+
+
 class PurchaseDecisionDetailModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
@@ -83,6 +101,7 @@ class PurchaseDecisionDetailModel(BaseModel):
     frozen_flag: bool = Field(default=False, description='Whether group is frozen')
     order_no: str | None = Field(default=None, description='Generated order no')
     details: list[PurchaseDecisionDetailItemModel] = Field(default_factory=list, description='Grouped details')
+    candidates: list[PurchaseDecisionGroupCandidateModel] = Field(default_factory=list, description='Group supplier candidates')
 
 
 class PurchaseDecisionConfirmModel(BaseModel):

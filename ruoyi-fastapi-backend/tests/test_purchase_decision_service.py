@@ -113,6 +113,62 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.group_status, 'decision_confirmed')
         update_group.assert_awaited_once()
 
+    async def test_get_group_detail_includes_group_supplier_candidates(self):
+        db = SimpleNamespace()
+        group = SimpleNamespace(
+            id=5,
+            group_no='PG20260511001',
+            request_id=100,
+            request_no='PR100',
+            supplier_id=None,
+            supplier_name=None,
+            mold_no='M-100',
+            receive_mode='company_warehouse',
+            detail_count=1,
+            total_quantity=2,
+            total_amount=0,
+            group_status='pending_supplier_confirm',
+        )
+        detail = SimpleNamespace(
+            request_detail_id=501,
+            material_no='GL-01',
+            material_name='模架板',
+            specification='20x30',
+            part_name=None,
+            group_quantity=2,
+        )
+        candidate = SimpleNamespace(
+            id=9,
+            partner_id=88,
+            partner_name='供应商A',
+            rank_no=1,
+            total_score=95,
+            status='pending',
+            match_reason='命中规则#31',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[candidate]),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 5)
+
+        self.assertEqual(result.group_id, 5)
+        self.assertEqual(len(result.details), 1)
+        self.assertEqual(len(result.candidates), 1)
+        self.assertEqual(result.candidates[0].partner_name, '供应商A')
+        self.assertEqual(result.candidates[0].match_reason, '命中规则#31')
+
     async def test_confirm_group_decision_advances_group_to_place_order(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         group = SimpleNamespace(

@@ -13,6 +13,12 @@ from module_admin.service.unified_procurement_flow_service import UnifiedProcure
 
 class PurchaseRequestSplitGroupDao:
     @staticmethod
+    def _optional_int(value) -> int | None:
+        if value is None or value == '':
+            return None
+        return int(value)
+
+    @staticmethod
     def _build_group_snapshot(group: PurchaseRequestSplitGroup) -> dict:
         return {
             'id': int(group.id),
@@ -34,6 +40,13 @@ class PurchaseRequestSplitGroupDao:
             return f'{prefix}001'
         serial = int(str(last_no)[-3:]) + 1
         return f'{prefix}{serial:03d}'
+
+    @classmethod
+    def _build_group_uid(cls, *, request_id: int, group_no: str | None, group_id: int | None) -> str:
+        if group_id is not None:
+            return f'MS-{int(request_id)}-{int(group_id)}'
+        normalized_group_no = str(group_no or 'pending').replace(' ', '-')
+        return f'MS-{int(request_id)}-{normalized_group_no}'
 
     @classmethod
     async def replace_request_groups(
@@ -83,6 +96,12 @@ class PurchaseRequestSplitGroupDao:
                 group_no=await cls._generate_group_no(db),
                 request_id=int(request_id),
                 request_no=request_nos[0] if request_nos else None,
+                group_uid=group.get('group_uid'),
+                group_name=group.get('group_name'),
+                biz_type=group.get('biz_type'),
+                category_name=group.get('category_name'),
+                match_rule_ids=group.get('match_rule_ids') or [],
+                split_status=group.get('split_status') or 'grouped',
                 group_status=PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
                 current_stage_code=flow_fields['current_stage_code'],
                 stage_snapshot=flow_fields['stage_snapshot'],
@@ -90,9 +109,9 @@ class PurchaseRequestSplitGroupDao:
                 abnormal_reason=flow_fields['abnormal_reason'],
                 abnormal_note=flow_fields['abnormal_note'],
                 frozen_flag=flow_fields['frozen_flag'],
-                supplier_id=int(group['supplier_id']),
+                supplier_id=cls._optional_int(group.get('supplier_id')),
                 supplier_name=group.get('supplier_name'),
-                mold_id=int(group['mold_id']),
+                mold_id=cls._optional_int(group.get('mold_id')),
                 mold_no=group.get('mold_no'),
                 receive_mode=group.get('receive_mode') or 'company_warehouse',
                 detail_count=int(group.get('detail_count') or 0),
@@ -106,6 +125,12 @@ class PurchaseRequestSplitGroupDao:
             )
             db.add(db_group)
             await db.flush()
+            if not db_group.group_uid:
+                db_group.group_uid = cls._build_group_uid(
+                    request_id=int(request_id),
+                    group_no=getattr(db_group, 'group_no', None),
+                    group_id=int(db_group.id) if getattr(db_group, 'id', None) is not None else None,
+                )
 
             for index, detail in enumerate(group.get('details', []), start=1):
                 db.add(
@@ -120,6 +145,10 @@ class PurchaseRequestSplitGroupDao:
                         material_no=detail.get('material_no'),
                         material_name=detail.get('material_name'),
                         specification=detail.get('specification'),
+                        material_mark=detail.get('material_mark'),
+                        match_keyword=detail.get('match_keyword'),
+                        match_rule_id=cls._optional_int(detail.get('match_rule_id')),
+                        match_reason=detail.get('match_reason'),
                         part_name=detail.get('part_name'),
                         unit_price=float(detail.get('unit_price')) if detail.get('unit_price') is not None else None,
                         total_price=float(detail.get('total_price') or 0),

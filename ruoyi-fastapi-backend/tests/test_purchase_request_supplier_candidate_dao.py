@@ -28,6 +28,7 @@ common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
+from module_admin.entity.do.purchase_request_supplier_candidate_do import PurchaseRequestGroupSupplierCandidate
 
 
 class _FakeScalarResult:
@@ -72,6 +73,38 @@ class PurchaseRequestSupplierCandidateDaoTestCase(unittest.IsolatedAsyncioTestCa
         )
 
         self.assertEqual(len(db.added), 1)
+        db.flush.assert_awaited_once()
+
+    async def test_list_group_candidates_by_split_group_id_reads_group_level_pool(self):
+        row = PurchaseRequestGroupSupplierCandidate(
+            request_id=100,
+            split_group_id=500,
+            group_uid='MS-100-500',
+            partner_id=9,
+            partner_name='供应商A',
+            rank_no=1,
+            total_score=98,
+        )
+        db = _FakeDb([row])
+
+        result = await PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id(db, 500)
+
+        self.assertEqual(result, [row])
+
+    async def test_add_group_candidate_flushes_group_candidate(self):
+        db = _FakeDb()
+
+        await PurchaseRequestSupplierCandidateDao.add_group_candidate(
+            db,
+            {
+                'request_id': 100,
+                'split_group_id': 500,
+                'partner_id': 9,
+                'partner_name': '供应商A',
+            },
+        )
+
+        self.assertIsInstance(db.added[0], PurchaseRequestGroupSupplierCandidate)
         db.flush.assert_awaited_once()
 
 

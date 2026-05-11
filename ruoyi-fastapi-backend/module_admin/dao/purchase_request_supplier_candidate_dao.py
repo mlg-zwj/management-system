@@ -2,6 +2,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.purchase_request_supplier_candidate_do import (
+    PurchaseRequestGroupSupplierCandidate,
     PurchaseRequestSupplierCandidate,
     PurchaseRequestSupplierMatchRule,
 )
@@ -74,6 +75,36 @@ class PurchaseRequestSupplierCandidateDao:
             .where(PurchaseRequestSupplierCandidate.id == candidate_id)
             .values(**payload)
         )
+
+    @classmethod
+    async def list_group_candidates_by_split_group_id(
+        cls, db: AsyncSession, split_group_id: int
+    ) -> list[PurchaseRequestGroupSupplierCandidate]:
+        rows = await db.execute(
+            select(PurchaseRequestGroupSupplierCandidate)
+            .where(PurchaseRequestGroupSupplierCandidate.split_group_id == int(split_group_id))
+            .order_by(
+                PurchaseRequestGroupSupplierCandidate.rank_no.asc().nullslast(),
+                PurchaseRequestGroupSupplierCandidate.total_score.desc(),
+                PurchaseRequestGroupSupplierCandidate.id.asc(),
+            )
+        )
+        return list(rows.scalars().all())
+
+    @classmethod
+    async def delete_group_candidates_by_split_group_id(cls, db: AsyncSession, split_group_id: int) -> None:
+        await db.execute(
+            delete(PurchaseRequestGroupSupplierCandidate).where(
+                PurchaseRequestGroupSupplierCandidate.split_group_id == int(split_group_id)
+            )
+        )
+
+    @classmethod
+    async def add_group_candidate(cls, db: AsyncSession, payload: dict) -> PurchaseRequestGroupSupplierCandidate:
+        db_obj = PurchaseRequestGroupSupplierCandidate(**payload)
+        db.add(db_obj)
+        await db.flush()
+        return db_obj
 
     @classmethod
     async def list_rules(
