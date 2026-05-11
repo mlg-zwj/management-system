@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from module_admin.entity.do.work_order_do import WorkOrder
+from module_admin.entity.do.work_report_do import WorkReport
+from module_admin.service.work_order_service import WorkOrderService
+
+
+class VisualScreenService:
+    """Production operations visual screen service."""
+
+    STATUS_LABELS = {
+        0: '待开工',
+        1: '进行中',
+        2: '已暂停',
+        3: '已完工',
+        4: '已关闭',
+        5: '待质检',
+    }
+
+    STATUS_TONES = {
+        0: 'info',
+        1: 'primary',
+        2: 'warning',
+        3: 'success',
+        4: 'danger',
+        5: 'warning',
+    }
+
+    RISK_PRIORITY = ['overdue', 'abnormal', 'reschedule', 'designImpact', 'rework', 'paused', 'schedulePending']
+    RISK_TITLES = {
+        'overdue': '超期风险',
+        'abnormal': '异常挂起',
+        'reschedule': '重排申请',
+        'designImpact': '设变影响',
+        'rework': '返工跟踪',
+        'paused': '暂停工单',
+        'schedulePending': '待排产',
+    }
+
+    @classmethod
+    async def get_visual_screen_overview_services(
+        cls, db: AsyncSession, period_type: str | None = None
+    ) -> dict[str, Any]:
+        board_overview = await WorkOrderService.get_work_order_board_overview_services(db, period_type)
+        generated_at = datetime.now()
+
+        summary = dict(board_overview.get('summary') or {})
+        summary['pausedWorkOrders'] = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.status == 2])
+        summary['closedWorkOrders'] = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.status == 4])
+        summary['pendingQualityWorkOrders'] = await cls._count_work_orders(
+            db, [WorkOrder.is_deleted == 0, WorkOrder.status == 5]
+        )
+        summary['overdueWorkOrders'] = await cls._count_work_orders(db, cls._risk_conditions('overdue'))
+
+        return {
+            'generatedAt': generated_at,
+            'periodType': board_overview.get('periodType') or period_type or 'month',
+            'summary': summary,
+            'execution': board_overview.get('execution') or {},
+            'abnormal': board_overview.get('abnormal') or {},
+            'statusDistribution': await cls._build_status_distribution(db),
+            'broadcast': {
+                'todoItems': board_overview.get('todoItems') or [],
+                'latestActions': board_overview.get('latestActions') or [],
+                'notices': board_overview.get('notices') or [],
+            },
+        }
+
+    @classmethod
+    async def get_visual_screen_risk_list_services(
+        cls, db: AsyncSession, limit: int = 20
+    ) -> dict[str, Any]:
+        now = datetime.now()
+        limit = max(1, min(int(limit or 20), 50))
+        rows = (
+            await db.execute(
+                select(WorkOrder)
+                .where(
+                    WorkOrder.is_deleted == 0,
+                    cls._risk_or_condition(),
+                )
+                .order_by(WorkOrder.priority.desc(), WorkOrder.updated_at.desc().nullslast(), WorkOrder.id.desc())
+                .limit(limit)
+            )
+        ).scalars().all()
+
+        risk_rows = [cls._build_risk_row(item, now) for item in rows]
+        risk_rows = [item for item in risk_rows if item is not None]
+        summary = await cls._build_risk_summary(db)
+        return {
+            'generatedAt': now,
+            'summary': summary,
+            'rows': risk_rows,
+        }
+
+    @classmethod
+    async def _count_work_orders(cls, db: AsyncSession, conditions: list[Any]) -> int:
+        return await WorkOrderService._count_work_orders(db, conditions)
+
+    @classmethod
+    async def _build_risk_summary(cls, db: AsyncSession) -> list[dict[str, Any]]:
+        summary = []
+        for risk_type in cls.RISK_PRIORITY:
+            summary.append(
+                {
+                    'riskType': risk_type,
+                    'label': cls.RISK_TITLES[risk_type],
+                    'count': await cls._count_work_orders(db, cls._risk_conditions(risk_type)),
+                }
+            )
+        return summary
+
+    @classmethod
+    def _risk_or_condition(cls) -> Any:
+        return or_(*(and_(*cls._risk_conditions(risk_type)[1:]) for risk_type in cls.RISK_PRIORITY))
+
+    @classmethod
+    def _risk_conditions(cls, risk_type: str) -> list[Any]:
+        deadline_expr = func.coalesce(WorkOrder.required_end_time, WorkOrder.plan_end_time)
+        base_conditions: list[Any] = [WorkOrder.is_deleted == 0]
+        condition_map = {
+            'overdue': and_(WorkOrder.status.notin_([3, 4]), deadline_expr < datetime.now()),
+            'abnormal': WorkOrder.abnormal_status > 0,
+            'reschedule': WorkOrder.reschedule_request_status == 1,
+            'designImpact': WorkOrder.design_change_impact_flag == 1,
+            'rework': WorkOrder.is_rework_order == 1,
+            'paused': WorkOrder.status == 2,
+            'schedulePending': WorkOrder.schedule_status == 0,
+        }
+        condition = condition_map.get(risk_type)
+        return base_conditions + ([condition] if condition is not None else [])
+
+    @classmethod
+    async def _build_status_distribution(cls, db: AsyncSession) -> list[dict[str, Any]]:
+        rows = (
+            await db.execute(
+                select(WorkOrder.status, func.count(WorkOrder.id))
+                .where(WorkOrder.is_deleted == 0)
+                .group_by(WorkOrder.status)
+            )
+        ).all()
+        counter = {int(status if status is not None else -1): int(count or 0) for status, count in rows}
+        distribution: list[dict[str, Any]] = []
+        for status in [0, 1, 2, 5, 3, 4]:
+            distribution.append(
+                {
+                    'status': status,
+                    'label': cls.STATUS_LABELS.get(status, '未知'),
+                    'value': counter.get(status, 0),
+                    'tone': cls.STATUS_TONES.get(status, 'info'),
+                }
+            )
+        return distribution
+
+    @classmethod
+    async def _build_trend(cls, db: AsyncSession, days: int = 7) -> dict[str, Any]:
+        days = max(3, min(days, 31))
+        today = date.today()
+        start_day = today - timedelta(days=days - 1)
+        next_day = today + timedelta(days=1)
+
+        start_rows = (
+            await db.execute(
+                select(func.date(WorkOrder.actual_start_time), func.count(WorkOrder.id))
+                .where(
+                    WorkOrder.is_deleted == 0,
+                    WorkOrder.actual_start_time >= start_day,
+                    WorkOrder.actual_start_time < next_day,
+                )
+                .group_by(func.date(WorkOrder.actual_start_time))
+            )
+        ).all()
+        finish_rows = (
+            await db.execute(
+                select(func.date(WorkOrder.actual_end_time), func.count(WorkOrder.id))
+                .where(
+                    WorkOrder.is_deleted == 0,
+                    WorkOrder.actual_end_time >= start_day,
+                    WorkOrder.actual_end_time < next_day,
+                )
+                .group_by(func.date(WorkOrder.actual_end_time))
+            )
+        ).all()
+        report_rows = (
+            await db.execute(
+                select(func.date(WorkReport.created_at), func.coalesce(func.sum(WorkReport.work_hours), 0))
+                .where(WorkReport.created_at >= start_day, WorkReport.created_at < next_day)
+                .group_by(func.date(WorkReport.created_at))
+            )
+        ).all()
+
+        started_map = {cls._normalize_group_day(day): int(count or 0) for day, count in start_rows}
+        completed_map = {cls._normalize_group_day(day): int(count or 0) for day, count in finish_rows}
+        report_map = {cls._normalize_group_day(day): float(hours or 0) for day, hours in report_rows}
+
+        labels: list[str] = []
+        started: list[int] = []
+        completed: list[int] = []
+        report_hours: list[float] = []
+        for offset in range(days):
+            current_day = start_day + timedelta(days=offset)
+            labels.append(current_day.strftime('%m-%d'))
+            started.append(started_map.get(current_day, 0))
+            completed.append(completed_map.get(current_day, 0))
+            report_hours.append(round(report_map.get(current_day, 0), 2))
+
+        return {
+            'labels': labels,
+            'started': started,
+            'completed': completed,
+            'reportHours': report_hours,
+        }
+
+    @classmethod
+    def _normalize_group_day(cls, value: Any) -> date:
+        if isinstance(value, date):
+            return value
+        if isinstance(value, datetime):
+            return value.date()
+        return datetime.fromisoformat(str(value)).date()
+
+    @classmethod
+    def _build_risk_row(cls, work_order: WorkOrder, now: datetime) -> dict[str, Any] | None:
+        tags: list[str] = []
+        deadline = work_order.required_end_time or work_order.plan_end_time
+        overdue_seconds = 0.0
+        if deadline and work_order.status not in {3, 4} and deadline < now:
+            overdue_seconds = (now - deadline).total_seconds()
+            tags.append('overdue')
+        if int(work_order.abnormal_status or 0) > 0:
+            tags.append('abnormal')
+        if int(work_order.reschedule_request_status or 0) == 1:
+            tags.append('reschedule')
+        if int(work_order.design_change_impact_flag or 0) == 1:
+            tags.append('designImpact')
+        if int(work_order.is_rework_order or 0) == 1:
+            tags.append('rework')
+        if int(work_order.status or -1) == 2:
+            tags.append('paused')
+        if int(work_order.schedule_status or -1) == 0:
+            tags.append('schedulePending')
+
+        if not tags:
+            return None
+
+        risk_type = next((item for item in cls.RISK_PRIORITY if item in tags), tags[0])
+        delay_hours = round(overdue_seconds / 3600, 1) if overdue_seconds else 0
+        return {
+            'workOrderId': work_order.id,
+            'orderNo': work_order.order_no,
+            'projectNo': work_order.project_no,
+            'moldNo': work_order.mold_no,
+            'partNo': work_order.part_no,
+            'partName': work_order.part_name,
+            'currentStep': cls.STATUS_LABELS.get(int(work_order.status or 0), '未知'),
+            'status': int(work_order.status or 0) if work_order.status is not None else None,
+            'scheduleStatus': int(work_order.schedule_status or 0) if work_order.schedule_status is not None else None,
+            'riskType': risk_type,
+            'riskLabel': cls.RISK_TITLES.get(risk_type, '重点跟踪'),
+            'level': cls._resolve_risk_level(risk_type, delay_hours),
+            'reason': cls._resolve_risk_reason(work_order, risk_type, delay_hours),
+            'delayHours': delay_hours,
+            'delayText': f'超期 {delay_hours:.1f} 小时' if delay_hours else '',
+            'deadline': deadline,
+            'updatedAt': work_order.updated_at,
+            'priority': int(work_order.priority or 0),
+            'tags': [{'riskType': item, 'label': cls.RISK_TITLES.get(item, item)} for item in tags],
+            'routePath': '/production/workOrder',
+            'routeLabel': '工单管理',
+        }
+
+    @classmethod
+    def _resolve_risk_level(cls, risk_type: str, delay_hours: float) -> str:
+        if risk_type in {'overdue', 'abnormal'}:
+            return 'high' if delay_hours >= 24 or risk_type == 'abnormal' else 'medium'
+        if risk_type in {'reschedule', 'designImpact'}:
+            return 'medium'
+        return 'attention'
+
+    @classmethod
+    def _resolve_risk_reason(cls, work_order: WorkOrder, risk_type: str, delay_hours: float) -> str:
+        if risk_type == 'overdue':
+            deadline = work_order.required_end_time or work_order.plan_end_time
+            if deadline:
+                return f'要求完成时间已超期，当前超出 {delay_hours:.1f} 小时'
+            return '工单已超出计划节点'
+        if risk_type == 'abnormal':
+            return work_order.conflict_reason or work_order.remark or '工单存在异常挂起，需人工处理'
+        if risk_type == 'reschedule':
+            return work_order.reschedule_request_reason or '工单已提交重排申请，等待处理'
+        if risk_type == 'designImpact':
+            return work_order.design_change_impact_note or '工单存在设变影响，需确认执行策略'
+        if risk_type == 'rework':
+            return '返工工单需重点跟踪交期与质量闭环'
+        if risk_type == 'paused':
+            return work_order.conflict_reason or '工单已暂停，需确认恢复条件'
+        return '工单尚未完成排产回写，需尽快安排资源'

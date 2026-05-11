@@ -156,16 +156,22 @@
 
     .hero-overview {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 16px;
       margin-top: 14px;
+      align-items: stretch;
     }
 
     .hero-kpis {
       display: grid;
-      grid-column: 1 / span 2;
+      grid-column: 1 / span 3;
+      grid-row: 1 / span 2;
       grid-template-columns: repeat(6, minmax(0, 1fr));
-      gap: 10px;
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      align-content: stretch;
+      height: 100%;
     }
 
     .hero-kpi {
@@ -198,7 +204,10 @@
     }
 
     .hero-focus {
-      grid-column: 3 / span 3;
+      grid-column: 4 / span 5;
+      grid-row: 1 / span 2;
+      align-self: stretch;
+      height: 100%;
       padding: 12px 14px;
       border: 1px solid var(--line);
       border-radius: 14px;
@@ -315,28 +324,28 @@
 
     .funnel-row {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 16px;
       margin-top: 10px;
       align-items: stretch;
     }
 
     .funnel-step {
       position: relative;
-      padding: 10px 14px;
+      padding: 9px 56px 9px 12px;
       border: 1px solid var(--line);
       border-radius: 14px;
       background: linear-gradient(180deg, #fbfdff 0%, #f5f9ff 100%);
-      overflow: hidden;
+      overflow: visible;
     }
 
     .funnel-step::after {
       content: "";
       position: absolute;
-      right: 10px;
+      right: -11px;
       top: 50%;
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-top: 2px solid var(--text);
       border-right: 2px solid var(--text);
       transform: translateY(-50%) rotate(45deg);
@@ -349,19 +358,26 @@
 
     .funnel-step .label {
       color: var(--text);
-      font-size: 11px;
-    }
-
-    .funnel-step .value {
-      margin-top: 6px;
-      font-size: 20px;
-      line-height: 1;
+      font-size: 13px;
       font-weight: 700;
     }
 
+    .funnel-step .value {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      margin-top: 0;
+      font-size: 14px;
+      line-height: 1;
+      font-weight: 700;
+      text-align: right;
+      color: var(--text);
+      transform: translateY(-50%);
+    }
+
     .funnel-step .desc {
-      margin-top: 6px;
-      font-size: 11px;
+      margin-top: 4px;
+      font-size: 12px;
       color: var(--text);
       line-height: 1.25;
     }
@@ -882,65 +898,106 @@
       margin-top: 0;
     }
 
-    .chart-tools {
-      position: absolute;
-      right: 0;
-      top: 50%;
-      transform: translateY(-50%);
+    .tile-risk.panel {
+      padding: 8px;
+      position: relative;
+    }
+
+    .tile-risk .chart-canvas {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .tile-risk .echart-box {
+      min-height: 0;
+    }
+
+    .risk-matrix-head {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 12px;
+      min-height: 24px;
+      margin-bottom: 10px;
+    }
+
+    .risk-matrix-head > .legend--matrix {
+      justify-self: start;
+      margin-top: 0;
+    }
+
+    .risk-matrix-head > h2 {
+      justify-self: center;
+      margin: 0;
+      font-size: 18px;
+      line-height: 1.2;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .risk-matrix-head > .chart-tools {
+      justify-self: end;
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      color: #7f9fc9;
+      color: #265094;
+      transform: translateX(-26px);
     }
 
-    .chart-tool {
+    .risk-matrix-head .chart-tool {
       width: 16px;
       height: 16px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       color: inherit;
+      line-height: 1;
     }
 
-    button.chart-tool {
+    .risk-matrix-head button.chart-tool {
       padding: 0;
       border: 0;
       background: transparent;
       cursor: pointer;
     }
 
-    button.chart-tool:hover {
+    .risk-matrix-head button.chart-tool:hover {
       color: #409eff;
     }
 
-    .chart-tool svg {
+    .risk-matrix-head .chart-tool svg {
       width: 16px;
       height: 16px;
       stroke: currentColor;
       fill: none;
-      stroke-width: 1.8;
+      stroke-width: 2.2;
       stroke-linecap: round;
       stroke-linejoin: round;
     }
 
-    .tile-risk.panel {
-      padding: 10px 8px 8px;
+    .risk-matrix-popover {
+      position: absolute;
+      top: 50px;
+      right: 14px;
+      z-index: 8;
+      display: none;
+      width: min(360px, calc(100% - 28px));
+      max-height: 220px;
+      padding: 12px 14px;
+      border: 1px solid #dbe5f2;
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 14px 40px rgba(20, 43, 75, 0.12);
+      color: #324a66;
+      font-size: 12px;
+      line-height: 1.6;
+      overflow: auto;
+      white-space: pre-wrap;
+      pointer-events: auto;
     }
 
-    .tile-donut .section-head {
-      position: relative;
-      justify-content: center;
-      margin-bottom: 0;
-    }
-
-    .tile-donut .section-head > div:first-child {
-      width: 100%;
-      text-align: center;
-    }
-
-    .tile-donut .section-head h2 {
-      margin: 0;
-      line-height: 1.05;
+    .risk-matrix-popover.is-open {
+      display: block;
     }
 
     .tile-donut.panel {
@@ -1431,6 +1488,11 @@
         grid-column: auto;
       }
 
+      .hero-kpis,
+      .hero-focus {
+        grid-row: auto;
+      }
+
       .hero-kpis {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
@@ -1585,29 +1647,44 @@
         </div>
         <div class="funnel-row">
           <div class="funnel-step is-blue">
-            <div class="label">工单下达</div>
+            <div class="label">下达</div>
             <div class="value blue">248</div>
-            <div class="desc">全部已创建工单</div>
+            <div class="desc">业务起点</div>
           </div>
           <div class="funnel-step is-blue">
-            <div class="label">工单报工</div>
-            <div class="value blue">100</div>
-            <div class="desc">当前执行中工单</div>
+            <div class="label">领料</div>
+            <div class="value blue">214</div>
+            <div class="desc">进入备料</div>
           </div>
           <div class="funnel-step is-green">
-            <div class="label">工单完工</div>
-            <div class="value green">78</div>
-            <div class="desc">已完成待后续处理</div>
+            <div class="label">开工</div>
+            <div class="value green">132</div>
+            <div class="desc">现场开工</div>
           </div>
           <div class="funnel-step is-amber">
-            <div class="label">质检通过</div>
+            <div class="label">报工</div>
+            <div class="value amber">100</div>
+            <div class="desc">执行确认</div>
+          </div>
+          <div class="funnel-step is-green">
+            <div class="label">完工</div>
+            <div class="value green">78</div>
+            <div class="desc">完工闭环</div>
+          </div>
+          <div class="funnel-step is-amber">
+            <div class="label">质检</div>
             <div class="value amber">64</div>
-            <div class="desc">通过检验可入库</div>
+            <div class="desc">质量放行</div>
           </div>
           <div class="funnel-step is-red">
-            <div class="label">整修处理</div>
+            <div class="label">整修</div>
             <div class="value red">12</div>
-            <div class="desc">返工返修待闭环</div>
+            <div class="desc">返工处理</div>
+          </div>
+          <div class="funnel-step is-blue">
+            <div class="label">归档</div>
+            <div class="value blue">58</div>
+            <div class="desc">流程闭环</div>
           </div>
         </div>
         <div class="phase-row">
@@ -1772,100 +1849,38 @@
         </article>
 
         <article class="card panel show-tile tile-risk">
-          <div class="section-head">
-            <div>
-              <h2>风险分级矩阵</h2>
-            </div>
-            <div class="legend legend--matrix">
+          <div class="risk-matrix-head">
+            <div class="legend legend--matrix" aria-label="风险等级说明">
               <span><i style="background:#f56c6c"></i>高风险</span>
               <span><i style="background:#e6a23c"></i>中风险</span>
               <span><i style="background:#409eff"></i>低风险</span>
             </div>
-            <div class="chart-tools">
-              <span class="chart-tool" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M6 18h12"></path><path d="M9 18V9"></path><path d="M15 18V6"></path><path d="M12 18v-4"></path></svg>
-              </span>
-              <span class="chart-tool" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M8 7h8"></path><path d="M8 12h8"></path><path d="M8 17h5"></path><path d="M6 4h12v16H6z"></path></svg>
-              </span>
-              <button class="chart-tool" type="button" data-refresh-target="risk-matrix" aria-label="刷新风险分级矩阵">
-                <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"></path><path d="M20 4v6h-6"></path></svg>
+            <h2>风险分级矩阵</h2>
+            <div class="chart-tools" aria-label="矩阵工具">
+              <button class="chart-tool" id="riskMatrixDataBtn" type="button" title="数据视图" aria-label="数据视图">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M17.5,17.3H33 M17.5,17.3H33 M45.4,29.5h-28 M11.5,2v56H51V14.8L38.4,2H11.5z M38.4,2.2v12.7H51 M45.4,41.7h-28"></path>
+                </svg>
               </button>
-              <span class="chart-tool" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M12 4v10"></path><path d="M8 10l4 4 4-4"></path><path d="M5 20h14"></path></svg>
-              </span>
+              <button class="chart-tool" id="riskMatrixRefreshBtn" type="button" title="刷新" aria-label="刷新">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M3.8,33.4 M47,18.9h9.8V8.7 M56.3,20.1 C52.1,9,40.5,0.6,26.8,2.1C12.6,3.7,1.6,16.2,2.1,30.6 M13,41.1H3.1v10.2 M3.7,39.9c4.2,11.1,15.8,19.5,29.5,18 c14.2-1.6,25.2-14.1,24.7-28.5"></path>
+                </svg>
+              </button>
+              <button class="chart-tool" id="riskMatrixSaveBtn" type="button" title="下载图片" aria-label="下载图片">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M4.7,22.9L29.3,45.5L54.7,23.4M4.6,43.6L4.6,58L53.8,58L53.8,43.6M29.2,45.1L29.2,0"></path>
+                </svg>
+              </button>
             </div>
           </div>
-          <div class="risk-matrix">
-            <div class="matrix-corner"></div>
-            <div class="matrix-axis-top">低紧急</div>
-            <div class="matrix-axis-top">中紧急</div>
-            <div class="matrix-axis-top">高紧急</div>
-
-            <div class="matrix-axis-left">高影响</div>
-            <div class="matrix-cell is-mid">
-              <strong>受设变影响 <b>5</b></strong>
-              <span>图纸/BOM 变更待同步</span>
-            </div>
-            <div class="matrix-cell is-warn">
-              <strong>齐套阻塞 <b>17</b></strong>
-              <span>BOM 缺项 / 缺料 / 替代件</span>
-            </div>
-            <div class="matrix-cell is-high">
-              <strong>异常挂起 <b>14</b></strong>
-              <span>设备 / 工艺 / 质量异常</span>
-            </div>
-
-            <div class="matrix-axis-left">中影响</div>
-            <div class="matrix-cell is-low">
-              <strong>返工工单 <b>7</b></strong>
-              <span>整修闭环待完成</span>
-            </div>
-            <div class="matrix-cell is-warn">
-              <strong>即将延期 <b>21</b></strong>
-              <span>24 小时内到期工单</span>
-            </div>
-            <div class="matrix-cell is-low">
-              <strong>待处理重排 <b>8</b></strong>
-              <span>计划调整待确认</span>
-            </div>
-
-            <div class="matrix-axis-left">低影响</div>
-            <div class="matrix-cell is-low">
-              <strong>排产待确认 <b>6</b></strong>
-              <span>资源窗口待锁定</span>
-            </div>
-            <div class="matrix-cell is-low">
-              <strong>质检排队 <b>18</b></strong>
-              <span>待检工单排队中</span>
-            </div>
-            <div class="matrix-cell is-low">
-              <strong>外协待回厂 <b>4</b></strong>
-              <span>外协件到厂节拍波动</span>
-            </div>
+          <div class="chart-canvas">
+            <div id="showRiskMatrixChart" class="echart-box" aria-label="风险分级矩阵图"></div>
           </div>
+          <div class="risk-matrix-popover" id="riskMatrixPopover" hidden></div>
         </article>
 
         <article class="card panel show-tile show-tile--donut tile-donut">
-          <div class="section-head">
-            <div>
-              <h2>齐套阻塞来源占比</h2>
-            </div>
-            <div class="chart-tools">
-              <span class="chart-tool" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 8 8h-8z"></path><path d="M13 4.08A8 8 0 0 1 19.92 11H13z"></path></svg>
-              </span>
-              <span class="chart-tool" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M8 7h8"></path><path d="M8 12h8"></path><path d="M8 17h5"></path><path d="M6 4h12v16H6z"></path></svg>
-              </span>
-              <button class="chart-tool" type="button" data-refresh-target="showBlockSourcePie" aria-label="刷新齐套阻塞来源占比">
-                <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"></path><path d="M20 4v6h-6"></path></svg>
-              </button>
-              <span class="chart-tool" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M12 4v10"></path><path d="M8 10l4 4 4-4"></path><path d="M5 20h14"></path></svg>
-              </span>
-            </div>
-          </div>
           <div class="donut-shell">
             <div class="chart-canvas">
               <div id="showBlockSourcePie" class="echart-box" aria-label="齐套阻塞来源占比图"></div>
@@ -2264,7 +2279,7 @@
     </section>
   </main>
 
-  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js"></script>
   <script>
     const screen = document.getElementById("screen");
     const clockNode = document.getElementById("clock");
@@ -2524,13 +2539,6 @@
       return seriesType === "bar" ? "bar" : "line";
     }
 
-    function shiftSeriesData(values, deltaRange = [-2, 3], minValue = 0) {
-      return values.map((value) => {
-        const delta = Math.floor(Math.random() * (deltaRange[1] - deltaRange[0] + 1)) + deltaRange[0];
-        return Math.max(minValue, value + delta);
-      });
-    }
-
     function rebuildTrendOption(chartId) {
       const baseOption = baseLineOption({
         title: "开工与完工趋势",
@@ -2546,7 +2554,7 @@
             smooth: false,
             symbol: "circle",
             symbolSize: 7,
-            data: shiftSeriesData([7, 15, 12, 26, 28, 23, 34], [-2, 4], 3),
+            data: [7, 15, 12, 26, 28, 23, 34],
             areaStyle: { color: "rgba(88,183,255,0.10)" },
             lineStyle: { width: 3 }
           },
@@ -2556,7 +2564,7 @@
             smooth: false,
             symbol: "circle",
             symbolSize: 7,
-            data: shiftSeriesData([4, 9, 12, 16, 18, 17, 23], [-1, 3], 2),
+            data: [4, 9, 12, 16, 18, 17, 23],
             lineStyle: { width: 3 }
           }
         ]
@@ -2565,21 +2573,18 @@
     }
 
     function rebuildStatusOption() {
-      const baseValues = [100, 81, 72, 36, 18, 14];
-      const values = shiftSeriesData(baseValues, [-3, 3], 4);
-      values[0] = Math.min(100, Math.max(values[0], 96));
       return {
         ...statusBarOption(),
         series: [
           {
             ...statusBarOption().series[0],
             data: [
-              { value: values[0], itemStyle: { color: "#4a98f0" } },
-              { value: values[1], itemStyle: { color: "#4a98f0" } },
-              { value: values[2], itemStyle: { color: "#2bb673" } },
-              { value: values[3], itemStyle: { color: "#4a98f0" } },
-              { value: values[4], itemStyle: { color: "#eba73a" } },
-              { value: values[5], itemStyle: { color: "#f56c6c" } }
+              { value: 100, itemStyle: { color: "#4a98f0" } },
+              { value: 81, itemStyle: { color: "#4a98f0" } },
+              { value: 72, itemStyle: { color: "#2bb673" } },
+              { value: 36, itemStyle: { color: "#4a98f0" } },
+              { value: 18, itemStyle: { color: "#eba73a" } },
+              { value: 14, itemStyle: { color: "#f56c6c" } }
             ]
           }
         ]
@@ -2587,53 +2592,125 @@
     }
 
     function rebuildBlockSourcePieOption() {
-      const values = shiftSeriesData([6, 8, 3], [-1, 2], 1);
-      const total = values.reduce((sum, value) => sum + value, 0);
       const option = blockSourcePieOption();
       option.series[0].data = [
-        { value: values[0], name: "BOM 缺项" },
-        { value: values[1], name: "缺料" },
-        { value: values[2], name: "替代件待确认" }
+        { value: 6, name: "BOM 缺项" },
+        { value: 8, name: "缺料" },
+        { value: 3, name: "替代件待确认" }
       ];
-      option.graphic[0].style.text = String(total);
+      option.graphic[0].style.text = "17";
       return option;
     }
 
-    function refreshRiskMatrix() {
-      const cells = Array.from(document.querySelectorAll(".risk-matrix .matrix-cell"));
-      if (!cells.length) return;
+    function riskCellColor(level) {
+      if (level === "is-high") return "#fbe3e3";
+      if (level === "is-warn") return "#fff0cf";
+      return "#e8f0ff";
+    }
 
-      const nextRows = matrixSeedRows.map((row, rowIndex) =>
-        row.map((item, colIndex) => {
-          const delta = rowIndex === 0 ? [-1, 2] : [-1, 1];
-          return {
-            ...item,
-            count: Math.max(1, item.count + Math.floor(Math.random() * (delta[1] - delta[0] + 1)) + delta[0])
-          };
-        })
+    function riskMatrixOption() {
+      const xData = ["低紧急", "中紧急", "高紧急"].map((value) => ({ value }));
+      const yData = ["高影响", "中影响", "低影响"].map((value) => ({ value }));
+      const cells = matrixSeedRows.flatMap((row, rowIndex) =>
+        row.map((item, colIndex) => ({
+          value: [xData[colIndex].value, yData[rowIndex].value, item.count],
+          title: item.title,
+          count: item.count,
+          desc: item.desc,
+          level: item.level,
+          animationDelay: (rowIndex * 3 + colIndex) * 60,
+          itemStyle: {
+            color: riskCellColor(item.level),
+            borderColor: "#d9e3f1",
+            borderWidth: 1
+          }
+        }))
       );
 
-      cells.forEach((cell, index) => {
-        const item = nextRows[Math.floor(index / 3)][index % 3];
-        const strong = cell.querySelector("strong");
-        const desc = cell.querySelector("span");
-        if (strong) {
-          strong.innerHTML = `${item.title} <b>${item.count}</b>`;
+      return {
+        animation: true,
+        animationDuration: 700,
+        animationDurationUpdate: 500,
+        animationEasing: "cubicOut",
+        animationEasingUpdate: "cubicInOut",
+        tooltip: {
+          trigger: "item",
+          formatter: (params) => {
+            const data = params.data || {};
+            return `${data.title || "--"}<br/>${data.count || "--"} 单<br/>${data.desc || "--"}`;
+          }
+        },
+        matrix: {
+          x: {
+            data: xData,
+            levels: [
+              {
+                levelSize: 32
+              }
+            ]
+          },
+          y: {
+            data: yData,
+            levels: [
+              {
+                levelSize: 56
+              }
+            ]
+          },
+          left: 6,
+          right: 6,
+          top: 4,
+          bottom: 4
+        },
+        series: {
+          type: "heatmap",
+          coordinateSystem: "matrix",
+          data: cells,
+          animationDelay: (idx) => idx * 60,
+          animationDuration: 650,
+          label: {
+            show: true,
+            align: "center",
+            verticalAlign: "middle",
+            formatter: (params) => {
+              const data = params.data || {};
+              return `{title|${data.title || "--"} ${data.count || "--"}}\n{desc|${data.desc || "--"}}`;
+            },
+            rich: {
+              title: {
+                color: "#163253",
+                fontSize: 13,
+                fontWeight: 700,
+                lineHeight: 16,
+                align: "center"
+              },
+              desc: {
+                color: "#415a7c",
+                fontSize: 10,
+                lineHeight: 14,
+                align: "center"
+              }
+            }
+          },
+          emphasis: {
+            itemStyle: {
+              shadowBlur: 10,
+              shadowColor: "rgba(22,50,83,0.12)"
+            }
+          }
         }
-        if (desc) {
-          desc.textContent = item.desc;
-        }
-        cell.style.animation = "none";
-        cell.style.opacity = "0";
-        cell.style.transform = "translateY(10px) scale(0.96)";
-        void cell.offsetHeight;
-        cell.style.animation = `matrix-cell-enter 0.56s cubic-bezier(0.22, 1, 0.36, 1) ${0.08 + (index % 3) * 0.05}s forwards`;
-      });
+      };
     }
 
     function refreshChartById(chartId) {
       const chart = chartRegistry[chartId];
       if (!chart) return;
+
+      if (chartId === "showRiskMatrixChart") {
+        chart.clear();
+        chart.setOption(riskMatrixOption(), true);
+        return;
+      }
 
       if (chartId === "showStatusDistribution") {
         chart.clear();
@@ -2650,6 +2727,64 @@
       if (chartId === "showBlockSourcePie") {
         chart.clear();
         chart.setOption(rebuildBlockSourcePieOption(), true);
+      }
+    }
+
+    function closeRiskMatrixPopover() {
+      const popover = document.getElementById("riskMatrixPopover");
+      if (!popover) return;
+      popover.hidden = true;
+      popover.classList.remove("is-open");
+    }
+
+    function toggleRiskMatrixPopover() {
+      const popover = document.getElementById("riskMatrixPopover");
+      if (!popover) return;
+      const willOpen = popover.hidden;
+      popover.textContent = willOpen ? JSON.stringify(matrixSeedRows, null, 2) : "";
+      popover.hidden = !willOpen;
+      popover.classList.toggle("is-open", willOpen);
+    }
+
+    function downloadRiskMatrixImage() {
+      const chart = chartRegistry.showRiskMatrixChart;
+      if (!chart) return;
+      const link = document.createElement("a");
+      link.href = chart.getDataURL({
+        type: "png",
+        pixelRatio: 2,
+        backgroundColor: "#ffffff"
+      });
+      link.download = "risk-matrix.png";
+      link.click();
+    }
+
+    function bindRiskMatrixTools() {
+      const dataBtn = document.getElementById("riskMatrixDataBtn");
+      const refreshBtn = document.getElementById("riskMatrixRefreshBtn");
+      const saveBtn = document.getElementById("riskMatrixSaveBtn");
+
+      if (dataBtn && !dataBtn.dataset.bound) {
+        dataBtn.dataset.bound = "1";
+        dataBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          toggleRiskMatrixPopover();
+        });
+      }
+
+      if (refreshBtn && !refreshBtn.dataset.bound) {
+        refreshBtn.dataset.bound = "1";
+        refreshBtn.addEventListener("click", () => refreshChartById("showRiskMatrixChart"));
+      }
+
+      if (saveBtn && !saveBtn.dataset.bound) {
+        saveBtn.dataset.bound = "1";
+        saveBtn.addEventListener("click", downloadRiskMatrixImage);
+      }
+
+      if (!document.body.dataset.riskMatrixToolsBound) {
+        document.body.dataset.riskMatrixToolsBound = "1";
+        document.addEventListener("click", closeRiskMatrixPopover);
       }
     }
 
@@ -2692,7 +2827,7 @@
         },
         toolbox: {
           show: true,
-          top: 0,
+          top: -10,
           right: 6,
           itemSize: 14,
           itemGap: 10,
@@ -2796,7 +2931,7 @@
           {
             type: "group",
             left: 8,
-            top: 6,
+            top: 8,
             children: [
               {
                 type: "circle",
@@ -2859,7 +2994,7 @@
         },
         toolbox: {
           show: true,
-          top: 0,
+          top: -10,
           right: 6,
           itemSize: 14,
           itemGap: 10,
@@ -2980,33 +3115,64 @@
           },
           data: ["BOM 缺项", "缺料", "替代件待确认"]
         },
+        title: {
+          text: "齐套阻塞来源占比",
+          left: "center",
+          top: 4,
+          textStyle: {
+            color: "#163253",
+            fontSize: 16,
+            fontWeight: 700
+          }
+        },
+        toolbox: {
+          show: true,
+          top: -10,
+          right: 6,
+          itemSize: 14,
+          itemGap: 10,
+          iconStyle: {
+            borderColor: "#7f9fc9"
+          },
+          emphasis: {
+            iconStyle: {
+              borderColor: "#409eff"
+            }
+          },
+          feature: {
+            dataView: {
+              readOnly: true
+            },
+            myRefresh: {
+              show: true,
+              title: "刷新",
+              icon: "path://M20 12a8 8 0 1 1-2.34-5.66M20 4v6h-6",
+              onclick: () => refreshChartById("showBlockSourcePie")
+            },
+            saveAsImage: {}
+          }
+        },
         series: [
           {
             name: "阻塞来源",
             type: "pie",
-            radius: ["40%", "68%"],
-            center: ["50%", "46%"],
-            avoidLabelOverlap: true,
+            radius: ["40%", "65%"],
+            center: ["50%", "50%"],
+            avoidLabelOverlap: false,
             itemStyle: {
+              borderRadius: 10,
               borderColor: "#ffffff",
-              borderWidth: 3
+              borderWidth: 2
             },
             label: {
-              show: true,
-              formatter: "{b}\n{c} 单",
-              color: "#163253",
-              fontSize: 11,
-              lineHeight: 16
+              show: false,
+              position: "center"
             },
             labelLine: {
-              show: true,
-              length: 10,
-              length2: 8,
-              lineStyle: {
-                color: "#9bb2d3"
-              }
+              show: false
             },
             emphasis: {
+              label: { show: false },
               itemStyle: {
                 shadowBlur: 12,
                 shadowOffsetX: 0,
@@ -3024,7 +3190,7 @@
           {
             type: "text",
             left: "center",
-            top: "38%",
+            top: "52%",
             style: {
               text: "17",
               fill: "#163253",
@@ -3036,11 +3202,11 @@
           {
             type: "text",
             left: "center",
-            top: "50%",
+            top: "43%",
             style: {
               text: "阻塞工单",
               fill: "#6e86a3",
-              fontSize: 11,
+              fontSize: 13,
               textAlign: "center"
             }
           }
@@ -3050,6 +3216,14 @@
 
     function initShowCharts() {
       if (!window.echarts) return;
+
+      const riskMatrixEl = document.getElementById("showRiskMatrixChart");
+      if (riskMatrixEl) {
+        const riskMatrixChart = echarts.init(riskMatrixEl, null, { renderer: "canvas" });
+        riskMatrixChart.setOption(riskMatrixOption());
+        chartRegistry.showRiskMatrixChart = riskMatrixChart;
+        chartInstances.push(riskMatrixChart);
+      }
 
       const statusEl = document.getElementById("showStatusDistribution");
       if (statusEl) {
@@ -3138,17 +3312,6 @@
       row.addEventListener("click", () => setActiveRow(row));
     });
 
-    document.querySelectorAll("[data-refresh-target]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const target = button.getAttribute("data-refresh-target");
-        if (target === "risk-matrix") {
-          refreshRiskMatrix();
-          return;
-        }
-        refreshChartById(target);
-      });
-    });
-
     window.addEventListener("resize", () => {
       chartInstances.forEach((chart) => chart.resize());
     });
@@ -3158,6 +3321,7 @@
     setActiveRow(riskRows[0]);
     applyFilter("all");
     initShowCharts();
+    bindRiskMatrixTools();
     initStreamTicker();
     window.setInterval(tick, 1000);
   </script>
