@@ -95,6 +95,12 @@ class PurchaseArrivalConfirmService:
             select(PurchaseSupplierDelivery)
             .where(
                 PurchaseSupplierDelivery.delivery_no.like(f'%{query_object.delivery_no}%') if query_object.delivery_no else True,
+                PurchaseSupplierDelivery.purchase_order_id == query_object.purchase_order_id
+                if query_object.purchase_order_id is not None
+                else True,
+                PurchaseSupplierDelivery.purchase_order_no.like(f'%{query_object.purchase_order_no}%')
+                if query_object.purchase_order_no
+                else True,
                 PurchaseSupplierDelivery.partner_id == query_object.partner_id if query_object.partner_id is not None else True,
                 PurchaseSupplierDelivery.arrival_status == query_object.arrival_status if query_object.arrival_status else True,
                 PurchaseSupplierDelivery.is_deleted == 0,
