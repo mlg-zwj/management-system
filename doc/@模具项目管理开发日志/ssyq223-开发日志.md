@@ -1432,6 +1432,45 @@
 
 开发总结：今天主要把生产可视化大屏从“概念静态稿”继续打磨到更接近可落地的一阶段展示页，重点收了页面信息分区、图表业务口径、矩阵和环形图样式、播报滚动效果以及四张图表各自独立的刷新入口，为后续正式接前后端数据做了前端壳层准备。
 
+## 2026-05-09（周六）
+
+今日工作内容：
+
+1. 把生产可视化大屏第一阶段从静态稿继续推进到前端正式页面。
+   - 新增 `ruoyi-fastapi-frontend/src/views/production/visualScreen/index.vue`，以第一阶段轻量业务风格页面为基础，落到前端业务页面目录下。
+   - 页面继续保留展示模式和驾驶模式两套视角，覆盖工单总览、执行态势、状态分布、风险分级矩阵、生产实时播报、重点风险工单和固定下钻入口。
+   - 前端页面内补了 ECharts 动态加载、图表初始化、风险行选中、风险筛选、固定按钮跳转和重点工单详情联动逻辑，让静态稿逐步具备可接接口的数据驱动能力。
+
+2. 接入第一阶段工单看板后端接口。
+   - 新增后端文件挂载前端路由，并提供 `/overview` 和 `/risk-list` 两个接口。
+   - `/overview` 用于返回第一阶段看板概览数据，接口权限使用 `production:visualScreen:list`，和前端菜单权限保持一致。
+   - `/risk-list` 用于返回重点风险工单列表，支持 `limit` 参数，并在服务层限制最大返回 50 条，避免页面一次性拉取过多工单。
+
+3. 补齐生产看板服务层的数据聚合口径。
+   - 新增 `ruoyi-fastapi-backend/module_admin/service/visual_screen_service.py`，复用现有 `WorkOrderService.get_work_order_board_overview_services` 的工单看板汇总能力，再补充暂停、关闭、待质检、超期工单等第一阶段页面需要的统计项。
+   - 增加工单状态分布统计，按待开工、进行中、已暂停、待质检、已完工、已关闭输出统一的状态标签、数量和前端展示色调。
+   - 增加重点风险工单聚合，当前按超期、异常挂起、重排申请、设变影响、返工、暂停、待排产等口径识别风险，并输出风险等级、原因、延期小时数、更新时间、标签和建议下钻路径。
+
+4. 前端 API 与页面数据绑定同步接入。
+   - 页面挂载后并行请求概览数据和风险工单数据，当前概览按 `period_type=month` 请求，风险列表按 `limit=30` 请求，并设置 60 秒自动刷新。
+   - 前端把接口返回的工单，异常映射到顶部 KPI、风险提醒、状态图表、风险表格和风险筛选按钮上。
+
+5. 补运营看板菜单和静态原型优化。
+   - 新增 `ruoyi-fastapi-backend/sql/2026-05-09_visual_screen_menu.sql`，补充运营看板顶级菜单、看板首页子菜单、`production:visualScreen:list` 页面权限，以及管理员和普通角色的菜单授权。
+   - SQL 中同时对部分顶级菜单排序做了前置调整，让运营看板能放在首页之后、AI 管理之前，且通过路径和组件判重避免重复插入。
+   - 继续调整静态页面用于同步第一阶段页面样式、风险矩阵和展示效果。
+
+关联文件：
+
+- `ruoyi-fastapi-backend/module_admin/controller/visual_screen_controller.py`：生产可视化大屏后端路由和权限入口。
+- `ruoyi-fastapi-backend/module_admin/service/visual_screen_service.py`：第一阶段工单看板概览、状态分布和风险工单聚合逻辑。
+- `ruoyi-fastapi-backend/sql/2026-05-09_visual_screen_menu.sql`：运营看板菜单、页面权限和角色授权脚本。
+- `ruoyi-fastapi-frontend/src/api/production/visualScreen.js`：前端看板接口封装。
+- `ruoyi-fastapi-frontend/src/views/production/visualScreen/index.vue`：生产可视化大屏第一阶段正式前端页面。
+- `output/production-visual-screen-stage1-light.html`、`output/risk-matrix-prototype.html`：本轮继续打磨的静态原型和风险矩阵原型。
+
+开发总结：今天主要做生产可视化大屏第一阶段的页面优化和后端接口接入，把昨天偏静态展示的工单运营看板继续往可落地页面推进；后端补了概览和重点风险工单接口，前端补了 API 封装、页面数据映射、自动刷新和下钻交互，菜单 SQL 也同步补上，方便后续按权限进入正式页面继续联调。
+
 ## 阶段总结
 
 从 2026-03-09 到 2026-04-28，这一段开发大致分四段：
