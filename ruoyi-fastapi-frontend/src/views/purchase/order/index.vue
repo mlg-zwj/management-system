@@ -63,6 +63,21 @@
           <el-tag v-else type="warning">待接单</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="执行阶段" align="center" prop="currentStageLabel" width="120">
+        <template #default="scope">
+          <el-tag :type="executionStageTagType(scope.row.currentStageCode)">{{ scope.row.currentStageLabel || "-" }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="执行数量" align="center" min-width="220">
+        <template #default="scope">
+          <div class="execution-quantity">
+            <span>订 {{ formatQuantity(scope.row.orderedQuantity) }}</span>
+            <span>发 {{ formatQuantity(scope.row.deliveryQuantity) }}</span>
+            <span>到 {{ formatQuantity(scope.row.arrivalConfirmedQuantity) }}</span>
+            <span>入 {{ formatQuantity(scope.row.inboundQuantity) }}</span>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column label="订单金额" align="center" prop="totalAmount" width="120" />
       <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
         <template #default="scope"><span>{{ parseTime(scope.row.expectedDate, '{y}-{m}-{d}') }}</span></template>
@@ -86,10 +101,13 @@
       </el-table-column>
       <el-table-column label="采购员" align="center" prop="buyerName" width="100" />
       <el-table-column label="联系方式" align="center" prop="buyerPhone" width="140" />
-      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="240" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip v-if="scope.row.status === 0" content="确认" placement="top">
             <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['purchase:order:edit']" />
+          </el-tooltip>
+          <el-tooltip v-if="canTrackExecution(scope.row)" content="执行跟进" placement="top">
+            <el-button link type="primary" icon="Right" @click="openExecution(scope.row)" v-hasPermi="['purchase:order:list']" />
           </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:order:edit']" />
@@ -402,6 +420,49 @@ function normalizePurchaseOrderDetail(source = {}) {
     delayReason: source.delayReason ?? source.delay_reason,
     remark: source.remark
   };
+}
+
+function formatQuantity(value) {
+  const numeric = Number(value || 0);
+  return Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function executionStageTagType(stageCode) {
+  const map = {
+    place_order: "info",
+    follow_up: "warning",
+    shipping_logistics: "primary",
+    receiving_inspection: "warning",
+    finish_inbound: "success",
+    cancelled: "danger",
+  };
+  return map[stageCode] || "info";
+}
+
+function canTrackExecution(row = {}) {
+  const status = Number(row?.status ?? -1);
+  return status === 1 || status === 2 || status === 3;
+}
+
+function openExecution(row = {}) {
+  if (!canTrackExecution(row) || !row?.id) return;
+  if (row.receiveMode === "direct_to_outsource") {
+    router.push({
+      path: "/purchase/directDelivery/index",
+      query: {
+        orderId: String(row.id),
+        orderNo: String(row.orderNo || ""),
+      },
+    });
+    return;
+  }
+  router.push({
+    path: "/purchase/arrival-confirm/index",
+    query: {
+      orderId: String(row.id),
+      orderNo: String(row.orderNo || ""),
+    },
+  });
 }
 
 function normalizeUser(source = {}) { return { userId: source.userId ?? source.user_id, userName: source.userName ?? source.user_name, nickName: source.nickName ?? source.nick_name, phonenumber: source.phonenumber, deptId: source.deptId ?? source.dept_id ?? source.dept?.deptId ?? source.dept?.dept_id }; }
@@ -891,6 +952,15 @@ onMounted(async () => {
 .purchase-order-detail-table {
   width: 100%;
   min-width: 1120px;
+}
+
+.execution-quantity {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(42px, 1fr));
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-text-color-regular);
 }
 
 @media (max-width: 768px) {

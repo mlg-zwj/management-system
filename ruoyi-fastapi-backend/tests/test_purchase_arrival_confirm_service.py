@@ -91,9 +91,49 @@ class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ):
             await PurchaseArrivalConfirmService.list_arrival_delivery_services(
                 db,
-                SimpleNamespace(delivery_no=None, partner_id=None, arrival_status=None, page_num=1, page_size=10),
+                SimpleNamespace(
+                    delivery_no=None,
+                    purchase_order_id=None,
+                    purchase_order_no=None,
+                    partner_id=None,
+                    arrival_status=None,
+                    page_num=1,
+                    page_size=10,
+                ),
                 is_page=True,
             )
+
+    async def test_list_arrival_delivery_services_applies_purchase_order_filters(self):
+        query = SimpleNamespace(
+            delivery_no=None,
+            partner_id=None,
+            arrival_status=None,
+            purchase_order_id=18,
+            purchase_order_no='PO20260509001',
+            page_num=1,
+            page_size=10,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_arrival_confirm_service.PageUtil.paginate',
+                AsyncMock(return_value=SimpleNamespace(rows=[])),
+            ) as paginate,
+            patch(
+                'module_admin.service.purchase_arrival_confirm_service.PurchaseSupplierDeliveryService._get_delivery_display_map',
+                AsyncMock(return_value={}),
+            ),
+        ):
+            await PurchaseArrivalConfirmService.list_arrival_delivery_services(
+                SimpleNamespace(),
+                query,
+                is_page=True,
+            )
+
+        statement = paginate.await_args.args[1]
+        statement_text = str(statement)
+        self.assertIn('purchase_supplier_delivery.purchase_order_id =', statement_text)
+        self.assertIn('purchase_supplier_delivery.purchase_order_no LIKE', statement_text)
 
     async def test_arrival_detail_exposes_logistics_and_exception_summary(self):
         db = SimpleNamespace()
