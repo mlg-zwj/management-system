@@ -121,7 +121,8 @@ class WorkflowService:
         db: AsyncSession,
         start_data: StartProcessModel,
         user_id: int,
-        user_name: str
+        user_name: str,
+        is_admin: bool = False
     ) -> ProcessInstance:
         existing = await WorkflowDao.get_process_instance_by_business(
             db, start_data.business_type, start_data.business_id
@@ -207,14 +208,15 @@ class WorkflowService:
         db: AsyncSession,
         approve_data: ApproveModel,
         user_id: int,
-        user_name: str
+        user_name: str,
+        is_admin: bool = False
     ):
         task = await WorkflowDao.get_todo_task_by_id(db, approve_data.task_id)
         if not task:
             raise ValueError('待办任务不存在')
         if task.status != 'pending':
             raise ValueError('该任务已处理')
-        if task.assignee_id != user_id:
+        if task.assignee_id != user_id and not is_admin:
             raise ValueError('无权处理该任务')
         instance = await WorkflowDao.get_process_instance_by_id(db, task.instance_id)
         if not instance or instance.status != 'pending':

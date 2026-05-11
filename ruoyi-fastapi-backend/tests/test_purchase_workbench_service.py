@@ -530,10 +530,87 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
             patch.object(PurchaseWorkbenchService, '_load_arrival_rows', AsyncMock(return_value=arrival_rows)),
             patch.object(PurchaseWorkbenchService, '_load_exception_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_design_change_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_delivery_change_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_supplement_request_rows', AsyncMock(return_value=[])),
         ):
             summary = await PurchaseWorkbenchService.get_summary_services(db)
 
         self.assertEqual(summary.arrivalItems[0].path, '/purchase/arrival-confirm')
+
+    async def test_workbench_summary_exposes_phase4_enhancement_items(self):
+        db = SimpleNamespace()
+        design_change_rows = [
+            {
+                'change_id': 701,
+                'change_no': 'EC202605090001',
+                'change_name': '新增导柱补采',
+                'status': 4,
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'created_at': None,
+            }
+        ]
+        delivery_change_rows = [
+            {
+                'change_id': 801,
+                'change_no': 'DC202605090001',
+                'change_type': 'supplement',
+                'status': 'processing',
+                'target_type': 'mold',
+                'target_no': 'M-05',
+                'target_name': 'M-05 模具',
+                'created_at': None,
+            }
+        ]
+        supplement_request_rows = [
+            {
+                'request_id': 901,
+                'request_no': 'PR202605090001',
+                'request_type': 2,
+                'source_type': 'hardware:change_submit',
+                'change_reason_type': 'PROCESS_ABNORMAL',
+                'change_reason_text': '追加采购导柱',
+                'mold_id': 5,
+                'mold_no': 'M-05',
+                'created_at': None,
+            }
+        ]
+        exception_rows = [
+            {
+                'exception_id': 601,
+                'purchase_order_no': 'PO202605090001',
+                'partner_name': '渚涘簲鍟咥',
+                'material_name': '异常退回物料',
+                'exception_qty': 2,
+                'exception_type': 'quantity_mismatch',
+                'process_status': 'processing',
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch.object(PurchaseWorkbenchService, '_load_arrival_rows', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_load_exception_rows', AsyncMock(return_value=exception_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_design_change_rows', AsyncMock(return_value=design_change_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_delivery_change_rows', AsyncMock(return_value=delivery_change_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_supplement_request_rows', AsyncMock(return_value=supplement_request_rows)),
+        ):
+            summary = await PurchaseWorkbenchService.get_summary_services(db)
+
+        metric_map = {item.code: item for item in summary.metrics}
+        self.assertEqual(metric_map['open_enhancement'].count, 4)
+        self.assertEqual(len(summary.enhancementItems), 4)
+        self.assertEqual(summary.enhancementItems[0].id, 'design-change-701')
+        self.assertEqual(summary.enhancementItems[0].path, '/designChange/apply')
+        self.assertEqual(summary.enhancementItems[1].id, 'delivery-change-801')
+        self.assertEqual(summary.enhancementItems[1].path, '/system/deliveryChange')
+        self.assertEqual(summary.enhancementItems[2].id, 'supplement-request-901')
+        self.assertEqual(summary.enhancementItems[2].path, '/purchase/request')
+        self.assertEqual(summary.enhancementItems[3].id, 'exception-601')
+        self.assertEqual(summary.enhancementItems[3].path, '/purchase/supplierDeliveryException')
+        self.assertEqual(summary.enhancementItems[3].query['focus'], 'exception')
 
     async def test_delivery_history_uses_shipment_wording(self):
         db = SimpleNamespace()

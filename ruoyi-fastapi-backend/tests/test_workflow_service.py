@@ -38,7 +38,7 @@ message_center_service_stub.MessageCenterService = type('MessageCenterService', 
 sys.modules['module_admin.service.message_center_service'] = message_center_service_stub
 
 from module_admin.service.workflow_service import WorkflowService
-from module_admin.entity.vo.workflow_vo import StartProcessModel
+from module_admin.entity.vo.workflow_vo import ApproveModel, StartProcessModel
 
 
 class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
@@ -125,6 +125,59 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(get_user_basic_by_id.await_count, 2)
         self.assertCountEqual([task.assignee_id for task in todo_tasks], [7, 8])
         self.assertCountEqual([task.assignee_name for task in todo_tasks], ['alice', 'bob'])
+
+    async def test_admin_can_approve_task_assigned_to_other_user(self):
+        db = SimpleNamespace()
+        task = SimpleNamespace(
+            id=700,
+            status='pending',
+            assignee_id=9,
+            instance_id=501,
+            node_id=101,
+            node_name='Manager Approval',
+        )
+        instance = SimpleNamespace(
+            id=501,
+            status='pending',
+            process_id=10,
+            business_type='purchase_request',
+            business_id=3001,
+        )
+
+        with (
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_todo_task_by_id',
+                AsyncMock(return_value=task),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_process_instance_by_id',
+                AsyncMock(return_value=instance),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_approval_record',
+                AsyncMock(),
+            ) as add_approval_record,
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.update_todo_task',
+                AsyncMock(),
+            ) as update_todo_task,
+            patch(
+                'module_admin.service.workflow_service.WorkflowService._handle_approve',
+                AsyncMock(),
+            ) as handle_approve,
+        ):
+            await WorkflowService.approve_services(
+                db,
+                ApproveModel(task_id=700, action='approve', comment='管理员审批'),
+                user_id=1,
+                user_name='超级管理员',
+                is_admin=True,
+            )
+
+        self.assertEqual(task.status, 'completed')
+        add_approval_record.assert_awaited_once()
+        update_todo_task.assert_awaited_once_with(db, task)
+        handle_approve.assert_awaited_once_with(db, instance, task)
 
 
 if __name__ == '__main__':

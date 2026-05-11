@@ -56,7 +56,7 @@ def _pre_auth_dependency():
 
 
 def _current_user_dependency():
-    return types.SimpleNamespace(user=types.SimpleNamespace(user_id=1, nick_name='管理员', user_name='admin'))
+    return types.SimpleNamespace(user=types.SimpleNamespace(user_id=1, nick_name='admin', user_name='admin', admin=True))
 
 
 pre_auth_stub.PreAuthDependency = lambda: Depends(_pre_auth_dependency)
@@ -83,7 +83,37 @@ class _CurrentUserModel:
     pass
 
 
+class _UserModel:
+    pass
+
+
+class _UserPageQueryModel:
+    pass
+
+
+class _UserPostModel:
+    pass
+
+
+class _UserRoleModel:
+    pass
+
+
+class _UserRolePageQueryModel:
+    pass
+
+
+class _UserRoleQueryModel:
+    pass
+
+
 user_vo_stub.CurrentUserModel = _CurrentUserModel
+user_vo_stub.UserModel = _UserModel
+user_vo_stub.UserPageQueryModel = _UserPageQueryModel
+user_vo_stub.UserPostModel = _UserPostModel
+user_vo_stub.UserRoleModel = _UserRoleModel
+user_vo_stub.UserRolePageQueryModel = _UserRolePageQueryModel
+user_vo_stub.UserRoleQueryModel = _UserRoleQueryModel
 sys.modules['module_admin.entity.vo.user_vo'] = user_vo_stub
 
 from module_admin.controller.purchase_approval_controller import purchase_approval_controller

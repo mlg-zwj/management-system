@@ -1770,7 +1770,11 @@ async function handleUpdate(row) {
 }
 
 async function handleRouteAutoOpen() {
-  if (route.query.autoOpen !== '1' && route.query.autoOpenDecision !== '1') {
+  const focus = String(route.query.focus || '').trim();
+  const autoOpen = route.query.autoOpen === '1';
+  const autoOpenDecision = route.query.autoOpenDecision === '1';
+  const supplementFocus = focus === 'supplement';
+  if (!autoOpen && !autoOpenDecision && !supplementFocus) {
     return
   }
   const requestId = Number(route.query.requestId)
@@ -1782,6 +1786,7 @@ async function handleRouteAutoOpen() {
     delete nextQuery.moldId
     delete nextQuery.sourceMode
     delete nextQuery.sourceType
+    delete nextQuery.focus
     delete nextQuery.autoOpen
     delete nextQuery.autoOpenDecision
     await router.replace({
@@ -1806,7 +1811,7 @@ async function handleRouteAutoOpen() {
       decisionStatusLabel: detail?.decisionStatusLabel ?? detail?.decision_status_label,
       finalSupplierSummary: detail?.finalSupplierSummary ?? detail?.final_supplier_summary,
     }
-    if (route.query.autoOpenDecision === '1') {
+    if (autoOpenDecision) {
       await openDecisionDialog(requestRow)
     } else {
       const mode = Number(detail?.status ?? -1) === 0 ? "edit" : "view"
@@ -1820,6 +1825,7 @@ async function handleRouteAutoOpen() {
   delete nextQuery.moldId
   delete nextQuery.sourceMode
   delete nextQuery.sourceType
+  delete nextQuery.focus
   delete nextQuery.autoOpen
   delete nextQuery.autoOpenDecision
   await router.replace({
@@ -2141,6 +2147,11 @@ function cancel() {
 function applyWorkbenchFocus() {
   const focus = String(route.query.focus || '').trim();
   if (!focus) {
+    return;
+  }
+  if (focus === 'supplement') {
+    queryParams.value.requestTypeList = '2';
+    ElMessage.info('当前从采购工作台进入，请跟进旁路补采申请。');
     return;
   }
   if (queryParams.value.status === undefined) {

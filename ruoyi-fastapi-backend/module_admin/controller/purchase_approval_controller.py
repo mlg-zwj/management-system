@@ -33,7 +33,12 @@ async def get_purchase_approval_todo_list(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    result = await PurchaseApprovalService.get_todo_list_services(query_db, query, current_user.user.user_id)
+    result = await PurchaseApprovalService.get_todo_list_services(
+        query_db,
+        query,
+        current_user.user.user_id,
+        bool(current_user.user.admin),
+    )
     return ResponseUtil.success(model_content=result)
 
 
@@ -54,6 +59,7 @@ async def approve_purchase_approval_task(
         action_model,
         current_user.user.user_id,
         current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+        bool(current_user.user.admin),
     )
     return ResponseUtil.success(msg='处理成功')
 
@@ -75,6 +81,7 @@ async def reject_purchase_approval_task(
         action_model,
         current_user.user.user_id,
         current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+        bool(current_user.user.admin),
     )
     return ResponseUtil.success(msg='处理成功')
 
@@ -107,5 +114,10 @@ async def get_purchase_approval_request_detail(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    data = await PurchaseApprovalService.get_request_detail_services(query_db, request_id, current_user.user.user_id)
+    data = await PurchaseApprovalService.get_request_detail_services(
+        query_db,
+        request_id,
+        current_user.user.user_id,
+        bool(current_user.user.admin),
+    )
     return ResponseUtil.success(data=data)
