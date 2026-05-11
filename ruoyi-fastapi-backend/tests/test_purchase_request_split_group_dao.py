@@ -149,6 +149,74 @@ class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(created_group.stage_snapshot['currentStageCode'], 'supplier_decision')
         self.assertFalse(created_group.frozen_flag)
 
+    async def test_replace_request_groups_allows_missing_supplier_and_mold_snapshots(self):
+        db = _FakeWorkDb()
+
+        with patch(
+            'module_admin.dao.purchase_request_split_group_dao.UnifiedProcurementFlowService.build_group_flow_fields',
+            return_value={
+                'current_stage_code': 'supplier_decision',
+                'stage_snapshot': {'currentStageCode': 'supplier_decision', 'nodes': []},
+                'abnormal_flag': False,
+                'abnormal_reason': None,
+                'abnormal_note': None,
+                'frozen_flag': False,
+            },
+        ):
+            await PurchaseRequestSplitGroupDao.replace_request_groups(
+                db,
+                request_id=19,
+                groups=[
+                    {
+                        'group_uid': 'MS-19-501',
+                        'biz_type': 'steel_plate',
+                        'category_name': '模架',
+                        'match_rule_ids': [31],
+                        'split_status': 'pending_supplier_decision',
+                        'group_name': '钢料-模架',
+                        'supplier_id': None,
+                        'supplier_name': None,
+                        'mold_id': None,
+                        'mold_no': 'M-19',
+                        'detail_count': 1,
+                        'total_quantity': 2,
+                        'total_amount': 0,
+                        'request_nos': ['PR19'],
+                        'details': [
+                            {
+                                'request_detail_id': 501,
+                                'remaining_quantity': 2,
+                                'supplier_id': None,
+                                'supplier_name': None,
+                                'receive_mode': 'company_warehouse',
+                                'material_no': 'GL-01',
+                                'material_name': '模架板',
+                                'specification': '10x20',
+                                'material_mark': 'P20',
+                                'match_keyword': '模架',
+                                'match_rule_id': 31,
+                                'match_reason': '命中关键字: 模架',
+                            }
+                        ],
+                    }
+                ],
+                operator_id=7,
+            )
+
+        created_group = next(obj for obj in db.added if isinstance(obj, PurchaseRequestSplitGroup))
+        created_detail = next(obj for obj in db.added if not isinstance(obj, PurchaseRequestSplitGroup))
+        self.assertIsNone(created_group.supplier_id)
+        self.assertIsNone(created_group.mold_id)
+        self.assertEqual(created_group.group_uid, 'MS-19-501')
+        self.assertEqual(created_group.biz_type, 'steel_plate')
+        self.assertEqual(created_group.category_name, '模架')
+        self.assertEqual(created_group.match_rule_ids, [31])
+        self.assertEqual(created_group.split_status, 'pending_supplier_decision')
+        self.assertEqual(created_detail.material_mark, 'P20')
+        self.assertEqual(created_detail.match_keyword, '模架')
+        self.assertEqual(created_detail.match_rule_id, 31)
+        self.assertEqual(created_detail.match_reason, '命中关键字: 模架')
+
     async def test_mark_group_ordered_persists_follow_up_stage_and_frozen_flag(self):
         db = SimpleNamespace(execute=AsyncMock())
 

@@ -4,11 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
+from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
     PurchaseDecisionDetailItemModel,
     PurchaseDecisionDetailModel,
+    PurchaseDecisionGroupCandidateModel,
     PurchaseDecisionRowModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
@@ -90,6 +92,7 @@ class PurchaseDecisionService:
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
         details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        candidates = await PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id(db, group_id)
         return PurchaseDecisionDetailModel(
             group_id=int(group.id),
             group_no=str(group.group_no),
@@ -126,6 +129,7 @@ class PurchaseDecisionService:
                 )
                 for item in details
             ],
+            candidates=[PurchaseDecisionGroupCandidateModel.model_validate(item) for item in candidates],
         )
 
     @classmethod

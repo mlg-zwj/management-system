@@ -138,7 +138,7 @@
                   @click="activeGroupKey = group.groupKey"
                 >
                   <div class="group-card__top">
-                    <span class="group-card__supplier">{{ group.supplierName || "-" }}</span>
+                    <span class="group-card__supplier">{{ group.supplierName || group.categoryName || "-" }}</span>
                     <span class="group-card__count">{{ group.detailIds.length }} 条</span>
                   </div>
                   <div class="group-card__meta">模具：{{ group.moldNo || "-" }}</div>
@@ -159,7 +159,7 @@
 
               <template v-if="activeGroup">
                 <div class="preview-card">
-                  <div class="preview-card__row"><span>供应商</span><strong>{{ activeGroup.supplierName || "-" }}</strong></div>
+                  <div class="preview-card__row"><span>供应商</span><strong>{{ activeGroup.supplierName || activeGroup.categoryName || "-" }}</strong></div>
                   <div class="preview-card__row"><span>模具</span><strong>{{ activeGroup.moldNo || "-" }}</strong></div>
                   <div class="preview-card__row"><span>收货方式</span><strong>{{ receiveModeLabel(activeGroup.receiveMode) }}</strong></div>
                   <div class="preview-card__row"><span>明细数</span><strong>{{ activeGroup.detailIds.length }}</strong></div>
@@ -274,12 +274,16 @@ function normalizePendingDetail(item = {}) {
 }
 
 function normalizeGroup(item = {}) {
+  const supplierId = item.supplierId ?? item.supplier_id;
+  const moldId = item.moldId ?? item.mold_id;
   return {
     groupKey: item.groupKey ?? item.group_key ?? "",
-    supplierId: Number(item.supplierId ?? item.supplier_id ?? 0),
+    supplierId: supplierId === undefined || supplierId === null || supplierId === "" ? null : Number(supplierId),
     supplierName: item.supplierName ?? item.supplier_name ?? "",
-    moldId: Number(item.moldId ?? item.mold_id ?? 0),
+    moldId: moldId === undefined || moldId === null || moldId === "" ? null : Number(moldId),
     moldNo: item.moldNo ?? item.mold_no ?? "",
+    bizType: item.bizType ?? item.biz_type ?? "",
+    categoryName: item.categoryName ?? item.category_name ?? "",
     receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
@@ -356,7 +360,7 @@ function getGroupLabelForDetail(requestDetailId) {
   if (!group) {
     return "-";
   }
-  return `${group.supplierName || "-"} / ${group.moldNo || "-"}`;
+  return `${group.supplierName || group.categoryName || "-"} / ${group.moldNo || "-"}`;
 }
 
 function handleDetailSelectionChange(rows) {

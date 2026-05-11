@@ -125,6 +125,20 @@
           </section>
 
           <section class="drawer-section">
+            <div class="drawer-section__title">候选供应商</div>
+            <el-table :data="detail.candidates" border size="small">
+              <el-table-column prop="rankNo" label="排序" width="80" />
+              <el-table-column prop="partnerName" label="供应商" min-width="160" show-overflow-tooltip />
+              <el-table-column prop="totalScore" label="总分" width="100">
+                <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
+              </el-table-column>
+              <el-table-column prop="status" label="状态" width="120" />
+              <el-table-column prop="matchReason" label="匹配原因" min-width="220" show-overflow-tooltip />
+            </el-table>
+            <el-empty v-if="!detail.candidates.length" description="暂无组级候选供应商" :image-size="72" />
+          </section>
+
+          <section class="drawer-section">
             <div class="drawer-section__title">组内明细</div>
             <div class="detail-list">
               <div v-for="item in detail.details" :key="item.requestDetailId" class="detail-card">
@@ -228,6 +242,15 @@ function normalizeDetail(source = {}) {
     groupStatus: source.groupStatus ?? source.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: source.decisionStatusLabel ?? source.decision_status_label ?? "待决策",
     orderNo: source.orderNo ?? source.order_no ?? "",
+    candidates: (source.candidates || []).map(item => ({
+      id: Number(item.id || 0),
+      partnerId: item.partnerId ?? item.partner_id,
+      partnerName: item.partnerName ?? item.partner_name ?? "",
+      rankNo: item.rankNo ?? item.rank_no,
+      totalScore: item.totalScore ?? item.total_score,
+      status: item.status ?? "",
+      matchReason: item.matchReason ?? item.match_reason ?? "",
+    })),
     details: (source.details || []).map(item => ({
       requestDetailId: Number(item.requestDetailId ?? item.request_detail_id ?? 0),
       materialNo: item.materialNo ?? item.material_no ?? "",
@@ -250,6 +273,13 @@ function receiveModeLabel(receiveMode) {
 }
 
 function formatMoney(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  return Number(value).toFixed(2);
+}
+
+function formatScore(value) {
   if (value === undefined || value === null || value === "") {
     return "-";
   }

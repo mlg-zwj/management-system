@@ -53,10 +53,12 @@ class PurchaseWorkbenchSplitDetailItemModel(BaseModel):
 
 class PurchaseWorkbenchSplitGroupModel(BaseModel):
     groupKey: str = Field(description='Existing group key')
-    supplierId: int = Field(description='Supplier id')
+    supplierId: int | None = Field(default=None, description='Supplier id')
     supplierName: str | None = Field(default=None, description='Supplier name')
-    moldId: int = Field(description='Mold id')
+    moldId: int | None = Field(default=None, description='Mold id')
     moldNo: str | None = Field(default=None, description='Mold no')
+    bizType: str | None = Field(default=None, description='Business type')
+    categoryName: str | None = Field(default=None, description='Rule category name')
     receiveMode: str = Field(default='company_warehouse', description='Receive mode')
     detailCount: int = Field(default=0, description='Detail count')
     totalQuantity: float = Field(default=0, description='Total quantity')

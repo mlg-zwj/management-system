@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, Date, DateTime, Numeric, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Column, Date, DateTime, Integer, Numeric, SmallInteger, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from config.database import Base
 
@@ -20,6 +21,9 @@ class PurchaseRequestSupplierMatchRule(Base):
     start_date = Column(Date, nullable=True, comment='Rule start date')
     end_date = Column(Date, nullable=True, comment='Rule end date')
     force_split = Column(SmallInteger, nullable=True, default=0, comment='Force split flag')
+    category_name = Column(String(200), nullable=True, comment='Formal category name')
+    match_scope = Column(String(50), nullable=True, comment='Keyword match scope')
+    group_prefix = Column(String(50), nullable=True, comment='Split group prefix')
     legacy_category_name = Column(String(200), nullable=True, comment='Legacy category name')
     source_system = Column(String(50), nullable=True, comment='Source system')
     source_rule_id = Column(BigInteger, nullable=True, comment='Source rule ID')
@@ -29,6 +33,37 @@ class PurchaseRequestSupplierMatchRule(Base):
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='Created at')
     updated_by = Column(BigInteger, nullable=True, comment='Updated by')
     updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment='Updated at')
+
+
+class PurchaseRequestGroupSupplierCandidate(Base):
+    __tablename__ = 'purchase_request_group_supplier_candidate'
+    __table_args__ = {'comment': 'Purchase request group supplier candidate'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='Primary key')
+    request_id = Column(BigInteger, nullable=False, comment='Purchase request ID')
+    split_group_id = Column(BigInteger, nullable=False, comment='Split group ID')
+    group_uid = Column(String(100), nullable=True, comment='Stable split group uid')
+    biz_type = Column(String(50), nullable=True, comment='Business type')
+    category_name = Column(String(200), nullable=True, comment='Rule category name')
+    partner_id = Column(BigInteger, nullable=False, comment='Supplier ID')
+    partner_name = Column(String(255), nullable=True, comment='Supplier name')
+    rank_no = Column(Integer, nullable=True, default=0, comment='Rank number')
+    match_score = Column(Numeric(12, 4), nullable=True, default=0, comment='Match score')
+    price_score = Column(Numeric(12, 4), nullable=True, default=0, comment='Price score')
+    delivery_score = Column(Numeric(12, 4), nullable=True, default=0, comment='Delivery score')
+    quality_score = Column(Numeric(12, 4), nullable=True, default=0, comment='Quality score')
+    cooperation_score = Column(Numeric(12, 4), nullable=True, default=0, comment='Cooperation score')
+    total_score = Column(Numeric(12, 4), nullable=True, default=0, comment='Total score')
+    price = Column(Numeric(18, 4), nullable=True, comment='Candidate price')
+    status = Column(String(50), nullable=True, default='pending', comment='Candidate status')
+    source_type = Column(String(50), nullable=True, comment='Source type')
+    match_rule_id = Column(BigInteger, nullable=True, comment='Matched rule ID')
+    match_reason = Column(Text, nullable=True, comment='Match reason')
+    metadata_json = Column('metadata', JSONB, nullable=True, default=dict, comment='Metadata')
+    created_by = Column(BigInteger, nullable=True, comment='Created by')
+    updated_by = Column(BigInteger, nullable=True, comment='Updated by')
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment='Created at')
+    updated_at = Column(DateTime, nullable=True, default=datetime.now, onupdate=datetime.now, comment='Updated at')
 
 
 class PurchaseRequestSupplierCandidate(Base):
