@@ -64,6 +64,7 @@ sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.entity.vo.work_order_vo import GenerateWorkOrderModel, WorkOrderRescheduleRequestModel
 from exceptions.exception import ServiceException
+from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.service.work_order_service import WorkOrderService
 
 
@@ -169,6 +170,29 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([item.id for item in result[3001]], [101])
         self.assertEqual([item.id for item in result[3002]], [101])
+
+    async def test_edit_work_order_dao_filters_derived_display_fields(self):
+        db = SimpleNamespace(execute=AsyncMock())
+
+        await WorkOrderDao.edit_work_order_dao(
+            db,
+            {
+                'id': 101,
+                'plan_quantity': 2,
+                'latest_expected_date': datetime(2026, 5, 11, 10, 0),
+                'in_transit_quantity': 1,
+                'part_quantity': 5,
+                'mold_type': 'standard',
+            },
+        )
+
+        statement = db.execute.await_args.args[0]
+        update_values = statement.compile().params
+        self.assertEqual(update_values['plan_quantity'], 2)
+        self.assertNotIn('latest_expected_date', update_values)
+        self.assertNotIn('in_transit_quantity', update_values)
+        self.assertNotIn('part_quantity', update_values)
+        self.assertNotIn('mold_type', update_values)
 
     def test_shared_group_parts_share_same_material_shortage_result(self):
         shared_anchor = SimpleNamespace(

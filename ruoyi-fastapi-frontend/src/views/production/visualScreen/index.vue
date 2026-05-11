@@ -1,5 +1,5 @@
 ﻿<template>
-  <main id="screen" class="screen show-mode"><section class="hero">
+  <main id="screen" class="screen show-mode" :style="{ visibility: screenReady ? 'visible' : 'hidden' }"><section class="hero">
       <article class="card hero-main">
         <div class="eyebrow">生产可视化大屏</div>
         <div class="hero-top">
@@ -24,113 +24,30 @@
         </div>
         <div class="hero-overview">
           <div class="hero-kpis">
-            <div class="hero-kpi">
-              <div class="label">今日开工</div>
-              <div class="value blue">19</div>
-              <div class="sub">较昨日 +3</div>
-            </div>
-            <div class="hero-kpi">
-              <div class="label">今日完工</div>
-              <div class="value green">14</div>
-              <div class="sub">完工入库同步中</div>
-            </div>
-            <div class="hero-kpi">
-              <div class="label">待质检</div>
-              <div class="value amber">8</div>
-              <div class="sub">检验队列排队</div>
-            </div>
-            <div class="hero-kpi">
-              <div class="label">整修中</div>
-              <div class="value red">3</div>
-              <div class="sub">返工工单待复判</div>
-            </div>
-            <div class="hero-kpi">
-              <div class="label">延期新增</div>
-              <div class="value red">2</div>
-              <div class="sub">本日新增预警</div>
+            <div class="hero-kpi" v-for="item in heroKpiItems" :key="item.key">
+              <div class="label">{{ item.label }}</div>
+              <div :class="['value', item.valueClass]">{{ item.value }}</div>
+              <div class="sub">{{ item.sub }}</div>
             </div>
           </div>
-          <div class="hero-focus">
+          <div class="hero-focus" v-if="heroFocusItems.length">
             <div class="hero-focus-head">
               <strong>重点工单提醒</strong>
-              <span class="hero-focus-tag">8 条待跟进</span>
+              <span class="hero-focus-tag">{{ heroFocusTag }}</span>
             </div>
             <div class="hero-focus-list">
-              <div class="hero-focus-item">
-                <span class="time">WO202605080017</span>
-                <span class="text">报工 126h，超计划 2h</span>
-              </div>
-              <div class="hero-focus-item">
-                <span class="time">WO202605080031</span>
-                <span class="text">整修 7 件，待班组确认</span>
-              </div>
-              <div class="hero-focus-item">
-                <span class="time">WO202605080023</span>
-                <span class="text">质检排队 18 件，影响交付</span>
-              </div>
-              <div class="hero-focus-item">
-                <span class="time">WO202605080011</span>
-                <span class="text">已完工待入库，需财务结算</span>
-              </div>
-              <div class="hero-focus-item">
-                <span class="time">WO202605080042</span>
-                <span class="text">物料齐套不足，外协件未回厂</span>
-              </div>
-              <div class="hero-focus-item">
-                <span class="time">WO202605080056</span>
-                <span class="text">交期明日到期，仍未完工</span>
-              </div>
-              <div class="hero-focus-item">
-                <span class="time">WO202605080061</span>
-                <span class="text">报工未回传，班组状态待确认</span>
-              </div>
-              <div class="hero-focus-item">
-                <span class="time">WO202605080072</span>
-                <span class="text">完工已提交，质检结果待录入</span>
+              <div class="hero-focus-item" v-for="(item, index) in heroFocusItems" :key="`${item.time}-${index}`">
+                <span class="time">{{ item.time }}</span>
+                <span class="text">{{ item.text }}</span>
               </div>
             </div>
           </div>
         </div>
         <div class="funnel-row">
-          <div class="funnel-step is-blue">
-            <div class="label">下达</div>
-            <div class="value blue">248</div>
-            <div class="desc">业务起点</div>
-          </div>
-          <div class="funnel-step is-blue">
-            <div class="label">领料</div>
-            <div class="value blue">214</div>
-            <div class="desc">进入备料</div>
-          </div>
-          <div class="funnel-step is-green">
-            <div class="label">开工</div>
-            <div class="value green">132</div>
-            <div class="desc">现场开工</div>
-          </div>
-          <div class="funnel-step is-amber">
-            <div class="label">报工</div>
-            <div class="value amber">100</div>
-            <div class="desc">执行确认</div>
-          </div>
-          <div class="funnel-step is-green">
-            <div class="label">完工</div>
-            <div class="value green">78</div>
-            <div class="desc">完工闭环</div>
-          </div>
-          <div class="funnel-step is-amber">
-            <div class="label">质检</div>
-            <div class="value amber">64</div>
-            <div class="desc">质量放行</div>
-          </div>
-          <div class="funnel-step is-red">
-            <div class="label">整修</div>
-            <div class="value red">12</div>
-            <div class="desc">返工处理</div>
-          </div>
-          <div class="funnel-step is-blue">
-            <div class="label">归档</div>
-            <div class="value blue">58</div>
-            <div class="desc">流程闭环</div>
+          <div :class="['funnel-step', item.stepClass]" v-for="item in funnelSteps" :key="item.key">
+            <div class="label">{{ item.label }}</div>
+            <div :class="['value', item.valueClass]">{{ item.value }}</div>
+            <div class="desc">{{ item.desc }}</div>
           </div>
         </div>
         <div class="phase-row">
@@ -156,8 +73,8 @@
       <aside class="card hero-side">
         <div class="time-box">
           <div>
-            <strong id="clock">--:--:--</strong>
-            <span id="dateText">--</span>
+            <strong id="clock">{{ currentTimeText }}</strong>
+            <span id="dateText">{{ currentDateText }}</span>
           </div>
           <div class="mode-box">
             <button class="mode-btn active" type="button" data-mode="show">展示模式</button>
@@ -165,29 +82,14 @@
           </div>
         </div>
         <div class="hero-side-grid">
-          <div class="meta-card meta-card--stat">
-            <div class="label">工单总数</div>
-            <div class="value blue">248</div>
-            <div class="sub green">较昨日 +12</div>
-          </div>
-          <div class="meta-card meta-card--stat">
-            <div class="label">执行中</div>
-            <div class="value blue">100</div>
-            <div class="sub green">在制工单占比 39%</div>
-          </div>
-          <div class="meta-card meta-card--stat">
-            <div class="label">已延期</div>
-            <div class="value red">12</div>
-            <div class="sub red">重点工单需跟踪</div>
-          </div>
-          <div class="meta-card meta-card--stat">
-            <div class="label">工单完成率</div>
-            <div class="value green">78%</div>
-            <div class="sub green">较上周 +4.6%</div>
+          <div class="meta-card meta-card--stat" v-for="item in sideKpiItems" :key="item.key">
+            <div class="label">{{ item.label }}</div>
+            <div :class="['value', item.valueClass]">{{ item.value }}</div>
+            <div :class="['sub', item.subClass]">{{ item.sub }}</div>
           </div>
           <div class="meta-card meta-card--alert">
-            <div class="muted">异常挂起</div>
-            <strong>14 单</strong>
+            <div class="muted">{{ sideAlert.label }}</div>
+            <strong>{{ sideAlert.value }}</strong>
           </div>
         </div>
       </aside>
@@ -253,42 +155,19 @@
             </div>
           </div>
           <div class="stream-ticker-viewport" id="streamBroadcastViewport">
-            <div class="broadcast-list stream-ticker" id="streamBroadcastList">
-              <div class="broadcast-item">
-                <i class="broadcast-dot" style="background:#409eff"></i>
-                <span class="stream-time">05-08 14:57</span>
-                <div>
-                  <strong>报工</strong>
-                  <span>工单 WO-20260508-017 / 新能源电池盒模具 A12</span>
+            <div
+              class="broadcast-list stream-ticker"
+              id="streamBroadcastList"
+              :style="streamTickerStyle"
+            >
+              <div class="broadcast-item" v-for="item in streamBroadcastItems" :key="item.renderKey">
+                <i class="broadcast-dot" :style="{ background: item.color }"></i>
+                <span class="stream-time">{{ item.time }}</span>
+                <div class="stream-line">
+                  <strong>{{ item.operator }}</strong>
+                  <span>{{ item.action }} {{ item.text }}</span>
                 </div>
-                <span>126h</span>
-              </div>
-              <div class="broadcast-item">
-                <i class="broadcast-dot" style="background:#2bb673"></i>
-                <span class="stream-time">05-08 14:42</span>
-                <div>
-                  <strong>完工</strong>
-                  <span>工单 WO-20260508-011 / 医疗外壳模具 C07</span>
-                </div>
-                <span>11单</span>
-              </div>
-              <div class="broadcast-item">
-                <i class="broadcast-dot" style="background:#e6a23c"></i>
-                <span class="stream-time">05-08 14:18</span>
-                <div>
-                  <strong>质检</strong>
-                  <span>工单 WO-20260508-023 / 家电面板模具 B03</span>
-                </div>
-                <span>待检18</span>
-              </div>
-              <div class="broadcast-item">
-                <i class="broadcast-dot" style="background:#f56c6c"></i>
-                <span class="stream-time">05-08 13:56</span>
-                <div>
-                  <strong>整修</strong>
-                  <span>工单 WO-20260508-031 / 连接器端子模具 D19</span>
-                </div>
-                <span>返工7</span>
+                <span>{{ item.meta }}</span>
               </div>
             </div>
           </div>
@@ -329,83 +208,11 @@
         <article class="card panel show-tile show-tile--donut tile-donut">
           <div class="donut-shell">
             <div class="chart-canvas">
-              <div id="showBlockSourcePie" class="echart-box" aria-label="齐套阻塞来源占比图"></div>
+              <div id="showBlockSourcePie" class="echart-box" aria-label="零件齐套检查图"></div>
             </div>
           </div>
         </article>
 
-        <article class="card panel show-tile show-tile--bulletin tile-bulletin">
-          <div class="section-head">
-            <div>
-              <div class="head-note">展示模式播报区</div>
-              <h2>重点播报</h2>
-            </div>
-            <div class="section-tag">滚动信息</div>
-          </div>
-          <div class="bulletin-note">滚动展示当前最需关注的异常、齐套阻塞和当日执行节奏。</div>
-          <div class="broadcast-list">
-            <div class="broadcast-item">
-              <i class="broadcast-dot" style="background:#f56c6c"></i>
-              <div>
-                <strong>精加工工段新增 2 单异常挂起</strong>
-                <span>08:18 更新，建议关注 WO-20260508-017</span>
-              </div>
-              <span>异常</span>
-            </div>
-            <div class="broadcast-item">
-              <i class="broadcast-dot" style="background:#e6a23c"></i>
-              <div>
-                <strong>装配前齐套阻塞升至 17 单</strong>
-                <span>缺料 8 单，替代件待确认 3 单</span>
-              </div>
-              <span>齐套</span>
-            </div>
-            <div class="broadcast-item">
-              <i class="broadcast-dot" style="background:#409eff"></i>
-              <div>
-                <strong>今日开工 19 单，完工 11 单</strong>
-                <span>主链路总体平稳，但延期预警需要跟踪</span>
-              </div>
-              <span>趋势</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="card panel show-tile show-tile--rank tile-rank">
-          <div class="section-head">
-            <div>
-              <div class="head-note">展示模式榜单区</div>
-              <h2>TOP 风险工单</h2>
-            </div>
-            <div class="section-tag">自动轮播榜单</div>
-          </div>
-          <div class="show-rank-list">
-            <div class="show-rank-item">
-              <span>01</span>
-              <div>
-                <strong>WO-20260508-017 / 新能源电池盒模具 A12</strong>
-                <span>异常挂起，精加工，预计延期 18 小时</span>
-              </div>
-              <span class="red">高</span>
-            </div>
-            <div class="show-rank-item">
-              <span>02</span>
-              <div>
-                <strong>WO-20260508-009 / 医疗外壳模具 C07</strong>
-                <span>齐套阻塞，装配前齐套，预计延期 12 小时</span>
-              </div>
-              <span class="amber">中</span>
-            </div>
-            <div class="show-rank-item">
-              <span>03</span>
-              <div>
-                <strong>WO-20260508-004 / 消费电子结构件模具 E02</strong>
-                <span>受设变影响，BOM 校核，预计延期 24 小时</span>
-              </div>
-              <span class="amber">中</span>
-            </div>
-          </div>
-        </article>
       </section>
     </section>
 
@@ -719,7 +526,7 @@
         </div>
         <div class="footer-note">
           <span>页面边界: 只展示、预警、跳转，不在大屏直接录入执行动作。</span>
-          <span id="updateStamp">模拟数据更新时间: --</span>
+          <span id="updateStamp">{{ updateStampText }}</span>
         </div>
       </section>
     </section>
@@ -727,21 +534,83 @@
 </template>
 
 <script setup name="ProductionVisualScreen">
-import { nextTick, onBeforeUnmount, onMounted } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getVisualScreenOverview, getVisualScreenRiskList } from '@/api/production/visualScreen'
 
 const router = useRouter()
+const screenReady = ref(false)
+const heroKpiItems = ref([
+  { key: 'todayStarted', label: '今日开工', value: '0', valueClass: 'blue', sub: '今日实际开工' },
+  { key: 'todayCompleted', label: '今日完工', value: '0', valueClass: 'green', sub: '今日实际完工' },
+  { key: 'pendingQuality', label: '待质检', value: '0', valueClass: 'amber', sub: '检验队列排队' },
+  { key: 'rework', label: '整修中', value: '0', valueClass: 'red', sub: '返工工单待复判' },
+  { key: 'overdue', label: '延期新增', value: '0', valueClass: 'red', sub: '重点工单需跟踪' }
+])
+const heroFocusTag = ref('0 条待跟进')
+const heroFocusItems = ref([])
+const streamBroadcastSourceItems = ref([])
+const streamBroadcastItems = ref([
+  { key: 'empty', time: '--', operator: '系统', action: '暂无播报', text: '工单 --', meta: '--', color: '#409eff' }
+])
+const streamTickerOffset = ref(0)
+const streamTickerTransition = ref(false)
+const streamTickerStyle = computed(() => ({
+  transform: `translateY(-${streamTickerOffset.value}px)`,
+  transition: streamTickerTransition.value ? 'transform 420ms ease' : 'none'
+}))
+const funnelSteps = ref([
+  { key: 'issued', label: '下达', value: '0', desc: '业务起点', stepClass: 'is-blue', valueClass: 'blue' },
+  { key: 'material', label: '领料', value: '0', desc: '进入备料', stepClass: 'is-blue', valueClass: 'blue' },
+  { key: 'started', label: '开工', value: '0', desc: '现场开工', stepClass: 'is-green', valueClass: 'green' },
+  { key: 'reported', label: '报工', value: '0', desc: '执行确认', stepClass: 'is-amber', valueClass: 'amber' },
+  { key: 'completed', label: '完工', value: '0', desc: '完工闭环', stepClass: 'is-green', valueClass: 'green' },
+  { key: 'quality', label: '质检', value: '0', desc: '质量放行', stepClass: 'is-amber', valueClass: 'amber' },
+  { key: 'rework', label: '整修', value: '0', desc: '返工处理', stepClass: 'is-red', valueClass: 'red' },
+  { key: 'archived', label: '归档', value: '0', desc: '流程闭环', stepClass: 'is-blue', valueClass: 'blue' }
+])
+const currentTimeText = ref('--:--:--')
+const currentDateText = ref('--')
+const updateStampText = ref('模拟数据更新时间: --')
+const sideSummary = ref({})
+const sideAbnormal = ref({})
+const sideKpiItems = computed(() => {
+  const summary = sideSummary.value || {}
+  const total = Number(summary.totalWorkOrders || 0)
+  const inProgress = Number(summary.inProgressWorkOrders || 0)
+  const inProgressRate = total ? Math.round((inProgress / total) * 100) : 0
+  return [
+    { key: 'total', label: '工单总数', value: numberText(summary.totalWorkOrders), valueClass: 'blue', sub: `待排产 ${numberText(summary.pendingScheduleWorkOrders)}`, subClass: 'green' },
+    { key: 'inProgress', label: '执行中', value: numberText(summary.inProgressWorkOrders), valueClass: 'blue', sub: `在制工单占比 ${inProgressRate}%`, subClass: 'green' },
+    { key: 'overdue', label: '已延期', value: numberText(summary.overdueWorkOrders), valueClass: 'red', sub: '重点工单需跟踪', subClass: 'red' },
+    { key: 'completionRate', label: '工单完成率', value: percentText(summary.completionRate), valueClass: 'green', sub: `已完工 ${numberText(summary.completedWorkOrders)}`, subClass: 'green' }
+  ]
+})
+const sideAlert = computed(() => ({ label: '异常挂起', value: `${numberText(sideAbnormal.value?.abnormalWorkOrders)} 单` }))
 let latestOverview = {}
 let latestRisk = {}
 let refreshTimer = 0
+let clockTimer = 0
+let streamTickerTimer = 0
+let streamTickerResetTimer = 0
 const ECHARTS_CDN = 'https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js'
 
 onMounted(async () => {
   await nextTick()
+  startClock()
   await ensureEcharts()
+  let initialDataLoaded = false
+  try {
+    await fetchStageOneData()
+    initialDataLoaded = true
+  } catch (error) {
+    console.error('加载生产可视化大屏首屏数据失败', error)
+  }
   initStaticVisualScreen()
-  await loadStageOneData()
+  if (initialDataLoaded) {
+    applyWorkOrderStage(latestOverview, latestRisk, { animation: false })
+    screenReady.value = true
+  }
   refreshTimer = window.setInterval(loadStageOneData, 60000)
 })
 
@@ -750,14 +619,38 @@ onBeforeUnmount(() => {
     window.clearInterval(refreshTimer)
     refreshTimer = 0
   }
+  if (clockTimer) {
+    window.clearInterval(clockTimer)
+    clockTimer = 0
+  }
+  stopStreamTicker()
 })
+
+function startClock() {
+  updateClockText()
+  if (clockTimer) window.clearInterval(clockTimer)
+  clockTimer = window.setInterval(updateClockText, 1000)
+}
+
+function updateClockText() {
+  const formatted = formatClockDate(new Date())
+  currentTimeText.value = formatted.time
+  currentDateText.value = formatted.date
+  updateStampText.value = `模拟数据更新时间: ${formatted.date} ${formatted.time}`
+}
+
+function formatClockDate(date) {
+  const pad = (value) => String(value).padStart(2, '0')
+  const week = ['日', '一', '二', '三', '四', '五', '六'][date.getDay()]
+  return {
+    time: [pad(date.getHours()), pad(date.getMinutes()), pad(date.getSeconds())].join(':'),
+    date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} 星期${week}`
+  }
+}
 
 function initStaticVisualScreen() {
   const echarts = window.echarts;
     const screen = document.getElementById("screen");
-    const clockNode = document.getElementById("clock");
-    const dateNode = document.getElementById("dateText");
-    const updateStamp = document.getElementById("updateStamp");
     const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
     const filterButtons = Array.from(document.querySelectorAll(".filter-chip"));
     const riskRows = Array.from(document.querySelectorAll(".risk-row"));
@@ -773,40 +666,23 @@ function initStaticVisualScreen() {
     const chartInstances = [];
     const chartRegistry = {};
     const chartTypeStorageKey = "production-visual-screen-chart-types";
-    const matrixSeedRows = [
+    const fallbackRiskMatrixRows = [
       [
-        { title: "受设变影响", count: 5, desc: "图纸/BOM 变更待同步", level: "is-mid" },
-        { title: "齐套阻塞", count: 17, desc: "BOM 缺项 / 缺料 / 替代件", level: "is-warn" },
-        { title: "异常挂起", count: 14, desc: "设备 / 工艺 / 质量异常", level: "is-high" }
+        { title: "受设变影响", count: 0, desc: "图纸/BOM 变更待同步", level: "is-mid" },
+        { title: "齐套阻塞", count: 0, desc: "待排产/齐套前置阻塞", level: "is-warn" },
+        { title: "异常挂起", count: 0, desc: "设备 / 工艺 / 质量异常", level: "is-high" }
       ],
       [
-        { title: "返工工单", count: 7, desc: "整修闭环待完成", level: "is-low" },
-        { title: "即将延期", count: 21, desc: "24 小时内到期工单", level: "is-warn" },
-        { title: "待处理重排", count: 8, desc: "计划调整待确认", level: "is-low" }
+        { title: "返工工单", count: 0, desc: "整修闭环待完成", level: "is-low" },
+        { title: "即将延期", count: 0, desc: "已超期或交期风险工单", level: "is-warn" },
+        { title: "待处理重排", count: 0, desc: "计划调整待确认", level: "is-low" }
       ],
       [
-        { title: "排产待确认", count: 6, desc: "资源窗口待锁定", level: "is-low" },
-        { title: "质检排队", count: 18, desc: "待检工单排队中", level: "is-low" },
-        { title: "外协待回厂", count: 4, desc: "外协件到厂节拍波动", level: "is-low" }
+        { title: "排产待确认", count: 0, desc: "资源窗口待锁定", level: "is-low" },
+        { title: "质检排队", count: 0, desc: "待检工单排队中", level: "is-low" },
+        { title: "外协待回厂", count: 0, desc: "外协件到厂节拍波动", level: "is-low" }
       ]
     ];
-
-    function formatDate(date) {
-      const pad = (value) => String(value).padStart(2, "0");
-      const week = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
-      return {
-        time: [pad(date.getHours()), pad(date.getMinutes()), pad(date.getSeconds())].join(":"),
-        date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} 星期${week}`
-      };
-    }
-
-    function tick() {
-      const now = new Date();
-      const formatted = formatDate(now);
-      clockNode.textContent = formatted.time;
-      dateNode.textContent = formatted.date;
-      updateStamp.textContent = `模拟数据更新时间: ${formatted.date} ${formatted.time}`;
-    }
 
     function initStreamTicker() {
       const viewport = document.getElementById("streamBroadcastViewport");
@@ -1012,12 +888,13 @@ function initStaticVisualScreen() {
       return seriesType === "bar" ? "bar" : "line";
     }
 
-    function rebuildTrendOption(chartId) {
-      const baseOption = baseLineOption({
+    function trendExecutionOption(trend = {}) {
+      return baseLineOption({
         title: "开工与完工趋势",
         subtext: "",
         noSubtext: true,
         boundaryGap: false,
+        labels: trend.labels || [],
         legend: ["开工数量", "完工数量"],
         colors: ["#58b7ff", "#2bb673"],
         series: [
@@ -1027,7 +904,7 @@ function initStaticVisualScreen() {
             smooth: false,
             symbol: "circle",
             symbolSize: 7,
-            data: [7, 15, 12, 26, 28, 23, 34],
+            data: (trend.started || []).map((value) => Number(value || 0)),
             areaStyle: { color: "rgba(88,183,255,0.10)" },
             lineStyle: { width: 3 }
           },
@@ -1037,42 +914,23 @@ function initStaticVisualScreen() {
             smooth: false,
             symbol: "circle",
             symbolSize: 7,
-            data: [4, 9, 12, 16, 18, 17, 23],
+            data: (trend.completed || []).map((value) => Number(value || 0)),
             lineStyle: { width: 3 }
           }
         ]
       });
-      return applyStoredSeriesType(baseOption, getStoredChartType(chartId));
+    }
+
+    function rebuildTrendOption(chartId) {
+      return applyStoredSeriesType(trendExecutionOption(latestOverview.trend || {}), getStoredChartType(chartId));
     }
 
     function rebuildStatusOption() {
-      return {
-        ...statusBarOption(),
-        series: [
-          {
-            ...statusBarOption().series[0],
-            data: [
-              { value: 100, itemStyle: { color: "#4a98f0" } },
-              { value: 81, itemStyle: { color: "#4a98f0" } },
-              { value: 72, itemStyle: { color: "#2bb673" } },
-              { value: 36, itemStyle: { color: "#4a98f0" } },
-              { value: 18, itemStyle: { color: "#eba73a" } },
-              { value: 14, itemStyle: { color: "#f56c6c" } }
-            ]
-          }
-        ]
-      };
+      return statusBarOption(latestOverview.statusDistribution || []);
     }
 
     function rebuildBlockSourcePieOption() {
-      const option = blockSourcePieOption();
-      option.series[0].data = [
-        { value: 6, name: "BOM 缺项" },
-        { value: 8, name: "缺料" },
-        { value: 3, name: "替代件待确认" }
-      ];
-      option.graphic[0].style.text = "17";
-      return option;
+      return blockSourcePieOption(latestRisk.blockSource || {});
     }
 
     function riskCellColor(level) {
@@ -1081,10 +939,11 @@ function initStaticVisualScreen() {
       return "#e8f0ff";
     }
 
-    function riskMatrixOption() {
+    function riskMatrixOption(rows = []) {
+      const matrixRows = rows.length ? rows : fallbackRiskMatrixRows;
       const xData = ["低紧急", "中紧急", "高紧急"].map((value) => ({ value }));
       const yData = ["高影响", "中影响", "低影响"].map((value) => ({ value }));
-      const cells = matrixSeedRows.flatMap((row, rowIndex) =>
+      const cells = matrixRows.flatMap((row, rowIndex) =>
         row.map((item, colIndex) => ({
           value: [xData[colIndex].value, yData[rowIndex].value, item.count],
           title: item.title,
@@ -1181,7 +1040,7 @@ function initStaticVisualScreen() {
 
       if (chartId === "showRiskMatrixChart") {
         chart.clear();
-        chart.setOption(riskMatrixOption(), true);
+        chart.setOption(riskMatrixOption(latestRisk.riskMatrix || []), true);
         return;
       }
 
@@ -1214,7 +1073,7 @@ function initStaticVisualScreen() {
       const popover = document.getElementById("riskMatrixPopover");
       if (!popover) return;
       const willOpen = popover.hidden;
-      popover.textContent = willOpen ? JSON.stringify(matrixSeedRows, null, 2) : "";
+      popover.textContent = willOpen ? JSON.stringify(latestRisk.riskMatrix || [], null, 2) : "";
       popover.hidden = !willOpen;
       popover.classList.toggle("is-open", willOpen);
     }
@@ -1267,6 +1126,7 @@ function initStaticVisualScreen() {
       legend,
       colors,
       series,
+      labels = [],
       yFormatter = "{value}",
       yMax = null,
       noSubtext = false,
@@ -1349,7 +1209,7 @@ function initStaticVisualScreen() {
         xAxis: {
           type: "category",
           boundaryGap: boundaryGap,
-          data: ["05/02", "05/03", "05/04", "05/05", "05/06", "05/07", "05/08"],
+          data: labels,
           axisLine: {
             lineStyle: { color: "#d9e6f3" }
           },
@@ -1383,7 +1243,12 @@ function initStaticVisualScreen() {
       };
     }
 
-    function statusBarOption() {
+    function statusBarOption(rows = []) {
+      const statusRows = rows.map((item) => ({
+        label: item.label || "--",
+        value: Number(item.value || 0),
+        color: toneColor(item.tone)
+      }));
       return {
         animation: true,
         animationDuration: 700,
@@ -1518,7 +1383,7 @@ function initStaticVisualScreen() {
         yAxis: {
           type: "category",
           inverse: true,
-          data: ["执行中", "已排产", "已完工", "待排产", "待质检", "暂停"],
+          data: statusRows.map((item) => item.label),
           axisLine: {
             show: false
           },
@@ -1537,14 +1402,7 @@ function initStaticVisualScreen() {
             name: "工单数量",
             type: "bar",
             clip: false,
-            data: [
-              { value: 100, itemStyle: { color: "#4a98f0" } },
-              { value: 81, itemStyle: { color: "#4a98f0" } },
-              { value: 72, itemStyle: { color: "#2bb673" } },
-              { value: 36, itemStyle: { color: "#4a98f0" } },
-              { value: 18, itemStyle: { color: "#eba73a" } },
-              { value: 14, itemStyle: { color: "#f56c6c" } }
-            ],
+            data: statusRows.map((item) => ({ value: item.value, itemStyle: { color: item.color } })),
             barWidth: 10,
             showBackground: true,
             backgroundStyle: {
@@ -1567,9 +1425,17 @@ function initStaticVisualScreen() {
       };
     }
 
-    function blockSourcePieOption() {
+    function blockSourcePieOption(source = {}) {
+      const items = source.items || [
+        { value: 0, name: "齐套零件" },
+        { value: 0, name: "缺少物料" },
+        { value: 0, name: "缺少NC程序" }
+      ];
+      const data = items.map((item) => ({ value: Number(item.value || 0), name: item.name || "--" }));
+      const partTotal = source.partTotal ?? source.total ?? data.reduce((sum, item) => sum + Number(item.value || 0), 0);
+      const blockedParts = Number(source.blockedParts || 0);
       return {
-        color: ["#4a7df0", "#eba73a", "#67c23a"],
+        color: ["#67c23a", "#eba73a", "#4a7df0"],
         tooltip: {
           trigger: "item",
           formatter: "{b}<br/>{c} 单 ({d}%)"
@@ -1586,10 +1452,10 @@ function initStaticVisualScreen() {
             color: "#163253",
             fontSize: 13
           },
-          data: ["BOM 缺项", "缺料", "替代件待确认"]
+          data: data.map((item) => item.name)
         },
         title: {
-          text: "齐套阻塞来源占比",
+          text: "零件齐套检查",
           left: "center",
           top: 4,
           textStyle: {
@@ -1630,7 +1496,7 @@ function initStaticVisualScreen() {
             name: "阻塞来源",
             type: "pie",
             radius: ["40%", "65%"],
-            center: ["50%", "50%"],
+            center: ["50%", "46%"],
             avoidLabelOverlap: false,
             itemStyle: {
               borderRadius: 10,
@@ -1652,20 +1518,16 @@ function initStaticVisualScreen() {
                 shadowColor: "rgba(22, 50, 83, 0.18)"
               }
             },
-            data: [
-              { value: 6, name: "BOM 缺项" },
-              { value: 8, name: "缺料" },
-              { value: 3, name: "替代件待确认" }
-            ]
+            data
           }
         ],
         graphic: [
           {
             type: "text",
             left: "center",
-            top: "52%",
+            top: "48%",
             style: {
-              text: "17",
+              text: String(partTotal),
               fill: "#163253",
               fontSize: 22,
               fontWeight: 700,
@@ -1675,11 +1537,22 @@ function initStaticVisualScreen() {
           {
             type: "text",
             left: "center",
-            top: "43%",
+            top: "41%",
             style: {
-              text: "阻塞工单",
+              text: "零件总数",
               fill: "#6e86a3",
               fontSize: 13,
+              textAlign: "center"
+            }
+          },
+          {
+            type: "text",
+            left: "center",
+            top: "86%",
+            style: {
+              text: `阻塞零件 ${blockedParts}`,
+              fill: "#6e86a3",
+              fontSize: 12,
               textAlign: "center"
             }
           }
@@ -1693,7 +1566,7 @@ function initStaticVisualScreen() {
       const riskMatrixEl = document.getElementById("showRiskMatrixChart");
       if (riskMatrixEl) {
         const riskMatrixChart = echarts.init(riskMatrixEl, null, { renderer: "canvas" });
-        riskMatrixChart.setOption(riskMatrixOption());
+        riskMatrixChart.setOption(riskMatrixOption(latestRisk.riskMatrix || []));
         chartRegistry.showRiskMatrixChart = riskMatrixChart;
         chartInstances.push(riskMatrixChart);
       }
@@ -1701,7 +1574,7 @@ function initStaticVisualScreen() {
       const statusEl = document.getElementById("showStatusDistribution");
       if (statusEl) {
         const statusChart = echarts.init(statusEl, null, { renderer: "canvas" });
-        statusChart.setOption(statusBarOption());
+        statusChart.setOption(statusBarOption(latestOverview.statusDistribution || []));
         chartRegistry.showStatusDistribution = statusChart;
         chartInstances.push(statusChart);
       }
@@ -1709,44 +1582,13 @@ function initStaticVisualScreen() {
       const blockSourceEl = document.getElementById("showBlockSourcePie");
       if (blockSourceEl) {
         const blockSourceChart = echarts.init(blockSourceEl, null, { renderer: "canvas" });
-        blockSourceChart.setOption(blockSourcePieOption());
+        blockSourceChart.setOption(blockSourcePieOption(latestRisk.blockSource || {}));
         chartRegistry.showBlockSourcePie = blockSourceChart;
         chartInstances.push(blockSourceChart);
       }
 
       const chartConfigs = [
-        {
-          id: "showTrendExecution",
-          option: baseLineOption({
-            title: "开工与完工趋势",
-            subtext: "",
-            noSubtext: true,
-            boundaryGap: false,
-            legend: ["开工数量", "完工数量"],
-            colors: ["#58b7ff", "#2bb673"],
-            series: [
-              {
-                name: "开工数量",
-                type: "line",
-                smooth: false,
-                symbol: "circle",
-                symbolSize: 7,
-                data: [7, 15, 12, 26, 28, 23, 34],
-                areaStyle: { color: "rgba(88,183,255,0.10)" },
-                lineStyle: { width: 3 }
-              },
-              {
-                name: "完工数量",
-                type: "line",
-                smooth: false,
-                symbol: "circle",
-                symbolSize: 7,
-                data: [4, 9, 12, 16, 18, 17, 23],
-                lineStyle: { width: 3 }
-              }
-            ]
-          })
-        }
+        { id: "showTrendExecution", option: trendExecutionOption(latestOverview.trend || {}) }
       ];
 
       chartConfigs.forEach(({ id, option }) => {
@@ -1789,14 +1631,11 @@ function initStaticVisualScreen() {
       chartInstances.forEach((chart) => chart.resize());
     });
 
-    tick();
     setMode("show");
     setActiveRow(riskRows[0]);
     applyFilter("all");
     initShowCharts();
     bindRiskMatrixTools();
-    initStreamTicker();
-    window.setInterval(tick, 1000);
 }
 
 function ensureEcharts() {
@@ -1822,80 +1661,182 @@ function ensureEcharts() {
 
 async function loadStageOneData() {
   try {
-    const [overviewResponse, riskResponse] = await Promise.all([
-      getVisualScreenOverview({ period_type: 'month' }),
-      getVisualScreenRiskList({ limit: 30 })
-    ])
-    latestOverview = responseData(overviewResponse)
-    latestRisk = responseData(riskResponse)
+    await fetchStageOneData()
     applyWorkOrderStage(latestOverview, latestRisk)
+    screenReady.value = true
   } catch (error) {
     console.error('加载生产可视化大屏第一阶段数据失败', error)
   }
+}
+
+async function fetchStageOneData() {
+  const [overviewResponse, riskResponse] = await Promise.all([
+    getVisualScreenOverview({ period_type: 'month' }),
+    getVisualScreenRiskList({ limit: 30 })
+  ])
+  latestOverview = responseData(overviewResponse)
+  latestRisk = responseData(riskResponse)
 }
 
 function responseData(response) {
   return response?.data ?? response?.result ?? response ?? {}
 }
 
-function applyWorkOrderStage(overview, riskData) {
+function applyWorkOrderStage(overview, riskData, options = {}) {
   const summary = overview.summary || {}
   const execution = overview.execution || {}
   const abnormal = overview.abnormal || {}
   const statusDistribution = overview.statusDistribution || []
   const riskRows = riskData.rows || []
   const riskSummary = riskData.summary || []
-  const total = Number(summary.totalWorkOrders || 0)
-  const inProgress = Number(summary.inProgressWorkOrders || 0)
-  const inProgressRate = total ? Math.round((inProgress / total) * 100) : 0
 
-  setValues('.hero-kpi .value', [
-    numberText(execution.todayStartedWorkOrders),
-    numberText(execution.todayCompletedWorkOrders),
-    numberText(summary.pendingQualityWorkOrders),
-    numberText(abnormal.reworkWorkOrders),
-    numberText(summary.overdueWorkOrders)
-  ])
-  setText('.hero-focus-tag', `${numberText(riskRows.length)} 条待跟进`)
-  setValues('.meta-card--stat .value', [
-    numberText(summary.totalWorkOrders),
-    numberText(summary.inProgressWorkOrders),
-    numberText(summary.overdueWorkOrders),
-    percentText(summary.completionRate)
-  ])
-  setValues('.meta-card--stat .sub', [
-    `待排产 ${numberText(summary.pendingScheduleWorkOrders)}`,
-    `在制工单占比 ${inProgressRate}%`,
-    '重点工单需跟踪',
-    `已完工 ${numberText(summary.completedWorkOrders)}`
-  ])
-  setText('.meta-card--alert strong', `${numberText(abnormal.abnormalWorkOrders)} 单`)
+  updateHeroOverview(summary, execution, abnormal, riskRows)
+  updateSideOverview(summary, abnormal)
   setValues('.stats .stat-card .value', [
     numberText(summary.totalWorkOrders),
     numberText(summary.pendingScheduleWorkOrders),
     numberText(summary.inProgressWorkOrders),
     percentText(summary.completionRate)
   ])
-  renderHeroFocus(riskRows)
   renderRiskTable(riskRows)
   renderRiskSummary(riskSummary)
-  updateStatusChart(statusDistribution)
+  updateStatusChart(statusDistribution, options)
+  updateTrendChart(overview.trend || {}, options)
+  updateRiskMatrixChart(riskData.riskMatrix || [], options)
+  updateBlockSourceChart(riskData.blockSource || {}, options)
+  updateStreamBroadcast(overview.broadcast || {})
 }
 
-function renderHeroFocus(rows) {
-  const list = document.querySelector('.hero-focus-list')
-  if (!list) return
-  const displayRows = rows.slice(0, 8)
-  while (displayRows.length > 0 && displayRows.length < 4) {
-    displayRows.push({ orderNo: '--', reason: '暂无更多重点工单' })
+function updateSideOverview(summary, abnormal) {
+  sideSummary.value = { ...summary }
+  sideAbnormal.value = { ...abnormal }
+}
+
+function updateHeroOverview(summary, execution, abnormal, riskRows) {
+  heroKpiItems.value = [
+    { key: 'todayStarted', label: '今日开工', value: numberText(execution.todayStartedWorkOrders), valueClass: 'blue', sub: '今日实际开工' },
+    { key: 'todayCompleted', label: '今日完工', value: numberText(execution.todayCompletedWorkOrders), valueClass: 'green', sub: '今日实际完工' },
+    { key: 'pendingQuality', label: '待质检', value: numberText(summary.pendingQualityWorkOrders), valueClass: 'amber', sub: '检验队列排队' },
+    { key: 'rework', label: '整修中', value: numberText(abnormal.reworkWorkOrders), valueClass: 'red', sub: '返工工单待复判' },
+    { key: 'overdue', label: '延期新增', value: numberText(summary.overdueWorkOrders), valueClass: 'red', sub: '重点工单需跟踪' }
+  ]
+  heroFocusTag.value = `${numberText(riskRows.length)} 条待跟进`
+  heroFocusItems.value = buildHeroFocusItems(riskRows)
+  funnelSteps.value = [
+    { key: 'issued', label: '下达', value: numberText(summary.totalWorkOrders), desc: '业务起点', stepClass: 'is-blue', valueClass: 'blue' },
+    { key: 'material', label: '领料', value: numberText(summary.scheduledWorkOrders), desc: '进入备料', stepClass: 'is-blue', valueClass: 'blue' },
+    { key: 'started', label: '开工', value: numberText(summary.inProgressWorkOrders), desc: '现场开工', stepClass: 'is-green', valueClass: 'green' },
+    { key: 'reported', label: '报工', value: numberText(execution.reportHours), desc: '执行确认', stepClass: 'is-amber', valueClass: 'amber' },
+    { key: 'completed', label: '完工', value: numberText(summary.completedWorkOrders), desc: '完工闭环', stepClass: 'is-green', valueClass: 'green' },
+    { key: 'quality', label: '质检', value: numberText(summary.pendingQualityWorkOrders), desc: '质量放行', stepClass: 'is-amber', valueClass: 'amber' },
+    { key: 'rework', label: '整修', value: numberText(abnormal.reworkWorkOrders), desc: '返工处理', stepClass: 'is-red', valueClass: 'red' },
+    { key: 'archived', label: '归档', value: numberText(summary.closedWorkOrders), desc: '流程闭环', stepClass: 'is-blue', valueClass: 'blue' }
+  ]
+}
+
+function buildHeroFocusItems(rows = []) {
+  return rows.slice(0, 8).map((row) => ({ time: row.orderNo || '--', text: row.reason || row.riskLabel || '--' }))
+}
+
+function updateStreamBroadcast(broadcast = {}) {
+  streamBroadcastSourceItems.value = buildStreamBroadcastItems(broadcast.latestActions || [])
+  streamBroadcastItems.value = circularStreamBroadcastItems()
+  streamTickerTransition.value = false
+  streamTickerOffset.value = 0
+  restartStreamTicker()
+}
+
+function buildStreamBroadcastItems(actions = []) {
+  const items = actions.slice(0, 8).map((item, index) => {
+    const action = item.action || resolveBroadcastAction(item)
+    const orderNo = item.orderNo || resolveBroadcastOrderNo(item.title) || '--'
+    const objectName = item.objectName && item.objectName !== '--' ? ` / ${item.objectName}` : ''
+    return {
+      key: item.id || `${item.type || 'broadcast'}-${item.time || index}`,
+      time: formatTime(item.time),
+      operator: item.operatorName || item.workerName || '系统',
+      action,
+      text: `工单 ${orderNo}${objectName}`,
+      meta: item.metric || resolveBroadcastMetric(item) || '--',
+      color: broadcastActionColor(action, item.type)
+    }
+  })
+  return items.length
+    ? items
+    : [{ key: 'empty', time: '--', operator: '系统', action: '暂无播报', text: '工单 --', meta: '--', color: '#409eff' }]
+}
+
+function restartStreamTicker() {
+  stopStreamTicker()
+  if (streamBroadcastSourceItems.value.length <= 1) return
+  streamTickerTimer = window.setInterval(rollStreamOnce, 2600)
+}
+
+function rollStreamOnce() {
+  if (streamTickerTransition.value || streamBroadcastSourceItems.value.length <= 1) return
+  const list = document.getElementById('streamBroadcastList')
+  const firstItem = list?.firstElementChild
+  if (!list || !firstItem) return
+  const styles = window.getComputedStyle(list)
+  const gap = parseFloat(styles.rowGap || styles.gap || '0') || 0
+  streamTickerTransition.value = true
+  streamTickerOffset.value = firstItem.getBoundingClientRect().height + gap
+  streamTickerResetTimer = window.setTimeout(() => {
+    const [first, ...rest] = streamBroadcastSourceItems.value
+    streamBroadcastSourceItems.value = [...rest, first]
+    streamBroadcastItems.value = circularStreamBroadcastItems()
+    streamTickerTransition.value = false
+    streamTickerOffset.value = 0
+  }, 460)
+}
+
+function circularStreamBroadcastItems() {
+  const items = streamBroadcastSourceItems.value
+  return (items.length > 1 ? [...items, ...items] : [...items]).map((item, index) => ({
+    ...item,
+    renderKey: `${item.key}-${index}`
+  }))
+}
+
+function stopStreamTicker() {
+  if (streamTickerTimer) {
+    window.clearInterval(streamTickerTimer)
+    streamTickerTimer = 0
   }
-  const html = displayRows.map((row) => `
-    <div class="hero-focus-item">
-      <span class="time">${escapeHtml(row.orderNo || '--')}</span>
-      <span class="text">${escapeHtml(row.reason || row.riskLabel || '--')}</span>
-    </div>
-  `).join('')
-  list.innerHTML = html || '<div class="hero-focus-item"><span class="time">--</span><span class="text">暂无重点工单提醒</span></div>'
+  if (streamTickerResetTimer) {
+    window.clearTimeout(streamTickerResetTimer)
+    streamTickerResetTimer = 0
+  }
+  streamTickerTransition.value = false
+  streamTickerOffset.value = 0
+}
+
+function resolveBroadcastAction(item = {}) {
+  const reportTypeMap = { 1: '开工', 2: '报工', 3: '完工', 4: '关闭', 5: '质检' }
+  const reportType = Number(item.meta?.reportType)
+  if (reportTypeMap[reportType]) return reportTypeMap[reportType]
+  if (item.type === 'work_order') return '状态更新'
+  return '执行'
+}
+
+function resolveBroadcastOrderNo(title = '') {
+  const match = String(title || '').match(/工单\s*([^\s]+)/)
+  return match?.[1] || ''
+}
+
+function resolveBroadcastMetric(item = {}) {
+  const meta = item.meta || {}
+  if (meta.workHours) return `${meta.workHours}h`
+  if (meta.reportQuantity) return `${meta.reportQuantity}件`
+  return ''
+}
+
+function broadcastActionColor(action, type) {
+  if (action === '完工' || action === '质检') return '#2bb673'
+  if (action === '报工' || action === '开工') return '#409eff'
+  if (action === '暂停' || action === '待质检') return '#e6a23c'
+  if (type === 'work_order') return '#4a7df0'
+  return '#409eff'
 }
 
 function renderRiskTable(rows) {
@@ -1940,15 +1881,119 @@ function renderRiskSummary(summary) {
   })
 }
 
-function updateStatusChart(rows) {
+function updateStatusChart(rows, options = {}) {
   const el = document.getElementById('showStatusDistribution')
-  if (!el || !window.echarts || !rows.length) return
+  if (!el || !window.echarts) return
   const chart = window.echarts.getInstanceByDom(el)
   if (!chart) return
   chart.setOption({
+    animation: options.animation !== false,
+    animationDurationUpdate: options.animation === false ? 0 : 500,
     yAxis: { data: rows.map((item) => item.label) },
     series: [{ data: rows.map((item) => ({ value: Number(item.value || 0), itemStyle: { color: toneColor(item.tone) } })) }]
   })
+}
+
+function updateTrendChart(trend, options = {}) {
+  const el = document.getElementById('showTrendExecution')
+  if (!el || !window.echarts) return
+  const chart = window.echarts.getInstanceByDom(el)
+  if (!chart) return
+  const currentType = getTrendChartSeriesType(chart)
+  const nextOption = buildTrendUpdateOption(trend, options)
+  chart.setOption(currentType === 'bar' ? toBarTrendUpdateOption(nextOption) : nextOption)
+}
+
+function buildTrendUpdateOption(trend = {}, options = {}) {
+  return {
+    animation: options.animation !== false,
+    animationDurationUpdate: options.animation === false ? 0 : 500,
+    xAxis: { data: trend.labels || [] },
+    series: [
+      { name: '开工数量', data: (trend.started || []).map((value) => Number(value || 0)) },
+      { name: '完工数量', data: (trend.completed || []).map((value) => Number(value || 0)) }
+    ]
+  }
+}
+
+function getTrendChartSeriesType(chart) {
+  const option = chart.getOption()
+  return option?.series?.[0]?.type === 'bar' ? 'bar' : 'line'
+}
+
+function toBarTrendUpdateOption(option) {
+  return {
+    ...option,
+    xAxis: { ...(option.xAxis || {}), boundaryGap: true },
+    series: (option.series || []).map((item) => ({
+      ...item,
+      type: 'bar',
+      symbol: 'none',
+      barMaxWidth: 26,
+      itemStyle: { borderRadius: [4, 4, 0, 0] },
+      areaStyle: undefined
+    }))
+  }
+}
+
+function updateRiskMatrixChart(rows, options = {}) {
+  const el = document.getElementById('showRiskMatrixChart')
+  if (!el || !window.echarts) return
+  const chart = window.echarts.getInstanceByDom(el)
+  if (!chart) return
+  chart.setOption(riskMatrixUpdateOption(rows, options))
+}
+
+function riskMatrixUpdateOption(rows = [], options = {}) {
+  const xLabels = ['低紧急', '中紧急', '高紧急']
+  const yLabels = ['高影响', '中影响', '低影响']
+  const cells = rows.flatMap((row, rowIndex) =>
+    row.map((item, colIndex) => ({
+      value: [xLabels[colIndex], yLabels[rowIndex], Number(item.count || 0)],
+      title: item.title || '--',
+      count: Number(item.count || 0),
+      desc: item.desc || '--',
+      level: item.level || 'is-low',
+      itemStyle: {
+        color: riskCellColorValue(item.level),
+        borderColor: '#d9e3f1',
+        borderWidth: 1
+      }
+    }))
+  )
+  return {
+    animation: options.animation !== false,
+    animationDurationUpdate: options.animation === false ? 0 : 500,
+    series: { data: cells }
+  }
+}
+
+function updateBlockSourceChart(source = {}, options = {}) {
+  const el = document.getElementById('showBlockSourcePie')
+  if (!el || !window.echarts) return
+  const chart = window.echarts.getInstanceByDom(el)
+  if (!chart) return
+  const items = source.items || []
+  const data = items.map((item) => ({ value: Number(item.value || 0), name: item.name || '--' }))
+  const partTotal = source.partTotal ?? source.total ?? data.reduce((sum, item) => sum + Number(item.value || 0), 0)
+  const blockedParts = Number(source.blockedParts || 0)
+  chart.setOption({
+    animation: options.animation !== false,
+    animationDurationUpdate: options.animation === false ? 0 : 500,
+    legend: { data: data.map((item) => item.name) },
+    series: [{ data }],
+    graphic: [
+      { style: { text: String(partTotal) } },
+      { style: { text: '零件总数' } },
+      { style: { text: `阻塞零件 ${blockedParts}` } }
+    ]
+  })
+}
+
+function riskCellColorValue(level) {
+  if (level === 'is-high') return '#fbe3e3'
+  if (level === 'is-warn') return '#fff0cf'
+  return '#e8f0ff'
 }
 
 function bindDynamicRiskRows() {
@@ -2674,7 +2719,6 @@ function escapeAttr(value) {
 
     .main-grid,
     .show-chart-grid,
-    .broadcast-grid,
     .signal-grid,
     .table-area {
       display: grid;
@@ -2700,11 +2744,10 @@ function escapeAttr(value) {
       display: grid;
       gap: 14px;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      grid-template-rows: 232px 232px 232px;
+      grid-template-rows: 232px 232px;
       grid-template-areas:
         "status trend stream"
-        "risk donut stream"
-        "bulletin bulletin rank";
+        "risk donut stream";
     }
 
     .show-mosaic-grid .tile-status {
@@ -2725,33 +2768,6 @@ function escapeAttr(value) {
 
     .show-mosaic-grid .tile-donut {
       grid-area: donut;
-    }
-
-    .show-mosaic-grid .tile-bulletin {
-      grid-area: bulletin;
-    }
-
-    .show-mosaic-grid .tile-rank {
-      grid-area: rank;
-    }
-
-    .broadcast-grid {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      grid-template-areas:
-        "bulletin stream"
-        "rank stream";
-    }
-
-    .broadcast-grid .show-tile--bulletin {
-      grid-area: bulletin;
-    }
-
-    .broadcast-grid .show-tile--stream {
-      grid-area: stream;
-    }
-
-    .broadcast-grid .show-tile--rank {
-      grid-area: rank;
     }
 
     .panel {
@@ -3126,56 +3142,6 @@ function escapeAttr(value) {
       font-size: 12px;
     }
 
-    .show-only .show-tile--bulletin .section-head {
-      display: none;
-    }
-
-    .show-only .show-tile--bulletin .broadcast-list {
-      gap: 0;
-      align-content: start;
-    }
-
-    .show-only .show-tile--bulletin .bulletin-note {
-      margin-bottom: 8px;
-      color: var(--muted);
-      font-size: 12px;
-      line-height: 1.6;
-    }
-
-    .show-only .show-tile--bulletin .broadcast-item {
-      grid-template-columns: auto minmax(0, 1fr);
-      padding: 10px 0;
-      border: 0;
-      border-radius: 0;
-      background: transparent;
-      border-bottom: 1px solid #edf2f8;
-    }
-
-    .show-only .show-tile--bulletin .broadcast-item:last-child {
-      border-bottom: 0;
-    }
-
-    .show-only .show-tile--bulletin .broadcast-item > span:last-child {
-      display: none;
-    }
-
-    .show-only .show-tile--bulletin .broadcast-item div {
-      min-width: 0;
-    }
-
-    .show-only .show-tile--bulletin .broadcast-item strong {
-      display: inline;
-      font-size: 14px;
-      font-weight: 700;
-    }
-
-    .show-only .show-tile--bulletin .broadcast-item span {
-      display: inline;
-      margin-left: 6px;
-      font-size: 12px;
-      line-height: 1.6;
-    }
-
     .show-only .show-tile--stream {
       overflow: hidden;
       min-height: 0;
@@ -3194,7 +3160,6 @@ function escapeAttr(value) {
       gap: 8px;
       align-content: start;
       min-width: 0;
-      will-change: transform;
     }
 
     .show-only .show-tile--stream .broadcast-item {
@@ -3205,6 +3170,15 @@ function escapeAttr(value) {
       border-radius: 0;
       background: transparent;
       border-bottom: 1px solid #edf2f8;
+    }
+
+    .show-only .show-tile--stream .broadcast-item .stream-line {
+      display: inline-flex;
+      min-width: 0;
+      align-items: baseline;
+      gap: 8px;
+      white-space: nowrap;
+      overflow: hidden;
     }
 
     .show-only .show-tile--stream .broadcast-item:last-child {
@@ -3218,6 +3192,7 @@ function escapeAttr(value) {
     }
 
     .show-only .show-tile--stream .broadcast-item strong {
+      flex: 0 0 auto;
       font-size: 14px;
       font-weight: 700;
       line-height: 1.5;
@@ -3226,6 +3201,18 @@ function escapeAttr(value) {
     .show-only .show-tile--stream .broadcast-item span {
       font-size: 12px;
       line-height: 1.5;
+    }
+
+    .show-only .show-tile--stream .broadcast-item .stream-line span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .show-only .show-tile--stream .broadcast-item > span:last-child {
+      color: var(--text);
+      font-weight: 700;
+      white-space: nowrap;
     }
 
     .chart-shell {
@@ -3541,17 +3528,7 @@ function escapeAttr(value) {
           "trend"
           "risk"
           "donut"
-          "stream"
-          "bulletin"
-          "rank";
-      }
-
-      .broadcast-grid {
-        grid-template-columns: 1fr;
-        grid-template-areas:
-          "stream"
-          "bulletin"
-          "rank";
+          "stream";
       }
 
       .stats {

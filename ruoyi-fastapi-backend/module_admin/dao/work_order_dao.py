@@ -33,6 +33,16 @@ class WorkOrderDao:
         return func.coalesce(Material.stock_quantity, Bom.stock_quantity, 0)
 
     @staticmethod
+    def _filter_work_order_columns(data: dict, *, exclude: set[str] | None = None) -> dict:
+        work_order_columns = set(WorkOrder.__table__.columns.keys())
+        excluded_columns = exclude or set()
+        return {
+            key: value
+            for key, value in data.items()
+            if key in work_order_columns and key not in excluded_columns
+        }
+
+    @staticmethod
     def _base_shortage_quantity_expr(quantity_expr, stock_quantity_expr):
         return func.greatest(0, func.coalesce(quantity_expr, 0) - func.coalesce(stock_quantity_expr, 0))
 
@@ -375,8 +385,11 @@ class WorkOrderDao:
 
     @classmethod
     async def add_work_order_dao(cls, db: AsyncSession, work_order: WorkOrderModel) -> WorkOrder:
+        work_order_values = cls._filter_work_order_columns(
+            work_order.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+        )
         db_work_order = WorkOrder(
-            **work_order.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+            **work_order_values
         )
         db.add(db_work_order)
         await db.flush()
@@ -386,8 +399,11 @@ class WorkOrderDao:
     async def batch_add_work_order_dao(cls, db: AsyncSession, work_orders: list[WorkOrderModel]) -> list[WorkOrder]:
         db_work_orders: list[WorkOrder] = []
         for work_order in work_orders:
+            work_order_values = cls._filter_work_order_columns(
+                work_order.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+            )
             db_work_order = WorkOrder(
-                **work_order.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+                **work_order_values
             )
             db.add(db_work_order)
             db_work_orders.append(db_work_order)
@@ -396,8 +412,11 @@ class WorkOrderDao:
 
     @classmethod
     async def edit_work_order_dao(cls, db: AsyncSession, work_order: dict) -> None:
+        update_values = cls._filter_work_order_columns(work_order, exclude={'id'})
+        if not update_values:
+            return
         await db.execute(
-            update(WorkOrder).where(WorkOrder.id == work_order.get('id')).values(**work_order)
+            update(WorkOrder).where(WorkOrder.id == work_order.get('id')).values(**update_values)
         )
 
     @classmethod
