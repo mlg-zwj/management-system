@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_report_do import WorkReport
+from module_admin.entity.vo.work_order_vo import WorkOrderCandidateQueryModel
 from module_admin.service.work_order_service import WorkOrderService
 
 
@@ -65,6 +66,7 @@ class VisualScreenService:
             'execution': board_overview.get('execution') or {},
             'abnormal': board_overview.get('abnormal') or {},
             'statusDistribution': await cls._build_status_distribution(db),
+            'trend': await cls._build_trend(db),
             'broadcast': {
                 'todoItems': board_overview.get('todoItems') or [],
                 'latestActions': board_overview.get('latestActions') or [],
@@ -96,6 +98,8 @@ class VisualScreenService:
         return {
             'generatedAt': now,
             'summary': summary,
+            'riskMatrix': await cls._build_risk_matrix(db, summary),
+            'blockSource': await cls._build_block_source(db),
             'rows': risk_rows,
         }
 
@@ -115,6 +119,124 @@ class VisualScreenService:
                 }
             )
         return summary
+
+    @classmethod
+    async def _build_risk_matrix(cls, db: AsyncSession, summary: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        count_map = {item['riskType']: int(item.get('count') or 0) for item in summary}
+        pending_quality = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.status == 5])
+        outsource_pending = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.source_type == 'outsource'])
+        return [
+            [
+                {
+                    'title': '受设变影响',
+                    'count': count_map.get('designImpact', 0),
+                    'desc': '图纸/BOM 变更待同步',
+                    'level': 'is-mid',
+                },
+                {
+                    'title': '齐套阻塞',
+                    'count': count_map.get('schedulePending', 0),
+                    'desc': '待排产/齐套前置阻塞',
+                    'level': 'is-warn',
+                },
+                {
+                    'title': '异常挂起',
+                    'count': count_map.get('abnormal', 0),
+                    'desc': '设备 / 工艺 / 质量异常',
+                    'level': 'is-high',
+                },
+            ],
+            [
+                {
+                    'title': '返工工单',
+                    'count': count_map.get('rework', 0),
+                    'desc': '整修闭环待完成',
+                    'level': 'is-low',
+                },
+                {
+                    'title': '即将延期',
+                    'count': count_map.get('overdue', 0),
+                    'desc': '已超期或交期风险工单',
+                    'level': 'is-warn',
+                },
+                {
+                    'title': '待处理重排',
+                    'count': count_map.get('reschedule', 0),
+                    'desc': '计划调整待确认',
+                    'level': 'is-low',
+                },
+            ],
+            [
+                {
+                    'title': '排产待确认',
+                    'count': count_map.get('schedulePending', 0),
+                    'desc': '资源窗口待锁定',
+                    'level': 'is-low',
+                },
+                {
+                    'title': '质检排队',
+                    'count': pending_quality,
+                    'desc': '待检工单排队中',
+                    'level': 'is-low',
+                },
+                {
+                    'title': '外协待回厂',
+                    'count': outsource_pending,
+                    'desc': '外协件到厂节拍波动',
+                    'level': 'is-low',
+                },
+            ],
+        ]
+
+    @classmethod
+    async def _build_block_source(cls, db: AsyncSession) -> dict[str, Any]:
+        candidates = await WorkOrderService.get_work_order_candidate_list_services(db, WorkOrderCandidateQueryModel())
+        total_parts = len(candidates)
+        complete_parts = 0
+        blocked_part_keys: set[str] = set()
+        missing_nc_program = 0
+        missing_material = 0
+        for index, item in enumerate(candidates):
+            order_key = str(
+                getattr(item, 'part_id', None)
+                or getattr(item, 'partId', None)
+                or getattr(item, 'part_no', None)
+                or getattr(item, 'partNo', None)
+                or index
+            )
+            block_code = str(getattr(item, 'block_code', None) or getattr(item, 'blockCode', None) or '').strip()
+            nc_status = str(
+                getattr(item, 'nc_program_status', None) or getattr(item, 'ncProgramStatus', None) or ''
+            ).strip()
+            selectable = bool(getattr(item, 'selectable', False))
+            shortage_item_count = int(getattr(item, 'shortage_item_count', None) or getattr(item, 'shortageItemCount', 0) or 0)
+            simulated_plan_quantity = float(
+                getattr(item, 'simulated_plan_quantity', None) or getattr(item, 'simulatedPlanQuantity', 0) or 0
+            )
+            remaining_quantity = float(getattr(item, 'remaining_quantity', None) or getattr(item, 'remainingQuantity', 0) or 0)
+            if block_code == 'missing_program' or nc_status == 'missing_program':
+                missing_nc_program += 1
+                blocked_part_keys.add(order_key)
+            if block_code == 'material_shortage' or (shortage_item_count > 0 and simulated_plan_quantity < remaining_quantity):
+                missing_material += 1
+                blocked_part_keys.add(order_key)
+            if selectable and nc_status != 'missing_program' and not (
+                block_code == 'material_shortage' or (shortage_item_count > 0 and simulated_plan_quantity < remaining_quantity)
+            ):
+                complete_parts += 1
+        blocked_parts = len(blocked_part_keys)
+        items = [
+            {'name': '齐套零件', 'value': complete_parts},
+            {'name': '缺少物料', 'value': missing_material},
+            {'name': '缺少NC程序', 'value': missing_nc_program},
+        ]
+        return {
+            'total': total_parts,
+            'partTotal': total_parts,
+            'completeParts': complete_parts,
+            'blockedParts': blocked_parts,
+            'items': items,
+        }
 
     @classmethod
     def _risk_or_condition(cls) -> Any:
@@ -291,7 +413,7 @@ class VisualScreenService:
                 return f'要求完成时间已超期，当前超出 {delay_hours:.1f} 小时'
             return '工单已超出计划节点'
         if risk_type == 'abnormal':
-            return work_order.conflict_reason or work_order.remark or '工单存在异常挂起，需人工处理'
+            return work_order.conflict_reason or work_order.remark or '工单异常挂起，需人工处理'
         if risk_type == 'reschedule':
             return work_order.reschedule_request_reason or '工单已提交重排申请，等待处理'
         if risk_type == 'designImpact':

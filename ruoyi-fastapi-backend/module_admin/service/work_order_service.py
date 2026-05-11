@@ -24,6 +24,7 @@ from module_admin.entity.do.notice_do import SysNotice
 from module_admin.entity.do.part_do import Part as PartEntity
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.do.workflow_do import TodoTask
+from module_admin.entity.do.user_do import SysUser
 from module_admin.service.bom_service import BomService
 from module_admin.service.design_change_service import DesignChangeService
 from module_admin.service.material_requirement_service import MaterialRequirementService
@@ -5303,13 +5304,37 @@ class WorkOrderService:
     @classmethod
     async def _get_board_latest_actions(cls, db: AsyncSession) -> list[dict[str, Any]]:
         order_query = (
-            select(WorkOrder.id, WorkOrder.order_no, WorkOrder.updated_at, WorkOrder.status, WorkOrder.schedule_status)
+            select(
+                WorkOrder.id,
+                WorkOrder.order_no,
+                WorkOrder.updated_at,
+                WorkOrder.status,
+                WorkOrder.schedule_status,
+                WorkOrder.part_name,
+                WorkOrder.mold_no,
+                SysUser.nick_name.label('operator_name'),
+                SysUser.user_name.label('operator_account'),
+            )
             .where(WorkOrder.is_deleted == 0)
+            .outerjoin(SysUser, WorkOrder.updated_by == SysUser.user_id)
             .order_by(WorkOrder.updated_at.desc().nullslast(), WorkOrder.id.desc())
             .limit(6)
         )
         report_query = (
-            select(WorkReport.id, WorkReport.order_no, WorkReport.created_at, WorkReport.report_type)
+            select(
+                WorkReport.id,
+                WorkReport.order_no,
+                WorkReport.created_at,
+                WorkReport.report_type,
+                WorkReport.worker_name,
+                WorkReport.work_hours,
+                WorkReport.report_quantity,
+                WorkReport.part_name,
+                WorkReport.mold_no,
+                SysUser.nick_name.label('operator_name'),
+                SysUser.user_name.label('operator_account'),
+            )
+            .outerjoin(SysUser, WorkReport.created_by == SysUser.user_id)
             .order_by(WorkReport.created_at.desc(), WorkReport.id.desc())
             .limit(6)
         )
@@ -5317,13 +5342,36 @@ class WorkOrderService:
         order_rows = (await db.execute(order_query)).all()
         report_rows = (await db.execute(report_query)).all()
 
+        def operator_name(row: Any, preferred: str | None = None) -> str:
+            return preferred or row.operator_name or row.operator_account or '系统'
+
+        def object_name(row: Any) -> str:
+            return row.part_name or row.mold_no or '--'
+
+        def metric_text(work_hours: Any = None, report_quantity: Any = None) -> str:
+            if work_hours is not None:
+                value = Decimal(str(work_hours))
+                if value > 0:
+                    return f'{value.normalize():f}h'
+            if report_quantity is not None:
+                value = Decimal(str(report_quantity))
+                if value > 0:
+                    return f'{value.normalize():f}件'
+            return '--'
+
         actions: list[dict[str, Any]] = []
         for row in order_rows:
+            action_label = cls._format_execution_status(int(row.status or 0))
             actions.append(
                 {
                     'id': f'order-{row.id}',
                     'type': 'work_order',
-                    'title': f'工单 {row.order_no} 状态更新',
+                    'title': f'工单 {row.order_no} {action_label}',
+                    'action': action_label,
+                    'operatorName': operator_name(row),
+                    'orderNo': row.order_no,
+                    'objectName': object_name(row),
+                    'metric': '--',
                     'time': row.updated_at,
                     'meta': {
                         'status': row.status,
@@ -5333,11 +5381,17 @@ class WorkOrderService:
             )
         report_type_map = {1: '开工', 2: '报工', 3: '完工', 4: '关闭', 5: '质检'}
         for row in report_rows:
+            action_label = report_type_map.get(row.report_type, '执行')
             actions.append(
                 {
                     'id': f'report-{row.id}',
                     'type': 'work_report',
-                    'title': f'工单 {row.order_no} {report_type_map.get(row.report_type, "执行")}',
+                    'title': f'工单 {row.order_no} {action_label}',
+                    'action': action_label,
+                    'operatorName': operator_name(row, row.worker_name),
+                    'orderNo': row.order_no,
+                    'objectName': object_name(row),
+                    'metric': metric_text(row.work_hours, row.report_quantity),
                     'time': row.created_at,
                     'meta': {
                         'reportType': row.report_type,
