@@ -150,6 +150,9 @@ class DesignChangeSubmitServiceTestCase(unittest.IsolatedAsyncioTestCase):
         detail = db.added[1]
         self.assertEqual(purchase_request.request_type, 2)
         self.assertEqual(purchase_request.source_type, "hardware:change_submit")
+        self.assertTrue(purchase_request.abnormal_flag)
+        self.assertEqual(purchase_request.abnormal_reason, "PROCESS_ABNORMAL")
+        self.assertIn("旁路补采", purchase_request.abnormal_note)
         self.assertEqual(detail.material_name, "GuidePin")
         self.assertEqual(detail.specification, "20x120")
         self.assertEqual(detail.quantity, 2)

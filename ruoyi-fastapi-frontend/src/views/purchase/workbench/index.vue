@@ -58,6 +58,41 @@
       </el-table>
     </section>
 
+    <section class="enhancement-panel">
+      <div class="enhancement-panel__header">
+        <div>
+          <div class="enhancement-panel__title">流程增强</div>
+          <div class="enhancement-panel__desc">异常旁路、设计变更、追加采购、交期变更等事项统一挂回采购主链对象处理。</div>
+        </div>
+        <el-button type="primary" plain icon="Refresh" :loading="summaryLoading" @click="loadSummary">刷新待办</el-button>
+      </div>
+
+      <div class="enhancement-metrics">
+        <article v-for="metric in summary.metrics" :key="metric.code" class="enhancement-metric">
+          <div class="enhancement-metric__title">{{ metric.title }}</div>
+          <div class="enhancement-metric__count">{{ metric.count }}</div>
+          <div class="enhancement-metric__desc">{{ metric.description || "-" }}</div>
+        </article>
+      </div>
+
+      <div class="enhancement-list" v-loading="summaryLoading">
+        <button
+          v-for="item in summary.enhancementItems"
+          :key="item.id"
+          type="button"
+          class="enhancement-item"
+          @click="openWorkbenchTodo(item)"
+        >
+          <span class="enhancement-item__main">
+            <strong>{{ item.title }}</strong>
+            <span>{{ item.subtitle || "-" }}</span>
+          </span>
+          <el-tag type="warning">{{ item.badge || "待处理" }}</el-tag>
+        </button>
+        <el-empty v-if="!summaryLoading && !summary.enhancementItems.length" description="当前没有流程增强待办" :image-size="72" />
+      </div>
+    </section>
+
     <el-drawer
       v-model="historyDrawerOpen"
       size="42%"
@@ -110,7 +145,7 @@ import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
-import { getPurchaseWorkbenchNodeHistory, listPurchaseWorkbenchOverviewRows } from "@/api/purchase/workbench";
+import { getPurchaseWorkbenchNodeHistory, getPurchaseWorkbenchSummary, listPurchaseWorkbenchOverviewRows } from "@/api/purchase/workbench";
 
 const router = useRouter();
 
@@ -128,10 +163,15 @@ const NODE_COLUMNS = [
 
 const loading = ref(false);
 const historyLoading = ref(false);
+const summaryLoading = ref(false);
 const keyword = ref("");
 const rows = ref([]);
 const history = ref(null);
 const historyDrawerOpen = ref(false);
+const summary = ref({
+  metrics: [],
+  enhancementItems: [],
+});
 
 function normalizeNode(item = {}) {
   return {
@@ -179,6 +219,35 @@ function normalizeHistory(source = {}) {
   };
 }
 
+function normalizeMetric(item = {}) {
+  return {
+    code: item.code,
+    title: item.title,
+    count: Number(item.count || 0),
+    description: item.description,
+  };
+}
+
+function normalizeTodoItem(item = {}) {
+  return {
+    id: item.id,
+    title: item.title,
+    subtitle: item.subtitle,
+    badge: item.badge,
+    path: item.path,
+    query: item.query || {},
+  };
+}
+
+function normalizeSummary(source = {}) {
+  const metrics = (source.metrics || []).map(item => normalizeMetric(item));
+  const enhancementMetrics = metrics.filter(item => item.code === "open_enhancement");
+  return {
+    metrics: enhancementMetrics.length ? enhancementMetrics : metrics.slice(-1),
+    enhancementItems: (source.enhancementItems || source.enhancement_items || []).map(item => normalizeTodoItem(item)),
+  };
+}
+
 const filteredRows = computed(() => {
   const text = keyword.value.trim().toLowerCase();
   if (!text) {
@@ -211,6 +280,18 @@ async function loadRows() {
   }
 }
 
+async function loadSummary() {
+  summaryLoading.value = true;
+  try {
+    const response = await getPurchaseWorkbenchSummary();
+    summary.value = normalizeSummary(response.data || response || {});
+  } catch (error) {
+    ElMessage.error(error?.message || "加载流程增强待办失败");
+  } finally {
+    summaryLoading.value = false;
+  }
+}
+
 async function openHistory(row, nodeCode) {
   historyDrawerOpen.value = true;
   historyLoading.value = true;
@@ -236,11 +317,22 @@ function goToHistoryItem(item) {
   });
 }
 
+function openWorkbenchTodo(item) {
+  if (!item?.path) {
+    return;
+  }
+  router.push({
+    path: item.path,
+    query: item.query || {},
+  });
+}
+
 function openMoldDetail(row) {
   router.push(`/system/mold-detail/index/${row.moldId}`);
 }
 
 loadRows();
+loadSummary();
 </script>
 
 <style scoped>
@@ -297,6 +389,103 @@ loadRows();
   border-radius: 18px;
   border: 1px solid #e4e8f1;
   background: #fff;
+}
+
+.enhancement-panel {
+  margin-top: 18px;
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid #e4e8f1;
+  background: #fff;
+}
+
+.enhancement-panel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.enhancement-panel__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.enhancement-panel__desc {
+  margin-top: 6px;
+  color: #6b7280;
+}
+
+.enhancement-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.enhancement-metric {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #e4e8f1;
+  background: #f8fafc;
+}
+
+.enhancement-metric__title {
+  color: #4b5563;
+}
+
+.enhancement-metric__count {
+  margin-top: 8px;
+  font-size: 28px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.enhancement-metric__desc {
+  margin-top: 6px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+
+.enhancement-list {
+  display: grid;
+  gap: 10px;
+  min-height: 82px;
+}
+
+.enhancement-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid #e4e8f1;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.enhancement-item:hover {
+  border-color: #409eff;
+  background: #f5f9ff;
+}
+
+.enhancement-item__main {
+  display: grid;
+  gap: 5px;
+}
+
+.enhancement-item__main strong {
+  color: #111827;
+}
+
+.enhancement-item__main span {
+  color: #6b7280;
 }
 
 .overview-card__header {
@@ -385,7 +574,8 @@ loadRows();
 
 @media (max-width: 1200px) {
   .overview-hero,
-  .overview-actions {
+  .overview-actions,
+  .enhancement-panel__header {
     flex-direction: column;
   }
 

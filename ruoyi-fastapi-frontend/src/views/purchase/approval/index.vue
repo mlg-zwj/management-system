@@ -89,15 +89,22 @@
           <el-descriptions-item label="备注" :span="2">{{ detailData.request.remark || '-' }}</el-descriptions-item>
         </el-descriptions>
 
-        <el-divider content-position="left">采购明细</el-divider>
-        <el-table :data="detailData.details || []" max-height="260">
-          <el-table-column label="物料种类" align="center" prop="materialCategory" width="110" />
-          <el-table-column label="零件编号" align="center" prop="partNo" min-width="120" show-overflow-tooltip />
-          <el-table-column label="零件名称" align="center" prop="partName" min-width="140" show-overflow-tooltip />
-          <el-table-column label="物料/材质" align="center" prop="materialName" min-width="140" show-overflow-tooltip />
-          <el-table-column label="规格/尺寸" align="center" prop="specification" min-width="140" show-overflow-tooltip />
-          <el-table-column label="数量" align="center" prop="quantity" width="80" />
-          <el-table-column label="单位" align="center" prop="unit" width="70" />
+        <el-divider content-position="left">物料明细</el-divider>
+        <el-table :data="detailData.items || []" max-height="360">
+          <el-table-column label="序号" width="70" align="center" prop="seq" />
+          <el-table-column label="编码" min-width="110" prop="materialNo" show-overflow-tooltip />
+          <el-table-column label="名称" min-width="120" prop="materialName" show-overflow-tooltip />
+          <el-table-column label="材质" width="100" prop="materialMark" show-overflow-tooltip />
+          <el-table-column label="规格" min-width="160" prop="specification" show-overflow-tooltip />
+          <el-table-column label="数量" width="80" align="center" prop="quantity" />
+          <el-table-column label="状态" width="110" align="center">
+            <template #default="{ row }">
+              <el-tag size="small" :type="itemStatusTag(row.statusLabel)">
+                {{ row.statusLabel || '-' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="供应商" min-width="120" prop="supplierName" show-overflow-tooltip />
         </el-table>
 
         <el-divider content-position="left">审批记录</el-divider>
@@ -156,7 +163,7 @@ const total = ref(0)
 const loading = ref(false)
 const showSearch = ref(true)
 const detailOpen = ref(false)
-const detailData = ref({ request: null, details: [], records: [] })
+const detailData = ref(createEmptyDetailData())
 const pendingActionRow = ref(null)
 
 const data = reactive({
@@ -175,6 +182,66 @@ const data = reactive({
 })
 
 const { queryParams, actionForm } = toRefs(data)
+
+function createEmptyDetailData() {
+  return {
+    request: null,
+    task: null,
+    details: [],
+    items: [],
+    records: []
+  }
+}
+
+function toNumber(value) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function buildApprovalItemStatusLabel(item) {
+  if (toNumber(item?.inboundQuantity ?? item?.inbound_quantity) > 0) {
+    return '已入库'
+  }
+  if (toNumber(item?.arrivalConfirmedQuantity ?? item?.arrival_confirmed_quantity) > 0) {
+    return '已收货'
+  }
+  if (toNumber(item?.orderedQuantity ?? item?.ordered_quantity) > 0) {
+    return '跟单中'
+  }
+  return '待下单'
+}
+
+function normalizeApprovalItems(source = {}) {
+  const sourceItems = Array.isArray(source.items) && source.items.length
+    ? source.items
+    : Array.isArray(source.details)
+      ? source.details
+      : []
+
+  return sourceItems.map((item, index) => ({
+    id: item.id,
+    seq: Number(item.seq ?? index + 1),
+    materialNo: item.materialNo ?? item.material_no ?? item.partNo ?? item.part_no ?? '',
+    materialName: item.materialName ?? item.material_name ?? item.partName ?? item.part_name ?? '',
+    materialMark: item.materialMark ?? item.material_mark ?? item.materialName ?? item.material_name ?? '',
+    specification: item.specification ?? '',
+    quantity: item.quantity ?? 0,
+    statusLabel: item.statusLabel ?? item.status_label ?? buildApprovalItemStatusLabel(item),
+    supplierName: item.supplierName ?? item.supplier_name ?? ''
+  }))
+}
+
+function normalizeApprovalDetail(source = {}) {
+  return {
+    ...createEmptyDetailData(),
+    ...source,
+    request: source.request || null,
+    task: source.task || null,
+    details: Array.isArray(source.details) ? source.details : [],
+    items: normalizeApprovalItems(source),
+    records: Array.isArray(source.records) ? source.records : []
+  }
+}
 
 async function getList() {
   loading.value = true
@@ -220,7 +287,7 @@ function loadDetail(row) {
     ? getPurchaseApprovalRequestDetail(row.requestId)
     : getPurchaseApprovalTaskDetail(row.taskId)
   requestFn.then(response => {
-    detailData.value = response.data || { request: null, details: [], records: [] }
+    detailData.value = normalizeApprovalDetail(response.data || {})
     detailOpen.value = true
   })
 }
@@ -244,7 +311,7 @@ async function openRequestDetailByRoute(requestId) {
   }
   resetPendingAction()
   const response = await getPurchaseApprovalRequestDetail(requestId)
-  detailData.value = response.data || { request: null, details: [], records: [] }
+  detailData.value = normalizeApprovalDetail(response.data || {})
   detailOpen.value = true
 }
 
@@ -311,6 +378,20 @@ function approvalActionLabel(action) {
     transfer: '转交'
   }
   return map[action] || action
+}
+
+function itemStatusTag(statusLabel) {
+  const value = String(statusLabel || '').trim()
+  if (value === '已入库') {
+    return 'success'
+  }
+  if (value === '已收货') {
+    return 'primary'
+  }
+  if (value === '跟单中') {
+    return 'warning'
+  }
+  return 'info'
 }
 
 function approvalSourceLabel(sourceMode) {

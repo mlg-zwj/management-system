@@ -4,6 +4,8 @@ from common.vo import PageModel
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.workflow_dao import WorkflowDao
+from module_admin.dao.user_dao import UserDao
+from module_admin.entity.do.workflow_do import TodoTask
 from module_admin.entity.vo.purchase_approval_vo import PurchaseApprovalActionModel, PurchaseApprovalTodoQueryModel
 from module_admin.entity.vo.workflow_vo import ApproveModel, StartProcessModel, TodoTaskPageQueryModel
 from module_admin.service.workflow_service import WorkflowService
@@ -120,6 +122,7 @@ class PurchaseApprovalService:
         db,
         action_model: PurchaseApprovalActionModel,
         user_id: int,
+        is_admin: bool = False,
     ) -> int:
         if action_model.task_id:
             return int(action_model.task_id)
@@ -159,20 +162,39 @@ class PurchaseApprovalService:
             )
 
         pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, instance.id)
+        if not pending_tasks and is_admin:
+            admin_user = await UserDao.get_user_basic_by_id(db, int(user_id))
+            if admin_user and getattr(instance, 'current_node_id', None):
+                fallback_task = TodoTask(
+                    instance_id=instance.id,
+                    node_id=int(getattr(instance, 'current_node_id')),
+                    node_name=getattr(instance, 'current_node_name', None) or cls.LEGACY_NODE_NAME,
+                    business_type=getattr(instance, 'business_type', 'purchase_request'),
+                    business_id=int(getattr(instance, 'business_id', 0) or 0),
+                    business_no=getattr(instance, 'business_no', None),
+                    title=getattr(instance, 'title', None),
+                    assignee_id=int(user_id),
+                    assignee_name=getattr(admin_user, 'user_name', None) or str(user_id),
+                    status='pending',
+                )
+                await WorkflowDao.add_todo_task(db, fallback_task)
+                pending_tasks = [fallback_task]
         current_user_task = next(
             (task for task in pending_tasks if int(getattr(task, 'assignee_id', 0) or 0) == int(user_id)),
             None,
         )
+        if not current_user_task and is_admin:
+            current_user_task = next(iter(pending_tasks), None)
         if not current_user_task:
             raise ValueError('当前用户没有可处理的采购审批任务，请先完成审批角色初始化')
         return int(current_user_task.id)
 
     @classmethod
-    async def get_todo_list_services(cls, db, query: PurchaseApprovalTodoQueryModel, user_id: int):
+    async def get_todo_list_services(cls, db, query: PurchaseApprovalTodoQueryModel, user_id: int, is_admin: bool = False):
         todo_query = TodoTaskPageQueryModel(
             business_type='purchase_request',
             status='pending',
-            assignee_id=user_id,
+            assignee_id=None if is_admin else user_id,
             page_num=1,
             page_size=max(int(query.page_size or 10), 1000),
         )
@@ -215,10 +237,11 @@ class PurchaseApprovalService:
         action_model: PurchaseApprovalActionModel,
         user_id: int,
         user_name: str | None,
+        is_admin: bool = False,
     ) -> None:
-        task_id = await cls._resolve_task_id_for_action(db, action_model, user_id)
+        task_id = await cls._resolve_task_id_for_action(db, action_model, user_id, is_admin)
         approve_model = ApproveModel(task_id=task_id, action='approve', comment=action_model.comment)
-        await WorkflowService.approve_services(db, approve_model, user_id, user_name or str(user_id))
+        await WorkflowService.approve_services(db, approve_model, user_id, user_name or str(user_id), is_admin)
         await db.commit()
 
     @classmethod
@@ -228,10 +251,11 @@ class PurchaseApprovalService:
         action_model: PurchaseApprovalActionModel,
         user_id: int,
         user_name: str | None,
+        is_admin: bool = False,
     ) -> None:
-        task_id = await cls._resolve_task_id_for_action(db, action_model, user_id)
+        task_id = await cls._resolve_task_id_for_action(db, action_model, user_id, is_admin)
         approve_model = ApproveModel(task_id=task_id, action='reject', comment=action_model.comment)
-        await WorkflowService.approve_services(db, approve_model, user_id, user_name or str(user_id))
+        await WorkflowService.approve_services(db, approve_model, user_id, user_name or str(user_id), is_admin)
         await db.commit()
 
     @classmethod
@@ -268,7 +292,7 @@ class PurchaseApprovalService:
         }
 
     @classmethod
-    async def get_request_detail_services(cls, db, request_id: int, user_id: int) -> dict:
+    async def get_request_detail_services(cls, db, request_id: int, user_id: int, is_admin: bool = False) -> dict:
         purchase_request = await PurchaseRequestDao.get_purchase_request_base_by_id(db, request_id)
         if not purchase_request:
             raise ValueError('采购申请不存在')
@@ -289,6 +313,8 @@ class PurchaseApprovalService:
                 (task for task in pending_tasks if int(getattr(task, 'assignee_id', 0) or 0) == int(user_id)),
                 None,
             )
+            if not pending_task and is_admin:
+                pending_task = next(iter(pending_tasks), None)
 
         return {
             'task': {

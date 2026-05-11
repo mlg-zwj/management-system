@@ -21,6 +21,10 @@ assert.match(pageSource, /requestId/, "purchase approval page should support req
 assert.match(pageSource, /useRoute/, "purchase approval page should read route query for deep links");
 assert.match(pageSource, /route\.query\.requestId/, "purchase approval page should support requestId deep link");
 assert.match(pageSource, /getPurchaseApprovalRequestDetail/, "purchase approval page should fetch request detail for deep link opening");
+assert.match(pageSource, /detailData\.items/, "purchase approval detail should render unified material items");
+assert.match(pageSource, /normalizeApprovalDetail/, "purchase approval page should normalize approval detail payload");
+assert.match(pageSource, /materialNo/, "purchase approval detail should use unified material code field");
+assert.match(pageSource, /supplierName/, "purchase approval detail should expose unified supplier field");
 
 assert.match(apiSource, /\/purchase\/approval\/todo\/list/, "purchase approval API should call todo list endpoint");
 assert.match(apiSource, /\/purchase\/approval\/task\//, "purchase approval API should call task detail endpoint");

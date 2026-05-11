@@ -62,7 +62,13 @@ class UserModel(BaseModel):
 
     @model_validator(mode='after')
     def check_admin(self) -> 'UserModel':
-        if self.user_id == 1:
+        role_ids = {item.strip() for item in str(getattr(self, 'role_ids', '') or '').split(',') if item.strip()}
+        role_keys = {
+            str(getattr(item, 'role_key', None) or item.get('roleKey') or item.get('role_key') or '').strip()
+            for item in list(getattr(self, 'role', []) or [])
+            if item is not None
+        }
+        if self.user_id == 1 or '1' in role_ids or 'admin' in role_keys:
             self.admin = True
         else:
             self.admin = False

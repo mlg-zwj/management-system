@@ -3,6 +3,8 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.entity.do.delivery_change_do import DeliveryChange
+from module_admin.entity.do.design_change_do import DesignChange
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.mold_do import Mold
@@ -40,6 +42,10 @@ class PurchaseWorkbenchService:
     """Purchase workbench summary service."""
 
     ACTIVE_REQUEST_STATUSES = (1, 2)
+    OPEN_DESIGN_CHANGE_STATUSES = (1, 2, 3, 4)
+    OPEN_DELIVERY_CHANGE_STATUSES = ('draft', 'pending', 'approved', 'processing')
+    SUPPLEMENT_REQUEST_TYPES = (2,)
+    SUPPLEMENT_REQUEST_STATUSES = (0, 1, 2)
     OVERVIEW_NODE_TITLES = {
         'request': '采购申请',
         'split': '拆单分组',
@@ -1160,6 +1166,91 @@ class PurchaseWorkbenchService:
         return [dict(row) for row in rows]
 
     @classmethod
+    async def _load_design_change_rows(cls, db: AsyncSession) -> list[dict]:
+        rows = (
+            await db.execute(
+                select(
+                    DesignChange.id.label('change_id'),
+                    DesignChange.change_no.label('change_no'),
+                    DesignChange.change_name.label('change_name'),
+                    DesignChange.status.label('status'),
+                    DesignChange.mold_id.label('mold_id'),
+                    DesignChange.mold_no.label('mold_no'),
+                    DesignChange.created_at.label('created_at'),
+                )
+                .where(
+                    DesignChange.is_deleted == 0,
+                    DesignChange.status.in_(cls.OPEN_DESIGN_CHANGE_STATUSES),
+                )
+                .order_by(DesignChange.created_at.desc().nullslast(), DesignChange.id.desc())
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def _load_delivery_change_rows(cls, db: AsyncSession) -> list[dict]:
+        rows = (
+            await db.execute(
+                select(
+                    DeliveryChange.id.label('change_id'),
+                    DeliveryChange.change_no.label('change_no'),
+                    DeliveryChange.change_type.label('change_type'),
+                    DeliveryChange.status.label('status'),
+                    DeliveryChange.target_type.label('target_type'),
+                    DeliveryChange.target_no.label('target_no'),
+                    DeliveryChange.target_name.label('target_name'),
+                    DeliveryChange.created_at.label('created_at'),
+                )
+                .where(
+                    DeliveryChange.is_deleted == 0,
+                    DeliveryChange.status.in_(cls.OPEN_DELIVERY_CHANGE_STATUSES),
+                )
+                .order_by(DeliveryChange.created_at.desc().nullslast(), DeliveryChange.id.desc())
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def _load_supplement_request_rows(cls, db: AsyncSession) -> list[dict]:
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseRequest.id.label('request_id'),
+                    PurchaseRequest.request_no.label('request_no'),
+                    PurchaseRequest.request_type.label('request_type'),
+                    PurchaseRequest.source_type.label('source_type'),
+                    PurchaseRequest.change_reason_type.label('change_reason_type'),
+                    PurchaseRequest.change_reason_text.label('change_reason_text'),
+                    PurchaseRequest.abnormal_flag.label('abnormal_flag'),
+                    PurchaseRequest.abnormal_reason.label('abnormal_reason'),
+                    PurchaseRequest.created_at.label('created_at'),
+                    func.max(PurchaseRequestDetail.mold_id).label('mold_id'),
+                    func.max(PurchaseRequestDetail.mold_no).label('mold_no'),
+                )
+                .select_from(PurchaseRequest)
+                .join(PurchaseRequestDetail, PurchaseRequestDetail.request_id == PurchaseRequest.id, isouter=True)
+                .where(
+                    PurchaseRequest.is_deleted == 0,
+                    PurchaseRequest.request_type.in_(cls.SUPPLEMENT_REQUEST_TYPES),
+                    PurchaseRequest.status.in_(cls.SUPPLEMENT_REQUEST_STATUSES),
+                )
+                .group_by(
+                    PurchaseRequest.id,
+                    PurchaseRequest.request_no,
+                    PurchaseRequest.request_type,
+                    PurchaseRequest.source_type,
+                    PurchaseRequest.change_reason_type,
+                    PurchaseRequest.change_reason_text,
+                    PurchaseRequest.abnormal_flag,
+                    PurchaseRequest.abnormal_reason,
+                    PurchaseRequest.created_at,
+                )
+                .order_by(PurchaseRequest.created_at.desc().nullslast(), PurchaseRequest.id.desc())
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
     def _build_exception_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
         subtitle_pieces: list[str] = []
         purchase_order_no = cls._clean_text(row.get('purchase_order_no'))
@@ -1180,6 +1271,92 @@ class PurchaseWorkbenchService:
                 'purchaseOrderNo': cls._clean_text(row.get('purchase_order_no')) or '',
             },
             action_label='去处理',
+        )
+
+    @staticmethod
+    def _design_change_status_label(status: int | None) -> str:
+        mapping = {
+            1: '草稿',
+            2: '待评审',
+            3: '待确认',
+            4: '执行中',
+            5: '已完成',
+            6: '已取消',
+        }
+        try:
+            normalized = int(status or 0)
+        except (TypeError, ValueError):
+            normalized = 0
+        return mapping.get(normalized, str(status or '-'))
+
+    @staticmethod
+    def _delivery_change_status_label(status: str | None) -> str:
+        mapping = {
+            'draft': '草稿',
+            'pending': '待审批',
+            'approved': '已通过',
+            'rejected': '已拒绝',
+            'processing': '处理中',
+            'closed': '已关闭',
+            'cancelled': '已取消',
+        }
+        normalized = str(status or '').strip()
+        return mapping.get(normalized, normalized or '-')
+
+    @classmethod
+    def _build_design_change_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
+        mold_no = cls._clean_text(row.get('mold_no'))
+        subtitle = f'模具:{mold_no}' if mold_no else None
+        return PurchaseWorkbenchTodoItemModel(
+            id=f"design-change-{row.get('change_id')}",
+            title=cls._clean_text(row.get('change_name')) or cls._clean_text(row.get('change_no')) or f"设变#{row.get('change_id')}",
+            subtitle=subtitle,
+            badge=cls._design_change_status_label(row.get('status')),
+            path='/designChange/apply',
+            query={
+                'focus': 'design-change',
+                'changeNo': cls._clean_text(row.get('change_no')) or '',
+            },
+            action_label='去复核',
+        )
+
+    @classmethod
+    def _build_delivery_change_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
+        target_text = cls._clean_text(row.get('target_no')) or cls._clean_text(row.get('target_name'))
+        return PurchaseWorkbenchTodoItemModel(
+            id=f"delivery-change-{row.get('change_id')}",
+            title=cls._clean_text(row.get('change_no')) or f"交期变更#{row.get('change_id')}",
+            subtitle=target_text,
+            badge=cls._delivery_change_status_label(row.get('status')),
+            path='/system/deliveryChange',
+            query={
+                'focus': 'delivery-change',
+                'changeNo': cls._clean_text(row.get('change_no')) or '',
+            },
+            action_label='去处理',
+        )
+
+    @classmethod
+    def _build_supplement_request_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
+        subtitle_pieces: list[str] = []
+        mold_no = cls._clean_text(row.get('mold_no'))
+        reason = cls._clean_text(row.get('change_reason_text')) or cls._clean_text(row.get('abnormal_reason'))
+        if mold_no:
+            subtitle_pieces.append(f'模具:{mold_no}')
+        if reason:
+            subtitle_pieces.append(reason)
+        return PurchaseWorkbenchTodoItemModel(
+            id=f"supplement-request-{row.get('request_id')}",
+            title=cls._clean_text(row.get('request_no')) or f"补采申请#{row.get('request_id')}",
+            subtitle=' | '.join(subtitle_pieces) if subtitle_pieces else None,
+            badge='旁路补采',
+            path='/purchase/request',
+            query={
+                'focus': 'supplement',
+                'requestId': str(row.get('request_id') or ''),
+                'autoOpen': '1',
+            },
+            action_label='去跟进',
         )
 
     @classmethod
@@ -1209,6 +1386,15 @@ class PurchaseWorkbenchService:
 
         arrival_rows = await cls._load_arrival_rows(db)
         exception_rows = await cls._load_exception_rows(db)
+        design_change_rows = await cls._load_design_change_rows(db)
+        delivery_change_rows = await cls._load_delivery_change_rows(db)
+        supplement_request_rows = await cls._load_supplement_request_rows(db)
+        enhancement_items = [
+            *[cls._build_design_change_item(row) for row in design_change_rows],
+            *[cls._build_delivery_change_item(row) for row in delivery_change_rows],
+            *[cls._build_supplement_request_item(row) for row in supplement_request_rows],
+            *[cls._build_exception_item(row) for row in exception_rows],
+        ]
 
         metrics = [
             PurchaseWorkbenchMetricModel(
@@ -1251,6 +1437,14 @@ class PurchaseWorkbenchService:
                 path='/purchase/supplierDeliveryException',
                 query={'focus': 'exception'},
             ),
+            PurchaseWorkbenchMetricModel(
+                code='open_enhancement',
+                title='流程增强待办',
+                count=len(enhancement_items),
+                description='异常旁路、设计变更、追加采购、交期变更等事项，挂回既有采购主链处理',
+                path='/purchase/workbench',
+                query={'focus': 'enhancement'},
+            ),
         ]
 
         return PurchaseWorkbenchSummaryModel(
@@ -1270,4 +1464,5 @@ class PurchaseWorkbenchService:
             ],
             arrivalItems=[cls._build_arrival_item(row) for row in arrival_rows[:8]],
             exceptionItems=[cls._build_exception_item(row) for row in exception_rows[:8]],
+            enhancementItems=enhancement_items[:8],
         )

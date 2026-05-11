@@ -975,6 +975,29 @@ function handleAnalyzeImpact() {
 getContractOptions();
 getList();
 
+async function applyPhase4WorkbenchFocus() {
+  const focus = String(route.query.focus || "").trim();
+  if (focus !== "design-change" || !route.query.changeNo) {
+    return;
+  }
+  queryParams.value.changeNo = String(route.query.changeNo);
+  queryParams.value.pageNum = 1;
+  await new Promise((resolve) => {
+    listDesignChange(queryParams.value).then(response => {
+      designChangeList.value = response.rows;
+      total.value = response.total;
+      resolve();
+    }).catch(() => resolve());
+  });
+  const nextQuery = { ...route.query };
+  delete nextQuery.focus;
+  delete nextQuery.changeNo;
+  await router.replace({
+    path: route.path,
+    query: nextQuery
+  });
+}
+
 async function autoOpenFromMessage() {
   if (route.query.autoOpen !== "1") {
     return;
@@ -1009,6 +1032,10 @@ async function autoOpenFromMessage() {
 }
 
 onMounted(async () => {
+  if (route.query.focus === "design-change" && route.query.changeNo) {
+    await applyPhase4WorkbenchFocus();
+    return;
+  }
   if (route.query.autoOpen === "1" && route.query.changeId) {
     await autoOpenFromMessage();
     return;
@@ -1027,8 +1054,12 @@ onMounted(async () => {
 });
 
 watch(
-  () => `${route.query.t ?? ""}-${route.query.changeId ?? ""}-${route.query.autoOpen ?? ""}`,
+  () => `${route.query.t ?? ""}-${route.query.changeId ?? ""}-${route.query.autoOpen ?? ""}-${route.query.focus ?? ""}-${route.query.changeNo ?? ""}`,
   async () => {
+    if (route.query.focus === "design-change" && route.query.changeNo) {
+      await applyPhase4WorkbenchFocus();
+      return;
+    }
     if (route.query.autoOpen === "1" && route.query.changeId) {
       await autoOpenFromMessage();
     }

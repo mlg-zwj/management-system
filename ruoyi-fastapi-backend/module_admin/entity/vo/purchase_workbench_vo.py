@@ -30,6 +30,7 @@ class PurchaseWorkbenchSummaryModel(BaseModel):
     pricingItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Pending pricing items')
     arrivalItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Pending arrival items')
     exceptionItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Open exception items')
+    enhancementItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Open phase4 enhancement items')
 
 
 class PurchaseWorkbenchSplitDetailItemModel(BaseModel):

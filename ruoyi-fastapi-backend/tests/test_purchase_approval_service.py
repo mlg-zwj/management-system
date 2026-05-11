@@ -186,6 +186,123 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(approve_model.action, 'approve')
         db.commit.assert_awaited_once()
 
+    async def test_admin_can_approve_pending_request_without_own_assigned_task(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        request_row = SimpleNamespace(
+            id=19,
+            request_no='PR19',
+            title='管理员越权审批',
+            applicant_id=12,
+            applicant_name='张三',
+        )
+        pending_task = SimpleNamespace(id=802, assignee_id=9)
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_base_by_id',
+                AsyncMock(return_value=request_row),
+                create=True,
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
+                AsyncMock(return_value=SimpleNamespace(id=9011)),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_pending_tasks_by_instance',
+                AsyncMock(return_value=[pending_task]),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowService.approve_services',
+                AsyncMock(),
+            ) as approve_services,
+        ):
+            await PurchaseApprovalService.approve_task_services(
+                db,
+                PurchaseApprovalActionModel(request_id=19, source_mode='workflow', comment='同意'),
+                1,
+                '超级管理员',
+                is_admin=True,
+            )
+
+        approve_model = approve_services.await_args.args[1]
+        self.assertEqual(approve_model.task_id, 802)
+        db.commit.assert_awaited_once()
+
+    async def test_admin_can_approve_legacy_request_when_workflow_creates_no_tasks(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        request_row = SimpleNamespace(
+            id=20,
+            request_no='PR20',
+            title='无人审批节点兜底',
+            applicant_id=12,
+            applicant_name='张三',
+        )
+        created_tasks = []
+
+        async def _add_todo_task(_db, task):
+            task.id = 804
+            created_tasks.append(task)
+            return task
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_base_by_id',
+                AsyncMock(return_value=request_row),
+                create=True,
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowService.start_process_services',
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        id=9012,
+                        current_node_id=2,
+                        current_node_name='采购主管审批',
+                        business_type='purchase_request',
+                        business_id=20,
+                        business_no='PR20',
+                        title='无人审批节点兜底',
+                    )
+                ),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.edit_purchase_request_dao',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_pending_tasks_by_instance',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.add_todo_task',
+                AsyncMock(side_effect=_add_todo_task),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.UserDao.get_user_basic_by_id',
+                AsyncMock(return_value=SimpleNamespace(user_id=1, user_name='admin')),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowService.approve_services',
+                AsyncMock(),
+            ) as approve_services,
+        ):
+            await PurchaseApprovalService.approve_task_services(
+                db,
+                PurchaseApprovalActionModel(request_id=20, source_mode='legacy_pending', comment='同意'),
+                1,
+                '超级管理员',
+                is_admin=True,
+            )
+
+        self.assertEqual(len(created_tasks), 1)
+        self.assertEqual(created_tasks[0].assignee_id, 1)
+        approve_model = approve_services.await_args.args[1]
+        self.assertEqual(approve_model.task_id, 804)
+        db.commit.assert_awaited_once()
+
     async def test_get_request_detail_returns_legacy_pending_detail_without_task(self):
         db = SimpleNamespace()
         request_row = {
@@ -219,6 +336,86 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['task']['sourceMode'], 'legacy_pending')
         self.assertIsNone(result['task']['taskId'])
         self.assertEqual(result['request']['requestNo'], 'PR66')
+
+    async def test_admin_request_detail_returns_pending_task_owned_by_other_user(self):
+        db = SimpleNamespace()
+        request_row = {
+            'id': 67,
+            'request_no': 'PR67',
+            'title': '管理员查看审批详情',
+            'applicant_name': '王五',
+            'department': '采购部',
+            'approval_status': 'pending',
+            'remark': '管理员可见待办',
+        }
+        instance = SimpleNamespace(id=9001, current_node_name='采购主管审批')
+        pending_task = SimpleNamespace(id=803, assignee_id=9)
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_base_by_id',
+                AsyncMock(return_value=request_row),
+                create=True,
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
+                AsyncMock(return_value=instance),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_approval_records_by_instance_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_pending_tasks_by_instance',
+                AsyncMock(return_value=[pending_task]),
+            ),
+        ):
+            result = await PurchaseApprovalService.get_request_detail_services(db, 67, 1, is_admin=True)
+
+        self.assertEqual(result['task']['sourceMode'], 'workflow')
+        self.assertEqual(result['task']['taskId'], 803)
+
+    async def test_admin_todo_list_uses_unfiltered_workflow_tasks(self):
+        todo = SimpleNamespace(
+            id=104,
+            instance_id=204,
+            business_type='purchase_request',
+            business_id=304,
+            business_no='PR304',
+            title='管理员待办',
+            node_name='采购主管审批',
+            created_at='2026-05-08 16:00:00',
+        )
+        page = PageModel(rows=[todo], pageNum=1, pageSize=10, total=1, hasNext=False)
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_todo_task_list',
+                AsyncMock(return_value=page),
+            ) as get_todo_task_list,
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_map_by_ids',
+                AsyncMock(return_value={304: SimpleNamespace(approval_status='pending')}),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseApprovalService.get_todo_list_services(
+                SimpleNamespace(),
+                PurchaseApprovalTodoQueryModel(page_num=1, page_size=10),
+                1,
+                is_admin=True,
+            )
+
+        todo_query = get_todo_task_list.await_args.args[1]
+        self.assertIsNone(todo_query.assignee_id)
+        self.assertEqual(result.rows[0]['taskId'], 104)
 
     async def test_reject_task_calls_workflow_with_reject_action(self):
         with patch(
