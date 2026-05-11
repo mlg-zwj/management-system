@@ -51,7 +51,8 @@ def ensure_match_rule_schema(cur) -> None:
             id BIGSERIAL PRIMARY KEY,
             material_category VARCHAR(50),
             material_id BIGINT,
-            supplier_id BIGINT NOT NULL,
+            supplier_id BIGINT,
+            supplier_code VARCHAR(50),
             supplier_name VARCHAR(200),
             priority BIGINT DEFAULT 100,
             keyword_text TEXT,
@@ -76,6 +77,7 @@ def ensure_match_rule_schema(cur) -> None:
     )
     alter_sql_list = [
         "ALTER TABLE public.purchase_request_supplier_match_rule ADD COLUMN IF NOT EXISTS keyword_text TEXT",
+        "ALTER TABLE public.purchase_request_supplier_match_rule ADD COLUMN IF NOT EXISTS supplier_code VARCHAR(50)",
         "ALTER TABLE public.purchase_request_supplier_match_rule ADD COLUMN IF NOT EXISTS is_exact SMALLINT DEFAULT 0",
         "ALTER TABLE public.purchase_request_supplier_match_rule ADD COLUMN IF NOT EXISTS start_date DATE",
         "ALTER TABLE public.purchase_request_supplier_match_rule ADD COLUMN IF NOT EXISTS end_date DATE",
@@ -89,6 +91,7 @@ def ensure_match_rule_schema(cur) -> None:
     ]
     for sql in alter_sql_list:
         cur.execute(sql)
+    cur.execute("ALTER TABLE public.purchase_request_supplier_match_rule ALTER COLUMN supplier_id DROP NOT NULL")
     cur.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS ux_purchase_request_supplier_match_rule_source
@@ -132,6 +135,31 @@ def load_partner_map(cur) -> dict[str, dict]:
     return {row['partner_code']: row for row in cur.fetchall() if row.get('partner_code')}
 
 
+def map_rule(rule: dict, partner: dict) -> dict:
+    material_category = MATERIAL_CATEGORY_MAP.get(rule['biz_type'])
+    return {
+        'material_category': material_category,
+        'material_id': None,
+        'supplier_id': partner['id'],
+        'supplier_code': rule['supplier_code'],
+        'supplier_name': partner['partner_name'],
+        'priority': rule['priority'] if rule['priority'] is not None else 100,
+        'keyword_text': rule['keywords'],
+        'is_exact': 1 if rule['is_exact'] else 0,
+        'start_date': rule['start_date'],
+        'end_date': rule['end_date'],
+        'force_split': 1 if rule['force_split'] else 0,
+        'category_name': rule['category_name'],
+        'match_scope': 'material_name',
+        'group_prefix': '钢料' if material_category == 'steel_plate' else '五金',
+        'legacy_category_name': rule['category_name'],
+        'source_system': SOURCE_SYSTEM,
+        'source_rule_id': rule['id'],
+        'status': 'active' if rule['is_enabled'] else 'inactive',
+        'remark': rule['remark'],
+    }
+
+
 def upsert_rule(cur, payload: dict, operator_id: int) -> str:
     cur.execute(
         """
@@ -149,6 +177,7 @@ def upsert_rule(cur, payload: dict, operator_id: int) -> str:
             SET material_category = %s,
                 material_id = %s,
                 supplier_id = %s,
+                supplier_code = %s,
                 supplier_name = %s,
                 priority = %s,
                 keyword_text = %s,
@@ -170,6 +199,7 @@ def upsert_rule(cur, payload: dict, operator_id: int) -> str:
                 payload['material_category'],
                 payload['material_id'],
                 payload['supplier_id'],
+                payload['supplier_code'],
                 payload['supplier_name'],
                 payload['priority'],
                 payload['keyword_text'],
@@ -196,6 +226,7 @@ def upsert_rule(cur, payload: dict, operator_id: int) -> str:
             material_category,
             material_id,
             supplier_id,
+            supplier_code,
             supplier_name,
             priority,
             keyword_text,
@@ -215,12 +246,13 @@ def upsert_rule(cur, payload: dict, operator_id: int) -> str:
             created_at,
             updated_by,
             updated_at
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             payload['material_category'],
             payload['material_id'],
             payload['supplier_id'],
+            payload['supplier_code'],
             payload['supplier_name'],
             payload['priority'],
             payload['keyword_text'],
@@ -274,26 +306,7 @@ def main() -> None:
                     stats.skipped_rules += 1
                     continue
 
-                payload = {
-                    'material_category': material_category,
-                    'material_id': None,
-                    'supplier_id': partner['id'],
-                    'supplier_name': partner['partner_name'],
-                    'priority': rule['priority'] if rule['priority'] is not None else 100,
-                    'keyword_text': rule['keywords'],
-                    'is_exact': 1 if rule['is_exact'] else 0,
-                    'start_date': rule['start_date'],
-                    'end_date': rule['end_date'],
-                    'force_split': 1 if rule['force_split'] else 0,
-                    'category_name': rule['category_name'],
-                    'match_scope': 'material_name',
-                    'group_prefix': '钢料' if material_category == 'steel_plate' else '五金',
-                    'legacy_category_name': rule['category_name'],
-                    'source_system': SOURCE_SYSTEM,
-                    'source_rule_id': rule['id'],
-                    'status': 'active' if rule['is_enabled'] else 'inactive',
-                    'remark': rule['remark'],
-                }
+                payload = map_rule(rule, partner)
                 category_counter[material_category] += 1
                 if args.apply:
                     action = upsert_rule(new_cur, payload, args.operator_id)

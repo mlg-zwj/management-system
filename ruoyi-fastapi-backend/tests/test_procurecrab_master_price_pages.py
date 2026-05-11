@@ -1,0 +1,335 @@
+import sys
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+from module_admin.service.procure_price_service import ProcurePriceAnalysisService
+from scripts.import_procurecrab_hardware_prices import iter_wj_price_rows, map_hardware_price
+from scripts.import_procurecrab_supplier_rules import map_rule
+from scripts.import_procurecrab_suppliers import map_supplier
+
+
+class ProcureCrabMasterPricePagesSqlTestCase(unittest.TestCase):
+    def test_migration_creates_master_price_tables_and_menus(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-11_procurecrab_master_price_pages.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        self.assertIn('CREATE TABLE IF NOT EXISTS public.procure_steel_price', content)
+        self.assertIn('CREATE TABLE IF NOT EXISTS public.procure_hardware_price', content)
+        self.assertIn('CREATE TABLE IF NOT EXISTS public.procure_price_approval', content)
+        self.assertIn('source_type VARCHAR(50)', content)
+        self.assertIn('source_ref VARCHAR(100)', content)
+        self.assertIn('currency VARCHAR(16)', content)
+        self.assertIn('tax_rate NUMERIC(8, 2)', content)
+        self.assertIn('tax_included SMALLINT DEFAULT 1', content)
+        self.assertIn("'master/supplier/index'", content)
+        self.assertIn("'master/splitRule/index'", content)
+        self.assertIn("'master/price/steel/index'", content)
+        self.assertIn("'master/price/hardware/index'", content)
+
+    def test_migration_registers_internal_permissions(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-11_procurecrab_master_price_pages.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        for permission in (
+            'master:supplier:list',
+            'master:splitRule:list',
+            'master:steelPrice:list',
+            'master:hardwarePrice:list',
+            'purchase:priceCompare:list',
+            'purchase:priceException:list',
+            'purchase:priceApproval:approve',
+            'purchase:priceApproval:reject',
+        ):
+            self.assertIn(permission, content)
+
+    def test_migration_adds_procurecrab_supplier_metadata_to_partner(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-11_procurecrab_master_price_pages.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        self.assertIn('ADD COLUMN IF NOT EXISTS category_name VARCHAR(100)', content)
+        self.assertIn('ADD COLUMN IF NOT EXISTS region_name VARCHAR(100)', content)
+        self.assertIn('ADD COLUMN IF NOT EXISTS priority BIGINT DEFAULT 100', content)
+
+
+class ProcureCrabSupplierImportTestCase(unittest.TestCase):
+    def test_supplier_import_maps_procurecrab_fields_to_partner(self):
+        payload = map_supplier(
+            {
+                'supplier_code': 'S02.0080',
+                'name': '青岛科宝新材料科技有限公司',
+                'biz_type': ['GANGLIAO'],
+                'region': '青岛',
+                'area': '山东',
+                'contact_person': '闫明',
+                'phone': '15689999181',
+                'priority': 8,
+                'status': 'active',
+                'payment_terms': '月结',
+                'remarks': 'source',
+            },
+            operator_id=9,
+        )
+
+        self.assertEqual(payload['partner_code'], 'S02.0080')
+        self.assertEqual(payload['partner_name'], '青岛科宝新材料科技有限公司')
+        self.assertEqual(payload['partner_type'], 2)
+        self.assertEqual(payload['category_name'], '钢料')
+        self.assertEqual(payload['region_name'], '青岛')
+        self.assertEqual(payload['contact_name'], '闫明')
+        self.assertEqual(payload['contact_phone'], '15689999181')
+        self.assertEqual(payload['priority'], 8)
+        self.assertEqual(payload['status'], 'active')
+
+
+class ProcureCrabSplitRulePageTestCase(unittest.TestCase):
+    def test_split_rule_page_shows_category_label_match_mode_and_force_split(self):
+        page_path = BACKEND_ROOT.parent / 'ruoyi-fastapi-frontend' / 'src' / 'views' / 'master' / 'splitRule' / 'index.vue'
+        content = page_path.read_text(encoding='utf-8')
+
+        self.assertIn('materialCategoryLabel(row.materialCategory)', content)
+        self.assertIn('matchModeLabel(row.isExact)', content)
+        self.assertIn('forceSplitLabel(row.forceSplit)', content)
+        self.assertIn('v-model="form.supplierCode"', content)
+        self.assertIn('v-model="form.isExact"', content)
+        self.assertIn('v-model="form.forceSplit"', content)
+        self.assertIn('v-model="form.status"', content)
+        self.assertNotIn('默认供应商ID', content)
+        self.assertNotIn('匹配范围', content)
+        self.assertNotIn('matchScopeLabel(row.matchScope)', content)
+
+
+class ProcureCrabHardwarePricePageTestCase(unittest.TestCase):
+    def test_hardware_price_page_shows_procurecrab_columns(self):
+        page_path = BACKEND_ROOT.parent / 'ruoyi-fastapi-frontend' / 'src' / 'views' / 'master' / 'price' / 'hardware' / 'index.vue'
+        content = page_path.read_text(encoding='utf-8')
+
+        self.assertIn('currencyLabel(row.currency)', content)
+        self.assertIn('taxRateLabel(row.taxRate)', content)
+        self.assertIn('taxIncludedLabel(row.taxIncluded)', content)
+        self.assertIn('effectiveStatusLabel(row.effectiveStatus)', content)
+        self.assertIn('exceptionLabel(row.exceptionLevel, row.exceptionCount)', content)
+        self.assertIn('v-model="form.currency"', content)
+        self.assertIn('v-model="form.taxRate"', content)
+        self.assertIn('v-model="form.taxIncluded"', content)
+        self.assertIn('v-model="form.effectiveStatus"', content)
+        self.assertNotIn('sourceInfoLabel(form)', content)
+        self.assertNotIn('来源信息', content)
+
+
+class ProcureCrabSplitRuleImportTestCase(unittest.TestCase):
+    def test_rule_import_preserves_procurecrab_supplier_code(self):
+        payload = map_rule(
+            {
+                'id': 91,
+                'supplier_code': 'S04.0416',
+                'biz_type': 'GANGLIAO',
+                'priority': 0,
+                'is_exact': False,
+                'is_enabled': True,
+                'start_date': None,
+                'end_date': None,
+                'remark': 'legacy',
+                'category_name': '零件',
+                'keywords': '笔块,折弯块',
+                'force_split': True,
+            },
+            {'id': 920213, 'partner_code': 'S04.0416', 'partner_name': '昆山楚汇特钢材有限公司'},
+        )
+
+        self.assertEqual(payload['supplier_code'], 'S04.0416')
+        self.assertEqual(payload['supplier_id'], 920213)
+        self.assertEqual(payload['supplier_name'], '昆山楚汇特钢材有限公司')
+        self.assertEqual(payload['material_category'], 'steel_plate')
+        self.assertEqual(payload['category_name'], '零件')
+        self.assertEqual(payload['keyword_text'], '笔块,折弯块')
+        self.assertEqual(payload['is_exact'], 0)
+        self.assertEqual(payload['force_split'], 1)
+        self.assertEqual(payload['status'], 'active')
+
+
+class ProcureCrabHardwarePriceImportTestCase(unittest.TestCase):
+    def test_hardware_price_import_maps_wj_prices_dump_row(self):
+        sql = (
+            'INSERT INTO "public"."wj_prices" VALUES '
+            "(124, '103', 'SWH50-80', 23.5700, NULL, 'S03.0078', "
+            "'青岛科达模具材料配件有限公司', 'PPL2024030009', '科达', "
+            "'2026-01-07', '9999-12-31', "
+            "'2026-03-21 09:09:46.043017+08', '2026-03-21 09:09:46.043017+08', "
+            "'t', NULL, 'WJ', NULL, '', '', '', 'PCS', 'CNY', 13.00, 't', "
+            "'approved', NULL, '', NULL, 'legacy', '', '', '', '');"
+        )
+
+        rows = list(iter_wj_price_rows([sql]))
+        payload = map_hardware_price(rows[0], operator_id=9)
+
+        self.assertEqual(payload['source_type'], 'procurecrab_wj_prices')
+        self.assertEqual(payload['source_ref'], '124')
+        self.assertEqual(payload['material_no'], 'SWH50-80')
+        self.assertEqual(payload['material_name'], 'SWH50-80')
+        self.assertEqual(payload['unit_price'], Decimal('23.5700'))
+        self.assertEqual(payload['unit'], 'PCS')
+        self.assertEqual(payload['currency'], 'CNY')
+        self.assertEqual(payload['tax_rate'], Decimal('13.00'))
+        self.assertEqual(payload['tax_included'], 1)
+        self.assertIsNone(payload['remark'])
+        self.assertEqual(payload['supplier_code'], 'S03.0078')
+        self.assertEqual(payload['supplier_name'], '青岛科达模具材料配件有限公司')
+        self.assertEqual(payload['effective_status'], 'active')
+        self.assertEqual(payload['approval_status'], 'approved')
+        self.assertEqual(payload['created_by'], 9)
+        self.assertEqual(payload['updated_by'], 9)
+
+    def test_hardware_price_import_keeps_real_description_in_remark_only(self):
+        sql = (
+            'INSERT INTO "public"."wj_prices" VALUES '
+            "(201, '103', 'TEST-01', 1.2300, NULL, 'S03.0078', "
+            "'青岛科达模具材料配件有限公司', 'PPL2024030009', '科达', "
+            "'2026-01-07', '9999-12-31', "
+            "'2026-03-21 09:09:46.043017+08', '2026-03-21 09:09:46.043017+08', "
+            "'t', '手工补充说明', 'WJ', NULL, '', '', '', 'PCS', 'CNY', 13.00, 't', "
+            "'approved', NULL, '', NULL, 'legacy', '', '', '', '');"
+        )
+
+        rows = list(iter_wj_price_rows([sql]))
+        payload = map_hardware_price(rows[0], operator_id=9)
+
+        self.assertEqual(payload['remark'], '手工补充说明')
+
+
+class ProcureCrabPriceAnalysisServiceTestCase(unittest.TestCase):
+    def test_hardware_price_rows_flag_duplicate_active_supplier_prices(self):
+        rows = ProcurePriceAnalysisService.build_hardware_price_rows(
+            [
+                {
+                    'id': 1,
+                    'materialNo': 'CB10-35',
+                    'materialName': 'CB10-35',
+                    'supplierId': 8,
+                    'supplierName': 'A',
+                    'unitPrice': Decimal('0.4000'),
+                    'currency': 'CNY',
+                    'taxRate': Decimal('13.00'),
+                    'taxIncluded': 1,
+                    'effectiveStatus': 'active',
+                    'approvalStatus': 'approved',
+                },
+                {
+                    'id': 2,
+                    'materialNo': 'CB10-35',
+                    'materialName': 'CB10-35',
+                    'supplierId': 8,
+                    'supplierName': 'A',
+                    'unitPrice': Decimal('0.4100'),
+                    'currency': 'CNY',
+                    'taxRate': Decimal('13.00'),
+                    'taxIncluded': 1,
+                    'effectiveStatus': 'active',
+                    'approvalStatus': 'approved',
+                },
+                {
+                    'id': 3,
+                    'materialNo': 'CB10-35',
+                    'materialName': 'CB10-35',
+                    'supplierId': 9,
+                    'supplierName': 'B',
+                    'unitPrice': Decimal('0.3140'),
+                    'currency': 'CNY',
+                    'taxRate': Decimal('13.00'),
+                    'taxIncluded': 1,
+                    'effectiveStatus': 'active',
+                    'approvalStatus': 'approved',
+                },
+            ]
+        )
+
+        rows_by_id = {row.id: row for row in rows}
+        self.assertEqual(rows_by_id[1].exception_level, 'high')
+        self.assertEqual(rows_by_id[1].exception_count, 1)
+        self.assertEqual(rows_by_id[2].exception_level, 'high')
+        self.assertEqual(rows_by_id[2].exception_count, 1)
+        self.assertEqual(rows_by_id[3].exception_level, 'normal')
+        self.assertEqual(rows_by_id[3].exception_count, 0)
+
+    def test_price_compare_rows_rank_suppliers_and_pick_lowest_price(self):
+        rows = ProcurePriceAnalysisService.build_price_compare_rows(
+            [
+                {
+                    'materialNo': 'M-001',
+                    'materialName': 'Guide pin',
+                    'supplierId': 11,
+                    'supplierName': 'Beta',
+                    'unitPrice': Decimal('12.50'),
+                    'sourceType': 'hardware',
+                },
+                {
+                    'materialNo': 'M-001',
+                    'materialName': 'Guide pin',
+                    'supplierId': 10,
+                    'supplierName': 'Alpha',
+                    'unitPrice': Decimal('10.00'),
+                    'sourceType': 'hardware',
+                },
+                {
+                    'materialNo': 'M-001',
+                    'materialName': 'Guide pin',
+                    'supplierId': 12,
+                    'supplierName': 'Gamma',
+                    'unitPrice': Decimal('16.00'),
+                    'sourceType': 'hardware',
+                },
+            ]
+        )
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.material_no, 'M-001')
+        self.assertEqual(row.supplier_count, 3)
+        self.assertEqual(row.recommended_supplier_name, 'Alpha')
+        self.assertEqual(row.lowest_price, Decimal('10.00'))
+        self.assertEqual(row.second_lowest_price, Decimal('12.50'))
+        self.assertEqual(row.price_spread, Decimal('6.00'))
+        self.assertEqual(row.risk_level, 'warning')
+
+    def test_price_exception_rows_include_duplicate_active_and_large_spread(self):
+        rows = ProcurePriceAnalysisService.build_price_exception_rows(
+            [
+                {
+                    'materialNo': 'S45C',
+                    'materialName': 'S45C',
+                    'supplierId': 20,
+                    'supplierName': 'Steel A',
+                    'unitPrice': Decimal('8.00'),
+                    'sourceType': 'steel',
+                },
+                {
+                    'materialNo': 'S45C',
+                    'materialName': 'S45C',
+                    'supplierId': 20,
+                    'supplierName': 'Steel A',
+                    'unitPrice': Decimal('8.50'),
+                    'sourceType': 'steel',
+                },
+                {
+                    'materialNo': 'S45C',
+                    'materialName': 'S45C',
+                    'supplierId': 21,
+                    'supplierName': 'Steel B',
+                    'unitPrice': Decimal('20.00'),
+                    'sourceType': 'steel',
+                },
+            ]
+        )
+
+        exception_types = {row.exception_type for row in rows}
+        self.assertIn('duplicate_active_price', exception_types)
+        self.assertIn('large_price_spread', exception_types)
+
+
+if __name__ == '__main__':
+    unittest.main()
