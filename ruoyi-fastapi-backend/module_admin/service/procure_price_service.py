@@ -1,0 +1,487 @@
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from common.vo import PageModel
+from exceptions.exception import ServiceException
+from module_admin.dao.procure_price_dao import ProcurePriceDao, ProcurePriceQueryDao
+from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcureSteelPrice
+from module_admin.entity.vo.procure_price_vo import (
+    DeleteIdsModel,
+    ProcureHardwarePriceModel,
+    ProcureHardwarePriceListRowModel,
+    ProcurePriceApprovalModel,
+    ProcurePriceApprovalQueryModel,
+    ProcurePriceCompareRowModel,
+    ProcurePriceExceptionRowModel,
+    ProcurePriceQueryModel,
+    ProcureSplitRuleModel,
+    ProcureSplitRuleQueryModel,
+    ProcureSteelPriceModel,
+    ProcureSupplierModel,
+    ProcureSupplierQueryModel,
+)
+
+
+class ProcurePriceAnalysisService:
+    @classmethod
+    def build_price_compare_rows(cls, rows: list[dict[str, Any]]) -> list[ProcurePriceCompareRowModel]:
+        return ProcurePriceQueryDao.build_compare_rows(rows)
+
+    @classmethod
+    def build_price_exception_rows(cls, rows: list[dict[str, Any]]) -> list[ProcurePriceExceptionRowModel]:
+        return ProcurePriceQueryDao.build_exception_rows(rows)
+
+    @classmethod
+    def build_hardware_price_rows(cls, rows: list[dict[str, Any]]) -> list[ProcureHardwarePriceListRowModel]:
+        return ProcurePriceQueryDao.build_hardware_price_rows(rows)
+
+
+class ProcureMasterService:
+    @staticmethod
+    def _id_list(delete_model: DeleteIdsModel) -> list[int]:
+        return [int(item) for item in delete_model.ids.split(',') if item] if delete_model.ids else []
+
+    @staticmethod
+    async def _supplier_snapshot(db: AsyncSession, supplier_id: int | None) -> tuple[str | None, str | None]:
+        if supplier_id is None:
+            return None, None
+        supplier = await ProcurePriceDao.get_supplier_by_id(db, int(supplier_id))
+        if not supplier:
+            return None, None
+        return supplier.partner_code, supplier.partner_name
+
+    @staticmethod
+    async def _supplier_snapshot_by_code(db: AsyncSession, supplier_code: str | None) -> tuple[int | None, str | None]:
+        if not supplier_code:
+            return None, None
+        supplier = await ProcurePriceDao.get_supplier_by_code(db, supplier_code)
+        if not supplier:
+            return None, None
+        return supplier.id, supplier.partner_name
+
+    @classmethod
+    async def list_suppliers(cls, db: AsyncSession, query: ProcureSupplierQueryModel, is_page: bool = True) -> PageModel:
+        return await ProcurePriceDao.list_suppliers(db, query, is_page)
+
+    @classmethod
+    async def get_supplier(cls, db: AsyncSession, supplier_id: int):
+        return await ProcurePriceDao.get_supplier_by_id(db, supplier_id)
+
+    @classmethod
+    async def add_supplier(cls, db: AsyncSession, model: ProcureSupplierModel) -> None:
+        model.partner_type = 2
+        model.status = model.status or 'active'
+        model.priority = model.priority if model.priority is not None else 100
+        await ProcurePriceDao.add_supplier(db, model)
+        await db.commit()
+
+    @classmethod
+    async def edit_supplier(cls, db: AsyncSession, model: ProcureSupplierModel) -> None:
+        if model.id is None:
+            raise ServiceException(message='supplier id is required')
+        data = model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+        data['partner_type'] = 2
+        data['updated_at'] = datetime.now()
+        await ProcurePriceDao.edit_supplier(db, data)
+        await db.commit()
+
+    @classmethod
+    async def delete_suppliers(cls, db: AsyncSession, delete_model: DeleteIdsModel) -> None:
+        ids = cls._id_list(delete_model)
+        if ids:
+            await ProcurePriceDao.delete_supplier(db, ids)
+            await db.commit()
+
+    @classmethod
+    async def toggle_supplier(cls, db: AsyncSession, supplier_id: int, status: str) -> None:
+        await ProcurePriceDao.toggle_supplier_status(db, supplier_id, status)
+        await db.commit()
+
+    @classmethod
+    async def list_split_rules(cls, db: AsyncSession, query: ProcureSplitRuleQueryModel, is_page: bool = True):
+        return await ProcurePriceDao.list_split_rules(db, query, is_page)
+
+    @classmethod
+    async def get_split_rule(cls, db: AsyncSession, rule_id: int):
+        return await ProcurePriceDao.get_split_rule_by_id(db, rule_id)
+
+    @classmethod
+    async def add_split_rule(cls, db: AsyncSession, model: ProcureSplitRuleModel) -> None:
+        if model.supplier_code and (model.supplier_id is None or not model.supplier_name):
+            supplier_id, supplier_name = await cls._supplier_snapshot_by_code(db, model.supplier_code)
+            model.supplier_id = model.supplier_id or supplier_id
+            model.supplier_name = model.supplier_name or supplier_name
+        if model.supplier_id and (not model.supplier_code or not model.supplier_name):
+            supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
+            model.supplier_code = model.supplier_code or supplier_code
+            model.supplier_name = model.supplier_name or supplier_name
+        if model.supplier_id and not model.supplier_name:
+            _, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
+            model.supplier_name = supplier_name
+        model.match_scope = model.match_scope or 'material_name'
+        model.status = model.status or 'active'
+        model.priority = model.priority if model.priority is not None else 100
+        await ProcurePriceDao.add_split_rule(db, model)
+        await db.commit()
+
+    @classmethod
+    async def edit_split_rule(cls, db: AsyncSession, model: ProcureSplitRuleModel) -> None:
+        if model.id is None:
+            raise ServiceException(message='split rule id is required')
+        if model.supplier_code and (model.supplier_id is None or not model.supplier_name):
+            supplier_id, supplier_name = await cls._supplier_snapshot_by_code(db, model.supplier_code)
+            model.supplier_id = model.supplier_id or supplier_id
+            model.supplier_name = model.supplier_name or supplier_name
+        if model.supplier_id and (not model.supplier_code or not model.supplier_name):
+            supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
+            model.supplier_code = model.supplier_code or supplier_code
+            model.supplier_name = model.supplier_name or supplier_name
+        if model.supplier_id and not model.supplier_name:
+            _, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
+            model.supplier_name = supplier_name
+        model.match_scope = model.match_scope or 'material_name'
+        data = model.model_dump(exclude_unset=True)
+        data['updated_at'] = datetime.now()
+        await ProcurePriceDao.edit_split_rule(db, data)
+        await db.commit()
+
+    @classmethod
+    async def delete_split_rules(cls, db: AsyncSession, delete_model: DeleteIdsModel) -> None:
+        ids = cls._id_list(delete_model)
+        if ids:
+            await ProcurePriceDao.delete_split_rule(db, ids)
+            await db.commit()
+
+    @classmethod
+    async def toggle_split_rule(cls, db: AsyncSession, rule_id: int, status: str) -> None:
+        await ProcurePriceDao.toggle_split_rule_status(db, rule_id, status)
+        await db.commit()
+
+
+class ProcurePriceService:
+    @staticmethod
+    def _id_list(delete_model: DeleteIdsModel) -> list[int]:
+        return [int(item) for item in delete_model.ids.split(',') if item] if delete_model.ids else []
+
+    @staticmethod
+    async def _supplier_snapshot(db: AsyncSession, supplier_id: int | None) -> tuple[str | None, str | None]:
+        if supplier_id is None:
+            return None, None
+        supplier = await ProcurePriceDao.get_supplier_by_id(db, int(supplier_id))
+        if not supplier:
+            return None, None
+        return supplier.partner_code, supplier.partner_name
+
+    @staticmethod
+    async def _record_approval(
+        db: AsyncSession,
+        *,
+        price_type: str,
+        price_id: int | None,
+        action_type: str,
+        material_no: str | None,
+        material_name: str | None,
+        supplier_id: int | None,
+        supplier_name: str | None,
+        before_price: Decimal | None,
+        after_price: Decimal | None,
+        user_id: int | None,
+    ) -> None:
+        await ProcurePriceDao.add_price_approval(
+            db,
+            ProcurePriceApprovalModel(
+                price_type=price_type,
+                price_id=price_id,
+                action_type=action_type,
+                material_no=material_no,
+                material_name=material_name,
+                supplier_id=supplier_id,
+                supplier_name=supplier_name,
+                before_price=before_price,
+                after_price=after_price,
+                status='pending',
+                applied_by=user_id,
+                applied_at=datetime.now(),
+            ),
+        )
+
+    @classmethod
+    async def _prepare_steel(cls, db: AsyncSession, model: ProcureSteelPriceModel) -> None:
+        if model.supplier_id and (not model.supplier_code or not model.supplier_name):
+            supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
+            model.supplier_code = model.supplier_code or supplier_code
+            model.supplier_name = model.supplier_name or supplier_name
+        model.effective_status = model.effective_status or 'active'
+        model.approval_status = model.approval_status or 'approved'
+        model.unit = model.unit or 'kg'
+
+    @classmethod
+    async def _prepare_hardware(cls, db: AsyncSession, model: ProcureHardwarePriceModel) -> None:
+        if model.supplier_id and (not model.supplier_code or not model.supplier_name):
+            supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
+            model.supplier_code = model.supplier_code or supplier_code
+            model.supplier_name = model.supplier_name or supplier_name
+        model.effective_status = model.effective_status or 'active'
+        model.approval_status = model.approval_status or 'approved'
+        model.unit = model.unit or 'pcs'
+        model.currency = model.currency or 'CNY'
+        model.tax_rate = model.tax_rate if model.tax_rate is not None else Decimal('13.00')
+        model.tax_included = 1 if int(model.tax_included or 0) == 1 else 0
+
+    @classmethod
+    async def list_steel_prices(cls, db: AsyncSession, query: ProcurePriceQueryModel, is_page: bool = True):
+        return await ProcurePriceDao.list_steel_prices(db, query, is_page)
+
+    @classmethod
+    async def get_steel_price(cls, db: AsyncSession, price_id: int):
+        return await ProcurePriceDao.get_steel_price_by_id(db, price_id)
+
+    @classmethod
+    async def add_steel_price(cls, db: AsyncSession, model: ProcureSteelPriceModel, user_id: int | None = None) -> None:
+        await cls._prepare_steel(db, model)
+        db_obj = await ProcurePriceDao.add_steel_price(db, model)
+        await cls._record_approval(
+            db,
+            price_type='steel',
+            price_id=int(db_obj.id),
+            action_type='create',
+            material_no=db_obj.material_mark,
+            material_name=db_obj.material_name or db_obj.material_mark,
+            supplier_id=db_obj.supplier_id,
+            supplier_name=db_obj.supplier_name,
+            before_price=None,
+            after_price=db_obj.unit_price,
+            user_id=user_id,
+        )
+        await db.commit()
+
+    @classmethod
+    async def edit_steel_price(cls, db: AsyncSession, model: ProcureSteelPriceModel, user_id: int | None = None) -> None:
+        if model.id is None:
+            raise ServiceException(message='steel price id is required')
+        original = await ProcurePriceDao.get_steel_price_by_id(db, int(model.id))
+        if not original:
+            raise ServiceException(message='steel price not found')
+        await cls._prepare_steel(db, model)
+        data = model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+        data['updated_at'] = datetime.now()
+        await ProcurePriceDao.edit_steel_price(db, data)
+        await cls._record_approval(
+            db,
+            price_type='steel',
+            price_id=int(model.id),
+            action_type='update',
+            material_no=model.material_mark or original.material_mark,
+            material_name=model.material_name or original.material_name or original.material_mark,
+            supplier_id=model.supplier_id or original.supplier_id,
+            supplier_name=model.supplier_name or original.supplier_name,
+            before_price=original.unit_price,
+            after_price=model.unit_price or original.unit_price,
+            user_id=user_id,
+        )
+        await db.commit()
+
+    @classmethod
+    async def delete_steel_prices(cls, db: AsyncSession, delete_model: DeleteIdsModel, user_id: int | None = None) -> None:
+        ids = cls._id_list(delete_model)
+        for item_id in ids:
+            original = await ProcurePriceDao.get_steel_price_by_id(db, item_id)
+            if original:
+                await cls._record_approval(
+                    db,
+                    price_type='steel',
+                    price_id=int(original.id),
+                    action_type='disable',
+                    material_no=original.material_mark,
+                    material_name=original.material_name or original.material_mark,
+                    supplier_id=original.supplier_id,
+                    supplier_name=original.supplier_name,
+                    before_price=original.unit_price,
+                    after_price=None,
+                    user_id=user_id,
+                )
+        if ids:
+            await ProcurePriceDao.delete_steel_price(db, ids)
+            await db.commit()
+
+    @classmethod
+    async def list_hardware_prices(cls, db: AsyncSession, query: ProcurePriceQueryModel, is_page: bool = True):
+        result = await ProcurePriceDao.list_hardware_prices(db, query, is_page)
+        if not is_page:
+            return ProcurePriceAnalysisService.build_hardware_price_rows(result)
+        result.rows = [item.model_dump(by_alias=True) for item in ProcurePriceAnalysisService.build_hardware_price_rows(result.rows)]
+        return result
+
+    @classmethod
+    async def get_hardware_price(cls, db: AsyncSession, price_id: int):
+        return await ProcurePriceDao.get_hardware_price_by_id(db, price_id)
+
+    @classmethod
+    async def add_hardware_price(cls, db: AsyncSession, model: ProcureHardwarePriceModel, user_id: int | None = None) -> None:
+        await cls._prepare_hardware(db, model)
+        db_obj = await ProcurePriceDao.add_hardware_price(db, model)
+        await cls._record_approval(
+            db,
+            price_type='hardware',
+            price_id=int(db_obj.id),
+            action_type='create',
+            material_no=db_obj.material_no,
+            material_name=db_obj.material_name,
+            supplier_id=db_obj.supplier_id,
+            supplier_name=db_obj.supplier_name,
+            before_price=None,
+            after_price=db_obj.unit_price,
+            user_id=user_id,
+        )
+        await db.commit()
+
+    @classmethod
+    async def edit_hardware_price(cls, db: AsyncSession, model: ProcureHardwarePriceModel, user_id: int | None = None) -> None:
+        if model.id is None:
+            raise ServiceException(message='hardware price id is required')
+        original = await ProcurePriceDao.get_hardware_price_by_id(db, int(model.id))
+        if not original:
+            raise ServiceException(message='hardware price not found')
+        await cls._prepare_hardware(db, model)
+        data = model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+        data['updated_at'] = datetime.now()
+        await ProcurePriceDao.edit_hardware_price(db, data)
+        await cls._record_approval(
+            db,
+            price_type='hardware',
+            price_id=int(model.id),
+            action_type='update',
+            material_no=model.material_no or original.material_no,
+            material_name=model.material_name or original.material_name,
+            supplier_id=model.supplier_id or original.supplier_id,
+            supplier_name=model.supplier_name or original.supplier_name,
+            before_price=original.unit_price,
+            after_price=model.unit_price or original.unit_price,
+            user_id=user_id,
+        )
+        await db.commit()
+
+    @classmethod
+    async def delete_hardware_prices(cls, db: AsyncSession, delete_model: DeleteIdsModel, user_id: int | None = None) -> None:
+        ids = cls._id_list(delete_model)
+        for item_id in ids:
+            original = await ProcurePriceDao.get_hardware_price_by_id(db, item_id)
+            if original:
+                await cls._record_approval(
+                    db,
+                    price_type='hardware',
+                    price_id=int(original.id),
+                    action_type='disable',
+                    material_no=original.material_no,
+                    material_name=original.material_name,
+                    supplier_id=original.supplier_id,
+                    supplier_name=original.supplier_name,
+                    before_price=original.unit_price,
+                    after_price=None,
+                    user_id=user_id,
+                )
+        if ids:
+            await ProcurePriceDao.delete_hardware_price(db, ids)
+            await db.commit()
+
+    @staticmethod
+    def _row_from_steel(item: ProcureSteelPrice) -> dict[str, Any]:
+        return {
+            'materialNo': item.material_mark,
+            'materialName': item.material_name or item.material_mark,
+            'supplierId': item.supplier_id,
+            'supplierName': item.supplier_name,
+            'unitPrice': item.unit_price,
+            'sourceType': 'steel',
+        }
+
+    @staticmethod
+    def _row_from_hardware(item: ProcureHardwarePrice) -> dict[str, Any]:
+        return {
+            'materialNo': item.material_no,
+            'materialName': item.material_name,
+            'supplierId': item.supplier_id,
+            'supplierName': item.supplier_name,
+            'unitPrice': item.unit_price,
+            'sourceType': 'hardware',
+        }
+
+    @classmethod
+    async def _list_active_price_quotes(cls, db: AsyncSession) -> list[dict[str, Any]]:
+        steel_rows = list(
+            (
+                await db.execute(
+                    select(ProcureSteelPrice).where(
+                        ProcureSteelPrice.is_deleted == 0,
+                        ProcureSteelPrice.effective_status == 'active',
+                        ProcureSteelPrice.approval_status == 'approved',
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        hardware_rows = list(
+            (
+                await db.execute(
+                    select(ProcureHardwarePrice).where(
+                        ProcureHardwarePrice.is_deleted == 0,
+                        ProcureHardwarePrice.effective_status == 'active',
+                        ProcureHardwarePrice.approval_status == 'approved',
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [cls._row_from_steel(item) for item in steel_rows] + [cls._row_from_hardware(item) for item in hardware_rows]
+
+    @classmethod
+    async def list_price_compare(cls, db: AsyncSession) -> list[ProcurePriceCompareRowModel]:
+        return ProcurePriceAnalysisService.build_price_compare_rows(await cls._list_active_price_quotes(db))
+
+    @classmethod
+    async def list_price_exceptions(cls, db: AsyncSession) -> list[ProcurePriceExceptionRowModel]:
+        return ProcurePriceAnalysisService.build_price_exception_rows(await cls._list_active_price_quotes(db))
+
+    @classmethod
+    async def list_price_approvals(cls, db: AsyncSession, query: ProcurePriceApprovalQueryModel, is_page: bool = True):
+        return await ProcurePriceDao.list_price_approvals(db, query, is_page)
+
+    @classmethod
+    async def get_price_approval(cls, db: AsyncSession, approval_id: int):
+        return await ProcurePriceDao.get_price_approval_by_id(db, approval_id)
+
+    @classmethod
+    async def add_price_approval(cls, db: AsyncSession, model: ProcurePriceApprovalModel, user_id: int | None = None) -> None:
+        model.status = model.status or 'pending'
+        model.applied_by = model.applied_by or user_id
+        model.applied_at = model.applied_at or datetime.now()
+        await ProcurePriceDao.add_price_approval(db, model)
+        await db.commit()
+
+    @classmethod
+    async def set_price_approval_status(
+        cls, db: AsyncSession, approval_id: int, status: str, comment: str | None, user_id: int | None = None
+    ) -> None:
+        approval = await ProcurePriceDao.get_price_approval_by_id(db, approval_id)
+        if not approval:
+            raise ServiceException(message='price approval not found')
+        await ProcurePriceDao.edit_price_approval(
+            db,
+            {
+                'id': approval_id,
+                'status': status,
+                'approval_comment': comment,
+                'approved_by': user_id,
+                'approved_at': datetime.now(),
+                'updated_at': datetime.now(),
+            },
+        )
+        await db.commit()

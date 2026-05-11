@@ -29,6 +29,12 @@ class PartnerDao:
                 Partner.partner_code.like(f'%{query_object.partner_code}%') if query_object.partner_code else True,
                 Partner.partner_name.like(f'%{query_object.partner_name}%') if query_object.partner_name else True,
                 Partner.partner_type == query_object.partner_type if query_object.partner_type is not None else True,
+                Partner.category_name.like(f'%{query_object.category_name}%')
+                if getattr(query_object, 'category_name', None)
+                else True,
+                Partner.region_name.like(f'%{query_object.region_name}%')
+                if getattr(query_object, 'region_name', None)
+                else True,
                 Partner.status == query_object.status if query_object.status else True,
                 Partner.contact_name.like(f'%{query_object.contact_name}%') if query_object.contact_name else True,
                 Partner.contact_phone.like(f'%{query_object.contact_phone}%') if query_object.contact_phone else True,
