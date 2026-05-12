@@ -3,9 +3,11 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.entity.do.mold_do import Mold
+from module_admin.entity.do.project_do import Project
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_report_do import WorkReport
 from module_admin.entity.vo.work_order_vo import WorkOrderCandidateQueryModel
@@ -67,6 +69,7 @@ class VisualScreenService:
             'abnormal': board_overview.get('abnormal') or {},
             'statusDistribution': await cls._build_status_distribution(db),
             'trend': await cls._build_trend(db),
+            'cascade': await cls._build_cascade(db, period_type),
             'broadcast': {
                 'todoItems': board_overview.get('todoItems') or [],
                 'latestActions': board_overview.get('latestActions') or [],
@@ -76,16 +79,18 @@ class VisualScreenService:
 
     @classmethod
     async def get_visual_screen_risk_list_services(
-        cls, db: AsyncSession, limit: int = 20
+        cls, db: AsyncSession, limit: int = 20, period_type: str | None = None
     ) -> dict[str, Any]:
         now = datetime.now()
         limit = max(1, min(int(limit or 20), 50))
+        period_conditions = cls._period_conditions(period_type)
         rows = (
             await db.execute(
                 select(WorkOrder)
                 .where(
                     WorkOrder.is_deleted == 0,
                     cls._risk_or_condition(),
+                    *period_conditions,
                 )
                 .order_by(WorkOrder.priority.desc(), WorkOrder.updated_at.desc().nullslast(), WorkOrder.id.desc())
                 .limit(limit)
@@ -94,12 +99,13 @@ class VisualScreenService:
 
         risk_rows = [cls._build_risk_row(item, now) for item in rows]
         risk_rows = [item for item in risk_rows if item is not None]
-        summary = await cls._build_risk_summary(db)
+        summary = await cls._build_risk_summary(db, period_type)
         return {
             'generatedAt': now,
+            'periodType': period_type or 'month',
             'summary': summary,
-            'riskMatrix': await cls._build_risk_matrix(db, summary),
-            'blockSource': await cls._build_block_source(db),
+            'riskMatrix': await cls._build_risk_matrix(db, summary, period_type),
+            'blockSource': await cls._build_block_source(db, period_type),
             'rows': risk_rows,
         }
 
@@ -108,23 +114,170 @@ class VisualScreenService:
         return await WorkOrderService._count_work_orders(db, conditions)
 
     @classmethod
-    async def _build_risk_summary(cls, db: AsyncSession) -> list[dict[str, Any]]:
+    async def _build_cascade(cls, db: AsyncSession, period_type: str | None = None) -> dict[str, Any]:
+        period_conditions = cls._period_conditions(period_type)
+        rows = (
+            await db.execute(
+                select(
+                    Project.contract_no,
+                    Project.project_no,
+                    Project.project_name,
+                    WorkOrder.mold_id,
+                    WorkOrder.mold_no,
+                    Mold.mold_name,
+                    WorkOrder.part_id,
+                    WorkOrder.part_no,
+                    WorkOrder.part_name,
+                    func.count(WorkOrder.id).label('work_order_count'),
+                    func.sum(case((WorkOrder.status == 1, 1), else_=0)).label('in_progress_count'),
+                    func.sum(case((WorkOrder.status == 3, 1), else_=0)).label('completed_count'),
+                    func.sum(case((WorkOrder.schedule_status == 0, 1), else_=0)).label('pending_schedule_count'),
+                    func.sum(case((WorkOrder.abnormal_status > 0, 1), else_=0)).label('abnormal_count'),
+                )
+                .select_from(WorkOrder)
+                .outerjoin(Project, Project.project_no == WorkOrder.project_no)
+                .outerjoin(Mold, Mold.id == WorkOrder.mold_id)
+                .where(WorkOrder.is_deleted == 0, *period_conditions)
+                .group_by(
+                    Project.contract_no,
+                    Project.project_no,
+                    Project.project_name,
+                    WorkOrder.mold_id,
+                    WorkOrder.mold_no,
+                    Mold.mold_name,
+                    WorkOrder.part_id,
+                    WorkOrder.part_no,
+                    WorkOrder.part_name,
+                )
+                .order_by(func.count(WorkOrder.id).desc())
+                .limit(80)
+            )
+        ).mappings().all()
+
+        contracts: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            contract_no = row.get('contract_no') or '未关联合同'
+            project_no = row.get('project_no') or '未关联项目'
+            mold_no = row.get('mold_no') or '未关联模具'
+            part_no = row.get('part_no') or '未关联零件'
+            contract = contracts.setdefault(
+                contract_no,
+                {
+                    'key': f'contract:{contract_no}',
+                    'level': 'contract',
+                    'label': contract_no,
+                    'workOrderCount': 0,
+                    'inProgressCount': 0,
+                    'completedCount': 0,
+                    'pendingScheduleCount': 0,
+                    'abnormalCount': 0,
+                    'projects': {},
+                },
+            )
+            project = contract['projects'].setdefault(
+                project_no,
+                {
+                    'key': f'{contract["key"]}:project:{project_no}',
+                    'level': 'project',
+                    'label': project_no,
+                    'name': row.get('project_name') or '',
+                    'workOrderCount': 0,
+                    'inProgressCount': 0,
+                    'completedCount': 0,
+                    'pendingScheduleCount': 0,
+                    'abnormalCount': 0,
+                    'molds': {},
+                },
+            )
+            mold = project['molds'].setdefault(
+                mold_no,
+                {
+                    'key': f'{project["key"]}:mold:{mold_no}',
+                    'level': 'mold',
+                    'label': mold_no,
+                    'id': row.get('mold_id'),
+                    'name': row.get('mold_name') or '',
+                    'workOrderCount': 0,
+                    'inProgressCount': 0,
+                    'completedCount': 0,
+                    'pendingScheduleCount': 0,
+                    'abnormalCount': 0,
+                    'parts': {},
+                },
+            )
+            part = mold['parts'].setdefault(
+                part_no,
+                {
+                    'key': f'{mold["key"]}:part:{part_no}',
+                    'level': 'part',
+                    'label': part_no,
+                    'id': row.get('part_id'),
+                    'name': row.get('part_name') or '',
+                    'workOrderCount': 0,
+                    'inProgressCount': 0,
+                    'completedCount': 0,
+                    'pendingScheduleCount': 0,
+                    'abnormalCount': 0,
+                },
+            )
+            counts = {
+                'workOrderCount': int(row.get('work_order_count') or 0),
+                'inProgressCount': int(row.get('in_progress_count') or 0),
+                'completedCount': int(row.get('completed_count') or 0),
+                'pendingScheduleCount': int(row.get('pending_schedule_count') or 0),
+                'abnormalCount': int(row.get('abnormal_count') or 0),
+            }
+            for target in (contract, project, mold, part):
+                for key, value in counts.items():
+                    target[key] += value
+
+        def sort_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return sorted(items, key=lambda item: int(item.get('workOrderCount') or 0), reverse=True)
+
+        contract_items: list[dict[str, Any]] = []
+        for contract in contracts.values():
+            projects = []
+            for project in contract.pop('projects').values():
+                molds = []
+                for mold in project.pop('molds').values():
+                    mold['parts'] = sort_items(list(mold.pop('parts').values()))
+                    molds.append(mold)
+                project['molds'] = sort_items(molds)
+                projects.append(project)
+            contract['projects'] = sort_items(projects)
+            contract_items.append(contract)
+
+        return {
+            'periodType': period_type or 'month',
+            'contracts': sort_items(contract_items),
+        }
+
+    @classmethod
+    async def _build_risk_summary(cls, db: AsyncSession, period_type: str | None = None) -> list[dict[str, Any]]:
         summary = []
+        period_conditions = cls._period_conditions(period_type)
         for risk_type in cls.RISK_PRIORITY:
             summary.append(
                 {
                     'riskType': risk_type,
                     'label': cls.RISK_TITLES[risk_type],
-                    'count': await cls._count_work_orders(db, cls._risk_conditions(risk_type)),
+                    'count': await cls._count_work_orders(db, cls._risk_conditions(risk_type) + period_conditions),
                 }
             )
         return summary
 
     @classmethod
-    async def _build_risk_matrix(cls, db: AsyncSession, summary: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    async def _build_risk_matrix(
+        cls, db: AsyncSession, summary: list[dict[str, Any]], period_type: str | None = None
+    ) -> list[list[dict[str, Any]]]:
         count_map = {item['riskType']: int(item.get('count') or 0) for item in summary}
-        pending_quality = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.status == 5])
-        outsource_pending = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.source_type == 'outsource'])
+        period_conditions = cls._period_conditions(period_type)
+        pending_quality = await cls._count_work_orders(
+            db, [WorkOrder.is_deleted == 0, WorkOrder.status == 5] + period_conditions
+        )
+        outsource_pending = await cls._count_work_orders(
+            db, [WorkOrder.is_deleted == 0, WorkOrder.source_type == 'outsource'] + period_conditions
+        )
         return [
             [
                 {
@@ -189,7 +342,7 @@ class VisualScreenService:
         ]
 
     @classmethod
-    async def _build_block_source(cls, db: AsyncSession) -> dict[str, Any]:
+    async def _build_block_source(cls, db: AsyncSession, period_type: str | None = None) -> dict[str, Any]:
         candidates = await WorkOrderService.get_work_order_candidate_list_services(db, WorkOrderCandidateQueryModel())
         total_parts = len(candidates)
         complete_parts = 0
@@ -241,6 +394,16 @@ class VisualScreenService:
     @classmethod
     def _risk_or_condition(cls) -> Any:
         return or_(*(and_(*cls._risk_conditions(risk_type)[1:]) for risk_type in cls.RISK_PRIORITY))
+
+    @classmethod
+    def _period_conditions(cls, period_type: str | None) -> list[Any]:
+        start_time, end_time = WorkOrderService._resolve_board_period(period_type)
+        conditions: list[Any] = []
+        if start_time:
+            conditions.append(WorkOrder.created_at >= start_time)
+        if end_time:
+            conditions.append(WorkOrder.created_at <= end_time)
+        return conditions
 
     @classmethod
     def _risk_conditions(cls, risk_type: str) -> list[Any]:

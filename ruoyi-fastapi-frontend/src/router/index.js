@@ -257,6 +257,20 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/production/drive',
+    component: Layout,
+    hidden: true,
+    permissions: ['production:visualScreen:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/drive/index.vue'),
+        name: 'ProductionDrive',
+        meta: { title: '生产驾驶页', activeMenu: '/visualScreen/index' }
+      }
+    ]
+  },
+  {
     path: '/purchase/split-workbench',
     redirect: '/purchase/split-workbench/index',
     component: Layout,
