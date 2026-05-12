@@ -18,6 +18,17 @@
             <p>视觉风格对齐业务后台，按第一阶段范围聚焦工单总览、执行态势、齐套与异常、重点风险工单与固定下钻入口，不做典型蓝屏指挥中心的强展示化风格。</p>
           </div>
           <div class="header-actions">
+            <div class="period-switch" aria-label="工单运营看板时间范围">
+              <button
+                v-for="item in periodOptions"
+                :key="item.value"
+                :class="['period-btn', { active: selectedPeriodType === item.value }]"
+                type="button"
+                @click="handlePeriodChange(item.value)"
+              >
+                {{ item.label }}
+              </button>
+            </div>
             <button class="ghost-btn" type="button">查看阶段方案</button>
             <button class="ghost-btn" type="button">导出当前快照</button>
           </div>
@@ -122,10 +133,16 @@
           </div>
         </div>
         <div class="route-row">
-          <button class="route-btn interactive" type="button">工单管理</button>
-          <button class="route-btn interactive" type="button">执行详情</button>
-          <button class="route-btn interactive" type="button">齐套检查</button>
-          <button class="route-btn interactive" type="button">异常上报</button>
+          <button
+            class="route-btn interactive"
+            v-for="item in quickRouteItems"
+            :key="item.key"
+            type="button"
+            :data-route-key="item.key"
+          >
+            <strong>{{ item.label }}</strong>
+            <span>{{ item.desc }}</span>
+          </button>
         </div>
       </article>
     </section>
@@ -241,6 +258,19 @@
       </section>
 
       <section class="signal-grid">
+        <article class="card panel cascade-panel">
+          <div class="section-head">
+            <div>
+              <div class="head-note">数据级联</div>
+              <h2>合同 / 项目 / 模具展开</h2>
+            </div>
+            <div class="section-tag">按当前时间范围</div>
+          </div>
+          <div class="cascade-list" id="cascadeList">
+            <div class="cascade-empty">暂无级联数据</div>
+          </div>
+        </article>
+
         <article class="card panel">
           <div class="section-head">
             <div>
@@ -540,6 +570,21 @@ import { getVisualScreenOverview, getVisualScreenRiskList } from '@/api/producti
 
 const router = useRouter()
 const screenReady = ref(false)
+const periodOptions = [
+  { label: '今日', value: 'today' },
+  { label: '近7天', value: '7days' },
+  { label: '本月', value: 'month' }
+]
+const selectedPeriodType = ref('month')
+const quickRouteItems = [
+  { key: 'workOrder', label: '工单管理', desc: '待排产 / 执行中' },
+  { key: 'execution', label: '执行详情', desc: '当前选中风险单' },
+  { key: 'workspace', label: '工单工作台', desc: '齐套 / BOM / 设变' },
+  { key: 'procedureReport', label: '工序报工', desc: '报工与工时' },
+  { key: 'partCheck', label: '齐套检查', desc: '缺料与齐套' },
+  { key: 'exception', label: '异常上报', desc: '异常与返工' },
+  { key: 'schedule', label: '排产调度', desc: '计划与重排' }
+]
 const heroKpiItems = ref([
   { key: 'todayStarted', label: '今日开工', value: '0', valueClass: 'blue', sub: '今日实际开工' },
   { key: 'todayCompleted', label: '今日完工', value: '0', valueClass: 'green', sub: '今日实际完工' },
@@ -597,6 +642,8 @@ const ECHARTS_CDN = 'https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js'
 
 onMounted(async () => {
   await nextTick()
+  setVisualScreenPageClass(true)
+  resetVisualScreenScroll()
   startClock()
   await ensureEcharts()
   let initialDataLoaded = false
@@ -610,6 +657,7 @@ onMounted(async () => {
   if (initialDataLoaded) {
     applyWorkOrderStage(latestOverview, latestRisk, { animation: false })
     screenReady.value = true
+    resetVisualScreenScroll()
   }
   refreshTimer = window.setInterval(loadStageOneData, 60000)
 })
@@ -624,12 +672,58 @@ onBeforeUnmount(() => {
     clockTimer = 0
   }
   stopStreamTicker()
+  setVisualScreenPageClass(false)
+  if ('scrollRestoration' in window.history) {
+    window.history.scrollRestoration = 'auto'
+  }
 })
 
 function startClock() {
   updateClockText()
   if (clockTimer) window.clearInterval(clockTimer)
   clockTimer = window.setInterval(updateClockText, 1000)
+}
+
+function resetVisualScreenScroll() {
+  const scrollContainers = [
+    document.querySelector('.fixed-header + .app-main'),
+    document.querySelector('.app-main'),
+    document.scrollingElement,
+    document.documentElement,
+    document.body
+  ].filter(Boolean)
+  window.requestAnimationFrame(() => {
+    scrollContainers.forEach((node) => {
+      node.scrollTop = 0
+    })
+    window.scrollTo(0, 0)
+  })
+}
+
+function setVisualScreenPageClass(enabled) {
+  document.documentElement.classList.toggle('visual-screen-page', enabled)
+  document.body.classList.toggle('visual-screen-page', enabled)
+  document.querySelector('.app-main')?.classList.toggle('visual-screen-app-main', enabled)
+  if (!enabled) {
+    setVisualScreenModeClass('')
+  }
+}
+
+function setVisualScreenModeClass(mode) {
+  const targets = [
+    document.documentElement,
+    document.body,
+    document.querySelector('.app-main')
+  ].filter(Boolean)
+  targets.forEach((target) => {
+    target.classList.remove('visual-screen-show-mode', 'visual-screen-drive-mode')
+    if (mode === 'show') target.classList.add('visual-screen-show-mode')
+    if (mode === 'drive') target.classList.add('visual-screen-drive-mode')
+  })
+}
+
+if ('scrollRestoration' in window.history) {
+  window.history.scrollRestoration = 'manual'
 }
 
 function updateClockText() {
@@ -782,9 +876,12 @@ function initStaticVisualScreen() {
       if (mode === "drive") {
         screen.classList.remove("show-mode");
         screen.classList.add("drive-mode");
+        setVisualScreenModeClass("drive");
       } else {
         screen.classList.add("show-mode");
         screen.classList.remove("drive-mode");
+        setVisualScreenModeClass("show");
+        resetVisualScreenScroll();
       }
     }
 
@@ -1011,15 +1108,15 @@ function initStaticVisualScreen() {
             rich: {
               title: {
                 color: "#163253",
-                fontSize: 13,
+                fontSize: 15,
                 fontWeight: 700,
-                lineHeight: 16,
+                lineHeight: 17,
                 align: "center"
               },
               desc: {
                 color: "#415a7c",
-                fontSize: 10,
-                lineHeight: 14,
+                fontSize: 12,
+                lineHeight: 17,
                 align: "center"
               }
             }
@@ -1609,6 +1706,10 @@ function initStaticVisualScreen() {
 
     modeButtons.forEach((button) => {
       button.addEventListener("click", () => {
+        if (button.dataset.mode === "drive") {
+          router.push("/production/drive/index");
+          return;
+        }
         modeButtons.forEach((item) => item.classList.remove("active"));
         button.classList.add("active");
         setMode(button.dataset.mode);
@@ -1670,12 +1771,19 @@ async function loadStageOneData() {
 }
 
 async function fetchStageOneData() {
+  const periodType = selectedPeriodType.value || 'month'
   const [overviewResponse, riskResponse] = await Promise.all([
-    getVisualScreenOverview({ period_type: 'month' }),
-    getVisualScreenRiskList({ limit: 30 })
+    getVisualScreenOverview({ period_type: periodType }),
+    getVisualScreenRiskList({ limit: 30, period_type: periodType })
   ])
   latestOverview = responseData(overviewResponse)
   latestRisk = responseData(riskResponse)
+}
+
+async function handlePeriodChange(periodType) {
+  if (!periodType || selectedPeriodType.value === periodType) return
+  selectedPeriodType.value = periodType
+  await loadStageOneData()
 }
 
 function responseData(response) {
@@ -1689,6 +1797,7 @@ function applyWorkOrderStage(overview, riskData, options = {}) {
   const statusDistribution = overview.statusDistribution || []
   const riskRows = riskData.rows || []
   const riskSummary = riskData.summary || []
+  const cascade = overview.cascade || {}
 
   updateHeroOverview(summary, execution, abnormal, riskRows)
   updateSideOverview(summary, abnormal)
@@ -1705,6 +1814,7 @@ function applyWorkOrderStage(overview, riskData, options = {}) {
   updateRiskMatrixChart(riskData.riskMatrix || [], options)
   updateBlockSourceChart(riskData.blockSource || {}, options)
   updateStreamBroadcast(overview.broadcast || {})
+  renderCascade(cascade)
 }
 
 function updateSideOverview(summary, abnormal) {
@@ -1843,23 +1953,37 @@ function renderRiskTable(rows) {
   const body = document.getElementById('riskTableBody')
   if (!body) return
   body.innerHTML = rows.map((row, index) => {
-    const workOrderId = row.workOrderId || ''
-    const path = workOrderId ? `/production/workOrder-execution/index/${workOrderId}` : '/production/workOrder'
+    const route = resolveRiskRoute(row)
     return `
-      <tr class="risk-row${index === 0 ? ' is-active' : ''}" data-risk="${escapeAttr(row.riskLabel || '--')}" data-code="${escapeAttr(row.orderNo || '--')}" data-project="${escapeAttr(row.projectNo || row.moldNo || '--')}" data-step="${escapeAttr(row.currentStep || '--')}" data-team="${escapeAttr(row.partName || row.partNo || '--')}" data-delay="${escapeAttr(row.delayText || '--')}" data-route="工单执行详情" data-path="${escapeAttr(path)}" data-reason="${escapeAttr(row.reason || '--')}">
-        <td>${escapeHtml(row.orderNo || '--')}<div class="route-chip">${escapeHtml(path)}</div></td>
+      <tr class="risk-row${index === 0 ? ' is-active' : ''}" data-risk="${escapeAttr(row.riskLabel || '--')}" data-code="${escapeAttr(row.orderNo || '--')}" data-project="${escapeAttr(row.projectNo || row.moldNo || '--')}" data-step="${escapeAttr(row.currentStep || '--')}" data-team="${escapeAttr(row.partName || row.partNo || '--')}" data-delay="${escapeAttr(row.delayText || '--')}" data-route="${escapeAttr(route.label)}" data-path="${escapeAttr(route.path)}" data-reason="${escapeAttr(row.reason || '--')}">
+        <td>${escapeHtml(row.orderNo || '--')}<div class="route-chip">${escapeHtml(route.path)}</div></td>
         <td>${escapeHtml(row.projectNo || row.moldNo || '--')}</td>
         <td>${escapeHtml(row.currentStep || '--')}</td>
         <td><span class="badge ${riskClass(row.level)}">${escapeHtml(row.riskLabel || '--')}</span></td>
         <td>${escapeHtml(row.partName || row.partNo || '--')}</td>
         <td>${escapeHtml(row.delayText || formatTime(row.deadline))}</td>
-        <td class="route-text">工单执行详情</td>
+        <td class="route-text">${escapeHtml(route.label)}</td>
       </tr>
     `
   }).join('') || '<tr><td colspan="7">暂无风险工单</td></tr>'
   bindDynamicRiskRows()
   const first = body.querySelector('.risk-row')
   if (first) setDynamicActiveRow(first)
+}
+
+function resolveRiskRoute(row = {}) {
+  const workOrderId = row.workOrderId || ''
+  const executionPath = workOrderId ? `/production/workOrder-execution/index/${workOrderId}` : '/production/workOrder'
+  const map = {
+    abnormal: { label: '异常上报', path: '/production/exception/index' },
+    rework: { label: '异常上报', path: '/production/exception/index' },
+    reschedule: { label: '排产调度', path: '/production/schedule/index' },
+    schedulePending: { label: '排产调度', path: '/production/schedule/index' },
+    designImpact: { label: '工单工作台', path: '/production/workOrder-workspace/index' },
+    paused: { label: '工单执行详情', path: executionPath },
+    overdue: { label: '工单执行详情', path: executionPath }
+  }
+  return map[row.riskType] || { label: row.routeLabel || '工单执行详情', path: row.routePath || executionPath }
 }
 
 function renderRiskSummary(summary) {
@@ -1879,6 +2003,65 @@ function renderRiskSummary(summary) {
     strong.textContent = numberText(value)
     if (bar) bar.style.width = `${Math.max(4, Math.min(100, value * 8))}%`
   })
+}
+
+function renderCascade(cascade = {}) {
+  const container = document.getElementById('cascadeList')
+  if (!container) return
+  const contracts = cascade.contracts || []
+  if (!contracts.length) {
+    container.innerHTML = '<div class="cascade-empty">暂无级联数据</div>'
+    return
+  }
+  container.innerHTML = contracts.map((contract) => {
+    const projects = contract.projects || []
+    return `
+      <details class="cascade-contract" ${projects.length === 1 ? 'open' : ''}>
+        <summary>
+          <strong>${escapeHtml(contract.label || '未关联合同')}</strong>
+          <span>${numberText(contract.workOrderCount)} 张工单</span>
+        </summary>
+        <div class="cascade-projects">
+          ${projects.map((project) => {
+            const molds = project.molds || []
+            return `
+              <details class="cascade-project" ${molds.length === 1 ? 'open' : ''}>
+                <summary>
+                  <strong>${escapeHtml(project.label || '未关联项目')}</strong>
+                  <span>${escapeHtml(project.name || '')}</span>
+                  <em>${numberText(project.workOrderCount)} 张工单</em>
+                </summary>
+                <div class="cascade-molds">
+                  ${molds.map((mold) => {
+                    const parts = mold.parts || []
+                    return `
+                      <details class="cascade-mold">
+                        <summary>
+                          <strong>${escapeHtml(mold.label || '未关联模具')}</strong>
+                          <span>${escapeHtml(mold.name || '')}</span>
+                          <em>${numberText(mold.workOrderCount)} 张工单</em>
+                        </summary>
+                        <div class="cascade-parts">
+                          ${parts.map((part) => `
+                            <button class="cascade-part" type="button" data-cascade-part-id="${escapeAttr(part.id || '')}" data-cascade-part-no="${escapeAttr(part.label || '')}">
+                              <strong>${escapeHtml(part.label || '未关联零件')}</strong>
+                              <span>${escapeHtml(part.name || '')}</span>
+                              <em>${numberText(part.workOrderCount)} 张工单</em>
+                            </button>
+                          `).join('')}
+                        </div>
+                      </details>
+                    `
+                  }).join('')}
+                </div>
+              </details>
+            `
+          }).join('')}
+        </div>
+      </details>
+    `
+  }).join('')
+  bindCascadeActions()
 }
 
 function updateStatusChart(rows, options = {}) {
@@ -2030,14 +2213,33 @@ function bindStageOneRoutes() {
     if (button.dataset.stageOneBound === '1') return
     button.dataset.stageOneBound = '1'
     button.addEventListener('click', () => {
-      const text = button.textContent.trim()
+      const routeKey = button.dataset.routeKey || ''
+      const activePath = document.getElementById('detailPath')?.textContent?.trim()
       const routeMap = {
-        工单管理: '/production/workOrder',
-        执行详情: '/production/workOrder',
-        齐套检查: '/production/partCheck/index',
-        异常上报: '/production/exception/index'
+        workOrder: '/production/workOrder',
+        execution: activePath && activePath !== '--' ? activePath : '/production/workOrder',
+        workspace: '/production/workOrder-workspace/index',
+        procedureReport: '/production/procedureWorkReport/index',
+        partCheck: '/production/partCheck/index',
+        exception: '/production/exception/index',
+        schedule: '/production/schedule/index'
       }
-      router.push(routeMap[text] || '/production/workOrder')
+      router.push(routeMap[routeKey] || '/production/workOrder')
+    })
+  })
+}
+
+function bindCascadeActions() {
+  document.querySelectorAll('.cascade-part').forEach((button) => {
+    if (button.dataset.bound === '1') return
+    button.dataset.bound = '1'
+    button.addEventListener('click', () => {
+      const partId = button.dataset.cascadePartId || ''
+      const partNo = button.dataset.cascadePartNo || ''
+      const query = new URLSearchParams()
+      if (partId) query.set('part_id', partId)
+      if (partNo) query.set('part_no', partNo)
+      router.push(`/production/workOrder?${query.toString()}`)
     })
   })
 }
@@ -2154,13 +2356,43 @@ function escapeAttr(value) {
 
     .screen {
       width: 100%;
-      min-height: calc(100vh - 16px);
+      height: calc(100% - 12px);
+      min-height: 0;
       padding: 0px;
-      border: 1px solid #e4ebf5;
-      border-radius: 18px;
-      background: var(--bg);
-      box-shadow: var(--shadow);
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
       line-height: normal;
+      transform: translateY(12px);
+    }
+
+    html.visual-screen-page.visual-screen-show-mode,
+    body.visual-screen-page.visual-screen-show-mode {
+      overflow: hidden !important;
+    }
+
+    .app-main.visual-screen-app-main.visual-screen-show-mode {
+      padding-bottom: 0 !important;
+      overflow-y: hidden !important;
+    }
+
+    .app-main.visual-screen-app-main.visual-screen-drive-mode {
+      height: auto !important;
+      min-height: calc(100vh - 84px) !important;
+      padding-bottom: 0 !important;
+      overflow: visible !important;
+    }
+
+    .app-main.visual-screen-app-main.visual-screen-show-mode::-webkit-scrollbar {
+      width: 0;
+      height: 0;
+    }
+
+    .visual-screen-drive-mode .screen.drive-mode {
+      height: auto;
+      min-height: calc(100vh - 12px);
+      padding-bottom: 16px;
     }
 
     .card {
@@ -2367,6 +2599,7 @@ function escapeAttr(value) {
 
     .ghost-btn,
     .mode-btn,
+    .period-btn,
     .filter-chip,
     .route-btn,
     .action-btn {
@@ -2380,12 +2613,14 @@ function escapeAttr(value) {
     }
 
     .ghost-btn,
-    .mode-btn {
+    .mode-btn,
+    .period-btn {
       padding: 10px 14px;
     }
 
     .ghost-btn:hover,
     .mode-btn:hover,
+    .period-btn:hover,
     .filter-chip:hover,
     .route-btn:hover,
     .action-btn:hover {
@@ -2559,6 +2794,31 @@ function escapeAttr(value) {
       color: var(--blue);
     }
 
+    .period-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #f8fbff;
+    }
+
+    .period-btn {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted);
+    }
+
+    .period-btn.active {
+      border-color: #9bc4fa;
+      background: #fff;
+      color: var(--blue);
+      box-shadow: 0 2px 8px rgba(64, 158, 255, 0.12);
+    }
+
     .hero-side-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2674,6 +2934,22 @@ function escapeAttr(value) {
       padding: 12px 14px;
       min-width: 150px;
       text-align: left;
+    }
+
+    .route-btn {
+      display: grid;
+      gap: 4px;
+    }
+
+    .route-btn strong {
+      font-size: 13px;
+      line-height: 1.2;
+    }
+
+    .route-btn span {
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.3;
     }
 
     .stats {
@@ -3282,6 +3558,131 @@ function escapeAttr(value) {
     .signal-grid {
       grid-template-columns: 1.05fr 0.95fr;
       margin-bottom: 14px;
+    }
+
+    .cascade-panel {
+      padding: 14px 16px;
+    }
+
+    .cascade-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .cascade-empty {
+      padding: 14px;
+      color: var(--muted);
+      text-align: center;
+      border: 1px dashed var(--line);
+      border-radius: 12px;
+      background: #fbfdff;
+    }
+
+    .cascade-contract,
+    .cascade-project,
+    .cascade-mold {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fff;
+    }
+
+    .cascade-contract > summary,
+    .cascade-project > summary,
+    .cascade-mold > summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 10px;
+      align-items: center;
+      padding: 10px 12px;
+      cursor: pointer;
+      list-style: none;
+    }
+
+    .cascade-contract > summary::-webkit-details-marker,
+    .cascade-project > summary::-webkit-details-marker,
+    .cascade-mold > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .cascade-contract > summary strong,
+    .cascade-project > summary strong,
+    .cascade-mold > summary strong {
+      font-size: 13px;
+    }
+
+    .cascade-contract > summary span,
+    .cascade-project > summary span,
+    .cascade-mold > summary span {
+      min-width: 0;
+      color: var(--muted);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cascade-contract > summary em,
+    .cascade-project > summary em,
+    .cascade-mold > summary em {
+      color: var(--blue);
+      font-style: normal;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .cascade-projects,
+    .cascade-molds,
+    .cascade-parts {
+      display: grid;
+      gap: 8px;
+      padding: 0 10px 10px;
+    }
+
+    .cascade-project {
+      background: #fbfdff;
+    }
+
+    .cascade-mold {
+      background: #fffdf9;
+    }
+
+    .cascade-part {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 10px;
+      align-items: center;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #e7eef7;
+      border-radius: 10px;
+      background: #fff;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .cascade-part:hover {
+      border-color: #b9d3f5;
+      background: #f7fbff;
+    }
+
+    .cascade-part strong {
+      font-size: 13px;
+    }
+
+    .cascade-part span {
+      min-width: 0;
+      color: var(--muted);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cascade-part em {
+      color: var(--green);
+      font-style: normal;
+      font-size: 12px;
+      white-space: nowrap;
     }
 
     .two-col {
