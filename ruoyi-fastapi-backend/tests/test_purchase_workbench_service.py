@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -65,6 +66,76 @@ from module_admin.service.purchase_workbench_service import PurchaseWorkbenchSer
 
 
 class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_build_split_candidates_uses_weight_pricing_for_steel_rows(self):
+        candidates = PurchaseWorkbenchService._build_split_candidates_from_workbench_rows(
+            [
+                {
+                    'detail_id': 501,
+                    'request_id': 9001,
+                    'request_no': 'PR9001',
+                    'quantity': 10,
+                    'ordered_quantity': 6,
+                    'remaining_quantity': 4,
+                    'weight': 100,
+                    'unit_price': Decimal('5.5'),
+                    'supplier_id': None,
+                    'supplier_name': None,
+                    'mold_id': None,
+                    'mold_no': 'M-9001',
+                    'material_no': 'GL-9001',
+                    'material_name': 'Steel Plate',
+                    'material_mark': '45#',
+                    'material_category': 'steel_plate',
+                    'receive_mode': 'company_warehouse',
+                }
+            ]
+        )
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]['total_price'], 220.0)
+
+    async def test_enrich_split_pricing_uses_lowest_active_steel_price_without_changing_supplier(self):
+        db = SimpleNamespace()
+        rows = [
+            {
+                'detail_id': 601,
+                'request_id': 9101,
+                'request_no': 'PR9101',
+                'quantity': 2,
+                'ordered_quantity': 0,
+                'remaining_quantity': 2,
+                'weight': 80,
+                'unit_price': None,
+                'total_price': None,
+                'final_price_source': None,
+                'supplier_id': None,
+                'supplier_name': None,
+                'mold_id': None,
+                'mold_no': 'M-9101',
+                'material_no': 'GL-9101',
+                'material_name': 'Steel Plate',
+                'material_mark': '45#',
+                'material_category': 'steel_plate',
+                'receive_mode': 'company_warehouse',
+            }
+        ]
+
+        price_rows = [
+            SimpleNamespace(id=1, unit_price=Decimal('5.80'), supplier_id=11, supplier_name='Supplier A'),
+            SimpleNamespace(id=2, unit_price=Decimal('5.20'), supplier_id=12, supplier_name='Supplier B'),
+        ]
+
+        with patch(
+            'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_active_steel_price_rows',
+            AsyncMock(return_value=price_rows),
+        ):
+            enriched_rows = await PurchaseWorkbenchService._enrich_rows_with_split_pricing(db, rows)
+
+        self.assertEqual(enriched_rows[0]['unit_price'], 5.2)
+        self.assertEqual(enriched_rows[0]['final_price_source'], 'steel_weight_price')
+        self.assertEqual(enriched_rows[0]['total_price'], 416.0)
+        self.assertIsNone(enriched_rows[0]['supplier_id'])
+
     def test_delivery_node_title_uses_execution_wording(self):
         self.assertEqual(PurchaseWorkbenchService.OVERVIEW_NODE_TITLES['delivery'], '发货执行')
 
@@ -512,6 +583,10 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
                 AsyncMock(return_value=[{'id': 1, 'group_no': 'PG20260511002'}]),
             ) as replace_groups,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
+                AsyncMock(return_value={}),
+            ),
         ):
             await PurchaseWorkbenchService.confirm_split_workbench_services(
                 db,
@@ -529,6 +604,100 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted_detail['match_keyword'], '模架')
         self.assertEqual(persisted_detail['match_rule_id'], 31)
         self.assertIn('模架', persisted_detail['match_reason'])
+
+    async def test_confirm_split_workbench_builds_group_supplier_candidates_from_detail_candidates(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 45,
+                'request_id': 450,
+                'request_no': 'PR450',
+                'quantity': 4,
+                'supplier_id': None,
+                'supplier_name': None,
+                'supplier_confirmed_flag': 0,
+                'mold_id': None,
+                'mold_no': 'M-450',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'GL-450',
+                'material_name': 'Steel Plate',
+                'specification': '20x30',
+                'material_mark': 'P20',
+                'material_category': 'steel_plate',
+                'expected_date': None,
+            }
+        ]
+
+        detail_candidates = [
+            SimpleNamespace(
+                partner_id=88,
+                partner_name='Supplier A',
+                rank_no=1,
+                match_score=85,
+                price_score=15,
+                delivery_score=12,
+                quality_score=11,
+                cooperation_score=9,
+                total_score=132,
+                source_type='match_rule',
+                match_reason='rule#31',
+            ),
+            SimpleNamespace(
+                partner_id=89,
+                partner_name='Supplier B',
+                rank_no=2,
+                match_score=80,
+                price_score=14,
+                delivery_score=10,
+                quality_score=10,
+                cooperation_score=8,
+                total_score=122,
+                source_type='match_rule',
+                match_reason='rule#31',
+            ),
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.list_rules',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
+                AsyncMock(return_value=[{'id': 5, 'group_no': 'PG20260512001'}]),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierMatchService.list_candidates_by_detail_services',
+                AsyncMock(return_value=detail_candidates),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
+                AsyncMock(),
+            ) as delete_group_candidates,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.add_group_candidate',
+                AsyncMock(),
+            ) as add_group_candidate,
+        ):
+            await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=450,
+                assignments=[],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        delete_group_candidates.assert_awaited_once_with(db, 5)
+        self.assertEqual(add_group_candidate.await_count, 2)
+        first_payload = add_group_candidate.await_args_list[0].args[1]
+        second_payload = add_group_candidate.await_args_list[1].args[1]
+        self.assertEqual(first_payload['split_group_id'], 5)
+        self.assertEqual(first_payload['partner_id'], 88)
+        self.assertEqual(first_payload['rank_no'], 1)
+        self.assertEqual(second_payload['partner_id'], 89)
+        self.assertEqual(second_payload['rank_no'], 2)
 
     async def test_confirm_split_workbench_persists_groups_for_decision_flow(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
@@ -680,6 +849,56 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(persisted_group['mold_id'])
         self.assertEqual(persisted_group['biz_type'], 'steel_plate')
         self.assertEqual(persisted_group['split_status'], 'pending_supplier_decision')
+        self.assertTrue(persisted_group['abnormal_flag'])
+        self.assertEqual(persisted_group['abnormal_reason'], 'supplier_candidate_missing')
+
+    async def test_confirm_split_workbench_marks_price_exception_when_steel_row_has_no_price(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 46,
+                'request_id': 460,
+                'request_no': 'PR460',
+                'quantity': 4,
+                'supplier_id': 66,
+                'supplier_name': 'Supplier A',
+                'supplier_confirmed_flag': 0,
+                'mold_id': 8,
+                'mold_no': 'M-08',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'GL-460',
+                'material_name': 'Steel Plate',
+                'specification': '20x30',
+                'material_mark': 'NAK80',
+                'material_category': 'steel_plate',
+                'expected_date': None,
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
+                AsyncMock(return_value=[{'id': 2, 'group_no': 'PG20260512002'}]),
+            ) as replace_groups,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
+                AsyncMock(return_value={}),
+            ),
+        ):
+            await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=460,
+                assignments=[],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        persisted_group = replace_groups.await_args.kwargs['groups'][0]
+        self.assertEqual(persisted_group['split_status'], 'pending_pricing_confirm')
+        self.assertTrue(persisted_group['abnormal_flag'])
+        self.assertEqual(persisted_group['abnormal_reason'], 'steel_price_missing')
 
     async def test_workbench_arrival_items_point_to_arrival_confirm_page(self):
         db = SimpleNamespace()

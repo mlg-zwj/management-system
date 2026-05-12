@@ -6,10 +6,23 @@ from exceptions.exception import ServiceException
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class DesignUploadImportService:
+    @classmethod
+    def _resolve_import_material_category(cls, sheet_type: str) -> str:
+        if sheet_type == "steel":
+            return PurchaseRequestDetailService._normalize_material_category("钢料")
+        if sheet_type == "hardware":
+            return PurchaseRequestDetailService._normalize_material_category("五金")
+        return PurchaseRequestDetailService._normalize_material_category("其他")
+
+    @classmethod
+    def _resolve_import_procurement_strategy(cls, material_category: str) -> str | None:
+        return PurchaseRequestDetailService._normalize_procurement_strategy(material_category)
+
     @classmethod
     async def _load_session(cls, db: AsyncSession, session_id: int) -> DesignUploadSession:
         session = await db.get(DesignUploadSession, session_id)
@@ -75,7 +88,8 @@ class DesignUploadImportService:
         preview_rows: list[dict],
         user_id: int,
     ) -> None:
-        material_category = "五金" if sheet_type == "hardware" else "钢料" if sheet_type == "steel" else "其他"
+        material_category = cls._resolve_import_material_category(sheet_type)
+        procurement_strategy = cls._resolve_import_procurement_strategy(material_category)
         for row in preview_rows:
             specification = str(row.get("spec_raw") or row.get("specification") or "").strip() or None
             quantity = row.get("qty", row.get("quantity"))
@@ -96,6 +110,7 @@ class DesignUploadImportService:
                 quantity=quantity,
                 unit=str(row.get("unit") or "").strip() or None,
                 material_category=material_category,
+                procurement_strategy=procurement_strategy,
                 mold_no=mold_code,
                 remark=remark,
                 created_at=datetime.now(),
@@ -114,7 +129,9 @@ class DesignUploadImportService:
     @classmethod
     def _build_detail_remark(cls, row: dict) -> str | None:
         parts: list[str] = []
-        drawing_flag = str(row.get("drawing_flag") or row.get("drawingFlag") or row.get("drawing_no") or row.get("drawingNo") or "").strip()
+        drawing_flag = str(
+            row.get("drawing_flag") or row.get("drawingFlag") or row.get("drawing_no") or row.get("drawingNo") or ""
+        ).strip()
         remark = str(row.get("remark") or "").strip()
         if drawing_flag:
             parts.append(f"图纸:{drawing_flag}")

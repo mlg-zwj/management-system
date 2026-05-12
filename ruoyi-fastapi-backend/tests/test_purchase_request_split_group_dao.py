@@ -217,6 +217,63 @@ class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(created_detail.match_rule_id, 31)
         self.assertEqual(created_detail.match_reason, '命中关键字: 模架')
 
+    async def test_replace_request_groups_preserves_group_abnormal_fields(self):
+        db = _FakeWorkDb()
+
+        with patch(
+            'module_admin.dao.purchase_request_split_group_dao.UnifiedProcurementFlowService.build_group_flow_fields',
+            return_value={
+                'current_stage_code': 'supplier_decision',
+                'stage_snapshot': {'currentStageCode': 'supplier_decision', 'nodes': []},
+                'abnormal_flag': True,
+                'abnormal_reason': 'supplier_candidate_missing',
+                'abnormal_note': 'No supplier candidates available',
+                'frozen_flag': False,
+            },
+        ) as build_flow:
+            await PurchaseRequestSplitGroupDao.replace_request_groups(
+                db,
+                request_id=20,
+                groups=[
+                    {
+                        'group_uid': 'MS-20-501',
+                        'biz_type': 'steel_plate',
+                        'category_name': '妯℃灦',
+                        'split_status': 'pending_supplier_decision',
+                        'abnormal_flag': True,
+                        'abnormal_reason': 'supplier_candidate_missing',
+                        'abnormal_note': 'No supplier candidates available',
+                        'supplier_id': None,
+                        'supplier_name': None,
+                        'mold_id': None,
+                        'mold_no': 'M-20',
+                        'detail_count': 1,
+                        'total_quantity': 2,
+                        'total_amount': 0,
+                        'request_nos': ['PR20'],
+                        'details': [
+                            {
+                                'request_detail_id': 501,
+                                'remaining_quantity': 2,
+                                'supplier_id': None,
+                                'supplier_name': None,
+                                'receive_mode': 'company_warehouse',
+                            }
+                        ],
+                    }
+                ],
+                operator_id=7,
+            )
+
+        created_group = next(obj for obj in db.added if isinstance(obj, PurchaseRequestSplitGroup))
+        self.assertTrue(created_group.abnormal_flag)
+        self.assertEqual(created_group.abnormal_reason, 'supplier_candidate_missing')
+        self.assertEqual(created_group.abnormal_note, 'No supplier candidates available')
+        build_kwargs = build_flow.call_args.kwargs
+        self.assertTrue(build_kwargs['abnormal_flag'])
+        self.assertEqual(build_kwargs['abnormal_reason'], 'supplier_candidate_missing')
+        self.assertEqual(build_kwargs['abnormal_note'], 'No supplier candidates available')
+
     async def test_mark_group_ordered_persists_follow_up_stage_and_frozen_flag(self):
         db = SimpleNamespace(execute=AsyncMock())
 

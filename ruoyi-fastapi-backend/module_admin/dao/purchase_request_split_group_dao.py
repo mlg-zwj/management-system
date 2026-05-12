@@ -87,9 +87,9 @@ class PurchaseRequestSplitGroupDao:
                 has_delivery=False,
                 has_arrival=False,
                 has_inbound=False,
-                abnormal_flag=False,
-                abnormal_reason=None,
-                abnormal_note=None,
+                abnormal_flag=bool(group.get('abnormal_flag', False)),
+                abnormal_reason=group.get('abnormal_reason'),
+                abnormal_note=group.get('abnormal_note'),
                 frozen_flag=False,
             )
             db_group = PurchaseRequestSplitGroup(

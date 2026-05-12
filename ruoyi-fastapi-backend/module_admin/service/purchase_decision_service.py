@@ -117,6 +117,10 @@ class PurchaseDecisionService:
             pricing_remark=getattr(group, 'pricing_remark', None),
             group_status=cls._normalize_group_status(group),
             decision_status_label=cls._build_status_label(group),
+            current_stage_code=getattr(group, 'current_stage_code', None),
+            abnormal_flag=bool(getattr(group, 'abnormal_flag', False)),
+            abnormal_reason=getattr(group, 'abnormal_reason', None),
+            frozen_flag=bool(getattr(group, 'frozen_flag', False)),
             order_no=getattr(group, 'order_no', None),
             details=[
                 PurchaseDecisionDetailItemModel(
@@ -209,6 +213,9 @@ class PurchaseDecisionService:
         normalized_status = cls._normalize_group_status(group)
         if normalized_status != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
             raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')
+
+        if bool(getattr(group, 'abnormal_flag', False)):
+            raise ValueError('异常分组未处理完成，不能生成采购订单')
 
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(group.request_id))
         if not purchase_request:
