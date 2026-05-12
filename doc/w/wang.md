@@ -760,9 +760,40 @@
    - 调整设计上传结果组件和采购申请页，补充审批相关展示、入口衔接和部分状态文案，减少设计上传、设计订单、采购请购之间页面口径不一致的问题。
 4. 配套把兼容脚本、历史数据处理和测试一起补上，避免这轮改动只停在页面和接口层。
    - 新增采购审批流程回填脚本 `backfill_purchase_request_approval_workflow.py`，用于给历史请购单补齐审批流程实例。
-   - 补充采购审批、审批钩子、设计订单、设计上传解析/导入、采购请购和流程种子相关后端测试，以及设计订单页、采购审批页、采购申请页相关前端测试。
+   - 补充采购审批、审批钩子、设计订单、设计上传解析/导入、采购请购和流程种子相关后端测试，以及设计订单页、采购审批页、采购申请页相关前端测试
+   。
    - 同时输出了采购统一流程、审批前后端设计、遗留数据兼容和设计订单状态统一等多份方案文档，先把这一轮流程确定下来的边界、实现口径和后续兼容策略写清楚。
 
+# 2026-05-09 工作日志
+1. 先把采购统一流转内核正式落到当前系统里。
+   - 新增 `unified_procurement_flow_service` 和配套 SQL，把请购、拆单分组、采购决策、审批钩子之间的核心承接关系沉淀成正式实现，不再只停留在分支或临时方案里。
+   - 调整 `purchase_request`、`purchase_request_split_group`、`purchase_decision`、`design_order_service` 等相关 DAO/DO/VO/Service，把统一采购流里的关键字段、聚合查询和流程承接逻辑补齐。
+   - 配套补了统一流转、审批钩子、采购决策、拆单分组、设计订单等后端测试，先把这轮主线合并后的核心行为固定下来。
+2. 做 ProcureCrab 迁移第一阶段的基线清理，把前面铺开的采购基础能力先收敛稳。
+   - 清理 `inbound_allocation`、`material_batch`、`material_inbound_detail`、`purchase_request_split_group`、`purchase_request_supplier_candidate`、`purchase_request_supplier_decision`、`purchase_supplier_arrival_confirm` 等 DAO 里一批冗余或不再适用的兜底逻辑，减少后续迁移时继续带着旧包袱往前走。
+   - 新增 `purchase_status_registry`、`2026-05-09_procurement_inbound_baseline.sql` 和前端 `purchaseFlow.js`，把采购状态口径、入库基线结构和前端流程识别先统一起来。
+   - 同步补齐入库基线、状态注册表、采购决策页、采购申请页等相关测试，保证 phase1 的清理不是只改结构不验行为。
+3. 打通“入口到执行前半段”链路，把请购之后到下单前这段流程往可联调状态收口。
+   - 调整 `message_center_service`、`purchase_request_service`、`purchase_workbench_service` 和 `purchase_order_dao`，补齐消息中心、工作台、请购、审批、决策、采购订单之间的前半段推进能力。
+   - 前端联动改造消息中心、采购审批、采购申请、采购决策、拆单工作台、采购订单等页面，让用户从提醒、待办到分组、决策、下单前准备这一段能顺着主链路往下走。
+   - 配套补了阶段路线图、phase2 验收清单，以及消息中心、采购订单、拆单工作台等前后端测试，把“入口到执行前半段”这条链路先验一轮。
 
+# 2026-05-11 工作日志
+1. 打通采购执行后半段闭环，把采购订单之后到到货确认这段执行链路继续补完整。
+   - 重点调整 `purchase_order_service`、`purchase_arrival_confirm_service` 以及相关 VO，补齐采购订单执行侧所需的展示与流转字段，让后半段不再只停在建单完成。
+   - 前端同步联动 `purchase/order`、`purchase/arrivalConfirm`、`purchase/directDelivery` 页面，把采购订单、直送处理、到货确认之间的页面衔接补齐。
+   - 配套新增阶段 3 验收清单，以及采购订单服务、到货确认服务、执行闭环和页面路由相关测试，先把“执行后半段闭环”固定下来。
+2. 继续做异常与流程增强，把审批、工作台、设计变更等外围链路补强到能支撑后续联动。
+   - 调整 `purchase_approval_service`、`purchase_workbench_service`、`workflow_service`、`design_change_submit_service` 等服务，补审批联动、工作台增强和流程承接细节。
+   - 前端同步改造采购审批页、采购工作台、采购申请页、设计变更申请页、交期变更页，补齐阶段 4 所需的入口、跳转和状态展示增强。
+   - 新增 `test_user_admin_resolution.py`、阶段 4 deeplink 测试和采购工作台 phase4 测试，把异常承接、深链跳转和增强后的工作台行为一并验住。
+3. 推进拆单分组数据库迁移，把阶段内运行逻辑往正式结构收口。
+   - 调整 `purchase_request_split_group`、`purchase_request_supplier_candidate` 相关 DAO/DO/VO，以及 `purchase_workbench_service`、`purchase_decision_service`，补齐拆单分组迁移后所需的字段和查询承接。
+   - 新增 `2026-05-11_procurecrab_split_group_database_migration.sql`，并同步调整供应商规则导入脚本，把拆单分组、候选供应商和工作台展示的数据基础往正式数据库结构上落。
+   - 配套新增拆单分组迁移 SQL、采购决策服务、拆单分组 DAO、候选供应商 DAO、采购工作台等测试，保证这次迁移不是只改表不改行为。
+4. 落地拆单规则和钢料/五金价格主数据页，把采购主数据维护能力补齐到前后台可用。
+   - 后端新增 `procure_price_controller`、`procure_price_service`、`procure_price_dao`、`procure_price_do`、`procure_price_vo`，把钢料价格、五金价格和相关主数据维护能力正式建起来。
+   - 脚本侧补了 `import_procurecrab_hardware_prices.py`、`import_procurecrab_suppliers.py`，并继续调整 `import_procurecrab_supplier_rules.py`，把 ProcureCrab 里的价格、供应商和拆单规则数据往主系统导入。
+   - 前端新增钢料价格页、五金价格页、供应商页、拆单规则页，以及价格审批、价格对比、价格异常等采购页面接口和视图；同时配套 `2026-05-11_procurecrab_master_price_pages.sql` 和主数据页面测试，把这轮页面和数据一起落地。
 
 

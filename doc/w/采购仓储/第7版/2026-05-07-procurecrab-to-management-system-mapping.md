@@ -2,6 +2,8 @@
 
 **日期**：2026-05-07
 
+> 口径说明：本文是 ProcureCrab 到 `management-system` 的对象和能力映射说明，用于识别承接对象和迁移范围。第7版后续开发、验收和状态推进，以 `2026-05-08-procurecrab-unified-procurement-process-design.md` 的 9 节点统一主流程，以及 `2026-05-11-procurecrab-split-group-database-migration-design.md` 的拆单分组口径为准。本文中的 ProcureCrab 原始流程节点仅作为能力映射参考，不再作为最终状态机。
+
 ## 1. 文档目的
 
 本文用于把 `procurecrab` 中已经验证过的采购业务对象、流程节点、规则来源和模块职责，映射到 `management-system` 的现有对象与目标对象上。
@@ -17,8 +19,9 @@
 
 本文默认前提是：
 
-- `procurecrab` 是采购业务逻辑标准答案
+- `procurecrab` 是采购业务能力和执行行为的重要参考
 - 字段和模块映射不是谁先有表就听谁的，而是主系统如何承接 `procurecrab` 的业务语义
+- 最终流程节点、拆单前置条件、五金缺价重跑和拒单转单规则，以第7版统一主流程和拆单分组方案为准
 
 ### 2.1 主系统内重建，不照搬表名
 

@@ -29,6 +29,11 @@ ProcureCrab 的实际口径相反：先按关键字和业务能力生成执行�
 - 不在本阶段替换现有采购申请主表和明细表。
 - 不在本阶段清理旧供应商候选逻辑。
 
+补充说明：
+
+- 钢料和五金共用拆单分组主对象与主流程节点。
+- 但钢料定价、五金比价、五金缺价询价属于两套不同策略，数据结构应允许按 `biz_type` 扩展。
+
 ## 3. ProcureCrab 表语义映射
 
 | ProcureCrab 表 | 作用 | management-system 承接方式 |
@@ -254,7 +259,7 @@ CREATE INDEX IF NOT EXISTS idx_purchase_supplier_capability_biz_status
 
 ### 6.1 `purchase_supplier_price_record`
 
-用于承接 ProcureCrab 的 `pc_price_records`，支持“有价格直接定商，无价格进入询价”。
+用于承接 ProcureCrab 的 `pc_price_records`。有价格时可跳过询价，但仍需按品类定商规则完成供应商确认；无价格时进入询价或价格维护。
 
 ```sql
 CREATE TABLE IF NOT EXISTS public.purchase_supplier_price_record (
@@ -292,6 +297,53 @@ CREATE INDEX IF NOT EXISTS idx_purchase_supplier_price_record_partner
 - `purchase_inquiry_quote`
 
 本阶段不展开。
+
+### 6.3 钢料与五金价格策略口径
+
+虽然价格库都可承接到统一采购域，但建议业务语义保持分流：
+
+- 钢料价格表：以材质、规格和重量单价为核心，可保留供应商编码和供应商名称作为价格来源信息，但不作为当前钢料自动定商的主依据。
+- 五金价格表：以零件名称、规格、品牌、单位、供应商和审批状态为核心。
+
+拆单和定价时应按以下口径执行：
+
+- 钢料：先按关键字拆分，再按规则候选供应商、区域、优先级和质量生成供应商顺位，最后按重量价格计算明细金额和分组金额。
+- 钢料重量价格只负责定价，不负责默认供应商排序；不得因为某条钢料价格记录供应商编码为空或价格最低，绕过拆单规则候选供应商池。
+- 五金：先按关键字拆分，再对每个零件独立比价，优先选择最低价供应商。
+- 五金分组结果应建立在零件级比价结果之上，而不是先整组定一个统一价格。
+
+### 6.4 五金缺价后的询价闭环口径
+
+五金如果存在没有价格的零件，建议按以下顺序推进：
+
+1. 先按关键字拆分出候选零件集合。
+2. 识别缺少有效价格的五金零件。
+3. 对该零件向所有符合条件的供应商发起询价。
+4. 收集报价后，将报价结果写入五金价格表。
+5. 报价写入后的价格记录进入审核流程。
+6. 审核通过后，再对未定商、未下单的五金待决策集合重新执行一次五金拆单分组逻辑。
+7. 重跑时重新进行零件级比价，并以最新有效价格为准形成分组和定商建议。
+
+这里要特别避免两种错误实现：
+
+- 询价回来后只改价格表，不重跑五金拆单分组。
+- 已进入供应商确认、下单或接单的分组，因为价格变化被整体重算。
+
+更合理的做法是把“询价审核通过”视为五金价格决策输入变化，只触发未冻结部分的五金分组重算。已定商、已下单、已接单的物料保持冻结。
+
+### 6.5 供应商拒单后的转单口径
+
+供应商拒单不是五金缺价重跑。拒单发生时，价格输入通常已经完成，问题是已选供应商无法继续履约。
+
+建议按以下顺序处理：
+
+1. 将拒单涉及的物料标记为待转单，进入剩余待决策池。
+2. 保留原执行分组历史，记录拒单供应商、拒单物料、拒单原因和处理结果。
+3. 已被其它供应商确认、已下单、已接单的同模具物料保持冻结。
+4. 如果原候选池中存在可用备选供应商，优先按备选顺序转单。
+5. 如果没有可用备选供应商，再对拒单剩余物料局部重新比价、询价或生成补充分组。
+
+拒单后的默认动作是局部转单，不是整模重分，也不是整组重分。只有拒单剩余物料无法直接转给备选供应商时，才进入局部重算。
 
 ## 7. 数据迁移策略
 
@@ -354,12 +406,18 @@ ruoyi-fastapi-backend/scripts/import_procurecrab_supplier_rules.py
 
 1. 拆单入口取消 `supplier_id` 前置条件。
 2. 加入规则匹配器，读取 `purchase_request_supplier_match_rule`。
-3. 拆单确认写入 `purchase_request_split_group` 和 `purchase_request_split_group_detail`。
-4. 拆单完成后进入 `pending_supplier_decision`。
-5. 供应商决策读取 `purchase_request_group_supplier_candidate`。
-6. 候选生成器按 `category_name -> match_rule -> partner_id` 生成组级候选。
-7. 能力排序器结合 `purchase_supplier_capability` 打分。
-8. 最终定商写回 split group，并同步必要的明细供应商快照。
+3. 按 `biz_type` 路由到钢料或五金拆单策略。
+4. 钢料拆单确认后，先按 `category_name -> match_rule -> partner_id` 生成组级候选供应商，再按区域、优先级和质量排序写入 `purchase_request_group_supplier_candidate`。
+5. 钢料命中有效重量价后，按重量和重量单价计算明细金额、分组金额，并写入 `purchase_request_split_group` 和 `purchase_request_split_group_detail`。价格来源中的供应商编码只做快照或扩展信息，不改变候选供应商顺位。
+6. 五金拆单先生成零件级比价上下文，再汇总写入 `purchase_request_split_group` 和 `purchase_request_split_group_detail`。
+7. 拆单完成后进入 `pending_supplier_decision`。
+8. 供应商决策读取 `purchase_request_group_supplier_candidate`。
+9. 候选生成器按 `category_name -> match_rule -> partner_id` 生成组级候选。
+10. 能力排序器结合 `purchase_supplier_capability` 打分。
+11. 最终定商写回 split group，并同步必要的明细供应商快照。
+12. 二期接入五金缺价询价，报价回写五金价格表并进入审核。
+13. 二期在五金价格审核通过后，只触发未定商、未下单集合的五金拆单重跑。
+14. 二期接入供应商拒单转单，优先使用原候选池备选供应商，必要时再对剩余物料局部重算。
 
 ## 9. 最小可交付范围
 
@@ -377,6 +435,13 @@ ruoyi-fastapi-backend/scripts/import_procurecrab_supplier_rules.py
 - 供应商聊天和超时拒单。
 - 历史订单完整回填。
 
+如果后续进入二期，建议优先做：
+
+- 五金缺价询价回写五金价格表。
+- 价格审核通过后触发未定商、未下单集合的五金拆单重跑。
+- 供应商拒单后的待转单池、备选供应商转单和局部重算。
+- 钢料重量价和五金零件价的分策略决策服务。
+
 ## 10. 风险和约束
 
 ### 10.1 供应商字段不能再作为拆单前置条件
@@ -390,6 +455,8 @@ ruoyi-fastapi-backend/scripts/import_procurecrab_supplier_rules.py
 ### 10.3 分组键必须稳定
 
 `group_uid` 后续会被供应商决策、下单、发货、收货引用。确认分组后不应随便重算。
+
+五金缺价重跑只允许作用于尚未最终定商、尚未下单的待决策集合。供应商拒单后的处理也不重算已冻结分组，而是将拒单剩余物料转入待转单池，优先切换备选供应商，必要时生成补充分组。
 
 ### 10.4 不要把明细候选误当成组级候选
 

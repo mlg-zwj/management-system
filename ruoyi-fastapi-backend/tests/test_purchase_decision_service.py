@@ -169,6 +169,47 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.candidates[0].partner_name, '供应商A')
         self.assertEqual(result.candidates[0].match_reason, '命中规则#31')
 
+    async def test_get_group_detail_exposes_abnormal_status_fields(self):
+        db = SimpleNamespace()
+        group = SimpleNamespace(
+            id=6,
+            group_no='PG20260512001',
+            request_id=101,
+            request_no='PR101',
+            supplier_id=None,
+            supplier_name=None,
+            mold_no='M-101',
+            receive_mode='company_warehouse',
+            detail_count=1,
+            total_quantity=2,
+            total_amount=0,
+            group_status='pending_supplier_confirm',
+            current_stage_code='supplier_decision',
+            abnormal_flag=True,
+            abnormal_reason='supplier_candidate_missing',
+            frozen_flag=False,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 6)
+
+        self.assertTrue(result.abnormal_flag)
+        self.assertEqual(result.abnormal_reason, 'supplier_candidate_missing')
+        self.assertEqual(result.current_stage_code, 'supplier_decision')
+
     async def test_confirm_group_decision_advances_group_to_place_order(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         group = SimpleNamespace(
@@ -318,6 +359,55 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 await PurchaseDecisionService.create_purchase_order_from_group_services(
                     SimpleNamespace(),
                     group_id=19,
+                    operator_id=7,
+                    operator_name='tester',
+                )
+
+        list_group_details.assert_not_awaited()
+        create_orders.assert_not_awaited()
+
+    async def test_create_purchase_order_from_group_rejects_abnormal_group(self):
+        group = SimpleNamespace(
+            id=20,
+            request_id=49,
+            request_no='PR202605120001',
+            supplier_id=9,
+            supplier_name='渚涘簲鍟咥',
+            mold_id=3,
+            mold_no='M-02',
+            receive_mode='company_warehouse',
+            total_quantity=10,
+            total_amount=100,
+            delivery_date=datetime(2026, 5, 1, 8, 0, 0),
+            final_confirmed_price=1234.5,
+            pricing_remark='price missing',
+            group_status='decision_confirmed',
+            abnormal_flag=True,
+            abnormal_reason='steel_price_missing',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=SimpleNamespace(id=49, request_no='PR202605120001')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(),
+            ) as list_group_details,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(),
+            ) as create_orders,
+        ):
+            with self.assertRaisesRegex(ValueError, '异常'):
+                await PurchaseDecisionService.create_purchase_order_from_group_services(
+                    SimpleNamespace(),
+                    group_id=20,
                     operator_id=7,
                     operator_name='tester',
                 )
