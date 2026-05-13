@@ -14,4 +14,10 @@ assert.match(pageSource, /route\.query\.groupId/, "purchase decision page should
 assert.match(pageSource, /openDecisionDrawer\(matched\)/, "purchase decision page should auto-open matched decision group");
 assert.match(pageSource, /router\.replace/, "purchase decision page should clear deep-link query after auto-open");
 assert.match(pageSource, /delete nextQuery\.groupId/, "purchase decision page should remove groupId after auto-open");
+assert.match(pageSource, /v-model="form\.supplierId"/, "purchase decision page should allow confirming supplier");
+assert.match(pageSource, /candidate\.partnerId/, "purchase decision page should use group candidate suppliers as options");
+assert.match(pageSource, /请先补齐供应商/, "purchase decision page should require supplier before confirming");
+assert.match(pageSource, /decisionActionText/, "purchase decision page should use dynamic action text");
+assert.match(pageSource, /isDecisionConfirmed\(row\.groupStatus\) \?/, "confirmed decision rows should be view-only actions");
 assert.doesNotMatch(pageSource, /groupStatus !== 'decision_confirmed'/, "purchase decision page should not hardcode decision_confirmed checks");
+assert.doesNotMatch(pageSource, /沿用拆单组供应商/, "purchase decision page should not say supplier is inherited only");

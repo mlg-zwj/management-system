@@ -36,8 +36,8 @@
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="240">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDecisionDrawer(row)">决策处理</el-button>
-            <el-button link type="primary" :disabled="!isDecisionConfirmed(row.groupStatus)" @click="createOrder(row)">
+            <el-button link type="primary" @click="openDecisionDrawer(row)">{{ decisionActionText(row) }}</el-button>
+            <el-button link type="primary" :disabled="!canCreateOrder(row)" @click="createOrder(row)">
               生成采购订单
             </el-button>
           </template>
@@ -91,7 +91,14 @@
             <div class="drawer-section__title">采购决策</div>
             <el-form :model="form" label-width="100px" class="decision-form">
               <el-form-item label="供应商确认">
-                <el-alert type="info" :closable="false" show-icon title="首版沿用拆单组供应商，不在这里跨组改选。" />
+                <el-select v-model="form.supplierId" placeholder="请选择候选供应商" style="width: 100%;">
+                  <el-option
+                    v-for="candidate in detail.candidates"
+                    :key="candidate.partnerId"
+                    :label="candidate.partnerName"
+                    :value="candidate.partnerId"
+                  />
+                </el-select>
               </el-form-item>
               <el-form-item label="交付区域">
                 <el-input v-model="form.deliveryRegion" placeholder="请输入交付区域" />
@@ -151,8 +158,8 @@
           </section>
 
           <section class="drawer-actions">
-            <el-button type="primary" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
-            <el-button :disabled="!isDecisionConfirmed(detail.groupStatus)" :loading="creatingOrder" @click="createOrder(detail)">
+            <el-button type="primary" :disabled="isDecisionConfirmed(detail.groupStatus)" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
+            <el-button :disabled="!canCreateOrder(detail)" :loading="creatingOrder" @click="createOrder(detail)">
               生成采购订单
             </el-button>
           </section>
@@ -190,6 +197,7 @@ const form = ref(createEmptyForm());
 
 function createEmptyForm() {
   return {
+    supplierId: undefined,
     deliveryRegion: "",
     deliveryDate: "",
     pricingMode: "",
@@ -268,6 +276,14 @@ function decisionTagType(status) {
   return decisionGroupTagType(status);
 }
 
+function canCreateOrder(row = {}) {
+  return isDecisionConfirmed(row.groupStatus) && !row.orderNo;
+}
+
+function decisionActionText(row = {}) {
+  return isDecisionConfirmed(row.groupStatus) ? "查看决策" : "决策处理";
+}
+
 function receiveModeLabel(receiveMode) {
   return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
 }
@@ -316,6 +332,7 @@ async function openDecisionDrawer(row) {
     const response = await getPurchaseDecisionDetail(row.groupId);
     detail.value = normalizeDetail(response.data || response || {});
     form.value = {
+      supplierId: detail.value.supplierId,
       deliveryRegion: detail.value.deliveryRegion || "",
       deliveryDate: detail.value.deliveryDate || "",
       pricingMode: detail.value.pricingMode || "",
@@ -335,8 +352,8 @@ async function submitDecision() {
   if (!detail.value) {
     return;
   }
-  if (!form.value.deliveryRegion || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
-    ElMessage.warning("请先补齐交付区域、交付时间、定价方式和最终价格");
+  if (!form.value.supplierId || !form.value.deliveryRegion || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
+    ElMessage.warning("请先补齐供应商、交付区域、交付时间、定价方式和最终价格");
     return;
   }
   confirming.value = true;

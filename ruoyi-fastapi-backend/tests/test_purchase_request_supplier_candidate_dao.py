@@ -107,6 +107,13 @@ class PurchaseRequestSupplierCandidateDaoTestCase(unittest.IsolatedAsyncioTestCa
         self.assertIsInstance(db.added[0], PurchaseRequestGroupSupplierCandidate)
         db.flush.assert_awaited_once()
 
+    async def test_mark_group_candidate_selected_updates_group_pool_statuses(self):
+        db = _FakeDb()
+
+        await PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, 500, 9)
+
+        self.assertEqual(db.execute.await_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

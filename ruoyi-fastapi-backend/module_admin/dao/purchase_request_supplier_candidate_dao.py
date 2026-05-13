@@ -107,6 +107,22 @@ class PurchaseRequestSupplierCandidateDao:
         return db_obj
 
     @classmethod
+    async def mark_group_candidate_selected(cls, db: AsyncSession, split_group_id: int, partner_id: int) -> None:
+        await db.execute(
+            update(PurchaseRequestGroupSupplierCandidate)
+            .where(PurchaseRequestGroupSupplierCandidate.split_group_id == int(split_group_id))
+            .values(status='pending')
+        )
+        await db.execute(
+            update(PurchaseRequestGroupSupplierCandidate)
+            .where(
+                PurchaseRequestGroupSupplierCandidate.split_group_id == int(split_group_id),
+                PurchaseRequestGroupSupplierCandidate.partner_id == int(partner_id),
+            )
+            .values(status='selected')
+        )
+
+    @classmethod
     async def list_rules(
         cls, db: AsyncSession, material_category: str | None, material_id: int | None
     ) -> list[PurchaseRequestSupplierMatchRule]:

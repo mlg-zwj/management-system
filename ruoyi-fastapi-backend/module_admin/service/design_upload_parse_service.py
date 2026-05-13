@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
+from module_admin.entity.do.material_density_do import MaterialDensity
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.vo.design_upload_vo import DesignUploadParseResultModel
@@ -116,7 +117,8 @@ class DesignUploadParseService:
 
         try:
             content = await file.read()
-            payload = cls._build_preview_payload(file_name, content, sheet_type)
+            density_map = await cls._load_steel_density_map(db) if sheet_type == "steel" else {}
+            payload = cls._build_preview_payload(file_name, content, sheet_type, density_map=density_map)
             preview_rows = payload["rows"]
             technical_requirements = payload.get("technical_requirements", [])
             tech_requirements = payload.get("tech_requirements")
@@ -244,9 +246,16 @@ class DesignUploadParseService:
         return None
 
     @classmethod
-    def _build_preview_payload(cls, file_name: str, content: bytes, sheet_type: str) -> dict:
+    def _build_preview_payload(
+        cls,
+        file_name: str,
+        content: bytes,
+        sheet_type: str,
+        *,
+        density_map: dict[str, float] | None = None,
+    ) -> dict:
         if sheet_type == "steel":
-            return cls._build_steel_preview_payload(file_name, content)
+            return cls._build_steel_preview_payload(file_name, content, density_map=density_map)
         return cls._build_hardware_preview_payload(file_name, content)
 
     @classmethod
@@ -309,7 +318,13 @@ class DesignUploadParseService:
         return pd.read_excel(io.BytesIO(content), header=header_index)
 
     @classmethod
-    def _build_steel_preview_payload(cls, file_name: str, content: bytes) -> dict:
+    def _build_steel_preview_payload(
+        cls,
+        file_name: str,
+        content: bytes,
+        *,
+        density_map: dict[str, float] | None = None,
+    ) -> dict:
         rows = cls._read_rows(file_name, content)
         if not rows:
             return {"mold_code": None, "rows": [], "warnings": [], "technical_requirements": []}
@@ -322,7 +337,7 @@ class DesignUploadParseService:
         if header_index is not None:
             parsed_rows = cls._parse_steel_rows_by_header(rows, header_index, column_map)
             if parsed_rows:
-                cleaned_rows, clean_report = cls._clean_steel_rows(parsed_rows)
+                cleaned_rows, clean_report = cls._clean_steel_rows(parsed_rows, density_map=density_map)
                 cls._attach_technical_requirements(cleaned_rows, tech_requirements)
                 return {
                     "mold_code": mold_code,
@@ -332,7 +347,10 @@ class DesignUploadParseService:
                     "tech_requirements": tech_requirements,
                 }
 
-        cleaned_rows, clean_report = cls._clean_steel_rows(cls._parse_steel_rows_legacy(rows))
+        cleaned_rows, clean_report = cls._clean_steel_rows(
+            cls._parse_steel_rows_legacy(rows),
+            density_map=density_map,
+        )
         cls._attach_technical_requirements(cleaned_rows, tech_requirements)
         return {
             "mold_code": mold_code,
@@ -667,34 +685,87 @@ class DesignUploadParseService:
         return "是" if "时效" in str(remark or "") else "否"
 
     @classmethod
-    def _match_density(cls, material_mark: str) -> float:
-        normalized = str(material_mark or "").upper().replace(" ", "")
-        if any(keyword in normalized for keyword in ("CR12", "SKD", "DC53", "D2")):
-            return 7.7
+    async def _load_steel_density_map(cls, db) -> dict[str, float]:
+        if db is None or not hasattr(db, "execute"):
+            return {}
+        try:
+            result = await db.execute(
+                select(MaterialDensity.material_mark, MaterialDensity.density).where(
+                    MaterialDensity.density.is_not(None),
+                )
+            )
+            rows = result.all()
+        except Exception:
+            return {}
+
+        density_map: dict[str, float] = {}
+        for row in rows:
+            name = getattr(row, "material_mark", None)
+            density = getattr(row, "density", None)
+            if name is None and isinstance(row, (tuple, list)) and len(row) >= 2:
+                name, density = row[0], row[1]
+            key = cls._normalize_density_key(name)
+            if not key:
+                continue
+            try:
+                density_map[key] = float(density)
+            except (TypeError, ValueError):
+                continue
+        return density_map
+
+    @classmethod
+    def _normalize_density_key(cls, value: str | None) -> str:
+        return cls._normalize_text(str(value or "")).upper().replace(" ", "")
+
+    @classmethod
+    def _match_density(cls, material_mark: str, density_map: dict[str, float] | None = None) -> float:
+        normalized = cls._normalize_density_key(material_mark)
+        if not normalized:
+            return 7.85
+        normalized_map = {cls._normalize_density_key(key): value for key, value in (density_map or {}).items()}
+        if normalized in normalized_map:
+            return normalized_map[normalized]
+        for name, density in normalized_map.items():
+            if name and (name in normalized or normalized in name):
+                return density
         return 7.85
 
     @classmethod
-    def _calculate_steel_weight_kg(cls, material_mark: str, specification: str, quantity: float | None) -> float | None:
+    def _calculate_steel_weight_kg(
+        cls,
+        material_mark: str,
+        specification: str,
+        quantity: float | None,
+        *,
+        density: float | None = None,
+        density_map: dict[str, float] | None = None,
+    ) -> float | None:
         spec_text = str(specification or "").upper().replace(" ", "")
         qty_value = quantity or 1
-        density = cls._match_density(material_mark)
+        density_value = float(density) if density is not None else cls._match_density(material_mark, density_map)
         try:
             if "Φ" in spec_text or "∅" in spec_text:
                 cleaned = spec_text.replace("Φ", "").replace("∅", "")
                 parts = re.split(r"[*X×]", cleaned)
                 parts = [float(item.replace("L", "").replace("W", "").replace("T", "")) for item in parts if item]
+                if len(parts) >= 3:
+                    diameter = parts[0]
+                    inner_diameter = parts[1]
+                    length_value = parts[2]
+                    volume = 3.141592653589793 * ((diameter / 2) ** 2 - (inner_diameter / 2) ** 2) * length_value
+                    return round(volume * density_value / 1_000_000 * qty_value, 2)
                 if len(parts) >= 2:
                     diameter = parts[0]
                     length_value = parts[-1]
-                    volume = 3.1415926 * ((diameter / 2) ** 2) * length_value
-                    return round(volume * density / 1_000_000 * qty_value, 2)
+                    volume = 3.141592653589793 * ((diameter / 2) ** 2) * length_value
+                    return round(volume * density_value / 1_000_000 * qty_value, 2)
             match = re.match(r"(\d+\.?\d*)L?\*(\d+\.?\d*)W?\*(\d+\.?\d*)T?", spec_text)
             if match:
                 length_value = float(match.group(1))
                 width_value = float(match.group(2))
                 thick_value = float(match.group(3))
                 volume = length_value * width_value * thick_value
-                return round(volume * density / 1_000_000 * qty_value, 2)
+                return round(volume * density_value / 1_000_000 * qty_value, 2)
         except (TypeError, ValueError):
             return None
         return None
@@ -735,7 +806,12 @@ class DesignUploadParseService:
         return material_map.get(normalized, cls._normalize_text(material_mark))
 
     @classmethod
-    def _clean_steel_rows(cls, rows: list[dict]) -> tuple[list[dict], list[str]]:
+    def _clean_steel_rows(
+        cls,
+        rows: list[dict],
+        *,
+        density_map: dict[str, float] | None = None,
+    ) -> tuple[list[dict], list[str]]:
         cleaned_rows: list[dict] = []
         clean_report: list[str] = []
         seen_keys: set[tuple[str, str, str, str]] = set()
@@ -756,7 +832,12 @@ class DesignUploadParseService:
             row["material_type"] = cls._detect_steel_material_type(spec_raw)
             row["brand"] = cls._detect_steel_brand(material_mark)
             row["post_treatment"] = cls._detect_post_treatment(remark)
-            row["weight"] = cls._calculate_steel_weight_kg(material_mark, spec_raw, row.get("qty"))
+            row["weight"] = cls._calculate_steel_weight_kg(
+                material_mark,
+                spec_raw,
+                row.get("qty"),
+                density_map=density_map,
+            )
 
             dedup_key = (item_code_full, item_name, material_mark, spec_raw)
             if all(dedup_key):

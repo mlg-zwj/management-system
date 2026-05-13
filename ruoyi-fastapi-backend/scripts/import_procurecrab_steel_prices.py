@@ -181,9 +181,25 @@ def _truncate_text(value: Any, max_length: int) -> str | None:
     return text[:max_length]
 
 
+def _is_procurecrab_category_code(value: str) -> bool:
+    parts = value.split('-')
+    if len(parts) < 2 or not all(part.isdigit() for part in parts):
+        return False
+    return all(int(part) == 0 for part in parts[:-1])
+
+
+def _normalize_steel_specification(value: Any) -> str | None:
+    text = _truncate_text(value, 200)
+    if not text:
+        return None
+    if _is_procurecrab_category_code(text):
+        return None
+    return text
+
+
 def map_steel_price(row: dict[str, Any], operator_id: int = DEFAULT_OPERATOR_ID) -> dict[str, Any]:
     material_mark = _truncate_text(row.get('description'), 100)
-    specification = _truncate_text(row.get('item_category'), 200)
+    specification = _normalize_steel_specification(row.get('item_category'))
     supplier_code = _truncate_text(row.get('sup_code'), 50)
     supplier_name = _truncate_text(row.get('sup_name'), 200)
     remark_parts = []

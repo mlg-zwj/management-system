@@ -259,6 +259,72 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.tech_requirements["tolerance_table"][0]["length_tol"], "+0.3/+0.6")
         self.assertEqual(result.preview_rows[0]["tech_requirements"]["requirements"][0], "1. flatness <= 0.2")
 
+    async def test_build_parse_result_uses_density_master_for_steel_weight(self):
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.append(["序号", "编码", "名称", "材质", "规格", "数量"])
+        worksheet.append([1, "U1-01", "Upper Plate", "SKH-51", "100L*100W*10T", 1])
+
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        upload_file = DummyUploadFile("M260013-P3--20260122-material.xlsx", buffer.getvalue())
+
+        with (
+            patch.object(
+                DesignUploadParseService,
+                "_load_steel_density_map",
+                AsyncMock(return_value={"SKH-51": 8.25}),
+            ),
+            patch.object(
+                DesignUploadParseService,
+                "_get_existing_purchase_context",
+                AsyncMock(return_value={"hasExistingPurchaseContext": False, "existingOrders": None}),
+            ),
+        ):
+            result = await DesignUploadParseService.build_parse_result(
+                db=object(),
+                file=upload_file,
+                sheet_type="steel",
+                user_id=1,
+            )
+
+        self.assertEqual(result.preview_rows[0]["weight"], 0.82)
+
+    def test_calculate_steel_weight_kg_matches_procurecrab_round_and_ring_formulas(self):
+        round_weight = DesignUploadParseService._calculate_steel_weight_kg("45#", "Φ10*100", 2, density=7.85)
+        ring_weight = DesignUploadParseService._calculate_steel_weight_kg("45#", "Φ20*10*100", 1, density=7.85)
+
+        self.assertEqual(round_weight, 0.12)
+        self.assertEqual(ring_weight, 0.18)
+
+    async def test_load_steel_density_map_reads_material_density_table(self):
+        class _FakeResult:
+            def all(self):
+                return [
+                    ("SKH-51", 8.25),
+                    ("45#", 7.85),
+                ]
+
+        class _FakeDb:
+            async def execute(self, query):
+                query_text = str(query)
+                if "material_density" not in query_text:
+                    raise AssertionError(query_text)
+                return _FakeResult()
+
+        density_map = await DesignUploadParseService._load_steel_density_map(_FakeDb())
+
+        self.assertEqual(density_map["SKH-51"], 8.25)
+        self.assertEqual(density_map["45#"], 7.85)
+
+    def test_match_density_falls_back_to_default_when_authority_table_has_no_match(self):
+        density = DesignUploadParseService._match_density("UNKNOWN-MARK", {"SKH-51": 8.25})
+        self.assertEqual(density, 7.85)
+
+    def test_calculate_steel_weight_kg_keeps_quantity_in_total_weight(self):
+        weight = DesignUploadParseService._calculate_steel_weight_kg("45#", "100L*50W*10T", 3, density=7.85)
+        self.assertEqual(weight, 1.18)
+
     async def test_build_parse_result_includes_existing_orders_summary(self):
         upload_file = DummyUploadFile(
             "M250230-P1-hardware.csv",
