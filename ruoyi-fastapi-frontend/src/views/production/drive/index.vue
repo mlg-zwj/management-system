@@ -407,7 +407,7 @@ function treeNodeProgress(node = {}) {
 
 function hasReadinessShortage(node = {}) {
   if (
-    node.materialStatus === 'shortage' ||
+    ['shortage', 'missing_bom', 'partial', 'blocked'].includes(node.materialStatus) ||
     node.ncProgramStatus === 'missing_program' ||
     node.partCompleteStatus === 'shortage'
   ) {
@@ -592,16 +592,39 @@ function cleanupReadinessText(value) {
     .trim()
 }
 
+function collectNcFaces(text = '', target, pattern) {
+  let match = pattern.exec(text)
+  while (match) {
+    target.add(match[1])
+    match = pattern.exec(text)
+  }
+}
+
+function collectNcFacesFromGroup(text = '', target, pattern) {
+  let match = pattern.exec(text)
+  while (match) {
+    String(match[1] || '')
+      .split(/[,，、\s]+/)
+      .map((item) => item.trim().replace(/面$/, ''))
+      .filter((item) => /^[A-F]$/.test(item))
+      .forEach((face) => target.add(face))
+    match = pattern.exec(text)
+  }
+}
+
 function buildNcFaceSummary(info = {}) {
-  const source = [...parseMissingNameList(info.ncProgramMissingNames)]
-  if (info.ncProgramCheckMessage) source.push(String(info.ncProgramCheckMessage))
-  const faces = Array.from(new Set(source.join('、').toUpperCase().match(/[A-F](?=\s*面)/g) || [])).sort()
-  if (!faces.length) return ''
-  const allFaces = ['A', 'B', 'C', 'D', 'E', 'F']
-  const readyFaces = allFaces.filter((face) => !faces.includes(face))
-  const missingText = `${faces.join('')}面`
-  if (!readyFaces.length) return `缺${missingText}`
-  return `${readyFaces.join('')}面齐套，缺${missingText}`
+  const missingNameText = parseMissingNameList(info.ncProgramMissingNames).join('、').toUpperCase()
+  const messageText = String(info.ncProgramCheckMessage || '').toUpperCase()
+  const missingFaces = new Set()
+  const readyFaces = new Set()
+  collectNcFaces(missingNameText, missingFaces, /(?:^|[^A-Z0-9])([A-F])(?=\d{3,4}(?:-|$))/g)
+  collectNcFaces(messageText, missingFaces, /([A-F])(?=\s*面\s*(?:不齐套|缺失|缺少))/g)
+  collectNcFaces(messageText, readyFaces, /([A-F])(?=\s*面\s*齐套)/g)
+  collectNcFacesFromGroup(messageText, readyFaces, /已匹配[（(]([A-F,，、\s面]+)[）)]/g)
+  collectNcFacesFromGroup(messageText, missingFaces, /缺(?:失|少)[（(]([A-F,，、\s面]+)[）)]/g)
+  const faces = Array.from(new Set([...readyFaces, ...missingFaces])).sort()
+  if (!faces.length) return info.ncProgramStatus === 'missing_program' ? 'NC不齐套' : ''
+  return faces.map((face) => `${face}面${missingFaces.has(face) ? '不齐套' : '齐套'}`).join('，')
 }
 
 function formatNcReadinessText(info = {}) {
@@ -611,23 +634,33 @@ function formatNcReadinessText(info = {}) {
   if (status === 'missing_program') {
     const faceSummary = buildNcFaceSummary(info)
     if (faceSummary) return faceSummary
-    const missingNames = parseMissingNameList(info.ncProgramMissingNames)
-    if (missingNames.length) return `缺${missingNames.join('、')}`
-    return cleanupReadinessText(info.ncProgramCheckMessage || label) || '缺NC程序'
+    return cleanupReadinessText(info.ncProgramCheckMessage || label) || 'NC不齐套'
   }
   return cleanupReadinessText(label) || '--'
 }
 
 function formatMaterialReadinessText(info = {}, nodeType = '') {
+  if (info.materialStatusLabel) return info.materialStatusLabel
   const status = info.materialStatus
   if (status === 'ready') return '齐套'
-  if (status !== 'shortage') return info.materialStatusLabel || materialStatusLabel(status) || '--'
+  if (status !== 'shortage') {
+    if (nodeType === 'part' && Number(info.bomCount || 0) <= 0) return '未配置BOM'
+    return info.materialStatusLabel || materialStatusLabel(status) || '未确认'
+  }
   if (nodeType === 'part') {
     const shortageCount = Number(info.shortageItemCount || 0)
     const shortageQuantity = formatQuantity(info.totalShortageQuantity || 0)
     return shortageCount > 0 ? `缺失 ${shortageCount} 项 / 缺口 ${shortageQuantity}` : '缺料'
   }
   return info.materialStatusLabel || '缺料'
+}
+
+function materialBadgeStatus(info = {}, nodeType = '') {
+  if (['shortage', 'partial', 'blocked'].includes(info.materialStatus)) return 'shortage'
+  if (info.materialStatus === 'ready') return 'ready'
+  if (info.materialStatus === 'missing_bom') return 'unknown'
+  if (nodeType === 'part' && Number(info.bomCount || 0) <= 0) return 'unknown'
+  return 'unknown'
 }
 
 function partReadinessStatusLabel(status) {
@@ -666,12 +699,12 @@ const driveReadinessTags = computed(() => {
       status: ncBadgeStatus(nodeInfo.value.ncProgramStatus)
     })
   }
-  if (['part', 'mold'].includes(detail.value.nodeType) && nodeInfo.value.materialStatus) {
+  if (['part', 'mold'].includes(detail.value.nodeType)) {
     tags.push({
       key: 'material',
       label: '物料状态',
       value: formatMaterialReadinessText(nodeInfo.value, detail.value.nodeType),
-      status: nodeInfo.value.materialStatus === 'shortage' ? 'shortage' : 'ready'
+      status: materialBadgeStatus(nodeInfo.value, detail.value.nodeType)
     })
   }
   if (detail.value.nodeType === 'mold' && nodeInfo.value.partCompleteStatus) {
@@ -1243,13 +1276,14 @@ button {
 }
 
 .summary-readiness-tag {
-  padding: 4px 8px;
+  max-width: 100%;
+  padding: 5px 10px;
   border: 1px solid #dbe5f2;
-  border-radius: 999px;
+  border-radius: 10px;
   background: #f8fbff;
   color: #476585;
   font-size: 12px;
-  line-height: 1;
+  line-height: 1.6;
 }
 
 .summary-readiness-tag.is-ready {
