@@ -78,6 +78,7 @@ class ImportProcurecrabSteelPricesTestCase(unittest.TestCase):
 
         self.assertEqual(payload['material_mark'], '45#')
         self.assertEqual(payload['material_name'], '45#')
+        self.assertIsNone(payload['specification'])
         self.assertEqual(payload['unit_price'], Decimal('5.9'))
         self.assertEqual(payload['unit'], 'kg')
         self.assertIsNone(payload['supplier_code'])
@@ -90,6 +91,34 @@ class ImportProcurecrabSteelPricesTestCase(unittest.TestCase):
         self.assertEqual(payload['updated_by'], 9)
         self.assertIsInstance(payload['created_at'], datetime)
         self.assertIsInstance(payload['updated_at'], datetime)
+
+    def test_map_steel_price_keeps_real_specification_text(self):
+        payload = map_steel_price(
+            {
+                'id': Decimal('22'),
+                'price': Decimal('6.5'),
+                'item_category': '50*150*85.8',
+                'status': True,
+                'description': 'S136',
+            },
+            operator_id=9,
+        )
+
+        self.assertEqual(payload['specification'], '50*150*85.8')
+
+    def test_map_steel_price_drops_long_procurecrab_category_code(self):
+        payload = map_steel_price(
+            {
+                'id': Decimal('25'),
+                'price': Decimal('5.9'),
+                'item_category': '0-0-0-0-0-0-0-0-0-0-0-0-0-01',
+                'status': True,
+                'description': '45#',
+            },
+            operator_id=9,
+        )
+
+        self.assertIsNone(payload['specification'])
 
     def test_parse_sql_values_tuple_keeps_multiline_material_description(self):
         values = _parse_sql_values_tuple(

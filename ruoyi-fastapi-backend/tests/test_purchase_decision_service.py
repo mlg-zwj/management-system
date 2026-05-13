@@ -94,6 +94,14 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
                 AsyncMock(),
             ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+                AsyncMock(),
+            ),
         ):
             result = await PurchaseDecisionService.confirm_group_decision_services(
                 db,
@@ -113,6 +121,159 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.group_status, 'decision_confirmed')
         update_group.assert_awaited_once()
 
+    async def test_confirm_group_decision_rejects_already_confirmed_group(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=34,
+            group_no='PG20260513034',
+            supplier_id=9,
+            supplier_name='Supplier A',
+            group_status='decision_confirmed',
+            abnormal_flag=False,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+        ):
+            with self.assertRaisesRegex(ValueError, '已完成'):
+                await PurchaseDecisionService.confirm_group_decision_services(
+                    db,
+                    group_id=34,
+                    payload=PurchaseDecisionConfirmModel(
+                        deliveryRegion='Qingdao',
+                        deliveryDate=datetime(2026, 5, 1, 8, 0, 0),
+                        pricingMode='fixed_total',
+                        finalConfirmedPrice=1234.5,
+                    ),
+                    operator_id=1,
+                    operator_name='tester',
+                )
+
+        update_group.assert_not_awaited()
+        db.commit.assert_not_awaited()
+
+    async def test_confirm_group_decision_selects_group_candidate_supplier(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=35,
+            group_no='PG20260513001',
+            supplier_id=None,
+            supplier_name=None,
+            group_status='pending_supplier_confirm',
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+            frozen_flag=False,
+        )
+        candidate = SimpleNamespace(
+            id=101,
+            partner_id=920205,
+            partner_name='青岛腾鸿杰金属材料有限公司',
+            rank_no=1,
+            total_score=96,
+            status='pending',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[candidate]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                AsyncMock(),
+            ) as update_detail_snapshot,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+                AsyncMock(),
+            ) as mark_candidate_selected,
+        ):
+            result = await PurchaseDecisionService.confirm_group_decision_services(
+                db,
+                group_id=35,
+                payload=PurchaseDecisionConfirmModel(
+                    supplierId=920205,
+                    deliveryRegion='青岛',
+                    deliveryDate=datetime(2026, 5, 20, 10, 0, 0),
+                    pricingMode='weight_based',
+                    finalConfirmedPrice=3210.0,
+                    pricingRemark='按重量价确认',
+                ),
+                operator_id=7,
+                operator_name='采购员A',
+            )
+
+        self.assertEqual(result.group_id, 35)
+        update_dict = update_group.await_args.args[2]
+        self.assertEqual(update_dict['supplier_id'], 920205)
+        self.assertEqual(update_dict['supplier_name'], '青岛腾鸿杰金属材料有限公司')
+        update_detail_snapshot.assert_awaited_once_with(
+            db,
+            group_id=35,
+            supplier_id=920205,
+            supplier_name='青岛腾鸿杰金属材料有限公司',
+        )
+        mark_candidate_selected.assert_awaited_once_with(db, 35, 920205)
+        db.commit.assert_awaited_once()
+
+    async def test_confirm_group_decision_rejects_supplier_outside_group_candidates(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=36,
+            group_no='PG20260513002',
+            supplier_id=None,
+            supplier_name=None,
+            group_status='pending_supplier_confirm',
+        )
+        candidate = SimpleNamespace(partner_id=920205, partner_name='青岛腾鸿杰金属材料有限公司')
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[candidate]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+        ):
+            with self.assertRaisesRegex(ValueError, '候选供应商'):
+                await PurchaseDecisionService.confirm_group_decision_services(
+                    db,
+                    group_id=36,
+                    payload=PurchaseDecisionConfirmModel(
+                        supplierId=920999,
+                        deliveryRegion='青岛',
+                        deliveryDate=datetime(2026, 5, 20, 10, 0, 0),
+                        pricingMode='weight_based',
+                        finalConfirmedPrice=3210.0,
+                    ),
+                    operator_id=7,
+                    operator_name='采购员A',
+                )
+
+        update_group.assert_not_awaited()
+        db.commit.assert_not_awaited()
+
     async def test_get_group_detail_includes_group_supplier_candidates(self):
         db = SimpleNamespace()
         group = SimpleNamespace(
@@ -122,6 +283,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             request_no='PR100',
             supplier_id=None,
             supplier_name=None,
+            biz_type='steel_plate',
             mold_no='M-100',
             receive_mode='company_warehouse',
             detail_count=1,
@@ -168,6 +330,256 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.candidates), 1)
         self.assertEqual(result.candidates[0].partner_name, '供应商A')
         self.assertEqual(result.candidates[0].match_reason, '命中规则#31')
+
+    async def test_get_group_detail_normalizes_legacy_match_reason_text(self):
+        db = SimpleNamespace()
+        group = SimpleNamespace(
+            id=8,
+            group_no='PG20260511008',
+            request_id=108,
+            request_no='PR108',
+            supplier_id=None,
+            supplier_name=None,
+            biz_type='steel_plate',
+            mold_no='M-108',
+            receive_mode='company_warehouse',
+            detail_count=1,
+            total_quantity=1,
+            total_amount=0,
+            group_status='pending_supplier_confirm',
+        )
+        detail = SimpleNamespace(
+            request_detail_id=801,
+            material_no='GL-08',
+            material_name='上托板',
+            specification='20x30',
+            part_name=None,
+            group_quantity=1,
+        )
+        candidate = SimpleNamespace(
+            id=18,
+            partner_id=99,
+            partner_name='supplier-a',
+            rank_no=1,
+            total_score=95,
+            status='pending',
+            match_reason='命中供应商匹配规则；物料分类匹配；关键词命中:托板',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[candidate]),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 8)
+
+        self.assertEqual(result.candidates[0].match_reason, '分类=钢料，关键词=托板')
+
+    async def test_get_group_detail_rebuilds_missing_group_supplier_candidates(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        group = SimpleNamespace(
+            id=37,
+            group_no='PG20260513001',
+            request_id=66,
+            request_no='PR20260513100956',
+            supplier_id=None,
+            supplier_name=None,
+            biz_type='steel_plate',
+            category_name='零件',
+            mold_no='M260013-P3',
+            receive_mode='company_warehouse',
+            detail_count=2,
+            total_quantity=73,
+            total_amount=0,
+            group_status='pending_supplier_confirm',
+        )
+        details = [
+            SimpleNamespace(
+                request_detail_id=584,
+                material_no='U1-01',
+                material_name='上托板',
+                specification='1400L*1450W*40T',
+                part_name=None,
+                group_quantity=1,
+            ),
+            SimpleNamespace(
+                request_detail_id=590,
+                material_no='UB-01',
+                material_name='上垫板',
+                specification='50L*150W*85.8T',
+                part_name=None,
+                group_quantity=4,
+            ),
+        ]
+        detail_candidates = [
+            SimpleNamespace(
+                partner_id=920216,
+                partner_name='昆山楚汇特钢材有限公司',
+                rank_no=1,
+                match_score=70,
+                price_score=10,
+                delivery_score=8,
+                quality_score=8,
+                cooperation_score=6,
+                total_score=102,
+                source_type='match_rule',
+                match_reason='命中规则#19',
+            ),
+            SimpleNamespace(
+                partner_id=920209,
+                partner_name='青岛宏兴泰精密机械有限公司',
+                rank_no=2,
+                match_score=68,
+                price_score=9,
+                delivery_score=8,
+                quality_score=8,
+                cooperation_score=6,
+                total_score=99,
+                source_type='match_rule',
+                match_reason='命中规则#16',
+            ),
+        ]
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=details),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
+                AsyncMock(),
+            ) as delete_group_candidates,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.add_group_candidate',
+                AsyncMock(side_effect=lambda _db, payload: SimpleNamespace(**payload)),
+            ) as add_group_candidate,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierMatchService.list_candidates_by_detail_services',
+                AsyncMock(return_value=detail_candidates),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 37)
+
+        delete_group_candidates.assert_awaited_once_with(db, 37)
+        self.assertEqual(add_group_candidate.await_count, 2)
+        db.commit.assert_not_awaited()
+        self.assertEqual(len(result.candidates), 2)
+        self.assertEqual(result.candidates[0].partner_name, '昆山楚汇特钢材有限公司')
+
+    async def test_get_group_detail_rebuild_keeps_group_state_available_after_candidate_rebuild(self):
+        class ExpiringGroup:
+            def __init__(self):
+                self._expired = False
+                self.request_no = 'PR20260513100956'
+                self.supplier_id = None
+                self.supplier_name = None
+                self.mold_no = 'M260013-P3'
+                self.receive_mode = 'company_warehouse'
+                self.detail_count = 1
+                self.total_quantity = 1
+                self.total_amount = 0
+                self.group_status = 'pending_supplier_confirm'
+                self.biz_type = 'steel_plate'
+                self.category_name = 'part'
+
+            def expire(self):
+                self._expired = True
+
+            @property
+            def id(self):
+                if self._expired:
+                    raise MissingGreenlet("greenlet_spawn has not been called; can't call await_only() here.")
+                return 37
+
+            @property
+            def group_no(self):
+                if self._expired:
+                    raise MissingGreenlet("greenlet_spawn has not been called; can't call await_only() here.")
+                return 'PG20260513001'
+
+            @property
+            def request_id(self):
+                if self._expired:
+                    raise MissingGreenlet("greenlet_spawn has not been called; can't call await_only() here.")
+                return 66
+
+        group = ExpiringGroup()
+
+        async def expire_group_on_commit():
+            group.expire()
+
+        db = SimpleNamespace(commit=AsyncMock(side_effect=expire_group_on_commit))
+        detail = SimpleNamespace(
+            request_detail_id=584,
+            material_no='U1-01',
+            material_name='test',
+            specification='1400L*1450W*40T',
+            part_name=None,
+            group_quantity=1,
+        )
+        detail_candidate = SimpleNamespace(
+            partner_id=920216,
+            partner_name='supplier-a',
+            rank_no=1,
+            match_score=70,
+            price_score=10,
+            delivery_score=8,
+            quality_score=8,
+            cooperation_score=6,
+            total_score=102,
+            source_type='match_rule',
+            match_reason='rule-19',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.add_group_candidate',
+                AsyncMock(side_effect=lambda _db, payload: SimpleNamespace(**payload)),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierMatchService.list_candidates_by_detail_services',
+                AsyncMock(return_value=[detail_candidate]),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 37)
+
+        self.assertEqual(result.group_id, 37)
+        self.assertEqual(result.group_no, 'PG20260513001')
+        self.assertEqual(len(result.candidates), 1)
+        db.commit.assert_not_awaited()
 
     async def test_get_group_detail_exposes_abnormal_status_fields(self):
         db = SimpleNamespace()
@@ -244,6 +656,14 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
                 AsyncMock(),
             ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+                AsyncMock(),
+            ),
         ):
             await PurchaseDecisionService.confirm_group_decision_services(
                 db,
@@ -265,6 +685,58 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_dict['current_stage_code'], 'place_order')
         self.assertEqual(update_dict['stage_snapshot']['currentStageCode'], 'place_order')
         self.assertFalse(update_dict['frozen_flag'])
+
+    async def test_confirm_group_decision_clears_resolved_steel_price_exception(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=38,
+            group_no='PG20260513002',
+            request_id=66,
+            supplier_id=920216,
+            supplier_name='昆山楚汇特钢材有限公司',
+            group_status='pending_pricing_confirm',
+            abnormal_flag=True,
+            abnormal_reason='steel_price_missing',
+            abnormal_note='No approved steel weight price matched',
+            frozen_flag=False,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+                AsyncMock(),
+            ),
+        ):
+            await PurchaseDecisionService.confirm_group_decision_services(
+                db,
+                group_id=38,
+                payload=PurchaseDecisionConfirmModel(
+                    deliveryRegion='昆山',
+                    deliveryDate=datetime(2026, 5, 15, 0, 0, 0),
+                    pricingMode='fixed_total',
+                    finalConfirmedPrice=100,
+                    pricingRemark='manual price confirmed',
+                ),
+                operator_id=7,
+                operator_name='tester',
+            )
+
+        update_dict = update_group.await_args.args[2]
+        self.assertFalse(update_dict['abnormal_flag'])
+        self.assertIsNone(update_dict['abnormal_reason'])
+        self.assertIsNone(update_dict['abnormal_note'])
 
     async def test_confirm_group_decision_keeps_group_no_after_commit_expiration(self):
         class ExpiringGroup:
@@ -300,6 +772,14 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
                 AsyncMock(),
             ),
         ):
@@ -414,6 +894,75 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         list_group_details.assert_not_awaited()
         create_orders.assert_not_awaited()
+
+    async def test_create_purchase_order_from_group_allows_mold_no_without_mold_id(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=21,
+            request_id=50,
+            request_no='PR202605130001',
+            supplier_id=9,
+            supplier_name='Supplier A',
+            mold_id=None,
+            mold_no='M260013-P3',
+            receive_mode='company_warehouse',
+            total_quantity=10,
+            total_amount=100,
+            delivery_date=datetime(2026, 5, 1, 8, 0, 0),
+            final_confirmed_price=1234.5,
+            pricing_remark='ok',
+            group_status='decision_confirmed',
+            abnormal_flag=False,
+            abnormal_reason=None,
+        )
+        detail = SimpleNamespace(
+            request_detail_id=501,
+            material_no='U1-01',
+            material_name='Upper Plate',
+            specification='1400L*1450W*40T',
+            part_name='Upper',
+            group_quantity=1,
+            unit_price=7.5,
+            total_price=100,
+        )
+        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7001, order_no='PO202605130001')])
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=SimpleNamespace(id=50, request_no='PR202605130001')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ) as list_group_details,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(return_value=order_result),
+            ) as create_orders,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.mark_group_ordered',
+                AsyncMock(),
+            ) as mark_group_ordered,
+        ):
+            await PurchaseDecisionService.create_purchase_order_from_group_services(
+                db,
+                group_id=21,
+                operator_id=7,
+                operator_name='tester',
+            )
+
+        list_group_details.assert_awaited_once()
+        group_payload = create_orders.await_args.args[1][0]
+        self.assertIsNone(group_payload['mold_id'])
+        self.assertEqual(group_payload['mold_no'], 'M260013-P3')
+        self.assertIsNone(group_payload['details'][0]['mold_id'])
+        self.assertEqual(group_payload['details'][0]['mold_no'], 'M260013-P3')
+        mark_group_ordered.assert_awaited_once()
 
 
 if __name__ == '__main__':

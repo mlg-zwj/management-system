@@ -321,8 +321,8 @@ class PurchaseWorkbenchService:
         return round(cls._to_number(row.get('remaining_quantity')) * normalized_unit_price, 2)
 
     @classmethod
-    def _resolve_split_exception(cls, row: dict, *, biz_type: str | None, supplier_id: int | None, unit_price: float | None) -> tuple[str, bool, str | None, str | None]:
-        if supplier_id is None:
+    def _resolve_split_exception(cls, row: dict, *, biz_type: str | None, has_supplier_candidates: bool, unit_price: float | None) -> tuple[str, bool, str | None, str | None]:
+        if not has_supplier_candidates:
             return (
                 'pending_supplier_decision',
                 True,
@@ -370,31 +370,9 @@ class PurchaseWorkbenchService:
 
     @classmethod
     def _pick_lowest_steel_price_row(cls, price_rows: list[ProcureSteelPrice], *, specification: str | None):
-        normalized_spec = cls._clean_text(specification)
+        del specification
         if not price_rows:
             return None
-        if not normalized_spec:
-            return min(
-                price_rows,
-                key=lambda row: (
-                    float(getattr(row, 'unit_price', 0) or 0),
-                    int(getattr(row, 'id', 0) or 0),
-                ),
-            )
-        exact_rows = [
-            row
-            for row in price_rows
-            if cls._clean_text(getattr(row, 'specification', None)) == normalized_spec
-        ]
-        if exact_rows:
-            return exact_rows[0]
-        generic_rows = [
-            row
-            for row in price_rows
-            if not cls._clean_text(getattr(row, 'specification', None))
-        ]
-        if generic_rows:
-            return generic_rows[0]
         return min(
             price_rows,
             key=lambda row: (
@@ -460,6 +438,15 @@ class PurchaseWorkbenchService:
         return result
 
     @classmethod
+    def _is_fallback_keyword_rule(cls, rule) -> bool:
+        keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+        fallback_keywords = {'剩余其它', '剩余其他', '其它', '其他'}
+        return any(
+            keyword in fallback_keywords or any(marker in keyword for marker in fallback_keywords)
+            for keyword in keywords
+        )
+
+    @classmethod
     def _match_rule_keywords(cls, row: dict, rule) -> list[str]:
         keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
         if not keywords:
@@ -485,7 +472,31 @@ class PurchaseWorkbenchService:
                     matched.append(keyword)
             elif keyword_text in detail_text:
                 matched.append(keyword)
+        if not matched and cls._is_fallback_keyword_rule(rule):
+            matched.append('fallback')
         return matched
+
+    @classmethod
+    def _build_rule_candidate_supplier_snapshot(cls, rules: list) -> tuple[list[dict], str | None]:
+        candidates: list[dict] = []
+        seen_supplier_ids: set[int] = set()
+        for rule in rules:
+            supplier_id = cls._optional_int(getattr(rule, 'supplier_id', None))
+            if supplier_id is None or supplier_id in seen_supplier_ids:
+                continue
+            seen_supplier_ids.add(supplier_id)
+            supplier_name = cls._clean_text(getattr(rule, 'supplier_name', None)) or f'Supplier#{supplier_id}'
+            candidates.append(
+                {
+                    'supplier_id': supplier_id,
+                    'supplier_name': supplier_name,
+                    'match_rule_id': int(rule.id) if getattr(rule, 'id', None) is not None else None,
+                    'priority': int(getattr(rule, 'priority', 100) or 100),
+                }
+            )
+        candidates.sort(key=lambda item: (int(item.get('priority') or 100), item.get('supplier_name') or ''))
+        summary = ', '.join(item['supplier_name'] for item in candidates[:3]) if candidates else None
+        return candidates, summary
 
     @classmethod
     async def _decorate_rule_match_snapshots(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
@@ -497,6 +508,8 @@ class PurchaseWorkbenchService:
                     **row,
                     'category_name': cls._derive_category_name(row),
                     'match_rule_ids': row.get('match_rule_ids') or [],
+                    'candidate_suppliers': row.get('candidate_suppliers') or [],
+                    'candidate_supplier_summary': row.get('candidate_supplier_summary'),
                     'match_reason': cls._clean_text(row.get('match_reason'))
                     or ('待人工分组' if row.get('supplier_id') is None else None),
                 }
@@ -516,14 +529,18 @@ class PurchaseWorkbenchService:
                 )
             matched_rule = None
             matched_keywords: list[str] = []
+            matched_rules: list = []
             for rule in rule_cache[cache_key]:
                 matched_keywords = cls._match_rule_keywords(row, rule)
                 rule_keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
                 if rule_keywords and not matched_keywords:
                     continue
+                matched_rules.append(rule)
                 matched_rule = rule
-                break
             if matched_rule:
+                candidate_suppliers, candidate_supplier_summary = cls._build_rule_candidate_supplier_snapshot(
+                    matched_rules
+                )
                 category_name = (
                     cls._clean_text(getattr(matched_rule, 'category_name', None))
                     or cls._clean_text(getattr(matched_rule, 'legacy_category_name', None))
@@ -540,8 +557,12 @@ class PurchaseWorkbenchService:
                         'category_name': category_name,
                         'match_keyword': match_keyword,
                         'match_rule_id': int(matched_rule.id),
-                        'match_rule_ids': [int(matched_rule.id)],
+                        'match_rule_ids': [
+                            int(rule.id) for rule in matched_rules if getattr(rule, 'id', None) is not None
+                        ],
                         'match_reason': match_reason,
+                        'candidate_suppliers': candidate_suppliers,
+                        'candidate_supplier_summary': candidate_supplier_summary,
                     }
                 )
             else:
@@ -554,6 +575,8 @@ class PurchaseWorkbenchService:
                         'match_rule_ids': [],
                         'match_reason': cls._clean_text(row.get('match_reason'))
                         or ('待人工分组' if row.get('supplier_id') is None else None),
+                        'candidate_suppliers': [],
+                        'candidate_supplier_summary': None,
                     }
                 )
         return decorated_rows
@@ -569,8 +592,6 @@ class PurchaseWorkbenchService:
         category_name: str | None = None,
         mold_no: str | None = None,
     ) -> str:
-        if supplier_id is not None and mold_id is not None:
-            return f'{int(supplier_id)}:{int(mold_id)}:{receive_mode}'
         normalized_biz_type = cls._clean_text(biz_type) or 'general'
         normalized_category = cls._clean_text(category_name) or 'unmatched'
         normalized_mold = str(mold_id) if mold_id is not None else (cls._clean_text(mold_no) or 'no_mold')
@@ -580,13 +601,11 @@ class PurchaseWorkbenchService:
     def _build_split_candidates_from_workbench_rows(cls, ready_rows: list[dict]) -> list[dict]:
         candidates: list[dict] = []
         for row in ready_rows:
-            supplier_id = row.get('supplier_id')
             mold_id = row.get('mold_id')
             remaining_quantity = cls._to_number(row.get('remaining_quantity'))
             if remaining_quantity <= 0:
                 continue
             receive_mode = cls._clean_text(row.get('receive_mode')) or 'company_warehouse'
-            normalized_supplier_id = cls._optional_int(supplier_id)
             normalized_mold_id = cls._optional_int(mold_id)
             biz_type = cls._derive_biz_type(row)
             category_name = cls._derive_category_name(row)
@@ -595,11 +614,11 @@ class PurchaseWorkbenchService:
             split_status, abnormal_flag, abnormal_reason, abnormal_note = cls._resolve_split_exception(
                 row,
                 biz_type=biz_type,
-                supplier_id=normalized_supplier_id,
+                has_supplier_candidates=bool(row.get('candidate_suppliers')),
                 unit_price=unit_price,
             )
             group_key = cls._build_group_key(
-                supplier_id=normalized_supplier_id,
+                supplier_id=None,
                 mold_id=normalized_mold_id,
                 receive_mode=receive_mode,
                 biz_type=biz_type,
@@ -612,14 +631,16 @@ class PurchaseWorkbenchService:
                     'request_id': int(row.get('request_id')),
                     'request_no': row.get('request_no'),
                     'request_expected_date': row.get('expected_date') or row.get('request_expected_date'),
-                    'supplier_id': normalized_supplier_id,
-                    'supplier_name': row.get('supplier_name'),
+                    'supplier_id': None,
+                    'supplier_name': None,
                     'mold_id': normalized_mold_id,
                     'mold_no': row.get('mold_no'),
                     'group_key': group_key,
                     'biz_type': biz_type,
                     'category_name': category_name,
                     'match_rule_ids': row.get('match_rule_ids') or [],
+                    'candidate_suppliers': row.get('candidate_suppliers') or [],
+                    'candidate_supplier_summary': row.get('candidate_supplier_summary'),
                     'split_status': split_status,
                     'abnormal_flag': abnormal_flag,
                     'abnormal_reason': abnormal_reason,
@@ -635,7 +656,7 @@ class PurchaseWorkbenchService:
                     'material_mark': row.get('material_mark'),
                     'match_keyword': row.get('match_keyword'),
                     'match_rule_id': row.get('match_rule_id'),
-                    'match_reason': row.get('match_reason') or ('待人工分组' if normalized_supplier_id is None else None),
+                    'match_reason': row.get('match_reason') or '待人工分组',
                     'unit': row.get('unit'),
                     'part_id': row.get('part_id'),
                     'part_name': row.get('part_name'),
@@ -673,6 +694,8 @@ class PurchaseWorkbenchService:
                     'biz_type': item.get('biz_type'),
                     'category_name': item.get('category_name'),
                     'match_rule_ids': [],
+                    'candidate_suppliers': [],
+                    'candidate_supplier_names': set(),
                     'split_status': item.get('split_status') or 'grouped',
                     'abnormal_flag': bool(item.get('abnormal_flag', False)),
                     'abnormal_reason': item.get('abnormal_reason'),
@@ -702,6 +725,16 @@ class PurchaseWorkbenchService:
                 group['request_expected_dates'].add(request_expected_date)
             if item.get('match_rule_id') is not None and item.get('match_rule_id') not in group['match_rule_ids']:
                 group['match_rule_ids'].append(item.get('match_rule_id'))
+            for supplier in item.get('candidate_suppliers') or []:
+                supplier_id = cls._optional_int(supplier.get('supplier_id'))
+                supplier_name = cls._clean_text(supplier.get('supplier_name'))
+                if supplier_id is not None and all(
+                    cls._optional_int(existing.get('supplier_id')) != supplier_id
+                    for existing in group['candidate_suppliers']
+                ):
+                    group['candidate_suppliers'].append(supplier)
+                if supplier_name:
+                    group['candidate_supplier_names'].add(supplier_name)
             if item.get('split_status') == 'pending_pricing_confirm':
                 group['split_status'] = 'pending_pricing_confirm'
             elif group.get('split_status') != 'pending_pricing_confirm' and item.get('split_status') == 'pending_supplier_decision':
@@ -722,6 +755,10 @@ class PurchaseWorkbenchService:
             group['request_nos'] = sorted(group['request_nos'])
             group['request_expected_dates'] = sorted(group['request_expected_dates'])
             group['match_rule_ids'] = sorted(int(item) for item in group['match_rule_ids'] if item is not None)
+            group['candidate_supplier_names'] = sorted(group['candidate_supplier_names'])
+            group['candidate_supplier_summary'] = (
+                ', '.join(group['candidate_supplier_names'][:3]) if group['candidate_supplier_names'] else None
+            )
             group['total_quantity'] = round(group['total_quantity'], 3)
             group['total_amount'] = round(group['total_amount'], 2)
             group['details'] = sorted(
@@ -861,7 +898,7 @@ class PurchaseWorkbenchService:
     @classmethod
     def _build_workbench_group_model(cls, group: dict) -> PurchaseWorkbenchSplitGroupModel:
         group_key = cls._build_group_key(
-            supplier_id=cls._optional_int(group.get('supplier_id')),
+            supplier_id=None,
             mold_id=cls._optional_int(group.get('mold_id')),
             receive_mode=str(group.get('receive_mode') or 'company_warehouse'),
             biz_type=group.get('biz_type'),
@@ -870,8 +907,9 @@ class PurchaseWorkbenchService:
         )
         return PurchaseWorkbenchSplitGroupModel(
             groupKey=group.get('group_key') or group_key,
-            supplierId=cls._optional_int(group.get('supplier_id')),
-            supplierName=group.get('supplier_name'),
+            supplierId=None,
+            supplierName=None,
+            candidateSupplierSummary=group.get('candidate_supplier_summary'),
             moldId=cls._optional_int(group.get('mold_id')),
             moldNo=group.get('mold_no'),
             bizType=group.get('biz_type'),
@@ -892,8 +930,9 @@ class PurchaseWorkbenchService:
             materialNo=row.get('material_no'),
             materialName=row.get('material_name'),
             specification=row.get('specification'),
-            supplierId=int(row.get('supplier_id')) if row.get('supplier_id') is not None else None,
-            supplierName=row.get('supplier_name'),
+            supplierId=None,
+            supplierName=None,
+            candidateSupplierSummary=row.get('candidate_supplier_summary'),
             moldId=int(row.get('mold_id')) if row.get('mold_id') is not None else None,
             moldNo=row.get('mold_no'),
             receiveMode=cls._clean_text(row.get('receive_mode')) or 'company_warehouse',
@@ -908,7 +947,12 @@ class PurchaseWorkbenchService:
         request_no = cls._clean_text(rows[0].get('request_no')) if rows else None
         mold_nos = sorted({cls._clean_text(row.get('mold_no')) for row in rows if cls._clean_text(row.get('mold_no'))})
         supplier_names = sorted(
-            {cls._clean_text(row.get('supplier_name')) for row in rows if cls._clean_text(row.get('supplier_name'))}
+            {
+                cls._clean_text(supplier.get('supplier_name'))
+                for row in rows
+                for supplier in (row.get('candidate_suppliers') or [])
+                if cls._clean_text(supplier.get('supplier_name'))
+            }
         )
         expected_dates = [row.get('expected_date') or row.get('request_expected_date') for row in rows]
         normalized_expected_dates = [item for item in expected_dates if item is not None]
@@ -1142,7 +1186,7 @@ class PurchaseWorkbenchService:
     def _find_group_by_key(cls, groups: list[dict], target_group_key: str) -> dict | None:
         for group in groups:
             group_key = group.get('group_key') or cls._build_group_key(
-                supplier_id=cls._optional_int(group.get('supplier_id')),
+                supplier_id=None,
                 mold_id=cls._optional_int(group.get('mold_id')),
                 receive_mode=str(group.get('receive_mode') or 'company_warehouse'),
                 biz_type=group.get('biz_type'),
@@ -1315,9 +1359,19 @@ class PurchaseWorkbenchService:
             if cls._is_split_candidate(row)
         ]
         ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
+        persisted_group_rows = await PurchaseRequestSplitGroupDao.list_group_rows(db)
+        split_confirmed_request_ids: set[int] = set()
+        for group in persisted_group_rows:
+            request_id = getattr(group, 'request_id', None)
+            if request_id is None:
+                continue
+            split_confirmed_request_ids.add(int(request_id))
         grouped_rows: dict[int, list[dict]] = {}
         for row in ready_rows:
-            grouped_rows.setdefault(int(row.get('request_id')), []).append(row)
+            request_id = int(row.get('request_id'))
+            if request_id in split_confirmed_request_ids:
+                continue
+            grouped_rows.setdefault(request_id, []).append(row)
         result = [
             cls._build_split_workbench_row(request_id, rows)
             for request_id, rows in sorted(grouped_rows.items(), key=lambda item: item[0])

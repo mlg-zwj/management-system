@@ -36,7 +36,9 @@
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="材质" prop="materialMark" width="140" />
       <el-table-column label="名称" prop="materialName" min-width="160" show-overflow-tooltip />
-      <el-table-column label="规格" prop="specification" min-width="160" show-overflow-tooltip />
+      <el-table-column label="规格" prop="specification" min-width="160" show-overflow-tooltip>
+        <template #default="{ row }">{{ formatSpecification(row.specification) }}</template>
+      </el-table-column>
       <el-table-column label="价格" prop="unitPrice" width="120" align="right">
         <template #default="{ row }">{{ money(row.unitPrice) }}</template>
       </el-table-column>
@@ -129,6 +131,15 @@ function newForm() {
 function dataOf(res) { return res?.data ?? res ?? {}; }
 function money(value) { return value === undefined || value === null || value === "" ? "-" : Number(value).toFixed(4); }
 function approvalLabel(value) { return { approved: "已通过", pending: "待审批", rejected: "已驳回" }[value] || value || "-"; }
+function isProcurecrabCategoryCode(value) {
+  const parts = String(value || "").trim().split("-");
+  return parts.length >= 2 && parts.every(part => /^\d+$/.test(part)) && parts.slice(0, -1).every(part => Number(part) === 0);
+}
+function formatSpecification(value) {
+  const text = String(value || "").trim();
+  if (!text || isProcurecrabCategoryCode(text)) return "-";
+  return text;
+}
 
 async function getList() {
   loading.value = true;

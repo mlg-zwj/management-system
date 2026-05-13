@@ -796,4 +796,19 @@
    - 脚本侧补了 `import_procurecrab_hardware_prices.py`、`import_procurecrab_suppliers.py`，并继续调整 `import_procurecrab_supplier_rules.py`，把 ProcureCrab 里的价格、供应商和拆单规则数据往主系统导入。
    - 前端新增钢料价格页、五金价格页、供应商页、拆单规则页，以及价格审批、价格对比、价格异常等采购页面接口和视图；同时配套 `2026-05-11_procurecrab_master_price_pages.sql` 和主数据页面测试，把这轮页面和数据一起落地。
 
+# 2026-05-12 工作日志
+1. 继续梳理拆单分组逻辑，把 V7 版统一采购执行方案和阶段推进计划先定清楚。
+   - 新增 `2026-05-12-procurecrab-v7-unified-procurement-plan.md` 和 `2026-05-12-procurecrab-v7-staged-execution-plan.md`，并同步修订迁移任务拆分、字段映射、迁移计划、统一采购流程设计、phase2 验收清单、主数据页设计和拆单分组迁移设计等文档。
+   - 这一轮重点不是直接继续铺页面，而是先把拆单分组在统一采购主链路里的职责、运行边界和阶段节奏重新梳理清楚，避免后续实现边做边改口径。
+2. 收敛拆单分组与工作台运行逻辑，把运行时承接关系往正式实现上再推进一步。
+   - 调整 `purchase_request_split_group_dao`、`purchase_workbench_service`、`purchase_decision_service`，补强拆单分组查询、分组承接和工作台侧流程聚合逻辑。
+   - 同步调整 `design_upload_import_service`，把设计上传导入后的请购数据和拆单分组主链路衔接得更顺，减少前置数据进入采购域后的断层。
+   - 配套补充拆单分组 DAO、采购决策服务、采购工作台、设计上传导入等测试，把这轮逻辑梳理对应的关键行为先验住。
+3. 把采购运行时兜底结构继续往正式 SQL 收口，减少服务层动态补结构带来的不确定性。
+   - 新增 `2026-05-12_purchase_runtime_cleanup.sql`，把一批采购运行过程中依赖的结构清理、补齐和收敛成正式脚本。
+   - 配套增加 `test_purchase_runtime_cleanup_sql.py`，确保这次运行时清理脚本本身可校验，不只是写了 SQL 没有回归约束。
+4. 补齐钢料价格导入脚本，为后续价格主数据维护和 ProcureCrab 数据迁移继续打底。
+   - 新增 `import_procurecrab_steel_prices.py`，把钢料价格导入能力补上，和前一天已落地的五金价格、供应商、拆单规则导入能力形成配套。
+   - 同步补了 `test_import_procurecrab_steel_prices.py`，先把钢料价格导入脚本的关键解析和导入行为固定下来。
+
 

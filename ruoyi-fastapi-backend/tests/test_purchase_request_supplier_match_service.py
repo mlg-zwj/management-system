@@ -53,6 +53,36 @@ from module_admin.entity.vo.purchase_request_supplier_candidate_vo import Purcha
 
 
 class PurchaseRequestSupplierMatchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_build_match_rule_reason_uses_category_and_keyword_labels(self):
+        rule = SimpleNamespace(material_category='steel_plate', material_id=None, force_split=0)
+
+        reason = PurchaseRequestSupplierMatchService._build_match_rule_reason(
+            rule,
+            matched_keywords=['托板'],
+            material_category='steel_plate',
+        )
+
+        self.assertEqual(reason, '分类=钢料，关键词=托板')
+
+    def test_build_match_rule_reason_uses_fallback_label_for_other_rules(self):
+        rule = SimpleNamespace(material_category='steel_plate', material_id=None, force_split=0)
+
+        reason = PurchaseRequestSupplierMatchService._build_match_rule_reason(
+            rule,
+            matched_keywords=['fallback'],
+            material_category='steel_plate',
+        )
+
+        self.assertEqual(reason, '分类=钢料，兜底规则=其它')
+
+    def test_normalize_match_rule_reason_text_rewrites_legacy_reason(self):
+        reason = PurchaseRequestSupplierMatchService._normalize_match_rule_reason_text(
+            '命中供应商匹配规则；物料分类匹配；关键词命中:托板',
+            'steel_plate',
+        )
+
+        self.assertEqual(reason, '分类=钢料，关键词=托板')
+
     async def test_match_request_services_does_not_trigger_service_level_schema_patch(self):
         db = SimpleNamespace()
         detail = SimpleNamespace(id=11)

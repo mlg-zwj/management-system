@@ -107,6 +107,7 @@ class PurchaseDecisionDetailModel(BaseModel):
 class PurchaseDecisionConfirmModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
+    supplier_id: int | None = Field(default=None, description='Confirmed supplier ID')
     delivery_region: str = Field(description='Delivery region')
     delivery_date: datetime = Field(description='Delivery date')
     pricing_mode: str = Field(description='Pricing mode')

@@ -33,7 +33,9 @@
         </el-table-column>
         <el-table-column prop="quantity" label="请购数量" min-width="100" />
         <el-table-column prop="pendingDetailCount" label="待拆明细数" min-width="110" />
-        <el-table-column prop="supplierSummary" label="待确认供应商" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="supplierSummary" label="推荐供应商" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.supplierSummary || "待采购决策确认" }}</template>
+        </el-table-column>
         <el-table-column prop="splitStatusLabel" label="拆单状态" min-width="100">
           <template #default="{ row }">
             <el-tag type="warning">{{ row.splitStatusLabel }}</el-tag>
@@ -87,7 +89,7 @@
                   <div class="pane__title">待拆明细</div>
                   <div class="pane__desc">先勾选明细，再选择中栏目标分组。</div>
                 </div>
-                <el-input v-model="detailKeyword" clearable placeholder="筛选物料/模具/供应商" class="pane__search" />
+                <el-input v-model="detailKeyword" clearable placeholder="筛选物料/模具/推荐供应商" class="pane__search" />
               </div>
 
               <div class="pane__toolbar">
@@ -112,7 +114,9 @@
                   </template>
                 </el-table-column>
                 <el-table-column prop="moldNo" label="模具" min-width="100" />
-                <el-table-column prop="supplierName" label="供应商" min-width="120" show-overflow-tooltip />
+                <el-table-column prop="candidateSupplierSummary" label="推荐供应商" min-width="120" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.candidateSupplierSummary || "待采购决策确认" }}</template>
+                </el-table-column>
                 <el-table-column prop="remainingQuantity" label="剩余数量" min-width="90" />
                 <el-table-column label="当前分组" min-width="120">
                   <template #default="{ row }">{{ getGroupLabelForDetail(row.requestDetailId) }}</template>
@@ -138,9 +142,10 @@
                   @click="activeGroupKey = group.groupKey"
                 >
                   <div class="group-card__top">
-                    <span class="group-card__supplier">{{ group.supplierName || group.categoryName || "-" }}</span>
+                    <span class="group-card__supplier">{{ formatGroupTypeLabel(group) }}</span>
                     <span class="group-card__count">{{ group.detailIds.length }} 条</span>
                   </div>
+                  <div class="group-card__meta">推荐供应商：{{ group.candidateSupplierSummary || "待采购决策确认" }}</div>
                   <div class="group-card__meta">模具：{{ group.moldNo || "-" }}</div>
                   <div class="group-card__meta">收货：{{ receiveModeLabel(group.receiveMode) }}</div>
                   <div class="group-card__meta">数量：{{ group.totalQuantity }}</div>
@@ -159,7 +164,8 @@
 
               <template v-if="activeGroup">
                 <div class="preview-card">
-                  <div class="preview-card__row"><span>供应商</span><strong>{{ activeGroup.supplierName || activeGroup.categoryName || "-" }}</strong></div>
+                  <div class="preview-card__row"><span>分组类型</span><strong>{{ formatGroupTypeLabel(activeGroup) }}</strong></div>
+                  <div class="preview-card__row"><span>推荐供应商</span><strong>{{ activeGroup.candidateSupplierSummary || "待采购决策确认" }}</strong></div>
                   <div class="preview-card__row"><span>模具</span><strong>{{ activeGroup.moldNo || "-" }}</strong></div>
                   <div class="preview-card__row"><span>收货方式</span><strong>{{ receiveModeLabel(activeGroup.receiveMode) }}</strong></div>
                   <div class="preview-card__row"><span>明细数</span><strong>{{ activeGroup.detailIds.length }}</strong></div>
@@ -196,6 +202,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
+import { labelProcurementCategory } from "@/utils/procurementMeta";
 import {
   confirmPurchaseWorkbenchSplit,
   getPurchaseWorkbenchSplitDetail,
@@ -263,6 +270,7 @@ function normalizePendingDetail(item = {}) {
     specification: item.specification ?? "",
     supplierId: item.supplierId ?? item.supplier_id,
     supplierName: item.supplierName ?? item.supplier_name ?? "",
+    candidateSupplierSummary: item.candidateSupplierSummary ?? item.candidate_supplier_summary ?? "",
     moldId: item.moldId ?? item.mold_id,
     moldNo: item.moldNo ?? item.mold_no ?? "",
     receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
@@ -280,6 +288,7 @@ function normalizeGroup(item = {}) {
     groupKey: item.groupKey ?? item.group_key ?? "",
     supplierId: supplierId === undefined || supplierId === null || supplierId === "" ? null : Number(supplierId),
     supplierName: item.supplierName ?? item.supplier_name ?? "",
+    candidateSupplierSummary: item.candidateSupplierSummary ?? item.candidate_supplier_summary ?? "",
     moldId: moldId === undefined || moldId === null || moldId === "" ? null : Number(moldId),
     moldNo: item.moldNo ?? item.mold_no ?? "",
     bizType: item.bizType ?? item.biz_type ?? "",
@@ -314,7 +323,7 @@ const filteredPendingDetails = computed(() => {
     return list;
   }
   return list.filter(item =>
-    [item.materialName, item.materialNo, item.moldNo, item.supplierName]
+    [item.materialName, item.materialNo, item.moldNo, item.candidateSupplierSummary]
       .filter(Boolean)
       .some(text => String(text).toLowerCase().includes(keyword))
   );
@@ -355,12 +364,16 @@ function receiveModeLabel(receiveMode) {
   return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
 }
 
+function formatGroupTypeLabel(group = {}) {
+  return group.categoryName || labelProcurementCategory(group.bizType) || "未分类";
+}
+
 function getGroupLabelForDetail(requestDetailId) {
   const group = derivedGroups.value.find(item => item.detailIds.includes(requestDetailId));
   if (!group) {
     return "-";
   }
-  return `${group.supplierName || group.categoryName || "-"} / ${group.moldNo || "-"}`;
+  return `${formatGroupTypeLabel(group)} / ${group.moldNo || "-"}`;
 }
 
 function handleDetailSelectionChange(rows) {

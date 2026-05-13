@@ -24,6 +24,20 @@ from module_admin.service.message_center_service import MessageCenterService
 
 class PurchaseRequestSupplierMatchService:
     RULE_VERSION = 'stage4_v2'
+    CATEGORY_LABELS = {
+        'project_custom': '项目非标',
+        'mold': '模具',
+        'hardware_standard': '五金',
+        'steel_plate': '钢料',
+        'trial_material': '试模料',
+        'fixed_asset': '固定资产',
+        'auxiliary': '辅料',
+        'office_supply': '办公用品',
+        'service': '服务',
+        'misc': '杂项',
+        'packaging_material': '包装物料',
+        'outsource_supply': '委外供料',
+    }
 
     @staticmethod
     def _clean_text(value: str | None) -> str:
@@ -36,6 +50,7 @@ class PurchaseRequestSupplierMatchService:
             return []
         normalized = (
             text.replace('，', ',')
+            .replace('、', ',')
             .replace('；', ',')
             .replace(';', ',')
             .replace('\n', ',')
@@ -48,6 +63,15 @@ class PurchaseRequestSupplierMatchService:
             if keyword and keyword not in result:
                 result.append(keyword)
         return result
+
+    @classmethod
+    def _is_fallback_keyword_rule(cls, rule) -> bool:
+        keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+        fallback_keywords = {'剩余其它', '剩余其他', '其它', '其他'}
+        return any(
+            keyword in fallback_keywords or any(marker in keyword for marker in fallback_keywords)
+            for keyword in keywords
+        )
 
     @classmethod
     def _build_detail_search_fields(cls, detail) -> list[str]:
@@ -79,7 +103,75 @@ class PurchaseRequestSupplierMatchService:
                     matched.append(keyword)
             elif keyword_text in detail_text:
                 matched.append(keyword)
+        if not matched and cls._is_fallback_keyword_rule(rule):
+            matched.append('fallback')
         return matched
+
+    @classmethod
+    def _label_material_category(cls, value: str | None) -> str | None:
+        normalized = cls._clean_text(value).lower()
+        return cls.CATEGORY_LABELS.get(normalized) or cls._clean_text(value) or None
+
+    @classmethod
+    def _build_match_rule_reason(cls, rule, *, matched_keywords: list[str], material_category: str | None) -> str:
+        parts: list[str] = []
+        if material_category and cls._clean_text(getattr(rule, 'material_category', None)).lower() == cls._clean_text(
+            material_category
+        ).lower():
+            category_label = cls._label_material_category(material_category)
+            if category_label:
+                parts.append(f'分类={category_label}')
+        if material_category is not None and getattr(rule, 'material_id', None) is not None:
+            parts.append('物料=精确匹配')
+        if matched_keywords:
+            if matched_keywords == ['fallback']:
+                parts.append('兜底规则=其它')
+            else:
+                keyword_list = [keyword for keyword in matched_keywords if keyword != 'fallback']
+                if keyword_list:
+                    parts.append(f"关键词={'、'.join(keyword_list[:3])}")
+                elif 'fallback' in matched_keywords:
+                    parts.append('兜底规则=其它')
+        if int(getattr(rule, 'force_split', 0) or 0) == 1:
+            parts.append('拆分=独立')
+        return '，'.join(parts) or '规则命中'
+
+    @classmethod
+    def _normalize_match_rule_reason_text(cls, reason: str | None, material_category: str | None) -> str | None:
+        text = cls._clean_text(reason)
+        if not text:
+            return None
+        if '分类=' in text or '关键词=' in text or '兜底规则=' in text:
+            return text
+
+        parts: list[str] = []
+        if '物料分类匹配' in text:
+            category_label = cls._label_material_category(material_category)
+            if category_label:
+                parts.append(f'分类={category_label}')
+        if '物料精确匹配' in text:
+            parts.append('物料=精确匹配')
+
+        matched_keywords: list[str] = []
+        for segment in text.replace(';', '；').split('；'):
+            marker = '关键词命中:'
+            if marker not in segment:
+                continue
+            keyword = cls._clean_text(segment.split(marker, 1)[1])
+            if keyword:
+                matched_keywords.append(keyword)
+        if matched_keywords:
+            if matched_keywords == ['fallback']:
+                parts.append('兜底规则=其它')
+            else:
+                keyword_list = [keyword for keyword in matched_keywords if keyword != 'fallback']
+                if keyword_list:
+                    parts.append(f"关键词={'、'.join(keyword_list[:3])}")
+                elif 'fallback' in matched_keywords:
+                    parts.append('兜底规则=其它')
+        if '规则要求独立拆分' in text:
+            parts.append('拆分=独立')
+        return '，'.join(parts) or text
 
     @classmethod
     def _rule_is_active_on_date(cls, rule, today: date | None = None) -> bool:
@@ -244,6 +336,8 @@ class PurchaseRequestSupplierMatchService:
                     if current_priority is None
                     else min(int(current_priority), int(best_priority))
                 )
+            if source_type == 'match_rule':
+                reason = cls._normalize_match_rule_reason_text(reason, material_category)
             if reason and reason not in current['match_reason_list']:
                 current['match_reason_list'].append(reason)
             if source_type and source_type not in current['source_type_list']:

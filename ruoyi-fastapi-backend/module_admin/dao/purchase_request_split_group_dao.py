@@ -229,6 +229,24 @@ class PurchaseRequestSplitGroupDao:
         )
 
     @classmethod
+    async def update_group_detail_supplier_snapshot(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        supplier_id: int,
+        supplier_name: str | None,
+    ) -> None:
+        await db.execute(
+            update(PurchaseRequestSplitGroupDetail)
+            .where(PurchaseRequestSplitGroupDetail.group_id == int(group_id))
+            .values(
+                snapshot_supplier_id=int(supplier_id),
+                snapshot_supplier_name=supplier_name,
+            )
+        )
+
+    @classmethod
     async def mark_group_ordered(
         cls,
         db: AsyncSession,
