@@ -279,10 +279,12 @@
 import { listOutsourceOrder, getOutsourceOrder, delOutsourceOrder, addOutsourceOrder, updateOutsourceOrder, completeOutsourceOrder, cancelOutsourceOrder, getTrackingList, addTracking } from "@/api/production/outsourceOrder";
 import { listPartner } from "@/api/system/partner";
 import { parseTime } from "@/utils/ruoyi";
-import { ref, reactive, toRefs, getCurrentInstance } from 'vue';
+import { ref, reactive, toRefs, getCurrentInstance, onMounted, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 
 const outsourceOrderList = ref([]);
 const supplierOptions = ref([]);
@@ -306,6 +308,8 @@ const data = reactive({
     pageNum: 1,
     pageSize: 10,
     orderNo: undefined,
+    projectId: undefined,
+    moldId: undefined,
     supplierId: undefined,
     status: undefined
   },
@@ -366,7 +370,16 @@ function handleQuery() {
 
 function resetQuery() {
   proxy.resetForm("queryRef");
+  applyRouteQuery(false);
   handleQuery();
+}
+
+function applyRouteQuery(resetPage = true) {
+  queryParams.value.projectId = route.query.projectId ? Number(route.query.projectId) : undefined;
+  queryParams.value.moldId = route.query.moldId ? Number(route.query.moldId) : undefined;
+  if (resetPage) {
+    queryParams.value.pageNum = 1;
+  }
 }
 
 function handleSelectionChange(selection) {
@@ -522,6 +535,17 @@ function handleCancel() {
   }).catch(() => {});
 }
 
-getSupplierList();
-getList();
+onMounted(() => {
+  applyRouteQuery();
+  getSupplierList();
+  getList();
+});
+
+watch(
+  () => `${route.query.t ?? ''}-${route.query.projectId ?? ''}-${route.query.moldId ?? ''}`,
+  () => {
+    applyRouteQuery();
+    getList();
+  }
+);
 </script>

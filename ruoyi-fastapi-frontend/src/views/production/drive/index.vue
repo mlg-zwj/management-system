@@ -1,14 +1,22 @@
 <template>
   <div class="drive-page">
     <section class="drive-head">
-      <div>
-        <div class="eyebrow">生产驾驶模式</div>
-        <h1>合同追溯与生产执行驾驶页</h1>
-        <p>按合同、项目、模具、零件逐层定位生产执行状态，第一阶段先完成级联树和节点基础详情。</p>
+      <div class="drive-head-main">
+        <div class="eyebrow">{{ nodeTypeText || '生产驾驶模式' }}</div>
+        <h1>{{ headTitle }}</h1>
+        <p>{{ headSummaryText }}</p>
       </div>
-      <div class="head-actions">
-        <button type="button" @click="reload">刷新</button>
-        <button type="button" @click="goVisualScreen">返回看板</button>
+      <div class="drive-head-side">
+        <div class="head-insights">
+          <div v-for="item in headMetricItems" :key="item.key" :class="['head-insight', item.tone]">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+          </div>
+        </div>
+        <div class="head-actions">
+          <button type="button" @click="reload">刷新</button>
+          <button type="button" @click="goVisualScreen">返回看板</button>
+        </div>
       </div>
     </section>
 
@@ -18,20 +26,26 @@
           <span>追溯结构</span>
           <strong>{{ driveTreeSummary }}</strong>
         </div>
-        <div v-if="loadingTree" class="empty-state">正在加载级联树...</div>
-        <div v-else-if="!treeNodes.length" class="empty-state">暂无合同级联数据</div>
-        <div v-else class="tree-list">
-          <DriveTreeNode
-            v-for="node in treeNodes"
-            :key="node.key"
-            :node="node"
-            :active-key="activeNodeKey"
-            @select="handleNodeSelect"
-          />
+        <div class="tree-scroll">
+          <div v-if="loadingTree" class="empty-state">正在加载级联树...</div>
+          <div v-else-if="!treeNodes.length" class="empty-state">暂无合同级联数据</div>
+          <div v-else class="tree-list">
+            <DriveTreeNode
+              v-for="node in treeNodes"
+              :key="node.key"
+              :node="node"
+              :active-key="activeNodeKey"
+              @select="handleNodeSelect"
+            />
+          </div>
         </div>
       </aside>
 
       <main :class="['drive-detail', { 'is-loading-detail': loadingDetail }]">
+        <div class="drive-detail-head">
+          <span>节点详情</span>
+          <strong>当前：{{ nodeTypeText }}</strong>
+        </div>
         <div v-if="loadingDetail" class="detail-loading">正在加载节点详情...</div>
         <section class="detail-summary">
           <div class="summary-info">
@@ -183,10 +197,12 @@
             </div>
             <p class="execution-stage-text">{{ executionStage.description || '当前节点还没有进入执行联动阶段。' }}</p>
             <div v-if="executionCardItems.length" class="execution-card-grid">
-              <div
+              <button
                 v-for="item in executionCardItems"
                 :key="item.key"
-                :class="['execution-card', `is-${item.statusType || 'info'}`]"
+                type="button"
+                :class="['execution-card', `is-${item.statusType || 'info'}`, { 'is-clickable': !!item.action }]"
+                @click="item.action ? goAction(item.action) : undefined"
               >
                 <div class="execution-card-head">
                   <span>{{ item.title }}</span>
@@ -199,7 +215,7 @@
                     <span>{{ metric.label }}</span>
                   </div>
                 </div>
-              </div>
+              </button>
             </div>
             <div v-else class="empty-state">当前节点还没有执行联动数据</div>
 
@@ -497,6 +513,55 @@ const riskItems = computed(() => detail.value.riskItems || [])
 const riskTotal = computed(() => riskSummaryItems.value.reduce((total, item) => total + Number(item.count || 0), 0))
 const maxRiskCount = computed(() => Math.max(...riskSummaryItems.value.map((item) => Number(item.count || 0)), 1))
 const nodeTypeText = computed(() => typeName(detail.value.nodeType || activeNode.value?.type))
+const headTitle = computed(() => {
+  const no = detail.value.nodeInfo?.no || activeNode.value?.no || activeNode.value?.label
+  const name = detail.value.nodeInfo?.name || activeNode.value?.name || detail.value.nodeInfo?.contractNo
+  if (!no && !name) return '请选择左侧追溯节点'
+  return [no, name].filter(Boolean).join('  ')
+})
+const headSummaryText = computed(() => {
+  if (!detail.value.nodeType && !activeNode.value) return '选择合同、项目、模具或零件后查看当前节点聚合状态。'
+  const parts = [`当前${nodeTypeText.value}`]
+  parts.push(`${summary.value.workOrderCount || 0} 个工单`)
+  parts.push(`已完成 ${summary.value.completedCount || 0} 个`)
+  if (Number(summary.value.abnormalCount || 0) > 0) {
+    parts.push(`${summary.value.abnormalCount} 个异常需处理`)
+  } else {
+    parts.push('暂无异常')
+  }
+  const riskCard = executionDetail.value.deliveryRisk || executionDetail.value.downstreamImpact
+  if (riskCard?.statusLabel) {
+    parts.push(riskCard.statusLabel)
+  } else if (driveReadinessTags.value.length) {
+    parts.push(driveReadinessTags.value.map((item) => `${item.label}${item.value}`).join('，'))
+  }
+  return `${parts.join('，')}。`
+})
+const headMetricItems = computed(() => {
+  const items = [
+    { key: 'progress', label: '完成率', value: `${summary.value.progress || 0}%`, tone: 'green' },
+    { key: 'orders', label: '工单', value: summary.value.workOrderCount || 0, tone: 'blue' },
+    { key: 'risk', label: '异常', value: summary.value.abnormalCount || 0, tone: Number(summary.value.abnormalCount || 0) > 0 ? 'red' : 'blue' }
+  ]
+  const riskCard = executionDetail.value.deliveryRisk || executionDetail.value.downstreamImpact
+  if (riskCard?.statusLabel) {
+    items.push({
+      key: 'deliveryRisk',
+      label: riskCard.title || '风险',
+      value: riskCard.statusLabel,
+      tone: riskCard.statusType || 'blue'
+    })
+  } else if (driveReadinessTags.value[0]) {
+    const readiness = driveReadinessTags.value[0]
+    items.push({
+      key: readiness.key,
+      label: readiness.label,
+      value: readiness.value,
+      tone: readiness.status === 'shortage' ? 'amber' : readiness.status === 'ready' ? 'green' : 'blue'
+    })
+  }
+  return items.slice(0, 4)
+})
 const treeSummary = computed(() => `${treeNodes.value.length} 个合同节点`)
 const readinessTags = computed(() => {
   const tags = []
@@ -560,7 +625,6 @@ const readinessDisplayTags = computed(() => {
 })
 const metricItems = computed(() => [
   { key: 'total', label: '工单数', value: summary.value.workOrderCount || 0, desc: '当前节点范围', tone: 'blue' },
-  { key: 'progress', label: '完成率', value: `${summary.value.progress || 0}%`, desc: '已完工 / 总工单', tone: 'green' },
   { key: 'running', label: '执行中', value: summary.value.inProgressCount || 0, desc: '现场正在执行', tone: 'blue' },
   { key: 'risk', label: '异常', value: summary.value.abnormalCount || 0, desc: '需人工处理', tone: 'red' },
   { key: 'schedule', label: '待排产', value: summary.value.pendingScheduleCount || 0, desc: '计划未确认', tone: 'amber' },
@@ -736,7 +800,7 @@ const executionCardItems = computed(() => {
       metrics: []
     })
   }
-  ;['materialIssue', 'reporting', 'procedure', 'abnormal'].forEach((key) => {
+  ;['deliveryRisk', 'downstreamImpact', 'outsource', 'trial', 'delivery', 'materialIssue', 'reporting', 'procedure', 'abnormal'].forEach((key) => {
     const item = executionDetail.value[key]
     if (!item?.title) return
     cards.push({
@@ -745,7 +809,8 @@ const executionCardItems = computed(() => {
       statusLabel: item.statusLabel || '--',
       statusType: item.statusType || 'info',
       summary: item.summary || '--',
-      metrics: Array.isArray(item.metrics) ? item.metrics : []
+      metrics: Array.isArray(item.metrics) ? item.metrics : [],
+      action: item.action || null
     })
   })
   return cards
@@ -890,28 +955,34 @@ html.production-drive-page,
 body.production-drive-page {
   margin: 0 !important;
   padding: 0 !important;
-  overflow: auto !important;
+  overflow: hidden !important;
   background: #f5f7fb !important;
 }
 
 .app-main.production-drive-app-main {
-  height: auto !important;
-  min-height: calc(100vh - 84px) !important;
+  height: calc(100vh - 84px) !important;
+  min-height: 0 !important;
   padding-bottom: 0 !important;
-  overflow: visible !important;
+  overflow: hidden !important;
 }
 </style>
 
 <style scoped>
 .drive-page {
-  min-height: calc(100vh - 84px);
-  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 64px);
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 10px 10px 0px;
+  overflow: hidden;
   background: #f5f7fb;
   color: #163253;
 }
 
 .drive-head,
-.drive-shell,
+.drive-tree,
+.drive-detail,
 .detail-summary,
 .flow-panel,
 .progress-panel,
@@ -931,9 +1002,15 @@ body.production-drive-page {
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  align-items: flex-start;
-  padding: 16px 18px;
-  margin-bottom: 14px;
+  align-items: center;
+  flex: 0 0 auto;
+  min-height: 84px;
+  padding: 12px 18px;
+  margin-bottom: 12px;
+}
+
+.drive-head-main {
+  min-width: 0;
 }
 
 .eyebrow {
@@ -949,7 +1026,11 @@ p {
 
 h1 {
   margin-top: 4px;
-  font-size: 26px;
+  overflow: hidden;
+  font-size: 22px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 h2 {
@@ -962,9 +1043,81 @@ p {
   color: #6e86a3;
 }
 
+.drive-head-main p {
+  display: -webkit-box;
+  overflow: hidden;
+  max-width: 760px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.drive-head-side {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.head-insights {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(82px, auto));
+  gap: 8px;
+  align-items: stretch;
+}
+
+.head-insight {
+  min-width: 82px;
+  max-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.head-insight span,
+.head-insight strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head-insight span {
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.head-insight strong {
+  margin-top: 4px;
+  color: #163253;
+  font-size: 16px;
+  line-height: 1.2;
+}
+
+.head-insight.green strong {
+  color: #2bb673;
+}
+
+.head-insight.blue strong,
+.head-insight.primary strong {
+  color: #409eff;
+}
+
+.head-insight.amber strong,
+.head-insight.warning strong {
+  color: #e6a23c;
+}
+
+.head-insight.red strong,
+.head-insight.danger strong {
+  color: #f56c6c;
+}
+
 .head-actions {
   display: flex;
   gap: 10px;
+  flex: 0 0 auto;
 }
 
 button {
@@ -987,21 +1140,70 @@ button {
 .drive-shell {
   display: grid;
   grid-template-columns: 360px minmax(0, 1fr);
-  gap: 14px;
-  padding: 14px;
-  align-items: start;
+  gap: 12px;
+  align-items: stretch;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .drive-tree {
-  width: 360px;
-  max-width: 360px;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
-  min-height: 640px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: 14px;
-  border-right: 1px solid #edf2f8;
-  border-radius: 10px;
-  background: #f8fbff;
+  overflow: hidden;
+  background: #fff;
+}
+
+.tree-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-right: -8px;
+  padding-right: 7px;
   overflow: auto;
+  scrollbar-color: #9fc5f3 #eef5fd;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.tree-scroll:hover,
+.drive-detail:hover {
+  scrollbar-color: #9fc5f3 #eef5fd;
+}
+
+.tree-scroll::-webkit-scrollbar,
+.drive-detail::-webkit-scrollbar {
+  width: 8px;
+}
+
+.tree-scroll::-webkit-scrollbar-track,
+.drive-detail::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: #eef5fd;
+}
+
+.tree-scroll::-webkit-scrollbar-thumb,
+.drive-detail::-webkit-scrollbar-thumb {
+  border: 2px solid #eef5fd;
+  border-radius: 999px;
+  background: #9fc5f3;
+}
+
+.tree-scroll::-webkit-scrollbar-thumb:hover,
+.drive-detail::-webkit-scrollbar-thumb:hover {
+  border-color: #eef5fd;
+  background: #9fc5f3;
+}
+
+.tree-scroll::-webkit-scrollbar-thumb:active,
+.drive-detail::-webkit-scrollbar-thumb:active {
+  border-color: #eef5fd;
+  background: #9fc5f3;
 }
 
 .panel-title {
@@ -1230,7 +1432,45 @@ button {
   position: relative;
   display: grid;
   gap: 14px;
+  height: 100%;
   min-width: 0;
+  min-height: 0;
+  align-content: start;
+  padding: 14px;
+  overflow: auto;
+  background: #fff;
+  scrollbar-color: #9fc5f3 #eef5fd;
+  scrollbar-gutter: auto;
+  scrollbar-width: thin;
+}
+
+.drive-detail {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.drive-detail::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.drive-detail-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.drive-detail-head span {
+  color: #163253;
+  font-weight: 700;
+}
+
+.drive-detail-head strong {
+  color: #6e86a3;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .drive-detail.is-loading-detail .detail-summary,
@@ -1658,10 +1898,24 @@ button {
 }
 
 .execution-card {
+  display: block;
+  width: 100%;
   padding: 12px;
   border: 1px solid #dbe5f2;
   border-radius: 10px;
   background: #fff;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.execution-card.is-clickable {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.execution-card.is-clickable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(22, 50, 83, 0.08);
 }
 
 .execution-card.is-success {
@@ -1861,11 +2115,25 @@ button {
 
 @media (max-width: 1280px) {
   .drive-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: 320px minmax(760px, 1fr);
+    overflow-x: auto;
   }
 
   .detail-summary {
     grid-template-columns: 1fr;
+  }
+
+  .drive-head {
+    align-items: flex-start;
+  }
+
+  .drive-head-side {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  .head-insights {
+    grid-template-columns: repeat(2, minmax(82px, auto));
   }
 
   .summary-metrics {

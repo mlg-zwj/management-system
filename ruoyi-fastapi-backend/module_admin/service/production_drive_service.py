@@ -8,11 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.bom_do import Bom
 from module_admin.entity.do.contract_do import Contract
+from module_admin.entity.do.delay_agreement_do import DelayAgreement
+from module_admin.entity.do.delivery_change_do import DeliveryChange
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.mold_do import Mold
+from module_admin.entity.do.outsource_order_do import OutsourceOrder
 from module_admin.entity.do.part_do import Part
 from module_admin.entity.do.procedure_work_report_do import ProcedureWorkReport
 from module_admin.entity.do.project_do import Project
+from module_admin.entity.do.trial_mold_do import Delivery, TrialMold
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.do.work_report_do import WorkReport
 from module_admin.entity.do.work_order_do import WorkOrder
@@ -676,6 +680,7 @@ class ProductionDriveService:
         procedure_reports = await cls._list_procedure_reports(db, order_nos) if order_nos else []
         procedure_summary = cls._build_procedure_report_summary(work_orders, procedure_reports)
         abnormal_summary = cls._build_abnormal_execution_summary(work_orders)
+        downstream_summary = await cls._build_downstream_summary(db, node_type, node_info, work_orders)
         return {
             'currentStage': cls._build_execution_current_stage(
                 node_type,
@@ -686,12 +691,681 @@ class ProductionDriveService:
                 work_report_summary,
                 abnormal_summary,
             ),
+            'deliveryRisk': downstream_summary.get('deliveryRisk'),
+            'outsource': downstream_summary.get('outsource'),
+            'trial': downstream_summary.get('trial'),
+            'delivery': downstream_summary.get('delivery'),
             'materialIssue': cls._build_material_issue_card(reservation_summary, allocation_summary),
             'reporting': cls._build_reporting_card(work_report_summary),
             'procedure': cls._build_procedure_card(procedure_summary),
             'abnormal': cls._build_abnormal_card(abnormal_summary),
             'records': cls._build_execution_records(work_reports, procedure_reports, work_orders),
         }
+
+    @classmethod
+    async def _build_downstream_summary(
+        cls, db: AsyncSession, node_type: str, node_info: dict[str, Any], work_orders: list[WorkOrder]
+    ) -> dict[str, Any]:
+        scope = await cls._resolve_downstream_scope(db, node_type, node_info, work_orders)
+        molds = scope.get('molds') or []
+        projects = scope.get('projects') or []
+        mold_ids = [int(item.id) for item in molds if getattr(item, 'id', None) is not None]
+        project_ids = [int(item.id) for item in projects if getattr(item, 'id', None) is not None]
+
+        trial_rows = await cls._list_trial_molds(db, mold_ids) if mold_ids else []
+        delivery_rows = await cls._list_deliveries(db, mold_ids, scope.get('contractNo')) if mold_ids or scope.get('contractNo') else []
+        delivery_change_rows = (
+            await cls._list_delivery_changes(
+                db,
+                contract_id=scope.get('contractId'),
+                contract_no=scope.get('contractNo'),
+                project_ids=project_ids,
+                project_nos=[str(item.project_no) for item in projects if str(getattr(item, 'project_no', '') or '').strip()],
+                mold_ids=mold_ids,
+                mold_nos=[str(item.mold_no) for item in molds if str(getattr(item, 'mold_no', '') or '').strip()],
+            )
+        )
+        delay_agreement_rows = (
+            await cls._list_delay_agreements(
+                db,
+                contract_id=scope.get('contractId'),
+                contract_no=scope.get('contractNo'),
+                project_ids=project_ids,
+            )
+        )
+        outsource_orders = await cls._list_outsource_orders(db, project_ids=project_ids, mold_ids=mold_ids)
+
+        return {
+            'deliveryRisk': cls._build_delivery_risk_card(
+                node_type=node_type,
+                scope=scope,
+                delivery_rows=delivery_rows,
+                delivery_change_rows=delivery_change_rows,
+                delay_agreement_rows=delay_agreement_rows,
+                trial_rows=trial_rows,
+                outsource_orders=outsource_orders,
+            ),
+            'outsource': cls._build_outsource_card(
+                node_type=node_type,
+                scope=scope,
+                outsource_orders=outsource_orders,
+            ),
+            'downstreamImpact': cls._build_downstream_impact_card(
+                node_type=node_type,
+                scope=scope,
+                delivery_rows=delivery_rows,
+                delivery_change_rows=delivery_change_rows,
+                delay_agreement_rows=delay_agreement_rows,
+                trial_rows=trial_rows,
+                outsource_orders=outsource_orders,
+            ),
+            'trial': cls._build_trial_card(
+                node_type=node_type,
+                molds=molds,
+                trial_rows=trial_rows,
+            ),
+            'delivery': cls._build_delivery_card(
+                node_type=node_type,
+                molds=molds,
+                delivery_rows=delivery_rows,
+            ),
+        }
+
+    @classmethod
+    async def _resolve_downstream_scope(
+        cls, db: AsyncSession, node_type: str, node_info: dict[str, Any], work_orders: list[WorkOrder]
+    ) -> dict[str, Any]:
+        contract_id = node_info.get('id') if node_type == 'contract' else None
+        contract_no = str(node_info.get('no') or '').strip() if node_type == 'contract' else str(node_info.get('contractNo') or '').strip()
+        projects: list[Project] = []
+        molds: list[Mold] = []
+
+        if node_type == 'contract':
+            projects = await cls._list_projects_for_contract(db, contract_id=contract_id, contract_no=contract_no)
+            molds = await cls._list_molds_for_projects(db, projects)
+        elif node_type == 'project':
+            project = await cls._get_project_scope_row(db, node_info.get('id'), node_info.get('no'))
+            if project:
+                projects = [project]
+                contract_id = getattr(project, 'contract_id', None)
+                contract_no = str(getattr(project, 'contract_no', None) or '').strip()
+                molds = await cls._list_molds_for_projects(db, projects)
+        elif node_type in {'mold', 'part'}:
+            mold = await cls._get_mold_scope_row(
+                db,
+                node_info.get('id') if node_type == 'mold' else None,
+                node_info.get('no') if node_type == 'mold' else node_info.get('moldNo'),
+            )
+            if mold:
+                molds = [mold]
+                project = await cls._get_project_scope_row(db, getattr(mold, 'project_id', None), getattr(mold, 'project_no', None))
+                if project:
+                    projects = [project]
+                    contract_id = getattr(project, 'contract_id', None)
+                    contract_no = str(getattr(project, 'contract_no', None) or '').strip()
+
+        return {
+            'contractId': contract_id,
+            'contractNo': contract_no,
+            'projects': projects,
+            'molds': molds,
+            'projectId': getattr(projects[0], 'id', None) if projects else None,
+            'projectNo': getattr(projects[0], 'project_no', None) if projects else None,
+            'moldId': getattr(molds[0], 'id', None) if molds else None,
+            'moldNo': getattr(molds[0], 'mold_no', None) if molds else None,
+        }
+
+    @classmethod
+    async def _list_projects_for_contract(
+        cls, db: AsyncSession, contract_id: int | None, contract_no: str | None
+    ) -> list[Project]:
+        query = select(Project).where(Project.is_deleted == 0)
+        if contract_id is not None:
+            query = query.where(Project.contract_id == contract_id)
+        elif contract_no:
+            query = query.where(Project.contract_no == contract_no)
+        else:
+            return []
+        return list((await db.execute(query.order_by(Project.project_no.asc()))).scalars().all())
+
+    @classmethod
+    async def _get_project_scope_row(
+        cls, db: AsyncSession, project_id: int | None, project_no: str | None
+    ) -> Project | None:
+        query = select(Project).where(Project.is_deleted == 0)
+        if project_id is not None:
+            query = query.where(Project.id == project_id)
+        elif project_no:
+            query = query.where(Project.project_no == project_no)
+        else:
+            return None
+        return (await db.execute(query.limit(1))).scalars().first()
+
+    @classmethod
+    async def _list_molds_for_projects(cls, db: AsyncSession, projects: list[Project]) -> list[Mold]:
+        project_ids = [int(item.id) for item in projects if getattr(item, 'id', None) is not None]
+        project_nos = [str(item.project_no) for item in projects if str(getattr(item, 'project_no', '') or '').strip()]
+        conditions = []
+        if project_ids:
+            conditions.append(Mold.project_id.in_(project_ids))
+        if project_nos:
+            conditions.append(Mold.project_no.in_(project_nos))
+        if not conditions:
+            return []
+        query = select(Mold).where(Mold.is_deleted == 0, or_(*conditions)).order_by(Mold.mold_no.asc())
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    async def _get_mold_scope_row(cls, db: AsyncSession, mold_id: int | None, mold_no: str | None) -> Mold | None:
+        query = select(Mold).where(Mold.is_deleted == 0)
+        if mold_id is not None:
+            query = query.where(Mold.id == mold_id)
+        elif mold_no:
+            query = query.where(Mold.mold_no == mold_no)
+        else:
+            return None
+        return (await db.execute(query.limit(1))).scalars().first()
+
+    @classmethod
+    async def _list_trial_molds(cls, db: AsyncSession, mold_ids: list[int]) -> list[TrialMold]:
+        return list(
+            (
+                await db.execute(
+                    select(TrialMold)
+                    .where(TrialMold.is_deleted == 0, TrialMold.mold_id.in_(mold_ids))
+                    .order_by(TrialMold.trial_date.desc().nullslast(), TrialMold.updated_at.desc().nullslast(), TrialMold.id.desc())
+                )
+            ).scalars().all()
+        )
+
+    @classmethod
+    async def _list_deliveries(cls, db: AsyncSession, mold_ids: list[int], contract_no: str | None) -> list[Delivery]:
+        conditions = []
+        if mold_ids:
+            conditions.append(Delivery.mold_id.in_(mold_ids))
+        if contract_no:
+            conditions.append(Delivery.contract_no == contract_no)
+        if not conditions:
+            return []
+        return list(
+            (
+                await db.execute(
+                    select(Delivery)
+                    .where(Delivery.is_deleted == 0, or_(*conditions))
+                    .order_by(Delivery.updated_at.desc().nullslast(), Delivery.delivery_date.desc().nullslast(), Delivery.id.desc())
+                )
+            ).scalars().all()
+        )
+
+    @classmethod
+    async def _list_delivery_changes(
+        cls,
+        db: AsyncSession,
+        *,
+        contract_id: int | None,
+        contract_no: str | None,
+        project_ids: list[int],
+        project_nos: list[str],
+        mold_ids: list[int],
+        mold_nos: list[str],
+    ) -> list[DeliveryChange]:
+        conditions = []
+        if contract_id is not None:
+            conditions.append(DeliveryChange.contract_id == contract_id)
+        if contract_no:
+            conditions.append(DeliveryChange.contract_no == contract_no)
+        if project_ids:
+            conditions.append(DeliveryChange.project_id.in_(project_ids))
+        if project_nos:
+            conditions.append(DeliveryChange.project_no.in_(project_nos))
+        if mold_ids:
+            conditions.append(DeliveryChange.mold_id.in_(mold_ids))
+        if mold_nos:
+            conditions.append(DeliveryChange.mold_no.in_(mold_nos))
+        if not conditions:
+            return []
+        schedule_types = ['schedule', 'delay', 'advance', 'customer_request', 'internal']
+        query = (
+            select(DeliveryChange)
+            .where(
+                DeliveryChange.is_deleted == 0,
+                DeliveryChange.change_type.in_(schedule_types),
+                or_(*conditions),
+            )
+            .order_by(DeliveryChange.change_date.desc().nullslast(), DeliveryChange.updated_at.desc().nullslast(), DeliveryChange.id.desc())
+        )
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    async def _list_delay_agreements(
+        cls, db: AsyncSession, *, contract_id: int | None, contract_no: str | None, project_ids: list[int]
+    ) -> list[DelayAgreement]:
+        conditions = []
+        if contract_id is not None:
+            conditions.append(DelayAgreement.contract_id == contract_id)
+        if contract_no:
+            conditions.append(DelayAgreement.contract_no == contract_no)
+        if project_ids:
+            conditions.append(DelayAgreement.project_id.in_(project_ids))
+        if not conditions:
+            return []
+        query = (
+            select(DelayAgreement)
+            .where(DelayAgreement.is_deleted == 0, or_(*conditions))
+            .order_by(DelayAgreement.updated_at.desc().nullslast(), DelayAgreement.created_at.desc().nullslast(), DelayAgreement.id.desc())
+        )
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    async def _list_outsource_orders(
+        cls, db: AsyncSession, *, project_ids: list[int], mold_ids: list[int]
+    ) -> list[OutsourceOrder]:
+        conditions = []
+        if project_ids:
+            conditions.append(OutsourceOrder.project_id.in_(project_ids))
+        if mold_ids:
+            conditions.append(OutsourceOrder.mold_id.in_(mold_ids))
+        if not conditions:
+            return []
+        query = (
+            select(OutsourceOrder)
+            .where(OutsourceOrder.is_deleted == 0, or_(*conditions))
+            .order_by(OutsourceOrder.updated_at.desc().nullslast(), OutsourceOrder.id.desc())
+        )
+        return list((await db.execute(query)).scalars().all())
+
+    @classmethod
+    def _build_outsource_card(
+        cls, *, node_type: str, scope: dict[str, Any], outsource_orders: list[OutsourceOrder]
+    ) -> dict[str, Any] | None:
+        projects = scope.get('projects') or []
+        molds = scope.get('molds') or []
+        outsourcing_project_count = sum(1 for item in projects if int(getattr(item, 'is_outsourcing', 0) or 0) == 1)
+        if node_type == 'contract' and outsourcing_project_count <= 0 and not outsource_orders:
+            return None
+        if node_type == 'project' and not projects and not outsource_orders:
+            return None
+        if node_type in {'mold', 'part'} and not molds and not outsource_orders:
+            return None
+
+        pending_count = sum(1 for item in outsource_orders if int(item.status or 0) == 0)
+        sent_count = sum(1 for item in outsource_orders if int(item.status or 0) == 1)
+        running_count = sum(1 for item in outsource_orders if int(item.status or 0) == 2)
+        completed_count = sum(1 for item in outsource_orders if int(item.status or 0) == 3)
+        cancelled_count = sum(1 for item in outsource_orders if int(item.status or 0) == 4)
+        active_count = pending_count + sent_count + running_count
+
+        if node_type == 'project':
+            project = projects[0] if projects else None
+            is_package = int(getattr(project, 'is_outsourcing', 0) or 0) == 1 and str(getattr(project, 'outsource_type', '') or '') == 'package'
+            if is_package:
+                action = {
+                    'path': f"/system/project-detail/index/{int(project.id)}",
+                    'query': {'tab': 'outsourcePackage', 't': str(int(datetime.now().timestamp()))},
+                } if getattr(project, 'id', None) is not None else None
+                return {
+                    'title': '委外状态',
+                    'statusLabel': '外部整套承接',
+                    'statusType': 'primary',
+                    'summary': '当前项目采用外部整套承接模式，委外协同以项目承接链路为主。',
+                    'metrics': [{'label': '委外项目', 'value': 1}],
+                    'action': action,
+                }
+
+        if node_type in {'mold', 'part'} and molds:
+            mold = molds[0]
+            if int(getattr(mold, 'is_outsourced', 0) or 0) != 1 and not outsource_orders:
+                return {
+                    'title': '委外状态',
+                    'statusLabel': '自制',
+                    'statusType': 'success',
+                    'summary': '当前模具为自制，不涉及委外协同。',
+                    'metrics': [],
+                    'action': {'path': f"/system/mold-detail/index/{int(mold.id)}", 'query': {'t': str(int(datetime.now().timestamp()))}}
+                    if getattr(mold, 'id', None) is not None else None,
+                }
+
+        if active_count > 0:
+            status_label, status_type = '委外跟踪中', 'primary'
+        elif completed_count > 0 and completed_count == len(outsource_orders):
+            status_label, status_type = '委外已完成', 'success'
+        elif len(outsource_orders) > 0:
+            status_label, status_type = '委外待收口', 'warning'
+        elif outsourcing_project_count > 0:
+            status_label, status_type = '委外项目', 'primary'
+        else:
+            status_label, status_type = '无委外', 'info'
+
+        action = None
+        if node_type in {'mold', 'part'} and scope.get('moldId') is not None:
+            action = {'path': '/production/outsourceOrder', 'query': {'moldId': str(scope.get('moldId')), 't': str(int(datetime.now().timestamp()))}}
+        elif node_type == 'project' and scope.get('projectId') is not None:
+            action = {'path': '/production/outsourceOrder', 'query': {'projectId': str(scope.get('projectId')), 't': str(int(datetime.now().timestamp()))}}
+        elif node_type == 'contract':
+            action = {'path': '/production/outsourceOrder', 'query': {'t': str(int(datetime.now().timestamp()))}}
+
+        return {
+            'title': '委外状态',
+            'statusLabel': status_label,
+            'statusType': status_type,
+            'summary': (
+                f'委外单 {len(outsource_orders)} 条，'
+                f'待发单 {pending_count} 条，'
+                f'生产中 {running_count} 条，'
+                f'已完成 {completed_count} 条'
+            ),
+            'metrics': [
+                {'label': '委外单', 'value': len(outsource_orders)},
+                {'label': '进行中', 'value': running_count},
+                {'label': '已完成', 'value': completed_count},
+                {'label': '已取消', 'value': cancelled_count},
+            ],
+            'action': action,
+        }
+
+    @classmethod
+    def _build_trial_card(
+        cls, *, node_type: str, molds: list[Mold], trial_rows: list[TrialMold]
+    ) -> dict[str, Any] | None:
+        if node_type not in {'contract', 'project', 'mold', 'part'} or not molds:
+            return None
+        status_map = cls._resolve_trial_status_map(molds, trial_rows)
+        total_count = len(status_map)
+        pending_count = sum(1 for value in status_map.values() if value == 'pending')
+        running_count = sum(1 for value in status_map.values() if value == 'running')
+        completed_count = sum(1 for value in status_map.values() if value == 'completed')
+        failed_count = sum(1 for value in status_map.values() if value == 'failed')
+        if failed_count > 0:
+            status_label, status_type = '试模异常', 'danger'
+        elif running_count > 0:
+            status_label, status_type = '试模中', 'primary'
+        elif completed_count > 0 and completed_count == total_count:
+            status_label, status_type = '试模通过', 'success'
+        elif total_count > 0:
+            status_label, status_type = '待试模', 'warning'
+        else:
+            status_label, status_type = '待试模', 'info'
+        action = {'path': '/production/trialMold', 'query': {'moldNo': str(getattr(molds[0], 'mold_no', '') or ''), 't': str(int(datetime.now().timestamp()))}} if len(molds) == 1 else {'path': '/production/trialMold', 'query': {'t': str(int(datetime.now().timestamp()))}}
+        return {
+            'title': '试模状态',
+            'statusLabel': status_label,
+            'statusType': status_type,
+            'summary': (
+                f'待试模 {pending_count} 套，'
+                f'试模中 {running_count} 套，'
+                f'试模成功 {completed_count} 套，'
+                f'试模失败 {failed_count} 套'
+            ),
+            'metrics': [
+                {'label': '待试模', 'value': pending_count},
+                {'label': '试模中', 'value': running_count},
+                {'label': '成功', 'value': completed_count},
+                {'label': '失败', 'value': failed_count},
+            ],
+            'action': action,
+        }
+
+    @classmethod
+    def _build_delivery_card(
+        cls, *, node_type: str, molds: list[Mold], delivery_rows: list[Delivery]
+    ) -> dict[str, Any] | None:
+        if node_type not in {'contract', 'project', 'mold', 'part'} or not molds:
+            return None
+        status_map = cls._resolve_delivery_status_map(molds, delivery_rows)
+        if not status_map:
+            return {
+                'title': '交付状态',
+                'statusLabel': '待交付',
+                'statusType': 'info',
+                'summary': '当前范围内还没有交付记录。',
+                'metrics': [],
+                'action': {'path': '/production/delivery', 'query': {'moldNo': str(getattr(molds[0], 'mold_no', '') or ''), 't': str(int(datetime.now().timestamp()))}} if len(molds) == 1 else {'path': '/production/delivery', 'query': {'t': str(int(datetime.now().timestamp()))}},
+            }
+        pending_count = sum(1 for value in status_map.values() if value == 'pending')
+        delivered_count = sum(1 for value in status_map.values() if value == 'delivered')
+        received_count = sum(1 for value in status_map.values() if value == 'received')
+        returned_count = sum(1 for value in status_map.values() if value == 'returned')
+        if returned_count > 0:
+            status_label, status_type = '交付退回', 'danger'
+        elif delivered_count > 0 or pending_count > 0:
+            status_label, status_type = '交付处理中', 'primary'
+        elif received_count > 0:
+            status_label, status_type = '已签收', 'success'
+        else:
+            status_label, status_type = '待交付', 'info'
+        action = {'path': '/production/delivery', 'query': {'moldNo': str(getattr(molds[0], 'mold_no', '') or ''), 't': str(int(datetime.now().timestamp()))}} if len(molds) == 1 else {'path': '/production/delivery', 'query': {'t': str(int(datetime.now().timestamp()))}}
+        return {
+            'title': '交付状态',
+            'statusLabel': status_label,
+            'statusType': status_type,
+            'summary': (
+                f'待交付 {pending_count} 套，'
+                f'已发货 {delivered_count} 套，'
+                f'已签收 {received_count} 套，'
+                f'已退回 {returned_count} 套'
+            ),
+            'metrics': [
+                {'label': '待交付', 'value': pending_count},
+                {'label': '已发货', 'value': delivered_count},
+                {'label': '已签收', 'value': received_count},
+                {'label': '已退回', 'value': returned_count},
+            ],
+            'action': action,
+        }
+
+    @classmethod
+    def _build_downstream_impact_card(
+        cls,
+        *,
+        node_type: str,
+        scope: dict[str, Any],
+        delivery_rows: list[Delivery],
+        delivery_change_rows: list[DeliveryChange],
+        delay_agreement_rows: list[DelayAgreement],
+        trial_rows: list[TrialMold],
+        outsource_orders: list[OutsourceOrder],
+    ) -> dict[str, Any] | None:
+        if node_type not in {'mold', 'part'} or scope.get('moldId') is None:
+            return None
+
+        failed_trial_count = sum(1 for item in trial_rows if str(item.status or '') == 'failed')
+        open_trial_count = sum(1 for item in trial_rows if str(item.status or 'pending') in {'pending', 'running'})
+        returned_delivery_count = sum(1 for item in delivery_rows if str(item.status or '') == 'returned' or int(item.acceptance_result or -1) == 0)
+        open_delivery_count = sum(1 for item in delivery_rows if str(item.status or 'pending') in {'pending', 'delivered'})
+        active_outsource_count = sum(1 for item in outsource_orders if int(item.status or 0) in {0, 1, 2})
+        delivery_change_count = len(delivery_change_rows)
+        delay_agreement_count = len(delay_agreement_rows)
+
+        blockers = []
+        followups = []
+        if failed_trial_count > 0:
+            blockers.append(f'试模失败 {failed_trial_count} 次')
+        if returned_delivery_count > 0:
+            blockers.append(f'交付退回 {returned_delivery_count} 次')
+        if active_outsource_count > 0:
+            followups.append(f'委外未收口 {active_outsource_count} 条')
+        if open_trial_count > 0:
+            followups.append(f'试模未闭环 {open_trial_count} 条')
+        if open_delivery_count > 0:
+            followups.append(f'交付处理中 {open_delivery_count} 条')
+        if delivery_change_count > 0:
+            followups.append(f'交期变更 {delivery_change_count} 条')
+        if delay_agreement_count > 0:
+            followups.append(f'延期协议 {delay_agreement_count} 条')
+
+        if blockers:
+            status_label, status_type = '影响后段节点', 'danger'
+        elif followups:
+            status_label, status_type = '后段需跟进', 'warning'
+        else:
+            status_label, status_type = '后段无阻塞', 'success'
+
+        action = None
+        if failed_trial_count > 0:
+            action = {'path': '/production/trialMold', 'query': {'moldNo': str(scope.get('moldNo') or ''), 'status': 'failed', 't': str(int(datetime.now().timestamp()))}}
+        elif returned_delivery_count > 0:
+            action = {'path': '/production/delivery', 'query': {'moldNo': str(scope.get('moldNo') or ''), 'status': 'returned', 't': str(int(datetime.now().timestamp()))}}
+        elif active_outsource_count > 0:
+            action = {'path': '/production/outsourceOrder', 'query': {'moldId': str(scope.get('moldId')), 't': str(int(datetime.now().timestamp()))}}
+        elif delivery_change_count > 0:
+            action = {'path': '/system/deliveryChange', 'query': {'moldId': str(scope.get('moldId')), 'changeType': 'schedule', 't': str(int(datetime.now().timestamp()))}}
+        elif scope.get('moldId') is not None:
+            action = {'path': f"/system/mold-detail/index/{int(scope.get('moldId'))}", 'query': {'t': str(int(datetime.now().timestamp()))}}
+
+        return {
+            'title': '后段影响',
+            'statusLabel': status_label,
+            'statusType': status_type,
+            'summary': '；'.join(blockers + followups) if blockers or followups else '当前模具未发现试模、委外、交付后段阻塞。',
+            'metrics': [
+                {'label': '阻塞项', 'value': len(blockers)},
+                {'label': '待跟进', 'value': len(followups)},
+                {'label': '交期变更', 'value': delivery_change_count},
+                {'label': '延期协议', 'value': delay_agreement_count},
+            ],
+            'action': action,
+        }
+
+    @classmethod
+    def _build_delivery_risk_card(
+        cls,
+        *,
+        node_type: str,
+        scope: dict[str, Any],
+        delivery_rows: list[Delivery],
+        delivery_change_rows: list[DeliveryChange],
+        delay_agreement_rows: list[DelayAgreement],
+        trial_rows: list[TrialMold],
+        outsource_orders: list[OutsourceOrder],
+    ) -> dict[str, Any] | None:
+        if node_type not in {'contract', 'project', 'mold', 'part'}:
+            return None
+        returned_count = sum(1 for item in delivery_rows if str(item.status or '') == 'returned' or int(item.acceptance_result or -1) == 0)
+        failed_trial_count = sum(1 for item in trial_rows if str(item.status or '') == 'failed')
+        delivery_change_count = len(delivery_change_rows)
+        delay_agreement_count = len(delay_agreement_rows)
+        active_outsource_count = sum(1 for item in outsource_orders if int(item.status or 0) in {0, 1, 2})
+        overdue_project_count = sum(
+            1
+            for item in (scope.get('projects') or [])
+            if getattr(item, 'end_date', None) and getattr(item, 'status', None) != 5 and getattr(item, 'end_date') < datetime.now()
+        )
+
+        risk_bits = []
+        if returned_count > 0:
+            risk_bits.append(f'交付退回 {returned_count} 次')
+        if failed_trial_count > 0:
+            risk_bits.append(f'试模失败 {failed_trial_count} 次')
+        if delivery_change_count > 0:
+            risk_bits.append(f'交期变更 {delivery_change_count} 条')
+        if delay_agreement_count > 0:
+            risk_bits.append(f'延期协议 {delay_agreement_count} 条')
+        if overdue_project_count > 0:
+            risk_bits.append(f'项目超期 {overdue_project_count} 个')
+        if active_outsource_count > 0:
+            risk_bits.append(f'委外未收口 {active_outsource_count} 条')
+
+        if returned_count > 0 or failed_trial_count > 0 or overdue_project_count > 0:
+            status_label, status_type = '存在后段风险', 'danger'
+        elif delivery_change_count > 0 or delay_agreement_count > 0 or active_outsource_count > 0:
+            status_label, status_type = '后段需跟进', 'warning'
+        else:
+            status_label, status_type = '风险可控', 'success'
+
+        action = None
+        if failed_trial_count > 0:
+            action = {'path': '/production/trialMold', 'query': {'moldNo': str(scope.get('moldNo') or ''), 'status': 'failed', 't': str(int(datetime.now().timestamp()))}}
+        elif returned_count > 0:
+            action = {'path': '/production/delivery', 'query': {'moldNo': str(scope.get('moldNo') or ''), 'status': 'returned', 't': str(int(datetime.now().timestamp()))}}
+        elif active_outsource_count > 0:
+            action = cls._downstream_outsource_action(node_type, scope)
+        elif delivery_change_count > 0:
+            action = cls._delivery_change_action(scope)
+        elif delay_agreement_count > 0 and node_type == 'project' and scope.get('projectId') is not None:
+            action = {
+                'path': f"/system/project-detail/index/{int(scope.get('projectId'))}",
+                'query': {'tab': 'delayAgreements', 't': str(int(datetime.now().timestamp()))},
+            }
+        elif scope.get('moldId') is not None:
+            action = {
+                'path': f"/system/mold-detail/index/{int(scope.get('moldId'))}",
+                'query': {'t': str(int(datetime.now().timestamp()))},
+            }
+        elif delay_agreement_count > 0:
+            action = cls._delivery_change_action(scope)
+
+        return {
+            'title': '交付风险',
+            'statusLabel': status_label,
+            'statusType': status_type,
+            'summary': '；'.join(risk_bits) if risk_bits else '当前范围内未发现明显后段风险。',
+            'metrics': [
+                {'label': '交期变更', 'value': delivery_change_count},
+                {'label': '延期协议', 'value': delay_agreement_count},
+                {'label': '试模失败', 'value': failed_trial_count},
+                {'label': '退回交付', 'value': returned_count},
+            ],
+            'action': action,
+        }
+
+    @classmethod
+    def _downstream_outsource_action(cls, node_type: str, scope: dict[str, Any]) -> dict[str, Any]:
+        query = {'t': str(int(datetime.now().timestamp()))}
+        if node_type in {'mold', 'part'} and scope.get('moldId') is not None:
+            query['moldId'] = str(scope.get('moldId'))
+        elif scope.get('projectId') is not None:
+            query['projectId'] = str(scope.get('projectId'))
+        return {'path': '/production/outsourceOrder', 'query': query}
+
+    @classmethod
+    def _delivery_change_action(cls, scope: dict[str, Any]) -> dict[str, Any]:
+        query = {'changeType': 'schedule', 't': str(int(datetime.now().timestamp()))}
+        if scope.get('moldId') is not None:
+            query['moldId'] = str(scope.get('moldId'))
+        elif scope.get('projectId') is not None:
+            query['projectId'] = str(scope.get('projectId'))
+        elif scope.get('contractId') is not None:
+            query['contractId'] = str(scope.get('contractId'))
+        return {'path': '/system/deliveryChange', 'query': query}
+
+    @classmethod
+    def _resolve_trial_status_map(cls, molds: list[Mold], trial_rows: list[TrialMold]) -> dict[int, str]:
+        status_map: dict[int, str] = {}
+        for item in trial_rows:
+            mold_id = getattr(item, 'mold_id', None)
+            if mold_id is None or int(mold_id) in status_map:
+                continue
+            status_map[int(mold_id)] = str(item.status or 'pending')
+        for mold in molds:
+            mold_id = getattr(mold, 'id', None)
+            if mold_id is None or int(mold_id) in status_map:
+                continue
+            status_map[int(mold_id)] = cls._trial_status_from_mold(mold)
+        return status_map
+
+    @classmethod
+    def _trial_status_from_mold(cls, mold: Mold) -> str:
+        return {
+            0: 'pending',
+            1: 'running',
+            2: 'completed',
+            3: 'failed',
+        }.get(int(getattr(mold, 'trial_status', -1) or -1), 'pending')
+
+    @classmethod
+    def _resolve_delivery_status_map(cls, molds: list[Mold], delivery_rows: list[Delivery]) -> dict[int, str]:
+        status_map: dict[int, str] = {}
+        for item in delivery_rows:
+            mold_id = getattr(item, 'mold_id', None)
+            if mold_id is None or int(mold_id) in status_map:
+                continue
+            status_map[int(mold_id)] = str(item.status or 'pending')
+        for mold in molds:
+            mold_id = getattr(mold, 'id', None)
+            if mold_id is None or int(mold_id) in status_map:
+                continue
+            status_map[int(mold_id)] = 'pending'
+        return status_map
 
     @classmethod
     async def _list_material_reservations(cls, db: AsyncSession, work_order_ids: list[int]) -> list[dict[str, Any]]:

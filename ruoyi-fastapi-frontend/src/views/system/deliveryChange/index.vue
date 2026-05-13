@@ -479,6 +479,9 @@ const queryParams = ref({
   changeNo: undefined,
   changeCategory: undefined,
   changeType: undefined,
+  contractId: undefined,
+  projectId: undefined,
+  moldId: undefined,
   status: undefined,
 });
 
@@ -873,7 +876,23 @@ function handleQuery() {
 
 function resetQuery() {
   queryRef.value?.resetFields();
+  applyRouteQuery(false);
   handleQuery();
+}
+
+function applyRouteQuery(resetPage = true) {
+  queryParams.value.contractId = route.query.contractId ? num(route.query.contractId) : undefined;
+  queryParams.value.projectId = route.query.projectId ? num(route.query.projectId) : undefined;
+  queryParams.value.moldId = route.query.moldId ? num(route.query.moldId) : undefined;
+  if (route.query.changeType) {
+    queryParams.value.changeType = String(route.query.changeType);
+  }
+  if (route.query.status) {
+    queryParams.value.status = String(route.query.status);
+  }
+  if (resetPage) {
+    queryParams.value.pageNum = 1;
+  }
 }
 
 function handleSelectionChange(selection) {
@@ -1092,11 +1111,14 @@ watch(
 watch(
   () => route.fullPath,
   () => {
+    applyRouteQuery();
+    getList();
     openLaunchFromRoute();
   }
 );
 
 onMounted(async () => {
+  applyRouteQuery();
   await Promise.all([loadReferenceData(), getList()]);
   openLaunchFromRoute();
 });

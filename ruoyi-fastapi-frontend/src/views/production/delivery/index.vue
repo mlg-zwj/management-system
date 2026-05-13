@@ -440,6 +440,7 @@ onMounted(() => {
     autoOpenFromMessage();
     return;
   }
+  applyRouteQuery();
   if (route.query.moldId) {
     resetForm();
     getMoldList();
@@ -450,6 +451,18 @@ onMounted(() => {
     title.value = "新增交付记录";
   }
 });
+
+function applyRouteQuery() {
+  if (route.query.moldNo) {
+    queryParams.value.moldNo = String(route.query.moldNo);
+  }
+  if (route.query.status) {
+    queryParams.value.status = String(route.query.status);
+  }
+  if (route.query.moldNo || route.query.status) {
+    queryParams.value.pageNum = 1;
+  }
+}
 
 async function autoOpenFromMessage() {
   if (route.query.autoOpen !== '1') {
@@ -478,13 +491,17 @@ async function autoOpenFromMessage() {
 }
 
 watch(
-  () => `${route.query.t ?? ''}-${route.query.deliveryId ?? ''}-${route.query.autoOpen ?? ''}`,
+  () => `${route.query.t ?? ''}-${route.query.deliveryId ?? ''}-${route.query.autoOpen ?? ''}-${route.query.moldNo ?? ''}-${route.query.status ?? ''}`,
   async () => {
     if (route.query.autoOpen === '1' && route.query.deliveryId) {
       await autoOpenFromMessage();
+      return;
     }
+    applyRouteQuery();
+    await getList();
   }
 );
 
+applyRouteQuery();
 getList();
 </script>
