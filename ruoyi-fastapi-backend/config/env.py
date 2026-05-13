@@ -139,9 +139,8 @@ class ProgramSheetSettings(BaseSettings):
     program_sheet_storage: Literal['local', 'minio'] = 'local'
     program_sheet_local_root: str = '../output'
     program_nc_local_root: str = '../output/NC_Code'
-    program_nc_drilling_hour_factor: float = 1.2
-    program_nc_roughing_hour_factor: float = 1.2
-    program_nc_finishing_hour_factor: float = 1.2
+    program_nc_hour_factor: float = 1.2
+    program_non_nc_hour_factor: float = 1.0
     program_reserve_tool_change_hours: float = 0.0
     program_reserve_face_change_hours: float = 0.25
     program_reserve_machine_change_hours: float = 0.5

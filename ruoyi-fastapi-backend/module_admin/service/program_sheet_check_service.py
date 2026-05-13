@@ -107,14 +107,25 @@ class ProgramSheetCheckService:
         type_mismatch_codes: list[str] = []
         missing_program_name_codes: list[str] = []
         missing_nc_by_code: dict[str, list[str]] = {}
-        enriched_faces, formula_face_hours = cls._enrich_operation_faces(operation, workbook_summary, expected_type)
-        resolved_operation_hours = cls._resolve_operation_hours(operation, enriched_faces)
-
         should_check_program_sheet = (
             int(operation.requires_program_sheet or 0) == 1
             and (operation.program_sheet_type or '') == 'nc_program'
             and (operation.program_check_mode or 'by_requirement') == 'by_requirement'
+        ) or (
+            any(int(getattr(face, 'requires_program_sheet', 0) or 0) == 1 for face in (operation.faces or []))
+            and (operation.program_sheet_type in (None, '', 'nc_program'))
         )
+        if should_check_program_sheet:
+            enriched_faces, formula_face_hours = cls._enrich_operation_faces(operation, workbook_summary, expected_type)
+            resolved_operation_hours = cls._resolve_operation_hours(operation, enriched_faces)
+            resolved_operation_base_hours = cls._resolve_operation_base_hours(operation, enriched_faces)
+            operation_hour_factor = cls.get_nc_hour_factor() if enriched_faces else None
+            operation_hours_formula = cls._build_operation_hours_formula(enriched_faces, formula_face_hours)
+        else:
+            enriched_faces, resolved_operation_hours = cls._apply_non_nc_hour_factor_to_faces(operation)
+            resolved_operation_base_hours = cls._resolve_operation_base_hours(operation, enriched_faces)
+            operation_hour_factor = cls.get_non_nc_hour_factor()
+            operation_hours_formula = cls._build_non_nc_operation_hours_formula(operation, enriched_faces)
 
         if should_check_program_sheet:
             for code in required_codes:
@@ -170,9 +181,11 @@ class ProgramSheetCheckService:
                     missing_nc_by_code=missing_nc_by_code,
                 ),
                 'operation_status': operation_status,
+                'base_hours': resolved_operation_base_hours,
+                'hour_factor': operation_hour_factor,
                 'hours': resolved_operation_hours,
                 'faces': enriched_faces,
-                'hours_formula': cls._build_operation_hours_formula(enriched_faces, formula_face_hours),
+                'hours_formula': operation_hours_formula,
             }
         )
 
@@ -839,6 +852,18 @@ class ProgramSheetCheckService:
         face_code: str,
         machining_type: str | None,
     ) -> Decimal:
+        normal_hours = cls.get_face_type_normal_hours(workbook_summary, face_code, machining_type)
+        if normal_hours <= 0:
+            return normal_hours
+        return cls.apply_hour_factor(normal_hours, cls.get_nc_hour_factor())
+
+    @classmethod
+    def get_face_type_normal_hours(
+        cls,
+        workbook_summary: ProgramSheetWorkbookSummary | None,
+        face_code: str,
+        machining_type: str | None,
+    ) -> Decimal:
         base_hours = cls.get_face_type_hours(workbook_summary, face_code, machining_type)
         if base_hours <= 0:
             return base_hours
@@ -864,19 +889,26 @@ class ProgramSheetCheckService:
         return cls._get_decimal_config('program_reserve_tool_change_hours')
 
     @classmethod
+    def get_nc_hour_factor(cls) -> Decimal:
+        factor = cls._get_decimal_config('program_nc_hour_factor')
+        return factor if factor > 0 else Decimal('1')
+
+    @classmethod
+    def get_non_nc_hour_factor(cls) -> Decimal:
+        factor = cls._get_decimal_config('program_non_nc_hour_factor')
+        return factor if factor > 0 else Decimal('1')
+
+    @staticmethod
+    def apply_hour_factor(hours: Decimal | None, factor: Decimal | None) -> Decimal | None:
+        if hours is None:
+            return None
+        decimal_hours = hours if isinstance(hours, Decimal) else Decimal(str(hours))
+        decimal_factor = factor if isinstance(factor, Decimal) else Decimal(str(factor or 1))
+        return decimal_hours * decimal_factor
+
+    @classmethod
     def get_machining_type_hour_factor(cls, machining_type: str | None) -> Decimal:
-        if not machining_type:
-            return Decimal('1')
-
-        factor_value = 1.0
-        if machining_type == cls.MACHINING_TYPE_RULES[3][1]:
-            factor_value = getattr(ProgramSheetConfig, 'program_nc_drilling_hour_factor', 1.0)
-        elif machining_type == cls.MACHINING_TYPE_RULES[0][1]:
-            factor_value = getattr(ProgramSheetConfig, 'program_nc_roughing_hour_factor', 1.0)
-        elif machining_type in {cls.MACHINING_TYPE_RULES[1][1], cls.MACHINING_TYPE_RULES[2][1]}:
-            factor_value = getattr(ProgramSheetConfig, 'program_nc_finishing_hour_factor', 1.0)
-
-        return Decimal(str(factor_value or 1.0))
+        return cls.get_nc_hour_factor() if machining_type else Decimal('1')
 
     @classmethod
     def _enrich_operation_faces(
@@ -897,18 +929,23 @@ class ProgramSheetCheckService:
                 expected_type=expected_type,
                 result_hours=getattr(face, 'plan_hours', None),
             )
-            exact_hours = (
-                cls.get_face_type_adjusted_hours(workbook_summary, face_code, resolved_type)
+            normal_hours = (
+                cls.get_face_type_normal_hours(workbook_summary, face_code, resolved_type)
                 if face_code and resolved_type
                 else None
             )
+            exact_hours = cls.apply_hour_factor(normal_hours, cls.get_nc_hour_factor()) if normal_hours is not None else None
             face_formula = cls._build_face_hours_formula(
                 workbook_summary=workbook_summary,
                 face_code=face_code,
                 machining_type=resolved_type,
                 result_hours=exact_hours,
             )
-            face_update_payload: dict[str, Any] = {'plan_hours_formula': face_formula}
+            face_update_payload: dict[str, Any] = {
+                'base_plan_hours': normal_hours,
+                'hour_factor': cls.get_nc_hour_factor() if exact_hours is not None else None,
+                'plan_hours_formula': face_formula,
+            }
             if exact_hours is not None:
                 face_update_payload['plan_hours'] = exact_hours
             enriched_faces.append(face.model_copy(update=face_update_payload))
@@ -929,6 +966,119 @@ class ProgramSheetCheckService:
             return getattr(operation, 'hours', None)
         total_hours = sum(face_hours, Decimal('0'))
         return total_hours
+
+    @classmethod
+    def _resolve_operation_base_hours(
+        cls,
+        operation: ProcessOperationModel,
+        faces: list[Any],
+    ) -> Decimal | None:
+        if not faces:
+            return getattr(operation, 'base_hours', None) or getattr(operation, 'hours', None)
+        face_hours = [
+            getattr(item, 'base_plan_hours', None)
+            for item in faces
+            if getattr(item, 'base_plan_hours', None) is not None
+        ]
+        if not face_hours:
+            return getattr(operation, 'base_hours', None) or getattr(operation, 'hours', None)
+        return sum(face_hours, Decimal('0'))
+
+    @classmethod
+    def _resolve_operation_input_base_hours(cls, operation: ProcessOperationModel) -> Decimal | None:
+        base_hours = getattr(operation, 'base_hours', None)
+        if base_hours is not None:
+            return base_hours if isinstance(base_hours, Decimal) else Decimal(str(base_hours))
+
+        hours = getattr(operation, 'hours', None)
+        if hours is None:
+            return None
+        decimal_hours = hours if isinstance(hours, Decimal) else Decimal(str(hours))
+        stored_factor = getattr(operation, 'hour_factor', None)
+        decimal_factor = stored_factor if isinstance(stored_factor, Decimal) else Decimal(str(stored_factor or 0))
+        if decimal_factor > 0 and decimal_factor != Decimal('1'):
+            return decimal_hours / decimal_factor
+        return decimal_hours
+
+    @classmethod
+    def _resolve_face_input_base_hours(cls, face: Any) -> Decimal | None:
+        base_hours = getattr(face, 'base_plan_hours', None)
+        if base_hours is not None:
+            return base_hours if isinstance(base_hours, Decimal) else Decimal(str(base_hours))
+
+        plan_hours = getattr(face, 'plan_hours', None)
+        if plan_hours is None:
+            return None
+        decimal_hours = plan_hours if isinstance(plan_hours, Decimal) else Decimal(str(plan_hours))
+        stored_factor = getattr(face, 'hour_factor', None)
+        decimal_factor = stored_factor if isinstance(stored_factor, Decimal) else Decimal(str(stored_factor or 0))
+        if decimal_factor > 0 and decimal_factor != Decimal('1'):
+            return decimal_hours / decimal_factor
+        return decimal_hours
+
+    @classmethod
+    def _apply_non_nc_hour_factor_to_faces(
+        cls,
+        operation: ProcessOperationModel,
+    ) -> tuple[list[Any], Decimal | None]:
+        factor = cls.get_non_nc_hour_factor()
+        if operation.faces:
+            enriched_faces: list[Any] = []
+            adjusted_hours: list[Decimal] = []
+            for face in operation.faces:
+                base_hours = cls._resolve_face_input_base_hours(face)
+                adjusted_hours_value = cls.apply_hour_factor(base_hours, factor) if base_hours is not None else None
+                update_payload = {
+                    'base_plan_hours': base_hours,
+                    'hour_factor': factor,
+                    'plan_hours': adjusted_hours_value,
+                    'plan_hours_formula': cls._build_allowance_formula(base_hours, factor, adjusted_hours_value),
+                }
+                enriched_faces.append(face.model_copy(update=update_payload))
+                if adjusted_hours_value is not None:
+                    adjusted_hours.append(adjusted_hours_value)
+            return enriched_faces, sum(adjusted_hours, Decimal('0')) if adjusted_hours else getattr(operation, 'hours', None)
+
+        base_hours = cls._resolve_operation_input_base_hours(operation)
+        adjusted_hours = cls.apply_hour_factor(base_hours, factor) if base_hours is not None else getattr(operation, 'hours', None)
+        return [], adjusted_hours
+
+    @classmethod
+    def _build_non_nc_operation_hours_formula(
+        cls,
+        operation: ProcessOperationModel,
+        faces: list[Any],
+    ) -> str | None:
+        factor = cls.get_non_nc_hour_factor()
+        if faces:
+            formulas = [
+                getattr(face, 'plan_hours_formula', None)
+                for face in faces
+                if getattr(face, 'plan_hours_formula', None)
+            ]
+            if formulas:
+                return '\n'.join(formulas)
+        base_hours = cls._resolve_operation_input_base_hours(operation)
+        adjusted_hours = cls.apply_hour_factor(base_hours, factor) if base_hours is not None else None
+        return cls._build_allowance_formula(base_hours, factor, adjusted_hours)
+
+    @classmethod
+    def _build_allowance_formula(
+        cls,
+        base_hours: Decimal | None,
+        factor: Decimal | None,
+        result_hours: Decimal | None,
+    ) -> str | None:
+        if base_hours is None or result_hours is None:
+            return None
+        decimal_factor = factor if isinstance(factor, Decimal) else Decimal(str(factor or 1))
+        if decimal_factor == Decimal('1'):
+            return cls._format_decimal_text(result_hours, fixed_scale=3)
+        return (
+            f'{cls._format_decimal_text(base_hours, fixed_scale=3)}x'
+            f'{cls._format_decimal_text(decimal_factor, max_scale=3)}='
+            f'{cls._format_decimal_text(result_hours, fixed_scale=3)}'
+        )
 
     @classmethod
     def _resolve_face_machining_type(
@@ -952,7 +1102,8 @@ class ProgramSheetCheckService:
         tolerance = Decimal('0.01')
         for machining_type in duration_map:
             calculated_hours = cls.get_face_type_adjusted_hours(workbook_summary, face_code, machining_type)
-            if abs(calculated_hours - target_hours) <= tolerance:
+            normal_hours = cls.get_face_type_normal_hours(workbook_summary, face_code, machining_type)
+            if abs(calculated_hours - target_hours) <= tolerance or abs(normal_hours - target_hours) <= tolerance:
                 return machining_type
 
         return expected_type
@@ -973,6 +1124,7 @@ class ProgramSheetCheckService:
 
         tool_change_hours = cls.get_tool_change_hours()
         tool_change_count = len(duration_minutes)
+        factor = cls.get_nc_hour_factor()
         minute_expr = '+'.join(cls._format_decimal_text(item, max_scale=2) for item in duration_minutes)
         resolved_hours = result_hours
         if resolved_hours is None:
@@ -982,12 +1134,15 @@ class ProgramSheetCheckService:
 
         result_text = cls._format_decimal_text(resolved_hours, fixed_scale=3)
         base_expr = f'({minute_expr})/60'
+        normal_expr = base_expr
         if tool_change_hours > 0 and tool_change_count > 0:
             tool_expr = (
                 f'{cls._format_decimal_text(tool_change_hours, max_scale=3)}x{tool_change_count}'
             )
-            return f'{base_expr}+{tool_expr}={result_text}'
-        return f'{base_expr}={result_text}'
+            normal_expr = f'{base_expr}+{tool_expr}'
+        if factor != Decimal('1'):
+            return f'({normal_expr})x{cls._format_decimal_text(factor, max_scale=3)}={result_text}'
+        return f'{normal_expr}={result_text}'
 
     @classmethod
     def _build_operation_hours_formula(cls, faces: list[Any], exact_face_hours: list[Decimal]) -> str | None:

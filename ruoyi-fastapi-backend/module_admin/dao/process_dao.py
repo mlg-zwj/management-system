@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -21,6 +21,24 @@ class ProcessDao:
     """
     Process management data access layer.
     """
+    _hours_schema_ready = False
+
+    @classmethod
+    async def ensure_hours_schema(cls, db: AsyncSession) -> None:
+        if cls._hours_schema_ready:
+            return
+        if not hasattr(db, 'execute'):
+            cls._hours_schema_ready = True
+            return
+        statements = [
+            "ALTER TABLE process_operation ADD COLUMN IF NOT EXISTS base_hours NUMERIC(10, 2)",
+            "ALTER TABLE process_operation ADD COLUMN IF NOT EXISTS hour_factor NUMERIC(10, 4)",
+            "ALTER TABLE process_operation_face ADD COLUMN IF NOT EXISTS base_plan_hours NUMERIC(10, 2)",
+            "ALTER TABLE process_operation_face ADD COLUMN IF NOT EXISTS hour_factor NUMERIC(10, 4)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+        cls._hours_schema_ready = True
 
     @staticmethod
     def _normalize_face_hours(operation: ProcessOperationModel) -> tuple[Decimal | None, Decimal | None]:
@@ -136,6 +154,7 @@ class ProcessDao:
 
     @classmethod
     async def get_process_operations(cls, db: AsyncSession, process_id: int) -> list[ProcessOperationModel]:
+        await cls.ensure_hours_schema(db)
         face_rows = await db.execute(
             select(ProcessOperationFace)
             .join(ProcessOperation, ProcessOperation.id == ProcessOperationFace.process_operation_id)
@@ -198,6 +217,7 @@ class ProcessDao:
     async def update_process_operations_dao(
         cls, db: AsyncSession, process_id: int, operations: list[ProcessOperationModel]
     ) -> None:
+        await cls.ensure_hours_schema(db)
         existing_rows = await db.execute(
             select(ProcessOperation.id).where(ProcessOperation.process_id == process_id)
         )
@@ -212,6 +232,8 @@ class ProcessDao:
                 operation_id=operation.operation_id,
                 sequence=operation.sequence,
                 hours=hours,
+                base_hours=operation.base_hours,
+                hour_factor=operation.hour_factor,
                 reserve_hours=reserve_hours,
                 is_outsourceable=operation.is_outsourceable,
                 workstation=operation.workstation,
@@ -231,6 +253,8 @@ class ProcessDao:
                         face_name=face.face_name,
                         sequence=face.sequence if face.sequence is not None else face_index,
                         plan_hours=face.plan_hours,
+                        base_plan_hours=face.base_plan_hours,
+                        hour_factor=face.hour_factor,
                         reserve_hours=face.reserve_hours,
                         requires_program_sheet=face.requires_program_sheet,
                         program_requirement_code=face.program_requirement_code,

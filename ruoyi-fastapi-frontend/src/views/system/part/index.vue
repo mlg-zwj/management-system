@@ -739,11 +739,8 @@ function submitImport() {
 }
 
 onMounted(async () => {
-  if (!restoreViewState()) {
-    await getList();
-  } else {
-    loading.value = false;
-  }
+  restoreViewState();
+  await getList();
   const editId = route.query.editId ? String(route.query.editId) : undefined;
   if (editId) {
     await handleUpdate({ id: editId });

@@ -83,6 +83,7 @@ class PartServiceImportContextTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(PartDao, 'get_part_by_mold_and_part_no', AsyncMock(return_value=None)),
             patch.object(PartDao, 'add_part_dao', AsyncMock(return_value=created_part)),
             patch.object(PartService, 'validate_part_uniqueness', AsyncMock()),
+            patch.object(PartService, 'refresh_part_nc_program_snapshot', AsyncMock()),
         ):
             await PartService.import_part_json_bytes_services(
                 fake_db,

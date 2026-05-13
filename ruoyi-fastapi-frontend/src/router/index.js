@@ -257,6 +257,34 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/production/procedureWorkReport',
+    component: Layout,
+    hidden: true,
+    permissions: ['production:procedureWorkReport:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/procedureWorkReport/index.vue'),
+        name: 'ProcedureWorkReport',
+        meta: { title: '工序报工', activeMenu: '/production/workOrder' }
+      }
+    ]
+  },
+  {
+    path: '/production/partCheck',
+    component: Layout,
+    hidden: true,
+    permissions: ['part:check:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/partCheck/index.vue'),
+        name: 'ProductionPartCheck',
+        meta: { title: '零件齐套检查', activeMenu: '/production/workOrder' }
+      }
+    ]
+  },
+  {
     path: '/production/drive',
     component: Layout,
     hidden: true,

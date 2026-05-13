@@ -6,10 +6,15 @@ from typing import Any
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.entity.do.bom_do import Bom
 from module_admin.entity.do.contract_do import Contract
+from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.do.part_do import Part
+from module_admin.entity.do.procedure_work_report_do import ProcedureWorkReport
 from module_admin.entity.do.project_do import Project
+from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
+from module_admin.entity.do.work_report_do import WorkReport
 from module_admin.entity.do.work_order_do import WorkOrder
 
 
@@ -45,14 +50,14 @@ class ProductionDriveService:
 
     @classmethod
     async def get_cascade_tree_services(cls, db: AsyncSession) -> dict[str, Any]:
-        rows = (
+        work_order_rows = (
             await db.execute(
                 cls._base_group_query()
                 .order_by(func.count(WorkOrder.id).desc())
-                .limit(300)
             )
         ).mappings().all()
-        return {'contracts': cls._build_tree(rows)}
+        part_rows = (await db.execute(cls._part_catalog_query())).mappings().all()
+        return {'contracts': cls._build_tree(work_order_rows, part_rows)}
 
     @classmethod
     async def get_node_detail_services(
@@ -63,6 +68,7 @@ class ProductionDriveService:
         node_info = await cls._get_node_info(db, node_type, node_id, node_no, work_orders)
         summary = cls._build_summary(work_orders)
         children = cls._build_children(node_type, work_orders)
+        execution = await cls._build_execution_overview(db, node_type, node_info, work_orders)
         return {
             'nodeType': node_type,
             'nodeInfo': node_info,
@@ -73,6 +79,7 @@ class ProductionDriveService:
             'riskSummary': cls._build_risk_summary(work_orders),
             'riskItems': cls._build_risk_items(work_orders),
             'workOrders': [cls._work_order_item(item) for item in work_orders[:30]],
+            'execution': execution,
             'actions': cls._build_actions(node_type, node_info),
         }
 
@@ -120,7 +127,62 @@ class ProductionDriveService:
         )
 
     @classmethod
-    def _build_tree(cls, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _part_catalog_query(cls):
+        bom_summary = cls._part_bom_summary_subquery()
+        return (
+            select(
+                Project.contract_id,
+                Project.contract_no,
+                Contract.contract_name,
+                Project.project_no,
+                Project.project_name,
+                Part.mold_id,
+                Part.mold_no,
+                Mold.mold_name,
+                Mold.material_complete.label('mold_material_complete'),
+                Mold.part_complete.label('mold_part_complete'),
+                Part.id.label('part_id'),
+                Part.part_no,
+                Part.part_name,
+                Part.quantity.label('part_quantity'),
+                Part.completed_quantity.label('part_completed_quantity'),
+                Part.status.label('part_status'),
+                Part.nc_program_status,
+                Part.nc_program_status_label,
+                Part.nc_program_check_message,
+                Part.nc_program_missing_names,
+                bom_summary.c.bom_count,
+                bom_summary.c.shortage_item_count,
+                bom_summary.c.total_shortage_quantity,
+            )
+            .select_from(Part)
+            .outerjoin(Mold, or_(Mold.id == Part.mold_id, Mold.mold_no == Part.mold_no))
+            .outerjoin(Project, or_(Project.id == Mold.project_id, Project.project_no == Mold.project_no))
+            .outerjoin(Contract, or_(Contract.id == Project.contract_id, Contract.contract_no == Project.contract_no))
+            .outerjoin(bom_summary, bom_summary.c.part_id == Part.id)
+            .where(Part.is_deleted == 0)
+            .order_by(Project.contract_no.asc().nullslast(), Project.project_no.asc().nullslast(), Mold.mold_no.asc().nullslast(), Part.id.asc())
+        )
+
+    @classmethod
+    def _part_bom_summary_subquery(cls):
+        shortage_item_count_expr = func.sum(case((func.coalesce(Bom.shortage_quantity, 0) > 0, 1), else_=0))
+        return (
+            select(
+                Bom.part_id.label('part_id'),
+                func.count(Bom.id).label('bom_count'),
+                shortage_item_count_expr.label('shortage_item_count'),
+                func.coalesce(func.sum(func.coalesce(Bom.shortage_quantity, 0)), 0).label('total_shortage_quantity'),
+            )
+            .where(Bom.is_deleted == 0, Bom.part_id.is_not(None))
+            .group_by(Bom.part_id)
+            .subquery()
+        )
+
+    @classmethod
+    def _build_tree(
+        cls, rows: list[dict[str, Any]], part_rows: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
         contracts: dict[str, dict[str, Any]] = {}
         for row in rows:
             contract_key = str(row.get('contract_id') or row.get('contract_no') or 'unlinked-contract')
@@ -154,7 +216,53 @@ class ProductionDriveService:
             for node in (contract, project, mold, part):
                 cls._merge_counts(node, counts)
 
+        cls._merge_part_catalog(contracts, part_rows or [])
         return cls._finalize_nodes(list(contracts.values()))
+
+    @classmethod
+    def _merge_part_catalog(cls, contracts: dict[str, dict[str, Any]], rows: list[dict[str, Any]]) -> None:
+        for row in rows:
+            contract_key = str(row.get('contract_id') or row.get('contract_no') or 'unlinked-contract')
+            project_key = str(row.get('project_no') or 'unlinked-project')
+            mold_key = str(row.get('mold_id') or row.get('mold_no') or 'unlinked-mold')
+            part_id_key = str(row.get('part_id') or row.get('part_no') or 'unlinked-part')
+            part_no_key = str(row.get('part_no') or 'unlinked-part')
+
+            contract = contracts.setdefault(
+                contract_key,
+                cls._node(
+                    'contract',
+                    row.get('contract_id'),
+                    row.get('contract_no') or '未关联合同',
+                    row.get('contract_name') or '',
+                ),
+            )
+            project = contract['childrenMap'].setdefault(
+                project_key,
+                cls._node('project', None, row.get('project_no') or '未关联项目', row.get('project_name') or ''),
+            )
+            mold = project['childrenMap'].setdefault(
+                mold_key,
+                cls._node('mold', row.get('mold_id'), row.get('mold_no') or '未关联模具', row.get('mold_name') or ''),
+            )
+            mold['materialStatus'] = cls._complete_flag_status(row.get('mold_material_complete'))
+            mold['materialStatusLabel'] = cls._complete_flag_label(row.get('mold_material_complete'), ready='料齐', missing='缺料')
+            mold['partCompleteStatus'] = cls._complete_flag_status(row.get('mold_part_complete'))
+            mold['partCompleteStatusLabel'] = cls._complete_flag_label(row.get('mold_part_complete'), ready='件齐', missing='缺件')
+            part_map = mold['childrenMap']
+            part_key = part_no_key if part_no_key in part_map else part_id_key
+            part = part_map.setdefault(
+                part_key,
+                cls._node('part', row.get('part_id'), row.get('part_no') or '未关联零件', row.get('part_name') or ''),
+            )
+            part['id'] = part.get('id') or row.get('part_id')
+            part['no'] = row.get('part_no') or part.get('no')
+            part['label'] = row.get('part_no') or part.get('label')
+            part['name'] = row.get('part_name') or part.get('name') or ''
+            part['planQuantity'] = float(row.get('part_quantity') or part.get('planQuantity') or 0)
+            part['completedQuantity'] = float(row.get('part_completed_quantity') or part.get('completedQuantity') or 0)
+            part['partStatus'] = row.get('part_status') or part.get('partStatus') or ''
+            cls._merge_part_readiness(part, row)
 
     @classmethod
     def _node(cls, node_type: str, node_id: int | None, label: str, name: str = '') -> dict[str, Any]:
@@ -167,6 +275,19 @@ class ProductionDriveService:
             'name': name,
             'workOrderCount': 0,
             'planQuantity': 0,
+            'completedQuantity': 0,
+            'partStatus': '',
+            'ncProgramStatus': '',
+            'ncProgramStatusLabel': '',
+            'ncProgramCheckMessage': '',
+            'ncProgramMissingNames': '',
+            'materialStatus': '',
+            'materialStatusLabel': '',
+            'bomCount': 0,
+            'shortageItemCount': 0,
+            'totalShortageQuantity': 0,
+            'partCompleteStatus': '',
+            'partCompleteStatusLabel': '',
             'inProgressCount': 0,
             'completedCount': 0,
             'pendingQualityCount': 0,
@@ -176,6 +297,58 @@ class ProductionDriveService:
             'children': [],
             'childrenMap': {},
         }
+
+    @classmethod
+    def _merge_part_readiness(cls, part: dict[str, Any], row: dict[str, Any]) -> None:
+        part['ncProgramStatus'] = row.get('nc_program_status') or part.get('ncProgramStatus') or ''
+        part['ncProgramStatusLabel'] = row.get('nc_program_status_label') or cls._nc_status_label(part['ncProgramStatus'])
+        part['ncProgramCheckMessage'] = row.get('nc_program_check_message') or ''
+        part['ncProgramMissingNames'] = row.get('nc_program_missing_names') or ''
+        bom_count = int(row.get('bom_count') or 0)
+        shortage_item_count = int(row.get('shortage_item_count') or 0)
+        total_shortage_quantity = float(row.get('total_shortage_quantity') or 0)
+        part['bomCount'] = bom_count
+        part['shortageItemCount'] = shortage_item_count
+        part['totalShortageQuantity'] = total_shortage_quantity
+        part['materialStatus'] = cls._material_status(bom_count, shortage_item_count, total_shortage_quantity)
+        part['materialStatusLabel'] = cls._material_status_label(part['materialStatus'])
+
+    @classmethod
+    def _complete_flag_status(cls, value: Any) -> str:
+        if value is None:
+            return ''
+        return 'ready' if int(value or 0) == 1 else 'shortage'
+
+    @classmethod
+    def _complete_flag_label(cls, value: Any, ready: str, missing: str) -> str:
+        status = cls._complete_flag_status(value)
+        if status == 'ready':
+            return ready
+        if status == 'shortage':
+            return missing
+        return ''
+
+    @classmethod
+    def _material_status(cls, bom_count: int, shortage_item_count: int, total_shortage_quantity: float) -> str:
+        if bom_count <= 0:
+            return ''
+        if shortage_item_count > 0 or total_shortage_quantity > 0:
+            return 'shortage'
+        return 'ready'
+
+    @classmethod
+    def _material_status_label(cls, status: str) -> str:
+        return {'ready': '料齐', 'shortage': '缺料'}.get(status or '', '')
+
+    @classmethod
+    def _nc_status_label(cls, status: str) -> str:
+        return {
+            'ready': 'NC齐',
+            'missing_program': '缺NC',
+            'not_required': '无NC',
+            'verifying': '校验中',
+            'unknown': '未校验',
+        }.get(status or '', '')
 
     @classmethod
     def _counts(cls, row: dict[str, Any]) -> dict[str, int]:
@@ -201,9 +374,24 @@ class ProductionDriveService:
             node['children'] = children
             total = int(node.get('workOrderCount') or 0)
             completed = int(node.get('completedCount') or 0)
-            node['progress'] = round(completed / total * 100, 1) if total else 0
+            node['progress'] = cls._node_progress(node, total, completed)
             node['riskLevel'] = cls._risk_level(node)
         return sorted(nodes, key=lambda item: int(item.get('workOrderCount') or 0), reverse=True)
+
+    @classmethod
+    def _node_progress(cls, node: dict[str, Any], work_order_total: int, completed_work_orders: int) -> float:
+        if work_order_total:
+            return round(completed_work_orders / work_order_total * 100, 1)
+        if node.get('type') != 'part':
+            return 0
+        part_status = str(node.get('partStatus') or '').strip()
+        if part_status == 'completed':
+            return 100
+        quantity = float(node.get('planQuantity') or 0)
+        completed_quantity = float(node.get('completedQuantity') or 0)
+        if quantity > 0 and completed_quantity > 0:
+            return round(min(completed_quantity / quantity * 100, 100), 1)
+        return 0
 
     @classmethod
     def _risk_level(cls, node: dict[str, Any]) -> str:
@@ -276,12 +464,56 @@ class ProductionDriveService:
             query = select(Mold).where(Mold.id == node_id) if node_id is not None else select(Mold).where(Mold.mold_no == node_no)
             row = (await db.execute(query.limit(1))).scalars().first()
             if row:
-                return {'id': row.id, 'no': row.mold_no, 'name': row.mold_name, 'projectNo': row.project_no}
+                return {
+                    'id': row.id,
+                    'no': row.mold_no,
+                    'name': row.mold_name,
+                    'projectNo': row.project_no,
+                    'materialStatus': cls._complete_flag_status(row.material_complete),
+                    'materialStatusLabel': cls._complete_flag_label(row.material_complete, ready='料齐', missing='缺料'),
+                    'partCompleteStatus': cls._complete_flag_status(row.part_complete),
+                    'partCompleteStatusLabel': cls._complete_flag_label(row.part_complete, ready='件齐', missing='缺件'),
+                }
         if node_type == 'part':
-            query = select(Part).where(Part.id == node_id) if node_id is not None else select(Part).where(Part.part_no == node_no)
-            row = (await db.execute(query.limit(1))).scalars().first()
+            bom_summary = cls._part_bom_summary_subquery()
+            query = (
+                select(
+                    Part.id,
+                    Part.part_no,
+                    Part.part_name,
+                    Part.mold_no,
+                    Part.nc_program_status,
+                    Part.nc_program_status_label,
+                    Part.nc_program_check_message,
+                    Part.nc_program_missing_names,
+                    bom_summary.c.bom_count,
+                    bom_summary.c.shortage_item_count,
+                    bom_summary.c.total_shortage_quantity,
+                )
+                .outerjoin(bom_summary, bom_summary.c.part_id == Part.id)
+                .where(Part.id == node_id if node_id is not None else Part.part_no == node_no)
+            )
+            row = (await db.execute(query.limit(1))).mappings().first()
             if row:
-                return {'id': row.id, 'no': row.part_no, 'name': row.part_name, 'moldNo': row.mold_no}
+                bom_count = int(row.get('bom_count') or 0)
+                shortage_item_count = int(row.get('shortage_item_count') or 0)
+                total_shortage_quantity = float(row.get('total_shortage_quantity') or 0)
+                material_status = cls._material_status(bom_count, shortage_item_count, total_shortage_quantity)
+                return {
+                    'id': row.get('id'),
+                    'no': row.get('part_no'),
+                    'name': row.get('part_name'),
+                    'moldNo': row.get('mold_no'),
+                    'ncProgramStatus': row.get('nc_program_status') or '',
+                    'ncProgramStatusLabel': row.get('nc_program_status_label') or cls._nc_status_label(row.get('nc_program_status') or ''),
+                    'ncProgramCheckMessage': row.get('nc_program_check_message') or '',
+                    'ncProgramMissingNames': row.get('nc_program_missing_names') or '',
+                    'materialStatus': material_status,
+                    'materialStatusLabel': cls._material_status_label(material_status),
+                    'bomCount': bom_count,
+                    'shortageItemCount': shortage_item_count,
+                    'totalShortageQuantity': total_shortage_quantity,
+                }
         if node_type == 'work_order' and work_orders:
             row = work_orders[0]
             return {'id': row.id, 'no': row.order_no, 'name': row.part_name or row.mold_no or row.project_no}
@@ -309,6 +541,471 @@ class ProductionDriveService:
             'abnormalCount': abnormal,
             'progress': round(completed / total * 100, 1) if total else 0,
         }
+
+    @classmethod
+    async def _build_execution_overview(
+        cls, db: AsyncSession, node_type: str, node_info: dict[str, Any], work_orders: list[WorkOrder]
+    ) -> dict[str, Any]:
+        work_order_ids = [int(item.id) for item in work_orders if getattr(item, 'id', None) is not None]
+        order_nos = [str(item.order_no).strip() for item in work_orders if str(getattr(item, 'order_no', '') or '').strip()]
+        reservations = await cls._list_material_reservations(db, work_order_ids) if work_order_ids else []
+        reservation_summary = cls._build_material_reservation_summary(reservations)
+        allocation_summary = await cls._build_allocation_summary(db, reservations)
+        work_reports = await cls._list_work_reports(db, work_order_ids) if work_order_ids else []
+        work_report_summary = cls._build_work_report_summary(work_orders, work_reports)
+        procedure_reports = await cls._list_procedure_reports(db, order_nos) if order_nos else []
+        procedure_summary = cls._build_procedure_report_summary(work_orders, procedure_reports)
+        abnormal_summary = cls._build_abnormal_execution_summary(work_orders)
+        return {
+            'currentStage': cls._build_execution_current_stage(
+                node_type,
+                node_info,
+                work_orders,
+                reservation_summary,
+                allocation_summary,
+                work_report_summary,
+                abnormal_summary,
+            ),
+            'materialIssue': cls._build_material_issue_card(reservation_summary, allocation_summary),
+            'reporting': cls._build_reporting_card(work_report_summary),
+            'procedure': cls._build_procedure_card(procedure_summary),
+            'abnormal': cls._build_abnormal_card(abnormal_summary),
+            'records': cls._build_execution_records(work_reports, procedure_reports, work_orders),
+        }
+
+    @classmethod
+    async def _list_material_reservations(cls, db: AsyncSession, work_order_ids: list[int]) -> list[dict[str, Any]]:
+        rows = (
+            await db.execute(
+                select(
+                    WorkOrderMaterialReservation.id,
+                    WorkOrderMaterialReservation.work_order_id,
+                    WorkOrderMaterialReservation.order_no,
+                    WorkOrderMaterialReservation.inbound_allocation_id,
+                    WorkOrderMaterialReservation.material_no,
+                    WorkOrderMaterialReservation.material_name,
+                    WorkOrderMaterialReservation.reserved_quantity,
+                    WorkOrderMaterialReservation.released_quantity,
+                    WorkOrderMaterialReservation.reservation_status,
+                    WorkOrderMaterialReservation.created_at,
+                    WorkOrderMaterialReservation.updated_at,
+                    WorkOrderMaterialReservation.released_at,
+                ).where(WorkOrderMaterialReservation.work_order_id.in_(work_order_ids))
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    def _build_material_reservation_summary(cls, reservations: list[dict[str, Any]]) -> dict[str, Any]:
+        total_count = len(reservations)
+        active_rows = [item for item in reservations if int(item.get('reservation_status') or 0) == 0]
+        released_rows = [item for item in reservations if int(item.get('reservation_status') or 0) != 0]
+        active_quantity = sum(float(item.get('reserved_quantity') or 0) for item in active_rows)
+        released_quantity = sum(float(item.get('released_quantity') or 0) for item in reservations)
+        latest_time_candidates = [
+            item.get('updated_at') or item.get('released_at') or item.get('created_at')
+            for item in reservations
+            if item.get('updated_at') or item.get('released_at') or item.get('created_at')
+        ]
+        latest_time = max(latest_time_candidates) if latest_time_candidates else None
+        if active_rows:
+            status_label = '待领料'
+            status_type = 'warning'
+        elif released_rows:
+            status_label = '已释放'
+            status_type = 'info'
+        else:
+            status_label = '无领料需求'
+            status_type = 'info'
+        return {
+            'totalCount': total_count,
+            'activeCount': len(active_rows),
+            'releasedCount': len(released_rows),
+            'activeQuantity': round(active_quantity, 3),
+            'releasedQuantity': round(released_quantity, 3),
+            'latestTime': latest_time,
+            'statusLabel': status_label,
+            'statusType': status_type,
+        }
+
+    @classmethod
+    async def _build_allocation_summary(cls, db: AsyncSession, reservations: list[dict[str, Any]]) -> dict[str, Any]:
+        allocation_ids = sorted(
+            {
+                int(item.get('inbound_allocation_id'))
+                for item in reservations
+                if item.get('inbound_allocation_id') is not None
+            }
+        )
+        if not allocation_ids:
+            return {
+                'allocationCount': 0,
+                'allocatedCount': 0,
+                'issuedCount': 0,
+                'consumedCount': 0,
+                'allocatedQuantity': 0,
+                'hasIssuedOrConsumed': False,
+                'latestTime': None,
+            }
+        rows = (
+            await db.execute(
+                select(
+                    InboundAllocation.id,
+                    InboundAllocation.status,
+                    InboundAllocation.allocated_quantity,
+                    InboundAllocation.created_at,
+                    InboundAllocation.updated_at,
+                ).where(InboundAllocation.id.in_(allocation_ids))
+            )
+        ).mappings().all()
+        allocated_count = len(rows)
+        issued_count = sum(1 for row in rows if int(row.get('status') or 0) in {1, 2})
+        consumed_count = sum(1 for row in rows if int(row.get('status') or 0) == 2)
+        latest_time_candidates = [
+            row.get('updated_at') or row.get('created_at') for row in rows if row.get('updated_at') or row.get('created_at')
+        ]
+        return {
+            'allocationCount': allocated_count,
+            'allocatedCount': allocated_count,
+            'issuedCount': issued_count,
+            'consumedCount': consumed_count,
+            'allocatedQuantity': round(sum(float(row.get('allocated_quantity') or 0) for row in rows), 3),
+            'hasIssuedOrConsumed': issued_count > 0 or consumed_count > 0,
+            'latestTime': max(latest_time_candidates) if latest_time_candidates else None,
+        }
+
+    @classmethod
+    async def _list_work_reports(cls, db: AsyncSession, work_order_ids: list[int]) -> list[dict[str, Any]]:
+        rows = (
+            await db.execute(
+                select(
+                    WorkReport.order_id,
+                    WorkReport.order_no,
+                    WorkReport.report_type,
+                    WorkReport.report_quantity,
+                    WorkReport.qualified_quantity,
+                    WorkReport.unqualified_quantity,
+                    WorkReport.work_hours,
+                    WorkReport.start_time,
+                    WorkReport.end_time,
+                    WorkReport.worker_name,
+                    WorkReport.equipment_name,
+                    WorkReport.created_at,
+                ).where(WorkReport.order_id.in_(work_order_ids))
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    def _build_work_report_summary(
+        cls, work_orders: list[WorkOrder], work_reports: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        completed_work_orders = sum(1 for item in work_orders if int(item.status or 0) in {3, 4})
+        total_work_orders = len(work_orders)
+        total_count = len(work_reports)
+        start_count = sum(1 for item in work_reports if int(item.get('report_type') or 0) == 1)
+        progress_count = sum(1 for item in work_reports if int(item.get('report_type') or 0) == 2)
+        complete_count = sum(1 for item in work_reports if int(item.get('report_type') or 0) == 3)
+        quality_count = sum(1 for item in work_reports if int(item.get('report_type') or 0) == 5)
+        latest_time_candidates = [
+            item.get('created_at') or item.get('end_time') or item.get('start_time')
+            for item in work_reports
+            if item.get('created_at') or item.get('end_time') or item.get('start_time')
+        ]
+        if total_work_orders and completed_work_orders == total_work_orders:
+            status_label, status_type = '已完工', 'success'
+        elif total_count > 0:
+            status_label, status_type = '已报工', 'primary'
+        else:
+            status_label, status_type = '未报工', 'info'
+        return {
+            'totalCount': total_count,
+            'startCount': start_count,
+            'progressCount': progress_count,
+            'completeCount': complete_count,
+            'qualityCount': quality_count,
+            'reportedQuantity': round(sum(float(item.get('report_quantity') or 0) for item in work_reports), 3),
+            'reportedHours': round(sum(float(item.get('work_hours') or 0) for item in work_reports), 2),
+            'latestTime': max(latest_time_candidates) if latest_time_candidates else None,
+            'statusLabel': status_label,
+            'statusType': status_type,
+        }
+
+    @classmethod
+    async def _list_procedure_reports(cls, db: AsyncSession, order_nos: list[str]) -> list[dict[str, Any]]:
+        rows = (
+            await db.execute(
+                select(
+                    ProcedureWorkReport.order_ref,
+                    ProcedureWorkReport.report_type,
+                    ProcedureWorkReport.resource,
+                    ProcedureWorkReport.operator,
+                    ProcedureWorkReport.report_time,
+                    ProcedureWorkReport.actual_hours,
+                    ProcedureWorkReport.progress,
+                    ProcedureWorkReport.quality_result,
+                    ProcedureWorkReport.estimated_completion,
+                ).where(ProcedureWorkReport.order_ref.in_(order_nos))
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    def _build_procedure_report_summary(
+        cls, work_orders: list[WorkOrder], procedure_reports: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        total_count = len(procedure_reports)
+        start_count = sum(1 for item in procedure_reports if str(item.get('report_type') or '') == 'start')
+        progress_count = sum(1 for item in procedure_reports if str(item.get('report_type') or '') == 'progress')
+        complete_count = sum(1 for item in procedure_reports if str(item.get('report_type') or '') == 'complete')
+        pause_count = sum(1 for item in procedure_reports if str(item.get('report_type') or '') == 'pause')
+        in_progress_count = sum(1 for item in work_orders if int(item.status or 0) == 1)
+        completed_work_orders = sum(1 for item in work_orders if int(item.status or 0) in {3, 4})
+        total_work_orders = len(work_orders)
+        latest_time_candidates = [item.get('report_time') for item in procedure_reports if item.get('report_time')]
+        if total_work_orders and completed_work_orders == total_work_orders:
+            status_label, status_type = '已完成', 'success'
+        elif total_count > 0 or in_progress_count > 0:
+            status_label, status_type = '执行中', 'primary'
+        else:
+            status_label, status_type = '未启动', 'info'
+        return {
+            'totalCount': total_count,
+            'startCount': start_count,
+            'progressCount': progress_count,
+            'completeCount': complete_count,
+            'pauseCount': pause_count,
+            'inProgressCount': in_progress_count,
+            'completedWorkOrderCount': completed_work_orders,
+            'latestTime': max(latest_time_candidates) if latest_time_candidates else None,
+            'statusLabel': status_label,
+            'statusType': status_type,
+        }
+
+    @classmethod
+    def _build_abnormal_execution_summary(cls, work_orders: list[WorkOrder]) -> dict[str, Any]:
+        abnormal_count = sum(1 for item in work_orders if int(item.abnormal_status or 0) > 0)
+        rework_count = sum(
+            1
+            for item in work_orders
+            if int(item.is_rework_order or 0) == 1 or int(item.rework_order_count or 0) > 0
+        )
+        reschedule_count = sum(1 for item in work_orders if int(item.reschedule_request_status or 0) == 1)
+        pending_schedule_count = sum(1 for item in work_orders if int(item.schedule_status or 0) == 0)
+        if abnormal_count > 0:
+            status_label, status_type = '存在异常', 'danger'
+        elif rework_count > 0 or reschedule_count > 0 or pending_schedule_count > 0:
+            status_label, status_type = '需跟进', 'warning'
+        else:
+            status_label, status_type = '正常', 'success'
+        return {
+            'abnormalCount': abnormal_count,
+            'reworkCount': rework_count,
+            'rescheduleCount': reschedule_count,
+            'pendingScheduleCount': pending_schedule_count,
+            'statusLabel': status_label,
+            'statusType': status_type,
+        }
+
+    @classmethod
+    def _build_execution_current_stage(
+        cls,
+        node_type: str,
+        node_info: dict[str, Any],
+        work_orders: list[WorkOrder],
+        reservation_summary: dict[str, Any],
+        allocation_summary: dict[str, Any],
+        work_report_summary: dict[str, Any],
+        abnormal_summary: dict[str, Any],
+    ) -> dict[str, Any]:
+        material_shortage = str(node_info.get('materialStatus') or '') == 'shortage'
+        nc_shortage = str(node_info.get('ncProgramStatus') or '') == 'missing_program'
+        part_shortage = str(node_info.get('partCompleteStatus') or '') == 'shortage'
+        completed_count = sum(1 for item in work_orders if int(item.status or 0) in {3, 4})
+        total_count = len(work_orders)
+        if abnormal_summary.get('abnormalCount'):
+            return {'label': '异常处理中', 'statusType': 'danger', 'description': '当前节点存在异常工单，需要优先处理。'}
+        if abnormal_summary.get('reworkCount'):
+            return {'label': '返工跟进中', 'statusType': 'warning', 'description': '当前节点存在返工或重排产关联，需要跟进执行。'}
+        if material_shortage or nc_shortage or part_shortage:
+            return {'label': '齐套待处理', 'statusType': 'warning', 'description': '当前节点仍存在 NC、物料或零件齐套缺口。'}
+        if total_count and completed_count == total_count:
+            return {'label': '已完成', 'statusType': 'success', 'description': '当前节点下工单已经全部完成。'}
+        if work_report_summary.get('totalCount') or allocation_summary.get('hasIssuedOrConsumed') or any(
+            int(item.status or 0) == 1 for item in work_orders
+        ):
+            return {'label': '执行中', 'statusType': 'primary', 'description': '当前节点已经进入领料、报工或工序执行阶段。'}
+        if reservation_summary.get('totalCount'):
+            return {'label': '待领料', 'statusType': 'warning', 'description': '当前节点已经形成领料预占，等待实际发料。'}
+        if node_type == 'part' and not work_orders:
+            return {'label': '待开工', 'statusType': 'info', 'description': '当前零件还没有生成工单，先关注齐套状态。'}
+        return {'label': '待启动', 'statusType': 'info', 'description': '当前节点还没有进入实际执行阶段。'}
+
+    @classmethod
+    def _build_material_issue_card(
+        cls, reservation_summary: dict[str, Any], allocation_summary: dict[str, Any]
+    ) -> dict[str, Any]:
+        if allocation_summary.get('consumedCount'):
+            status_label, status_type = '已消耗', 'success'
+        elif allocation_summary.get('issuedCount'):
+            status_label, status_type = '已领料', 'primary'
+        elif allocation_summary.get('allocationCount'):
+            status_label, status_type = '待发料', 'warning'
+        else:
+            status_label = reservation_summary.get('statusLabel') or '无领料需求'
+            status_type = reservation_summary.get('statusType') or 'info'
+        return {
+            'title': '领料状态',
+            'statusLabel': status_label,
+            'statusType': status_type,
+            'summary': (
+                f'预占 {reservation_summary.get("totalCount", 0)} 条，'
+                f'已发料 {allocation_summary.get("issuedCount", 0)} 条，'
+                f'已消耗 {allocation_summary.get("consumedCount", 0)} 条'
+            ),
+            'metrics': [
+                {'label': '预占', 'value': reservation_summary.get('totalCount', 0)},
+                {'label': '发料', 'value': allocation_summary.get('issuedCount', 0)},
+                {'label': '消耗', 'value': allocation_summary.get('consumedCount', 0)},
+            ],
+        }
+
+    @classmethod
+    def _build_reporting_card(cls, summary: dict[str, Any]) -> dict[str, Any]:
+        return {
+            'title': '报工状态',
+            'statusLabel': summary.get('statusLabel') or '未报工',
+            'statusType': summary.get('statusType') or 'info',
+            'summary': (
+                f'开始 {summary.get("startCount", 0)} 次，'
+                f'过程 {summary.get("progressCount", 0)} 次，'
+                f'完工 {summary.get("completeCount", 0)} 次，'
+                f'质检 {summary.get("qualityCount", 0)} 次'
+            ),
+            'metrics': [
+                {'label': '报工', 'value': summary.get('totalCount', 0)},
+                {'label': '数量', 'value': summary.get('reportedQuantity', 0)},
+                {'label': '工时', 'value': summary.get('reportedHours', 0)},
+            ],
+        }
+
+    @classmethod
+    def _build_procedure_card(cls, summary: dict[str, Any]) -> dict[str, Any]:
+        return {
+            'title': '工序执行',
+            'statusLabel': summary.get('statusLabel') or '未启动',
+            'statusType': summary.get('statusType') or 'info',
+            'summary': (
+                f'工序记录 {summary.get("totalCount", 0)} 条，'
+                f'进行中工单 {summary.get("inProgressCount", 0)} 条，'
+                f'已完成工单 {summary.get("completedWorkOrderCount", 0)} 条'
+            ),
+            'metrics': [
+                {'label': '开始', 'value': summary.get('startCount', 0)},
+                {'label': '过程', 'value': summary.get('progressCount', 0)},
+                {'label': '完工', 'value': summary.get('completeCount', 0)},
+            ],
+        }
+
+    @classmethod
+    def _build_abnormal_card(cls, summary: dict[str, Any]) -> dict[str, Any]:
+        return {
+            'title': '异常与返工',
+            'statusLabel': summary.get('statusLabel') or '正常',
+            'statusType': summary.get('statusType') or 'success',
+            'summary': (
+                f'异常工单 {summary.get("abnormalCount", 0)} 条，'
+                f'返工工单 {summary.get("reworkCount", 0)} 条，'
+                f'待排产 {summary.get("pendingScheduleCount", 0)} 条'
+            ),
+            'metrics': [
+                {'label': '异常', 'value': summary.get('abnormalCount', 0)},
+                {'label': '返工', 'value': summary.get('reworkCount', 0)},
+                {'label': '待排产', 'value': summary.get('pendingScheduleCount', 0)},
+            ],
+        }
+
+    @classmethod
+    def _build_execution_records(
+        cls,
+        work_reports: list[dict[str, Any]],
+        procedure_reports: list[dict[str, Any]],
+        work_orders: list[WorkOrder],
+    ) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for item in work_reports:
+            report_type = int(item.get('report_type') or 0)
+            time_value = item.get('created_at') or item.get('end_time') or item.get('start_time')
+            if not time_value:
+                continue
+            records.append(
+                {
+                    'time': time_value,
+                    'type': 'workReport',
+                    'statusType': 'primary' if report_type in {1, 2, 3} else 'warning',
+                    'title': item.get('order_no') or '--',
+                    'label': cls._work_report_type_label(report_type),
+                    'summary': (
+                        f'数量 {float(item.get("report_quantity") or 0):g}'
+                        f' / 工时 {float(item.get("work_hours") or 0):g}'
+                    ),
+                }
+            )
+        for item in procedure_reports:
+            time_value = item.get('report_time')
+            if not time_value:
+                continue
+            report_type = str(item.get('report_type') or '')
+            records.append(
+                {
+                    'time': time_value,
+                    'type': 'procedureReport',
+                    'statusType': 'primary' if report_type in {'start', 'progress', 'complete'} else 'warning',
+                    'title': item.get('order_ref') or '--',
+                    'label': cls._procedure_report_type_label(report_type),
+                    'summary': (
+                        f'进度 {int(item.get("progress") or 0)}%'
+                        f' / {item.get("operator") or item.get("resource") or "--"}'
+                    ),
+                }
+            )
+        for item in work_orders:
+            if int(item.abnormal_status or 0) <= 0 and int(item.reschedule_request_status or 0) != 1:
+                continue
+            time_value = item.updated_at or item.required_end_time or item.plan_end_time
+            if not time_value:
+                continue
+            records.append(
+                {
+                    'time': time_value,
+                    'type': 'risk',
+                    'statusType': 'danger' if int(item.abnormal_status or 0) > 0 else 'warning',
+                    'title': item.order_no or '--',
+                    'label': '异常跟进' if int(item.abnormal_status or 0) > 0 else '重排产',
+                    'summary': item.operation_name or item.part_name or item.mold_no or '--',
+                }
+            )
+        records.sort(key=lambda item: item.get('time') or datetime.min, reverse=True)
+        return records[:8]
+
+    @classmethod
+    def _work_report_type_label(cls, report_type: int) -> str:
+        return {
+            1: '开工报工',
+            2: '过程报工',
+            3: '完工报工',
+            4: '暂停报工',
+            5: '质检报工',
+        }.get(report_type, '报工记录')
+
+    @classmethod
+    def _procedure_report_type_label(cls, report_type: str) -> str:
+        return {
+            'start': '工序开工',
+            'progress': '工序进度',
+            'complete': '工序完工',
+            'pause': '工序暂停',
+        }.get(report_type, '工序记录')
 
     @classmethod
     def _build_flow_nodes(cls, summary: dict[str, Any]) -> list[dict[str, Any]]:
@@ -553,8 +1250,19 @@ class ProductionDriveService:
     @classmethod
     def _build_actions(cls, node_type: str, node_info: dict[str, Any]) -> list[dict[str, Any]]:
         query_no = node_info.get('no') or ''
-        return [
-            {'label': '工单管理', 'path': '/production/workOrder', 'query': {'projectNo': query_no} if node_type == 'project' else {}},
+        actions = [
+            {'label': '工单列表', 'path': '/production/workOrder', 'query': {'projectNo': query_no} if node_type == 'project' else {}},
             {'label': '工单工作台', 'path': '/production/workOrder-workspace/index', 'query': {}},
-            {'label': '齐套检查', 'path': '/production/partCheck/index', 'query': {'moldNo': query_no} if node_type == 'mold' else {}},
+            {'label': '工序报工', 'path': '/production/procedureWorkReport/index', 'query': {}},
         ]
+        if node_type in {'mold', 'part'}:
+            actions.append(
+                {
+                    'label': '齐套检查',
+                    'path': '/production/partCheck/index',
+                    'query': {'moldNo': node_info.get('moldNo') or query_no} if node_type == 'part' else {'moldNo': query_no},
+                }
+            )
+        if node_type in {'part', 'work_order', 'mold'}:
+            actions.append({'label': '异常处理', 'path': '/abnormal/repair', 'query': {}})
+        return actions
