@@ -1657,10 +1657,8 @@ def delete_remote_work_order_artifacts(
 
     normalized_local_order_id = str(local_order_id or '').strip()
     normalized_item_name = str(item_name or '').strip()
-    remote_work_order_columns = fetch_table_columns(remote_conn, 'work_order')
     remote_demand_columns = fetch_table_columns(remote_conn, 'demand')
     remote_operation_p_columns = fetch_table_columns(remote_conn, 'operation_p')
-    remote_operationplan_columns = fetch_table_columns(remote_conn, 'operationplan')
     remote_item_columns = fetch_table_columns(remote_conn, 'item')
 
     deleted_counts = {
@@ -1672,26 +1670,6 @@ def delete_remote_work_order_artifacts(
     }
 
     with remote_conn.cursor() as cur:
-        if remote_work_order_columns:
-            if 'work_id' in remote_work_order_columns:
-                cur.execute(
-                    """
-                    DELETE FROM public.work_order
-                    WHERE work_id = %s
-                    """,
-                    (normalized_order_no,),
-                )
-                deleted_counts['workOrderDeleted'] = cur.rowcount or 0
-            elif 'order_no' in remote_work_order_columns:
-                cur.execute(
-                    """
-                    DELETE FROM public.work_order
-                    WHERE order_no = %s
-                    """,
-                    (normalized_order_no,),
-                )
-                deleted_counts['workOrderDeleted'] = cur.rowcount or 0
-
         if remote_demand_columns and 'name' in remote_demand_columns:
             demand_names = [normalized_order_no]
             if normalized_local_order_id and normalized_local_order_id != normalized_order_no:
@@ -1733,46 +1711,6 @@ def delete_remote_work_order_artifacts(
                         (demand_names, f'{normalized_order_no}-%'),
                     )
             deleted_counts['demandDeleted'] = cur.rowcount or 0
-
-        if remote_operationplan_columns:
-            if 'gongdan_id' in remote_operationplan_columns:
-                if 'source' in remote_operationplan_columns:
-                    cur.execute(
-                        """
-                        DELETE FROM public.operationplan
-                        WHERE gongdan_id = %s
-                          AND source = 'ruoyi_bridge'
-                        """,
-                        (normalized_order_no,),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        DELETE FROM public.operationplan
-                        WHERE gongdan_id = %s
-                        """,
-                        (normalized_order_no,),
-                    )
-                deleted_counts['operationplanDeleted'] = cur.rowcount or 0
-            elif 'reference' in remote_operationplan_columns:
-                if 'source' in remote_operationplan_columns:
-                    cur.execute(
-                        """
-                        DELETE FROM public.operationplan
-                        WHERE reference LIKE %s
-                          AND source = 'ruoyi_bridge'
-                        """,
-                        (f'MO-{normalized_order_no}-%',),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        DELETE FROM public.operationplan
-                        WHERE reference LIKE %s
-                        """,
-                        (f'MO-{normalized_order_no}-%',),
-                    )
-                deleted_counts['operationplanDeleted'] = cur.rowcount or 0
 
         if (
             delete_item_master

@@ -16,6 +16,8 @@ from module_admin.entity.do.project_do import Project
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.do.work_report_do import WorkReport
 from module_admin.entity.do.work_order_do import WorkOrder
+from module_admin.entity.vo.work_order_vo import WorkOrderCandidateQueryModel
+from module_admin.service.work_order_service import WorkOrderService
 
 
 class ProductionDriveService:
@@ -57,7 +59,8 @@ class ProductionDriveService:
             )
         ).mappings().all()
         part_rows = (await db.execute(cls._part_catalog_query())).mappings().all()
-        return {'contracts': cls._build_tree(work_order_rows, part_rows)}
+        material_context = await cls._build_material_context(db)
+        return {'contracts': cls._build_tree(work_order_rows, part_rows, material_context)}
 
     @classmethod
     async def get_node_detail_services(
@@ -65,7 +68,8 @@ class ProductionDriveService:
     ) -> dict[str, Any]:
         node_type = (node_type or 'contract').strip()
         work_orders = await cls._get_work_orders_by_node(db, node_type, node_id, node_no)
-        node_info = await cls._get_node_info(db, node_type, node_id, node_no, work_orders)
+        material_context = await cls._build_material_context(db)
+        node_info = await cls._get_node_info(db, node_type, node_id, node_no, work_orders, material_context)
         summary = cls._build_summary(work_orders)
         children = cls._build_children(node_type, work_orders)
         execution = await cls._build_execution_overview(db, node_type, node_info, work_orders)
@@ -181,7 +185,7 @@ class ProductionDriveService:
 
     @classmethod
     def _build_tree(
-        cls, rows: list[dict[str, Any]], part_rows: list[dict[str, Any]] | None = None
+        cls, rows: list[dict[str, Any]], part_rows: list[dict[str, Any]] | None = None, material_context: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
         contracts: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -216,11 +220,15 @@ class ProductionDriveService:
             for node in (contract, project, mold, part):
                 cls._merge_counts(node, counts)
 
-        cls._merge_part_catalog(contracts, part_rows or [])
+        cls._merge_part_catalog(contracts, part_rows or [], material_context or {})
         return cls._finalize_nodes(list(contracts.values()))
 
     @classmethod
-    def _merge_part_catalog(cls, contracts: dict[str, dict[str, Any]], rows: list[dict[str, Any]]) -> None:
+    def _merge_part_catalog(
+        cls, contracts: dict[str, dict[str, Any]], rows: list[dict[str, Any]], material_context: dict[str, Any]
+    ) -> None:
+        part_material_map = material_context.get('partMaterialMap') or {}
+        mold_material_map = material_context.get('moldMaterialMap') or {}
         for row in rows:
             contract_key = str(row.get('contract_id') or row.get('contract_no') or 'unlinked-contract')
             project_key = str(row.get('project_no') or 'unlinked-project')
@@ -245,8 +253,14 @@ class ProductionDriveService:
                 mold_key,
                 cls._node('mold', row.get('mold_id'), row.get('mold_no') or '未关联模具', row.get('mold_name') or ''),
             )
-            mold['materialStatus'] = cls._complete_flag_status(row.get('mold_material_complete'))
-            mold['materialStatusLabel'] = cls._complete_flag_label(row.get('mold_material_complete'), ready='料齐', missing='缺料')
+            mold_snapshot = cls._resolve_mold_material_snapshot(
+                row=row,
+                snapshot=mold_material_map.get(int(row.get('mold_id'))) if row.get('mold_id') is not None else None,
+            )
+            mold['materialStatus'] = mold_snapshot.get('materialStatus') or ''
+            mold['materialStatusLabel'] = mold_snapshot.get('materialStatusLabel') or ''
+            mold['selectablePartCount'] = int(mold_snapshot.get('selectablePartCount') or mold.get('selectablePartCount') or 0)
+            mold['blockedPartCount'] = int(mold_snapshot.get('blockedPartCount') or mold.get('blockedPartCount') or 0)
             mold['partCompleteStatus'] = cls._complete_flag_status(row.get('mold_part_complete'))
             mold['partCompleteStatusLabel'] = cls._complete_flag_label(row.get('mold_part_complete'), ready='件齐', missing='缺件')
             part_map = mold['childrenMap']
@@ -262,7 +276,11 @@ class ProductionDriveService:
             part['planQuantity'] = float(row.get('part_quantity') or part.get('planQuantity') or 0)
             part['completedQuantity'] = float(row.get('part_completed_quantity') or part.get('completedQuantity') or 0)
             part['partStatus'] = row.get('part_status') or part.get('partStatus') or ''
-            cls._merge_part_readiness(part, row)
+            cls._merge_part_readiness(
+                part,
+                row,
+                part_material_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None,
+            )
 
     @classmethod
     def _node(cls, node_type: str, node_id: int | None, label: str, name: str = '') -> dict[str, Any]:
@@ -286,6 +304,10 @@ class ProductionDriveService:
             'bomCount': 0,
             'shortageItemCount': 0,
             'totalShortageQuantity': 0,
+            'simulatedPlanQuantity': 0,
+            'remainingQuantity': 0,
+            'selectablePartCount': 0,
+            'blockedPartCount': 0,
             'partCompleteStatus': '',
             'partCompleteStatusLabel': '',
             'inProgressCount': 0,
@@ -299,19 +321,22 @@ class ProductionDriveService:
         }
 
     @classmethod
-    def _merge_part_readiness(cls, part: dict[str, Any], row: dict[str, Any]) -> None:
+    def _merge_part_readiness(cls, part: dict[str, Any], row: dict[str, Any], candidate_snapshot: dict[str, Any] | None = None) -> None:
         part['ncProgramStatus'] = row.get('nc_program_status') or part.get('ncProgramStatus') or ''
         part['ncProgramStatusLabel'] = row.get('nc_program_status_label') or cls._nc_status_label(part['ncProgramStatus'])
         part['ncProgramCheckMessage'] = row.get('nc_program_check_message') or ''
         part['ncProgramMissingNames'] = row.get('nc_program_missing_names') or ''
-        bom_count = int(row.get('bom_count') or 0)
-        shortage_item_count = int(row.get('shortage_item_count') or 0)
-        total_shortage_quantity = float(row.get('total_shortage_quantity') or 0)
+        bom_count = int((candidate_snapshot or {}).get('bomCount') or row.get('bom_count') or 0)
+        shortage_item_count = int((candidate_snapshot or {}).get('shortageItemCount') or row.get('shortage_item_count') or 0)
+        total_shortage_quantity = float((candidate_snapshot or {}).get('totalShortageQuantity') or row.get('total_shortage_quantity') or 0)
         part['bomCount'] = bom_count
         part['shortageItemCount'] = shortage_item_count
         part['totalShortageQuantity'] = total_shortage_quantity
-        part['materialStatus'] = cls._material_status(bom_count, shortage_item_count, total_shortage_quantity)
-        part['materialStatusLabel'] = cls._material_status_label(part['materialStatus'])
+        part['simulatedPlanQuantity'] = int((candidate_snapshot or {}).get('simulatedPlanQuantity') or 0)
+        part['remainingQuantity'] = int((candidate_snapshot or {}).get('remainingQuantity') or 0)
+        material_snapshot = cls._resolve_part_material_snapshot(candidate_snapshot, bom_count, shortage_item_count, total_shortage_quantity)
+        part['materialStatus'] = material_snapshot.get('materialStatus') or ''
+        part['materialStatusLabel'] = material_snapshot.get('materialStatusLabel') or ''
 
     @classmethod
     def _complete_flag_status(cls, value: Any) -> str:
@@ -339,6 +364,79 @@ class ProductionDriveService:
     @classmethod
     def _material_status_label(cls, status: str) -> str:
         return {'ready': '料齐', 'shortage': '缺料'}.get(status or '', '')
+
+    @classmethod
+    async def _build_material_context(cls, db: AsyncSession) -> dict[str, Any]:
+        candidates = await WorkOrderService.get_work_order_candidate_list_services(db, WorkOrderCandidateQueryModel())
+        part_material_map: dict[int, dict[str, Any]] = {}
+        mold_aggregate_map: dict[int, dict[str, int]] = {}
+        for item in candidates:
+            part_id = getattr(item, 'part_id', None)
+            mold_id = getattr(item, 'mold_id', None)
+            if part_id is not None:
+                part_material_map[int(part_id)] = {
+                    'bomCount': int(getattr(item, 'bom_count', None) or 0),
+                    'shortageItemCount': int(getattr(item, 'shortage_item_count', None) or 0),
+                    'totalShortageQuantity': float(getattr(item, 'total_shortage_quantity', None) or 0),
+                    'remainingQuantity': int(getattr(item, 'remaining_quantity', None) or 0),
+                    'simulatedPlanQuantity': int(getattr(item, 'simulated_plan_quantity', None) or 0),
+                }
+            if mold_id is None:
+                continue
+            aggregate = mold_aggregate_map.setdefault(int(mold_id), {'totalPartCount': 0, 'selectablePartCount': 0})
+            aggregate['totalPartCount'] += 1
+            if bool(getattr(item, 'selectable', False)):
+                aggregate['selectablePartCount'] += 1
+
+        mold_material_map: dict[int, dict[str, Any]] = {}
+        for mold_id, aggregate in mold_aggregate_map.items():
+            total_part_count = int(aggregate.get('totalPartCount') or 0)
+            selectable_part_count = int(aggregate.get('selectablePartCount') or 0)
+            blocked_part_count = max(total_part_count - selectable_part_count, 0)
+            if total_part_count <= 0:
+                status = ''
+                label = ''
+            elif blocked_part_count == 0:
+                status = 'ready'
+                label = '本组可生成'
+            elif selectable_part_count > 0:
+                status = 'partial'
+                label = '部分可生成'
+            else:
+                status = 'blocked'
+                label = '不可生成'
+            mold_material_map[mold_id] = {
+                'materialStatus': status,
+                'materialStatusLabel': label,
+                'totalPartCount': total_part_count,
+                'selectablePartCount': selectable_part_count,
+                'blockedPartCount': blocked_part_count,
+            }
+        return {'partMaterialMap': part_material_map, 'moldMaterialMap': mold_material_map}
+
+    @classmethod
+    def _resolve_part_material_snapshot(
+        cls,
+        candidate_snapshot: dict[str, Any] | None,
+        bom_count: int,
+        shortage_item_count: int,
+        total_shortage_quantity: float,
+    ) -> dict[str, Any]:
+        if bom_count <= 0:
+            return {'materialStatus': 'missing_bom', 'materialStatusLabel': '未配置BOM'}
+        if shortage_item_count > 0 or total_shortage_quantity > 0:
+            return {'materialStatus': 'shortage', 'materialStatusLabel': '有缺料'}
+        if candidate_snapshot is not None:
+            return {'materialStatus': 'ready', 'materialStatusLabel': '已满足'}
+        return {'materialStatus': cls._material_status(bom_count, shortage_item_count, total_shortage_quantity), 'materialStatusLabel': '已满足'}
+
+    @classmethod
+    def _resolve_mold_material_snapshot(cls, row: dict[str, Any], snapshot: dict[str, Any] | None) -> dict[str, Any]:
+        if snapshot:
+            return snapshot
+        status = cls._complete_flag_status(row.get('mold_material_complete'))
+        label = cls._complete_flag_label(row.get('mold_material_complete'), ready='料齐', missing='缺料')
+        return {'materialStatus': status, 'materialStatusLabel': label}
 
     @classmethod
     def _nc_status_label(cls, status: str) -> str:
@@ -454,8 +552,17 @@ class ProductionDriveService:
 
     @classmethod
     async def _get_node_info(
-        cls, db: AsyncSession, node_type: str, node_id: int | None, node_no: str | None, work_orders: list[WorkOrder]
+        cls,
+        db: AsyncSession,
+        node_type: str,
+        node_id: int | None,
+        node_no: str | None,
+        work_orders: list[WorkOrder],
+        material_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        material_context = material_context or {}
+        part_material_map = material_context.get('partMaterialMap') or {}
+        mold_material_map = material_context.get('moldMaterialMap') or {}
         if node_type == 'project' and node_no:
             row = (await db.execute(select(Project).where(Project.project_no == node_no).limit(1))).scalars().first()
             if row:
@@ -464,13 +571,21 @@ class ProductionDriveService:
             query = select(Mold).where(Mold.id == node_id) if node_id is not None else select(Mold).where(Mold.mold_no == node_no)
             row = (await db.execute(query.limit(1))).scalars().first()
             if row:
+                mold_snapshot = cls._resolve_mold_material_snapshot(
+                    row={
+                        'mold_material_complete': row.material_complete,
+                    },
+                    snapshot=mold_material_map.get(int(row.id)) if row.id is not None else None,
+                )
                 return {
                     'id': row.id,
                     'no': row.mold_no,
                     'name': row.mold_name,
                     'projectNo': row.project_no,
-                    'materialStatus': cls._complete_flag_status(row.material_complete),
-                    'materialStatusLabel': cls._complete_flag_label(row.material_complete, ready='料齐', missing='缺料'),
+                    'materialStatus': mold_snapshot.get('materialStatus') or '',
+                    'materialStatusLabel': mold_snapshot.get('materialStatusLabel') or '',
+                    'selectablePartCount': int(mold_snapshot.get('selectablePartCount') or 0),
+                    'blockedPartCount': int(mold_snapshot.get('blockedPartCount') or 0),
                     'partCompleteStatus': cls._complete_flag_status(row.part_complete),
                     'partCompleteStatusLabel': cls._complete_flag_label(row.part_complete, ready='件齐', missing='缺件'),
                 }
@@ -495,10 +610,13 @@ class ProductionDriveService:
             )
             row = (await db.execute(query.limit(1))).mappings().first()
             if row:
-                bom_count = int(row.get('bom_count') or 0)
-                shortage_item_count = int(row.get('shortage_item_count') or 0)
-                total_shortage_quantity = float(row.get('total_shortage_quantity') or 0)
-                material_status = cls._material_status(bom_count, shortage_item_count, total_shortage_quantity)
+                candidate_snapshot = part_material_map.get(int(row.get('id'))) if row.get('id') is not None else None
+                bom_count = int((candidate_snapshot or {}).get('bomCount') or row.get('bom_count') or 0)
+                shortage_item_count = int((candidate_snapshot or {}).get('shortageItemCount') or row.get('shortage_item_count') or 0)
+                total_shortage_quantity = float((candidate_snapshot or {}).get('totalShortageQuantity') or row.get('total_shortage_quantity') or 0)
+                material_snapshot = cls._resolve_part_material_snapshot(
+                    candidate_snapshot, bom_count, shortage_item_count, total_shortage_quantity
+                )
                 return {
                     'id': row.get('id'),
                     'no': row.get('part_no'),
@@ -508,11 +626,13 @@ class ProductionDriveService:
                     'ncProgramStatusLabel': row.get('nc_program_status_label') or cls._nc_status_label(row.get('nc_program_status') or ''),
                     'ncProgramCheckMessage': row.get('nc_program_check_message') or '',
                     'ncProgramMissingNames': row.get('nc_program_missing_names') or '',
-                    'materialStatus': material_status,
-                    'materialStatusLabel': cls._material_status_label(material_status),
+                    'materialStatus': material_snapshot.get('materialStatus') or '',
+                    'materialStatusLabel': material_snapshot.get('materialStatusLabel') or '',
                     'bomCount': bom_count,
                     'shortageItemCount': shortage_item_count,
                     'totalShortageQuantity': total_shortage_quantity,
+                    'simulatedPlanQuantity': int((candidate_snapshot or {}).get('simulatedPlanQuantity') or 0),
+                    'remainingQuantity': int((candidate_snapshot or {}).get('remainingQuantity') or 0),
                 }
         if node_type == 'work_order' and work_orders:
             row = work_orders[0]
