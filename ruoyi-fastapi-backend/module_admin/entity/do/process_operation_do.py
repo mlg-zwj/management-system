@@ -13,6 +13,8 @@ class ProcessOperation(Base):
     operation_id = Column(BigInteger, nullable=False, comment="Operation ID")
     sequence = Column(Integer, nullable=True, default=0, comment="Sequence")
     hours = Column(Numeric(10, 2), nullable=True, comment="Processing hours")
+    base_hours = Column(Numeric(10, 2), nullable=True, comment="Processing hours before allowance factor")
+    hour_factor = Column(Numeric(10, 4), nullable=True, comment="Allowance factor")
     reserve_hours = Column(Numeric(10, 2), nullable=True, comment="Reserve hours")
     is_outsourceable = Column(SmallInteger, nullable=True, default=0, comment="Outsourceable")
     workstation = Column(String(50), nullable=True, comment="Workstation")

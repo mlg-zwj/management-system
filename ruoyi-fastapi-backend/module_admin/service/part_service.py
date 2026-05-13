@@ -349,7 +349,11 @@ class PartService:
         current_user_id: int | None = None,
         current_status: str | None = None,
     ) -> dict[str, Any]:
-        process_operations = await ProcessDao.get_process_operations(db, process_id) if process_id is not None else []
+        process_operations = (
+            await ProcessDao.get_process_operations(db, process_id)
+            if process_id is not None and hasattr(db, 'execute')
+            else []
+        )
         snapshot = cls.build_nc_program_snapshot(part_context, process_operations)
         next_status = str(current_status or '').strip()
         if snapshot['nc_program_status'] == cls.NC_PROGRAM_STATUS_MISSING:
@@ -1083,12 +1087,22 @@ class PartService:
                     reserve_hours=Decimal('0'),
                     is_outsourceable=int(getattr(operation, 'is_outsourceable', 0) or 0),
                     workstation=getattr(operation, 'workstation', None),
+                    requires_program_sheet=int(getattr(operation, 'requires_program_sheet', 0) or 0),
+                    supports_face_detail=int(getattr(operation, 'supports_face_detail', 0) or 0),
+                    requires_face_detail=int(getattr(operation, 'requires_face_detail', 0) or 0),
+                    program_sheet_type=getattr(operation, 'program_sheet_type', None),
+                    program_check_mode=getattr(operation, 'program_check_mode', None),
                     quality_std=getattr(operation, 'quality_std', None),
                     description=description,
                     faces=faces,
                 )
             )
 
+        process_operations = [
+            ProgramSheetCheckService._enrich_operation(operation, workbook_summary)
+            for operation in process_operations
+        ]
+        total_hours = sum((cls._parse_decimal(operation.hours) or Decimal('0')) for operation in process_operations)
         cls._apply_json_route_reserve_hours(process_operations)
         requested_external_operations = [
             operation_name

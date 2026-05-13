@@ -18,6 +18,8 @@ class ProcessOperationModel(BaseModel):
     operation_name: str | None = Field(default=None, description="Operation name")
     sequence: int | None = Field(default=0, description="Sequence")
     hours: Decimal | None = Field(default=None, description="Processing hours")
+    base_hours: Decimal | None = Field(default=None, description="Processing hours before allowance factor")
+    hour_factor: Decimal | None = Field(default=None, description="Allowance factor")
     hours_formula: str | None = Field(default=None, description="Processing hours formula")
     reserve_hours: Decimal | None = Field(default=None, description="Reserve hours")
     reserve_hours_formula: str | None = Field(default=None, description="Reserve hours formula")

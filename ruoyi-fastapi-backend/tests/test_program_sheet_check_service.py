@@ -20,7 +20,9 @@ from module_admin.service.program_sheet_check_service import ProgramSheetCheckSe
 class ProgramSheetCheckServiceTestCase(unittest.TestCase):
     def test_face_hours_adds_tool_change_hours(self):
         original_tool_change_hours = ProgramSheetConfig.program_reserve_tool_change_hours
+        original_nc_hour_factor = ProgramSheetConfig.program_nc_hour_factor
         ProgramSheetConfig.program_reserve_tool_change_hours = 0.05
+        ProgramSheetConfig.program_nc_hour_factor = 1.2
         try:
             workbook_summary = ProgramSheetWorkbookSummary(
                 file_name='demo.xlsx',
@@ -45,11 +47,14 @@ class ProgramSheetCheckServiceTestCase(unittest.TestCase):
             enriched_operation = ProgramSheetCheckService._enrich_operation(operation, workbook_summary)
             face = enriched_operation.faces[0]
 
-            self.assertEqual(face.plan_hours, Decimal('0.2643333333'))
-            self.assertEqual(enriched_operation.hours, Decimal('0.2643333333'))
-            self.assertEqual(face.plan_hours_formula, '(0.35+1.99+0.81+0.71)/60+0.05x4=0.264')
+            self.assertEqual(face.base_plan_hours, Decimal('0.2643333333'))
+            self.assertEqual(face.plan_hours, Decimal('0.31719999996'))
+            self.assertEqual(enriched_operation.base_hours, Decimal('0.2643333333'))
+            self.assertEqual(enriched_operation.hours, Decimal('0.31719999996'))
+            self.assertEqual(face.plan_hours_formula, '((0.35+1.99+0.81+0.71)/60+0.05x4)x1.2=0.317')
         finally:
             ProgramSheetConfig.program_reserve_tool_change_hours = original_tool_change_hours
+            ProgramSheetConfig.program_nc_hour_factor = original_nc_hour_factor
 
     def test_get_workbook_summary_uses_prebuilt_indexes_without_scanning_roots(self):
         temp_root = BACKEND_ROOT / 'tests' / '.tmp_program_sheet_check'

@@ -16,7 +16,7 @@
       <aside class="drive-tree">
         <div class="panel-title">
           <span>追溯结构</span>
-          <strong>{{ treeSummary }}</strong>
+          <strong>{{ driveTreeSummary }}</strong>
         </div>
         <div v-if="loadingTree" class="empty-state">正在加载级联树...</div>
         <div v-else-if="!treeNodes.length" class="empty-state">暂无合同级联数据</div>
@@ -38,6 +38,15 @@
             <div class="eyebrow">{{ nodeTypeText }}</div>
             <h2>{{ detail.nodeInfo?.no || '请选择左侧节点' }}</h2>
             <p>{{ detail.nodeInfo?.name || detail.nodeInfo?.contractNo || '选择合同、项目、模具或零件后查看详情' }}</p>
+            <div v-if="driveReadinessTags.length" class="summary-readiness">
+              <span
+                v-for="item in driveReadinessTags"
+                :key="item.key"
+                :class="['summary-readiness-tag', `is-${item.status || 'unknown'}`]"
+              >
+                {{ item.label }}：{{ item.value }}
+              </span>
+            </div>
           </div>
           <div class="summary-metrics">
             <article v-for="item in metricItems" :key="item.key" class="summary-metric-card">
@@ -167,6 +176,53 @@
         </section>
 
         <section class="content-grid">
+          <article class="execution-panel">
+            <div class="panel-title">
+              <span>执行联动</span>
+              <strong>{{ executionStage.label || '待启动' }}</strong>
+            </div>
+            <p class="execution-stage-text">{{ executionStage.description || '当前节点还没有进入执行联动阶段。' }}</p>
+            <div v-if="executionCardItems.length" class="execution-card-grid">
+              <div
+                v-for="item in executionCardItems"
+                :key="item.key"
+                :class="['execution-card', `is-${item.statusType || 'info'}`]"
+              >
+                <div class="execution-card-head">
+                  <span>{{ item.title }}</span>
+                  <strong>{{ item.statusLabel }}</strong>
+                </div>
+                <p class="execution-card-summary">{{ item.summary }}</p>
+                <div v-if="item.metrics?.length" class="execution-card-metrics">
+                  <div v-for="metric in item.metrics" :key="`${item.key}-${metric.label}`">
+                    <strong>{{ metric.value }}</strong>
+                    <span>{{ metric.label }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty-state">当前节点还没有执行联动数据</div>
+
+            <div class="panel-title execution-records-title">
+              <span>最新记录</span>
+              <strong>{{ executionRecordItems.length }} 条</strong>
+            </div>
+            <div v-if="executionRecordItems.length" class="execution-record-list">
+              <div
+                v-for="item in executionRecordItems"
+                :key="`${item.type}-${item.title}-${item.time}`"
+                :class="['execution-record-item', `is-${item.statusType || 'info'}`]"
+              >
+                <div class="execution-record-head">
+                  <span>{{ item.label }}</span>
+                  <em>{{ formatRecordTime(item.time) }}</em>
+                </div>
+                <strong>{{ item.title }}</strong>
+                <p>{{ item.summary }}</p>
+              </div>
+            </div>
+            <div v-else class="empty-state">当前节点还没有执行记录</div>
+          </article>
           <article class="children-panel">
             <div class="panel-title">
               <span>下级节点</span>
@@ -303,7 +359,7 @@ const DriveTreeNode = defineComponent({
               : null,
             node.name ? h('span', { class: 'node-name' }, node.name) : null
           ]),
-          h('span', { class: 'node-progress' }, `${node.progress || 0}%`),
+          h('span', { class: 'node-progress' }, `${treeNodeProgress(node)}%`),
           h('span', { class: 'node-count' }, `${node.workOrderCount || 0} 单`)
         ]
       )
@@ -331,8 +387,11 @@ const DriveTreeNode = defineComponent({
 
 function getTreeNodeStatus(node = {}) {
   if (Number(node.abnormalCount || 0) > 0 || node.riskLevel === 'danger') return 'danger'
-  if (Number(node.progress || 0) >= 100) return 'done'
+  if (hasReadinessShortage(node)) return 'shortage'
+  if (Number(node.workOrderCount || 0) === 0) return 'pending'
+  if (Number(node.progress || 0) >= 100 || node.partStatus === 'completed') return 'done'
   if (
+    node.partStatus === 'machining' ||
     Number(node.inProgressCount || 0) > 0 ||
     Number(node.completedCount || 0) > 0 ||
     Number(node.progress || 0) > 0
@@ -340,6 +399,80 @@ function getTreeNodeStatus(node = {}) {
     return 'running'
   }
   return 'pending'
+}
+
+function treeNodeProgress(node = {}) {
+  return Number(node.workOrderCount || 0) > 0 ? Number(node.progress || 0) : 0
+}
+
+function hasReadinessShortage(node = {}) {
+  if (
+    node.materialStatus === 'shortage' ||
+    node.ncProgramStatus === 'missing_program' ||
+    node.partCompleteStatus === 'shortage'
+  ) {
+    return true
+  }
+  return (node.children || []).some((child) => hasReadinessShortage(child))
+}
+
+function ncBadgeStatus(status) {
+  if (status === 'ready' || status === 'not_required') return 'ready'
+  if (status === 'missing_program') return 'shortage'
+  if (status === 'verifying') return 'running'
+  return 'unknown'
+}
+
+function ncStatusLabel(status) {
+  const map = {
+    ready: 'NC齐',
+    missing_program: '缺NC',
+    not_required: '无NC',
+    verifying: '校验中',
+    unknown: '未校验'
+  }
+  return map[status] || ''
+}
+
+function materialStatusLabel(status) {
+  return status === 'ready' ? '料齐' : status === 'shortage' ? '缺料' : ''
+}
+
+function ncReadinessText(info = {}) {
+  const status = info.ncProgramStatus
+  const label = info.ncProgramStatusLabel || ncStatusLabel(status)
+  if (status === 'ready' || status === 'not_required') return '齐套'
+  if (status === 'missing_program') {
+    const missingNames = normalizeMissingNames(info.ncProgramMissingNames)
+    return missingNames ? `缺 ${missingNames}` : label || '缺失'
+  }
+  return label || '--'
+}
+
+function materialReadinessText(info = {}, nodeType = '') {
+  const status = info.materialStatus
+  if (status === 'ready') return '齐套'
+  if (status !== 'shortage') return info.materialStatusLabel || materialStatusLabel(status) || '--'
+  if (nodeType === 'part') {
+    const shortageCount = Number(info.shortageItemCount || 0)
+    const shortageQuantity = formatQuantity(info.totalShortageQuantity || 0)
+    return shortageCount > 0 ? `缺失 ${shortageCount} 项 / 缺口 ${shortageQuantity}` : '缺失'
+  }
+  return info.materialStatusLabel || '缺失'
+}
+
+function normalizeMissingNames(value) {
+  if (!value) return ''
+  if (Array.isArray(value)) return value.join('、')
+  const text = String(value).trim()
+  if (!text) return ''
+  try {
+    const parsed = JSON.parse(text)
+    if (Array.isArray(parsed)) return parsed.join('、')
+  } catch (error) {
+    // Keep plain text from older snapshots.
+  }
+  return text.replace(/[\[\]"]/g, '').replace(/,\s*/g, '、')
 }
 
 function formatQuantity(value) {
@@ -350,6 +483,7 @@ function formatQuantity(value) {
 
 const activeNodeKey = computed(() => activeNode.value?.key || '')
 const summary = computed(() => detail.value.summary || {})
+const nodeInfo = computed(() => detail.value.nodeInfo || {})
 const completionProgress = computed(() => Math.max(0, Math.min(100, Number(summary.value.progress || 0))))
 const flowNodes = computed(() => detail.value.flowNodes || [])
 const children = computed(() => detail.value.children || [])
@@ -364,6 +498,66 @@ const riskTotal = computed(() => riskSummaryItems.value.reduce((total, item) => 
 const maxRiskCount = computed(() => Math.max(...riskSummaryItems.value.map((item) => Number(item.count || 0)), 1))
 const nodeTypeText = computed(() => typeName(detail.value.nodeType || activeNode.value?.type))
 const treeSummary = computed(() => `${treeNodes.value.length} 个合同节点`)
+const readinessTags = computed(() => {
+  const tags = []
+  if (detail.value.nodeType === 'part' && nodeInfo.value.ncProgramStatus) {
+    tags.push({
+      key: 'nc',
+      label: 'NC齐套',
+      value: ncReadinessText(nodeInfo.value),
+      status: ncBadgeStatus(nodeInfo.value.ncProgramStatus)
+    })
+  }
+  if (['part', 'mold'].includes(detail.value.nodeType) && nodeInfo.value.materialStatus) {
+    const materialDesc =
+      detail.value.nodeType === 'part' && Number(nodeInfo.value.bomCount || 0) > 0
+        ? `${nodeInfo.value.materialStatusLabel || materialStatusLabel(nodeInfo.value.materialStatus)} / 缺料${nodeInfo.value.shortageItemCount || 0}项`
+        : nodeInfo.value.materialStatusLabel || materialStatusLabel(nodeInfo.value.materialStatus)
+    tags.push({
+      key: 'material',
+      label: '物料齐套',
+      value: materialDesc,
+      status: nodeInfo.value.materialStatus
+    })
+  }
+  if (detail.value.nodeType === 'mold' && nodeInfo.value.partCompleteStatus) {
+    tags.push({
+      key: 'partComplete',
+      label: '零件齐套',
+      value: nodeInfo.value.partCompleteStatusLabel || '',
+      status: nodeInfo.value.partCompleteStatus
+    })
+  }
+  return tags
+})
+const readinessDisplayTags = computed(() => {
+  const tags = []
+  if (detail.value.nodeType === 'part' && nodeInfo.value.ncProgramStatus) {
+    tags.push({
+      key: 'nc',
+      label: 'NC状态',
+      value: ncReadinessText(nodeInfo.value),
+      status: ncBadgeStatus(nodeInfo.value.ncProgramStatus)
+    })
+  }
+  if (['part', 'mold'].includes(detail.value.nodeType) && nodeInfo.value.materialStatus) {
+    tags.push({
+      key: 'material',
+      label: '物料状态',
+      value: materialReadinessText(nodeInfo.value, detail.value.nodeType),
+      status: nodeInfo.value.materialStatus
+    })
+  }
+  if (detail.value.nodeType === 'mold' && nodeInfo.value.partCompleteStatus) {
+    tags.push({
+      key: 'partComplete',
+      label: '零件状态',
+      value: nodeInfo.value.partCompleteStatusLabel || '',
+      status: nodeInfo.value.partCompleteStatus
+    })
+  }
+  return tags
+})
 const metricItems = computed(() => [
   { key: 'total', label: '工单数', value: summary.value.workOrderCount || 0, desc: '当前节点范围', tone: 'blue' },
   { key: 'progress', label: '完成率', value: `${summary.value.progress || 0}%`, desc: '已完工 / 总工单', tone: 'green' },
@@ -372,6 +566,158 @@ const metricItems = computed(() => [
   { key: 'schedule', label: '待排产', value: summary.value.pendingScheduleCount || 0, desc: '计划未确认', tone: 'amber' },
   { key: 'quality', label: '待质检', value: summary.value.pendingQualityCount || 0, desc: '质量放行队列', tone: 'amber' }
 ])
+
+function parseMissingNameList(value) {
+  if (!value) return []
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean)
+  const text = String(value).trim()
+  if (!text) return []
+  try {
+    const parsed = JSON.parse(text)
+    if (Array.isArray(parsed)) return parsed.map((item) => String(item).trim()).filter(Boolean)
+  } catch (error) {
+    // Keep plain text fallback.
+  }
+  return text
+    .replace(/[\[\]"]/g, '')
+    .split(/\s*,\s*/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function cleanupReadinessText(value) {
+  return String(value || '')
+    .replace(/^缺少NC程序[:：]?/i, '')
+    .replace(/^NC状态[:：]?/i, '')
+    .trim()
+}
+
+function buildNcFaceSummary(info = {}) {
+  const source = [...parseMissingNameList(info.ncProgramMissingNames)]
+  if (info.ncProgramCheckMessage) source.push(String(info.ncProgramCheckMessage))
+  const faces = Array.from(new Set(source.join('、').toUpperCase().match(/[A-F](?=\s*面)/g) || [])).sort()
+  if (!faces.length) return ''
+  const allFaces = ['A', 'B', 'C', 'D', 'E', 'F']
+  const readyFaces = allFaces.filter((face) => !faces.includes(face))
+  const missingText = `${faces.join('')}面`
+  if (!readyFaces.length) return `缺${missingText}`
+  return `${readyFaces.join('')}面齐套，缺${missingText}`
+}
+
+function formatNcReadinessText(info = {}) {
+  const status = info.ncProgramStatus
+  const label = info.ncProgramStatusLabel || ncStatusLabel(status)
+  if (status === 'ready' || status === 'not_required') return '齐套'
+  if (status === 'missing_program') {
+    const faceSummary = buildNcFaceSummary(info)
+    if (faceSummary) return faceSummary
+    const missingNames = parseMissingNameList(info.ncProgramMissingNames)
+    if (missingNames.length) return `缺${missingNames.join('、')}`
+    return cleanupReadinessText(info.ncProgramCheckMessage || label) || '缺NC程序'
+  }
+  return cleanupReadinessText(label) || '--'
+}
+
+function formatMaterialReadinessText(info = {}, nodeType = '') {
+  const status = info.materialStatus
+  if (status === 'ready') return '齐套'
+  if (status !== 'shortage') return info.materialStatusLabel || materialStatusLabel(status) || '--'
+  if (nodeType === 'part') {
+    const shortageCount = Number(info.shortageItemCount || 0)
+    const shortageQuantity = formatQuantity(info.totalShortageQuantity || 0)
+    return shortageCount > 0 ? `缺失 ${shortageCount} 项 / 缺口 ${shortageQuantity}` : '缺料'
+  }
+  return info.materialStatusLabel || '缺料'
+}
+
+function partReadinessStatusLabel(status) {
+  return status === 'ready' ? '齐套' : status === 'shortage' ? '未齐套' : ''
+}
+
+function formatRecordTime(value) {
+  if (!value) return '--'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '--'
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
+}
+
+function stageStatusLabel(status) {
+  if (status === 'warning') return '待处理'
+  if (status === 'primary') return '处理中'
+  if (status === 'success') return '已齐套'
+  return '待确认'
+}
+
+const executionDetail = computed(() => detail.value.execution || {})
+const driveTreeSummary = computed(() => `${treeNodes.value.length} 个合同节点`)
+const driveReadinessTags = computed(() => {
+  const tags = []
+  if (detail.value.nodeType === 'part' && nodeInfo.value.ncProgramStatus) {
+    tags.push({
+      key: 'nc',
+      label: 'NC状态',
+      value: formatNcReadinessText(nodeInfo.value),
+      status: ncBadgeStatus(nodeInfo.value.ncProgramStatus)
+    })
+  }
+  if (['part', 'mold'].includes(detail.value.nodeType) && nodeInfo.value.materialStatus) {
+    tags.push({
+      key: 'material',
+      label: '物料状态',
+      value: formatMaterialReadinessText(nodeInfo.value, detail.value.nodeType),
+      status: nodeInfo.value.materialStatus === 'shortage' ? 'shortage' : 'ready'
+    })
+  }
+  if (detail.value.nodeType === 'mold' && nodeInfo.value.partCompleteStatus) {
+    tags.push({
+      key: 'partComplete',
+      label: '零件状态',
+      value: nodeInfo.value.partCompleteStatusLabel || partReadinessStatusLabel(nodeInfo.value.partCompleteStatus),
+      status: nodeInfo.value.partCompleteStatus === 'ready' ? 'ready' : 'shortage'
+    })
+  }
+  return tags
+})
+const executionStage = computed(() => executionDetail.value.currentStage || {})
+const executionCardItems = computed(() => {
+  const cards = []
+  if (driveReadinessTags.value.length) {
+    const status =
+      driveReadinessTags.value.some((item) => item.status === 'shortage')
+        ? 'warning'
+        : driveReadinessTags.value.some((item) => item.status === 'running')
+          ? 'primary'
+          : 'success'
+    cards.push({
+      key: 'readiness',
+      title: '齐套状态',
+      statusLabel: stageStatusLabel(status),
+      statusType: status,
+      summary: driveReadinessTags.value.map((item) => `${item.label}：${item.value}`).join('；'),
+      metrics: []
+    })
+  }
+  ;['materialIssue', 'reporting', 'procedure', 'abnormal'].forEach((key) => {
+    const item = executionDetail.value[key]
+    if (!item?.title) return
+    cards.push({
+      key,
+      title: item.title,
+      statusLabel: item.statusLabel || '--',
+      statusType: item.statusType || 'info',
+      summary: item.summary || '--',
+      metrics: Array.isArray(item.metrics) ? item.metrics : []
+    })
+  })
+  return cards
+})
+const executionRecordItems = computed(() => executionDetail.value.records || [])
 
 if (typeof document !== 'undefined') {
   setProductionDrivePageClass(true)
@@ -708,6 +1054,16 @@ button {
   color: #2868b6;
 }
 
+.tree-list :deep(.tree-node-btn.status-shortage) {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.tree-list :deep(.tree-node-btn.status-shortage .node-count) {
+  background: #ffe8bf;
+  color: #b46a00;
+}
+
 .tree-list :deep(.tree-node-btn.status-danger) {
   border-color: #f3b4b4;
   background: #fff5f5;
@@ -728,10 +1084,21 @@ button {
   color: #178a52;
 }
 
-.tree-list :deep(.tree-node-btn.is-active.status-pending),
 .tree-list :deep(.tree-node-btn.is-active.status-running) {
   border-color: #409eff;
   box-shadow: inset 3px 0 0 #409eff;
+}
+
+.tree-list :deep(.tree-node-btn.is-active.status-shortage) {
+  border-color: #e6a23c;
+  background: #fff4df;
+  box-shadow: inset 3px 0 0 #e6a23c;
+}
+
+.tree-list :deep(.tree-node-btn.is-active.status-pending) {
+  border-color: #cfdced;
+  background: #fff;
+  box-shadow: inset 3px 0 0 #dbe5f2;
 }
 
 .tree-list :deep(.tree-node-btn.is-active.status-danger) {
@@ -868,6 +1235,41 @@ button {
   min-width: 0;
 }
 
+.summary-readiness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.summary-readiness-tag {
+  padding: 4px 8px;
+  border: 1px solid #dbe5f2;
+  border-radius: 999px;
+  background: #f8fbff;
+  color: #476585;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.summary-readiness-tag.is-ready {
+  border-color: #a9d8bb;
+  background: #f0fbf5;
+  color: #178a52;
+}
+
+.summary-readiness-tag.is-shortage {
+  border-color: #f3c27a;
+  background: #fff8ec;
+  color: #b46a00;
+}
+
+.summary-readiness-tag.is-running {
+  border-color: #9bc4fa;
+  background: #eef6ff;
+  color: #2868b6;
+}
+
 .summary-progress {
   display: flex;
   flex-direction: column;
@@ -965,6 +1367,7 @@ button {
 .status-panel,
 .risk-summary-panel,
 .risk-list-panel,
+.execution-panel,
 .children-panel,
 .actions-panel,
 .work-order-panel {
@@ -1013,7 +1416,8 @@ button {
 }
 
 .progress-panel,
-.risk-list-panel {
+.risk-list-panel,
+.execution-panel {
   min-width: 0;
 }
 
@@ -1193,6 +1597,147 @@ button {
   gap: 14px;
 }
 
+.execution-panel {
+  grid-column: 1 / 2;
+}
+
+.actions-panel {
+  grid-column: 2 / 3;
+  grid-row: 1 / 2;
+}
+
+.children-panel {
+  grid-column: 1 / -1;
+}
+
+.execution-stage-text {
+  margin: 2px 0 14px;
+  color: #476585;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.execution-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.execution-card {
+  padding: 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.execution-card.is-success {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.execution-card.is-primary {
+  border-color: #bfd9fb;
+  background: #f6faff;
+}
+
+.execution-card.is-warning {
+  border-color: #f3d39d;
+  background: #fff9ef;
+}
+
+.execution-card.is-danger {
+  border-color: #f1b7b7;
+  background: #fff7f7;
+}
+
+.execution-card-head,
+.execution-record-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.execution-card-head span,
+.execution-record-head span,
+.execution-record-head em {
+  color: #6e86a3;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.execution-card-head strong {
+  color: #163253;
+  font-size: 13px;
+}
+
+.execution-card-summary,
+.execution-record-item p {
+  margin: 8px 0 0;
+  color: #476585;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.execution-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.execution-card-metrics div {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f7fbff;
+}
+
+.execution-card-metrics strong,
+.execution-card-metrics span,
+.execution-record-item strong {
+  display: block;
+}
+
+.execution-card-metrics strong,
+.execution-record-item strong {
+  color: #163253;
+  font-size: 14px;
+}
+
+.execution-card-metrics span {
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.execution-records-title {
+  margin-top: 16px;
+}
+
+.execution-record-list {
+  display: grid;
+  gap: 8px;
+}
+
+.execution-record-item {
+  padding: 11px 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.execution-record-item.is-primary {
+  border-color: #bfd9fb;
+}
+
+.execution-record-item.is-warning {
+  border-color: #f3d39d;
+}
+
+.execution-record-item.is-danger {
+  border-color: #f1b7b7;
+}
+
 .child-row,
 .action-row,
 .table-row {
@@ -1297,7 +1842,18 @@ button {
     grid-template-columns: 1fr;
   }
 
+  .execution-panel,
+  .actions-panel,
+  .children-panel {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
   .visual-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .execution-card-grid {
     grid-template-columns: 1fr;
   }
 }
