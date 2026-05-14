@@ -1,5 +1,5 @@
 <template>
-  <section class="app-main">
+  <section :class="['app-main', { 'is-production-drive': route.name === 'ProductionDrive' }]">
     <router-view v-slot="{ Component, route }">
       <transition name="fade-transform" mode="out-in">
         <keep-alive :include="tagsViewStore.cachedViews">
@@ -8,7 +8,7 @@
       </transition>
     </router-view>
     <iframe-toggle />
-    <copyright />
+    <copyright v-if="showCopyright" />
   </section>
 </template>
 
@@ -19,6 +19,7 @@ import useTagsViewStore from '@/store/modules/tagsView'
 
 const route = useRoute()
 const tagsViewStore = useTagsViewStore()
+const showCopyright = computed(() => route.name !== 'ProductionDrive')
 
 watch(
   () => route.fullPath,
@@ -29,25 +30,12 @@ watch(
 )
 
 function syncRouteState() {
-  syncPageModeClasses()
   if (route.name) {
     tagsViewStore.addView(route)
   }
   if (route.meta.link) {
     tagsViewStore.addIframeView(route)
   }
-}
-
-function syncPageModeClasses() {
-  const isVisualScreen = route.name === 'ProductionVisualScreen' || route.path === '/visualScreen/index'
-  if (isVisualScreen) return
-
-  const html = document.documentElement
-  const body = document.body
-  const appMain = document.querySelector('.app-main')
-  html.classList.remove('visual-screen-page', 'visual-screen-show-mode', 'visual-screen-drive-mode')
-  body.classList.remove('visual-screen-page', 'visual-screen-show-mode', 'visual-screen-drive-mode')
-  appMain?.classList.remove('visual-screen-app-main', 'visual-screen-show-mode', 'visual-screen-drive-mode')
 }
 </script>
 
@@ -60,11 +48,29 @@ function syncPageModeClasses() {
   overflow: hidden;
 }
 
+.app-main.is-production-drive {
+  min-height: calc(100dvh - 50px);
+  height: calc(100dvh - 50px);
+  padding-bottom: 0 !important;
+  overflow: hidden;
+  background: #f5f7fb;
+}
+
 .fixed-header + .app-main {
   overflow-y: auto;
   scrollbar-gutter: auto;
   height: calc(100vh - 50px);
   min-height: 0px;
+}
+
+.fixed-header + .app-main.is-production-drive {
+  margin-top: 50px;
+  min-height: calc(100dvh - 50px);
+  height: calc(100dvh - 50px);
+  padding-bottom: 0 !important;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  background: #f5f7fb;
 }
 
 .app-main:has(.copyright) {
@@ -81,10 +87,21 @@ function syncPageModeClasses() {
     min-height: calc(100vh - 84px);
   }
 
+  .app-main.is-production-drive {
+    min-height: calc(100dvh - 84px);
+    height: calc(100dvh - 84px);
+  }
+
   .fixed-header + .app-main {
     margin-top: 84px;
     height: calc(100vh - 84px);
     min-height: 0px;
+  }
+
+  .fixed-header + .app-main.is-production-drive {
+    margin-top: 84px;
+    min-height: calc(100dvh - 84px);
+    height: calc(100dvh - 84px);
   }
 }
 

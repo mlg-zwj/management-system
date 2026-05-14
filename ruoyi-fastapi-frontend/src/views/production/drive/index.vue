@@ -1199,12 +1199,11 @@ function typeName(type) {
 }
 
 function goVisualScreen() {
+  document.documentElement.classList.add('production-visual-screen-page')
+  document.body.classList.add('production-visual-screen-page')
+  document.querySelector('.app-main')?.classList.add('production-visual-screen-app-main')
   if (router.hasRoute('ProductionVisualScreen')) {
     router.push({ name: 'ProductionVisualScreen' })
-    return
-  }
-  if (router.hasRoute('ProductionVisualScreenV2')) {
-    router.push({ name: 'ProductionVisualScreenV2' })
     return
   }
   router.push('/visualScreen/index')
@@ -1244,11 +1243,23 @@ body.production-drive-page {
   background: #f5f7fb !important;
 }
 
+body.production-drive-page .copyright {
+  display: none !important;
+}
+
+.app-main.production-drive-app-main:has(.copyright) {
+  padding-bottom: 0 !important;
+}
+
 .app-main.production-drive-app-main {
-  height: calc(100vh - 84px) !important;
+  height: calc(100dvh - 50px) !important;
   min-height: 0 !important;
   overflow: hidden !important;
   padding-bottom: 0 !important;
+}
+
+.hasTagsView .app-main.production-drive-app-main {
+  height: calc(100dvh - 84px) !important;
 }
 </style>
 
@@ -1259,7 +1270,8 @@ body.production-drive-page {
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  padding: 20px;
+  padding: 12px;
+  padding-bottom: 10px;
   overflow: hidden;
   background: #f5f7fb;
   color: #163253;
@@ -1290,7 +1302,7 @@ body.production-drive-page {
   align-items: center;
   flex: 0 0 auto;
   min-height: 84px;
-  padding: 12px 18px;
+  padding: 12px 12px;
   margin-bottom: 12px;
 }
 
@@ -1535,7 +1547,7 @@ button {
 .tree-list {
   display: grid;
   gap: 4px;
-  padding: 4px 0;
+  padding: 0 0 4px;
 }
 
 .tree-list :deep(.tree-item) {

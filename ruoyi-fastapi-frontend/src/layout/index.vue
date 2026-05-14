@@ -2,7 +2,7 @@
   <div :class="classObj" class="app-wrapper" :style="{ '--current-color': theme }">
     <div v-if="device === 'mobile' && sidebar.opened" class="drawer-bg" @click="handleClickOutside"/>
     <sidebar v-if="!sidebar.hide" class="sidebar-container" />
-    <div :class="{ hasTagsView: needTagsView, sidebarHide: sidebar.hide }" class="main-container">
+    <div :class="{ hasTagsView: needTagsView, sidebarHide: sidebar.hide, 'is-production-drive': isProductionDrive }" class="main-container">
       <div :class="{ 'fixed-header': fixedHeader }">
         <navbar @setLayout="setLayout" />
         <tags-view v-if="needTagsView" />
@@ -27,6 +27,8 @@ const sidebar = computed(() => useAppStore().sidebar);
 const device = computed(() => useAppStore().device);
 const needTagsView = computed(() => settingsStore.tagsView);
 const fixedHeader = computed(() => settingsStore.fixedHeader);
+const route = useRoute()
+const isProductionDrive = computed(() => route.name === 'ProductionDrive')
 
 const classObj = computed(() => ({
   hideSidebar: !sidebar.value.opened,
@@ -82,6 +84,17 @@ function setLayout() {
 .main-container:has(.fixed-header) {
   height: 100vh;
   overflow: hidden;
+}
+
+.main-container.is-production-drive {
+  min-height: 100dvh;
+  height: 100dvh;
+  overflow: hidden;
+  background: #f5f7fb;
+}
+
+.main-container.is-production-drive:has(.fixed-header) {
+  height: 100dvh;
 }
 
 .drawer-bg {

@@ -19,7 +19,7 @@ const content = computed(() => settingsStore.footerContent)
   bottom: 0;
   left: 0;
   right: 0;
-  height: 36px;
+  height: 24px;
   padding: 10px 20px;
   text-align: right;
   background-color: #f8f8f8;
