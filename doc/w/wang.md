@@ -811,4 +811,20 @@
    - 新增 `import_procurecrab_steel_prices.py`，把钢料价格导入能力补上，和前一天已落地的五金价格、供应商、拆单规则导入能力形成配套。
    - 同步补了 `test_import_procurecrab_steel_prices.py`，先把钢料价格导入脚本的关键解析和导入行为固定下来。
 
+# 2026-05-13 工作日志
+1. 把“材质密度”正式提升为钢料解析、拆单分组和采购决策里的统一权威口径。
+   - 新增 `2026-05-13-material-density-authority-switch.md` 方案文档，并同步修订 V7 统一采购方案和阶段执行计划，明确材质密度不再只是附属字段，而是后续重量、价格和分组判断的基础数据来源。
+   - 配套新增 `2026-05-13_material_density.sql` 和 `material_density_do.py`，把材质密度主数据结构正式落到系统里，避免后面继续靠临时映射和分散逻辑兜底。
+2. 重构钢料解析与价格导入逻辑，把材质密度口径真正接入数据入口。
+   - 调整 `design_upload_parse_service`，补强钢料解析时对材质、密度、重量等关键信息的识别和承接，让设计上传进来的钢料数据从源头就带着统一密度口径往下走。
+   - 同步调整 `import_procurecrab_steel_prices.py`，让钢料价格导入也和新的材质密度主数据保持一致，减少价格维护和设计解析之间口径分叉。
+   - 配套补充 `test_design_upload_parse_service.py` 和 `test_import_procurecrab_steel_prices.py`，把解析与导入这两条入口的关键行为先固化下来。
+3. 继续收敛拆单分组、候选供应商匹配和采购决策逻辑，把密度数据真正用到执行判断里。
+   - 调整 `purchase_request_split_group_dao`、`purchase_request_supplier_candidate_dao`、`purchase_request_supplier_match_service`、`purchase_decision_service`，补强拆单分组、候选供应商匹配和采购决策阶段对材质密度、重量和钢料信息的使用逻辑。
+   - `purchase_workbench_service` 与相关 VO 也同步补强，让工作台、拆单和决策侧能看到并承接这轮新增的数据口径，而不是后端算完前端看不到。
+   - 配套新增和增强采购决策、供应商匹配、拆单分组、工作台相关后端测试，重点把这轮“材质密度切权”后的核心判断行为回归住。
+4. 前端同步把钢料价格页、拆单工作台和采购决策页展示口径调顺，避免前后台数据升级后页面还是旧认知。
+   - 调整 `src/views/master/price/steel/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue`，补齐材质密度相关展示和交互承接。
+   - 同步补了 `master-steel-price-page.test.mjs`、采购决策页测试和拆单工作台测试，确保这轮改动不是只有后端切了口径，前端页面也能稳定承接。
+
 

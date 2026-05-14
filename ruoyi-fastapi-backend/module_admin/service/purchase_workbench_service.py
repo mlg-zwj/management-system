@@ -87,6 +87,19 @@ class PurchaseWorkbenchService:
         return cls._to_number(row.get('remaining_quantity')) > 0
 
     @classmethod
+    def _is_request_split_allowed(cls, row: dict) -> bool:
+        if 'request_status' not in row:
+            return True
+        try:
+            return int(row.get('request_status') or -1) in cls.ACTIVE_REQUEST_STATUSES
+        except (TypeError, ValueError):
+            return False
+
+    @classmethod
+    def _filter_split_allowed_rows(cls, rows: list[dict]) -> list[dict]:
+        return [row for row in rows if cls._is_request_split_allowed(row)]
+
+    @classmethod
     async def _load_request_detail_rows(cls, db: AsyncSession, *, include_all_statuses: bool = False) -> list[dict]:
         conditions = [PurchaseRequest.is_deleted == 0]
         if not include_all_statuses:
@@ -104,6 +117,7 @@ class PurchaseWorkbenchService:
                     PurchaseRequestDetail.material_no.label('material_no'),
                     PurchaseRequestDetail.material_name.label('material_name'),
                     PurchaseRequestDetail.specification.label('specification'),
+                    PurchaseRequestDetail.material_mark.label('material_mark'),
                     PurchaseRequestDetail.quantity.label('quantity'),
                     PurchaseRequestDetail.weight.label('weight'),
                     PurchaseRequestDetail.unit_price.label('unit_price'),
@@ -939,6 +953,8 @@ class PurchaseWorkbenchService:
             quantity=cls._to_number(row.get('quantity')),
             orderedQuantity=cls._to_number(row.get('ordered_quantity')),
             remainingQuantity=cls._to_number(row.get('remaining_quantity')),
+            weight=cls._to_number(row.get('weight')),
+            unitPrice=float(row.get('unit_price')) if row.get('unit_price') is not None else None,
             totalAmount=round(float(row.get('total_price') or 0), 2),
         )
 
@@ -1321,6 +1337,9 @@ class PurchaseWorkbenchService:
     async def get_split_workbench_detail_services(cls, db: AsyncSession, request_id: int) -> PurchaseWorkbenchSplitDetailModel:
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
         scoped_rows = [row for row in detail_rows if int(row.get('request_id') or 0) == int(request_id)]
+        if scoped_rows and not any(cls._is_request_split_allowed(row) for row in scoped_rows):
+            raise ValueError('采购申请审批通过后才能进入拆单分组')
+        scoped_rows = cls._filter_split_allowed_rows(scoped_rows)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
             [int(row.get('detail_id')) for row in scoped_rows if row.get('detail_id') is not None],
@@ -1347,6 +1366,7 @@ class PurchaseWorkbenchService:
     @classmethod
     async def list_split_workbench_rows_services(cls, db: AsyncSession) -> list[PurchaseWorkbenchSplitRowModel]:
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
+        detail_rows = cls._filter_split_allowed_rows(detail_rows)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
             [int(row.get('detail_id')) for row in detail_rows if row.get('detail_id') is not None],
@@ -1658,6 +1678,9 @@ class PurchaseWorkbenchService:
     ) -> PurchaseDecisionSplitSubmitResultModel:
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
         scoped_rows = [row for row in detail_rows if int(row.get('request_id') or 0) == int(request_id)]
+        if scoped_rows and not any(cls._is_request_split_allowed(row) for row in scoped_rows):
+            raise ValueError('采购申请审批通过后才能进入拆单分组')
+        scoped_rows = cls._filter_split_allowed_rows(scoped_rows)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
             [int(row.get('detail_id')) for row in scoped_rows if row.get('detail_id') is not None],

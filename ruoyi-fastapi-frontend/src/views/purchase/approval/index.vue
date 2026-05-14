@@ -77,6 +77,9 @@
           <el-descriptions-item label="期望到货日期">
             {{ parseTime(detailData.request.expectedDate, '{y}-{m}-{d}') }}
           </el-descriptions-item>
+          <el-descriptions-item label="业务类型">{{ detailData.request.designOrderType || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="加急状态">{{ detailData.request.urgencyLevel || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="总数量">{{ detailData.request.totalQuantity ?? '-' }}</el-descriptions-item>
           <el-descriptions-item label="当前节点">{{ detailData.task?.nodeName || '审批确认' }}</el-descriptions-item>
           <el-descriptions-item label="审批来源">
             {{ approvalSourceLabel(detailData.task?.sourceMode) }}

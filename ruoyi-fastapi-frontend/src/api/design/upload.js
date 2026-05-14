@@ -24,11 +24,3 @@ export function confirmDesignUploadImport(data) {
     data,
   });
 }
-
-export function submitDesignUploadChange(data) {
-  return request({
-    url: "/design/upload/change-submit",
-    method: "post",
-    data,
-  });
-}

@@ -44,6 +44,8 @@ class PurchaseApprovalService:
             'department': cls._value(purchase_request, 'department'),
             'totalAmount': cls._value(purchase_request, 'total_amount'),
             'expectedDate': cls._value(purchase_request, 'expected_date'),
+            'designOrderType': cls._value(purchase_request, 'design_order_type'),
+            'urgencyLevel': cls._value(purchase_request, 'urgency_level'),
             'approvalStatus': cls._normalize_approval_status(purchase_request),
             'workflowInstanceId': cls._value(purchase_request, 'workflow_instance_id'),
             'remark': cls._value(purchase_request, 'remark'),
@@ -277,6 +279,9 @@ class PurchaseApprovalService:
         details = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, int(task.business_id))
         records = await WorkflowDao.get_approval_records_by_instance_id(db, task.instance_id)
 
+        request_payload = cls._build_request_payload(purchase_request)
+        request_payload['totalQuantity'] = sum(float(getattr(item, 'quantity', 0) or 0) for item in details)
+
         return {
             'task': {
                 'taskId': task.id,
@@ -285,7 +290,7 @@ class PurchaseApprovalService:
                 'approvalStatus': cls._normalize_approval_status(purchase_request),
                 'sourceMode': cls.WORKFLOW_SOURCE_MODE,
             },
-            'request': cls._build_request_payload(purchase_request),
+            'request': request_payload,
             'details': details,
             'records': records,
             'instance': instance,
@@ -316,6 +321,9 @@ class PurchaseApprovalService:
             if not pending_task and is_admin:
                 pending_task = next(iter(pending_tasks), None)
 
+        request_payload = cls._build_request_payload(purchase_request)
+        request_payload['totalQuantity'] = sum(float(getattr(item, 'quantity', 0) or 0) for item in details)
+
         return {
             'task': {
                 'taskId': getattr(pending_task, 'id', None),
@@ -324,7 +332,7 @@ class PurchaseApprovalService:
                 'approvalStatus': cls._normalize_approval_status(purchase_request),
                 'sourceMode': source_mode,
             },
-            'request': cls._build_request_payload(purchase_request),
+            'request': request_payload,
             'details': details,
             'records': records,
             'instance': instance,

@@ -82,6 +82,8 @@ async def confirm_design_upload_import(
         body.preview_rows,
         current_user.user.user_id,
         current_user.user.nick_name or current_user.user.user_name,
+        body.design_order_type,
+        body.urgency_level,
         body.import_mode,
         body.has_existing_purchase_context,
     )

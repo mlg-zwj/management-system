@@ -213,6 +213,7 @@ function normalizeRow(item = {}) {
     groupNo: item.groupNo ?? item.group_no ?? "",
     requestId: Number(item.requestId ?? item.request_id ?? 0),
     requestNo: item.requestNo ?? item.request_no ?? "",
+    bizType: item.bizType ?? item.biz_type ?? "",
     moldNo: item.moldNo ?? item.mold_no ?? "",
     receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
     supplierName: item.supplierName ?? item.supplier_name ?? "",
@@ -234,6 +235,7 @@ function normalizeDetail(source = {}) {
     groupNo: source.groupNo ?? source.group_no ?? "",
     requestId: Number(source.requestId ?? source.request_id ?? 0),
     requestNo: source.requestNo ?? source.request_no ?? "",
+    bizType: source.bizType ?? source.biz_type ?? "",
     supplierId: source.supplierId ?? source.supplier_id,
     supplierName: source.supplierName ?? source.supplier_name ?? "",
     moldNo: source.moldNo ?? source.mold_no ?? "",
@@ -302,6 +304,23 @@ function formatScore(value) {
   return Number(value).toFixed(2);
 }
 
+function isSteelPricingGroup(row = {}) {
+  return ["steel", "steel_plate"].includes(String(row.bizType || row.biz_type || "").trim());
+}
+
+function createDecisionFormDefaults(detail = {}) {
+  const defaultDecisionPrice = isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
+  return {
+    supplierId: detail.supplierId,
+    deliveryRegion: detail.deliveryRegion || "",
+    deliveryDate: detail.deliveryDate || "",
+    pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : ""),
+    suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
+    finalConfirmedPrice: detail.finalConfirmedPrice ?? defaultDecisionPrice,
+    pricingRemark: detail.pricingRemark || "",
+  };
+}
+
 async function loadRows() {
   const response = await listPurchaseDecisionGroups();
   rows.value = (response.data || response || []).map(item => normalizeRow(item));
@@ -331,15 +350,7 @@ async function openDecisionDrawer(row) {
   try {
     const response = await getPurchaseDecisionDetail(row.groupId);
     detail.value = normalizeDetail(response.data || response || {});
-    form.value = {
-      supplierId: detail.value.supplierId,
-      deliveryRegion: detail.value.deliveryRegion || "",
-      deliveryDate: detail.value.deliveryDate || "",
-      pricingMode: detail.value.pricingMode || "",
-      suggestedPrice: detail.value.suggestedPrice,
-      finalConfirmedPrice: detail.value.finalConfirmedPrice,
-      pricingRemark: detail.value.pricingRemark || "",
-    };
+    form.value = createDecisionFormDefaults(detail.value);
   } catch (error) {
     drawerOpen.value = false;
     ElMessage.error(error?.message || "加载采购决策详情失败");

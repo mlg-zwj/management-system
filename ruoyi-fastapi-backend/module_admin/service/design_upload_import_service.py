@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -6,6 +6,7 @@ from exceptions.exception import ServiceException
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.service.design_upload_parse_service import DesignUploadParseService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
@@ -31,6 +32,35 @@ class DesignUploadImportService:
         return session
 
     @classmethod
+    async def _get_duplicate_upload_context(
+        cls,
+        db: AsyncSession,
+        sheet_type: str,
+        mold_code: str | None,
+        preview_rows: list[dict],
+    ) -> dict:
+        return await DesignUploadParseService._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
+
+    @classmethod
+    def _validate_required_density(cls, sheet_type: str, preview_rows: list[dict]) -> None:
+        if sheet_type != "steel":
+            return
+        missing = []
+        for row in preview_rows:
+            material_mark = str(row.get("material_mark") or "").strip()
+            if material_mark and row.get("weight") not in (None, "", 0):
+                continue
+            if material_mark and material_mark not in missing:
+                missing.append(material_mark)
+        if missing:
+            raise ServiceException(f"missing density: {', '.join(missing)}")
+
+    @classmethod
+    def _build_expected_date(cls, preview_rows: list[dict]) -> datetime:
+        total_quantity = sum(float(row.get("qty") or row.get("quantity") or 0) for row in preview_rows)
+        return datetime.now() + timedelta(days=3 if total_quantity > 10 else 2)
+
+    @classmethod
     async def confirm_import_services(
         cls,
         db: AsyncSession,
@@ -40,19 +70,26 @@ class DesignUploadImportService:
         preview_rows: list[dict],
         user_id: int,
         user_name: str,
+        design_order_type: str = "new_model",
+        urgency_level: str = "normal",
         import_mode: str = "new_request",
         has_existing_purchase_context: bool = False,
     ) -> dict:
         session = await cls._load_session(db, session_id)
         if import_mode == "change_submit":
             raise ServiceException("Use /design/upload/change-submit for change-submit imports.")
-        if has_existing_purchase_context:
-            raise ServiceException("Existing purchase context must use /design/upload/change-submit.")
         if import_mode not in {"new_request", "append_request"}:
             raise ServiceException(f"Unsupported design upload import mode: {import_mode}")
+        del has_existing_purchase_context
+
+        duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
+        if duplicate_context.get("isDuplicate"):
+            raise ServiceException(f"duplicate upload: {duplicate_context.get('requestNo')}")
+        cls._validate_required_density(sheet_type, preview_rows)
 
         request_no = await PurchaseRequestService.generate_request_no(db)
         source_type = sheet_type if import_mode == "new_request" else f"{sheet_type}:{import_mode}"
+        expected_date = cls._build_expected_date(preview_rows)
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=1,
@@ -60,6 +97,9 @@ class DesignUploadImportService:
             status=0,
             applicant_id=user_id,
             applicant_name=user_name,
+            design_order_type=design_order_type,
+            urgency_level=urgency_level,
+            expected_date=expected_date,
             source_system="design_upload",
             source_type=source_type,
             source_file_name=session.file_name,
@@ -106,6 +146,11 @@ class DesignUploadImportService:
                 material_type=str(row.get("material_type") or "").strip() or None,
                 brand=str(row.get("brand") or "").strip() or None,
                 post_treatment=str(row.get("post_treatment") or "").strip() or None,
+                milling_surface=str(row.get("milling_surface") or "").strip() or None,
+                grinding=str(row.get("grinding") or "").strip() or None,
+                chamfer_c=str(row.get("chamfer_c") or "").strip() or None,
+                angle_degree=str(row.get("angle_degree") or "").strip() or None,
+                deep_cooling=str(row.get("deep_cooling") or "").strip() or None,
                 weight=row.get("weight"),
                 quantity=quantity,
                 unit=str(row.get("unit") or "").strip() or None,

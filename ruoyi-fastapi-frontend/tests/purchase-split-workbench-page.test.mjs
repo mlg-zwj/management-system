@@ -23,3 +23,6 @@ assert.doesNotMatch(pageSource, /label="供应商"/, "split workbench should not
 assert.doesNotMatch(pageSource, /<span>供应商<\/span>/, "split preview should not call pre-decision supplier final supplier");
 assert.match(pageSource, /labelProcurementCategory/, "split workbench should map procurement category codes to labels");
 assert.doesNotMatch(pageSource, /group\.categoryName \|\| group\.bizType/, "split workbench should not directly expose raw bizType codes");
+assert.match(pageSource, /unitPrice/, "split preview details should normalize unit price");
+assert.match(pageSource, /formatNumber\(detail\.weight\)/, "split preview details should render detail weight");
+assert.match(pageSource, /formatMoney\(detail\.unitPrice\)/, "split preview details should render detail unit price");
