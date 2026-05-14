@@ -109,6 +109,16 @@ class PurchaseRequestSupplierMatchServiceTestCase(unittest.IsolatedAsyncioTestCa
 
         self.assertEqual(result.request_id, 1001)
 
+    def test_sort_candidates_for_urgency_prioritizes_delivery_score(self):
+        candidates = [
+            {"partnerId": 1, "partnerName": "Cheap", "priceScore": 95, "deliveryScore": 60, "totalScore": 155},
+            {"partnerId": 2, "partnerName": "Fast", "priceScore": 80, "deliveryScore": 95, "totalScore": 150},
+        ]
+
+        sorted_rows = PurchaseRequestSupplierMatchService._sort_candidates_for_urgency(candidates, urgency_level='urgent')
+
+        self.assertEqual(sorted_rows[0]["partnerName"], "Fast")
+
 
 if __name__ == '__main__':
     unittest.main()

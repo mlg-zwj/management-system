@@ -10,6 +10,7 @@ from sqlalchemy.orm import DeclarativeBase
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
 
 
 class _TestBase(DeclarativeBase):
@@ -416,6 +417,46 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         todo_query = get_todo_task_list.await_args.args[1]
         self.assertIsNone(todo_query.assignee_id)
         self.assertEqual(result.rows[0]['taskId'], 104)
+
+    async def test_get_request_detail_includes_design_upload_summary_fields(self):
+        db = SimpleNamespace()
+        request_row = {
+            'id': 88,
+            'request_no': 'PR88',
+            'title': '设计上传采购申请',
+            'applicant_name': '王五',
+            'department': '采购部',
+            'approval_status': 'pending',
+            'design_order_type': 'new_model',
+            'urgency_level': 'urgent',
+            'expected_date': '2026-05-17 09:00:00',
+            'remark': 'test',
+        }
+        detail_rows = [
+            SimpleNamespace(id=1, quantity=5),
+            SimpleNamespace(id=2, quantity=7),
+        ]
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_base_by_id',
+                AsyncMock(return_value=request_row),
+                create=True,
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id',
+                AsyncMock(return_value=detail_rows),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
+                AsyncMock(return_value=None),
+            ),
+        ):
+            result = await PurchaseApprovalService.get_request_detail_services(db, 88, 7)
+
+        self.assertEqual(result['request']['designOrderType'], 'new_model')
+        self.assertEqual(result['request']['urgencyLevel'], 'urgent')
+        self.assertEqual(result['request']['totalQuantity'], 12)
 
     async def test_reject_task_calls_workflow_with_reject_action(self):
         with patch(

@@ -293,6 +293,28 @@ class PurchaseRequestSupplierMatchService:
             )
 
     @classmethod
+    def _sort_candidates_for_urgency(cls, candidates: list[dict], urgency_level: str | None):
+        normalized = cls._clean_text(urgency_level).lower()
+        if normalized not in {'urgent', '加急'}:
+            return sorted(
+                candidates,
+                key=lambda item: (
+                    -float(item.get('totalScore') or item.get('total_score') or 0),
+                    -float(item.get('deliveryScore') or item.get('delivery_score') or 0),
+                    str(item.get('partnerName') or item.get('partner_name') or ''),
+                ),
+            )
+        return sorted(
+            candidates,
+            key=lambda item: (
+                -float(item.get('deliveryScore') or item.get('delivery_score') or 0),
+                -float(item.get('totalScore') or item.get('total_score') or 0),
+                -float(item.get('priceScore') or item.get('price_score') or 0),
+                str(item.get('partnerName') or item.get('partner_name') or ''),
+            ),
+        )
+
+    @classmethod
     async def _build_candidate_map(cls, db: AsyncSession, detail) -> dict[int, dict]:
         candidate_map: dict[int, dict] = {}
         material_category = cls._clean_text(getattr(detail, 'material_category', None)).lower() or None

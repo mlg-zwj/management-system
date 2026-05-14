@@ -49,6 +49,8 @@ class PurchaseWorkbenchSplitDetailItemModel(BaseModel):
     quantity: float = Field(default=0, description='Requested quantity')
     orderedQuantity: float = Field(default=0, description='Ordered quantity')
     remainingQuantity: float = Field(default=0, description='Remaining quantity')
+    weight: float = Field(default=0, description='Weight')
+    unitPrice: float | None = Field(default=None, description='Unit price')
     totalAmount: float = Field(default=0, description='Total amount')
 
 

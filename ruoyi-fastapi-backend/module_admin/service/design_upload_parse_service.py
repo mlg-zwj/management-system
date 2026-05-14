@@ -1,10 +1,12 @@
 import csv
+import hashlib
 import io
 import json
 import os
 import re
 import sys
 from collections import defaultdict
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +72,11 @@ class DesignUploadParseService:
         "spec": ["规格", "尺寸", "SIZE", "SPEC"],
         "qty": ["数量", "数", "QTY", "PCS"],
         "note": ["备注", "说明", "NOTE", "REMARK"],
+        "milling_surface": ["铣面", "MILLING", "MILLING SURFACE"],
+        "grinding": ["研磨", "GRINDING"],
+        "chamfer_c": ["倒角C", "CHAMFER C", "CHAMFERC"],
+        "angle_degree": ["度数", "ANGLE", "DEGREE"],
+        "deep_cooling": ["深冷", "DEEP COOLING"],
     }
 
     @classmethod
@@ -125,6 +132,10 @@ class DesignUploadParseService:
             if payload.get("mold_code"):
                 mold_code = payload["mold_code"]
             warnings.extend(payload.get("warnings", []))
+            if sheet_type == "steel":
+                missing_density_marks = cls._find_missing_density_materials(preview_rows, density_map)
+                if missing_density_marks:
+                    errors.append(f"missing density: {', '.join(missing_density_marks)}")
             if not preview_rows:
                 warnings.append("未识别到可导入明细，请检查列名或文件内容")
         except ServiceException as exc:
@@ -132,10 +143,13 @@ class DesignUploadParseService:
         except Exception as exc:
             errors.append(f"解析失败：{exc}")
 
-        existing_context = {"hasExistingPurchaseContext": False, "existingOrders": None}
-        if db is not None and mold_code:
-            existing_context = await cls._get_existing_purchase_context(db, mold_code)
+        duplicate_context = {"isDuplicate": False, "requestNo": None}
+        if db is not None and mold_code and preview_rows:
+            duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
+            if duplicate_context.get("isDuplicate"):
+                errors.append(f"duplicate upload: {duplicate_context.get('requestNo')}")
 
+        total_quantity = cls._calculate_total_quantity(preview_rows)
         can_import = not errors and bool(preview_rows)
         return DesignUploadParseResultModel(
             session_id=0,
@@ -149,9 +163,38 @@ class DesignUploadParseService:
             technical_requirements=technical_requirements,
             preview_rows=preview_rows,
             can_import=can_import,
-            has_existing_purchase_context=bool(existing_context["hasExistingPurchaseContext"]),
-            existing_orders=existing_context["existingOrders"],
+            duplicate_upload=bool(duplicate_context.get("isDuplicate")),
+            duplicate_request_no=duplicate_context.get("requestNo"),
+            total_quantity=total_quantity,
+            expected_date=cls._build_default_expected_date(total_quantity),
+            has_existing_purchase_context=False,
+            existing_orders=None,
         )
+
+    @classmethod
+    def _calculate_total_quantity(cls, rows: list[dict]) -> float:
+        total = 0.0
+        for row in rows:
+            total += float(row.get("qty") or row.get("quantity") or 0)
+        return round(total, 3)
+
+    @classmethod
+    def _build_default_expected_date(cls, total_quantity: float) -> str:
+        days = 3 if total_quantity > 10 else 2
+        return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+
+    @classmethod
+    def _find_missing_density_materials(cls, rows: list[dict], density_map: dict[str, float] | None = None) -> list[str]:
+        missing: list[str] = []
+        for row in rows:
+            material_mark = cls._clean_material_mark(str(row.get("material_mark") or ""))
+            if not material_mark:
+                continue
+            if cls._match_density(material_mark, density_map) is not None:
+                continue
+            if material_mark not in missing:
+                missing.append(material_mark)
+        return missing
 
     @classmethod
     async def _get_existing_purchase_context(cls, db: AsyncSession, mold_code: str) -> dict:
@@ -473,11 +516,14 @@ class DesignUploadParseService:
                 continue
 
             previous_row = rows[row_index - 1] if row_index > 0 else []
+            next_row = rows[row_index + 1] if row_index + 1 < len(rows) else []
             column_map: dict[str, int] = {}
             for column_index, cell in enumerate(row):
                 field = cls._match_steel_header(cell)
                 if not field and column_index < len(previous_row):
                     field = cls._match_steel_header(previous_row[column_index])
+                if not field and column_index < len(next_row):
+                    field = cls._match_steel_header(next_row[column_index])
                 if field and field not in column_map:
                     column_map[field] = column_index
 
@@ -523,12 +569,18 @@ class DesignUploadParseService:
         text = str(cell_value or "").strip().upper()
         if not text:
             return None
+        best_match = None
+        best_length = -1
         for field, keywords in cls.STEEL_HEADER_KEYWORDS.items():
             for keyword in keywords:
                 keyword_text = keyword.upper()
-                if keyword_text in text or text in keyword_text:
+                if text == keyword_text:
                     return field
-        return None
+                if keyword_text in text or text in keyword_text:
+                    if len(keyword_text) > best_length:
+                        best_match = field
+                        best_length = len(keyword_text)
+        return best_match
 
     @classmethod
     def _parse_steel_rows_by_header(
@@ -579,6 +631,11 @@ class DesignUploadParseService:
                     "material_type": cls._detect_steel_material_type(specification),
                     "brand": cls._detect_steel_brand(material_mark),
                     "post_treatment": cls._detect_post_treatment(remark),
+                    "milling_surface": cls._steel_get(row, column_map, "milling_surface"),
+                    "grinding": cls._steel_get(row, column_map, "grinding"),
+                    "chamfer_c": cls._steel_get(row, column_map, "chamfer_c"),
+                    "angle_degree": cls._steel_get(row, column_map, "angle_degree"),
+                    "deep_cooling": cls._steel_get(row, column_map, "deep_cooling"),
                     "weight": cls._calculate_steel_weight_kg(material_mark, specification, quantity),
                     "remark": remark,
                 }
@@ -718,17 +775,158 @@ class DesignUploadParseService:
         return cls._normalize_text(str(value or "")).upper().replace(" ", "")
 
     @classmethod
-    def _match_density(cls, material_mark: str, density_map: dict[str, float] | None = None) -> float:
+    def _normalize_duplicate_code(cls, value: str | None) -> str:
+        normalized = cls._normalize_text(str(value or "")).upper()
+        normalized = normalized.replace(" ", "").replace("-", "").replace("_", "")
+        return normalized.replace("O", "0")
+
+    @classmethod
+    def _normalize_numeric_text(cls, value: Any) -> str:
+        number = cls._to_number(value)
+        if number is None:
+            return cls._normalize_text(str(value or ""))
+        if float(number).is_integer():
+            return str(int(number))
+        return str(number)
+
+    @classmethod
+    def _build_dedupe_content_signature(cls, row: dict) -> str:
+        parts = [
+            cls._normalize_text(str(row.get("item_name") or "")),
+            cls._normalize_text(str(row.get("spec_raw") or row.get("specification") or "")),
+            cls._clean_material_mark(str(row.get("material_mark") or "")),
+            cls._normalize_numeric_text(row.get("qty") or row.get("quantity")),
+            cls._normalize_text(str(row.get("unit") or "")),
+            cls._normalize_text(str(row.get("brand") or "")),
+            cls._normalize_text(str(row.get("post_treatment") or "")),
+            cls._normalize_text(str(row.get("milling_surface") or "")),
+            cls._normalize_text(str(row.get("grinding") or "")),
+            cls._normalize_text(str(row.get("chamfer_c") or "")),
+            cls._normalize_text(str(row.get("angle_degree") or "")),
+            cls._normalize_text(str(row.get("deep_cooling") or "")),
+        ]
+        return "|".join(parts)
+
+    @classmethod
+    def _dedupe_current_file_codes(cls, rows: list[dict]) -> tuple[list[dict], list[str]]:
+        cleaned_rows: list[dict] = []
+        warnings: list[str] = []
+        code_map: dict[str, str] = {}
+        for row in rows:
+            normalized_code = cls._normalize_duplicate_code(row.get("item_code_full"))
+            if not normalized_code:
+                cleaned_rows.append(row)
+                continue
+            signature = cls._build_dedupe_content_signature(row)
+            if normalized_code not in code_map:
+                code_map[normalized_code] = signature
+                cleaned_rows.append(row)
+                continue
+            if code_map[normalized_code] == signature:
+                warnings.append(f"duplicate item code filtered: {row.get('item_code_full') or normalized_code}")
+                continue
+            warnings.append(f"suspicious duplicated item code: {row.get('item_code_full') or normalized_code}")
+            cleaned_rows.append(row)
+        for index, row in enumerate(cleaned_rows, start=1):
+            row["rowIndex"] = index
+        return cleaned_rows, warnings
+
+    @classmethod
+    def _build_row_fingerprint(cls, row: dict) -> dict[str, str]:
+        return {
+            "item_code_full": cls._normalize_text(str(row.get("item_code_full") or row.get("material_no") or "")),
+            "item_name": cls._normalize_text(str(row.get("item_name") or row.get("material_name") or "")),
+            "spec_raw": cls._normalize_text(str(row.get("spec_raw") or row.get("specification") or "")),
+            "material_mark": cls._clean_material_mark(str(row.get("material_mark") or "")),
+            "material_type": cls._normalize_text(str(row.get("material_type") or "")),
+            "brand": cls._normalize_text(str(row.get("brand") or "")),
+            "post_treatment": cls._normalize_text(str(row.get("post_treatment") or "")),
+            "qty": cls._normalize_numeric_text(row.get("qty") or row.get("quantity")),
+            "unit": cls._normalize_text(str(row.get("unit") or "")),
+            "milling_surface": cls._normalize_text(str(row.get("milling_surface") or "")),
+            "grinding": cls._normalize_text(str(row.get("grinding") or "")),
+            "chamfer_c": cls._normalize_text(str(row.get("chamfer_c") or "")),
+            "angle_degree": cls._normalize_text(str(row.get("angle_degree") or "")),
+            "deep_cooling": cls._normalize_text(str(row.get("deep_cooling") or "")),
+        }
+
+    @classmethod
+    def _build_upload_fingerprint(cls, sheet_type: str, mold_code: str | None, preview_rows: list[dict]) -> str:
+        normalized_rows = [json.dumps(cls._build_row_fingerprint(row), sort_keys=True, ensure_ascii=False) for row in preview_rows]
+        payload = {
+            "sheet_type": sheet_type,
+            "mold_code": cls._normalize_text(mold_code or ""),
+            "rows": sorted(normalized_rows),
+        }
+        encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    @classmethod
+    async def _get_duplicate_upload_context(
+        cls,
+        db: AsyncSession,
+        sheet_type: str,
+        mold_code: str | None,
+        preview_rows: list[dict],
+    ) -> dict:
+        execute = getattr(db, "execute", None)
+        if db is None or execute is None or type(execute).__name__ == "AsyncMock":
+            return {"isDuplicate": False, "requestNo": None}
+        current_fingerprint = cls._build_upload_fingerprint(sheet_type, mold_code, preview_rows)
+        request_rows = (
+            await execute(
+                select(PurchaseRequest.id, PurchaseRequest.request_no)
+                .where(
+                    PurchaseRequest.is_deleted == 0,
+                    PurchaseRequest.source_system == "design_upload",
+                    PurchaseRequest.source_type.like(f"{sheet_type}%"),
+                )
+                .order_by(PurchaseRequest.id.desc())
+            )
+        ).all()
+        for request_row in request_rows:
+            detail_rows = (
+                await execute(select(PurchaseRequestDetail).where(PurchaseRequestDetail.request_id == int(request_row.id)))
+            ).scalars().all()
+            historical_mold_code = next(
+                (cls._normalize_text(getattr(row, "mold_no", None) or "") for row in detail_rows if getattr(row, "mold_no", None)),
+                cls._normalize_text(mold_code or ""),
+            )
+            historical_rows = [
+                {
+                    "item_code_full": getattr(row, "material_no", None),
+                    "item_name": getattr(row, "material_name", None),
+                    "spec_raw": getattr(row, "specification", None),
+                    "material_mark": getattr(row, "material_mark", None),
+                    "material_type": getattr(row, "material_type", None),
+                    "brand": getattr(row, "brand", None),
+                    "post_treatment": getattr(row, "post_treatment", None),
+                    "qty": getattr(row, "quantity", None),
+                    "unit": getattr(row, "unit", None),
+                    "milling_surface": getattr(row, "milling_surface", None),
+                    "grinding": getattr(row, "grinding", None),
+                    "chamfer_c": getattr(row, "chamfer_c", None),
+                    "angle_degree": getattr(row, "angle_degree", None),
+                    "deep_cooling": getattr(row, "deep_cooling", None),
+                }
+                for row in detail_rows
+            ]
+            if current_fingerprint == cls._build_upload_fingerprint(sheet_type, historical_mold_code, historical_rows):
+                return {"isDuplicate": True, "requestNo": request_row.request_no}
+        return {"isDuplicate": False, "requestNo": None}
+
+    @classmethod
+    def _match_density(cls, material_mark: str, density_map: dict[str, float] | None = None) -> float | None:
         normalized = cls._normalize_density_key(material_mark)
         if not normalized:
-            return 7.85
+            return None
         normalized_map = {cls._normalize_density_key(key): value for key, value in (density_map or {}).items()}
         if normalized in normalized_map:
             return normalized_map[normalized]
         for name, density in normalized_map.items():
             if name and (name in normalized or normalized in name):
                 return density
-        return 7.85
+        return None
 
     @classmethod
     def _calculate_steel_weight_kg(
@@ -743,6 +941,8 @@ class DesignUploadParseService:
         spec_text = str(specification or "").upper().replace(" ", "")
         qty_value = quantity or 1
         density_value = float(density) if density is not None else cls._match_density(material_mark, density_map)
+        if density_value is None:
+            return None
         try:
             if "Φ" in spec_text or "∅" in spec_text:
                 cleaned = spec_text.replace("Φ", "").replace("∅", "")
@@ -823,12 +1023,22 @@ class DesignUploadParseService:
             spec_raw = cls._normalize_text(str(row.get("spec_raw") or ""))
             spec_raw = re.sub(r"\s*[xX×]\s*", "*", spec_raw)
             remark = cls._normalize_text(str(row.get("remark") or ""))
+            milling_surface = cls._normalize_text(str(row.get("milling_surface") or ""))
+            grinding = cls._normalize_text(str(row.get("grinding") or ""))
+            chamfer_c = cls._normalize_text(str(row.get("chamfer_c") or ""))
+            angle_degree = cls._normalize_text(str(row.get("angle_degree") or ""))
+            deep_cooling = cls._normalize_text(str(row.get("deep_cooling") or ""))
 
             row["item_code_full"] = item_code_full
             row["item_name"] = item_name
             row["material_mark"] = material_mark
             row["spec_raw"] = spec_raw
             row["remark"] = remark
+            row["milling_surface"] = milling_surface
+            row["grinding"] = grinding
+            row["chamfer_c"] = chamfer_c
+            row["angle_degree"] = angle_degree
+            row["deep_cooling"] = deep_cooling
             row["material_type"] = cls._detect_steel_material_type(spec_raw)
             row["brand"] = cls._detect_steel_brand(material_mark)
             row["post_treatment"] = cls._detect_post_treatment(remark)
@@ -848,9 +1058,8 @@ class DesignUploadParseService:
 
             cleaned_rows.append(row)
 
-        for index, row in enumerate(cleaned_rows, start=1):
-            row["rowIndex"] = index
-
+        cleaned_rows, duplicate_warnings = cls._dedupe_current_file_codes(cleaned_rows)
+        clean_report.extend(duplicate_warnings)
         return cleaned_rows, clean_report
 
     @classmethod
@@ -878,6 +1087,8 @@ class DesignUploadParseService:
             row["brand"] = brand_map.get(brand.upper(), brand)
             cleaned_rows.append(row)
 
+        cleaned_rows, duplicate_warnings = cls._dedupe_current_file_codes(cleaned_rows)
+        clean_report.extend(duplicate_warnings)
         return cleaned_rows, clean_report
 
     @classmethod

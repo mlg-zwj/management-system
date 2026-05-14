@@ -19,5 +19,10 @@ assert.match(pageSource, /candidate\.partnerId/, "purchase decision page should 
 assert.match(pageSource, /请先补齐供应商/, "purchase decision page should require supplier before confirming");
 assert.match(pageSource, /decisionActionText/, "purchase decision page should use dynamic action text");
 assert.match(pageSource, /isDecisionConfirmed\(row\.groupStatus\) \?/, "confirmed decision rows should be view-only actions");
+assert.match(pageSource, /isSteelPricingGroup/, "purchase decision page should detect steel split groups");
+assert.match(pageSource, /createDecisionFormDefaults/, "purchase decision page should centralize decision form defaults");
+assert.match(pageSource, /pricingMode: detail\.pricingMode \|\| \(isSteelPricingGroup\(detail\) \? "weight_based" : ""\)/, "steel decision form should default to weight-based pricing");
+assert.match(pageSource, /suggestedPrice: detail\.suggestedPrice \?\? defaultDecisionPrice/, "steel decision form should default suggested price from split total amount");
+assert.match(pageSource, /finalConfirmedPrice: detail\.finalConfirmedPrice \?\? defaultDecisionPrice/, "steel decision form should default final price from split total amount");
 assert.doesNotMatch(pageSource, /groupStatus !== 'decision_confirmed'/, "purchase decision page should not hardcode decision_confirmed checks");
 assert.doesNotMatch(pageSource, /沿用拆单组供应商/, "purchase decision page should not say supplier is inherited only");

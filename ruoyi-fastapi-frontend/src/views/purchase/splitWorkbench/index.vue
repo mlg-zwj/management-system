@@ -177,7 +177,12 @@
                   <div class="preview-list__title">组内明细</div>
                   <div v-for="detail in activeGroup.details" :key="detail.requestDetailId" class="preview-list__item">
                     <div class="detail-primary">{{ detail.materialName || "-" }}</div>
-                    <div class="detail-secondary">{{ detail.materialNo || "-" }} / 剩余 {{ detail.remainingQuantity }}</div>
+                    <div class="detail-secondary">
+                      {{ detail.materialNo || "-" }} / 剩余 {{ formatNumber(detail.remainingQuantity) }} / 重量 {{ formatNumber(detail.weight) }}
+                    </div>
+                    <div class="detail-secondary">
+                      单价 {{ formatMoney(detail.unitPrice) }} / 金额 {{ formatMoney(detail.totalAmount) }}
+                    </div>
                   </div>
                 </div>
 
@@ -277,6 +282,8 @@ function normalizePendingDetail(item = {}) {
     quantity: Number(item.quantity || 0),
     orderedQuantity: Number(item.orderedQuantity ?? item.ordered_quantity ?? 0),
     remainingQuantity: Number(item.remainingQuantity ?? item.remaining_quantity ?? 0),
+    weight: Number(item.weight ?? 0),
+    unitPrice: item.unitPrice ?? item.unit_price,
     totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0),
   };
 }
@@ -357,7 +364,15 @@ const derivedGroups = computed(() => {
 const activeGroup = computed(() => derivedGroups.value.find(item => item.groupKey === activeGroupKey.value) || null);
 
 function formatMoney(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
   return Number(value || 0).toFixed(2);
+}
+
+function formatNumber(value) {
+  const number = Number(value || 0);
+  return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
 }
 
 function receiveModeLabel(receiveMode) {

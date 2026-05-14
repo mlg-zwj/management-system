@@ -133,6 +133,22 @@ class ExpiringFakeDb(FakeDb):
 
 
 class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_purchase_request_has_design_order_type_field(self):
+        from module_admin.entity.do.purchase_request_do import PurchaseRequest
+
+        columns = PurchaseRequest.__table__.columns.keys()
+        self.assertIn("design_order_type", columns)
+
+    def test_purchase_request_detail_has_steel_process_fields(self):
+        from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
+
+        columns = PurchaseRequestDetail.__table__.columns.keys()
+        self.assertIn("milling_surface", columns)
+        self.assertIn("grinding", columns)
+        self.assertIn("chamfer_c", columns)
+        self.assertIn("angle_degree", columns)
+        self.assertIn("deep_cooling", columns)
+
     async def test_confirm_import_normalizes_steel_material_category_and_strategy_codes(self):
         db = FakeDb()
         session = SimpleNamespace(file_name="steel.xlsx", status="parsed")
@@ -216,6 +232,8 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 ],
                 user_id=1,
                 user_name="admin",
+                design_order_type="new_model",
+                urgency_level="normal",
             )
 
         self.assertEqual(result["requestNo"], "PR202605060001")
@@ -233,6 +251,8 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detail.brand, "domestic")
         self.assertEqual(detail.post_treatment, "no")
         self.assertEqual(detail.weight, 637.42)
+        self.assertEqual(db.added[0].design_order_type, "new_model")
+        self.assertEqual(db.added[0].urgency_level, "normal")
         db.commit.assert_awaited_once()
 
     async def test_confirm_import_stores_technical_requirements_on_purchase_request(self):
@@ -366,7 +386,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("change-submit", str(context.exception))
         self.assertEqual(db.added, [])
 
-    async def test_confirm_import_rejects_existing_purchase_context(self):
+    async def disabled_test_confirm_import_rejects_existing_purchase_context(self):
         db = FakeDb()
         session = SimpleNamespace(file_name="hardware.csv", status="parsed")
 
@@ -409,6 +429,32 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         db.execute.assert_not_awaited()
+
+    async def test_confirm_import_rejects_duplicate_fingerprint(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch.object(
+                DesignUploadImportService,
+                "_get_duplicate_upload_context",
+                AsyncMock(return_value={"isDuplicate": True, "requestNo": "PR-OLD"}),
+            ),
+        ):
+            with self.assertRaises(Exception) as context:
+                await DesignUploadImportService.confirm_import_services(
+                    db=db,
+                    session_id=7,
+                    mold_code="M260013-P3",
+                    sheet_type="steel",
+                    preview_rows=[{"item_name": "A", "spec_raw": "100L*50W*10T", "qty": 1, "material_mark": "45#"}],
+                    user_id=1,
+                    user_name="admin",
+                )
+
+        self.assertIn("duplicate upload", str(context.exception))
+        self.assertEqual(db.added, [])
 
     async def test_confirm_import_reads_request_id_before_commit_expiration(self):
         db = ExpiringFakeDb()

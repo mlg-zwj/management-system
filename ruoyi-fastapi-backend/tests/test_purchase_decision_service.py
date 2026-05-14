@@ -331,6 +331,43 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.candidates[0].partner_name, '供应商A')
         self.assertEqual(result.candidates[0].match_reason, '命中规则#31')
 
+    async def test_get_group_detail_exposes_biz_type_for_steel_pricing_defaults(self):
+        db = SimpleNamespace()
+        group = SimpleNamespace(
+            id=55,
+            group_no='PG20260514001',
+            request_id=155,
+            request_no='PR155',
+            supplier_id=None,
+            supplier_name=None,
+            biz_type='steel_plate',
+            mold_no='M-155',
+            receive_mode='company_warehouse',
+            detail_count=1,
+            total_quantity=2,
+            total_amount=880.5,
+            group_status='pending_supplier_confirm',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 55)
+
+        self.assertEqual(result.biz_type, 'steel_plate')
+        self.assertEqual(result.total_amount, 880.5)
+
     async def test_get_group_detail_normalizes_legacy_match_reason_text(self):
         db = SimpleNamespace()
         group = SimpleNamespace(

@@ -41,6 +41,7 @@ class PurchaseRequest(Base):
     change_reason_type = Column(String(50), nullable=True, comment="Change reason type")
     change_reason_sub_type = Column(String(50), nullable=True, comment="Change reason sub type")
     change_reason_text = Column(String(500), nullable=True, comment="Change reason text")
+    design_order_type = Column(String(50), nullable=True, comment="Design upload business type")
     urgency_level = Column(String(20), nullable=True, comment="Urgency level")
     source_file_name = Column(String(255), nullable=True, comment="Source file name")
     tech_requirements = Column(JSONB, nullable=True, comment="Technical requirements snapshot at import time")
