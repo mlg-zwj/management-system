@@ -150,6 +150,9 @@
       <el-table-column label="签署日期" align="center" prop="signDate" width="120">
         <template #default="scope">{{ dateText(scope.row.signDate) }}</template>
       </el-table-column>
+      <el-table-column label="交付日期" align="center" min-width="210">
+        <template #default="scope">{{ deliveryDateText(scope.row) || '-' }}</template>
+      </el-table-column>
       <el-table-column label="状态" align="center" prop="status" width="100">
         <template #default="scope">
           <el-tag :type="statusTag(scope.row.status)">{{ statusLabel(scope.row.status) }}</el-tag>
@@ -270,6 +273,32 @@
                 type="date"
                 value-format="YYYY-MM-DD"
                 placeholder="请选择签署日期"
+                style="width: 100%"
+                clearable
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="最早交付" prop="earliestDeliveryDate">
+              <el-date-picker
+                v-model="form.earliestDeliveryDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="请选择最早交付日期"
+                style="width: 100%"
+                clearable
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="最晚交付" prop="latestDeliveryDate">
+              <el-date-picker
+                v-model="form.latestDeliveryDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="请选择最晚交付日期"
                 style="width: 100%"
                 clearable
               />
@@ -532,6 +561,8 @@ function newForm() {
     contractType: 1,
     contractAmount: undefined,
     signDate: undefined,
+    earliestDeliveryDate: undefined,
+    latestDeliveryDate: undefined,
     status: 1,
     fileUrl: undefined,
     remark: undefined,
@@ -563,6 +594,8 @@ function normalize(source = {}) {
     contractType: num(source.contractType ?? source.contract_type) ?? 1,
     contractAmount: source.contractAmount ?? source.contract_amount,
     signDate: dateOf(source.signDate ?? source.sign_date),
+    earliestDeliveryDate: dateOf(source.earliestDeliveryDate ?? source.earliest_delivery_date),
+    latestDeliveryDate: dateOf(source.latestDeliveryDate ?? source.latest_delivery_date),
     status: num(source.status) ?? 1,
     fileUrl: source.fileUrl ?? source.file_url,
     remark: source.remark,
@@ -593,6 +626,13 @@ function statusTag(value) {
 
 function dateText(value) {
   return value ? parseTime(value, '{y}-{m}-{d}') : ''
+}
+
+function deliveryDateText(row = {}) {
+  const earliest = dateText(row.earliestDeliveryDate ?? row.earliest_delivery_date)
+  const latest = dateText(row.latestDeliveryDate ?? row.latest_delivery_date)
+  if (earliest && latest) return `${earliest} 至 ${latest}`
+  return latest || earliest
 }
 
 function exportFilename(scope) {

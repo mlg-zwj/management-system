@@ -299,6 +299,34 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/production/drive-v2',
+    component: Layout,
+    hidden: true,
+    permissions: ['production:visualScreen:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/driveV2/index.vue'),
+        name: 'ProductionDriveV2',
+        meta: { title: '?????V2', activeMenu: '/visualScreen/index' }
+      }
+    ]
+  },
+  {
+    path: '/production/visual-screen-v2',
+    component: Layout,
+    hidden: true,
+    permissions: ['production:visualScreen:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/visualScreenV2/index.vue'),
+        name: 'ProductionVisualScreenV2',
+        meta: { title: '???????V2', activeMenu: '/visualScreen/index' }
+      }
+    ]
+  },
+  {
     path: '/purchase/split-workbench',
     redirect: '/purchase/split-workbench/index',
     component: Layout,

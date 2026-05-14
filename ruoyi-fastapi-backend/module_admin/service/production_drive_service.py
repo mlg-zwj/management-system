@@ -567,6 +567,25 @@ class ProductionDriveService:
         material_context = material_context or {}
         part_material_map = material_context.get('partMaterialMap') or {}
         mold_material_map = material_context.get('moldMaterialMap') or {}
+        if node_type == 'contract':
+            if node_id is not None:
+                query = select(Contract).where(Contract.id == node_id)
+            elif node_no:
+                query = select(Contract).where(Contract.contract_no == node_no)
+            else:
+                query = None
+            if query is not None:
+                row = (await db.execute(query.limit(1))).scalars().first()
+                if row:
+                    return {
+                        'id': row.id,
+                        'no': row.contract_no,
+                        'name': row.contract_name,
+                        'signDate': row.sign_date,
+                        'effectiveDate': row.effective_date,
+                        'earliestDeliveryDate': row.earliest_delivery_date,
+                        'latestDeliveryDate': row.latest_delivery_date,
+                    }
         if node_type == 'project' and node_no:
             row = (await db.execute(select(Project).where(Project.project_no == node_no).limit(1))).scalars().first()
             if row:

@@ -29,12 +29,25 @@ watch(
 )
 
 function syncRouteState() {
+  syncPageModeClasses()
   if (route.name) {
     tagsViewStore.addView(route)
   }
   if (route.meta.link) {
     tagsViewStore.addIframeView(route)
   }
+}
+
+function syncPageModeClasses() {
+  const isVisualScreen = route.name === 'ProductionVisualScreen' || route.path === '/visualScreen/index'
+  if (isVisualScreen) return
+
+  const html = document.documentElement
+  const body = document.body
+  const appMain = document.querySelector('.app-main')
+  html.classList.remove('visual-screen-page', 'visual-screen-show-mode', 'visual-screen-drive-mode')
+  body.classList.remove('visual-screen-page', 'visual-screen-show-mode', 'visual-screen-drive-mode')
+  appMain?.classList.remove('visual-screen-app-main', 'visual-screen-show-mode', 'visual-screen-drive-mode')
 }
 </script>
 

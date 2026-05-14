@@ -3,15 +3,23 @@
     <section class="drive-head">
       <div class="drive-head-main">
         <div class="eyebrow">{{ nodeTypeText || '生产驾驶模式' }}</div>
-        <h1>{{ headTitle }}</h1>
+        <div :class="['drive-title-row', { 'is-contract': isContractDetail }]">
+          <h1>{{ headTitle }}</h1>
+          <div v-if="isContractDetail" :class="['contract-date-tag', contractDeliveryDateTone]">{{ contractDeliveryDateText }}</div>
+        </div>
         <p>{{ headSummaryText }}</p>
       </div>
       <div class="drive-head-side">
-        <div class="head-insights">
-          <div v-for="item in headMetricItems" :key="item.key" :class="['head-insight', item.tone]">
+        <div v-if="headMetricItems.length" :class="isContractDetail ? 'contract-head-kpis' : 'head-insights'">
+          <article
+            v-for="item in headMetricItems"
+            :key="item.key"
+            :class="isContractDetail ? 'contract-kpi-card' : ['head-insight', item.tone]"
+          >
             <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-          </div>
+            <strong :class="isContractDetail ? item.tone : ''">{{ item.value }}</strong>
+            <em v-if="isContractDetail">{{ item.desc }}</em>
+          </article>
         </div>
         <div class="head-actions">
           <button type="button" @click="reload">刷新</button>
@@ -47,6 +55,124 @@
           <strong>当前：{{ nodeTypeText }}</strong>
         </div>
         <div v-if="loadingDetail" class="detail-loading">正在加载节点详情...</div>
+        <template v-if="isContractDetail">
+          <section class="contract-board-grid">
+            <article class="contract-project-panel">
+              <div class="panel-title">
+                <span>项目进度排行</span>
+                <strong>{{ contractProjectItems.length }} 项</strong>
+              </div>
+              <div v-if="!contractProjectItems.length" class="empty-state">当前合同暂无项目数据</div>
+              <div v-else class="contract-project-rank">
+                <button
+                  v-for="item in contractProjectItems"
+                  :key="item.key"
+                  type="button"
+                  class="contract-project-row"
+                  @click="handleContractProjectClick(item)"
+                >
+                  <div class="contract-project-info">
+                    <strong>{{ item.label || item.no }}</strong>
+                    <span>{{ item.name || '项目' }}</span>
+                  </div>
+                  <div class="contract-project-track">
+                    <i :class="`status-${projectStatus(item)}`" :style="{ width: `${item.progress || 0}%` }"></i>
+                  </div>
+                  <div class="contract-project-meta">
+                    <em>{{ item.progress || 0 }}%</em>
+                    <span>{{ item.workOrderCount || 0 }} 单</span>
+                  </div>
+                </button>
+              </div>
+            </article>
+
+            <article class="contract-stage-panel">
+              <div class="panel-title">
+                <span>项目状态分布</span>
+                <strong>{{ contractStageItems.length }} 类</strong>
+              </div>
+              <div class="contract-stage-grid">
+                <div v-for="item in contractStageItems" :key="item.key" :class="['contract-stage-card', `is-${item.tone}`]">
+                  <span>{{ item.label }}</span>
+                  <strong>{{ item.count }}</strong>
+                  <em>{{ item.desc }}</em>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <section class="contract-board-grid">
+            <article class="contract-risk-panel">
+              <div class="panel-title">
+                <span>项目风险汇总</span>
+                <strong>{{ riskTotal }} 项</strong>
+              </div>
+              <div class="risk-summary-list">
+                <div v-for="item in riskSummaryItems" :key="item.riskType" class="risk-summary-row">
+                  <span>{{ item.label }}</span>
+                  <div class="risk-track">
+                    <i :style="{ width: `${riskPercent(item.count)}%` }"></i>
+                  </div>
+                  <strong>{{ item.count || 0 }}</strong>
+                </div>
+              </div>
+            </article>
+
+            <article class="contract-delivery-panel">
+              <div class="panel-title">
+                <span>交付与后段风险</span>
+                <strong>{{ contractDeliveryRisk.statusLabel || '待确认' }}</strong>
+              </div>
+              <div :class="['contract-delivery-card', `is-${contractDeliveryRisk.statusType || 'info'}`]">
+                <strong>{{ contractDeliveryRisk.title || '交付风险' }}</strong>
+                <p>{{ contractDeliveryRisk.summary || '当前合同暂无明确交付风险记录。' }}</p>
+                <div v-if="contractDeliveryRisk.metrics?.length" class="contract-delivery-metrics">
+                  <div v-for="item in contractDeliveryRisk.metrics" :key="item.label">
+                    <strong>{{ item.value }}</strong>
+                    <span>{{ item.label }}</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <section class="contract-project-list-panel">
+            <div class="panel-title">
+              <span>项目列表</span>
+              <strong>点击进入项目层</strong>
+            </div>
+            <div class="contract-project-table">
+              <div class="contract-project-table-head">
+                <span>项目</span>
+                <span>状态</span>
+                <span>进度</span>
+                <span>工单</span>
+                <span>风险</span>
+              </div>
+              <button
+                v-for="item in contractProjectItems"
+                :key="`table-${item.key}`"
+                type="button"
+                class="contract-project-table-row"
+                @click="handleContractProjectClick(item)"
+              >
+                <span>
+                  <strong>{{ item.label || item.no }}</strong>
+                  <em>{{ item.name || '项目' }}</em>
+                </span>
+                <span>{{ projectStatusText(item) }}</span>
+                <span>{{ item.progress || 0 }}%</span>
+                <span>{{ item.workOrderCount || 0 }} 单</span>
+                <span :class="Number(item.abnormalCount || 0) > 0 ? 'red' : 'green'">
+                  {{ Number(item.abnormalCount || 0) > 0 ? `${item.abnormalCount} 异常` : '可控' }}
+                </span>
+              </button>
+              <div v-if="!contractProjectItems.length" class="empty-state">当前合同暂无项目数据</div>
+            </div>
+          </section>
+        </template>
+
+        <template v-else>
         <section class="detail-summary">
           <div class="summary-info">
             <div class="eyebrow">{{ nodeTypeText }}</div>
@@ -311,13 +437,14 @@
             <div v-if="!workOrders.length" class="empty-state">当前节点暂无工单</div>
           </div>
         </section>
+        </template>
       </main>
     </section>
   </div>
 </template>
 
 <script setup>
-import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineComponent, h, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getProductionDriveCascadeTree, getProductionDriveNodeDetail } from '@/api/production/drive'
 
@@ -512,6 +639,94 @@ const riskSummaryItems = computed(() => detail.value.riskSummary || [])
 const riskItems = computed(() => detail.value.riskItems || [])
 const riskTotal = computed(() => riskSummaryItems.value.reduce((total, item) => total + Number(item.count || 0), 0))
 const maxRiskCount = computed(() => Math.max(...riskSummaryItems.value.map((item) => Number(item.count || 0)), 1))
+const isContractDetail = computed(() => detail.value.nodeType === 'contract')
+const contractProjectItems = computed(() =>
+  children.value.filter((item) => item.type === 'project' || detail.value.nodeType === 'contract')
+)
+const contractRiskProjectCount = computed(() =>
+  contractProjectItems.value.filter((item) => Number(item.abnormalCount || 0) > 0).length
+)
+const contractDeliveryRisk = computed(
+  () => executionDetail.value.deliveryRisk || executionDetail.value.downstreamImpact || {}
+)
+const contractConclusionText = computed(() => {
+  if (!isContractDetail.value) return ''
+  const riskText =
+    contractRiskProjectCount.value > 0 ? `${contractRiskProjectCount.value} 个项目存在风险` : '项目风险可控'
+  const deliveryStatus = contractDeliveryRisk.value.statusLabel || ''
+  const deliveryText = deliveryStatus === '风险可控' ? '交付暂无后段风险' : deliveryStatus || '交付风险待确认'
+  return `当前合同包含 ${contractProjectItems.value.length} 个项目，${summary.value.workOrderCount || 0} 个工单，${riskText}，${deliveryText}。`
+})
+const contractDeliveryDateText = computed(() => {
+  if (!isContractDetail.value) return ''
+  const earliest = dateText(nodeInfo.value.earliestDeliveryDate)
+  const latest = dateText(nodeInfo.value.latestDeliveryDate)
+  const dateRange = earliest && latest ? `${earliest} 至 ${latest}` : latest || earliest
+  if (!dateRange) return '交付日期：未维护'
+  const daysText = latest ? `  ${deliveryRemainingText(nodeInfo.value.latestDeliveryDate)}` : ''
+  return `交付日期：${dateRange}${daysText}`
+})
+const contractDeliveryDateTone = computed(() => {
+  const latest = parseDateValue(nodeInfo.value.latestDeliveryDate)
+  if (!latest || !Number(summary.value.workOrderCount || 0)) return 'is-normal'
+  if (Number(summary.value.progress || 0) >= 100) return 'is-done'
+  const days = daysUntil(latest)
+  if (days < 0) return 'is-danger'
+  if (days <= 7) return 'is-warning'
+  return 'is-normal'
+})
+const contractMetricItems = computed(() => [
+  { key: 'project', label: '项目数', value: contractProjectItems.value.length, desc: '合同项目组合', tone: 'blue' },
+  { key: 'progress', label: '完成率', value: `${summary.value.progress || 0}%`, desc: '项目工单闭环', tone: 'green' },
+  {
+    key: 'riskProject',
+    label: '风险项目',
+    value: contractRiskProjectCount.value,
+    desc: '存在异常或阻塞',
+    tone: contractRiskProjectCount.value > 0 ? 'red' : 'green'
+  },
+  {
+    key: 'delivery',
+    label: '交付风险',
+    value: contractDeliveryRisk.value.statusLabel === '风险可控' ? '暂无交付风险' : contractDeliveryRisk.value.statusLabel || '待确认',
+    desc: contractDeliveryRisk.value.title || '后段交付',
+    tone: contractDeliveryRisk.value.statusType || 'blue'
+  }
+])
+const contractStageItems = computed(() => {
+  const projects = contractProjectItems.value
+  const countByStatus = (status) => projects.filter((item) => projectStatus(item) === status).length
+  return [
+    {
+      key: 'blocked',
+      label: '异常阻塞',
+      count: countByStatus('danger'),
+      desc: '需优先处理',
+      tone: 'danger'
+    },
+    {
+      key: 'running',
+      label: '推进中',
+      count: countByStatus('running'),
+      desc: '现场或计划执行',
+      tone: 'running'
+    },
+    {
+      key: 'pending',
+      label: '未开始',
+      count: countByStatus('pending'),
+      desc: '待启动或待确认',
+      tone: 'pending'
+    },
+    {
+      key: 'done',
+      label: '已完成',
+      count: countByStatus('done'),
+      desc: '项目工单闭环',
+      tone: 'done'
+    }
+  ]
+})
 const nodeTypeText = computed(() => typeName(detail.value.nodeType || activeNode.value?.type))
 const headTitle = computed(() => {
   const no = detail.value.nodeInfo?.no || activeNode.value?.no || activeNode.value?.label
@@ -521,6 +736,7 @@ const headTitle = computed(() => {
 })
 const headSummaryText = computed(() => {
   if (!detail.value.nodeType && !activeNode.value) return '选择合同、项目、模具或零件后查看当前节点聚合状态。'
+  if (isContractDetail.value) return contractConclusionText.value
   const parts = [`当前${nodeTypeText.value}`]
   parts.push(`${summary.value.workOrderCount || 0} 个工单`)
   parts.push(`已完成 ${summary.value.completedCount || 0} 个`)
@@ -538,6 +754,7 @@ const headSummaryText = computed(() => {
   return `${parts.join('，')}。`
 })
 const headMetricItems = computed(() => {
+  if (isContractDetail.value) return contractMetricItems.value
   const items = [
     { key: 'progress', label: '完成率', value: `${summary.value.progress || 0}%`, tone: 'green' },
     { key: 'orders', label: '工单', value: summary.value.workOrderCount || 0, tone: 'blue' },
@@ -744,6 +961,38 @@ function formatRecordTime(value) {
   })
 }
 
+function parseDateValue(value) {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function dateText(value) {
+  const date = parseDateValue(value)
+  if (!date) return ''
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function startOfDay(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+function daysUntil(value) {
+  const target = value instanceof Date ? value : parseDateValue(value)
+  if (!target) return 0
+  return Math.ceil((startOfDay(target).getTime() - startOfDay(new Date()).getTime()) / 86400000)
+}
+
+function deliveryRemainingText(value) {
+  const days = daysUntil(value)
+  if (days > 0) return `距最晚交付 ${days} 天`
+  if (days === 0) return '今日最晚交付'
+  return `已超期 ${Math.abs(days)} 天`
+}
+
 function stageStatusLabel(status) {
   if (status === 'warning') return '待处理'
   if (status === 'primary') return '处理中'
@@ -822,7 +1071,16 @@ if (typeof document !== 'undefined') {
 }
 
 onMounted(() => {
+  setProductionDrivePageClass(true)
   reload()
+})
+
+onActivated(() => {
+  setProductionDrivePageClass(true)
+})
+
+onDeactivated(() => {
+  setProductionDrivePageClass(false)
 })
 
 onBeforeUnmount(() => {
@@ -911,6 +1169,24 @@ function riskPercent(count) {
   return Math.round((Number(count || 0) / maxRiskCount.value) * 100)
 }
 
+function projectStatus(item = {}) {
+  if (Number(item.abnormalCount || 0) > 0) return 'danger'
+  if (Number(item.progress || 0) >= 100) return 'done'
+  if (Number(item.progress || 0) > 0 || Number(item.inProgressCount || 0) > 0) return 'running'
+  return 'pending'
+}
+
+function projectStatusText(item = {}) {
+  const status = projectStatus(item)
+  const map = {
+    danger: '异常',
+    done: '已完成',
+    running: '推进中',
+    pending: '未开始'
+  }
+  return map[status] || '待确认'
+}
+
 function typeName(type) {
   const map = {
     contract: '合同',
@@ -927,6 +1203,10 @@ function goVisualScreen() {
     router.push({ name: 'ProductionVisualScreen' })
     return
   }
+  if (router.hasRoute('ProductionVisualScreenV2')) {
+    router.push({ name: 'ProductionVisualScreenV2' })
+    return
+  }
   router.push('/visualScreen/index')
 }
 
@@ -940,6 +1220,11 @@ function handleProgressItemClick(item) {
     goWorkOrder({ id: String(item.key || '').replace('work_order:', '') })
     return
   }
+  handleNodeSelect(item)
+}
+
+function handleContractProjectClick(item) {
+  if (!item) return
   handleNodeSelect(item)
 }
 
@@ -962,8 +1247,8 @@ body.production-drive-page {
 .app-main.production-drive-app-main {
   height: calc(100vh - 84px) !important;
   min-height: 0 !important;
-  padding-bottom: 0 !important;
   overflow: hidden !important;
+  padding-bottom: 0 !important;
 }
 </style>
 
@@ -971,10 +1256,10 @@ body.production-drive-page {
 .drive-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 64px);
+  height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  padding: 10px 10px 0px;
+  padding: 20px;
   overflow: hidden;
   background: #f5f7fb;
   color: #163253;
@@ -995,7 +1280,7 @@ body.production-drive-page {
   border: 1px solid #dbe5f2;
   border-radius: 12px;
   background: #fff;
-  box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+  box-shadow: 0px 0px 0px rgba(15, 44, 82, 0.03);
 }
 
 .drive-head {
@@ -1011,6 +1296,23 @@ body.production-drive-page {
 
 .drive-head-main {
   min-width: 0;
+}
+
+.drive-title-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.drive-title-row h1 {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.drive-title-row.is-contract .contract-date-tag {
+  flex: 0 0 auto;
+  margin-top: 0;
 }
 
 .eyebrow {
@@ -1064,6 +1366,13 @@ p {
   grid-template-columns: repeat(4, minmax(82px, auto));
   gap: 8px;
   align-items: stretch;
+}
+
+.contract-head-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(160px, 1fr));
+  gap: 10px;
+  align-items: start;
 }
 
 .head-insight {
@@ -1143,7 +1452,6 @@ button {
   gap: 12px;
   align-items: stretch;
   flex: 1 1 auto;
-  height: 100%;
   min-height: 0;
   overflow: hidden;
 }
@@ -1502,6 +1810,345 @@ button {
   gap: 16px;
   align-items: center;
   padding: 16px 18px;
+}
+
+.contract-hero {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(520px, 1.6fr);
+  gap: 16px;
+  align-items: start;
+  padding: 16px 18px;
+  border: 1px solid #dbe5f2;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.contract-hero-main {
+  min-width: 0;
+  align-self: center;
+}
+
+.contract-hero-main h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contract-date-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 5px 10px;
+  margin-top: 8px;
+  border: 1px solid #bfd9fb;
+  border-radius: 8px;
+  background: #f6faff;
+  color: #2868b6;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.contract-date-tag.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+  color: #b46a00;
+}
+
+.contract-date-tag.is-danger {
+  border-color: #f3b4b4;
+  background: #fff5f5;
+  color: #c94747;
+}
+
+.contract-date-tag.is-done {
+  border-color: #a9e0c3;
+  background: #f0fbf5;
+  color: #178a52;
+}
+
+.contract-kpi-grid,
+.contract-stage-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.contract-kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-self: start;
+  align-items: start;
+}
+
+.contract-kpi-card,
+.contract-stage-card {
+  min-width: 0;
+  padding: 8px 12px 7px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.contract-kpi-card span,
+.contract-kpi-card em,
+.contract-stage-card span,
+.contract-stage-card em {
+  display: block;
+  overflow: hidden;
+  color: #6e86a3;
+  font-size: 12px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contract-kpi-card strong,
+.contract-stage-card strong {
+  display: block;
+  overflow: hidden;
+  margin: 3px 0;
+  font-size: 22px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contract-kpi-card {
+  min-height: 76px;
+}
+
+.contract-kpi-card em {
+  margin-top: 2px;
+}
+
+.contract-board-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.75fr);
+  gap: 14px;
+}
+
+.contract-project-panel,
+.contract-stage-panel,
+.contract-risk-panel,
+.contract-delivery-panel,
+.contract-project-list-panel {
+  padding: 16px;
+  border: 1px solid #dbe5f2;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+}
+
+.contract-project-rank,
+.contract-project-table {
+  display: grid;
+  gap: 8px;
+}
+
+.contract-project-row {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.9fr) minmax(180px, 1.4fr) 76px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.contract-project-row:hover,
+.contract-project-table-row:hover {
+  border-color: #9bc4fa;
+  background: #f7fbff;
+}
+
+.contract-project-info,
+.contract-project-meta {
+  min-width: 0;
+}
+
+.contract-project-info strong,
+.contract-project-info span,
+.contract-project-meta em,
+.contract-project-meta span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contract-project-info strong {
+  color: #163253;
+  font-size: 14px;
+}
+
+.contract-project-info span,
+.contract-project-meta span {
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.contract-project-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf3fb;
+}
+
+.contract-project-track i {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: inherit;
+  background: #409eff;
+}
+
+.contract-project-track .status-danger {
+  background: #f56c6c;
+}
+
+.contract-project-track .status-running {
+  background: #409eff;
+}
+
+.contract-project-track .status-done {
+  background: #2bb673;
+}
+
+.contract-project-track .status-pending {
+  background: #cfdced;
+}
+
+.contract-project-meta {
+  text-align: right;
+}
+
+.contract-project-meta em {
+  color: #163253;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.contract-stage-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.contract-stage-card.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+}
+
+.contract-stage-card.is-running {
+  border-color: #bfd9fb;
+  background: #f6faff;
+}
+
+.contract-stage-card.is-pending {
+  border-color: #dbe5f2;
+  background: #fbfdff;
+}
+
+.contract-stage-card.is-done {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.contract-delivery-card {
+  min-height: 126px;
+  padding: 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.contract-delivery-card.is-danger,
+.contract-delivery-card.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.contract-delivery-card.is-success {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.contract-delivery-card strong,
+.contract-delivery-metrics strong {
+  color: #163253;
+}
+
+.contract-delivery-card p {
+  margin-top: 8px;
+  color: #476585;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.contract-delivery-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.contract-delivery-metrics div {
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.contract-delivery-metrics strong,
+.contract-delivery-metrics span {
+  display: block;
+}
+
+.contract-delivery-metrics span {
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.contract-project-table-head,
+.contract-project-table-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) 0.55fr 0.55fr 0.55fr 0.7fr;
+  gap: 12px;
+  align-items: center;
+}
+
+.contract-project-table-head {
+  padding: 0 12px 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.contract-project-table-row {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+  color: #163253;
+  cursor: pointer;
+  text-align: left;
+}
+
+.contract-project-table-row strong,
+.contract-project-table-row em {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contract-project-table-row em {
+  margin-top: 4px;
+  color: #6e86a3;
+  font-style: normal;
+  font-size: 12px;
 }
 
 .summary-info {
