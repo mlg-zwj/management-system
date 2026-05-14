@@ -19,6 +19,9 @@
             <span>{{ item.label }}</span>
             <strong :class="isContractDetail ? item.tone : ''">{{ item.value }}</strong>
             <em v-if="isContractDetail">{{ item.desc }}</em>
+            <div v-if="item.subItems?.length" class="head-insight-subitems">
+              <span v-for="subItem in item.subItems" :key="subItem.label">{{ subItem.label }} {{ subItem.value }}</span>
+            </div>
           </article>
         </div>
         <div class="head-actions">
@@ -448,6 +451,98 @@
                 </button>
               </div>
               <div v-else class="empty-state">当前项目暂无执行联动数据</div>
+            </article>
+          </section>
+        </template>
+
+        <template v-else-if="isMoldDetail">
+          <section class="mold-hero-grid">
+            <article class="mold-readiness-panel">
+              <div class="panel-title">
+                <span>齐套状态节点</span>
+                <strong>{{ moldGateConclusion.statusLabel }}</strong>
+              </div>
+              <div class="mold-readiness-summary">
+                <p>{{ moldGateConclusion.summary }}</p>
+                <div class="mold-conclusion-metrics">
+                  <div v-for="item in moldConclusionMetrics" :key="item.key" :class="['mold-conclusion-metric', `is-${item.tone}`]">
+                    <span>{{ item.label }}</span>
+                    <strong>{{ item.value }}</strong>
+                    <em>{{ item.desc }}</em>
+                  </div>
+                </div>
+              </div>
+              <div class="mold-readiness-flow">
+                <div
+                  v-for="item in moldReadinessFlow"
+                  :key="item.key"
+                  :class="['mold-readiness-node', `is-${item.tone}`]"
+                >
+                  <i>{{ item.index }}</i>
+                  <div>
+                    <strong>{{ item.label }}</strong>
+                    <span>{{ item.desc }}</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+          </section>
+
+          <section class="mold-middle-grid">
+            <article class="mold-part-matrix-panel">
+              <div class="panel-title">
+                <span>零件完成矩阵</span>
+                <strong>{{ moldPartItems.length }} 件</strong>
+              </div>
+              <div v-if="!moldPartItems.length" class="empty-state">当前模具暂无零件数据</div>
+              <div v-else class="mold-part-matrix">
+                <button
+                  v-for="item in moldPartItems"
+                  :key="`${item.type}-${item.id || item.no}`"
+                  type="button"
+                  :class="['mold-part-tile', `is-${moldPartTone(item)}`]"
+                  @click="handleNodeSelect(item)"
+                >
+                  <strong>{{ item.label || item.no }}</strong>
+                  <span>{{ item.name || '零件' }}</span>
+                  <em>{{ moldPartStatusText(item) }}</em>
+                  <small v-if="moldBlockingReason(item)" :title="moldBlockingReason(item)">
+                    {{ moldBlockingReason(item) }}
+                  </small>
+                </button>
+              </div>
+            </article>
+          </section>
+
+          <section class="mold-bottom-grid">
+            <article class="mold-downstream-panel">
+              <div class="panel-title">
+                <span>后段协同</span>
+                <strong>{{ moldDownstreamCards.length }} 项</strong>
+              </div>
+              <div v-if="!moldDownstreamCards.length" class="empty-state">当前模具暂无后段协同数据</div>
+              <div v-else class="mold-downstream-grid">
+                <button
+                  v-for="item in moldDownstreamCards"
+                  :key="item.key"
+                  type="button"
+                  :class="['mold-downstream-card', `is-${item.statusType || 'info'}`, { 'is-clickable': !!item.action }]"
+                  @click="item.action ? goAction(item.action) : undefined"
+                >
+                  <div class="mold-downstream-head">
+                    <span>{{ item.title }}</span>
+                    <strong>{{ item.statusLabel }}</strong>
+                  </div>
+                  <p>{{ item.summary }}</p>
+                  <div v-if="item.metrics?.length" class="mold-downstream-metrics">
+                    <div v-for="metric in item.metrics" :key="`${item.key}-${metric.label}`">
+                      <strong>{{ metric.value }}</strong>
+                      <span>{{ metric.label }}</span>
+                    </div>
+                  </div>
+                </button>
+              </div>
             </article>
           </section>
         </template>
@@ -1070,6 +1165,55 @@ function projectNodeAttentionReason(row) {
   return '关键节点'
 }
 
+function readinessFlowNode(index, key, label, blockedCount, desc) {
+  return {
+    index,
+    key,
+    label,
+    desc,
+    tone: blockedCount > 0 ? (key === 'trial' || key === 'delivery' ? 'warning' : 'danger') : 'done'
+  }
+}
+
+function moldPartPriority(item = {}) {
+  const tone = moldPartTone(item)
+  return { danger: 0, warning: 1, pending: 2, running: 3, done: 4 }[tone] ?? 5
+}
+
+function moldPartTone(item = {}) {
+  if (Number(item.abnormalCount || 0) > 0 || item.ncProgramStatus === 'missing_program') return 'danger'
+  if (['shortage', 'missing_bom', 'partial', 'blocked'].includes(item.materialStatus)) return 'warning'
+  if (Number(item.workOrderCount || 0) <= 0) return 'pending'
+  if (Number(item.progress || 0) >= 100 || item.partStatus === 'completed') return 'done'
+  if (Number(item.inProgressCount || 0) > 0 || Number(item.progress || 0) > 0 || item.partStatus === 'machining') {
+    return 'running'
+  }
+  return 'pending'
+}
+
+function moldPartStatusText(item = {}) {
+  const tone = moldPartTone(item)
+  if (tone === 'danger') return item.ncProgramStatus === 'missing_program' ? '缺 NC' : '异常'
+  if (tone === 'warning') return item.materialStatus === 'missing_bom' ? '缺 BOM' : '缺料'
+  if (tone === 'pending') return Number(item.workOrderCount || 0) <= 0 ? '未开工' : '待启动'
+  if (tone === 'running') return '进行中'
+  if (tone === 'done') return '已完成'
+  return '待确认'
+}
+
+function moldBlockingReason(item = {}) {
+  if (item.ncProgramStatus === 'missing_program') return `缺 NC：${formatNcReadinessText(item)}`
+  if (['shortage', 'missing_bom', 'partial', 'blocked'].includes(item.materialStatus)) {
+    return `物料阻塞：${formatMaterialReadinessText(item, 'part')}`
+  }
+  if (Number(item.abnormalCount || 0) > 0) return `异常工单 ${item.abnormalCount} 单`
+  if (Number(item.workOrderCount || 0) <= 0) return '未开工：暂无工单'
+  if (Number(item.pendingScheduleCount || 0) > 0) return `待开工 ${item.pendingScheduleCount} 单`
+  if (Number(item.pendingQualityCount || 0) > 0) return `待质检 ${item.pendingQualityCount} 单`
+  if (Number(item.progress || 0) < 100) return `未完成：${item.progress || 0}%`
+  return ''
+}
+
 const activeNodeKey = computed(() => activeNode.value?.key || '')
 const summary = computed(() => detail.value.summary || {})
 const nodeInfo = computed(() => detail.value.nodeInfo || {})
@@ -1087,6 +1231,7 @@ const riskTotal = computed(() => riskSummaryItems.value.reduce((total, item) => 
 const maxRiskCount = computed(() => Math.max(...riskSummaryItems.value.map((item) => Number(item.count || 0)), 1))
 const isContractDetail = computed(() => detail.value.nodeType === 'contract')
 const isProjectDetail = computed(() => detail.value.nodeType === 'project')
+const isMoldDetail = computed(() => detail.value.nodeType === 'mold')
 const contractProjectItems = computed(() =>
   children.value.filter((item) => item.type === 'project' || detail.value.nodeType === 'contract')
 )
@@ -1203,6 +1348,117 @@ const projectFocusNodeRows = computed(() => {
 })
 const projectRecentDesignChanges = computed(() => projectDesignChanges.value.slice(0, 3))
 const projectRecentDelayAgreements = computed(() => projectDelayAgreements.value.slice(0, 3))
+const moldPartItems = computed(() => children.value.filter((item) => item.type === 'part'))
+const moldDownstreamCards = computed(() =>
+  executionCardItems.value.filter((item) => ['outsource', 'trial', 'delivery', 'deliveryRisk', 'downstreamImpact'].includes(item.key))
+)
+const moldBlockingParts = computed(() =>
+  moldPartItems.value
+    .filter((item) => moldBlockingReason(item))
+    .sort((a, b) => moldPartPriority(a) - moldPartPriority(b))
+    .slice(0, 20)
+)
+const moldReadinessFlow = computed(() => {
+  const ncBlockedCount = moldPartItems.value.filter((item) => item.ncProgramStatus === 'missing_program').length
+  const materialBlockedCount = moldPartItems.value.filter((item) =>
+    ['shortage', 'missing_bom', 'partial', 'blocked'].includes(item.materialStatus)
+  ).length
+  const abnormalCount = Number(summary.value.abnormalCount || 0)
+  const pendingScheduleCount = Number(summary.value.pendingScheduleCount || 0)
+  const pendingQualityCount = Number(summary.value.pendingQualityCount || 0)
+  const downstreamBlockCount = moldDownstreamCards.value.filter((item) => ['danger', 'warning'].includes(item.statusType)).length
+  return [
+    readinessFlowNode(1, 'nc', 'NC', ncBlockedCount, ncBlockedCount ? `缺 NC ${ncBlockedCount} 件` : 'NC 已齐套'),
+    readinessFlowNode(2, 'material', '物料', materialBlockedCount, materialBlockedCount ? `物料阻塞 ${materialBlockedCount} 件` : '物料已齐套'),
+    readinessFlowNode(
+      3,
+      'part',
+      '零件',
+      moldPartNotDoneCount.value,
+      moldPartNotDoneCount.value ? `未完工 ${moldPartNotDoneCount.value} 件` : '零件已闭环'
+    ),
+    readinessFlowNode(
+      4,
+      'workOrder',
+      '工单',
+      abnormalCount + pendingScheduleCount + pendingQualityCount,
+      abnormalCount
+        ? `异常 ${abnormalCount} 单`
+        : pendingScheduleCount
+          ? `待开工 ${pendingScheduleCount} 单`
+          : pendingQualityCount
+            ? `待质检 ${pendingQualityCount} 单`
+            : '工单可控'
+    ),
+    readinessFlowNode(5, 'assembly', '组装', readinessHardBlockCount.value, readinessHardBlockCount.value ? '前置未齐套' : '可进入组装'),
+    readinessFlowNode(6, 'trial', '试模', downstreamBlockCount, downstreamBlockCount ? '后段需关注' : '试模状态可控'),
+    readinessFlowNode(7, 'delivery', '交付', downstreamBlockCount, downstreamBlockCount ? '交付风险需处理' : '交付状态可控')
+  ]
+})
+const moldReadinessBlockedCount = computed(() => moldReadinessFlow.value.filter((item) => item.tone !== 'done').length)
+const moldPartDoneCount = computed(() => moldPartItems.value.filter((item) => moldPartTone(item) === 'done').length)
+const moldPartRunningCount = computed(() => moldPartItems.value.filter((item) => moldPartTone(item) === 'running').length)
+const moldPartNotDoneCount = computed(() =>
+  moldPartItems.value.filter((item) => !['done'].includes(moldPartTone(item))).length
+)
+const readinessHardBlockCount = computed(() =>
+  moldPartItems.value.filter((item) => ['danger', 'warning', 'pending'].includes(moldPartTone(item))).length +
+  Number(summary.value.abnormalCount || 0) +
+  Number(summary.value.pendingScheduleCount || 0)
+)
+const moldGateConclusion = computed(() => {
+  const downstreamWarnings = moldDownstreamCards.value.filter((item) => ['danger', 'warning'].includes(item.statusType))
+  if (readinessHardBlockCount.value > 0) {
+    const first = moldBlockingParts.value[0]
+    const firstReason = first ? `，优先处理 ${first.label || first.no}：${moldBlockingReason(first)}` : ''
+    return {
+      statusLabel: '暂不能进入后段',
+      statusType: 'warning',
+      summary: `当前模具存在 ${readinessHardBlockCount.value} 个前置阻塞${firstReason}。`
+    }
+  }
+  if (downstreamWarnings.length > 0) {
+    return {
+      statusLabel: '后段需关注',
+      statusType: 'warning',
+      summary: downstreamWarnings.map((item) => `${item.title}：${item.statusLabel}`).join('；')
+    }
+  }
+  if (Number(summary.value.workOrderCount || 0) > 0 && Number(summary.value.progress || 0) >= 100) {
+    return { statusLabel: '可进入试模/交付', statusType: 'success', summary: '当前模具齐套和工单闭环状态满足后段推进条件。' }
+  }
+  return { statusLabel: '推进中', statusType: 'primary', summary: '当前模具暂无硬阻塞，仍需关注零件和工单推进进度。' }
+})
+const moldConclusionMetrics = computed(() => [
+  {
+    key: 'readiness',
+    label: '齐套结论',
+    value: moldReadinessBlockedCount.value ? `${moldReadinessBlockedCount.value} 阻塞` : '已齐套',
+    desc: driveReadinessTags.value.map((item) => `${item.label}${item.value}`).join(' / ') || '齐套状态待确认',
+    tone: moldReadinessBlockedCount.value ? 'warning' : 'success'
+  },
+  {
+    key: 'progress',
+    label: '完成率',
+    value: `${summary.value.progress || 0}%`,
+    desc: `${summary.value.completedCount || 0}/${summary.value.workOrderCount || 0} 单闭环`,
+    tone: Number(summary.value.progress || 0) >= 100 ? 'success' : 'primary'
+  },
+  {
+    key: 'part',
+    label: '零件',
+    value: `${moldPartDoneCount.value}/${moldPartItems.value.length}`,
+    desc: `${moldPartRunningCount.value} 件进行中`,
+    tone: moldPartNotDoneCount.value ? 'warning' : 'success'
+  },
+  {
+    key: 'downstream',
+    label: '后段影响',
+    value: moldDownstreamCards.value.find((item) => ['danger', 'warning'].includes(item.statusType))?.statusLabel || '可控',
+    desc: moldDownstreamCards.value.map((item) => item.title).join(' / ') || '暂无后段数据',
+    tone: moldDownstreamCards.value.some((item) => ['danger', 'warning'].includes(item.statusType)) ? 'warning' : 'success'
+  }
+])
 const contractRiskProjectCount = computed(() =>
   contractProjectItems.value.filter((item) => Number(item.abnormalCount || 0) > 0).length
 )
@@ -1335,6 +1591,7 @@ const headSummaryText = computed(() => {
   if (!detail.value.nodeType && !activeNode.value) return '选择合同、项目、模具或零件后查看当前节点聚合状态。'
   if (isContractDetail.value) return contractConclusionText.value
   if (isProjectDetail.value) return projectConclusionText.value
+  if (isMoldDetail.value) return moldGateConclusion.value.summary
   const parts = [`当前${nodeTypeText.value}`]
   parts.push(`${summary.value.workOrderCount || 0} 个工单`)
   parts.push(`已完成 ${summary.value.completedCount || 0} 个`)
@@ -1378,6 +1635,41 @@ const headMetricItems = computed(() => {
         label: '设变/延期',
         value: `${projectDesignChanges.value.length} / ${projectDelayAgreements.value.length}`,
         tone: overdueProjectNodeCount.value > 0 || projectDelayAgreements.value.length > 0 ? 'amber' : 'blue'
+      }
+    ]
+  }
+  if (isMoldDetail.value) {
+    return [
+      {
+        key: 'gate',
+        label: '后段判断',
+        value: moldGateConclusion.value.statusLabel,
+        tone: moldGateConclusion.value.statusType === 'success' ? 'green' : moldGateConclusion.value.statusType === 'warning' ? 'amber' : 'blue'
+      },
+      {
+        key: 'parts',
+        label: '零件完成',
+        value: `${moldPartDoneCount.value}/${moldPartItems.value.length}`,
+        tone: moldPartNotDoneCount.value ? 'amber' : 'green'
+      },
+      {
+        key: 'block',
+        label: '阻塞零件',
+        value: moldBlockingParts.value.length,
+        tone: moldBlockingParts.value.length ? 'red' : 'green'
+      },
+      {
+        key: 'progress',
+        label: '工单完成率',
+        value: `${summary.value.progress || 0}%`,
+        tone: Number(summary.value.progress || 0) >= 100 ? 'green' : 'blue'
+      },
+      {
+        key: 'workOrderStatus',
+        label: '工单状态',
+        value: statusItems.value.length ? `${statusItems.value.length} 类` : '暂无',
+        tone: Number(summary.value.abnormalCount || 0) > 0 ? 'red' : 'blue',
+        subItems: statusItems.value.map((item) => ({ label: item.label, value: item.count })).slice(0, 4)
       }
     ]
   }
@@ -2080,7 +2372,7 @@ p {
 
 .head-insights {
   display: grid;
-  grid-template-columns: repeat(4, minmax(82px, auto));
+  grid-template-columns: repeat(5, minmax(82px, auto));
   gap: 8px;
   align-items: stretch;
 }
@@ -2094,7 +2386,7 @@ p {
 
 .head-insight {
   min-width: 82px;
-  max-width: 150px;
+  max-width: 168px;
   padding: 8px 10px;
   border: 1px solid #dbe5f2;
   border-radius: 10px;
@@ -2119,6 +2411,22 @@ p {
   color: #163253;
   font-size: 16px;
   line-height: 1.2;
+}
+
+.head-insight-subitems {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 8px;
+  margin-top: 5px;
+}
+
+.head-insight-subitems span {
+  overflow: hidden;
+  color: #476585;
+  font-size: 11px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .head-insight.green strong {
@@ -3367,6 +3675,380 @@ button {
   color: #b46a00;
 }
 
+.mold-hero-grid,
+.mold-middle-grid,
+.mold-bottom-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.mold-hero-grid {
+  grid-template-columns: minmax(0, 1fr) 280px;
+  align-items: start;
+}
+
+.mold-middle-grid,
+.mold-bottom-grid {
+  grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+}
+
+.mold-middle-grid {
+  grid-template-columns: 1fr;
+  align-items: start;
+}
+
+.mold-bottom-grid {
+  grid-template-columns: 1fr;
+}
+
+.mold-readiness-panel,
+.mold-part-matrix-panel,
+.mold-status-panel,
+.mold-downstream-panel {
+  padding: 14px 16px;
+  border: 1px solid #dbe5f2;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+}
+
+.mold-status-panel {
+  align-self: start;
+}
+
+.mold-readiness-summary {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #edf2f8;
+}
+
+.mold-readiness-summary p {
+  margin: 0 0 10px;
+  color: #476585;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.mold-conclusion-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mold-conclusion-metric {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.mold-conclusion-metric span,
+.mold-conclusion-metric strong,
+.mold-conclusion-metric em {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mold-conclusion-metric span,
+.mold-conclusion-metric em {
+  color: #6e86a3;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.mold-conclusion-metric strong {
+  margin: 4px 0 3px;
+  color: #163253;
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.mold-conclusion-metric.is-success {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.mold-conclusion-metric.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.mold-conclusion-metric.is-primary {
+  border-color: #bfd9fb;
+  background: #f6faff;
+}
+
+.mold-readiness-flow {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.mold-readiness-node {
+  position: relative;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.mold-readiness-node i {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 20px;
+  height: 20px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: #eaf3ff;
+  color: #2868b6;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.mold-readiness-node strong,
+.mold-readiness-node span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mold-readiness-node strong {
+  color: #163253;
+  font-size: 12px;
+}
+
+.mold-readiness-node span {
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.mold-readiness-node.is-done {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.mold-readiness-node.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.mold-readiness-node.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+}
+
+.mold-part-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.mold-part-tile {
+  min-width: 0;
+  min-height: 116px;
+  padding: 10px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.mold-part-tile:hover,
+.mold-downstream-card.is-clickable:hover {
+  border-color: #9bc4fa;
+  background: #f7fbff;
+}
+
+.mold-part-tile strong,
+.mold-part-tile span,
+.mold-part-tile em,
+.mold-part-tile small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mold-part-tile strong {
+  color: #163253;
+  font-size: 13px;
+}
+
+.mold-part-tile span {
+  margin: 6px 0;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.mold-part-tile em {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #eaf3ff;
+  color: #2868b6;
+  font-style: normal;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.mold-part-tile small {
+  margin-top: 8px;
+  color: #b46a00;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.mold-part-tile.is-danger small {
+  color: #c94747;
+}
+
+.mold-part-tile.is-done {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.mold-part-tile.is-running {
+  border-color: #bfd9fb;
+  background: #f6faff;
+}
+
+.mold-part-tile.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.mold-part-tile.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+}
+
+.mold-part-tile.is-pending {
+  background: #fbfdff;
+}
+
+.mold-status-list,
+.mold-downstream-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.mold-status-row,
+.mold-downstream-head,
+.mold-downstream-metrics {
+  display: flex;
+  align-items: center;
+}
+
+.mold-status-row {
+  gap: 10px;
+}
+
+.mold-status-row span {
+  flex: 0 0 58px;
+  color: #476585;
+  font-size: 12px;
+}
+
+.mold-status-row strong {
+  flex: 0 0 34px;
+  color: #163253;
+  font-size: 13px;
+  text-align: right;
+}
+
+.mold-downstream-card {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+
+.mold-downstream-card.is-clickable {
+  cursor: pointer;
+}
+
+.mold-downstream-card.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+}
+
+.mold-downstream-card.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.mold-downstream-card.is-success {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.mold-downstream-head {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mold-downstream-head span,
+.mold-downstream-head strong,
+.mold-downstream-card p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mold-downstream-head span {
+  color: #476585;
+  font-size: 13px;
+}
+
+.mold-downstream-head strong {
+  color: #163253;
+  font-size: 14px;
+}
+
+.mold-downstream-card p {
+  margin: 8px 0 0;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.mold-downstream-metrics {
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.mold-downstream-metrics div {
+  min-width: 0;
+}
+
+.mold-downstream-metrics strong,
+.mold-downstream-metrics span {
+  display: block;
+}
+
+.mold-downstream-metrics strong {
+  color: #163253;
+  font-size: 15px;
+}
+
+.mold-downstream-metrics span {
+  color: #6e86a3;
+  font-size: 12px;
+}
+
 .summary-info {
   min-width: 0;
 }
@@ -4003,10 +4685,17 @@ button {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .mold-conclusion-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .project-hero-grid,
   .project-middle-grid,
   .project-followup-grid,
-  .project-bottom-grid {
+  .project-bottom-grid,
+  .mold-hero-grid,
+  .mold-middle-grid,
+  .mold-bottom-grid {
     grid-template-columns: 1fr;
   }
 
@@ -4021,6 +4710,14 @@ button {
 
   .project-node-status-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mold-readiness-flow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mold-conclusion-metrics {
+    grid-template-columns: 1fr;
   }
 
   .content-grid {

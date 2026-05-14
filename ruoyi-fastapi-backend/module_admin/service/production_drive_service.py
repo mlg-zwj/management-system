@@ -2202,8 +2202,83 @@ class ProductionDriveService:
                     or item.get('partCompleteStatusLabel')
                     or ''
                 )
+        elif node_type == 'mold':
+            part_rows = await cls._list_parts_for_mold(db, node_info.get('id'), node_info.get('no'), material_context)
+            for row in part_rows:
+                part_no = str(row.get('part_no') or '').strip()
+                if not part_no:
+                    continue
+                item = child_map.setdefault(
+                    part_no,
+                    {
+                        **cls._build_summary([]),
+                        'key': f'part:{row.get("part_id") or part_no}',
+                        'type': 'part',
+                        'id': row.get('part_id'),
+                        'no': part_no,
+                        'label': part_no,
+                        'name': row.get('part_name') or '',
+                    },
+                )
+                item['id'] = item.get('id') or row.get('part_id')
+                item['name'] = row.get('part_name') or item.get('name') or ''
+                item['planQuantity'] = float(row.get('part_quantity') or item.get('planQuantity') or 0)
+                item['completedQuantity'] = float(row.get('part_completed_quantity') or item.get('completedQuantity') or 0)
+                item['partStatus'] = row.get('part_status') or item.get('partStatus') or ''
+                cls._merge_part_readiness(
+                    item,
+                    row,
+                    material_context.get('partMaterialMap', {}).get(int(row.get('part_id'))) if row.get('part_id') is not None else None,
+                )
+                item['progress'] = cls._node_progress(item, int(item.get('workOrderCount') or 0), int(item.get('completedCount') or 0))
 
         return sorted(child_map.values(), key=cls._node_sort_key)
+
+    @classmethod
+    async def _list_parts_for_mold(
+        cls, db: AsyncSession, mold_id: int | None, mold_no: str | None, material_context: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        bom_summary = cls._part_bom_summary_subquery()
+        conditions = [Part.is_deleted == 0]
+        if mold_id is not None:
+            conditions.append(Part.mold_id == mold_id)
+        elif cls._is_unlinked_node('mold', mold_no):
+            conditions.append(and_(Part.mold_id.is_(None), cls._blank_or_null(Part.mold_no)))
+        else:
+            conditions.append(Part.mold_no == mold_no)
+        rows = (
+            await db.execute(
+                select(
+                    Part.id.label('part_id'),
+                    Part.part_no,
+                    Part.part_name,
+                    Part.quantity.label('part_quantity'),
+                    Part.completed_quantity.label('part_completed_quantity'),
+                    Part.status.label('part_status'),
+                    Part.nc_program_status,
+                    Part.nc_program_status_label,
+                    Part.nc_program_check_message,
+                    Part.nc_program_missing_names,
+                    bom_summary.c.bom_count,
+                    bom_summary.c.shortage_item_count,
+                    bom_summary.c.total_shortage_quantity,
+                )
+                .outerjoin(bom_summary, bom_summary.c.part_id == Part.id)
+                .where(*conditions)
+                .order_by(Part.part_no.asc().nullslast(), Part.id.asc())
+            )
+        ).mappings().all()
+        part_material_map = material_context.get('partMaterialMap') or {}
+        result = []
+        for row in rows:
+            item = dict(row)
+            snapshot = part_material_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None
+            if snapshot:
+                item['bom_count'] = int(snapshot.get('bomCount') or item.get('bom_count') or 0)
+                item['shortage_item_count'] = int(snapshot.get('shortageItemCount') or item.get('shortage_item_count') or 0)
+                item['total_shortage_quantity'] = float(snapshot.get('totalShortageQuantity') or item.get('total_shortage_quantity') or 0)
+            result.append(item)
+        return result
 
     @classmethod
     def _build_children(cls, node_type: str, work_orders: list[WorkOrder]) -> list[dict[str, Any]]:
