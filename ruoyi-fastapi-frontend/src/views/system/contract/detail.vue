@@ -789,6 +789,7 @@ import { getContract, getContractByNo, updateContract, listContractChange, previ
 import { previewExcel } from '@/api/system/pdfImport'
 import { addProject, listProject, updateProject, delProject, getProject } from '@/api/system/project'
 import { getProjectProgress } from '@/api/system/projectNode'
+import { getProductionDriveNodeDetail } from '@/api/production/drive'
 import {
   canPreviewAttachment,
   downloadAttachmentWithAuth,
@@ -1701,24 +1702,71 @@ async function getContractProgress() {
     return
   }
 
+  const completedProjects = projects.filter((item) => Number(item.status) === 5).length
+
+  try {
+    if (contract.value.id || contract.value.contractNo) {
+      const driveRes = await getProductionDriveNodeDetail({
+        node_type: 'contract',
+        node_id: contract.value.id || undefined,
+        node_no: contract.value.contractNo || undefined,
+      })
+      const driveDetail = dataOf(driveRes)
+      const driveSummary = driveDetail?.summary || {}
+      const driveProgress = Number(driveSummary.progress)
+      if (Number.isFinite(driveProgress)) {
+        contractProgress.value = {
+          projectCount: projects.length,
+          completedProjects,
+          totalNodes: 0,
+          completedNodes: 0,
+          progress: Math.max(0, Math.min(100, driveProgress)),
+        }
+        return
+      }
+    }
+  } catch (_error) {
+    // Fallback to legacy project-node progress aggregation below.
+  }
+
   const progressResults = await Promise.all(
     projects.map(async (item) => {
-      if (!item?.id) return { totalNodes: 0, completedNodes: 0, progress: 0 }
+      if (!item?.id) return { totalNodes: 0, completedNodes: 0, totalMolds: 0, progress: 0 }
       try {
         const res = await getProjectProgress(item.id)
-        return res?.data || { totalNodes: 0, completedNodes: 0, progress: 0 }
+        const raw = dataOf(res)
+        return {
+          totalNodes: Number(raw.totalNodes ?? raw.total_nodes ?? 0),
+          completedNodes: Number(raw.completedNodes ?? raw.completed_nodes ?? 0),
+          totalMolds: Number(raw.totalMolds ?? raw.total_molds ?? 0),
+          progress: Number(raw.progress ?? 0),
+        }
       } catch (_error) {
-        return { totalNodes: 0, completedNodes: 0, progress: 0 }
+        return { totalNodes: 0, completedNodes: 0, totalMolds: 0, progress: 0 }
       }
     })
   )
 
   const totalNodes = progressResults.reduce((sum, item) => sum + Number(item.totalNodes || 0), 0)
   const completedNodes = progressResults.reduce((sum, item) => sum + Number(item.completedNodes || 0), 0)
-  const completedProjects = projects.filter((item) => Number(item.status) === 5).length
-  const progress = totalNodes > 0
-    ? Math.round((completedNodes / totalNodes) * 100)
-    : Math.round((completedProjects / projects.length) * 100)
+  const totalItems = progressResults.reduce(
+    (sum, item) => sum + Number(item.totalNodes || 0) + Number(item.totalMolds || 0),
+    0
+  )
+  const weightedProgress = totalItems > 0
+    ? progressResults.reduce((sum, item) => {
+        const itemWeight = Number(item.totalNodes || 0) + Number(item.totalMolds || 0)
+        return sum + Number(item.progress || 0) * itemWeight
+      }, 0) / totalItems
+    : NaN
+  const averageProgress = progressResults.length
+    ? progressResults.reduce((sum, item) => sum + Number(item.progress || 0), 0) / progressResults.length
+    : NaN
+  const progress = Number.isFinite(weightedProgress)
+    ? Number(weightedProgress.toFixed(1))
+    : Number.isFinite(averageProgress)
+      ? Number(averageProgress.toFixed(1))
+      : Math.round((completedProjects / projects.length) * 100)
 
   contractProgress.value = {
     projectCount: projects.length,

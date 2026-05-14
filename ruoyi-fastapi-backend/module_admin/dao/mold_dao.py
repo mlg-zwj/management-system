@@ -13,8 +13,8 @@ class MoldDao:
     def _build_mold_sequence_order():
         return case(
             (
-                Mold.mold_no.op('~')(r'\.P\d+$'),
-                cast(func.substring(Mold.mold_no, r'\.P(\d+)$'), Integer),
+                Mold.mold_no.op('~')(r'[-.]P\d+$'),
+                cast(func.substring(Mold.mold_no, r'[-.]P(\d+)$'), Integer),
             ),
             else_=2147483647,
         )
@@ -42,21 +42,8 @@ class MoldDao:
     async def get_mold_list(
         cls, db: AsyncSession, query_object: MoldPageQueryModel, is_page: bool = False
     ) -> PageModel | list[Mold]:
-        latest_project_mold_activity = (
-            select(
-                Mold.project_id.label('project_id'),
-                func.max(func.coalesce(Mold.updated_at, Mold.created_at)).label('latest_activity_at'),
-            )
-            .where(Mold.is_deleted == 0, Mold.project_id.is_not(None))
-            .group_by(Mold.project_id)
-            .subquery()
-        )
-        project_sort_time = func.coalesce(
-            latest_project_mold_activity.c.latest_activity_at,
-            Mold.updated_at,
-            Mold.created_at,
-        )
         mold_sequence_order = cls._build_mold_sequence_order()
+        project_no_order = func.coalesce(Mold.project_no, Project.project_no)
         delivery_date_expr = func.coalesce(Project.end_date, Project.production_end_date, Mold.planned_end_time).label(
             'delivery_date'
         )
@@ -66,7 +53,6 @@ class MoldDao:
                 Project.project_name.label('project_name'),
                 delivery_date_expr,
             )
-            .outerjoin(latest_project_mold_activity, Mold.project_id == latest_project_mold_activity.c.project_id)
             .outerjoin(Project, Mold.project_id == Project.id)
             .where(
                 Mold.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
@@ -77,8 +63,7 @@ class MoldDao:
                 Mold.is_deleted == 0 if query_object.is_deleted is None else Mold.is_deleted == query_object.is_deleted,
             )
             .order_by(
-                project_sort_time.desc().nullslast(),
-                Mold.project_id.desc().nullslast(),
+                project_no_order.asc().nullslast(),
                 mold_sequence_order.asc(),
                 Mold.mold_no.asc(),
                 Mold.id.asc(),

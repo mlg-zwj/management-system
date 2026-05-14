@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import Integer, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.bom_do import Bom
@@ -54,6 +55,16 @@ class ProductionDriveService:
         'schedulePending': '待排产',
     }
 
+    @staticmethod
+    def _mold_sequence_order(mold_no_column):
+        return case(
+            (
+                mold_no_column.op('~')(r'[-.]P\d+$'),
+                cast(func.substring(mold_no_column, r'[-.]P(\d+)$'), Integer),
+            ),
+            else_=2147483647,
+        )
+
     @classmethod
     async def get_cascade_tree_services(cls, db: AsyncSession) -> dict[str, Any]:
         work_order_rows = (
@@ -63,8 +74,9 @@ class ProductionDriveService:
             )
         ).mappings().all()
         part_rows = (await db.execute(cls._part_catalog_query())).mappings().all()
+        project_mold_rows = (await db.execute(cls._project_mold_catalog_query())).mappings().all()
         material_context = await cls._build_material_context(db)
-        return {'contracts': cls._build_tree(work_order_rows, part_rows, material_context)}
+        return {'contracts': cls._build_tree(work_order_rows, part_rows, material_context, project_mold_rows)}
 
     @classmethod
     async def get_node_detail_services(
@@ -75,7 +87,7 @@ class ProductionDriveService:
         material_context = await cls._build_material_context(db)
         node_info = await cls._get_node_info(db, node_type, node_id, node_no, work_orders, material_context)
         summary = cls._build_summary(work_orders)
-        children = cls._build_children(node_type, work_orders)
+        children = await cls._build_children_with_catalog(db, node_type, node_info, work_orders, material_context)
         execution = await cls._build_execution_overview(db, node_type, node_info, work_orders)
         return {
             'nodeType': node_type,
@@ -173,6 +185,38 @@ class ProductionDriveService:
         )
 
     @classmethod
+    def _project_mold_catalog_query(cls):
+        return (
+            select(
+                Project.contract_id,
+                Project.contract_no,
+                Contract.contract_name,
+                Project.id.label('project_id'),
+                Project.project_no,
+                Project.project_name,
+                Mold.id.label('mold_id'),
+                Mold.mold_no,
+                Mold.mold_name,
+                Mold.material_complete.label('mold_material_complete'),
+                Mold.part_complete.label('mold_part_complete'),
+            )
+            .select_from(Project)
+            .outerjoin(Contract, or_(Contract.id == Project.contract_id, Contract.contract_no == Project.contract_no))
+            .outerjoin(Mold, or_(Mold.project_id == Project.id, Mold.project_no == Project.project_no))
+            .where(
+                Project.is_deleted == 0,
+                or_(Mold.id.is_(None), Mold.is_deleted == 0),
+            )
+            .order_by(
+                Project.contract_no.asc().nullslast(),
+                Project.project_no.asc().nullslast(),
+                cls._mold_sequence_order(Mold.mold_no).asc(),
+                Mold.mold_no.asc().nullslast(),
+                Mold.id.asc().nullslast(),
+            )
+        )
+
+    @classmethod
     def _part_bom_summary_subquery(cls):
         shortage_item_count_expr = func.sum(case((func.coalesce(Bom.shortage_quantity, 0) > 0, 1), else_=0))
         return (
@@ -189,7 +233,11 @@ class ProductionDriveService:
 
     @classmethod
     def _build_tree(
-        cls, rows: list[dict[str, Any]], part_rows: list[dict[str, Any]] | None = None, material_context: dict[str, Any] | None = None
+        cls,
+        rows: list[dict[str, Any]],
+        part_rows: list[dict[str, Any]] | None = None,
+        material_context: dict[str, Any] | None = None,
+        project_mold_rows: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         contracts: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -225,6 +273,7 @@ class ProductionDriveService:
                 cls._merge_counts(node, counts)
 
         cls._merge_part_catalog(contracts, part_rows or [], material_context or {})
+        cls._merge_project_mold_catalog(contracts, project_mold_rows or [], material_context or {})
         return cls._finalize_nodes(list(contracts.values()))
 
     @classmethod
@@ -284,6 +333,66 @@ class ProductionDriveService:
                 part,
                 row,
                 part_material_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None,
+            )
+
+    @classmethod
+    def _merge_project_mold_catalog(
+        cls, contracts: dict[str, dict[str, Any]], rows: list[dict[str, Any]], material_context: dict[str, Any]
+    ) -> None:
+        mold_material_map = material_context.get('moldMaterialMap') or {}
+        for row in rows:
+            contract_key = str(row.get('contract_id') or row.get('contract_no') or 'unlinked-contract')
+            project_no = row.get('project_no') or 'unlinked-project'
+            project_key = str(project_no)
+
+            contract = contracts.setdefault(
+                contract_key,
+                cls._node(
+                    'contract',
+                    row.get('contract_id'),
+                    row.get('contract_no') or cls.UNLINKED_LABELS['contract'],
+                    row.get('contract_name') or '',
+                ),
+            )
+            contract['id'] = contract.get('id') or row.get('contract_id')
+            contract['no'] = row.get('contract_no') or contract.get('no')
+            contract['label'] = row.get('contract_no') or contract.get('label')
+            contract['name'] = row.get('contract_name') or contract.get('name') or ''
+
+            project = contract['childrenMap'].setdefault(
+                project_key,
+                cls._node('project', row.get('project_id'), project_no, row.get('project_name') or ''),
+            )
+            project['id'] = project.get('id') or row.get('project_id')
+            project['no'] = project_no
+            project['label'] = project_no
+            project['name'] = row.get('project_name') or project.get('name') or ''
+
+            if row.get('mold_id') is None and not row.get('mold_no'):
+                continue
+
+            mold_key = str(row.get('mold_id') or row.get('mold_no') or 'unlinked-mold')
+            mold = project['childrenMap'].setdefault(
+                mold_key,
+                cls._node('mold', row.get('mold_id'), row.get('mold_no') or cls.UNLINKED_LABELS['mold'], row.get('mold_name') or ''),
+            )
+            mold['id'] = mold.get('id') or row.get('mold_id')
+            mold['no'] = row.get('mold_no') or mold.get('no')
+            mold['label'] = row.get('mold_no') or mold.get('label')
+            mold['name'] = row.get('mold_name') or mold.get('name') or ''
+            mold_snapshot = cls._resolve_mold_material_snapshot(
+                row=row,
+                snapshot=mold_material_map.get(int(row.get('mold_id'))) if row.get('mold_id') is not None else None,
+            )
+            mold['materialStatus'] = mold_snapshot.get('materialStatus') or mold.get('materialStatus') or ''
+            mold['materialStatusLabel'] = mold_snapshot.get('materialStatusLabel') or mold.get('materialStatusLabel') or ''
+            mold['selectablePartCount'] = int(mold_snapshot.get('selectablePartCount') or mold.get('selectablePartCount') or 0)
+            mold['blockedPartCount'] = int(mold_snapshot.get('blockedPartCount') or mold.get('blockedPartCount') or 0)
+            mold['partCompleteStatus'] = cls._complete_flag_status(row.get('mold_part_complete')) or mold.get('partCompleteStatus') or ''
+            mold['partCompleteStatusLabel'] = (
+                cls._complete_flag_label(row.get('mold_part_complete'), ready='浠堕綈', missing='缂轰欢')
+                or mold.get('partCompleteStatusLabel')
+                or ''
             )
 
     @classmethod
@@ -478,7 +587,20 @@ class ProductionDriveService:
             completed = int(node.get('completedCount') or 0)
             node['progress'] = cls._node_progress(node, total, completed)
             node['riskLevel'] = cls._risk_level(node)
-        return sorted(nodes, key=lambda item: int(item.get('workOrderCount') or 0), reverse=True)
+        return sorted(nodes, key=cls._node_sort_key)
+
+    @classmethod
+    def _node_sort_key(cls, item: dict[str, Any]) -> tuple:
+        node_type = item.get('type') or ''
+        label = str(item.get('label') or item.get('no') or '')
+        if node_type == 'mold':
+            return (label.rsplit('-P', 1)[0], cls._mold_sequence_value(label), label)
+        return (label,)
+
+    @staticmethod
+    def _mold_sequence_value(mold_no: str) -> int:
+        match = re.search(r'[-.]P(\d+)$', mold_no or '')
+        return int(match.group(1)) if match else 2147483647
 
     @classmethod
     def _node_progress(cls, node: dict[str, Any], work_order_total: int, completed_work_orders: int) -> float:
@@ -2007,6 +2129,81 @@ class ProductionDriveService:
         if risk_type == 'schedulePending':
             return '工单尚未完成排产确认'
         return '需持续关注该工单'
+
+    @classmethod
+    async def _build_children_with_catalog(
+        cls,
+        db: AsyncSession,
+        node_type: str,
+        node_info: dict[str, Any],
+        work_orders: list[WorkOrder],
+        material_context: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        children = cls._build_children(node_type, work_orders)
+        child_map = {str(item.get('no') or item.get('label') or item.get('id')): item for item in children}
+
+        if node_type == 'contract':
+            projects = await cls._list_projects_for_contract(
+                db,
+                contract_id=node_info.get('id'),
+                contract_no=str(node_info.get('no') or '').strip(),
+            )
+            for project in projects:
+                project_no = str(getattr(project, 'project_no', '') or '').strip()
+                if not project_no:
+                    continue
+                item = child_map.setdefault(
+                    project_no,
+                    {
+                        **cls._build_summary([]),
+                        'key': f'project:{project_no}',
+                        'type': 'project',
+                        'id': getattr(project, 'id', None),
+                        'no': project_no,
+                        'label': project_no,
+                        'name': getattr(project, 'project_name', None) or '',
+                    },
+                )
+                item['id'] = item.get('id') or getattr(project, 'id', None)
+                item['name'] = getattr(project, 'project_name', None) or item.get('name') or ''
+        elif node_type == 'project':
+            project = await cls._get_project_scope_row(db, node_info.get('id'), node_info.get('no'))
+            molds = await cls._list_molds_for_projects(db, [project] if project else [])
+            mold_material_map = material_context.get('moldMaterialMap') or {}
+            for mold in molds:
+                mold_no = str(getattr(mold, 'mold_no', '') or '').strip()
+                if not mold_no:
+                    continue
+                item = child_map.setdefault(
+                    mold_no,
+                    {
+                        **cls._build_summary([]),
+                        'key': f'mold:{getattr(mold, "id", None) or mold_no}',
+                        'type': 'mold',
+                        'id': getattr(mold, 'id', None),
+                        'no': mold_no,
+                        'label': mold_no,
+                        'name': getattr(mold, 'mold_name', None) or '',
+                    },
+                )
+                item['id'] = item.get('id') or getattr(mold, 'id', None)
+                item['name'] = getattr(mold, 'mold_name', None) or item.get('name') or ''
+                mold_snapshot = cls._resolve_mold_material_snapshot(
+                    row={'mold_material_complete': getattr(mold, 'material_complete', None)},
+                    snapshot=mold_material_map.get(int(mold.id)) if getattr(mold, 'id', None) is not None else None,
+                )
+                item['materialStatus'] = mold_snapshot.get('materialStatus') or item.get('materialStatus') or ''
+                item['materialStatusLabel'] = mold_snapshot.get('materialStatusLabel') or item.get('materialStatusLabel') or ''
+                item['selectablePartCount'] = int(mold_snapshot.get('selectablePartCount') or item.get('selectablePartCount') or 0)
+                item['blockedPartCount'] = int(mold_snapshot.get('blockedPartCount') or item.get('blockedPartCount') or 0)
+                item['partCompleteStatus'] = cls._complete_flag_status(getattr(mold, 'part_complete', None)) or item.get('partCompleteStatus') or ''
+                item['partCompleteStatusLabel'] = (
+                    cls._complete_flag_label(getattr(mold, 'part_complete', None), ready='浠堕綈', missing='缂轰欢')
+                    or item.get('partCompleteStatusLabel')
+                    or ''
+                )
+
+        return sorted(child_map.values(), key=cls._node_sort_key)
 
     @classmethod
     def _build_children(cls, node_type: str, work_orders: list[WorkOrder]) -> list[dict[str, Any]]:

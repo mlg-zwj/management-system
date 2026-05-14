@@ -22,6 +22,7 @@
           </article>
         </div>
         <div class="head-actions">
+          <button v-if="isContractDetail && contractDetailAvailable" type="button" @click="goContractDetail">合同详情</button>
           <button type="button" @click="reload">刷新</button>
           <button type="button" @click="goVisualScreen">返回看板</button>
         </div>
@@ -138,14 +139,13 @@
 
           <section class="contract-project-list-panel">
             <div class="panel-title">
-              <span>项目列表</span>
+              <span>项目清单</span>
               <strong>点击进入项目层</strong>
             </div>
             <div class="contract-project-table">
               <div class="contract-project-table-head">
                 <span>项目</span>
                 <span>状态</span>
-                <span>进度</span>
                 <span>工单</span>
                 <span>风险</span>
               </div>
@@ -161,7 +161,6 @@
                   <em>{{ item.name || '项目' }}</em>
                 </span>
                 <span>{{ projectStatusText(item) }}</span>
-                <span>{{ item.progress || 0 }}%</span>
                 <span>{{ item.workOrderCount || 0 }} 单</span>
                 <span :class="Number(item.abnormalCount || 0) > 0 ? 'red' : 'green'">
                   {{ Number(item.abnormalCount || 0) > 0 ? `${item.abnormalCount} 异常` : '可控' }}
@@ -465,7 +464,7 @@ const DriveTreeNode = defineComponent({
   },
   emits: ['select'],
   setup(props, { emit }) {
-    const expanded = ref(props.node.type === 'contract' || props.node.type === 'project')
+    const expanded = ref(false)
 
     const renderNode = () => {
       const node = props.node
@@ -479,12 +478,18 @@ const DriveTreeNode = defineComponent({
           expanded.value = !expanded.value
         }
       }
+      const handleSelect = () => {
+        if (hasChildren) {
+          expanded.value = true
+        }
+        emit('select', node)
+      }
       const button = h(
         'button',
         {
           class: ['tree-node-btn', active ? 'is-active' : '', `status-${statusClass}`],
           type: 'button',
-          onClick: () => emit('select', node)
+          onClick: handleSelect
         },
         [
           h(
@@ -646,6 +651,12 @@ const contractProjectItems = computed(() =>
 const contractRiskProjectCount = computed(() =>
   contractProjectItems.value.filter((item) => Number(item.abnormalCount || 0) > 0).length
 )
+const contractDetailId = computed(() => {
+  const rawId = nodeInfo.value.id || activeNode.value?.id
+  const normalized = Number(rawId)
+  return Number.isFinite(normalized) && normalized > 0 ? normalized : ''
+})
+const contractDetailAvailable = computed(() => Boolean(contractDetailId.value))
 const contractDeliveryRisk = computed(
   () => executionDetail.value.deliveryRisk || executionDetail.value.downstreamImpact || {}
 )
@@ -1224,7 +1235,16 @@ function handleProgressItemClick(item) {
 
 function handleContractProjectClick(item) {
   if (!item) return
+  if (item.id) {
+    router.push(`/system/project-detail/index/${item.id}`)
+    return
+  }
   handleNodeSelect(item)
+}
+
+function goContractDetail() {
+  if (!contractDetailId.value) return
+  router.push(`/system/contract-detail/index/${contractDetailId.value}`)
 }
 
 function goWorkOrder(row) {
@@ -1547,7 +1567,7 @@ button {
 .tree-list {
   display: grid;
   gap: 4px;
-  padding: 0 0 4px;
+  padding: 0 0 16px;
 }
 
 .tree-list :deep(.tree-item) {
@@ -2126,7 +2146,7 @@ button {
 .contract-project-table-head,
 .contract-project-table-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.4fr) 0.55fr 0.55fr 0.55fr 0.7fr;
+  grid-template-columns: minmax(220px, 1.8fr) 0.7fr 0.7fr 0.9fr;
   gap: 12px;
   align-items: center;
 }
