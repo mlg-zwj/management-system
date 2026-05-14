@@ -23,6 +23,7 @@
         </div>
         <div class="head-actions">
           <button v-if="isContractDetail && contractDetailAvailable" type="button" @click="goContractDetail">合同详情</button>
+          <button v-if="isProjectDetail && projectDetailAvailable" type="button" @click="goProjectDetail">项目详情</button>
           <button type="button" @click="reload">刷新</button>
           <button type="button" @click="goVisualScreen">返回看板</button>
         </div>
@@ -168,6 +169,286 @@
               </button>
               <div v-if="!contractProjectItems.length" class="empty-state">当前合同暂无项目数据</div>
             </div>
+          </section>
+        </template>
+
+        <template v-else-if="isProjectDetail">
+          <section class="project-hero-grid">
+            <article class="project-progress-panel">
+              <div class="panel-title">
+                <span>项目推进</span>
+                <strong>{{ projectCurrentNodeTitle }}</strong>
+              </div>
+              <div class="project-progress-body">
+                <el-progress :percentage="projectDashboardProgress" :width="150" type="dashboard" color="#409eff">
+                  <template #default="{ percentage }">
+                    <span class="percentage-value dark">{{ percentage }}%</span>
+                    <span class="percentage-label">节点进度</span>
+                  </template>
+                </el-progress>
+                <div class="project-progress-meta">
+                  <div class="project-progress-meta-row">
+                    <span>计划周期</span>
+                    <strong>{{ projectPlanDateText }}</strong>
+                  </div>
+                  <div class="project-progress-meta-row">
+                    <span>当前节点</span>
+                    <strong>{{ projectCurrentNodeText }}</strong>
+                  </div>
+                  <div class="project-progress-meta-row">
+                    <span>节点完成</span>
+                    <strong>{{ projectProgressSummary.completedNodes || 0 }} / {{ projectProgressSummary.totalNodes || 0 }}</strong>
+                  </div>
+                  <div class="project-progress-meta-row">
+                    <span>延期节点</span>
+                    <strong :class="{ red: overdueProjectNodeCount > 0 }">{{ overdueProjectNodeCount }} 个</strong>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="project-node-flow-panel">
+              <div class="panel-title">
+                <span>项目节点流转</span>
+                <strong>{{ projectNodeRows.length }} 个节点</strong>
+              </div>
+              <div v-if="projectNodeStatusCards.length" class="project-node-status-strip">
+                <div
+                  v-for="item in projectNodeStatusCards"
+                  :key="item.key"
+                  :class="['project-node-status-chip', `is-${item.tone}`]"
+                >
+                  <span>{{ item.label }}</span>
+                  <strong>{{ item.count }}</strong>
+                </div>
+              </div>
+              <div v-if="projectViewLoading && !projectNodeRows.length" class="empty-state">正在加载项目节点...</div>
+              <div v-else-if="!projectNodeRows.length" class="empty-state">当前项目暂未维护项目节点</div>
+              <div v-else class="project-node-flow">
+                <div
+                  v-for="(item, index) in projectNodeRows"
+                  :key="item.id || `${item.nodeName}-${index}`"
+                  :class="['project-node-flow-item', `is-${projectNodeTone(item)}`]"
+                >
+                  <div class="project-node-flow-head">
+                    <i>{{ index + 1 }}</i>
+                    <strong>{{ item.nodeName || '未命名节点' }}</strong>
+                    <em>{{ projectNodeStatusText(item) }}</em>
+                  </div>
+                  <div class="project-node-flow-meta">
+                    <span>{{ item.nodeType || '--' }}</span>
+                    <span>{{ dateText(item.planStartDate) || '--' }} / {{ dateText(item.planEndDate) || '--' }}</span>
+                  </div>
+                  <el-progress :percentage="Number(item.progress || 0)" :stroke-width="8" :show-text="false" />
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <section class="project-middle-grid">
+            <article class="project-mold-panel">
+              <div class="panel-title">
+                <span>关联模具</span>
+                <strong>{{ projectMoldItems.length }} 套</strong>
+              </div>
+              <div v-if="!projectMoldItems.length" class="empty-state">当前项目暂无模具级联数据</div>
+              <div v-else class="project-mold-list">
+                <button
+                  v-for="item in projectMoldItems"
+                  :key="`${item.type}-${item.id || item.no}`"
+                  type="button"
+                  class="project-mold-row"
+                  @click="handleNodeSelect(item)"
+                >
+                  <div class="project-mold-main">
+                    <strong>{{ item.label || item.no }}</strong>
+                    <span>{{ item.name || '模具' }}</span>
+                  </div>
+                  <div class="project-mold-bar">
+                    <i :class="`status-${projectStatus(item)}`" :style="{ width: `${item.progress || 0}%` }"></i>
+                  </div>
+                  <div class="project-mold-meta">
+                    <em>{{ item.progress || 0 }}%</em>
+                    <span>{{ item.workOrderCount || 0 }} 单</span>
+                  </div>
+                </button>
+              </div>
+            </article>
+          </section>
+
+          <section class="project-node-table-panel">
+            <div class="panel-title">
+              <span>关键节点明细</span>
+              <strong>{{ projectFocusNodeRows.length }} 条</strong>
+            </div>
+            <div v-if="projectViewLoading && !projectFocusNodeRows.length" class="empty-state">正在加载节点明细...</div>
+            <div v-else-if="!projectFocusNodeRows.length" class="empty-state">当前项目暂无需关注的关键节点</div>
+            <div v-else class="project-node-table-wrap">
+              <table class="project-node-table">
+                <thead>
+                  <tr>
+                    <th>节点名称</th>
+                    <th>节点类型</th>
+                    <th>责任部门</th>
+                    <th>责任人</th>
+                    <th>计划开始</th>
+                    <th>计划完成</th>
+                    <th>实际开始</th>
+                    <th>实际完成</th>
+                    <th>进度</th>
+                    <th>状态</th>
+                    <th>关注原因</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(item, index) in projectFocusNodeRows" :key="item.id || `${item.nodeName}-${index}`">
+                    <td>{{ item.nodeName || '--' }}</td>
+                    <td>{{ item.nodeType || '--' }}</td>
+                    <td>{{ projectNodeDeptText(item) }}</td>
+                    <td>{{ projectNodeOwnerText(item) }}</td>
+                    <td>{{ dateText(item.planStartDate) || '--' }}</td>
+                    <td>{{ dateText(item.planEndDate) || '--' }}</td>
+                    <td>{{ dateText(item.actualStartDate) || '--' }}</td>
+                    <td>{{ dateText(item.actualEndDate) || '--' }}</td>
+                    <td class="project-node-progress-cell">
+                      <div class="project-node-progress-inline">
+                        <el-progress :percentage="Number(item.progress || 0)" :stroke-width="8" :show-text="false" />
+                        <span>{{ Number(item.progress || 0) }}%</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span :class="['project-node-status-tag', `is-${projectNodeTone(item)}`]">
+                        {{ projectNodeStatusText(item) }}
+                      </span>
+                    </td>
+                    <td>{{ projectNodeAttentionReason(item) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="project-followup-grid">
+            <article class="project-followup-panel">
+              <div class="panel-title">
+                <span>项目风险与延期</span>
+                <strong>{{ projectDesignChanges.length + projectDelayAgreements.length }} 条</strong>
+              </div>
+              <div class="project-followup-summary">
+                <div class="project-followup-stat">
+                  <span>设变记录</span>
+                  <strong>{{ projectDesignChanges.length }}</strong>
+                  <em>待确认执行影响</em>
+                </div>
+                <div class="project-followup-stat">
+                  <span>延期协议</span>
+                  <strong :class="{ amber: projectDelayAgreements.length > 0 }">{{ projectDelayAgreements.length }}</strong>
+                  <em>交付计划需同步</em>
+                </div>
+              </div>
+              <div v-if="projectRecentDesignChanges.length" class="project-followup-list">
+                <button
+                  v-for="item in projectRecentDesignChanges"
+                  :key="item.id || item.changeNo"
+                  type="button"
+                  class="project-followup-row"
+                  @click="goProjectDetailTab('designChanges')"
+                >
+                  <div>
+                    <strong>{{ item.changeNo || '未编号设变' }}</strong>
+                    <span>{{ item.changeName || item.reason || '设变事项' }}</span>
+                  </div>
+                  <em>{{ designChangeStatusLabel(item.status) }}</em>
+                </button>
+              </div>
+              <div v-else class="empty-state">当前项目暂无设变记录</div>
+            </article>
+
+            <article class="project-followup-panel">
+              <div class="panel-title">
+                <span>后段协同</span>
+                <strong>{{ projectRecentDelayAgreements.length || executionCardItems.length }} 项</strong>
+              </div>
+              <div v-if="projectRecentDelayAgreements.length" class="project-followup-list">
+                <button
+                  v-for="item in projectRecentDelayAgreements"
+                  :key="item.id || item.agreementNo"
+                  type="button"
+                  class="project-followup-row"
+                  @click="goProjectDetailTab('delayAgreements')"
+                >
+                  <div>
+                    <strong>{{ item.agreementNo || '未编号延期协议' }}</strong>
+                    <span>{{ dateText(item.originalDate) || '--' }} -> {{ dateText(item.newDate) || '--' }}</span>
+                  </div>
+                  <em>{{ delayAgreementSignLabel(item.signStatus) }}</em>
+                </button>
+              </div>
+              <div v-else-if="executionCardItems.length" class="project-followup-list">
+                <button
+                  v-for="item in executionCardItems.slice(0, 3)"
+                  :key="item.key"
+                  type="button"
+                  class="project-followup-row"
+                  @click="item.action ? goAction(item.action) : undefined"
+                >
+                  <div>
+                    <strong>{{ item.title }}</strong>
+                    <span>{{ item.summary }}</span>
+                  </div>
+                  <em>{{ item.statusLabel }}</em>
+                </button>
+              </div>
+              <div v-else class="empty-state">当前项目暂无后段协同事项</div>
+            </article>
+          </section>
+
+          <section class="project-bottom-grid">
+            <article class="risk-summary-panel">
+              <div class="panel-title">
+                <span>项目风险分类</span>
+                <strong>{{ riskTotal }} 项</strong>
+              </div>
+              <div class="risk-summary-list">
+                <div v-for="item in riskSummaryItems" :key="item.riskType" class="risk-summary-row">
+                  <span>{{ item.label }}</span>
+                  <div class="risk-track">
+                    <i :style="{ width: `${riskPercent(item.count)}%` }"></i>
+                  </div>
+                  <strong>{{ item.count || 0 }}</strong>
+                </div>
+              </div>
+            </article>
+
+            <article class="execution-panel">
+              <div class="panel-title">
+                <span>推进关注</span>
+                <strong>{{ executionStage.label || '待启动' }}</strong>
+              </div>
+              <p class="execution-stage-text">{{ executionStage.description || '当前项目暂未进入执行联动阶段。' }}</p>
+              <div v-if="executionCardItems.length" class="execution-card-grid">
+                <button
+                  v-for="item in executionCardItems"
+                  :key="item.key"
+                  type="button"
+                  :class="['execution-card', `is-${item.statusType || 'info'}`, { 'is-clickable': !!item.action }]"
+                  @click="item.action ? goAction(item.action) : undefined"
+                >
+                  <div class="execution-card-head">
+                    <span>{{ item.title }}</span>
+                    <strong>{{ item.statusLabel }}</strong>
+                  </div>
+                  <p class="execution-card-summary">{{ item.summary }}</p>
+                  <div v-if="item.metrics?.length" class="execution-card-metrics">
+                    <div v-for="metric in item.metrics" :key="`${item.key}-${metric.label}`">
+                      <strong>{{ metric.value }}</strong>
+                      <span>{{ metric.label }}</span>
+                    </div>
+                  </div>
+                </button>
+              </div>
+              <div v-else class="empty-state">当前项目暂无执行联动数据</div>
+            </article>
           </section>
         </template>
 
@@ -446,6 +727,8 @@
 import { computed, defineComponent, h, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getProductionDriveCascadeTree, getProductionDriveNodeDetail } from '@/api/production/drive'
+import { getProject, getProjectDesignChanges, getProjectDelayAgreements } from '@/api/system/project'
+import { getNodesByProjectId, getProjectProgress } from '@/api/system/projectNode'
 
 const router = useRouter()
 const loadingTree = ref(false)
@@ -454,7 +737,11 @@ const treeNodes = ref([])
 const activeNode = ref(null)
 const detail = ref({})
 const detailCache = new Map()
+const projectView = ref(createEmptyProjectView())
+const projectViewLoading = ref(false)
+const projectViewCache = new Map()
 let detailRequestSeq = 0
+let projectRequestSeq = 0
 
 const DriveTreeNode = defineComponent({
   name: 'DriveTreeNode',
@@ -629,6 +916,160 @@ function formatQuantity(value) {
   return Number.isInteger(numberValue) ? String(numberValue) : String(Number(numberValue.toFixed(3)))
 }
 
+function createEmptyProjectView() {
+  return {
+    project: {},
+    nodes: [],
+    progress: { totalNodes: 0, completedNodes: 0, progress: 0 },
+    designChanges: [],
+    delayAgreements: []
+  }
+}
+
+function normalizeProjectViewProject(source = {}) {
+  return {
+    id: Number(source.id || 0) || '',
+    projectNo: source.projectNo ?? source.project_no ?? '',
+    projectName: source.projectName ?? source.project_name ?? '',
+    contractNo: source.contractNo ?? source.contract_no ?? '',
+    status: Number(source.status || 0) || 0,
+    startDate: source.startDate ?? source.start_date ?? '',
+    endDate: source.endDate ?? source.end_date ?? '',
+    actualStartDate: source.actualStartDate ?? source.actual_start_date ?? '',
+    actualEndDate: source.actualEndDate ?? source.actual_end_date ?? ''
+  }
+}
+
+function normalizeProjectDesignChange(source = {}) {
+  return {
+    id: Number(source.id || 0) || '',
+    changeNo: source.changeNo ?? source.change_no ?? '',
+    changeName: source.changeName ?? source.change_name ?? '',
+    changeType: Number(source.changeType ?? source.change_type ?? 0) || 0,
+    reason: source.reason ?? '',
+    estimatedDays: Number(source.estimatedDays ?? source.estimated_days ?? 0) || 0,
+    status: Number(source.status ?? 0) || 0,
+    applyDate: source.applyDate ?? source.apply_date ?? '',
+    generatedContractChangeId: Number(source.generatedContractChangeId ?? source.generated_contract_change_id ?? 0) || ''
+  }
+}
+
+function normalizeProjectDelayAgreement(source = {}) {
+  return {
+    id: Number(source.id || 0) || '',
+    agreementNo: source.agreementNo ?? source.agreement_no ?? '',
+    originalDate: source.originalDate ?? source.original_date ?? '',
+    newDate: source.newDate ?? source.new_date ?? '',
+    delayDays: Number(source.delayDays ?? source.delay_days ?? 0) || 0,
+    delayReason: source.delayReason ?? source.delay_reason ?? '',
+    status: Number(source.status ?? 0) || 0,
+    signStatus: Number(source.signStatus ?? source.sign_status ?? 0) || 0
+  }
+}
+
+function nodeStatusLabel(value) {
+  return {
+    0: '未开始',
+    1: '进行中',
+    2: '已完成',
+    3: '已暂停',
+    4: '已取消'
+  }[Number(value)] || '未维护'
+}
+
+function designChangeStatusLabel(value) {
+  return {
+    1: '待提交',
+    2: '待评审',
+    3: '待确认',
+    4: '执行中',
+    5: '已完成',
+    6: '已驳回'
+  }[Number(value)] || '未维护'
+}
+
+function delayAgreementSignLabel(value) {
+  return {
+    1: '未签署',
+    2: '已签署'
+  }[Number(value)] || '未维护'
+}
+
+function pickProjectNodeTextValue(row, keys = []) {
+  if (!row) return ''
+  for (const key of keys) {
+    const value = row[key]
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      return String(value).trim()
+    }
+  }
+  return ''
+}
+
+function projectNodeDeptText(row) {
+  const text = pickProjectNodeTextValue(row, [
+    'responsibleDeptName',
+    'responsibleDept',
+    'departmentName',
+    'department',
+    'deptName',
+    'dept_name'
+  ])
+  if (text) return text
+  const deptId = pickProjectNodeTextValue(row, ['departmentId', 'department_id'])
+  return deptId ? `部门ID:${deptId}` : '未分配'
+}
+
+function projectNodeOwnerText(row) {
+  const text = pickProjectNodeTextValue(row, [
+    'responsibleUserName',
+    'responsibleUser',
+    'assigneeName',
+    'assignee',
+    'userName',
+    'user_name'
+  ])
+  if (text) return text
+  const userId = pickProjectNodeTextValue(row, ['assigneeId', 'assignee_id'])
+  return userId ? `人员ID:${userId}` : '未分配'
+}
+
+function isProjectNodeOverdue(row) {
+  if (!row || [2, 4].includes(Number(row.status))) return false
+  const planEndDate = parseDateValue(row.planEndDate)
+  if (!planEndDate) return false
+  return daysUntil(planEndDate) < 0
+}
+
+function projectNodeTone(row) {
+  if (Number(row?.status) === 4) return 'danger'
+  if (Number(row?.status) === 3) return 'warning'
+  if (isProjectNodeOverdue(row)) return 'warning'
+  return {
+    0: 'pending',
+    1: 'running',
+    2: 'done',
+    3: 'warning',
+    4: 'danger'
+  }[Number(row?.status)] || 'pending'
+}
+
+function projectNodeStatusText(row) {
+  if (Number(row?.status) === 4) return '已取消'
+  if (Number(row?.status) === 3) return '已暂停'
+  if (isProjectNodeOverdue(row)) return '已延期'
+  return nodeStatusLabel(row?.status)
+}
+
+function projectNodeAttentionReason(row) {
+  if (Number(row?.status) === 4) return '节点已取消'
+  if (Number(row?.status) === 3) return '节点暂停待处理'
+  if (isProjectNodeOverdue(row)) return '计划已超期'
+  if (Number(row?.status) === 1) return '当前推进节点'
+  if (Number(row?.status) === 0) return '后续待启动节点'
+  return '关键节点'
+}
+
 const activeNodeKey = computed(() => activeNode.value?.key || '')
 const summary = computed(() => detail.value.summary || {})
 const nodeInfo = computed(() => detail.value.nodeInfo || {})
@@ -645,9 +1086,123 @@ const riskItems = computed(() => detail.value.riskItems || [])
 const riskTotal = computed(() => riskSummaryItems.value.reduce((total, item) => total + Number(item.count || 0), 0))
 const maxRiskCount = computed(() => Math.max(...riskSummaryItems.value.map((item) => Number(item.count || 0)), 1))
 const isContractDetail = computed(() => detail.value.nodeType === 'contract')
+const isProjectDetail = computed(() => detail.value.nodeType === 'project')
 const contractProjectItems = computed(() =>
   children.value.filter((item) => item.type === 'project' || detail.value.nodeType === 'contract')
 )
+const projectNodeRows = computed(() => projectView.value.nodes || [])
+const projectProgressSummary = computed(() => projectView.value.progress || { totalNodes: 0, completedNodes: 0, progress: 0 })
+const projectBaseInfo = computed(() => projectView.value.project || {})
+const projectDesignChanges = computed(() => projectView.value.designChanges || [])
+const projectDelayAgreements = computed(() => projectView.value.delayAgreements || [])
+const projectMoldItems = computed(() => children.value.filter((item) => item.type === 'mold'))
+const overdueProjectNodeCount = computed(() => projectNodeRows.value.filter((item) => isProjectNodeOverdue(item)).length)
+const projectBlockedNodeCount = computed(() =>
+  projectNodeRows.value.filter((item) => [3, 4].includes(Number(item.status))).length
+)
+const currentProjectNode = computed(() => {
+  const rows = projectNodeRows.value || []
+  if (!rows.length) return null
+  return (
+    rows.find((item) => Number(item.status) === 1) ||
+    rows.find((item) => Number(item.status) === 3) ||
+    rows.find((item) => Number(item.status) === 0) ||
+    [...rows].reverse().find((item) => Number(item.status) === 2) ||
+    rows[0]
+  )
+})
+const nextPendingProjectNode = computed(() => {
+  const rows = projectNodeRows.value || []
+  const currentIndex = currentProjectNode.value
+    ? rows.findIndex((item) => (item.id || item.nodeName) === (currentProjectNode.value.id || currentProjectNode.value.nodeName))
+    : -1
+  if (currentIndex >= 0) {
+    const nextPending = rows.slice(currentIndex + 1).find((item) => Number(item.status) === 0)
+    if (nextPending) return nextPending
+  }
+  return rows.find((item) => Number(item.status) === 0) || null
+})
+const projectCurrentNodeText = computed(() => {
+  const node = currentProjectNode.value
+  if (!node) return '未维护'
+  const status = projectNodeStatusText(node)
+  return status && status !== '未维护' ? `${node.nodeName || '未命名节点'}（${status}）` : node.nodeName || '未命名节点'
+})
+const projectCurrentNodeTitle = computed(() => currentProjectNode.value?.nodeName || '未进入节点')
+const projectDashboardProgress = computed(() =>
+  Math.max(0, Math.min(100, Number(projectProgressSummary.value.progress || summary.value.progress || 0)))
+)
+const projectPlanDateText = computed(() => {
+  const start = dateText(projectBaseInfo.value.startDate)
+  const end = dateText(projectBaseInfo.value.endDate)
+  if (start && end) return `${start} 至 ${end}`
+  return end || start || '未维护'
+})
+const projectNodeStatusCards = computed(() => [
+  {
+    key: 'running',
+    label: '进行中',
+    count: projectNodeRows.value.filter((item) => Number(item.status) === 1 && !isProjectNodeOverdue(item)).length,
+    desc: '当前正在推进',
+    tone: 'running'
+  },
+  {
+    key: 'pending',
+    label: '未开始',
+    count: projectNodeRows.value.filter((item) => Number(item.status) === 0 && !isProjectNodeOverdue(item)).length,
+    desc: '等待启动',
+    tone: 'pending'
+  },
+  {
+    key: 'danger',
+    label: '已延期',
+    count: overdueProjectNodeCount.value,
+    desc: '计划日期已超期',
+    tone: 'warning'
+  },
+  {
+    key: 'blocked',
+    label: '暂停/取消',
+    count: projectBlockedNodeCount.value,
+    desc: '需要人工介入',
+    tone: 'danger'
+  },
+  {
+    key: 'done',
+    label: '已完成',
+    count: projectNodeRows.value.filter((item) => Number(item.status) === 2).length,
+    desc: '节点已闭环',
+    tone: 'done'
+  }
+])
+const projectFocusNodeRows = computed(() => {
+  const rows = projectNodeRows.value || []
+  const picked = []
+  const seen = new Set()
+  const pushRow = (row) => {
+    if (!row) return
+    const key = String(row.id || row.nodeName || row.nodeType || '')
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    picked.push(row)
+  }
+
+  pushRow(currentProjectNode.value)
+  pushRow(nextPendingProjectNode.value)
+  rows.forEach((item) => {
+    if (isProjectNodeOverdue(item) || [3, 4].includes(Number(item.status))) {
+      pushRow(item)
+    }
+  })
+
+  if (!picked.length) {
+    rows.slice(0, 3).forEach((item) => pushRow(item))
+  }
+
+  return rows.filter((item) => seen.has(String(item.id || item.nodeName || item.nodeType || '')))
+})
+const projectRecentDesignChanges = computed(() => projectDesignChanges.value.slice(0, 3))
+const projectRecentDelayAgreements = computed(() => projectDelayAgreements.value.slice(0, 3))
 const contractRiskProjectCount = computed(() =>
   contractProjectItems.value.filter((item) => Number(item.abnormalCount || 0) > 0).length
 )
@@ -657,6 +1212,12 @@ const contractDetailId = computed(() => {
   return Number.isFinite(normalized) && normalized > 0 ? normalized : ''
 })
 const contractDetailAvailable = computed(() => Boolean(contractDetailId.value))
+const projectDetailId = computed(() => {
+  const rawId = nodeInfo.value.id || activeNode.value?.id || projectBaseInfo.value.id
+  const normalized = Number(rawId)
+  return Number.isFinite(normalized) && normalized > 0 ? normalized : ''
+})
+const projectDetailAvailable = computed(() => Boolean(projectDetailId.value))
 const contractDeliveryRisk = computed(
   () => executionDetail.value.deliveryRisk || executionDetail.value.downstreamImpact || {}
 )
@@ -667,6 +1228,31 @@ const contractConclusionText = computed(() => {
   const deliveryStatus = contractDeliveryRisk.value.statusLabel || ''
   const deliveryText = deliveryStatus === '风险可控' ? '交付暂无后段风险' : deliveryStatus || '交付风险待确认'
   return `当前合同包含 ${contractProjectItems.value.length} 个项目，${summary.value.workOrderCount || 0} 个工单，${riskText}，${deliveryText}。`
+})
+const projectConclusionText = computed(() => {
+  if (!isProjectDetail.value) return ''
+  const parts = [
+    `当前项目关联 ${projectMoldItems.value.length} 套模具`,
+    `项目节点完成 ${projectProgressSummary.value.completedNodes || 0}/${projectProgressSummary.value.totalNodes || 0}`
+  ]
+  if (currentProjectNode.value?.nodeName) {
+    parts.push(`当前推进到${currentProjectNode.value.nodeName}`)
+  }
+  if (overdueProjectNodeCount.value > 0) {
+    parts.push(`${overdueProjectNodeCount.value} 个节点已延期`)
+  } else {
+    parts.push('节点计划暂未发现延期')
+  }
+  if (projectDelayAgreements.value.length > 0) {
+    parts.push(`延期协议 ${projectDelayAgreements.value.length} 条`)
+  }
+  if (projectDesignChanges.value.length > 0) {
+    parts.push(`设变记录 ${projectDesignChanges.value.length} 条`)
+  }
+  if (Number(summary.value.abnormalCount || 0) > 0) {
+    parts.push(`${summary.value.abnormalCount} 条异常工单需关注`)
+  }
+  return `${parts.join('，')}。`
 })
 const contractDeliveryDateText = computed(() => {
   if (!isContractDetail.value) return ''
@@ -748,6 +1334,7 @@ const headTitle = computed(() => {
 const headSummaryText = computed(() => {
   if (!detail.value.nodeType && !activeNode.value) return '选择合同、项目、模具或零件后查看当前节点聚合状态。'
   if (isContractDetail.value) return contractConclusionText.value
+  if (isProjectDetail.value) return projectConclusionText.value
   const parts = [`当前${nodeTypeText.value}`]
   parts.push(`${summary.value.workOrderCount || 0} 个工单`)
   parts.push(`已完成 ${summary.value.completedCount || 0} 个`)
@@ -766,6 +1353,34 @@ const headSummaryText = computed(() => {
 })
 const headMetricItems = computed(() => {
   if (isContractDetail.value) return contractMetricItems.value
+  if (isProjectDetail.value) {
+    return [
+      {
+        key: 'projectProgress',
+        label: '节点完成率',
+        value: `${projectDashboardProgress.value}%`,
+        tone: 'blue'
+      },
+      {
+        key: 'currentNode',
+        label: '当前节点',
+        value: projectCurrentNodeTitle.value,
+        tone: 'blue'
+      },
+      {
+        key: 'molds',
+        label: '关联模具',
+        value: projectMoldItems.value.length,
+        tone: 'green'
+      },
+      {
+        key: 'changes',
+        label: '设变/延期',
+        value: `${projectDesignChanges.value.length} / ${projectDelayAgreements.value.length}`,
+        tone: overdueProjectNodeCount.value > 0 || projectDelayAgreements.value.length > 0 ? 'amber' : 'blue'
+      }
+    ]
+  }
   const items = [
     { key: 'progress', label: '完成率', value: `${summary.value.progress || 0}%`, tone: 'green' },
     { key: 'orders', label: '工单', value: summary.value.workOrderCount || 0, tone: 'blue' },
@@ -1113,6 +1728,8 @@ function setProductionDrivePageClass(enabled) {
 
 async function reload() {
   detailCache.clear()
+  projectViewCache.clear()
+  projectView.value = createEmptyProjectView()
   await loadTree()
   if (activeNode.value) {
     await loadDetail(activeNode.value)
@@ -1147,6 +1764,7 @@ async function loadDetail(node) {
     detailRequestSeq += 1
     loadingDetail.value = false
     detail.value = cachedDetail
+    syncProjectView(cachedDetail)
     return
   }
   const requestSeq = ++detailRequestSeq
@@ -1161,9 +1779,63 @@ async function loadDetail(node) {
     const nextDetail = responseData(response)
     detailCache.set(cacheKey, nextDetail)
     detail.value = nextDetail
+    syncProjectView(nextDetail)
   } finally {
     if (requestSeq === detailRequestSeq) {
       loadingDetail.value = false
+    }
+  }
+}
+
+function syncProjectView(detailData = {}) {
+  if (detailData.nodeType !== 'project') {
+    projectRequestSeq += 1
+    projectViewLoading.value = false
+    projectView.value = createEmptyProjectView()
+    return
+  }
+  const projectId = Number(detailData.nodeInfo?.id || activeNode.value?.id || 0)
+  if (!Number.isFinite(projectId) || projectId <= 0) {
+    projectRequestSeq += 1
+    projectViewLoading.value = false
+    projectView.value = createEmptyProjectView()
+    return
+  }
+  const cached = projectViewCache.get(projectId)
+  if (cached) {
+    projectRequestSeq += 1
+    projectViewLoading.value = false
+    projectView.value = cached
+    return
+  }
+  const requestSeq = ++projectRequestSeq
+  projectViewLoading.value = true
+  projectView.value = createEmptyProjectView()
+  void fetchProjectView(projectId, requestSeq)
+}
+
+async function fetchProjectView(projectId, requestSeq) {
+  try {
+    const [projectRes, nodesRes, progressRes, designChangeRes, delayAgreementRes] = await Promise.all([
+      getProject(projectId),
+      getNodesByProjectId(projectId),
+      getProjectProgress(projectId),
+      getProjectDesignChanges(projectId),
+      getProjectDelayAgreements(projectId)
+    ])
+    if (requestSeq !== projectRequestSeq || !isProjectDetail.value || projectDetailId.value !== projectId) return
+    const nextView = {
+      project: normalizeProjectViewProject(responseData(projectRes)),
+      nodes: nodesRes?.rows ?? [],
+      progress: progressRes?.data || { totalNodes: 0, completedNodes: 0, progress: 0 },
+      designChanges: (designChangeRes?.data ?? []).map((item) => normalizeProjectDesignChange(item)),
+      delayAgreements: (delayAgreementRes?.data ?? []).map((item) => normalizeProjectDelayAgreement(item))
+    }
+    projectViewCache.set(projectId, nextView)
+    projectView.value = nextView
+  } finally {
+    if (requestSeq === projectRequestSeq) {
+      projectViewLoading.value = false
     }
   }
 }
@@ -1245,6 +1917,19 @@ function handleContractProjectClick(item) {
 function goContractDetail() {
   if (!contractDetailId.value) return
   router.push(`/system/contract-detail/index/${contractDetailId.value}`)
+}
+
+function goProjectDetail() {
+  if (!projectDetailId.value) return
+  router.push(`/system/project-detail/index/${projectDetailId.value}`)
+}
+
+function goProjectDetailTab(tab) {
+  if (!projectDetailId.value) return
+  router.push({
+    path: `/system/project-detail/index/${projectDetailId.value}`,
+    query: tab ? { tab } : {}
+  })
 }
 
 function goWorkOrder(row) {
@@ -2183,6 +2868,505 @@ button {
   font-size: 12px;
 }
 
+.project-hero-grid,
+.project-middle-grid,
+.project-followup-grid,
+.project-bottom-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.project-hero-grid {
+  grid-template-columns: minmax(320px, 0.78fr) minmax(0, 1.22fr);
+}
+
+.project-middle-grid {
+  grid-template-columns: 1fr;
+}
+
+.project-followup-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.project-bottom-grid {
+  grid-template-columns: minmax(280px, 0.78fr) minmax(360px, 1.22fr);
+}
+
+.project-bottom-grid .risk-summary-panel,
+.project-bottom-grid .execution-panel {
+  grid-column: auto;
+}
+
+.project-progress-panel,
+.project-node-flow-panel,
+.project-mold-panel,
+.project-node-table-panel,
+.project-followup-panel {
+  padding: 16px;
+  border: 1px solid #dbe5f2;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+}
+
+.project-progress-body {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+.project-progress-body :deep(.percentage-value.dark) {
+  color: #163253;
+}
+
+.project-progress-meta {
+  display: grid;
+  gap: 10px;
+}
+
+.project-progress-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed #e3ebf5;
+}
+
+.project-progress-meta-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.project-progress-meta-row span {
+  flex: 0 0 auto;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.project-progress-meta-row strong {
+  overflow: hidden;
+  color: #163253;
+  font-size: 14px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-node-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.project-node-status-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.project-node-status-chip {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.project-node-status-chip span,
+.project-node-status-chip strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-node-status-chip span {
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.project-node-status-chip strong {
+  color: #163253;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.project-node-status-chip.is-running {
+  border-color: #bfd9fb;
+  background: #f6faff;
+}
+
+.project-node-status-chip.is-done {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.project-node-status-chip.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.project-node-status-chip.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+}
+
+.project-node-flow-item {
+  padding: 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.project-node-flow-item.is-running {
+  border-color: #bfd9fb;
+  background: #f6faff;
+}
+
+.project-node-flow-item.is-done {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.project-node-flow-item.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+}
+
+.project-node-flow-item.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.project-node-flow-head,
+.project-node-flow-meta,
+.project-mold-row,
+.project-node-progress-inline {
+  display: flex;
+  align-items: center;
+}
+
+.project-node-flow-head {
+  gap: 8px;
+}
+
+.project-node-flow-head i {
+  display: inline-flex;
+  flex: 0 0 20px;
+  justify-content: center;
+  align-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #eaf3ff;
+  color: #2868b6;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.project-node-flow-head strong,
+.project-node-flow-head em,
+.project-node-flow-meta span,
+.project-mold-main strong,
+.project-mold-main span,
+.project-mold-meta em,
+.project-mold-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-node-flow-head strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #163253;
+  font-size: 14px;
+}
+
+.project-node-flow-head em {
+  flex: 0 0 auto;
+  color: #6e86a3;
+  font-style: normal;
+  font-size: 12px;
+}
+
+.project-node-flow-meta {
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 10px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.project-followup-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.project-followup-stat {
+  padding: 10px 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.project-followup-stat span,
+.project-followup-stat strong,
+.project-followup-stat em {
+  display: block;
+}
+
+.project-followup-stat span,
+.project-followup-stat em {
+  color: #6e86a3;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.project-followup-stat strong {
+  margin: 6px 0 4px;
+  color: #163253;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.project-followup-list {
+  display: grid;
+  gap: 8px;
+}
+
+.project-followup-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.project-followup-row:hover {
+  border-color: #9bc4fa;
+  background: #f7fbff;
+}
+
+.project-followup-row strong,
+.project-followup-row span,
+.project-followup-row em {
+  display: block;
+}
+
+.project-followup-row strong,
+.project-followup-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-followup-row strong {
+  color: #163253;
+  font-size: 14px;
+}
+
+.project-followup-row span {
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.project-followup-row em {
+  flex: 0 0 auto;
+  color: #2868b6;
+  font-style: normal;
+  font-size: 12px;
+}
+
+.project-mold-list {
+  display: grid;
+  gap: 8px;
+}
+
+.project-mold-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(140px, 1.28fr) 76px;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.project-mold-row:hover {
+  border-color: #9bc4fa;
+  background: #f7fbff;
+}
+
+.project-mold-main,
+.project-mold-meta {
+  min-width: 0;
+}
+
+.project-mold-main strong {
+  display: block;
+  color: #163253;
+  font-size: 14px;
+}
+
+.project-mold-main span,
+.project-mold-meta span {
+  display: block;
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.project-mold-bar {
+  align-self: center;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf3fb;
+}
+
+.project-mold-bar i {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: inherit;
+  background: #409eff;
+}
+
+.project-mold-bar .status-danger {
+  background: #f56c6c;
+}
+
+.project-mold-bar .status-running {
+  background: #409eff;
+}
+
+.project-mold-bar .status-done {
+  background: #2bb673;
+}
+
+.project-mold-bar .status-pending {
+  background: #cfdced;
+}
+
+.project-mold-meta {
+  text-align: right;
+}
+
+.project-mold-meta em {
+  display: block;
+  color: #163253;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.project-node-table-wrap {
+  overflow: auto;
+}
+
+.project-node-table {
+  width: 100%;
+  min-width: 1100px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.project-node-table th,
+.project-node-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #edf2f8;
+  color: #163253;
+  font-size: 13px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.project-node-table th {
+  color: #6e86a3;
+  font-size: 12px;
+  font-weight: 600;
+  background: #fafcff;
+}
+
+.project-node-table tbody tr:hover {
+  background: #f8fbff;
+}
+
+.project-node-progress-cell {
+  min-width: 160px;
+}
+
+.project-node-progress-inline {
+  gap: 10px;
+}
+
+.project-node-progress-inline :deep(.el-progress) {
+  flex: 1 1 auto;
+}
+
+.project-node-progress-inline span {
+  flex: 0 0 auto;
+  color: #163253;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.project-node-status-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid #dbe5f2;
+  border-radius: 999px;
+  background: #fbfdff;
+  color: #6e86a3;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.project-node-status-tag.is-running {
+  border-color: #bfd9fb;
+  background: #f6faff;
+  color: #2868b6;
+}
+
+.project-node-status-tag.is-done {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+  color: #178a52;
+}
+
+.project-node-status-tag.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+  color: #c94747;
+}
+
+.project-node-status-tag.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+  color: #b46a00;
+}
+
 .summary-info {
   min-width: 0;
 }
@@ -2817,6 +4001,26 @@ button {
 
   .summary-metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .project-hero-grid,
+  .project-middle-grid,
+  .project-followup-grid,
+  .project-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .project-progress-body {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .project-progress-meta {
+    width: 100%;
+  }
+
+  .project-node-status-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .content-grid {
