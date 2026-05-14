@@ -21,11 +21,19 @@ const useTagsViewStore = defineStore(
       },
       addVisitedView(view) {
         if (this.visitedViews.some(v => v.path === view.path)) return
-        this.visitedViews.push(
-          Object.assign({}, view, {
-            title: view.meta.title || 'no-name'
-          })
-        )
+        const nextView = Object.assign({}, view, {
+          title: view.meta.title || 'no-name'
+        })
+        if (nextView.meta && nextView.meta.affix) {
+          const firstNonAffixIndex = this.visitedViews.findIndex(item => !(item.meta && item.meta.affix))
+          if (firstNonAffixIndex === -1) {
+            this.visitedViews.push(nextView)
+          } else {
+            this.visitedViews.splice(firstNonAffixIndex, 0, nextView)
+          }
+          return
+        }
+        this.visitedViews.push(nextView)
       },
       addCachedView(view) {
         if (this.cachedViews.includes(view.name)) return
