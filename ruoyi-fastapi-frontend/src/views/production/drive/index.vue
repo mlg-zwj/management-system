@@ -7,18 +7,26 @@
           <h1>{{ headTitle }}</h1>
           <div v-if="isContractDetail" :class="['contract-date-tag', contractDeliveryDateTone]">{{ contractDeliveryDateText }}</div>
         </div>
-        <p>{{ headSummaryText }}</p>
+        <div v-if="isPartDetail" class="part-head-route">
+          <span>工艺路线：</span>
+          <strong>{{ partDisplayProcessName || '未绑定工艺路线' }}</strong>
+        </div>
+        <p :class="{ 'is-part-summary': isPartDetail }">{{ headSummaryText }}</p>
       </div>
       <div class="drive-head-side">
-        <div v-if="headMetricItems.length" :class="isContractDetail ? 'contract-head-kpis' : 'head-insights'">
+        <div v-if="headMetricItems.length" class="head-insights">
           <article
             v-for="item in headMetricItems"
             :key="item.key"
-            :class="isContractDetail ? 'contract-kpi-card' : ['head-insight', item.tone]"
+            :class="[
+              'head-insight',
+              item.tone,
+              item.action ? 'is-clickable' : ''
+            ]"
+            @click="item.action ? item.action() : undefined"
           >
             <span>{{ item.label }}</span>
-            <strong :class="isContractDetail ? item.tone : ''">{{ item.value }}</strong>
-            <em v-if="isContractDetail">{{ item.desc }}</em>
+            <strong>{{ item.value }}</strong>
             <div v-if="item.subItems?.length" class="head-insight-subitems">
               <span v-for="subItem in item.subItems" :key="subItem.label">{{ subItem.label }} {{ subItem.value }}</span>
             </div>
@@ -27,6 +35,7 @@
         <div class="head-actions">
           <button v-if="isContractDetail && contractDetailAvailable" type="button" @click="goContractDetail">合同详情</button>
           <button v-if="isProjectDetail && projectDetailAvailable" type="button" @click="goProjectDetail">项目详情</button>
+          <button v-if="isPartDetail && partDetailAvailable" type="button" @click="goPartDetail">零件详情</button>
           <button type="button" @click="reload">刷新</button>
           <button type="button" @click="goVisualScreen">返回看板</button>
         </div>
@@ -39,7 +48,7 @@
           <span>追溯结构</span>
           <strong>{{ driveTreeSummary }}</strong>
         </div>
-        <div class="tree-scroll">
+        <div ref="treeScrollRef" class="tree-scroll" @scroll="handleTreeScroll">
           <div v-if="loadingTree" class="empty-state">正在加载级联树...</div>
           <div v-else-if="!treeNodes.length" class="empty-state">暂无合同级联数据</div>
           <div v-else class="tree-list">
@@ -48,6 +57,8 @@
               :key="node.key"
               :node="node"
               :active-key="activeNodeKey"
+              :expanded-keys="expandedTreeKeys"
+              @toggle="handleTreeToggle"
               @select="handleNodeSelect"
             />
           </div>
@@ -55,7 +66,7 @@
       </aside>
 
       <main :class="['drive-detail', { 'is-loading-detail': loadingDetail }]">
-        <div class="drive-detail-head">
+        <div v-if="!isPartDetail" class="drive-detail-head">
           <span>节点详情</span>
           <strong>当前：{{ nodeTypeText }}</strong>
         </div>
@@ -547,6 +558,200 @@
           </section>
         </template>
 
+        <template v-else-if="isPartDetail">
+          <section class="part-flow-band">
+            <div class="panel-title">
+              <span>工单执行流程</span>
+              <strong>{{ partFlowNodes.length }} 步</strong>
+            </div>
+            <div class="part-flow-list">
+              <button
+                v-for="item in partFlowNodes"
+                :key="item.key"
+                type="button"
+                :class="['part-flow-node', `is-${item.status}`]"
+                :title="getPartFlowNodeTitle(item)"
+                @click="handlePartFlowClick(item)"
+              >
+                <i>{{ item.index }}</i>
+                <div>
+                  <strong>{{ item.label }}</strong>
+                  <span>{{ item.desc }}</span>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <section class="part-detail-grid">
+            <article ref="partDemandPanelRef" class="part-demand-panel">
+              <div class="panel-title">
+                <span>物料需求</span>
+                <strong>{{ partMaterialDemandRows.length }} 条</strong>
+              </div>
+              <div v-if="partViewLoading && !partMaterialDemandRows.length" class="empty-state">正在加载物料需求...</div>
+              <div v-else-if="!partMaterialDemandRows.length" class="empty-state">当前零件暂无物料需求数据</div>
+              <div v-else class="part-demand-content">
+                <el-table class="part-demand-table" :data="partMaterialDemandRows" border stripe size="small">
+                  <el-table-column align="center" label="类型" width="76">
+                    <template #default="scope">
+                      <span :class="['part-demand-type', demandTypeClass(scope.row.demandTypeLabel)]">{{ scope.row.demandTypeLabel }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column align="center" label="物料/材质" width="86" show-overflow-tooltip>
+                    <template #default="scope">
+                      <strong class="part-demand-material">{{ scope.row.materialDisplay || '--' }}</strong>
+                      <span class="part-demand-subtext">{{ scope.row.materialCategoryLabel || scope.row.partNo || '--' }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column align="center" label="规格/尺寸" min-width="116" show-overflow-tooltip>
+                    <template #default="scope">
+                      <span>{{ scope.row.sourceType === 'steel_requirement' ? scope.row.dimensionText : scope.row.specificationText }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column align="center" label="数量" width="76">
+                    <template #default="scope">
+                      <span>{{ scope.row.quantityText }} {{ scope.row.unit || '' }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column align="center" label="缺口" width="60">
+                    <template #default="scope">
+                      <span :class="{ 'is-shortage': Number(scope.row.shortageQuantity || 0) > 0 }">{{ scope.row.shortageQuantity ?? '-' }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column align="center" label="采购状态" width="82">
+                    <template #default="scope">
+                      <span>{{ scope.row.purchaseStatus || '-' }}</span>
+                    </template>
+                  </el-table-column>
+                </el-table>
+
+                <div class="part-demand-trace-block">
+                  <div class="part-demand-trace-head">
+                    <span>采购流转消息</span>
+                    <strong>{{ partMaterialDemandTraceRows.length }} 条</strong>
+                  </div>
+                  <div class="part-demand-trace-list">
+                    <article
+                      v-for="item in partMaterialDemandTraceRows"
+                      :key="item.rowKey"
+                      class="part-demand-trace-card"
+                    >
+                      <div class="part-demand-trace-card-head">
+                        <div class="part-demand-trace-card-summary">
+                          <strong>{{ item.materialDisplay || '--' }}</strong>
+                          <span>{{ partTraceBoardTypeLabel(item) }}</span>
+                          <span>{{ item.sourceType === 'steel_requirement' ? item.dimensionText : item.specificationText }}</span>
+                          <span>{{ item.quantityText || '--' }}</span>
+                          <em>{{ item.unit || '--' }}</em>
+                        </div>
+                      </div>
+                      <div class="part-demand-trace-timeline">
+                        <div
+                          v-for="trace in item.traceItems"
+                          :key="trace.key"
+                          class="part-demand-trace-item"
+                        >
+                          <i></i>
+                          <div>
+                            <strong>{{ trace.label }}</strong>
+                            <span>{{ trace.time }}</span>
+                            <p>{{ trace.message }}</p>
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article ref="partBroadcastPanelRef" class="part-broadcast-panel" :style="partBroadcastPanelStyle">
+              <div class="panel-title">
+                <span>生产实时播报</span>
+                <strong>{{ partBroadcastSourceItems.length }} 条</strong>
+              </div>
+              <div
+                ref="partBroadcastViewportRef"
+                class="part-broadcast-viewport"
+                @mouseenter="handlePartBroadcastMouseEnter"
+                @mouseleave="handlePartBroadcastMouseLeave"
+                @wheel="handlePartBroadcastWheel"
+              >
+                <div ref="partBroadcastListRef" class="part-broadcast-list" :style="partBroadcastStyle">
+                  <article v-for="item in partBroadcastItems" :key="item.renderKey" class="part-broadcast-item">
+                    <i class="part-broadcast-dot" :style="{ background: item.color }"></i>
+                    <span class="part-broadcast-time">{{ item.time }}</span>
+                    <div class="part-broadcast-line">
+                      <strong>{{ item.operator }}</strong>
+                      <span>{{ item.action }} {{ item.text }}</span>
+                    </div>
+                    <span class="part-broadcast-meta">{{ item.meta }}</span>
+                  </article>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <section class="part-content-grid">
+            <article class="part-work-order-panel">
+              <div class="panel-title">
+                <span>工单列表</span>
+                <strong>{{ workOrders.length }} 条</strong>
+              </div>
+              <div class="part-work-order-table">
+                <div class="table-head">
+                  <span>工单</span>
+                  <span>工序</span>
+                  <span>状态</span>
+                  <span>进度</span>
+                </div>
+                <button
+                  v-for="item in workOrders"
+                  :key="item.id"
+                  type="button"
+                  class="table-row"
+                  @click="goWorkOrder(item)"
+                >
+                  <span>{{ item.orderNo }}</span>
+                  <span>{{ item.operationName || '--' }}</span>
+                  <span>{{ item.statusLabel }}</span>
+                  <span>{{ item.progress || 0 }}%</span>
+                </button>
+                <div v-if="!workOrders.length" class="empty-state">当前零件暂无工单</div>
+              </div>
+            </article>
+
+            <article class="part-execution-panel">
+              <div class="panel-title">
+                <span>报工 / 质检 / 异常</span>
+                <strong>{{ executionRecordItems.length }} 条记录</strong>
+              </div>
+              <div v-if="executionCardItems.length" class="execution-card-grid part-execution-cards">
+                <button
+                  v-for="item in partExecutionCards"
+                  :key="item.key"
+                  type="button"
+                  :class="['execution-card', `is-${item.statusType || 'info'}`, { 'is-clickable': !!item.action }]"
+                  @click="item.action ? goAction(item.action) : undefined"
+                >
+                  <div class="execution-card-head">
+                    <span>{{ item.title }}</span>
+                    <strong>{{ item.statusLabel }}</strong>
+                  </div>
+                  <p class="execution-card-summary">{{ item.summary }}</p>
+                  <div v-if="item.metrics?.length" class="execution-card-metrics">
+                    <div v-for="metric in item.metrics" :key="`${item.key}-${metric.label}`">
+                      <strong>{{ metric.value }}</strong>
+                      <span>{{ metric.label }}</span>
+                    </div>
+                  </div>
+                </button>
+              </div>
+              <div v-else class="empty-state">当前零件暂无执行摘要</div>
+            </article>
+          </section>
+        </template>
+
         <template v-else>
         <section class="detail-summary">
           <div class="summary-info">
@@ -719,26 +924,6 @@
               </button>
             </div>
             <div v-else class="empty-state">当前节点还没有执行联动数据</div>
-
-            <div class="panel-title execution-records-title">
-              <span>最新记录</span>
-              <strong>{{ executionRecordItems.length }} 条</strong>
-            </div>
-            <div v-if="executionRecordItems.length" class="execution-record-list">
-              <div
-                v-for="item in executionRecordItems"
-                :key="`${item.type}-${item.title}-${item.time}`"
-                :class="['execution-record-item', `is-${item.statusType || 'info'}`]"
-              >
-                <div class="execution-record-head">
-                  <span>{{ item.label }}</span>
-                  <em>{{ formatRecordTime(item.time) }}</em>
-                </div>
-                <strong>{{ item.title }}</strong>
-                <p>{{ item.summary }}</p>
-              </div>
-            </div>
-            <div v-else class="empty-state">当前节点还没有执行记录</div>
           </article>
           <article class="children-panel">
             <div class="panel-title">
@@ -819,11 +1004,15 @@
 </template>
 
 <script setup>
-import { computed, defineComponent, h, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
+import { computed, defineComponent, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getProductionDriveCascadeTree, getProductionDriveNodeDetail } from '@/api/production/drive'
 import { getProject, getProjectDesignChanges, getProjectDelayAgreements } from '@/api/system/project'
 import { getNodesByProjectId, getProjectProgress } from '@/api/system/projectNode'
+import { getPart, getPartProcessOperations, listMaterialRequirementByPart } from '@/api/system/part'
+import { listBom } from '@/api/system/bom'
+import { mergeMaterialDemandRows } from '@/utils/materialDemand'
 
 const router = useRouter()
 const loadingTree = ref(false)
@@ -831,38 +1020,70 @@ const loadingDetail = ref(false)
 const treeNodes = ref([])
 const activeNode = ref(null)
 const detail = ref({})
+const treeScrollRef = ref()
+const expandedTreeKeys = ref(new Set())
+const partDemandPanelRef = ref()
+const partBroadcastPanelRef = ref()
+const partBroadcastViewportRef = ref()
+const partBroadcastListRef = ref()
 const detailCache = new Map()
 const projectView = ref(createEmptyProjectView())
 const projectViewLoading = ref(false)
 const projectViewCache = new Map()
+const partView = ref(createEmptyPartView())
+const partViewLoading = ref(false)
+const partViewCache = new Map()
 let detailRequestSeq = 0
 let projectRequestSeq = 0
+let partRequestSeq = 0
+let treeScrollSaveTimer = null
+let partBroadcastTimer = null
+let partBroadcastResetTimer = null
+let partBroadcastResumeTimer = null
+let partDemandPanelResizeObserver = null
+const DRIVE_MEMORY_KEY = 'productionDrive:state:v1'
+const PART_BROADCAST_STEPS = [
+  { key: 'purchase_request', label: '发起采购申请', operator: '采购专员', color: '#e6a23c', offsetHours: 0 },
+  { key: 'purchase_order', label: '转采购订单', operator: '采购跟单', color: '#409eff', offsetHours: 2 },
+  { key: 'accepted', label: '被接单', operator: '供应商', color: '#67c23a', offsetHours: 6 },
+  { key: 'delivery_notice', label: '收到发货单', operator: '采购跟单', color: '#409eff', offsetHours: 10 },
+  { key: 'inbound', label: '入库', operator: '仓库专员', color: '#67c23a', offsetHours: 18 },
+  { key: 'allocation', label: '分配', operator: '计划员', color: '#409eff', offsetHours: 24 },
+  { key: 'work_order', label: '下工单', operator: '计划员', color: '#409eff', offsetHours: 30 },
+  { key: 'issue', label: '领料', operator: '仓库专员', color: '#67c23a', offsetHours: 36 },
+  { key: 'report', label: '报工', operator: '操作员', color: '#409eff', offsetHours: 44 },
+  { key: 'complete', label: '完工', operator: '班组长', color: '#67c23a', offsetHours: 50 },
+  { key: 'quality', label: '质检', operator: '质检员', color: '#67c23a', offsetHours: 56 },
+  { key: 'return', label: '退料', operator: '仓库专员', color: '#909399', offsetHours: 60 },
+  { key: 'supplement', label: '补料', operator: '仓库专员', color: '#e6a23c', offsetHours: 64 },
+  { key: 'archive', label: '归档', operator: '系统', color: '#909399', offsetHours: 72 }
+]
 
 const DriveTreeNode = defineComponent({
   name: 'DriveTreeNode',
   props: {
     node: { type: Object, required: true },
-    activeKey: { type: String, default: '' }
+    activeKey: { type: String, default: '' },
+    expandedKeys: { type: Object, required: true }
   },
-  emits: ['select'],
+  emits: ['select', 'toggle'],
   setup(props, { emit }) {
-    const expanded = ref(false)
-
     const renderNode = () => {
       const node = props.node
       const children = node.children || []
       const hasChildren = children.length > 0
       const active = props.activeKey === node.key
+      const expanded = props.expandedKeys.has(node.key)
       const statusClass = getTreeNodeStatus(node)
       const toggleNode = (event) => {
         event.stopPropagation()
         if (hasChildren) {
-          expanded.value = !expanded.value
+          emit('toggle', node)
         }
       }
       const handleSelect = () => {
         if (hasChildren) {
-          expanded.value = true
+          emit('toggle', node, true)
         }
         emit('select', node)
       }
@@ -877,7 +1098,7 @@ const DriveTreeNode = defineComponent({
           h(
             'span',
             {
-              class: ['node-toggle', hasChildren ? '' : 'is-placeholder', expanded.value ? 'is-open' : ''],
+              class: ['node-toggle', hasChildren ? '' : 'is-placeholder', expanded ? 'is-open' : ''],
               onClick: toggleNode
             },
             hasChildren ? '›' : ''
@@ -895,7 +1116,7 @@ const DriveTreeNode = defineComponent({
       )
       return h('div', { class: ['tree-item', hasChildren ? 'tree-branch' : 'tree-leaf'] }, [
         button,
-        hasChildren && expanded.value
+        hasChildren && expanded
           ? h(
               'div',
               { class: 'tree-children' },
@@ -904,6 +1125,8 @@ const DriveTreeNode = defineComponent({
                   key: child.key,
                   node: child,
                   activeKey: props.activeKey,
+                  expandedKeys: props.expandedKeys,
+                  onToggle: (value, forceExpanded) => emit('toggle', value, forceExpanded),
                   onSelect: (value) => emit('select', value)
                 })
               )
@@ -1011,6 +1234,13 @@ function formatQuantity(value) {
   return Number.isInteger(numberValue) ? String(numberValue) : String(Number(numberValue.toFixed(3)))
 }
 
+function formatHours(value) {
+  if (value === undefined || value === null || value === '') return '-'
+  const numberValue = Number(value)
+  if (!Number.isFinite(numberValue)) return '-'
+  return numberValue.toFixed(2)
+}
+
 function createEmptyProjectView() {
   return {
     project: {},
@@ -1018,6 +1248,15 @@ function createEmptyProjectView() {
     progress: { totalNodes: 0, completedNodes: 0, progress: 0 },
     designChanges: [],
     delayAgreements: []
+  }
+}
+
+function createEmptyPartView() {
+  return {
+    part: {},
+    operations: [],
+    bomRows: [],
+    requirementRows: []
   }
 }
 
@@ -1214,6 +1453,18 @@ function moldBlockingReason(item = {}) {
   return ''
 }
 
+function partSummaryStatusLabel(item = {}) {
+  return item.statusType === 'danger'
+    ? '异常'
+    : item.statusType === 'warning'
+      ? '待关注'
+      : item.statusType === 'primary'
+        ? '进行中'
+        : item.statusType === 'success'
+          ? '正常'
+          : '待确认'
+}
+
 const activeNodeKey = computed(() => activeNode.value?.key || '')
 const summary = computed(() => detail.value.summary || {})
 const nodeInfo = computed(() => detail.value.nodeInfo || {})
@@ -1232,6 +1483,7 @@ const maxRiskCount = computed(() => Math.max(...riskSummaryItems.value.map((item
 const isContractDetail = computed(() => detail.value.nodeType === 'contract')
 const isProjectDetail = computed(() => detail.value.nodeType === 'project')
 const isMoldDetail = computed(() => detail.value.nodeType === 'mold')
+const isPartDetail = computed(() => detail.value.nodeType === 'part')
 const contractProjectItems = computed(() =>
   children.value.filter((item) => item.type === 'project' || detail.value.nodeType === 'contract')
 )
@@ -1240,6 +1492,69 @@ const projectProgressSummary = computed(() => projectView.value.progress || { to
 const projectBaseInfo = computed(() => projectView.value.project || {})
 const projectDesignChanges = computed(() => projectView.value.designChanges || [])
 const projectDelayAgreements = computed(() => projectView.value.delayAgreements || [])
+const partDetailId = computed(() => {
+  const rawId = nodeInfo.value.id || activeNode.value?.id
+  const normalized = Number(rawId)
+  return Number.isFinite(normalized) && normalized > 0 ? normalized : ''
+})
+const partDetailAvailable = computed(() => Boolean(partDetailId.value))
+const partOperationRows = computed(() => partView.value.operations || [])
+const partMaterialDemandRows = computed(() =>
+  mergeMaterialDemandRows({
+    bomRows: partView.value.bomRows || [],
+    requirementRows: partView.value.requirementRows || [],
+    options: {
+      partId: partDetailId.value,
+      partNo: nodeInfo.value.no,
+      partName: nodeInfo.value.name,
+      moldNo: nodeInfo.value.moldNo
+    }
+  })
+)
+const partMaterialDemandTraceRows = computed(() =>
+  partMaterialDemandRows.value.map((row, index) => ({
+    ...row,
+    traceItems: createMockDemandTraceItems(row, index)
+  }))
+)
+const partBroadcastSourceItems = ref([
+  { key: 'empty', time: '--', operator: '系统', action: '暂无播报', text: '当前零件', meta: '--', color: '#409eff' }
+])
+const partBroadcastItems = ref([
+  { key: 'empty', renderKey: 'empty-0', time: '--', operator: '系统', action: '暂无播报', text: '当前零件', meta: '--', color: '#409eff' }
+])
+const partBroadcastOffset = ref(0)
+const partBroadcastTransition = ref(false)
+const partBroadcastPanelHeight = ref('')
+const partBroadcastPaused = ref(false)
+const partBroadcastManualOffset = ref(0)
+const partBroadcastStyle = computed(() => ({
+  transform: `translateY(-${partBroadcastOffset.value}px)`,
+  transition: partBroadcastTransition.value ? 'transform 420ms ease' : 'none'
+}))
+const partBroadcastPanelStyle = computed(() => (partBroadcastPanelHeight.value ? { height: partBroadcastPanelHeight.value } : {}))
+const partBroadcastSeedKey = computed(() =>
+  JSON.stringify({
+    nodeType: detail.value.nodeType,
+    nodeKey: activeNodeKey.value,
+    demandRows: partMaterialDemandRows.value.map((row) => `${row.rowKey}|${row.materialDisplay}|${row.quantityText}|${row.unit}`),
+    workOrders: workOrders.value.map((item) => `${item.id || ''}|${item.orderNo || ''}|${item.statusLabel || ''}`),
+    records: executionRecordItems.value.map((item) => `${item.type || ''}|${item.time || ''}|${item.title || ''}`)
+  })
+)
+const partDisplayProcessName = computed(() =>
+  normalizeDisplayProcessName(
+    partView.value.part?.processRoute ??
+      partView.value.part?.processName ??
+      partView.value.part?.process_name ??
+      nodeInfo.value.processName ??
+      nodeInfo.value.process_name ??
+      nodeInfo.value.processRoute
+  )
+)
+const partProcessSummary = computed(() =>
+  partDisplayProcessName.value ? `已关联 ${partOperationRows.value.length} 道工序` : '未绑定'
+)
 const projectMoldItems = computed(() => children.value.filter((item) => item.type === 'mold'))
 const overdueProjectNodeCount = computed(() => projectNodeRows.value.filter((item) => isProjectNodeOverdue(item)).length)
 const projectBlockedNodeCount = computed(() =>
@@ -1459,6 +1774,91 @@ const moldConclusionMetrics = computed(() => [
     tone: moldDownstreamCards.value.some((item) => ['danger', 'warning'].includes(item.statusType)) ? 'warning' : 'success'
   }
 ])
+const partConclusion = computed(() => {
+  if (!isPartDetail.value) return { statusLabel: '未选择零件', statusType: 'info', summary: '' }
+  const gate = partGatePass.value
+  const blockText = partGateBlockReasons.value.join('、')
+  const parts = []
+  if (gate) {
+    parts.push('当前零件具备下工单条件')
+  } else {
+    parts.push(`当前零件暂不具备下工单条件${blockText ? `，原因：${blockText}` : ''}`)
+  }
+  if (nodeInfo.value.ncProgramStatus) {
+    parts.push(`NC：${formatNcReadinessText(nodeInfo.value) || '未确认'}`)
+  }
+  if (nodeInfo.value.materialStatus) {
+    parts.push(`物料：${formatMaterialReadinessText(nodeInfo.value, 'part') || '未确认'}`)
+  }
+  parts.push(`工单 ${summary.value.workOrderCount || 0} 条，完成 ${summary.value.completedCount || 0} 条`)
+  return {
+    statusLabel: gate ? '可下工单' : partGateStatusLabel.value,
+    statusType: gate ? 'success' : 'warning',
+    summary: `${parts.join('，')}。`
+  }
+})
+const partGateBlockReasons = computed(() => {
+  const reasons = []
+  if (Number(nodeInfo.value.bomCount || 0) <= 0) reasons.push('BOM未配置')
+  if (!['ready', 'not_required'].includes(nodeInfo.value.ncProgramStatus)) reasons.push('NC待补齐')
+  if (nodeInfo.value.materialStatus !== 'ready') reasons.push('物料待补齐')
+  if (Number(nodeInfo.value.remainingQuantity || 0) <= 0) {
+    reasons.push(Number(summary.value.workOrderCount || 0) > 0 ? '已无剩余可下数量' : '可下数量为0')
+  }
+  return reasons
+})
+const partGateStatusLabel = computed(() => {
+  if (!partGateBlockReasons.value.length) return '待确认'
+  return partGateBlockReasons.value[0]
+})
+const partGatePass = computed(() =>
+  Number(nodeInfo.value.bomCount || 0) > 0 &&
+  ['ready', 'not_required'].includes(nodeInfo.value.ncProgramStatus) &&
+  nodeInfo.value.materialStatus === 'ready' &&
+  Number(nodeInfo.value.remainingQuantity || 0) > 0
+)
+const partFlowNodes = computed(() => {
+  const workOrderTotal = Number(summary.value.workOrderCount || 0)
+  const inProgress = Number(summary.value.inProgressCount || 0)
+  const completed = Number(summary.value.completedCount || 0)
+  const pendingSchedule = Number(summary.value.pendingScheduleCount || 0)
+  const pendingQuality = Number(summary.value.pendingQualityCount || 0)
+  const abnormal = Number(summary.value.abnormalCount || 0)
+  const scheduleDesc = workOrderTotal <= 0 ? '待生成工单' : pendingSchedule > 0 ? `待排产 ${pendingSchedule} 单` : '已排产'
+  const scheduleStatus = workOrderTotal <= 0 ? 'pending' : pendingSchedule > 0 ? 'warning' : 'done'
+  return [
+    { index: 1, key: 'generate', label: '生成', desc: '生成工单', status: workOrderTotal > 0 ? 'done' : 'pending' },
+    { index: 2, key: 'schedule', label: '排产', desc: scheduleDesc, status: scheduleStatus },
+    { index: 3, key: 'pick', label: '领料', desc: executionDetail.value.materialIssue?.statusLabel || '领料状态', status: executionDetail.value.materialIssue?.statusType || 'info' },
+    { index: 4, key: 'start', label: '开工', desc: inProgress > 0 ? `进行中 ${inProgress} 单` : '等待开工', status: inProgress > 0 ? 'running' : 'pending' },
+    { index: 5, key: 'report', label: '报工', desc: executionDetail.value.reporting?.statusLabel || '报工状态', status: executionDetail.value.reporting?.statusType || 'info' },
+    { index: 6, key: 'quality', label: '质检', desc: pendingQuality > 0 ? `待质检 ${pendingQuality} 单` : '质量放行中', status: pendingQuality > 0 ? 'warning' : completed > 0 ? 'done' : 'info' },
+    { index: 7, key: 'complete', label: '完工', desc: abnormal > 0 ? `异常 ${abnormal} 单` : '已闭环', status: completed > 0 && abnormal === 0 ? 'done' : abnormal > 0 ? 'danger' : 'pending' }
+  ]
+})
+const partConclusionTags = computed(() => [
+  {
+    key: 'nc',
+    label: 'NC状态',
+    value: formatNcReadinessText(nodeInfo.value) || '--',
+    status: ncBadgeStatus(nodeInfo.value.ncProgramStatus || '')
+  },
+  {
+    key: 'material',
+    label: '物料状态',
+    value: formatMaterialReadinessText(nodeInfo.value, 'part') || '--',
+    status: materialBadgeStatus(nodeInfo.value, 'part')
+  },
+  {
+    key: 'work',
+    label: '工单状态',
+    value: `${summary.value.workOrderCount || 0} 条`,
+    status: summary.value.workOrderCount > 0 ? 'ready' : 'unknown'
+  }
+])
+const partExecutionCards = computed(() =>
+  executionCardItems.value.filter((item) => ['materialIssue', 'reporting', 'procedure', 'abnormal', 'outsource', 'deliveryRisk', 'downstreamImpact'].includes(item.key))
+)
 const contractRiskProjectCount = computed(() =>
   contractProjectItems.value.filter((item) => Number(item.abnormalCount || 0) > 0).length
 )
@@ -1592,6 +1992,7 @@ const headSummaryText = computed(() => {
   if (isContractDetail.value) return contractConclusionText.value
   if (isProjectDetail.value) return projectConclusionText.value
   if (isMoldDetail.value) return moldGateConclusion.value.summary
+  if (isPartDetail.value) return partConclusion.value.summary
   const parts = [`当前${nodeTypeText.value}`]
   parts.push(`${summary.value.workOrderCount || 0} 个工单`)
   parts.push(`已完成 ${summary.value.completedCount || 0} 个`)
@@ -1670,6 +2071,34 @@ const headMetricItems = computed(() => {
         value: statusItems.value.length ? `${statusItems.value.length} 类` : '暂无',
         tone: Number(summary.value.abnormalCount || 0) > 0 ? 'red' : 'blue',
         subItems: statusItems.value.map((item) => ({ label: item.label, value: item.count })).slice(0, 4)
+      }
+    ]
+  }
+  if (isPartDetail.value) {
+    return [
+      {
+        key: 'gate',
+        label: '下单判断',
+        value: partConclusion.value.statusLabel,
+        tone: partConclusion.value.statusType === 'success' ? 'green' : 'amber'
+      },
+      {
+        key: 'nc',
+        label: 'NC',
+        value: formatNcReadinessText(nodeInfo.value) || '--',
+        tone: ['ready', 'not_required'].includes(nodeInfo.value.ncProgramStatus) ? 'green' : 'amber'
+      },
+      {
+        key: 'material',
+        label: '物料',
+        value: formatMaterialReadinessText(nodeInfo.value, 'part') || '--',
+        tone: nodeInfo.value.materialStatus === 'ready' ? 'green' : 'amber'
+      },
+      {
+        key: 'workOrder',
+        label: '工单',
+        value: summary.value.workOrderCount || 0,
+        tone: summary.value.workOrderCount > 0 ? 'blue' : 'amber'
       }
     ]
   }
@@ -1784,6 +2213,20 @@ function parseMissingNameList(value) {
     .filter(Boolean)
 }
 
+function rowsOf(response) {
+  const data = responseData(response)
+  if (Array.isArray(response?.rows)) return response.rows
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.rows)) return data.rows
+  return []
+}
+
+function num(value) {
+  if (value === undefined || value === null || value === '') return undefined
+  const next = Number(value)
+  return Number.isFinite(next) ? next : undefined
+}
+
 function cleanupReadinessText(value) {
   return String(value || '')
     .replace(/^缺少NC程序[:：]?/i, '')
@@ -1864,6 +2307,374 @@ function materialBadgeStatus(info = {}, nodeType = '') {
 
 function partReadinessStatusLabel(status) {
   return status === 'ready' ? '齐套' : status === 'shortage' ? '未齐套' : ''
+}
+
+const requirementCodeOptions = ['A', 'B', 'C', 'D', 'E', 'F']
+
+function normalizeDisplayProcessName(value) {
+  if (!value) return ''
+  const text = String(value).trim()
+  if (text.startsWith('报价导入工艺-')) {
+    return text.replace(/^报价导入工艺-/, '')
+  }
+  if (text.startsWith('报价导入工艺')) {
+    return text.replace(/^报价导入工艺/, '').replace(/^-/, '')
+  }
+  return text
+}
+
+function normalizeRequirementCode(value) {
+  if (value === undefined || value === null || value === '') return undefined
+  const text = String(value).trim().toUpperCase()
+  return text || undefined
+}
+
+function normalizeRequirementCodes(value) {
+  const source = Array.isArray(value) ? value : [value]
+  return Array.from(
+    new Set(
+      source
+        .map((item) => normalizeRequirementCode(item))
+        .filter((item) => requirementCodeOptions.includes(item))
+    )
+  )
+}
+
+function normalizeProgramName(value) {
+  if (value === undefined || value === null) return undefined
+  const text = String(value).trim()
+  return text || undefined
+}
+
+function normalizeProgramNameList(value) {
+  const source = Array.isArray(value) ? value : [value]
+  return Array.from(new Set(source.map((item) => normalizeProgramName(item)).filter(Boolean)))
+}
+
+function normalizeFaceRow(face = {}, index = 0) {
+  const faceCode = normalizeRequirementCode(face.faceCode ?? face.face_code)
+  return {
+    id: num(face.id),
+    processOperationId: num(face.processOperationId ?? face.process_operation_id),
+    faceCode,
+    faceName: face.faceName ?? face.face_name ?? (faceCode ? `${faceCode}面` : '-'),
+    sequence: num(face.sequence) ?? index + 1,
+    planHours: num(face.planHours ?? face.plan_hours),
+    reserveHours: num(face.reserveHours ?? face.reserve_hours),
+    requiresProgramSheet: num(face.requiresProgramSheet ?? face.requires_program_sheet) ?? 0,
+    programRequirementCode: normalizeRequirementCode(face.programRequirementCode ?? face.program_requirement_code) ?? faceCode,
+    remark: face.remark
+  }
+}
+
+function getFaceRows(row = {}) {
+  const faces = Array.isArray(row.faces) ? row.faces : []
+  return faces.map((item, index) => normalizeFaceRow(item, index))
+}
+
+function resolveFaceDetailMode(row = {}) {
+  if (Number(row.requiresFaceDetail ?? row.requires_face_detail ?? 0) === 1) return 'required'
+  if (Number(row.supportsFaceDetail ?? row.supports_face_detail ?? 0) === 1) return 'optional'
+  return 'none'
+}
+
+function formatOperationFaceSummary(row = {}) {
+  const faces = getFaceRows(row)
+  if (faces.length) {
+    return faces.map((item) => item.faceName || item.faceCode).filter(Boolean).join(' / ')
+  }
+  const mode = resolveFaceDetailMode(row)
+  if (mode === 'required') return '待配置'
+  if (mode === 'optional') return '可拆面'
+  return '不拆面'
+}
+
+function getConfiguredRequirementCodesForOperation(row = {}) {
+  const faceCodes = getFaceRows(row)
+    .filter((item) => Number(item.requiresProgramSheet || 0) === 1)
+    .map((item) => item.programRequirementCode ?? item.faceCode)
+  return normalizeRequirementCodes(faceCodes)
+}
+
+function getMatchedRequirementCodesForOperation(row = {}) {
+  return normalizeRequirementCodes(row.matchedRequirementCodes ?? row.matched_requirement_codes)
+}
+
+function getMissingRequirementCodesForOperation(row = {}) {
+  const explicitCodes = normalizeRequirementCodes(row.missingRequirementCodes ?? row.missing_requirement_codes)
+  if (explicitCodes.length) return explicitCodes
+  const matchedCodes = getMatchedRequirementCodesForOperation(row)
+  if (matchedCodes.length) {
+    const requiredCodes = getConfiguredRequirementCodesForOperation(row)
+    return requiredCodes.filter((code) => !matchedCodes.includes(code))
+  }
+  return getConfiguredRequirementCodesForOperation(row)
+}
+
+function getMissingProgramNamesForOperation(row = {}) {
+  return normalizeProgramNameList(row.missingProgramNames ?? row.missing_program_names)
+}
+
+function getProgramSheetType(row = {}) {
+  return row.programSheetType ?? row.program_sheet_type ?? 'nc_program'
+}
+
+function getProgramSheetLabel(row = {}) {
+  const mapping = {
+    nc_program: 'NC程序单',
+    edm_program: '放电程序单',
+    wire_program: '线切程序单',
+    operation_sheet: '工序单'
+  }
+  return mapping[getProgramSheetType(row)] || '程序单'
+}
+
+function getProgramValidationLabel(row = {}) {
+  if (Number(row.requiresProgramSheet || row.requires_program_sheet || 0) !== 1) return '不适用'
+  const label = getProgramSheetLabel(row)
+  const checkMode = row.programCheckMode ?? row.program_check_mode
+  if (checkMode === 'by_operation_type') return `待上传${label}`
+  if (getMissingProgramNamesForOperation(row).length || getMissingRequirementCodesForOperation(row).length) {
+    return '缺NC程序'
+  }
+  const matchedCodes = getMatchedRequirementCodesForOperation(row)
+  if (matchedCodes.length) return `已匹配${label}(${matchedCodes.join(',')})`
+  return '待配置需求'
+}
+
+function getProgramValidationTone(row = {}) {
+  if (Number(row.requiresProgramSheet || row.requires_program_sheet || 0) !== 1) return 'info'
+  if ((row.programCheckMode ?? row.program_check_mode) === 'by_operation_type') return 'warning'
+  if (getMissingRequirementCodesForOperation(row).length || getMissingProgramNamesForOperation(row).length) return 'danger'
+  return getMatchedRequirementCodesForOperation(row).length ? 'success' : 'warning'
+}
+
+function partOperationKey(row = {}) {
+  return row.processOperationId ?? row.process_operation_id ?? row.operationId ?? row.operation_id ?? row.sequence ?? row.operationNo
+}
+
+function createMockDemandTraceItems(row = {}, index = 0) {
+  const day = String(8 + index).padStart(2, '0')
+  const nextDay = String(9 + index).padStart(2, '0')
+  const thirdDay = String(11 + index).padStart(2, '0')
+  const fourthDay = String(12 + index).padStart(2, '0')
+  const materialName = row.materialDisplay || row.materialName || '该物料'
+  const quantityText = `${row.quantityText || '-'} ${row.unit || ''}`.trim()
+  return [
+    {
+      key: 'purchase',
+      label: '发起采购',
+      time: `2026-05-${day} 09:20`,
+      message: `已提交 ${materialName} 采购申请，申请数量 ${quantityText}`
+    },
+    {
+      key: 'delivery',
+      label: '安排发货',
+      time: `2026-05-${nextDay} 14:35`,
+      message: '供应商已确认交期，当前按计划发货'
+    },
+    {
+      key: 'inbound',
+      label: '到货入库',
+      time: `2026-05-${thirdDay} 10:10`,
+      message: '到货后完成收货检验并登记入库'
+    },
+    {
+      key: 'allocation',
+      label: '库存分配',
+      time: `2026-05-${fourthDay} 16:40`,
+      message: '已向当前零件分配可用库存，状态按假数据展示'
+    }
+  ]
+}
+
+function formatBroadcastTime(value) {
+  if (!value) return '--'
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return '--'
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const hour = String(date.getHours()).padStart(2, '0')
+  const minute = String(date.getMinutes()).padStart(2, '0')
+  return `${month}-${day} ${hour}:${minute}`
+}
+
+function resolvePartBroadcastBaseTime(row = {}, index = 0) {
+  const target = parseDateValue(row.createdAt || row.expectedDate)
+  if (target) return new Date(target.getTime() - 2 * 3600000)
+  return new Date(Date.now() - (index + 2) * 86400000)
+}
+
+function buildPartBroadcastText(row = {}) {
+  const partNo = nodeInfo.value.no || row.partNo || '--'
+  const material = row.materialDisplay || row.materialName || row.materialCategoryLabel || '当前物料'
+  return `${partNo} / ${material}`
+}
+
+function buildPartBroadcastMeta(step = {}, row = {}) {
+  const orderNo = workOrders.value[0]?.orderNo || '--'
+  if (['work_order', 'issue', 'report', 'complete', 'quality', 'return', 'supplement', 'archive'].includes(step.key)) {
+    return orderNo
+  }
+  return `${row.quantityText || '-'} ${row.unit || ''}`.trim() || '--'
+}
+
+function buildPartBroadcastSourceItems() {
+  const rows = partMaterialDemandRows.value.length ? partMaterialDemandRows.value.slice(0, 2) : [{}]
+  const items = rows.flatMap((row, rowIndex) => {
+    const baseTime = resolvePartBroadcastBaseTime(row, rowIndex)
+    const text = buildPartBroadcastText(row)
+    return PART_BROADCAST_STEPS.map((step, stepIndex) => {
+      const time = new Date(baseTime.getTime() + (step.offsetHours + rowIndex * 6 + stepIndex * 0.2) * 3600000)
+      return {
+        key: `${row.rowKey || nodeInfo.value.no || 'part'}-${step.key}-${rowIndex}`,
+        sortTime: time.getTime(),
+        time: formatBroadcastTime(time),
+        operator: step.operator,
+        action: step.label,
+        text,
+        meta: buildPartBroadcastMeta(step, row),
+        color: step.color
+      }
+    })
+  })
+  return items
+    .sort((left, right) => right.sortTime - left.sortTime)
+    .slice(0, 28)
+}
+
+function circularPartBroadcastItems() {
+  const items = partBroadcastSourceItems.value
+  return items.map((item, index) => ({
+    ...item,
+    renderKey: `${item.key}-${index}`
+  }))
+}
+
+async function refreshPartBroadcast() {
+  const sourceItems = buildPartBroadcastSourceItems()
+  partBroadcastSourceItems.value = sourceItems.length
+    ? sourceItems
+    : [{ key: 'empty', time: '--', operator: '系统', action: '暂无播报', text: '当前零件', meta: '--', color: '#409eff' }]
+  partBroadcastItems.value = circularPartBroadcastItems()
+  partBroadcastTransition.value = false
+  partBroadcastOffset.value = 0
+  partBroadcastManualOffset.value = 0
+  if (partBroadcastViewportRef.value) {
+    partBroadcastViewportRef.value.scrollTop = 0
+  }
+  await nextTick()
+  syncPartBroadcastPanelHeight()
+  restartPartBroadcast()
+}
+
+function restartPartBroadcast() {
+  stopPartBroadcast()
+}
+
+function rollPartBroadcastOnce() {
+  if (partBroadcastPaused.value || partBroadcastTransition.value || partBroadcastSourceItems.value.length <= 1) return
+  const list = partBroadcastListRef.value
+  const firstItem = list?.firstElementChild
+  if (!list || !firstItem) return
+  const styles = window.getComputedStyle(list)
+  const gap = parseFloat(styles.rowGap || styles.gap || '0') || 0
+  partBroadcastTransition.value = true
+  partBroadcastOffset.value = firstItem.getBoundingClientRect().height + gap
+  partBroadcastResetTimer = window.setTimeout(() => {
+    const [first, ...rest] = partBroadcastSourceItems.value
+    partBroadcastSourceItems.value = [...rest, first]
+    partBroadcastItems.value = circularPartBroadcastItems()
+    partBroadcastTransition.value = false
+    partBroadcastOffset.value = 0
+  }, 460)
+}
+
+function stopPartBroadcast() {
+  if (partBroadcastTimer) {
+    window.clearInterval(partBroadcastTimer)
+    partBroadcastTimer = null
+  }
+  if (partBroadcastResetTimer) {
+    window.clearTimeout(partBroadcastResetTimer)
+    partBroadcastResetTimer = null
+  }
+  if (partBroadcastResumeTimer) {
+    window.clearTimeout(partBroadcastResumeTimer)
+    partBroadcastResumeTimer = null
+  }
+  partBroadcastTransition.value = false
+  partBroadcastOffset.value = 0
+}
+
+function pausePartBroadcast() {
+  partBroadcastPaused.value = true
+  stopPartBroadcast()
+}
+
+function resumePartBroadcast(delay = 0) {
+  if (partBroadcastResumeTimer) {
+    window.clearTimeout(partBroadcastResumeTimer)
+    partBroadcastResumeTimer = null
+  }
+  partBroadcastResumeTimer = window.setTimeout(() => {
+    partBroadcastPaused.value = false
+    partBroadcastResumeTimer = null
+    restartPartBroadcast()
+  }, Math.max(0, delay))
+}
+
+function handlePartBroadcastMouseEnter() {
+  pausePartBroadcast()
+}
+
+function handlePartBroadcastMouseLeave() {
+  resumePartBroadcast(200)
+}
+
+function handlePartBroadcastWheel(event) {
+  const viewport = partBroadcastViewportRef.value
+  if (!viewport) return
+  event.preventDefault()
+  pausePartBroadcast()
+  const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+  const nextOffset = Math.max(0, Math.min(maxScroll, partBroadcastManualOffset.value + event.deltaY))
+  partBroadcastManualOffset.value = nextOffset
+  viewport.scrollTop = nextOffset
+  resumePartBroadcast(1200)
+}
+
+function syncPartBroadcastPanelHeight() {
+  if (!isPartDetail.value) {
+    partBroadcastPanelHeight.value = ''
+    return
+  }
+  const demandHeight = partDemandPanelRef.value?.offsetHeight
+  partBroadcastPanelHeight.value = demandHeight && demandHeight > 0 ? `${demandHeight}px` : ''
+}
+
+function mountPartDemandPanelResizeObserver() {
+  if (typeof ResizeObserver === 'undefined' || partDemandPanelResizeObserver || !partDemandPanelRef.value) return
+  partDemandPanelResizeObserver = new ResizeObserver(() => {
+    syncPartBroadcastPanelHeight()
+  })
+  partDemandPanelResizeObserver.observe(partDemandPanelRef.value)
+}
+
+function unmountPartDemandPanelResizeObserver() {
+  partDemandPanelResizeObserver?.disconnect()
+  partDemandPanelResizeObserver = null
+}
+
+function demandTypeClass(label) {
+  const text = String(label || '').trim()
+  if (text === '共料板') return 'is-shared'
+  if (text === '独占料' || text === '独料板') return 'is-exclusive'
+  return 'is-standard'
+}
+
+function partTraceBoardTypeLabel(row = {}) {
+  return String(row.demandTypeLabel || '').trim() === '共料板' ? '共料板' : '独料板'
 }
 
 function formatRecordTime(value) {
@@ -1984,24 +2795,65 @@ const executionCardItems = computed(() => {
 })
 const executionRecordItems = computed(() => executionDetail.value.records || [])
 
+watch(
+  partBroadcastSeedKey,
+  () => {
+    void refreshPartBroadcast()
+  },
+  { immediate: true }
+)
+
+watch(
+  () => isPartDetail.value,
+  async (value) => {
+    if (!value) {
+      partBroadcastPanelHeight.value = ''
+      unmountPartDemandPanelResizeObserver()
+      return
+    }
+    await nextTick()
+    mountPartDemandPanelResizeObserver()
+    syncPartBroadcastPanelHeight()
+  },
+  { immediate: true }
+)
+
 if (typeof document !== 'undefined') {
   setProductionDrivePageClass(true)
 }
 
 onMounted(() => {
   setProductionDrivePageClass(true)
+  restoreDriveMemory()
+  window.addEventListener('resize', syncPartBroadcastPanelHeight)
   reload()
 })
 
 onActivated(() => {
   setProductionDrivePageClass(true)
+  void refreshPartBroadcast()
+  void nextTick(() => {
+    mountPartDemandPanelResizeObserver()
+    syncPartBroadcastPanelHeight()
+  })
 })
 
 onDeactivated(() => {
+  rememberDriveState()
+  stopPartBroadcast()
+  unmountPartDemandPanelResizeObserver()
   setProductionDrivePageClass(false)
 })
 
 onBeforeUnmount(() => {
+  rememberDriveState()
+  if (treeScrollSaveTimer) {
+    window.clearTimeout(treeScrollSaveTimer)
+    treeScrollSaveTimer = null
+  }
+  stopPartBroadcast()
+  unmountPartDemandPanelResizeObserver()
+  window.removeEventListener('resize', syncPartBroadcastPanelHeight)
   setProductionDrivePageClass(false)
 })
 
@@ -2021,11 +2873,10 @@ function setProductionDrivePageClass(enabled) {
 async function reload() {
   detailCache.clear()
   projectViewCache.clear()
+  partViewCache.clear()
   projectView.value = createEmptyProjectView()
+  partView.value = createEmptyPartView()
   await loadTree()
-  if (activeNode.value) {
-    await loadDetail(activeNode.value)
-  }
 }
 
 async function loadTree() {
@@ -2034,18 +2885,124 @@ async function loadTree() {
     const response = await getProductionDriveCascadeTree()
     const data = responseData(response)
     treeNodes.value = data.contracts || []
-    if (!activeNode.value && treeNodes.value.length) {
-      await handleNodeSelect(treeNodes.value[0])
+    const restoredNode = activeNode.value?.key ? findTreeNodeByKey(treeNodes.value, activeNode.value.key) : null
+    if (restoredNode) {
+      activeNode.value = restoredNode
+      expandTreePath(restoredNode.key)
+      rememberDriveState()
+      await loadDetail(restoredNode)
+      restoreTreeScrollPosition()
+    } else if (treeNodes.value.length) {
+      await handleNodeSelect(treeNodes.value[0], { remember: false })
     }
   } finally {
     loadingTree.value = false
   }
 }
 
-async function handleNodeSelect(node) {
+async function handleNodeSelect(node, options = {}) {
   if (!node || (activeNode.value?.key === node.key && !loadingDetail.value)) return
   activeNode.value = node
+  expandTreePath(node.key)
+  if (options.remember !== false) {
+    rememberDriveState()
+  }
   await loadDetail(node)
+}
+
+function handleTreeToggle(node, forceExpanded) {
+  if (!node?.key) return
+  const nextKeys = new Set(expandedTreeKeys.value)
+  const shouldExpand = forceExpanded === true || (forceExpanded !== false && !nextKeys.has(node.key))
+  if (shouldExpand) {
+    nextKeys.add(node.key)
+  } else {
+    nextKeys.delete(node.key)
+  }
+  expandedTreeKeys.value = nextKeys
+  rememberDriveState()
+}
+
+function handleTreeScroll() {
+  if (treeScrollSaveTimer) {
+    window.clearTimeout(treeScrollSaveTimer)
+  }
+  treeScrollSaveTimer = window.setTimeout(() => {
+    rememberDriveState()
+  }, 120)
+}
+
+function restoreDriveMemory() {
+  const memory = readDriveMemory()
+  expandedTreeKeys.value = new Set(Array.isArray(memory.expandedKeys) ? memory.expandedKeys : [])
+  if (memory.activeKey) {
+    activeNode.value = { key: memory.activeKey }
+  }
+}
+
+function rememberDriveState() {
+  const scrollTop = treeScrollRef.value?.scrollTop ?? readDriveMemory().scrollTop ?? 0
+  writeDriveMemory({
+    activeKey: activeNode.value?.key || '',
+    expandedKeys: Array.from(expandedTreeKeys.value),
+    scrollTop
+  })
+}
+
+function restoreTreeScrollPosition() {
+  const memory = readDriveMemory()
+  window.requestAnimationFrame(() => {
+    if (treeScrollRef.value && Number.isFinite(Number(memory.scrollTop))) {
+      treeScrollRef.value.scrollTop = Number(memory.scrollTop)
+    }
+  })
+}
+
+function readDriveMemory() {
+  if (typeof sessionStorage === 'undefined') return {}
+  try {
+    return JSON.parse(sessionStorage.getItem(DRIVE_MEMORY_KEY) || '{}') || {}
+  } catch (error) {
+    return {}
+  }
+}
+
+function writeDriveMemory(value = {}) {
+  if (typeof sessionStorage === 'undefined') return
+  sessionStorage.setItem(DRIVE_MEMORY_KEY, JSON.stringify(value))
+}
+
+function findTreeNodeByKey(nodes = [], key = '') {
+  if (!key) return null
+  for (const node of nodes) {
+    if (node.key === key) return node
+    const matched = findTreeNodeByKey(node.children || [], key)
+    if (matched) return matched
+  }
+  return null
+}
+
+function findTreePathByKey(nodes = [], key = '', path = []) {
+  if (!key) return []
+  for (const node of nodes) {
+    const nextPath = [...path, node]
+    if (node.key === key) return nextPath
+    const matched = findTreePathByKey(node.children || [], key, nextPath)
+    if (matched.length) return matched
+  }
+  return []
+}
+
+function expandTreePath(key = '') {
+  const path = findTreePathByKey(treeNodes.value, key)
+  if (!path.length) return
+  const nextKeys = new Set(expandedTreeKeys.value)
+  path.slice(0, -1).forEach((node) => {
+    if ((node.children || []).length) {
+      nextKeys.add(node.key)
+    }
+  })
+  expandedTreeKeys.value = nextKeys
 }
 
 async function loadDetail(node) {
@@ -2057,10 +3014,15 @@ async function loadDetail(node) {
     loadingDetail.value = false
     detail.value = cachedDetail
     syncProjectView(cachedDetail)
+    syncPartView(cachedDetail)
     return
   }
   const requestSeq = ++detailRequestSeq
   loadingDetail.value = true
+  const pendingDetail = createPendingDetailFromNode(node)
+  detail.value = pendingDetail
+  syncProjectView(pendingDetail)
+  syncPartView(pendingDetail)
   try {
     const response = await getProductionDriveNodeDetail({
       node_type: node.type,
@@ -2072,9 +3034,114 @@ async function loadDetail(node) {
     detailCache.set(cacheKey, nextDetail)
     detail.value = nextDetail
     syncProjectView(nextDetail)
+    syncPartView(nextDetail)
+  } catch (error) {
+    if (requestSeq === detailRequestSeq) {
+      console.error('获取生产驾驶节点详情失败:', error)
+    }
   } finally {
     if (requestSeq === detailRequestSeq) {
       loadingDetail.value = false
+    }
+  }
+}
+
+function createPendingDetailFromNode(node = {}) {
+  return {
+    nodeType: node.type || '',
+    nodeInfo: {
+      id: node.id,
+      no: node.no || node.label || '',
+      name: node.name || '',
+      moldNo: node.moldNo || '',
+      ncProgramStatus: node.ncProgramStatus || '',
+      ncProgramStatusLabel: node.ncProgramStatusLabel || '',
+      ncProgramCheckMessage: node.ncProgramCheckMessage || '',
+      ncProgramMissingNames: node.ncProgramMissingNames || '',
+      materialStatus: node.materialStatus || '',
+      materialStatusLabel: node.materialStatusLabel || '',
+      bomCount: Number(node.bomCount || 0),
+      shortageItemCount: Number(node.shortageItemCount || 0),
+      totalShortageQuantity: Number(node.totalShortageQuantity || 0),
+      simulatedPlanQuantity: Number(node.simulatedPlanQuantity || 0),
+      remainingQuantity: Number(node.remainingQuantity || 0),
+      partCompleteStatus: node.partCompleteStatus || '',
+      partCompleteStatusLabel: node.partCompleteStatusLabel || '',
+      selectablePartCount: Number(node.selectablePartCount || 0),
+      blockedPartCount: Number(node.blockedPartCount || 0)
+    },
+    summary: {
+      workOrderCount: Number(node.workOrderCount || 0),
+      completedCount: Number(node.completedCount || 0),
+      inProgressCount: Number(node.inProgressCount || 0),
+      pendingScheduleCount: Number(node.pendingScheduleCount || 0),
+      pendingQualityCount: Number(node.pendingQualityCount || 0),
+      abnormalCount: Number(node.abnormalCount || 0),
+      progress: Number(node.progress || 0)
+    },
+    flowNodes: [],
+    children: node.children || [],
+    visualization: {},
+    riskSummary: [],
+    riskItems: [],
+    workOrders: [],
+    execution: {},
+    actions: []
+  }
+}
+
+function syncPartView(detailData = {}) {
+  if (detailData.nodeType !== 'part') {
+    partRequestSeq += 1
+    partViewLoading.value = false
+    partView.value = createEmptyPartView()
+    return
+  }
+  const partId = Number(detailData.nodeInfo?.id || activeNode.value?.id || 0)
+  if (!Number.isFinite(partId) || partId <= 0) {
+    partRequestSeq += 1
+    partViewLoading.value = false
+    partView.value = createEmptyPartView()
+    return
+  }
+  const cached = partViewCache.get(partId)
+  if (cached) {
+    partRequestSeq += 1
+    partViewLoading.value = false
+    partView.value = cached
+    return
+  }
+  const requestSeq = ++partRequestSeq
+  partViewLoading.value = true
+  partView.value = createEmptyPartView()
+  void fetchPartView(partId, requestSeq, detailData.nodeInfo || {})
+}
+
+async function fetchPartView(partId, requestSeq, partInfo = {}) {
+  try {
+    const [partRes, operationRes, bomRes, requirementRes] = await Promise.all([
+      getPart(partId),
+      getPartProcessOperations(partId),
+      listBom({ partId }),
+      listMaterialRequirementByPart(partId)
+    ])
+    if (requestSeq !== partRequestSeq || !isPartDetail.value || partDetailId.value !== partId) return
+    const nextView = {
+      part: { ...partInfo, ...responseData(partRes), id: partId },
+      operations: rowsOf(operationRes),
+      bomRows: rowsOf(bomRes),
+      requirementRows: rowsOf(requirementRes)
+    }
+    partViewCache.set(partId, nextView)
+    partView.value = nextView
+  } catch (error) {
+    if (requestSeq === partRequestSeq) {
+      console.error('获取零件详情补充信息失败:', error)
+      partView.value = createEmptyPartView()
+    }
+  } finally {
+    if (requestSeq === partRequestSeq) {
+      partViewLoading.value = false
     }
   }
 }
@@ -2224,6 +3291,32 @@ function goProjectDetailTab(tab) {
   })
 }
 
+function goPartDetail() {
+  if (!partDetailId.value) return
+  router.push(`/system/part-detail/index/${partDetailId.value}`)
+}
+
+function getPartFlowNodeTitle(item) {
+  if (item?.key === 'generate') return '跳转到工单管理页面'
+  if (item?.key === 'schedule') return '暂不跳转'
+  return '查看工单执行状态'
+}
+
+function handlePartFlowClick(item) {
+  if (!item?.key) return
+  if (item.key === 'generate') {
+    router.push('/production/workOrder')
+    return
+  }
+  if (item.key === 'schedule') return
+  const targetWorkOrder = workOrders.value.find((row) => row?.id)
+  if (!targetWorkOrder) {
+    ElMessage.warning('当前零件暂无工单，无法查看执行状态')
+    return
+  }
+  goWorkOrder(targetWorkOrder)
+}
+
 function goWorkOrder(row) {
   if (row?.id) {
     router.push(`/production/workOrder-execution/index/${row.id}`)
@@ -2298,7 +3391,7 @@ body.production-drive-page .copyright {
   gap: 16px;
   align-items: center;
   flex: 0 0 auto;
-  min-height: 84px;
+  min-height: 0;
   padding: 12px 12px;
   margin-bottom: 12px;
 }
@@ -2363,6 +3456,37 @@ p {
   -webkit-line-clamp: 2;
 }
 
+.drive-head-main p.is-part-summary {
+  display: block;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-head-route {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.part-head-route span {
+  flex: 0 0 auto;
+}
+
+.part-head-route strong {
+  overflow: hidden;
+  color: #476585;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .drive-head-side {
   display: flex;
   gap: 14px;
@@ -2371,22 +3495,21 @@ p {
 }
 
 .head-insights {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(82px, auto));
+  display: flex;
+  flex-wrap: nowrap;
   gap: 8px;
   align-items: stretch;
 }
 
-.contract-head-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(160px, 1fr));
-  gap: 10px;
-  align-items: start;
-}
-
 .head-insight {
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  flex: 0 1 auto;
+  flex-direction: column;
   min-width: 82px;
   max-width: 168px;
+  min-height: 52px;
   padding: 8px 10px;
   border: 1px solid #dbe5f2;
   border-radius: 10px;
@@ -2450,8 +3573,10 @@ p {
 
 .head-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 button {
@@ -2468,7 +3593,20 @@ button {
 }
 
 .head-actions button {
-  padding: 10px 14px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  height: 38px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+  transition: 0.2s ease;
+}
+
+.head-actions button:hover {
+  border-color: #b9d3f5;
+  background: #f5faff;
 }
 
 .drive-shell {
@@ -4025,6 +5163,493 @@ button {
   font-size: 12px;
 }
 
+.part-hero-grid,
+.part-flow-band,
+.part-detail-grid,
+.part-content-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.part-hero-grid {
+  grid-template-columns: minmax(0, 1.05fr) minmax(320px, 0.95fr);
+  align-items: start;
+}
+
+.part-detail-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+.part-content-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+.part-demand-panel,
+.part-broadcast-panel,
+.part-work-order-panel,
+.part-execution-panel {
+  padding: 12px 14px;
+  border: 1px solid #dbe5f2;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+}
+
+.part-flow-band {
+  grid-template-columns: 1fr;
+  gap: 6px;
+  align-items: start;
+}
+
+.part-flow-band .panel-title {
+  margin-bottom: 0;
+}
+
+.part-flow-list {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.part-flow-node {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fbfdff;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.part-flow-node:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(15, 44, 82, 0.08);
+}
+
+.part-flow-node:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+
+.part-flow-node > div {
+  min-width: 0;
+}
+
+.part-flow-node i {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 20px;
+  height: 20px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: #eaf3ff;
+  color: #2868b6;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.part-flow-node strong,
+.part-flow-node span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-flow-node strong {
+  color: #163253;
+  font-size: 11px;
+}
+
+.part-flow-node span {
+  margin-top: 4px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.part-flow-node.is-done {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.part-flow-node.is-success {
+  border-color: #b7e3c9;
+  background: #f4fcf7;
+}
+
+.part-flow-node.is-running,
+.part-flow-node.is-primary {
+  border-color: #bfd9fb;
+  background: #f6faff;
+}
+
+.part-flow-node.is-warning {
+  border-color: #f3c27a;
+  background: #fff8ec;
+}
+
+.part-flow-node.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+}
+
+.part-flow-node.is-info,
+.part-flow-node.is-pending {
+  border-color: #dbe5f2;
+}
+
+.part-work-order-table {
+  display: grid;
+  gap: 6px;
+}
+
+.part-demand-content {
+  display: grid;
+  gap: 10px;
+}
+
+.part-demand-table {
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.part-demand-table :deep(.el-table__inner-wrapper),
+.part-demand-table :deep(.el-table__body-wrapper),
+.part-demand-table :deep(.el-scrollbar__view),
+.part-demand-table :deep(.el-table__body),
+.part-demand-table :deep(.el-table__row),
+.part-demand-table :deep(.el-table__cell) {
+  background: #fff;
+}
+
+.part-demand-table :deep(.el-scrollbar__bar) {
+  display: none;
+}
+
+.part-demand-table :deep(.el-table__cell) {
+  padding: 7px 0;
+  color: #163253;
+  font-size: 12px;
+}
+
+.part-demand-table :deep(th.el-table__cell) {
+  background: #fff;
+  color: #476585;
+  font-weight: 700;
+}
+
+.part-demand-table :deep(.cell) {
+  line-height: 1.35;
+}
+
+.part-demand-material {
+  display: block;
+  color: #163253;
+  font-size: 13px;
+}
+
+.part-demand-subtext {
+  display: block;
+  margin-top: 2px;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.part-check-pill,
+.part-demand-type {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid #dbe5f2;
+  border-radius: 999px;
+  background: #f8fbff;
+  color: #476585;
+}
+
+.part-check-pill.is-success {
+  border-color: #a9d8bb;
+  background: #f0fbf5;
+  color: #178a52;
+}
+
+.part-check-pill.is-warning,
+.part-demand-type.is-exclusive {
+  border-color: #f3c27a;
+  background: #fff8ec;
+  color: #9b5a00;
+}
+
+.part-check-pill.is-danger {
+  border-color: #f3b4b4;
+  background: #fff7f7;
+  color: #c24747;
+}
+
+.part-demand-type.is-shared {
+  border-color: #bfd9fb;
+  background: #f6faff;
+  color: #2868b6;
+}
+
+.part-demand-table .is-shortage {
+  color: #c24747;
+  font-weight: 700;
+}
+
+.part-demand-trace-block {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #e6edf7;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+
+.part-demand-trace-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  color: #476585;
+  font-size: 12px;
+}
+
+.part-demand-trace-head strong {
+  color: #163253;
+  font-size: 12px;
+}
+
+.part-demand-trace-list {
+  display: grid;
+  gap: 8px;
+}
+
+.part-demand-trace-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.part-demand-trace-card-head {
+  display: block;
+}
+
+.part-demand-trace-card-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.part-demand-trace-card-summary strong,
+.part-demand-trace-card-summary span,
+.part-demand-trace-card-summary em {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-style: normal;
+}
+
+.part-demand-trace-card-summary strong {
+  flex: 0 1 auto;
+  color: #163253;
+  font-size: 13px;
+}
+
+.part-demand-trace-card-summary span,
+.part-demand-trace-card-summary em {
+  flex: 0 1 auto;
+  color: #6e86a3;
+  font-size: 12px;
+}
+
+.part-demand-trace-timeline {
+  display: grid;
+  gap: 8px;
+}
+
+.part-demand-trace-item {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.part-demand-trace-item i {
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: #4a7df0;
+  box-shadow: 0 0 0 3px #eaf3ff;
+}
+
+.part-demand-trace-item strong,
+.part-demand-trace-item span,
+.part-demand-trace-item p {
+  display: block;
+  margin: 0;
+}
+
+.part-demand-trace-item strong {
+  color: #163253;
+  font-size: 12px;
+}
+
+.part-demand-trace-item span,
+.part-demand-trace-item p {
+  color: #6e86a3;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.part-broadcast-panel {
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  min-height: 0;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.part-broadcast-panel:hover {
+  border-color: #9bc4fa;
+  box-shadow: 0 8px 18px rgba(15, 44, 82, 0.08);
+  background: #fbfdff;
+}
+
+.part-broadcast-panel .panel-title {
+  margin-bottom: 10px;
+}
+
+.part-broadcast-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.part-broadcast-viewport:hover {
+  cursor: grabbing;
+}
+
+.part-broadcast-viewport::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.part-broadcast-list {
+  display: grid;
+  gap: 0;
+  align-content: start;
+  min-width: 0;
+}
+
+.part-broadcast-item {
+  display: grid;
+  grid-template-columns: auto 88px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #edf2f8;
+  transition: background-color 0.18s ease, transform 0.18s ease;
+}
+
+.part-broadcast-item:hover {
+  background: #f7fbff;
+}
+
+.part-broadcast-item:last-child {
+  border-bottom: 0;
+}
+
+.part-broadcast-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.part-broadcast-time {
+  color: #6e86a3;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.part-broadcast-line {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.part-broadcast-line strong {
+  flex: 0 0 auto;
+  color: #163253;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.part-broadcast-line span {
+  min-width: 0;
+  overflow: hidden;
+  color: #163253;
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+}
+
+.part-broadcast-meta {
+  color: #163253;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.part-execution-cards {
+  margin-bottom: 8px;
+}
+
+.part-execution-panel .execution-records-title {
+  margin-top: 8px;
+}
+
+.part-execution-panel .execution-card-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.part-work-order-table .table-row,
+.part-work-order-table .table-head {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
 .mold-downstream-metrics {
   gap: 10px;
   margin-top: 10px;
@@ -4552,6 +6177,15 @@ button {
   gap: 8px;
 }
 
+.execution-panel .execution-records-title,
+.execution-panel .execution-record-list,
+.execution-panel > .empty-state:last-child,
+.part-execution-panel .execution-records-title,
+.part-execution-panel .execution-record-list,
+.part-execution-panel > .empty-state:last-child {
+  display: none;
+}
+
 .execution-record-item {
   padding: 11px 12px;
   border: 1px solid #dbe5f2;
@@ -4678,7 +6312,8 @@ button {
   }
 
   .head-insights {
-    grid-template-columns: repeat(2, minmax(82px, auto));
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .summary-metrics {
@@ -4687,6 +6322,16 @@ button {
 
   .mold-conclusion-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .part-hero-grid,
+  .part-detail-grid,
+  .part-content-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .part-flow-list {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 
   .project-hero-grid,
