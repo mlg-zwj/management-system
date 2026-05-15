@@ -56,6 +56,18 @@ class DesignOrderItemDetailModel(BaseModel):
     quantity: float | None = Field(default=None, description="Quantity")
     status_label: str | None = Field(default=None, description="Unified item status label")
     supplier_name: str | None = Field(default=None, description="Supplier name")
+    editable: bool = Field(default=False, description="Whether this item can be edited directly")
+    edit_blocked_reason: str | None = Field(default=None, description="Why direct edit is blocked")
+    modify_reason: str | None = Field(default=None, description="Latest modify reason")
+    request_stage_code: str | None = Field(default=None, description="Request stage code")
+
+
+class DesignOrderItemUpdateModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    material_mark: str | None = Field(default=None, description="Material mark")
+    specification: str | None = Field(default=None, description="Specification")
+    modify_reason: str = Field(description="Modify reason")
 
 
 class DesignOrderDetailModel(BaseModel):

@@ -135,7 +135,7 @@ class DesignUploadParseService:
             if sheet_type == "steel":
                 missing_density_marks = cls._find_missing_density_materials(preview_rows, density_map)
                 if missing_density_marks:
-                    errors.append(f"missing density: {', '.join(missing_density_marks)}")
+                    errors.append(f"未维护密度材质：{', '.join(missing_density_marks)}，请先在设计管理 > 材质密度维护后再上传")
             if not preview_rows:
                 warnings.append("未识别到可导入明细，请检查列名或文件内容")
         except ServiceException as exc:

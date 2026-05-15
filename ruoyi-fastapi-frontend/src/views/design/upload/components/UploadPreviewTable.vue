@@ -21,6 +21,20 @@
       <el-table-column prop="chamfer_c" label="倒角C" width="100" />
       <el-table-column prop="angle_degree" label="度数" width="100" />
       <el-table-column prop="deep_cooling" label="深冷" width="100" />
+      <el-table-column label="品牌" width="120">
+        <template #default="{ row }">
+          <el-select v-model="row.brand" size="small" style="width: 100%;">
+            <el-option v-for="item in brandOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </template>
+      </el-table-column>
+      <el-table-column label="时效处理" width="120">
+        <template #default="{ row }">
+          <el-select v-model="row.post_treatment" size="small" style="width: 100%;">
+            <el-option v-for="item in postTreatmentOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </template>
+      </el-table-column>
       <el-table-column prop="weight" label="重量(kg)" width="110" />
     </template>
   </el-table>
@@ -39,6 +53,16 @@ defineProps({
     default: "hardware",
   },
 });
+
+const brandOptions = [
+  { label: "国产", value: "国产" },
+  { label: "进口", value: "进口" },
+];
+
+const postTreatmentOptions = [
+  { label: "是", value: "是" },
+  { label: "否", value: "否" },
+];
 
 const rowHeight = 40;
 const headerHeight = 40;

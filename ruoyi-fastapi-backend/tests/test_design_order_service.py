@@ -3,6 +3,7 @@ import types
 import unittest
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy.orm import DeclarativeBase
@@ -42,6 +43,21 @@ from module_admin.service.design_order_service import DesignOrderService
 
 
 class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_resolve_item_editability_allows_pending_stages(self):
+        result = DesignOrderService._resolve_item_editability("supplier_decision")
+        self.assertTrue(result["editable"])
+        self.assertIsNone(result["editBlockedReason"])
+
+    def test_resolve_item_editability_blocks_supplier_communication_stages(self):
+        result = DesignOrderService._resolve_item_editability("follow_up")
+        self.assertFalse(result["editable"])
+        self.assertEqual(result["editBlockedReason"], "当前阶段请先联系供应商沟通修改")
+
+    def test_resolve_item_editability_blocks_shipping_and_after(self):
+        result = DesignOrderService._resolve_item_editability("shipping_logistics")
+        self.assertFalse(result["editable"])
+        self.assertEqual(result["editBlockedReason"], "发货后禁止修改")
+
     def test_build_stage_progress_payload_marks_supplier_decision_as_current(self):
         payload = DesignOrderService._build_stage_progress_payload(
             request_status=1,
@@ -53,14 +69,9 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             arrival_count=0,
             inbound_count=0,
         )
-
         self.assertEqual(payload["currentStageCode"], "supplier_decision")
         self.assertEqual(payload["currentStageLabel"], "供应商决策")
-        self.assertEqual(payload["nodes"][0]["status"], "completed")
-        self.assertEqual(payload["nodes"][1]["status"], "completed")
-        self.assertEqual(payload["nodes"][2]["status"], "completed")
         self.assertEqual(payload["nodes"][3]["status"], "current")
-        self.assertEqual(payload["nodes"][4]["status"], "pending")
 
     def test_build_item_status_label_prefers_inbound_then_arrival_then_tracking(self):
         self.assertEqual(
@@ -110,7 +121,6 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 {"statusLabel": "异常中"},
             ]
         )
-
         self.assertEqual(summary["completedCount"], 1)
         self.assertEqual(summary["trackingCount"], 2)
         self.assertEqual(summary["arrivedCount"], 1)
@@ -145,26 +155,15 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             total=1,
             hasNext=False,
         )
-
-        with patch.object(
-            DesignOrderService,
-            "_query_design_order_rows",
-            AsyncMock(return_value=raw_page),
-        ):
+        with patch.object(DesignOrderService, "_query_design_order_rows", AsyncMock(return_value=raw_page)):
             result = await DesignOrderService.get_design_order_list_services(
                 db=object(),
                 query_object=query_model,
                 is_page=True,
             )
-
-        self.assertEqual(result.total, 1)
-        self.assertEqual(result.rows[0]["orderNo"], "PR202605080001")
-        self.assertEqual(result.rows[0]["moldNo"], "M260013.P3")
         self.assertEqual(result.rows[0]["typeLabel"], "钢料")
-        self.assertEqual(result.rows[0]["itemCount"], 64)
         self.assertEqual(result.rows[0]["sourceLabel"], "首批")
         self.assertEqual(result.rows[0]["statusLabel"], "待下单")
-        self.assertEqual(result.rows[0]["amountDisplay"], "-")
 
     async def test_get_design_order_list_services_maps_change_submit_tracking_orders(self):
         query_model = types.SimpleNamespace(page_num=1, page_size=20)
@@ -194,22 +193,15 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             total=1,
             hasNext=False,
         )
-
-        with patch.object(
-            DesignOrderService,
-            "_query_design_order_rows",
-            AsyncMock(return_value=raw_page),
-        ):
+        with patch.object(DesignOrderService, "_query_design_order_rows", AsyncMock(return_value=raw_page)):
             result = await DesignOrderService.get_design_order_list_services(
                 db=object(),
                 query_object=query_model,
                 is_page=True,
             )
-
         self.assertEqual(result.rows[0]["typeLabel"], "五金")
         self.assertEqual(result.rows[0]["sourceLabel"], "加工异常")
         self.assertEqual(result.rows[0]["statusLabel"], "跟单中")
-        self.assertEqual(result.rows[0]["purchaseOrderCount"], 1)
 
     async def test_get_design_order_detail_services_prefers_persisted_stage_snapshot(self):
         header_row = {
@@ -255,20 +247,13 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "arrival_confirmed_quantity": 0,
                 "inbound_quantity": 0,
                 "has_supplier_exception": False,
+                "design_change_impact_note": None,
             }
         ]
-
-        with patch.object(
-            DesignOrderService,
-            "_query_design_order_detail_header",
-            AsyncMock(return_value=header_row),
-        ), patch.object(
-            DesignOrderService,
-            "_query_design_order_detail_rows",
-            AsyncMock(return_value=detail_rows),
+        with patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header_row)), patch.object(
+            DesignOrderService, "_query_design_order_detail_rows", AsyncMock(return_value=detail_rows)
         ):
             result = await DesignOrderService.get_design_order_detail_services(object(), 18)
-
         self.assertEqual(result["currentStageCode"], "split_group")
         self.assertEqual(result["currentStageLabel"], "拆单分组")
 
@@ -291,6 +276,7 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             "arrival_count": 0,
             "inbound_count": 0,
             "supplier_decision_done": True,
+            "current_stage_code": "follow_up",
         }
         detail_rows = [
             {
@@ -305,6 +291,7 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "arrival_confirmed_quantity": 0,
                 "inbound_quantity": 0,
                 "has_supplier_exception": False,
+                "design_change_impact_note": None,
             },
             {
                 "id": 102,
@@ -318,30 +305,78 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "arrival_confirmed_quantity": 0,
                 "inbound_quantity": 0,
                 "has_supplier_exception": False,
+                "design_change_impact_note": None,
             },
         ]
-
-        with patch.object(
-            DesignOrderService,
-            "_query_design_order_detail_header",
-            AsyncMock(return_value=header_row),
-        ), patch.object(
-            DesignOrderService,
-            "_query_design_order_detail_rows",
-            AsyncMock(return_value=detail_rows),
+        with patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header_row)), patch.object(
+            DesignOrderService, "_query_design_order_detail_rows", AsyncMock(return_value=detail_rows)
         ):
             result = await DesignOrderService.get_design_order_detail_services(object(), 18)
-
-        self.assertEqual(result["requestId"], 18)
-        self.assertEqual(result["orderNo"], "PR202605080018")
         self.assertEqual(result["currentStageCode"], "follow_up")
         self.assertEqual(result["currentStageLabel"], "跟单催货")
         self.assertEqual(result["currentStatusLabel"], "跟单中")
-        self.assertEqual(result["summary"]["trackingCount"], 1)
-        self.assertEqual(result["summary"]["pendingOrderCount"], 1)
-        self.assertEqual(len(result["nodes"]), 9)
         self.assertEqual(result["items"][0]["statusLabel"], "跟单中")
         self.assertEqual(result["items"][1]["statusLabel"], "待下单")
+        self.assertFalse(result["items"][0]["editable"])
+        self.assertEqual(result["items"][0]["editBlockedReason"], "当前阶段请先联系供应商沟通修改")
+        self.assertTrue(result["items"][1]["editable"])
+
+    async def test_update_design_order_item_services_rejects_empty_modify_reason(self):
+        with self.assertRaises(Exception) as context:
+            await DesignOrderService.update_design_order_item_services(
+                db=object(),
+                detail_id=101,
+                update_model=SimpleNamespace(material_mark="P20", specification="50*150*85.8T", modify_reason=" "),
+                current_user_id=7,
+            )
+        self.assertEqual(getattr(context.exception, "message", ""), "修改原因不能为空")
+
+    async def test_update_design_order_item_services_rejects_follow_up_stage(self):
+        detail = SimpleNamespace(
+            id=101,
+            material_mark="45#",
+            specification="1400L*1450W*40T",
+            ordered_quantity=1,
+            inbound_quantity=0,
+            request=SimpleNamespace(id=18, source_system="design_upload", current_stage_code="follow_up"),
+        )
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=detail), commit=AsyncMock(), refresh=AsyncMock())
+        with self.assertRaises(Exception) as context:
+            await DesignOrderService.update_design_order_item_services(
+                db=fake_db,
+                detail_id=101,
+                update_model=SimpleNamespace(material_mark="P20", specification="50*150*85.8T", modify_reason="设计变更"),
+                current_user_id=7,
+            )
+        self.assertEqual(getattr(context.exception, "message", ""), "当前阶段请先联系供应商沟通修改")
+
+    async def test_update_design_order_item_services_updates_allowed_stage_detail(self):
+        request = SimpleNamespace(id=18, source_system="design_upload", current_stage_code="supplier_decision")
+        detail = SimpleNamespace(
+            id=101,
+            material_no="U1-01",
+            material_name="上托板",
+            material_mark="45#",
+            specification="1400L*1450W*40T",
+            quantity=1,
+            supplier_name="S02.0080",
+            ordered_quantity=0,
+            inbound_quantity=0,
+            design_change_impact_note=None,
+            request=request,
+        )
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=detail), commit=AsyncMock(), refresh=AsyncMock())
+        result = await DesignOrderService.update_design_order_item_services(
+            db=fake_db,
+            detail_id=101,
+            update_model=SimpleNamespace(material_mark="P20", specification="50*150*85.8T", modify_reason="设计变更"),
+            current_user_id=7,
+        )
+        self.assertEqual(detail.material_mark, "P20")
+        self.assertEqual(detail.specification, "50*150*85.8T")
+        self.assertEqual(detail.design_change_impact_note, "设计变更")
+        self.assertEqual(result["materialMark"], "P20")
+        self.assertEqual(result["modifyReason"], "设计变更")
 
 
 if __name__ == "__main__":

@@ -3,12 +3,21 @@ from typing import Annotated
 from fastapi import Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from common.annotation.log_annotation import Log
 from common.aspect.db_seesion import DBSessionDependency
 from common.aspect.interface_auth import UserInterfaceAuthDependency
-from common.aspect.pre_auth import PreAuthDependency
+from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
+from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import DataResponseModel, PageResponseModel
-from module_admin.entity.vo.design_order_vo import DesignOrderDetailModel, DesignOrderModel, DesignOrderPageQueryModel
+from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel
+from module_admin.entity.vo.design_order_vo import (
+    DesignOrderDetailModel,
+    DesignOrderItemDetailModel,
+    DesignOrderItemUpdateModel,
+    DesignOrderModel,
+    DesignOrderPageQueryModel,
+)
+from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.design_order_service import DesignOrderService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
@@ -51,3 +60,27 @@ async def get_design_order_detail(
     result = await DesignOrderService.get_design_order_detail_services(query_db, request_id)
     logger.info("获取设计订单详情成功")
     return ResponseUtil.success(data=result)
+
+
+@design_order_controller.put(
+    "/item/{detail_id}",
+    summary="修改设计订单明细",
+    response_model=DynamicResponseModel[DesignOrderItemDetailModel],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="设计订单明细", business_type=BusinessType.UPDATE)
+async def update_design_order_item(
+    request: Request,
+    detail_id: int,
+    model: DesignOrderItemUpdateModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.update_design_order_item_services(
+        query_db,
+        detail_id,
+        model,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("修改设计订单明细成功")
+    return ResponseUtil.success(data=result, msg="修改成功")
