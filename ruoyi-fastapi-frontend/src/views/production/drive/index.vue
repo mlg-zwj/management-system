@@ -1,155 +1,100 @@
 <template>
   <div class="drive-page">
-    <section class="drive-head">
-      <div class="drive-head-main">
-        <div class="eyebrow">{{ nodeTypeText || '生产驾驶模式' }}</div>
-        <div :class="['drive-title-row', { 'is-contract': isContractDetail }]">
-          <h1>{{ headTitle }}</h1>
-          <div v-if="isContractDetail" :class="['contract-date-tag', contractDeliveryDateTone]">{{ contractDeliveryDateText }}</div>
-        </div>
-        <div v-if="isPartDetail" class="part-head-route">
-          <span>工艺路线：</span>
-          <strong>{{ partDisplayProcessName || '未绑定工艺路线' }}</strong>
-        </div>
-        <p :class="{ 'is-part-summary': isPartDetail }">{{ headSummaryText }}</p>
+    <aside class="drive-tree">
+      <div class="panel-title">
+        <span>追溯结构</span>
+        <strong>{{ driveTreeSummary }}</strong>
       </div>
-      <div class="drive-head-side">
-        <div v-if="headMetricItems.length" class="head-insights">
-          <article
-            v-for="item in headMetricItems"
-            :key="item.key"
-            :class="[
-              'head-insight',
-              item.tone,
-              item.action ? 'is-clickable' : ''
-            ]"
-            @click="item.action ? item.action() : undefined"
-          >
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-            <div v-if="item.subItems?.length" class="head-insight-subitems">
-              <span v-for="subItem in item.subItems" :key="subItem.label">{{ subItem.label }} {{ subItem.value }}</span>
-            </div>
-          </article>
-        </div>
-        <div class="head-actions">
-          <button v-if="isContractDetail && contractDetailAvailable" type="button" @click="goContractDetail">合同详情</button>
-          <button v-if="isProjectDetail && projectDetailAvailable" type="button" @click="goProjectDetail">项目详情</button>
-          <button v-if="isPartDetail && partDetailAvailable" type="button" @click="goPartDetail">零件详情</button>
-          <button type="button" @click="reload">刷新</button>
-          <button type="button" @click="goVisualScreen">返回看板</button>
+      <div ref="treeScrollRef" class="tree-scroll" @scroll="handleTreeScroll">
+        <div v-if="loadingTree" class="empty-state">正在加载级联树...</div>
+        <div v-else-if="!treeNodes.length" class="empty-state">暂无合同级联数据</div>
+        <div v-else class="tree-list">
+          <DriveTreeNode
+            v-for="node in treeNodes"
+            :key="node.key"
+            :node="node"
+            :active-key="activeNodeKey"
+            :expanded-keys="expandedTreeKeys"
+            @toggle="handleTreeToggle"
+            @select="handleNodeSelect"
+          />
         </div>
       </div>
-    </section>
+    </aside>
 
-    <section class="drive-shell">
-      <aside class="drive-tree">
-        <div class="panel-title">
-          <span>追溯结构</span>
-          <strong>{{ driveTreeSummary }}</strong>
+    <section class="drive-main">
+      <section class="drive-head">
+        <div class="drive-head-main">
+          <div class="eyebrow">{{ nodeTypeText || '生产驾驶模式' }}</div>
+          <div :class="['drive-title-row', { 'is-contract': isContractDetail }]">
+            <h1>{{ headTitle }}</h1>
+            <div v-if="isContractDetail" :class="['contract-date-tag', contractDeliveryDateTone]">{{ contractDeliveryDateText }}</div>
+          </div>
+          <div v-if="isPartDetail" class="part-head-route">
+            <span>工艺路线：</span>
+            <strong>{{ partDisplayProcessName || '未绑定工艺路线' }}</strong>
+          </div>
+          <p :class="{ 'is-part-summary': isPartDetail }">{{ headSummaryText }}</p>
         </div>
-        <div ref="treeScrollRef" class="tree-scroll" @scroll="handleTreeScroll">
-          <div v-if="loadingTree" class="empty-state">正在加载级联树...</div>
-          <div v-else-if="!treeNodes.length" class="empty-state">暂无合同级联数据</div>
-          <div v-else class="tree-list">
-            <DriveTreeNode
-              v-for="node in treeNodes"
-              :key="node.key"
-              :node="node"
-              :active-key="activeNodeKey"
-              :expanded-keys="expandedTreeKeys"
-              @toggle="handleTreeToggle"
-              @select="handleNodeSelect"
-            />
+        <div class="drive-head-side">
+          <div v-if="headMetricItems.length" class="head-insights">
+            <article
+              v-for="item in headMetricItems"
+              :key="item.key"
+              :class="[
+                'head-insight',
+                item.tone,
+                item.action ? 'is-clickable' : ''
+              ]"
+              @click="item.action ? item.action() : undefined"
+            >
+              <span>{{ item.label }}</span>
+              <strong>{{ item.value }}</strong>
+              <div v-if="item.subItems?.length" class="head-insight-subitems">
+                <span v-for="subItem in item.subItems" :key="subItem.label">{{ subItem.label }} {{ subItem.value }}</span>
+              </div>
+            </article>
+          </div>
+          <div class="head-actions">
+            <button v-if="isContractDetail && contractDetailAvailable" type="button" @click="goContractDetail">合同详情</button>
+            <button v-if="isProjectDetail && projectDetailAvailable" type="button" @click="goProjectDetail">项目详情</button>
+            <button v-if="isPartDetail && partDetailAvailable" type="button" @click="goPartDetail">零件详情</button>
+            <button type="button" @click="reload">刷新</button>
+            <button type="button" @click="goVisualScreen">返回看板</button>
           </div>
         </div>
-      </aside>
+      </section>
 
       <main :class="['drive-detail', { 'is-loading-detail': loadingDetail }]">
-        <div v-if="!isPartDetail" class="drive-detail-head">
+        <div v-if="!isPartDetail && !isMoldDetail && !isContractDetail && !isProjectDetail" class="drive-detail-head">
           <span>节点详情</span>
           <strong>当前：{{ nodeTypeText }}</strong>
         </div>
         <div v-if="loadingDetail" class="detail-loading">正在加载节点详情...</div>
         <template v-if="isContractDetail">
-          <section class="contract-board-grid">
-            <article class="contract-project-panel">
-              <div class="panel-title">
-                <span>项目进度排行</span>
-                <strong>{{ contractProjectItems.length }} 项</strong>
-              </div>
-              <div v-if="!contractProjectItems.length" class="empty-state">当前合同暂无项目数据</div>
-              <div v-else class="contract-project-rank">
-                <button
-                  v-for="item in contractProjectItems"
-                  :key="item.key"
-                  type="button"
-                  class="contract-project-row"
-                  @click="handleContractProjectClick(item)"
-                >
-                  <div class="contract-project-info">
-                    <strong>{{ item.label || item.no }}</strong>
-                    <span>{{ item.name || '项目' }}</span>
-                  </div>
-                  <div class="contract-project-track">
-                    <i :class="`status-${projectStatus(item)}`" :style="{ width: `${item.progress || 0}%` }"></i>
-                  </div>
-                  <div class="contract-project-meta">
-                    <em>{{ item.progress || 0 }}%</em>
-                    <span>{{ item.workOrderCount || 0 }} 单</span>
-                  </div>
-                </button>
-              </div>
-            </article>
-
-            <article class="contract-stage-panel">
-              <div class="panel-title">
-                <span>项目状态分布</span>
-                <strong>{{ contractStageItems.length }} 类</strong>
-              </div>
-              <div class="contract-stage-grid">
-                <div v-for="item in contractStageItems" :key="item.key" :class="['contract-stage-card', `is-${item.tone}`]">
-                  <span>{{ item.label }}</span>
-                  <strong>{{ item.count }}</strong>
-                  <em>{{ item.desc }}</em>
-                </div>
-              </div>
-            </article>
+          <section class="contract-overview-strip">
+            <div v-for="item in contractStageItems" :key="item.key" :class="['contract-stage-card', `is-${item.tone}`]">
+              <span>{{ item.label }}</span>
+              <strong>{{ item.count }}</strong>
+              <em>{{ item.desc }}</em>
+            </div>
           </section>
 
-          <section class="contract-board-grid">
-            <article class="contract-risk-panel">
-              <div class="panel-title">
-                <span>项目风险汇总</span>
-                <strong>{{ riskTotal }} 项</strong>
-              </div>
-              <div class="risk-summary-list">
-                <div v-for="item in riskSummaryItems" :key="item.riskType" class="risk-summary-row">
-                  <span>{{ item.label }}</span>
-                  <div class="risk-track">
-                    <i :style="{ width: `${riskPercent(item.count)}%` }"></i>
-                  </div>
-                  <strong>{{ item.count || 0 }}</strong>
+          <section class="contract-risk-strip">
+            <div class="panel-title">
+              <span>项目风险汇总</span>
+              <strong>{{ riskTotal }} 项</strong>
+            </div>
+            <div v-if="!riskSummaryItems.length" class="empty-state">当前合同暂无风险汇总数据</div>
+            <div v-else class="contract-risk-chip-grid">
+              <div v-for="item in riskSummaryItems" :key="item.riskType" class="contract-risk-chip">
+                <span>{{ item.label }}</span>
+                <strong>{{ item.count || 0 }}</strong>
+                <div class="contract-risk-chip-track">
+                  <i :style="{ width: `${riskPercent(item.count)}%` }"></i>
                 </div>
               </div>
-            </article>
-
-            <article class="contract-delivery-panel">
-              <div class="panel-title">
-                <span>交付与后段风险</span>
-                <strong>{{ contractDeliveryRisk.statusLabel || '待确认' }}</strong>
-              </div>
-              <div :class="['contract-delivery-card', `is-${contractDeliveryRisk.statusType || 'info'}`]">
-                <strong>{{ contractDeliveryRisk.title || '交付风险' }}</strong>
-                <p>{{ contractDeliveryRisk.summary || '当前合同暂无明确交付风险记录。' }}</p>
-                <div v-if="contractDeliveryRisk.metrics?.length" class="contract-delivery-metrics">
-                  <div v-for="item in contractDeliveryRisk.metrics" :key="item.label">
-                    <strong>{{ item.value }}</strong>
-                    <span>{{ item.label }}</span>
-                  </div>
-                </div>
-              </div>
-            </article>
+            </div>
           </section>
 
           <section class="contract-project-list-panel">
@@ -188,53 +133,10 @@
 
         <template v-else-if="isProjectDetail">
           <section class="project-hero-grid">
-            <article class="project-progress-panel">
-              <div class="panel-title">
-                <span>项目推进</span>
-                <strong>{{ projectCurrentNodeTitle }}</strong>
-              </div>
-              <div class="project-progress-body">
-                <el-progress :percentage="projectDashboardProgress" :width="150" type="dashboard" color="#409eff">
-                  <template #default="{ percentage }">
-                    <span class="percentage-value dark">{{ percentage }}%</span>
-                    <span class="percentage-label">节点进度</span>
-                  </template>
-                </el-progress>
-                <div class="project-progress-meta">
-                  <div class="project-progress-meta-row">
-                    <span>计划周期</span>
-                    <strong>{{ projectPlanDateText }}</strong>
-                  </div>
-                  <div class="project-progress-meta-row">
-                    <span>当前节点</span>
-                    <strong>{{ projectCurrentNodeText }}</strong>
-                  </div>
-                  <div class="project-progress-meta-row">
-                    <span>节点完成</span>
-                    <strong>{{ projectProgressSummary.completedNodes || 0 }} / {{ projectProgressSummary.totalNodes || 0 }}</strong>
-                  </div>
-                  <div class="project-progress-meta-row">
-                    <span>延期节点</span>
-                    <strong :class="{ red: overdueProjectNodeCount > 0 }">{{ overdueProjectNodeCount }} 个</strong>
-                  </div>
-                </div>
-              </div>
-            </article>
-
             <article class="project-node-flow-panel">
               <div class="panel-title">
                 <span>项目节点流转</span>
                 <strong>{{ projectNodeRows.length }} 个节点</strong>
-              </div>
-              <div v-if="projectNodeStatusCards.length" class="project-node-status-strip">
-                <div
-                  v-for="item in projectNodeStatusCards"
-                  :key="item.key"
-                  :class="['project-node-status-chip', `is-${item.tone}`]"
-                >
-                  <span>{{ item.label }}</span>
-                  <strong>{{ item.count }}</strong>
-                </div>
               </div>
               <div v-if="projectViewLoading && !projectNodeRows.length" class="empty-state">正在加载项目节点...</div>
               <div v-else-if="!projectNodeRows.length" class="empty-state">当前项目暂未维护项目节点</div>
@@ -272,7 +174,7 @@
                   :key="`${item.type}-${item.id || item.no}`"
                   type="button"
                   class="project-mold-row"
-                  @click="handleNodeSelect(item)"
+                  @click="handleProjectMoldClick(item)"
                 >
                   <div class="project-mold-main">
                     <strong>{{ item.label || item.no }}</strong>
@@ -293,10 +195,10 @@
           <section class="project-node-table-panel">
             <div class="panel-title">
               <span>关键节点明细</span>
-              <strong>{{ projectFocusNodeRows.length }} 条</strong>
+              <strong>{{ projectNodeRows.length }} 条</strong>
             </div>
-            <div v-if="projectViewLoading && !projectFocusNodeRows.length" class="empty-state">正在加载节点明细...</div>
-            <div v-else-if="!projectFocusNodeRows.length" class="empty-state">当前项目暂无需关注的关键节点</div>
+            <div v-if="projectViewLoading && !projectNodeRows.length" class="empty-state">正在加载节点明细...</div>
+            <div v-else-if="!projectNodeRows.length" class="empty-state">当前项目暂未维护项目节点</div>
             <div v-else class="project-node-table-wrap">
               <table class="project-node-table">
                 <thead>
@@ -315,7 +217,7 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(item, index) in projectFocusNodeRows" :key="item.id || `${item.nodeName}-${index}`">
+                  <tr v-for="(item, index) in projectNodeRows" :key="item.id || `${item.nodeName}-${index}`">
                     <td>{{ item.nodeName || '--' }}</td>
                     <td>{{ item.nodeType || '--' }}</td>
                     <td>{{ projectNodeDeptText(item) }}</td>
@@ -453,7 +355,12 @@
                     <strong>{{ item.statusLabel }}</strong>
                   </div>
                   <p class="execution-card-summary">{{ item.summary }}</p>
-                  <div v-if="item.metrics?.length" class="execution-card-metrics">
+                  <div
+                    v-if="getExecutionMiniChartItems(item).length"
+                    :ref="(el) => setExecutionMiniChartRef(`node-${item.key}`, el)"
+                    class="execution-mini-chart"
+                  ></div>
+                  <div v-else-if="item.metrics?.length" class="execution-card-metrics">
                     <div v-for="metric in item.metrics" :key="`${item.key}-${metric.label}`">
                       <strong>{{ metric.value }}</strong>
                       <span>{{ metric.label }}</span>
@@ -484,44 +391,56 @@
                 </div>
               </div>
               <div class="mold-readiness-flow">
-                <div
+                <button
                   v-for="item in moldReadinessFlow"
                   :key="item.key"
+                  type="button"
                   :class="['mold-readiness-node', `is-${item.tone}`]"
+                  @click="handleMoldReadinessNodeClick(item)"
                 >
                   <i>{{ item.index }}</i>
                   <div>
                     <strong>{{ item.label }}</strong>
                     <span>{{ item.desc }}</span>
                   </div>
-                </div>
+                </button>
               </div>
             </article>
 
           </section>
 
           <section class="mold-middle-grid">
-            <article class="mold-part-matrix-panel">
+            <article class="mold-part-lane-panel">
               <div class="panel-title">
-                <span>零件完成矩阵</span>
+                <span>零件状态分组</span>
                 <strong>{{ moldPartItems.length }} 件</strong>
               </div>
               <div v-if="!moldPartItems.length" class="empty-state">当前模具暂无零件数据</div>
-              <div v-else class="mold-part-matrix">
-                <button
-                  v-for="item in moldPartItems"
-                  :key="`${item.type}-${item.id || item.no}`"
-                  type="button"
-                  :class="['mold-part-tile', `is-${moldPartTone(item)}`]"
-                  @click="handleNodeSelect(item)"
+              <div v-else class="mold-part-lanes">
+                <section
+                  v-for="lane in moldPartLanes"
+                  :key="lane.key"
+                  :class="['mold-part-lane', `is-${lane.tone}`]"
                 >
-                  <strong>{{ item.label || item.no }}</strong>
-                  <span>{{ item.name || '零件' }}</span>
-                  <em>{{ moldPartStatusText(item) }}</em>
-                  <small v-if="moldBlockingReason(item)" :title="moldBlockingReason(item)">
-                    {{ moldBlockingReason(item) }}
-                  </small>
-                </button>
+                  <div class="mold-part-lane-head">
+                    <strong>{{ lane.label }}</strong>
+                    <span>{{ lane.items.length }} 件</span>
+                  </div>
+                  <div v-if="lane.items.length" class="mold-part-chip-list">
+                    <button
+                      v-for="item in lane.items"
+                      :key="`${item.type}-${item.id || item.no}`"
+                      type="button"
+                      :class="['mold-part-chip', `is-${moldPartTone(item)}`]"
+                      :title="moldPartChipTitle(item)"
+                      @click="handleNodeSelect(item)"
+                    >
+                      <strong>{{ item.label || item.no }}</strong>
+                      <span v-if="moldBlockingReason(item)">{{ moldBlockingReason(item) }}</span>
+                    </button>
+                  </div>
+                  <div v-else class="mold-part-lane-empty">暂无</div>
+                </section>
               </div>
             </article>
           </section>
@@ -678,7 +597,13 @@
                 @wheel="handlePartBroadcastWheel"
               >
                 <div ref="partBroadcastListRef" class="part-broadcast-list" :style="partBroadcastStyle">
-                  <article v-for="item in partBroadcastItems" :key="item.renderKey" class="part-broadcast-item">
+                  <button
+                    v-for="item in partBroadcastItems"
+                    :key="item.renderKey"
+                    type="button"
+                    :class="['part-broadcast-item', { 'is-clickable': !!item.actionRoute }]"
+                    @click="handlePartBroadcastClick(item)"
+                  >
                     <i class="part-broadcast-dot" :style="{ background: item.color }"></i>
                     <span class="part-broadcast-time">{{ item.time }}</span>
                     <div class="part-broadcast-line">
@@ -686,7 +611,7 @@
                       <span>{{ item.action }} {{ item.text }}</span>
                     </div>
                     <span class="part-broadcast-meta">{{ item.meta }}</span>
-                  </article>
+                  </button>
                 </div>
               </div>
             </article>
@@ -739,7 +664,12 @@
                     <strong>{{ item.statusLabel }}</strong>
                   </div>
                   <p class="execution-card-summary">{{ item.summary }}</p>
-                  <div v-if="item.metrics?.length" class="execution-card-metrics">
+                  <div
+                    v-if="getExecutionMiniChartItems(item).length"
+                    :ref="(el) => setExecutionMiniChartRef(`part-${item.key}`, el)"
+                    class="execution-mini-chart"
+                  ></div>
+                  <div v-else-if="item.metrics?.length" class="execution-card-metrics">
                     <div v-for="metric in item.metrics" :key="`${item.key}-${metric.label}`">
                       <strong>{{ metric.value }}</strong>
                       <span>{{ metric.label }}</span>
@@ -1007,6 +937,7 @@
 import { computed, defineComponent, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import * as echarts from 'echarts'
 import { getProductionDriveCascadeTree, getProductionDriveNodeDetail } from '@/api/production/drive'
 import { getProject, getProjectDesignChanges, getProjectDelayAgreements } from '@/api/system/project'
 import { getNodesByProjectId, getProjectProgress } from '@/api/system/projectNode'
@@ -1041,22 +972,38 @@ let partBroadcastTimer = null
 let partBroadcastResetTimer = null
 let partBroadcastResumeTimer = null
 let partDemandPanelResizeObserver = null
+const executionMiniChartRefs = new Map()
+const executionMiniChartInstances = new Map()
 const DRIVE_MEMORY_KEY = 'productionDrive:state:v1'
+const DRIVE_STATUS_COLORS = {
+  success: '#67c23a',
+  done: '#67c23a',
+  ready: '#67c23a',
+  primary: '#409eff',
+  running: '#409eff',
+  info: '#909399',
+  pending: '#909399',
+  warning: '#e6a23c',
+  amber: '#e6a23c',
+  danger: '#f56c6c',
+  red: '#f56c6c',
+  shortage: '#e6a23c'
+}
 const PART_BROADCAST_STEPS = [
-  { key: 'purchase_request', label: '发起采购申请', operator: '采购专员', color: '#e6a23c', offsetHours: 0 },
-  { key: 'purchase_order', label: '转采购订单', operator: '采购跟单', color: '#409eff', offsetHours: 2 },
-  { key: 'accepted', label: '被接单', operator: '供应商', color: '#67c23a', offsetHours: 6 },
-  { key: 'delivery_notice', label: '收到发货单', operator: '采购跟单', color: '#409eff', offsetHours: 10 },
-  { key: 'inbound', label: '入库', operator: '仓库专员', color: '#67c23a', offsetHours: 18 },
-  { key: 'allocation', label: '分配', operator: '计划员', color: '#409eff', offsetHours: 24 },
-  { key: 'work_order', label: '下工单', operator: '计划员', color: '#409eff', offsetHours: 30 },
-  { key: 'issue', label: '领料', operator: '仓库专员', color: '#67c23a', offsetHours: 36 },
-  { key: 'report', label: '报工', operator: '操作员', color: '#409eff', offsetHours: 44 },
-  { key: 'complete', label: '完工', operator: '班组长', color: '#67c23a', offsetHours: 50 },
-  { key: 'quality', label: '质检', operator: '质检员', color: '#67c23a', offsetHours: 56 },
-  { key: 'return', label: '退料', operator: '仓库专员', color: '#909399', offsetHours: 60 },
-  { key: 'supplement', label: '补料', operator: '仓库专员', color: '#e6a23c', offsetHours: 64 },
-  { key: 'archive', label: '归档', operator: '系统', color: '#909399', offsetHours: 72 }
+  { key: 'purchase_request', label: '发起采购申请', operator: '采购专员', tone: 'warning', offsetHours: 0 },
+  { key: 'purchase_order', label: '转采购订单', operator: '采购跟单', tone: 'primary', offsetHours: 2 },
+  { key: 'accepted', label: '被接单', operator: '供应商', tone: 'success', offsetHours: 6 },
+  { key: 'delivery_notice', label: '收到发货单', operator: '采购跟单', tone: 'primary', offsetHours: 10 },
+  { key: 'inbound', label: '入库', operator: '仓库专员', tone: 'success', offsetHours: 18 },
+  { key: 'allocation', label: '分配', operator: '计划员', tone: 'primary', offsetHours: 24 },
+  { key: 'work_order', label: '下工单', operator: '计划员', tone: 'primary', offsetHours: 30 },
+  { key: 'issue', label: '领料', operator: '仓库专员', tone: 'success', offsetHours: 36 },
+  { key: 'report', label: '报工', operator: '操作员', tone: 'primary', offsetHours: 44 },
+  { key: 'complete', label: '完工', operator: '班组长', tone: 'success', offsetHours: 50 },
+  { key: 'quality', label: '质检', operator: '质检员', tone: 'success', offsetHours: 56 },
+  { key: 'return', label: '退料', operator: '仓库专员', tone: 'info', offsetHours: 60 },
+  { key: 'supplement', label: '补料', operator: '仓库专员', tone: 'warning', offsetHours: 64 },
+  { key: 'archive', label: '归档', operator: '系统', tone: 'info', offsetHours: 72 }
 ]
 
 const DriveTreeNode = defineComponent({
@@ -1453,6 +1400,12 @@ function moldBlockingReason(item = {}) {
   return ''
 }
 
+function moldPartChipTitle(item = {}) {
+  return [item.label || item.no, item.name || '零件', moldPartStatusText(item), moldBlockingReason(item)]
+    .filter(Boolean)
+    .join(' / ')
+}
+
 function partSummaryStatusLabel(item = {}) {
   return item.statusType === 'danger'
     ? '异常'
@@ -1557,9 +1510,6 @@ const partProcessSummary = computed(() =>
 )
 const projectMoldItems = computed(() => children.value.filter((item) => item.type === 'mold'))
 const overdueProjectNodeCount = computed(() => projectNodeRows.value.filter((item) => isProjectNodeOverdue(item)).length)
-const projectBlockedNodeCount = computed(() =>
-  projectNodeRows.value.filter((item) => [3, 4].includes(Number(item.status))).length
-)
 const currentProjectNode = computed(() => {
   const rows = projectNodeRows.value || []
   if (!rows.length) return null
@@ -1598,43 +1548,6 @@ const projectPlanDateText = computed(() => {
   if (start && end) return `${start} 至 ${end}`
   return end || start || '未维护'
 })
-const projectNodeStatusCards = computed(() => [
-  {
-    key: 'running',
-    label: '进行中',
-    count: projectNodeRows.value.filter((item) => Number(item.status) === 1 && !isProjectNodeOverdue(item)).length,
-    desc: '当前正在推进',
-    tone: 'running'
-  },
-  {
-    key: 'pending',
-    label: '未开始',
-    count: projectNodeRows.value.filter((item) => Number(item.status) === 0 && !isProjectNodeOverdue(item)).length,
-    desc: '等待启动',
-    tone: 'pending'
-  },
-  {
-    key: 'danger',
-    label: '已延期',
-    count: overdueProjectNodeCount.value,
-    desc: '计划日期已超期',
-    tone: 'warning'
-  },
-  {
-    key: 'blocked',
-    label: '暂停/取消',
-    count: projectBlockedNodeCount.value,
-    desc: '需要人工介入',
-    tone: 'danger'
-  },
-  {
-    key: 'done',
-    label: '已完成',
-    count: projectNodeRows.value.filter((item) => Number(item.status) === 2).length,
-    desc: '节点已闭环',
-    tone: 'done'
-  }
-])
 const projectFocusNodeRows = computed(() => {
   const rows = projectNodeRows.value || []
   const picked = []
@@ -1716,6 +1629,21 @@ const moldPartRunningCount = computed(() => moldPartItems.value.filter((item) =>
 const moldPartNotDoneCount = computed(() =>
   moldPartItems.value.filter((item) => !['done'].includes(moldPartTone(item))).length
 )
+const moldPartLanes = computed(() => {
+  const laneDefs = [
+    { key: 'danger', label: '异常 / 缺 NC', tone: 'danger' },
+    { key: 'warning', label: '缺料', tone: 'warning' },
+    { key: 'running', label: '进行中', tone: 'running' },
+    { key: 'pending', label: '未开工', tone: 'pending' },
+    { key: 'done', label: '已完成', tone: 'done' }
+  ]
+  return laneDefs.map((lane) => ({
+    ...lane,
+    items: moldPartItems.value
+      .filter((item) => moldPartTone(item) === lane.key)
+      .sort((a, b) => String(a.label || a.no || '').localeCompare(String(b.label || b.no || ''), 'zh-Hans-CN'))
+  }))
+})
 const readinessHardBlockCount = computed(() =>
   moldPartItems.value.filter((item) => ['danger', 'warning', 'pending'].includes(moldPartTone(item))).length +
   Number(summary.value.abnormalCount || 0) +
@@ -2519,6 +2447,43 @@ function buildPartBroadcastMeta(step = {}, row = {}) {
   return `${row.quantityText || '-'} ${row.unit || ''}`.trim() || '--'
 }
 
+function statusColor(tone = 'info') {
+  return DRIVE_STATUS_COLORS[tone] || DRIVE_STATUS_COLORS.info
+}
+
+function buildPartBroadcastActionRoute(step = {}, row = {}) {
+  const firstWorkOrder = workOrders.value.find((item) => item?.id)
+  const moldNo = nodeInfo.value.moldNo || row.moldNo || ''
+  const partNo = nodeInfo.value.no || row.partNo || ''
+  const baseQuery = {
+    ...(moldNo ? { moldNo } : {}),
+    ...(partNo ? { partNo } : {})
+  }
+  if (['purchase_request', 'purchase_order', 'accepted', 'delivery_notice'].includes(step.key)) {
+    return { path: '/purchase/request', query: baseQuery }
+  }
+  if (['inbound', 'allocation'].includes(step.key)) {
+    return { path: '/warehouse/inboundAllocation', query: baseQuery }
+  }
+  if (['issue', 'return', 'supplement'].includes(step.key)) {
+    return { path: '/warehouse/materialCheck', query: baseQuery }
+  }
+  if (['report', 'complete'].includes(step.key)) {
+    return firstWorkOrder?.id
+      ? { path: `/production/workOrder-execution/index/${firstWorkOrder.id}`, query: {} }
+      : { path: '/production/procedureWorkReport/index', query: baseQuery }
+  }
+  if (step.key === 'quality') {
+    return { path: '/production/partCheck/index', query: baseQuery }
+  }
+  if (step.key === 'work_order') {
+    return firstWorkOrder?.id
+      ? { path: `/production/workOrder-execution/index/${firstWorkOrder.id}`, query: {} }
+      : { path: '/production/workOrder-workspace/index', query: baseQuery }
+  }
+  return null
+}
+
 function buildPartBroadcastSourceItems() {
   const rows = partMaterialDemandRows.value.length ? partMaterialDemandRows.value.slice(0, 2) : [{}]
   const items = rows.flatMap((row, rowIndex) => {
@@ -2534,7 +2499,9 @@ function buildPartBroadcastSourceItems() {
         action: step.label,
         text,
         meta: buildPartBroadcastMeta(step, row),
-        color: step.color
+        color: statusColor(step.tone),
+        tone: step.tone,
+        actionRoute: buildPartBroadcastActionRoute(step, row)
       }
     })
   })
@@ -2795,10 +2762,139 @@ const executionCardItems = computed(() => {
 })
 const executionRecordItems = computed(() => executionDetail.value.records || [])
 
+const executionMiniChartSeed = computed(() =>
+  JSON.stringify(
+    currentExecutionMiniChartCards().map((item) => ({
+      key: item.chartKey,
+      statusType: item.statusType,
+      metrics: getExecutionMiniChartItems(item)
+    }))
+  )
+)
+
+function currentExecutionMiniChartCards() {
+  if (isPartDetail.value) {
+    return partExecutionCards.value.map((item) => ({ ...item, chartKey: `part-${item.key}` }))
+  }
+  return executionCardItems.value.map((item) => ({ ...item, chartKey: `node-${item.key}` }))
+}
+
+function setExecutionMiniChartRef(key, el) {
+  if (!key) return
+  if (el) {
+    executionMiniChartRefs.set(key, el)
+  } else {
+    disposeExecutionMiniChart(key)
+    executionMiniChartRefs.delete(key)
+  }
+}
+
+function getExecutionMiniChartItems(item = {}) {
+  if (!['deliveryRisk', 'materialIssue', 'reporting', 'procedure', 'abnormal'].includes(item.key)) return []
+  return (item.metrics || [])
+    .map((metric) => ({
+      label: metric.label || '--',
+      value: Number(metric.value || 0)
+    }))
+    .filter((metric) => Number.isFinite(metric.value))
+}
+
+function executionMiniChartOption(item = {}) {
+  const chartItems = getExecutionMiniChartItems(item)
+  const color = statusColor(item.statusType || 'primary')
+  return {
+    animation: false,
+    grid: { top: 8, right: 4, bottom: 22, left: 4, containLabel: false },
+    xAxis: {
+      type: 'category',
+      data: chartItems.map((metric) => metric.label),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#6e86a3', fontSize: 11, interval: 0 }
+    },
+    yAxis: {
+      type: 'value',
+      minInterval: 1,
+      splitLine: { show: false },
+      axisLabel: { show: false }
+    },
+    series: [
+      {
+        type: 'bar',
+        data: chartItems.map((metric) => metric.value),
+        barMaxWidth: 28,
+        itemStyle: { color, borderRadius: [6, 6, 0, 0] },
+        label: {
+          show: true,
+          position: 'top',
+          color: '#163253',
+          fontSize: 12,
+          fontWeight: 700
+        }
+      }
+    ],
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      appendToBody: true,
+      formatter(params = []) {
+        return params.map((param) => `${param.name}: ${param.value}`).join('<br/>')
+      }
+    }
+  }
+}
+
+function renderExecutionMiniCharts() {
+  const activeChartKeys = new Set()
+  currentExecutionMiniChartCards().forEach((item) => {
+    activeChartKeys.add(item.chartKey)
+    const el = executionMiniChartRefs.get(item.chartKey)
+    const chartItems = getExecutionMiniChartItems(item)
+    if (!el || !chartItems.length) {
+      disposeExecutionMiniChart(item.chartKey)
+      return
+    }
+    const chart = executionMiniChartInstances.get(item.chartKey) || echarts.init(el, null, { renderer: 'canvas' })
+    executionMiniChartInstances.set(item.chartKey, chart)
+    chart.setOption(executionMiniChartOption(item), true)
+    chart.resize()
+  })
+  Array.from(executionMiniChartInstances.keys()).forEach((key) => {
+    if (!activeChartKeys.has(key)) disposeExecutionMiniChart(key)
+  })
+}
+
+function resizeExecutionMiniCharts() {
+  executionMiniChartInstances.forEach((chart) => chart.resize())
+}
+
+function disposeExecutionMiniChart(key) {
+  const chart = executionMiniChartInstances.get(key)
+  if (chart) {
+    chart.dispose()
+    executionMiniChartInstances.delete(key)
+  }
+}
+
+function disposeExecutionMiniCharts() {
+  executionMiniChartInstances.forEach((chart) => chart.dispose())
+  executionMiniChartInstances.clear()
+  executionMiniChartRefs.clear()
+}
+
 watch(
   partBroadcastSeedKey,
   () => {
     void refreshPartBroadcast()
+  },
+  { immediate: true }
+)
+
+watch(
+  executionMiniChartSeed,
+  async () => {
+    await nextTick()
+    renderExecutionMiniCharts()
   },
   { immediate: true }
 )
@@ -2818,23 +2914,21 @@ watch(
   { immediate: true }
 )
 
-if (typeof document !== 'undefined') {
-  setProductionDrivePageClass(true)
-}
-
 onMounted(() => {
-  setProductionDrivePageClass(true)
+  cleanupVisualScreenPageClass()
   restoreDriveMemory()
   window.addEventListener('resize', syncPartBroadcastPanelHeight)
+  window.addEventListener('resize', resizeExecutionMiniCharts)
   reload()
 })
 
 onActivated(() => {
-  setProductionDrivePageClass(true)
+  cleanupVisualScreenPageClass()
   void refreshPartBroadcast()
   void nextTick(() => {
     mountPartDemandPanelResizeObserver()
     syncPartBroadcastPanelHeight()
+    renderExecutionMiniCharts()
   })
 })
 
@@ -2842,7 +2936,8 @@ onDeactivated(() => {
   rememberDriveState()
   stopPartBroadcast()
   unmountPartDemandPanelResizeObserver()
-  setProductionDrivePageClass(false)
+  disposeExecutionMiniCharts()
+  cleanupVisualScreenPageClass()
 })
 
 onBeforeUnmount(() => {
@@ -2853,14 +2948,13 @@ onBeforeUnmount(() => {
   }
   stopPartBroadcast()
   unmountPartDemandPanelResizeObserver()
+  disposeExecutionMiniCharts()
   window.removeEventListener('resize', syncPartBroadcastPanelHeight)
-  setProductionDrivePageClass(false)
+  window.removeEventListener('resize', resizeExecutionMiniCharts)
+  cleanupVisualScreenPageClass()
 })
 
-function setProductionDrivePageClass(enabled) {
-  document.documentElement.classList.toggle('production-drive-page', enabled)
-  document.body.classList.toggle('production-drive-page', enabled)
-  document.querySelector('.app-main')?.classList.toggle('production-drive-app-main', enabled)
+function cleanupVisualScreenPageClass() {
   document.documentElement.classList.remove('visual-screen-page', 'visual-screen-show-mode', 'visual-screen-drive-mode')
   document.body.classList.remove('visual-screen-page', 'visual-screen-show-mode', 'visual-screen-drive-mode')
   document.querySelector('.app-main')?.classList.remove(
@@ -3255,6 +3349,38 @@ function goAction(action) {
   router.push({ path: action.path || '/production/workOrder', query: action.query || {} })
 }
 
+function handlePartBroadcastClick(item = {}) {
+  if (!item.actionRoute) return
+  goAction(item.actionRoute)
+}
+
+function handleMoldReadinessNodeClick(item = {}) {
+  const moldNo = nodeInfo.value.no || activeNode.value?.no || ''
+  const query = moldNo ? { moldNo } : {}
+  const firstBlockedPart = moldBlockingParts.value[0]
+  const firstWorkOrder = workOrders.value.find((row) => row?.id)
+  const downstreamAction = moldDownstreamCards.value.find((card) => card.action)?.action
+  const routeMap = {
+    nc: firstBlockedPart?.id
+      ? { path: `/system/part-detail/index/${firstBlockedPart.id}`, query: {} }
+      : { path: '/production/partCheck/index', query },
+    material: { path: '/warehouse/materialCheck', query },
+    part: firstBlockedPart?.id
+      ? { path: `/system/part-detail/index/${firstBlockedPart.id}`, query: {} }
+      : { path: '/production/partCheck/index', query },
+    workOrder: firstWorkOrder?.id
+      ? { path: `/production/workOrder-execution/index/${firstWorkOrder.id}`, query: {} }
+      : { path: '/production/workOrder', query },
+    assembly: downstreamAction || { path: '/production/workOrder', query },
+    trial: downstreamAction || { path: '/production/trialMold', query },
+    delivery: downstreamAction || { path: '/production/delivery', query }
+  }
+  const route = routeMap[item.key]
+  if (route) {
+    goAction(route)
+  }
+}
+
 function handleProgressItemClick(item) {
   if (!item) return
   if (item.type === 'work_order') {
@@ -3271,6 +3397,15 @@ function handleContractProjectClick(item) {
     return
   }
   handleNodeSelect(item)
+}
+
+function handleProjectMoldClick(item) {
+  const moldId = item?.id ?? item?.moldId ?? item?.mold_id
+  if (!moldId) {
+    ElMessage.warning('当前模具信息缺少ID，无法打开模具详情')
+    return
+  }
+  router.push(`/system/mold-detail/index/${moldId}`)
 }
 
 function goContractDetail() {
@@ -3324,39 +3459,12 @@ function goWorkOrder(row) {
 }
 </script>
 
-<style>
-html.production-drive-page,
-body.production-drive-page {
-  margin: 0 !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  background: #f5f7fb !important;
-}
-
-body.production-drive-page .copyright {
-  display: none !important;
-}
-
-.app-main.production-drive-app-main:has(.copyright) {
-  padding-bottom: 0 !important;
-}
-
-.app-main.production-drive-app-main {
-  height: calc(100dvh - 50px) !important;
-  min-height: 0 !important;
-  overflow: hidden !important;
-  padding-bottom: 0 !important;
-}
-
-.hasTagsView .app-main.production-drive-app-main {
-  height: calc(100dvh - 84px) !important;
-}
-</style>
-
 <style scoped>
 .drive-page {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
@@ -3388,15 +3496,15 @@ body.production-drive-page .copyright {
 .drive-head {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   align-items: center;
   flex: 0 0 auto;
   min-height: 0;
-  padding: 12px 12px;
-  margin-bottom: 12px;
+  padding: 9px 12px;
 }
 
 .drive-head-main {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -3429,9 +3537,9 @@ p {
 }
 
 h1 {
-  margin-top: 4px;
+  margin-top: 2px;
   overflow: hidden;
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3443,7 +3551,7 @@ h2 {
 }
 
 p {
-  margin-top: 8px;
+  margin-top: 5px;
   color: #6e86a3;
 }
 
@@ -3451,7 +3559,8 @@ p {
   display: -webkit-box;
   overflow: hidden;
   max-width: 760px;
-  line-height: 1.45;
+  font-size: 13px;
+  line-height: 1.35;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -3469,7 +3578,7 @@ p {
   gap: 4px;
   align-items: center;
   min-width: 0;
-  margin-top: 4px;
+  margin-top: 3px;
   color: #6e86a3;
   font-size: 12px;
   line-height: 1.35;
@@ -3489,7 +3598,7 @@ p {
 
 .drive-head-side {
   display: flex;
-  gap: 14px;
+  gap: 10px;
   align-items: center;
   flex: 0 0 auto;
 }
@@ -3509,8 +3618,8 @@ p {
   flex-direction: column;
   min-width: 82px;
   max-width: 168px;
-  min-height: 52px;
-  padding: 8px 10px;
+  min-height: 46px;
+  padding: 6px 10px;
   border: 1px solid #dbe5f2;
   border-radius: 10px;
   background: #fbfdff;
@@ -3530,7 +3639,7 @@ p {
 }
 
 .head-insight strong {
-  margin-top: 4px;
+  margin-top: 3px;
   color: #163253;
   font-size: 16px;
   line-height: 1.2;
@@ -3609,14 +3718,13 @@ button {
   background: #f5faff;
 }
 
-.drive-shell {
-  display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
-  gap: 12px;
-  align-items: stretch;
-  flex: 1 1 auto;
+.drive-main {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
+  gap: 12px;
 }
 
 .drive-tree {
@@ -4083,16 +4191,13 @@ button {
   margin-top: 2px;
 }
 
-.contract-board-grid {
+.contract-overview-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.75fr);
-  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
 
-.contract-project-panel,
-.contract-stage-panel,
-.contract-risk-panel,
-.contract-delivery-panel,
+.contract-risk-strip,
 .contract-project-list-panel {
   padding: 16px;
   border: 1px solid #dbe5f2;
@@ -4113,9 +4218,9 @@ button {
   gap: 12px;
   align-items: center;
   width: 100%;
-  padding: 11px 12px;
+  padding: 9px 12px;
   border: 1px solid #dbe5f2;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fff;
   cursor: pointer;
   text-align: left;
@@ -4144,18 +4249,18 @@ button {
 
 .contract-project-info strong {
   color: #163253;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .contract-project-info span,
 .contract-project-meta span {
-  margin-top: 4px;
+  margin-top: 3px;
   color: #6e86a3;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .contract-project-track {
-  height: 8px;
+  height: 6px;
   overflow: hidden;
   border-radius: 999px;
   background: #edf3fb;
@@ -4199,6 +4304,29 @@ button {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.contract-overview-strip .contract-stage-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: center;
+  min-height: 58px;
+  padding: 9px 12px;
+  border-radius: 8px;
+}
+
+.contract-overview-strip .contract-stage-card span,
+.contract-overview-strip .contract-stage-card em {
+  margin: 0;
+}
+
+.contract-overview-strip .contract-stage-card strong {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  margin: 0;
+  font-size: 24px;
+  text-align: right;
+}
+
 .contract-stage-card.is-danger {
   border-color: #f3b4b4;
   background: #fff7f7;
@@ -4219,59 +4347,61 @@ button {
   background: #f4fcf7;
 }
 
-.contract-delivery-card {
-  min-height: 126px;
-  padding: 12px;
+.contract-risk-strip {
+  padding: 14px 16px;
+}
+
+.contract-risk-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 8px;
+}
+
+.contract-risk-chip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 8px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
   border: 1px solid #dbe5f2;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fbfdff;
 }
 
-.contract-delivery-card.is-danger,
-.contract-delivery-card.is-warning {
-  border-color: #f3c27a;
-  background: #fff8ec;
-}
-
-.contract-delivery-card.is-success {
-  border-color: #b7e3c9;
-  background: #f4fcf7;
-}
-
-.contract-delivery-card strong,
-.contract-delivery-metrics strong {
+.contract-risk-chip span,
+.contract-risk-chip strong {
+  overflow: hidden;
   color: #163253;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.contract-delivery-card p {
-  margin-top: 8px;
+.contract-risk-chip span {
   color: #476585;
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.contract-delivery-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.contract-delivery-metrics div {
-  padding: 8px;
-  border-radius: 8px;
-  background: #fff;
-}
-
-.contract-delivery-metrics strong,
-.contract-delivery-metrics span {
-  display: block;
-}
-
-.contract-delivery-metrics span {
-  margin-top: 4px;
-  color: #6e86a3;
   font-size: 12px;
+}
+
+.contract-risk-chip strong {
+  font-size: 16px;
+  line-height: 1;
+  text-align: right;
+}
+
+.contract-risk-chip-track {
+  grid-column: 1 / -1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #eef4fb;
+}
+
+.contract-risk-chip-track i {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: inherit;
+  background: #f56c6c;
 }
 
 .contract-project-table-head,
@@ -4323,7 +4453,7 @@ button {
 }
 
 .project-hero-grid {
-  grid-template-columns: minmax(320px, 0.78fr) minmax(0, 1.22fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .project-middle-grid {
@@ -4343,7 +4473,6 @@ button {
   grid-column: auto;
 }
 
-.project-progress-panel,
 .project-node-flow-panel,
 .project-mold-panel,
 .project-node-table-panel,
@@ -4353,6 +4482,23 @@ button {
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+}
+
+.project-node-flow-panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.project-mold-panel,
+.project-node-table-panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .project-progress-body {
@@ -4405,63 +4551,6 @@ button {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 10px;
-}
-
-.project-node-status-strip {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-  margin: 12px 0;
-}
-
-.project-node-status-chip {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: center;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid #dbe5f2;
-  border-radius: 10px;
-  background: #fbfdff;
-}
-
-.project-node-status-chip span,
-.project-node-status-chip strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-node-status-chip span {
-  color: #6e86a3;
-  font-size: 12px;
-}
-
-.project-node-status-chip strong {
-  color: #163253;
-  font-size: 16px;
-  line-height: 1;
-}
-
-.project-node-status-chip.is-running {
-  border-color: #bfd9fb;
-  background: #f6faff;
-}
-
-.project-node-status-chip.is-done {
-  border-color: #b7e3c9;
-  background: #f4fcf7;
-}
-
-.project-node-status-chip.is-warning {
-  border-color: #f3c27a;
-  background: #fff8ec;
-}
-
-.project-node-status-chip.is-danger {
-  border-color: #f3b4b4;
-  background: #fff7f7;
 }
 
 .project-node-flow-item {
@@ -4643,25 +4732,35 @@ button {
 
 .project-mold-list {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 8px;
 }
 
 .project-mold-row {
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(140px, 1.28fr) 76px;
-  gap: 12px;
+  grid-template-areas:
+    "main meta"
+    "bar bar";
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 10px;
   width: 100%;
-  padding: 11px 12px;
+  min-height: 72px;
+  padding: 9px 10px;
   border: 1px solid #dbe5f2;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fff;
   cursor: pointer;
   text-align: left;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
 }
 
-.project-mold-row:hover {
+.project-mold-row:hover,
+.project-mold-row:focus-visible {
   border-color: #9bc4fa;
   background: #f7fbff;
+  box-shadow: 0 6px 14px rgba(40, 104, 182, 0.1);
+  transform: translateY(-1px);
+  outline: none;
 }
 
 .project-mold-main,
@@ -4669,23 +4768,28 @@ button {
   min-width: 0;
 }
 
+.project-mold-main {
+  grid-area: main;
+}
+
 .project-mold-main strong {
   display: block;
   color: #163253;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .project-mold-main span,
 .project-mold-meta span {
   display: block;
-  margin-top: 4px;
+  margin-top: 3px;
   color: #6e86a3;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .project-mold-bar {
+  grid-area: bar;
   align-self: center;
-  height: 8px;
+  height: 6px;
   overflow: hidden;
   border-radius: 999px;
   background: #edf3fb;
@@ -4716,6 +4820,8 @@ button {
 }
 
 .project-mold-meta {
+  grid-area: meta;
+  align-self: start;
   text-align: right;
 }
 
@@ -4723,6 +4829,7 @@ button {
   display: block;
   color: #163253;
   font-style: normal;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -4821,7 +4928,7 @@ button {
 }
 
 .mold-hero-grid {
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
 }
 
@@ -4839,8 +4946,7 @@ button {
   grid-template-columns: 1fr;
 }
 
-.mold-readiness-panel,
-.mold-part-matrix-panel,
+.mold-part-lane-panel,
 .mold-status-panel,
 .mold-downstream-panel {
   padding: 14px 16px;
@@ -4848,6 +4954,10 @@ button {
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+}
+
+.mold-readiness-panel {
+  min-width: 0;
 }
 
 .mold-status-panel {
@@ -4927,11 +5037,29 @@ button {
 
 .mold-readiness-node {
   position: relative;
+  display: block;
   min-width: 0;
+  width: 100%;
   padding: 8px 9px;
   border: 1px solid #dbe5f2;
   border-radius: 10px;
   background: #fbfdff;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.mold-readiness-node:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(15, 44, 82, 0.08);
+}
+
+.mold-readiness-node:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
 }
 
 .mold-readiness-node i {
@@ -4983,96 +5111,139 @@ button {
   background: #fff7f7;
 }
 
-.mold-part-matrix {
+.mold-part-lanes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 8px;
 }
 
-.mold-part-tile {
+.mold-part-lane {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
   min-width: 0;
-  min-height: 116px;
-  padding: 10px;
+  padding: 8px 10px;
   border: 1px solid #dbe5f2;
   border-radius: 10px;
-  background: #fff;
-  cursor: pointer;
-  text-align: left;
+  background: #fbfdff;
 }
 
-.mold-part-tile:hover,
-.mold-downstream-card.is-clickable:hover {
-  border-color: #9bc4fa;
-  background: #f7fbff;
+.mold-part-lane-head {
+  min-width: 0;
 }
 
-.mold-part-tile strong,
-.mold-part-tile span,
-.mold-part-tile em,
-.mold-part-tile small {
+.mold-part-lane-head strong,
+.mold-part-lane-head span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.mold-part-tile strong {
+.mold-part-lane-head strong {
   color: #163253;
   font-size: 13px;
+  line-height: 1.4;
 }
 
-.mold-part-tile span {
-  margin: 6px 0;
+.mold-part-lane-head span {
+  margin-top: 3px;
   color: #6e86a3;
   font-size: 12px;
 }
 
-.mold-part-tile em {
+.mold-part-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mold-part-chip {
   display: inline-flex;
   align-items: center;
-  width: fit-content;
-  max-width: 100%;
-  padding: 3px 8px;
+  gap: 6px;
+  max-width: 220px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid #dbe5f2;
   border-radius: 999px;
-  background: #eaf3ff;
-  color: #2868b6;
-  font-style: normal;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.mold-part-chip:hover,
+.mold-downstream-card.is-clickable:hover {
+  border-color: #9bc4fa;
+  background: #f7fbff;
+}
+
+.mold-part-chip:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+
+.mold-part-chip strong,
+.mold-part-chip span {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mold-part-chip strong {
+  flex: 0 0 auto;
+  color: #163253;
   font-size: 12px;
   line-height: 1.2;
 }
 
-.mold-part-tile small {
-  margin-top: 8px;
-  color: #b46a00;
+.mold-part-chip span {
+  flex: 1 1 auto;
+  color: #6e86a3;
   font-size: 12px;
-  line-height: 1.35;
+  line-height: 1.2;
 }
 
-.mold-part-tile.is-danger small {
-  color: #c94747;
+.mold-part-lane-empty {
+  color: #9aabc0;
+  font-size: 12px;
+  line-height: 28px;
 }
 
-.mold-part-tile.is-done {
+.mold-part-lane.is-done,
+.mold-part-chip.is-done {
   border-color: #b7e3c9;
   background: #f4fcf7;
 }
 
-.mold-part-tile.is-running {
+.mold-part-lane.is-running,
+.mold-part-chip.is-running {
   border-color: #bfd9fb;
   background: #f6faff;
 }
 
-.mold-part-tile.is-warning {
+.mold-part-lane.is-warning,
+.mold-part-chip.is-warning {
   border-color: #f3c27a;
   background: #fff8ec;
 }
 
-.mold-part-tile.is-danger {
+.mold-part-lane.is-danger,
+.mold-part-chip.is-danger {
   border-color: #f3b4b4;
   background: #fff7f7;
 }
 
-.mold-part-tile.is-pending {
+.mold-part-lane.is-pending,
+.mold-part-chip.is-pending {
+  border-color: #dbe5f2;
   background: #fbfdff;
 }
 
@@ -5573,13 +5744,32 @@ button {
   grid-template-columns: auto 88px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
+  width: 100%;
   padding: 8px 0;
   border-bottom: 1px solid #edf2f8;
+  border-top: 0;
+  border-right: 0;
+  border-left: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
   transition: background-color 0.18s ease, transform 0.18s ease;
 }
 
-.part-broadcast-item:hover {
+.part-broadcast-item.is-clickable {
+  cursor: pointer;
+}
+
+.part-broadcast-item.is-clickable:hover {
   background: #f7fbff;
+}
+
+.part-broadcast-item:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: -2px;
 }
 
 .part-broadcast-item:last-child {
@@ -6144,6 +6334,15 @@ button {
   margin-top: 12px;
 }
 
+.execution-mini-chart {
+  width: 100%;
+  height: 72px;
+  min-height: 72px;
+  margin-top: 10px;
+  border-radius: 8px;
+  background: rgba(247, 251, 255, 0.72);
+}
+
 .execution-card-metrics div {
   padding: 8px 10px;
   border-radius: 8px;
@@ -6293,7 +6492,7 @@ button {
 }
 
 @media (max-width: 1280px) {
-  .drive-shell {
+  .drive-page {
     grid-template-columns: 320px minmax(760px, 1fr);
     overflow-x: auto;
   }
@@ -6303,12 +6502,14 @@ button {
   }
 
   .drive-head {
-    align-items: flex-start;
+    align-items: center;
   }
 
   .drive-head-side {
-    flex-direction: column;
+    flex-direction: row;
     align-items: flex-end;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .head-insights {
@@ -6351,10 +6552,6 @@ button {
 
   .project-progress-meta {
     width: 100%;
-  }
-
-  .project-node-status-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mold-readiness-flow {
