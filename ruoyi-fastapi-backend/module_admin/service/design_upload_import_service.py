@@ -53,7 +53,7 @@ class DesignUploadImportService:
             if material_mark and material_mark not in missing:
                 missing.append(material_mark)
         if missing:
-            raise ServiceException(f"missing density: {', '.join(missing)}")
+            raise ServiceException(f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
 
     @classmethod
     def _build_expected_date(cls, preview_rows: list[dict]) -> datetime:

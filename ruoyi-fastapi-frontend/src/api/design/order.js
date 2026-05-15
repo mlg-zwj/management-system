@@ -14,3 +14,11 @@ export function getDesignOrderDetail(requestId) {
     method: "get",
   });
 }
+
+export function updateDesignOrderItem(detailId, data) {
+  return request({
+    url: `/design/order/item/${detailId}`,
+    method: "put",
+    data,
+  });
+}

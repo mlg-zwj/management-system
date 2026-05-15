@@ -450,7 +450,7 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.can_import)
         self.assertTrue(result.errors)
-        self.assertIn("missing density", result.errors[0])
+        self.assertIn("未维护密度", result.errors[0])
 
     async def test_build_parse_result_blocks_duplicate_upload_context(self):
         upload_file = DummyUploadFile(

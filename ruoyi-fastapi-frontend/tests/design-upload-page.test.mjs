@@ -19,3 +19,8 @@ assert.match(table, /chamfer_c/);
 assert.match(table, /angle_degree/);
 assert.match(table, /deep_cooling/);
 assert.doesNotMatch(table, /v-model="row\.material_type"/);
+assert.match(table, /el-select/);
+assert.match(table, /国产/);
+assert.match(table, /进口/);
+assert.match(table, /是/);
+assert.match(table, /否/);

@@ -827,4 +827,18 @@
    - 调整 `src/views/master/price/steel/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue`，补齐材质密度相关展示和交互承接。
    - 同步补了 `master-steel-price-page.test.mjs`、采购决策页测试和拆单工作台测试，确保这轮改动不是只有后端切了口径，前端页面也能稳定承接。
 
+# 2026-05-14 工作日志
+1. 推进设计上传 V2 方案落地，把“材质密度”从主数据补齐到可维护、可校验、可导入的正式链路里。
+   - 新增 `design_density_controller`、`design_density_service`、`design_density_dao`、`design_density_vo` 和 `2026-05-14_design_upload_v2.sql`，补齐材质密度维护接口、菜单权限和数据库脚本。
+   - 前端新增 `src/views/design/density/index.vue` 和 `src/api/design/density.js`，让设计管理侧可以直接维护材质密度，不再继续依赖临时映射或代码硬编码兜底。
+2. 重构设计上传解析与导入逻辑，先把钢料上传入口的数据质量和业务字段收紧。
+   - 调整 `design_upload_parse_service`，补强双行表头识别，新增铣面、研磨、倒角C、度数、深冷等钢料工艺字段解析，并增加总数量、默认交期、重复上传指纹校验和缺失密度拦截。
+   - 调整 `design_upload_import_service`，导入时强制校验重复上传和材质密度完整性，并把业务类型、加急状态、默认交期及新增钢料工艺字段一并落到请购单和明细里。
+3. 同步把设计上传后的审批、拆单和采购决策口径往下游打通，避免上游补了字段下游承接不到。
+   - 调整 `purchase_approval_service`、`purchase_workbench_service`、`purchase_request_supplier_match_service`、`purchase_decision_service`，补上业务类型、加急状态、总数量、材质牌号、重量和单价等承接字段，并限制未审批通过的请购单提前进入拆单分组。
+   - 前端同步调整 `design/upload`、`purchase/approval`、`purchase/decision`、`purchase/splitWorkbench` 页面，补齐业务类型/加急状态展示、钢料重量计价承接，并把设计上传结果卡片收口到新的导入交互上。
+4. 配套把方案文档和前后端测试一并补上，先把这轮设计上传优化的规则固化下来。
+   - 新增 `2026-05-14-design-upload-v2-requirements-plan.md`、`2026-05-14-design-upload-v2-phased-execution-plan.md` 和 `2026-05-14-supplier-reject-transfer-execution-plan.md`，把设计上传 V2 和供应商驳回流转方案先写清楚。
+   - 补充 `test_design_density_service.py`、`test_design_upload_parse_service.py`、`test_design_upload_import_service.py`、采购审批/决策/拆单工作台相关后端测试，以及 `design-density-page.test.mjs`、`design-upload-page.test.mjs` 等前端测试，先把关键行为回归住。
+
 

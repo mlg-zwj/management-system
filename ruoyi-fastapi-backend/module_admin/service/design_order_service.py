@@ -1,9 +1,11 @@
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import and_, case, func, literal, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from exceptions.exception import ServiceException
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
@@ -23,6 +25,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
 from module_admin.entity.vo.design_order_vo import (
     DesignOrderDetailModel,
     DesignOrderItemDetailModel,
+    DesignOrderItemUpdateModel,
     DesignOrderModel,
     DesignOrderPageQueryModel,
     DesignOrderStageNodeModel,
@@ -58,12 +61,23 @@ class DesignOrderService:
         ("finish_inbound", "完工入库"),
     ]
 
+    DIRECT_EDITABLE_STAGES = {"upload_import", "approval_confirm", "split_group", "supplier_decision"}
+    SUPPLIER_COMMUNICATION_STAGES = {"place_order", "follow_up"}
+    SHIPPING_LOCKED_STAGES = {"shipping_logistics", "receiving_inspection", "finish_inbound", "cancelled"}
+
     @staticmethod
     def _to_number(value) -> float:
         try:
             return float(value or 0)
         except (TypeError, ValueError):
             return 0.0
+
+    @classmethod
+    def _clean_text(cls, value) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
 
     @classmethod
     def _extract_sheet_type(cls, source_type: str | None) -> str:
@@ -173,12 +187,14 @@ class DesignOrderService:
         current_stage_code = row.get("current_stage_code")
         if not stage_snapshot or not current_stage_code or not isinstance(stage_snapshot, dict):
             return None
+
         raw_nodes = list(stage_snapshot.get("nodes", []))
         node_map = {
             str(node.get("code") or "").strip(): node
             for node in raw_nodes
             if str(node.get("code") or "").strip()
         }
+
         nodes: list[dict] = []
         for index, (code, label) in enumerate(cls.UNIFIED_STAGE_DEFINITIONS, start=1):
             raw_node = node_map.get(code, {})
@@ -199,6 +215,7 @@ class DesignOrderService:
                     status=status,
                 ).model_dump(by_alias=True)
             )
+
         current_stage_label = next(
             (
                 str(node.get("label"))
@@ -284,6 +301,55 @@ class DesignOrderService:
         ).model_dump(by_alias=True)
 
     @classmethod
+    def _resolve_item_editability(cls, current_stage_code: str | None) -> dict:
+        stage_code = str(current_stage_code or "").strip()
+        if stage_code in cls.DIRECT_EDITABLE_STAGES:
+            return {"editable": True, "editBlockedReason": None}
+        if stage_code in cls.SUPPLIER_COMMUNICATION_STAGES:
+            return {"editable": False, "editBlockedReason": "当前阶段请先联系供应商沟通修改"}
+        if stage_code in cls.SHIPPING_LOCKED_STAGES:
+            return {"editable": False, "editBlockedReason": "发货后禁止修改"}
+        return {"editable": False, "editBlockedReason": "当前阶段不允许修改"}
+
+    @classmethod
+    def _effective_item_stage_code(cls, request_stage_code: str | None, row: dict) -> str | None:
+        if cls._to_number(row.get("ordered_quantity")) <= 0:
+            return "supplier_decision"
+        return request_stage_code
+
+    @classmethod
+    def _serialize_item_detail(
+        cls,
+        row: dict,
+        *,
+        seq: int,
+        request_stage_code: str | None,
+    ) -> dict:
+        effective_stage_code = cls._effective_item_stage_code(request_stage_code, row)
+        editability = cls._resolve_item_editability(effective_stage_code)
+        return DesignOrderItemDetailModel(
+            id=row.get("id"),
+            seq=seq,
+            material_no=row.get("material_no"),
+            material_name=row.get("material_name"),
+            material_mark=row.get("material_mark"),
+            specification=row.get("specification"),
+            quantity=cls._to_number(row.get("quantity")),
+            status_label=row.get("status_label")
+            or cls._build_item_status_label(
+                ordered_quantity=row.get("ordered_quantity"),
+                inbound_quantity=row.get("inbound_quantity"),
+                arrival_confirmed_quantity=row.get("arrival_confirmed_quantity"),
+                has_supplier_exception=bool(row.get("has_supplier_exception")),
+            ),
+            supplier_name=row.get("supplier_name"),
+            editable=editability["editable"],
+            edit_blocked_reason=editability["editBlockedReason"],
+            modify_reason=row.get("design_change_impact_note"),
+            request_stage_code=effective_stage_code,
+        ).model_dump(by_alias=True)
+
+    @classmethod
     def _serialize_design_order_row(cls, row: dict) -> dict:
         request_id = row.get("id")
         request_no = row.get("request_no")
@@ -299,6 +365,11 @@ class DesignOrderService:
             inbound_count=row.get("inbound_count"),
         )
         total_amount = row.get("total_amount")
+        source_label = cls._build_source_label(
+            source_type,
+            row.get("change_reason_type"),
+            row.get("change_reason_sub_type"),
+        )
 
         return DesignOrderModel(
             id=request_id,
@@ -308,16 +379,8 @@ class DesignOrderService:
             mold_no=row.get("mold_no") or "-",
             type_label=cls._build_type_label(source_type),
             item_count=int(row.get("detail_count") or 0),
-            source_type=cls._build_source_label(
-                source_type,
-                row.get("change_reason_type"),
-                row.get("change_reason_sub_type"),
-            ),
-            source_label=cls._build_source_label(
-                source_type,
-                row.get("change_reason_type"),
-                row.get("change_reason_sub_type"),
-            ),
+            source_type=source_label,
+            source_label=source_label,
             status_label=cls._build_order_status_label(
                 request_status=row.get("status"),
                 purchase_order_count=row.get("purchase_order_count"),
@@ -362,9 +425,6 @@ class DesignOrderService:
             select(
                 PurchaseRequestSplitGroup.request_id.label("request_id"),
                 func.count(PurchaseRequestSplitGroup.id).label("split_group_count"),
-                func.sum(case((PurchaseRequestSplitGroup.decision_confirmed_at.is_not(None), 1), else_=0)).label(
-                    "decision_confirmed_count"
-                ),
                 func.sum(
                     case(
                         (
@@ -447,9 +507,7 @@ class DesignOrderService:
                 func.coalesce(order_subquery.c.purchase_order_count, 0).label("purchase_order_count"),
                 func.coalesce(order_subquery.c.accepted_order_count, 0).label("accepted_order_count"),
                 func.coalesce(split_subquery.c.split_group_count, 0).label("split_group_count"),
-                (
-                    func.coalesce(split_subquery.c.supplier_decision_done_count, 0) > 0
-                ).label("supplier_decision_done"),
+                (func.coalesce(split_subquery.c.supplier_decision_done_count, 0) > 0).label("supplier_decision_done"),
                 func.coalesce(delivery_subquery.c.delivery_count, 0).label("delivery_count"),
                 func.coalesce(arrival_subquery.c.arrival_count, 0).label("arrival_count"),
                 func.coalesce(inbound_subquery.c.inbound_count, 0).label("inbound_count"),
@@ -480,20 +538,30 @@ class DesignOrderService:
 
         status = str(query_object.status or "").strip()
         if status:
-            normalized_status = status
             status_cases = {
                 "待下单": and_(
                     func.coalesce(order_subquery.c.purchase_order_count, 0) == 0,
                     PurchaseRequest.status != 4,
                 ),
+                "跟单催货": func.coalesce(order_subquery.c.accepted_order_count, 0) > 0,
                 "跟单中": func.coalesce(order_subquery.c.accepted_order_count, 0) > 0,
                 "已下单": and_(
                     func.coalesce(order_subquery.c.purchase_order_count, 0) > 0,
                     func.coalesce(order_subquery.c.accepted_order_count, 0) == 0,
                 ),
+                "发货物流": and_(
+                    func.coalesce(delivery_subquery.c.delivery_count, 0) > 0,
+                    func.coalesce(arrival_subquery.c.arrival_count, 0) == 0,
+                    func.coalesce(inbound_subquery.c.inbound_count, 0) == 0,
+                ),
+                "收货验收": and_(
+                    func.coalesce(arrival_subquery.c.arrival_count, 0) > 0,
+                    func.coalesce(inbound_subquery.c.inbound_count, 0) == 0,
+                ),
+                "完工入库": func.coalesce(inbound_subquery.c.inbound_count, 0) > 0,
                 "已取消": PurchaseRequest.status == 4,
             }
-            condition = status_cases.get(normalized_status)
+            condition = status_cases.get(status)
             if condition is not None:
                 base_query = base_query.where(condition)
 
@@ -670,10 +738,7 @@ class DesignOrderService:
                 PurchaseSupplierDeliveryDetail,
                 PurchaseSupplierDeliveryDetail.id == PurchaseSupplierArrivalConfirmDetail.delivery_detail_id,
             )
-            .join(
-                PurchaseOrderDetail,
-                PurchaseOrderDetail.id == PurchaseSupplierDeliveryDetail.purchase_order_detail_id,
-            )
+            .join(PurchaseOrderDetail, PurchaseOrderDetail.id == PurchaseSupplierDeliveryDetail.purchase_order_detail_id)
             .group_by(PurchaseOrderDetail.request_detail_id)
             .subquery()
         )
@@ -711,6 +776,7 @@ class DesignOrderService:
                     PurchaseRequestDetail.material_name,
                     PurchaseRequestDetail.material_mark,
                     PurchaseRequestDetail.specification,
+                    PurchaseRequestDetail.design_change_impact_note,
                     PurchaseRequestDetail.quantity,
                     PurchaseRequestDetail.supplier_name,
                     func.coalesce(order_detail_subquery.c.ordered_quantity, 0).label("ordered_quantity"),
@@ -722,9 +788,7 @@ class DesignOrderService:
                 )
                 .select_from(PurchaseRequestDetail)
                 .outerjoin(order_detail_subquery, order_detail_subquery.c.request_detail_id == PurchaseRequestDetail.id)
-                .outerjoin(
-                    arrival_detail_subquery, arrival_detail_subquery.c.request_detail_id == PurchaseRequestDetail.id
-                )
+                .outerjoin(arrival_detail_subquery, arrival_detail_subquery.c.request_detail_id == PurchaseRequestDetail.id)
                 .outerjoin(inbound_detail_subquery, inbound_detail_subquery.c.request_detail_id == PurchaseRequestDetail.id)
                 .outerjoin(exception_subquery, exception_subquery.c.request_detail_id == PurchaseRequestDetail.id)
                 .where(PurchaseRequestDetail.request_id == request_id)
@@ -732,6 +796,37 @@ class DesignOrderService:
             )
         ).mappings().all()
         return [dict(row) for row in rows]
+
+    @classmethod
+    async def _query_design_order_item_for_update(cls, db: AsyncSession, detail_id: int) -> dict | None:
+        if hasattr(db, "get") and not hasattr(db, "execute"):
+            detail = await db.get(PurchaseRequestDetail, detail_id)
+            if not detail:
+                return None
+            request = getattr(detail, "request", None)
+            return {
+                "detail": detail,
+                "request_stage_code": getattr(request, "current_stage_code", None),
+                "source_system": getattr(request, "source_system", None),
+            }
+
+        result = await db.execute(
+            select(
+                PurchaseRequestDetail,
+                PurchaseRequest.current_stage_code.label("request_stage_code"),
+                PurchaseRequest.source_system.label("source_system"),
+            )
+            .join(PurchaseRequest, PurchaseRequest.id == PurchaseRequestDetail.request_id)
+            .where(PurchaseRequestDetail.id == detail_id)
+        )
+        row = result.first()
+        if not row:
+            return None
+        return {
+            "detail": row[0],
+            "request_stage_code": row.request_stage_code,
+            "source_system": row.source_system,
+        }
 
     @classmethod
     async def get_design_order_list_services(
@@ -750,7 +845,7 @@ class DesignOrderService:
     async def get_design_order_detail_services(cls, db: AsyncSession, request_id: int) -> dict:
         header = await cls._query_design_order_detail_header(db, request_id)
         if not header:
-            raise ValueError("设计订单不存在")
+            raise ServiceException(message="设计订单不存在")
 
         detail_rows = await cls._query_design_order_detail_rows(db, request_id)
         progress_payload = cls._progress_from_persisted_snapshot(header) or cls._build_stage_progress_payload(
@@ -764,26 +859,10 @@ class DesignOrderService:
             inbound_count=header.get("inbound_count"),
         )
 
-        serialized_items: list[dict] = []
-        for index, row in enumerate(detail_rows, start=1):
-            serialized_items.append(
-                DesignOrderItemDetailModel(
-                    id=row.get("id"),
-                    seq=index,
-                    material_no=row.get("material_no"),
-                    material_name=row.get("material_name"),
-                    material_mark=row.get("material_mark"),
-                    specification=row.get("specification"),
-                    quantity=cls._to_number(row.get("quantity")),
-                    status_label=cls._build_item_status_label(
-                        ordered_quantity=row.get("ordered_quantity"),
-                        inbound_quantity=row.get("inbound_quantity"),
-                        arrival_confirmed_quantity=row.get("arrival_confirmed_quantity"),
-                        has_supplier_exception=bool(row.get("has_supplier_exception")),
-                    ),
-                    supplier_name=row.get("supplier_name"),
-                ).model_dump(by_alias=True)
-            )
+        serialized_items = [
+            cls._serialize_item_detail(row, seq=index, request_stage_code=header.get("current_stage_code"))
+            for index, row in enumerate(detail_rows, start=1)
+        ]
 
         detail_model = DesignOrderDetailModel(
             request_id=int(header.get("id")),
@@ -808,14 +887,79 @@ class DesignOrderService:
             abnormal_flag=bool(header.get("abnormal_flag")),
             abnormal_reason=header.get("abnormal_reason"),
             created_at=header.get("created_at"),
-            nodes=[
-                DesignOrderStageNodeModel.model_validate(node)
-                for node in progress_payload.get("nodes", [])
-            ],
+            nodes=[DesignOrderStageNodeModel.model_validate(node) for node in progress_payload.get("nodes", [])],
             summary=DesignOrderSummaryModel.model_validate(cls._build_detail_summary(serialized_items)),
-            items=[
-                DesignOrderItemDetailModel.model_validate(item)
-                for item in serialized_items
-            ],
+            items=[DesignOrderItemDetailModel.model_validate(item) for item in serialized_items],
         )
         return detail_model.model_dump(by_alias=True)
+
+    @classmethod
+    async def update_design_order_item_services(
+        cls,
+        db: AsyncSession,
+        detail_id: int,
+        update_model: DesignOrderItemUpdateModel,
+        current_user_id: int | None,
+    ) -> dict:
+        modify_reason = cls._clean_text(getattr(update_model, "modify_reason", None))
+        if not modify_reason:
+            raise ServiceException(message="修改原因不能为空")
+
+        context = await cls._query_design_order_item_for_update(db, detail_id)
+        if not context:
+            raise ServiceException(message="设计订单明细不存在")
+
+        detail = context["detail"]
+        request_stage_code = context["request_stage_code"]
+        source_system = context["source_system"]
+        if source_system != "design_upload":
+            raise ServiceException(message="设计订单明细不存在")
+
+        effective_stage_code = cls._effective_item_stage_code(
+            request_stage_code,
+            {
+                "ordered_quantity": getattr(detail, "ordered_quantity", None),
+                "inbound_quantity": getattr(detail, "inbound_quantity", None),
+            },
+        )
+        editability = cls._resolve_item_editability(effective_stage_code)
+        if not editability["editable"]:
+            raise ServiceException(message=editability["editBlockedReason"])
+
+        material_mark = cls._clean_text(getattr(update_model, "material_mark", None))
+        specification = cls._clean_text(getattr(update_model, "specification", None))
+        current_material_mark = cls._clean_text(getattr(detail, "material_mark", None))
+        current_specification = cls._clean_text(getattr(detail, "specification", None))
+        if material_mark == current_material_mark and specification == current_specification:
+            raise ServiceException(message="未检测到变更")
+
+        detail.material_mark = material_mark
+        detail.specification = specification
+        detail.design_change_impact_note = modify_reason
+        detail.updated_by = current_user_id
+        detail.updated_at = datetime.now()
+
+        await db.commit()
+        await db.refresh(detail)
+
+        row_payload = {
+            "id": detail.id,
+            "material_no": getattr(detail, "material_no", None),
+            "material_name": getattr(detail, "material_name", None),
+            "material_mark": getattr(detail, "material_mark", None),
+            "specification": getattr(detail, "specification", None),
+            "design_change_impact_note": getattr(detail, "design_change_impact_note", None),
+            "quantity": getattr(detail, "quantity", None),
+            "supplier_name": getattr(detail, "supplier_name", None),
+            "ordered_quantity": getattr(detail, "ordered_quantity", None),
+            "arrival_confirmed_quantity": 0,
+            "inbound_quantity": getattr(detail, "inbound_quantity", None),
+            "has_supplier_exception": False,
+            "status_label": cls._build_item_status_label(
+                ordered_quantity=getattr(detail, "ordered_quantity", None),
+                inbound_quantity=getattr(detail, "inbound_quantity", None),
+                arrival_confirmed_quantity=0,
+                has_supplier_exception=False,
+            ),
+        }
+        return cls._serialize_item_detail(row_payload, seq=0, request_stage_code=request_stage_code)

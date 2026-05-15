@@ -90,7 +90,7 @@
 
     <el-dialog
       v-model="detailOpen"
-      width="880px"
+      width="980px"
       destroy-on-close
       align-center
       class="design-order-detail-dialog"
@@ -100,7 +100,7 @@
           <div>
             <div class="detail-header__title">{{ detailData?.orderNo || "-" }}</div>
             <div class="detail-header__sub">
-              单号：{{ detailData?.orderNo || "-" }} · {{ detailData?.moldNo || "-" }} · {{ detailData?.sourceLabel || "-" }}
+              单号：{{ detailData?.orderNo || "-" }} / {{ detailData?.moldNo || "-" }} / {{ detailData?.sourceLabel || "-" }}
             </div>
           </div>
           <div class="detail-header__status">{{ detailData?.currentStatusLabel || "-" }}</div>
@@ -112,13 +112,9 @@
           <section class="detail-section">
             <div class="detail-section__title">采购流程进度</div>
             <div class="progress-track">
-              <div
-                v-for="node in detailData.nodes"
-                :key="node.code"
-                class="progress-track__item"
-              >
+              <div v-for="node in detailData.nodes" :key="node.code" class="progress-track__item">
                 <div :class="['progress-track__circle', `is-${node.status}`]">
-                  <span v-if="node.status === 'completed'">✓</span>
+                  <span v-if="node.status === 'completed'">OK</span>
                   <span v-else>{{ node.step }}</span>
                 </div>
                 <div :class="['progress-track__label', `is-${node.status}`]">{{ node.label }}</div>
@@ -129,22 +125,40 @@
           <section class="detail-section">
             <div class="detail-section__title">物料状态分布</div>
             <div class="summary-pills">
-              <div class="summary-pill is-completed">已收货: {{ detailData.summary.completedCount }}项</div>
-              <div class="summary-pill is-tracking">跟单中: {{ detailData.summary.trackingCount }}项</div>
-              <div class="summary-pill is-arrived">已到货: {{ detailData.summary.arrivedCount }}项</div>
-              <div class="summary-pill is-pending">待下单: {{ detailData.summary.pendingOrderCount }}项</div>
+              <div class="summary-pill is-completed">已入库 {{ detailData.summary.completedCount }} 项</div>
+              <div class="summary-pill is-tracking">跟单中 {{ detailData.summary.trackingCount }} 项</div>
+              <div class="summary-pill is-arrived">已到货 {{ detailData.summary.arrivedCount }} 项</div>
+              <div class="summary-pill is-pending">待下单 {{ detailData.summary.pendingOrderCount }} 项</div>
             </div>
           </section>
 
           <section class="detail-section">
             <div class="detail-section__title">物料明细</div>
             <div class="detail-table-wrap">
-              <el-table :data="detailData.items" max-height="360">
+              <el-table :data="detailData.items" max-height="420">
                 <el-table-column label="序号" width="70" align="center" prop="seq" />
                 <el-table-column label="编码" min-width="110" prop="materialNo" />
                 <el-table-column label="名称" min-width="120" prop="materialName" show-overflow-tooltip />
-                <el-table-column label="材质" width="100" prop="materialMark" />
-                <el-table-column label="规格" min-width="160" prop="specification" show-overflow-tooltip />
+                <el-table-column label="材质" width="140">
+                  <template #default="{ row }">
+                    <el-input
+                      v-if="isEditingRow(row)"
+                      v-model="editDraft.materialMark"
+                      placeholder="请输入材质"
+                    />
+                    <span v-else>{{ row.materialMark || "-" }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="规格" min-width="180" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <el-input
+                      v-if="isEditingRow(row)"
+                      v-model="editDraft.specification"
+                      placeholder="请输入规格"
+                    />
+                    <span v-else>{{ row.specification || "-" }}</span>
+                  </template>
+                </el-table-column>
                 <el-table-column label="数量" width="80" align="center" prop="quantity" />
                 <el-table-column label="状态" width="110" align="center">
                   <template #default="{ row }">
@@ -154,6 +168,46 @@
                   </template>
                 </el-table-column>
                 <el-table-column label="供应商" min-width="110" prop="supplierName" show-overflow-tooltip />
+                <el-table-column label="修改原因" min-width="220" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <el-input
+                      v-if="isEditingRow(row)"
+                      v-model="editDraft.modifyReason"
+                      type="textarea"
+                      :rows="2"
+                      placeholder="请填写修改原因"
+                    />
+                    <span v-else>{{ row.modifyReason || "-" }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="150" fixed="right" align="center">
+                  <template #default="{ row }">
+                    <div class="detail-actions">
+                      <template v-if="isEditingRow(row)">
+                        <el-button
+                          type="primary"
+                          link
+                          :loading="savingItemId === row.id"
+                          @click="saveRowEdit(row)"
+                        >
+                          保存
+                        </el-button>
+                        <el-button link @click="cancelRowEdit">取消</el-button>
+                      </template>
+                      <template v-else-if="row.editable">
+                        <el-button type="primary" link @click="startRowEdit(row)">修改</el-button>
+                      </template>
+                      <template v-else-if="isSupplierCommunicationBlocked(row)">
+                        <el-tooltip :content="row.editBlockedReason || '当前阶段请先联系供应商沟通修改'" placement="top">
+                          <el-button link type="primary" @click="showEditBlockedMessage(row)">
+                            <el-icon><ChatDotRound /></el-icon>
+                          </el-button>
+                        </el-tooltip>
+                      </template>
+                      <span v-else class="detail-actions__disabled">{{ row.editBlockedReason || "禁止修改" }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
               </el-table>
             </div>
           </section>
@@ -168,9 +222,10 @@
 </template>
 
 <script setup name="DesignOrder">
-import { onMounted, ref } from "vue";
+import { ChatDotRound, Search } from "@element-plus/icons-vue";
+import { onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { getDesignOrderDetail, listDesignOrder } from "@/api/design/order";
+import { getDesignOrderDetail, listDesignOrder, updateDesignOrderItem } from "@/api/design/order";
 
 const loading = ref(false);
 const detailLoading = ref(false);
@@ -178,6 +233,14 @@ const detailOpen = ref(false);
 const total = ref(0);
 const orderList = ref([]);
 const detailData = ref(null);
+const editingItemId = ref(null);
+const savingItemId = ref(null);
+const currentDetailRequestId = ref(null);
+const editDraft = reactive({
+  materialMark: "",
+  specification: "",
+  modifyReason: "",
+});
 const queryParams = ref({
   pageNum: 1,
   pageSize: 20,
@@ -237,6 +300,10 @@ function normalizeDetail(source = {}) {
       quantity: item.quantity ?? 0,
       statusLabel: item.statusLabel ?? item.status_label ?? "",
       supplierName: item.supplierName ?? item.supplier_name ?? "",
+      editable: Boolean(item.editable),
+      editBlockedReason: item.editBlockedReason ?? item.edit_blocked_reason ?? "",
+      modifyReason: item.modifyReason ?? item.modify_reason ?? "",
+      requestStageCode: item.requestStageCode ?? item.request_stage_code ?? "",
     })),
   };
 }
@@ -289,6 +356,41 @@ function formatFullTime(value) {
   return `${year}/${month}/${day} ${hour}:${minute}`;
 }
 
+function resetEditDraft() {
+  editingItemId.value = null;
+  editDraft.materialMark = "";
+  editDraft.specification = "";
+  editDraft.modifyReason = "";
+}
+
+function isEditingRow(row = {}) {
+  return editingItemId.value === row.id;
+}
+
+function isSupplierCommunicationBlocked(row = {}) {
+  return !row.editable && String(row.requestStageCode || "").trim() !== "" && /联系供应商/.test(String(row.editBlockedReason || ""));
+}
+
+function startRowEdit(row = {}) {
+  if (!row?.id) return;
+  if (editingItemId.value && editingItemId.value !== row.id) {
+    ElMessage.warning("请先完成当前正在编辑的明细");
+    return;
+  }
+  editingItemId.value = row.id;
+  editDraft.materialMark = row.materialMark || "";
+  editDraft.specification = row.specification || "";
+  editDraft.modifyReason = row.modifyReason || "";
+}
+
+function cancelRowEdit() {
+  resetEditDraft();
+}
+
+function showEditBlockedMessage(row = {}) {
+  ElMessage.warning(row.editBlockedReason || "当前阶段请先联系供应商沟通修改");
+}
+
 async function getList() {
   loading.value = true;
   try {
@@ -312,20 +414,57 @@ function resetQuery() {
   getList();
 }
 
+async function loadDetail(requestId) {
+  const response = await getDesignOrderDetail(requestId);
+  detailData.value = normalizeDetail(response.data || response || {});
+}
+
 async function openDetail(row = {}) {
   const requestId = row.requestId ?? row.id;
   if (!requestId) return;
   detailOpen.value = true;
   detailLoading.value = true;
   detailData.value = null;
+  currentDetailRequestId.value = requestId;
+  resetEditDraft();
   try {
-    const response = await getDesignOrderDetail(requestId);
-    detailData.value = normalizeDetail(response.data || response || {});
+    await loadDetail(requestId);
   } catch (error) {
     detailOpen.value = false;
     ElMessage.error(error?.message || "加载设计订单详情失败");
   } finally {
     detailLoading.value = false;
+  }
+}
+
+async function saveRowEdit(row = {}) {
+  const materialMark = String(editDraft.materialMark || "").trim();
+  const specification = String(editDraft.specification || "").trim();
+  const modifyReason = String(editDraft.modifyReason || "").trim();
+  if (!modifyReason) {
+    ElMessage.warning("请填写修改原因");
+    return;
+  }
+  if (materialMark === String(row.materialMark || "").trim() && specification === String(row.specification || "").trim()) {
+    ElMessage.warning("未检测到变更");
+    return;
+  }
+  savingItemId.value = row.id;
+  try {
+    await updateDesignOrderItem(row.id, {
+      materialMark,
+      specification,
+      modifyReason,
+    });
+    ElMessage.success("修改成功");
+    if (currentDetailRequestId.value) {
+      await loadDetail(currentDetailRequestId.value);
+    }
+    resetEditDraft();
+  } catch (error) {
+    ElMessage.error(error?.message || "修改失败");
+  } finally {
+    savingItemId.value = null;
   }
 }
 
@@ -572,6 +711,18 @@ onMounted(() => {
   border: 1px solid #ebeef5;
   border-radius: 14px;
   overflow: hidden;
+}
+
+.detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.detail-actions__disabled {
+  font-size: 12px;
+  color: #909399;
 }
 
 .detail-footer {
