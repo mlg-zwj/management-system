@@ -45,7 +45,7 @@ const usePermissionStore = defineStore(
             const asyncRoutes = filterDynamicRoutes(dynamicRoutes)
             asyncRoutes.forEach(route => { router.addRoute(route) })
             this.setRoutes(rewriteRoutes)
-            this.setSidebarRouters(constantRoutes.concat(sidebarRoutes))
+            this.setSidebarRouters(buildDashboardSidebarRoutes(constantRoutes, sidebarRoutes))
             this.setDefaultRoutes(sidebarRoutes)
             this.setTopbarRoutes(defaultRoutes)
             resolve(rewriteRoutes)
@@ -81,6 +81,79 @@ function filterAsyncRouter(asyncRouterMap, lastRouter = false, type = false) {
     }
     return true
   })
+}
+
+function buildDashboardSidebarRoutes(constantRouteList, sidebarRouteList) {
+  const routes = constantRouteList.concat(sidebarRouteList)
+  const dashboardChildren = []
+  const restRoutes = []
+
+  routes.forEach(route => {
+    const workspaceRoute = normalizeWorkspaceRoute(route)
+    if (workspaceRoute) {
+      dashboardChildren.push(workspaceRoute)
+      return
+    }
+
+    const visualScreenRoute = normalizeVisualScreenRoute(route)
+    if (visualScreenRoute) {
+      dashboardChildren.push(visualScreenRoute)
+      return
+    }
+
+    restRoutes.push(route)
+  })
+
+  if (!dashboardChildren.length) {
+    return restRoutes
+  }
+
+  return [
+    {
+      path: '/dashboard',
+      component: Layout,
+      redirect: 'noRedirect',
+      alwaysShow: true,
+      meta: { title: '仪表盘', icon: 'dashboard' },
+      children: dashboardChildren,
+    },
+    ...restRoutes,
+  ]
+}
+
+function normalizeWorkspaceRoute(route) {
+  const firstChild = route.children?.[0]
+  if (route.path !== '' || firstChild?.path !== '/index') {
+    return null
+  }
+  return {
+    ...firstChild,
+    path: '/index',
+    meta: {
+      ...(firstChild.meta || {}),
+      title: '工作台',
+      icon: firstChild.meta?.icon || 'dashboard',
+    },
+  }
+}
+
+function normalizeVisualScreenRoute(route) {
+  if (route.path !== '/visualScreen' && route.path !== 'visualScreen') {
+    return null
+  }
+  const firstChild = route.children?.find(child => !child.hidden) || route.children?.[0]
+  if (!firstChild) {
+    return null
+  }
+  return {
+    ...firstChild,
+    path: '/visualScreen/index',
+    meta: {
+      ...(firstChild.meta || {}),
+      title: '运营看板',
+      icon: firstChild.meta?.icon || route.meta?.icon || 'monitor',
+    },
+  }
 }
 
 function filterChildren(childrenMap, lastRouter = false) {

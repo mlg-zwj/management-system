@@ -1,157 +1,216 @@
 <template>
   <div class="workbench app-container" v-loading="loading">
-    <section class="hero-panel">
-      <div class="hero-panel__backdrop hero-panel__backdrop--left"></div>
-      <div class="hero-panel__backdrop hero-panel__backdrop--right"></div>
-
-      <div class="hero-main">
-        <div class="hero-badge">WORKBENCH</div>
-        <div class="hero-title-row">
-          <div class="hero-avatar">
-            <img :src="userStore.avatar" alt="avatar" />
-          </div>
-          <div class="hero-copy">
-            <h1>{{ greeting }}，{{ displayName }}</h1>
-            <p>
-              {{ userStore.deptName || '当前未绑定部门' }}
-            </p>
-            <div class="hero-inline-meta">
-              <span>{{ todayFocusText }}</span>
-              <span v-if="stats.todoCount">待办 {{ stats.todoCount }} 条</span>
-              <span v-if="stats.unreadApprovalCount">审批消息未读 {{ stats.unreadApprovalCount }} 条</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="hero-actions">
-          <el-button type="primary" class="hero-action hero-action--primary" @click="goToApprovalMessage()">
-            <el-icon><Bell /></el-icon>
-            查看审批消息
-          </el-button>
-          <el-button plain class="hero-action" @click="goToMyTodo()">
-            <el-icon><List /></el-icon>
-            处理我的待办
-          </el-button>
-          <el-button text class="hero-link" @click="refreshWorkbench">
-            <el-icon><RefreshRight /></el-icon>
-            刷新工作台
-          </el-button>
-        </div>
+    <article class="top-card welcome-card">
+      <div class="avatar-wrap">
+        <img :src="userStore.avatar" alt="avatar" />
       </div>
-
-      <div class="hero-side">
-        <div class="hero-info-card">
-          <div class="hero-info-card__time">{{ currentTimeText }}</div>
-          <div class="hero-info-card__date">{{ currentDateText }} {{ currentWeekText }}</div>
-          <div class="hero-info-card__meta">
-            <span class="hero-info-card__label">所在地</span>
-            <strong>{{ locationText }}</strong>
-          </div>
-          <div class="hero-info-card__meta">
-            <span class="hero-info-card__label">天气</span>
-            <strong class="hero-info-card__value">{{ weatherText }}</strong>
-          </div>
-        </div>
+      <div class="welcome-copy">
+        <div class="welcome-title">{{ greeting }}，{{ displayName }}</div>
+        <div class="welcome-meta">{{ userStore.deptName || '当前未绑定部门' }}</div>
+        <div class="welcome-status">{{ todayFocusText }}</div>
       </div>
-    </section>
+    </article>
 
-    <section class="content-grid">
-      <article class="panel panel--entry">
-        <div class="panel__header">
-          <div>
-            <div class="panel__eyebrow">Fast Access</div>
-            <h2>常用入口</h2>
-          </div>
-          <div class="panel__caption"></div>
+    <article class="top-card weather-card">
+      <div class="top-card__head">
+        <span>天气信息</span>
+        <el-icon><Sunny /></el-icon>
+      </div>
+      <div class="weather-main">{{ weatherText }}</div>
+      <div class="weather-sub">{{ locationText }}</div>
+    </article>
+
+    <article class="top-card tools-card">
+      <div class="top-card__head">
+        <span>常用工具</span>
+      </div>
+      <div class="tool-grid">
+        <button v-for="tool in toolEntries" :key="tool.key" type="button" @click="openTool(tool)">
+          <el-icon><component :is="tool.icon" /></el-icon>
+          <span>{{ tool.label }}</span>
+        </button>
+      </div>
+    </article>
+
+    <article class="top-card clock-card">
+      <div class="clock-time">{{ currentTimeText }}</div>
+      <div class="clock-date">{{ currentDateText }}</div>
+      <div class="clock-week">{{ currentWeekText }}</div>
+    </article>
+
+    <aside class="period-panel">
+      <button
+        v-for="item in periodOptions"
+        :key="item.value"
+        type="button"
+        :class="{ active: periodType === item.value }"
+        @click="setPeriodType(item.value)"
+      >
+        {{ item.label }}
+      </button>
+    </aside>
+
+    <section class="kpi-panel">
+      <article v-for="item in kpiCards" :key="item.key" class="kpi-card" :class="`kpi-card--${item.tone}`">
+        <div class="kpi-main">
+          <div class="kpi-label">{{ item.label }}</div>
+          <div class="kpi-value">{{ item.value }}</div>
+          <div class="kpi-foot">{{ item.foot }}</div>
         </div>
-
-        <div class="entry-grid">
-          <button
-            v-for="entry in quickEntries"
-            :key="entry.key"
-            type="button"
-            class="entry-card"
-            :class="`entry-card--${entry.tone}`"
-            @click="navigate(entry.route, entry.fallbackPath)"
-          >
-            <div class="entry-card__icon">
-              <el-icon><component :is="entry.icon" /></el-icon>
-            </div>
-            <div class="entry-card__name">{{ entry.label }}</div>
-            <div class="entry-card__desc">{{ entry.desc }}</div>
-          </button>
-        </div>
-      </article>
-
-      <article v-if="canViewMessage" class="panel">
-        <div class="panel__header">
-          <div>
-            <div class="panel__eyebrow">Message Trace</div>
-            <h2>审批消息</h2>
-          </div>
-          <el-button text @click="goToApprovalMessage">
-            进入消息中心
-            <el-icon><ArrowRight /></el-icon>
-          </el-button>
-        </div>
-
-        <div v-if="messageRows.length" class="message-list">
-          <button
-            v-for="item in messageRows"
-            :key="item.messageKey"
-            type="button"
-            class="message-item"
-            @click="openMessage(item)"
-          >
-            <div class="message-item__title">{{ item.title || '审批消息' }}</div>
-            <div class="message-item__content">{{ item.contentPreview || item.content || '暂无摘要' }}</div>
-            <div class="message-item__foot">
-              <el-tag size="small" :type="messageTypeTag(item.messageType)" effect="plain">
-                {{ item.messageTypeLabel || '消息' }}
-              </el-tag>
-              <span>{{ formatTime(item.createTime) }}</span>
-            </div>
-          </button>
-        </div>
-        <el-empty v-else description="当前没有可展示的审批消息" />
-      </article>
-
-      <article class="panel">
-        <div class="panel__header">
-          <div>
-            <div class="panel__eyebrow">Node Viewer</div>
-            <h2>节点查看</h2>
-          </div>
-          <div class="panel__caption">预留项目节点、工单节点和关键审批节点的统一查看位。</div>
-        </div>
-
-        <div class="node-list">
-          <div class="node-item">
-            <div class="node-item__title">项目节点</div>
-            <div class="node-item__desc">后续可接项目当前阶段、责任人和计划节点。</div>
-          </div>
-          <div class="node-item">
-            <div class="node-item__title">工单节点</div>
-            <div class="node-item__desc">后续可接工单执行工序、异常节点和回跳入口。</div>
-          </div>
-          <div class="node-item">
-            <div class="node-item__title">审批节点</div>
-            <div class="node-item__desc">后续可接审批链路节点、处理状态和关联业务单据。</div>
-          </div>
+        <div class="kpi-side">
+          <span>{{ item.sideTop }}</span>
+          <strong>{{ item.sideValue }}</strong>
+          <span>{{ item.sideBottom }}</span>
         </div>
       </article>
     </section>
+
+    <aside class="quick-panel">
+      <div class="section-head">
+        <div>
+          <h2>快捷入口</h2>
+          <p>高频业务快速进入</p>
+        </div>
+        <el-button text class="quick-custom-btn" @click="openQuickConfig">
+          <el-icon><Setting /></el-icon>
+          自定义
+        </el-button>
+      </div>
+      <div class="quick-grid">
+        <button
+          v-for="entry in quickEntries"
+          :key="entry.key"
+          type="button"
+          class="quick-entry"
+          :class="`quick-entry--${entry.tone}`"
+          @click="navigate(entry.route, entry.fallbackPath)"
+        >
+          <el-icon><component :is="entry.icon" /></el-icon>
+          <span>{{ entry.label }}</span>
+        </button>
+      </div>
+    </aside>
+
+    <article class="list-panel latest-panel">
+      <div class="section-head">
+        <div>
+          <h2>最新操作</h2>
+          <p>工单执行与审批消息动态</p>
+        </div>
+        <el-button text @click="navigate({ path: '/production/workOrder' })">
+          更多
+          <el-icon><ArrowRight /></el-icon>
+        </el-button>
+      </div>
+
+      <div v-if="latestOperationRows.length" class="operation-list">
+        <button
+          v-for="item in latestOperationRows"
+          :key="item.id"
+          type="button"
+          class="operation-item"
+          @click="openOperation(item)"
+        >
+          <span class="operation-dot"></span>
+          <div class="operation-main">
+            <div class="operation-title">{{ item.title }}</div>
+            <div class="operation-meta">
+              <span>{{ item.operatorName || '系统' }}</span>
+              <span>{{ item.objectName || item.orderNo || '--' }}</span>
+              <span>{{ formatTime(item.time || item.createTime) }}</span>
+            </div>
+          </div>
+          <el-tag size="small" effect="plain" :type="operationTagType(item)">{{ item.action || item.messageTypeLabel || '消息' }}</el-tag>
+        </button>
+      </div>
+      <el-empty v-else description="暂无最新操作" />
+    </article>
+
+    <article class="list-panel todo-panel">
+      <div class="section-head">
+        <div>
+          <h2>待办事项</h2>
+          <p>流程审批与工单处理事项</p>
+        </div>
+        <el-button text @click="goToMyTodo">
+          处理
+          <el-icon><ArrowRight /></el-icon>
+        </el-button>
+      </div>
+
+      <div class="todo-tabs">
+        <button
+          v-for="tab in todoTabs"
+          :key="tab.key"
+          type="button"
+          :class="{ active: activeTodoTab === tab.key }"
+          @click="activeTodoTab = tab.key"
+        >
+          {{ tab.label }}<span v-if="tab.count">({{ tab.count }})</span>
+        </button>
+      </div>
+
+      <div v-if="filteredTodoRows.length" class="todo-list">
+        <button v-for="item in filteredTodoRows" :key="item.id" type="button" class="todo-item" @click="openTodo(item)">
+          <div class="todo-main">
+            <div class="todo-title">{{ item.title }}</div>
+            <div class="todo-meta">{{ item.meta }}</div>
+          </div>
+          <el-tag size="small" :type="item.type" effect="light">{{ item.label }}</el-tag>
+        </button>
+      </div>
+      <el-empty v-else description="暂无待办事项" />
+    </article>
+
+    <el-dialog v-model="quickConfigOpen" title="自定义快捷入口" width="600px" class="quick-config-dialog" append-to-body>
+      <div class="quick-config-hint">请选择要添加到快捷入口的菜单项。只能选择有路径的菜单项。</div>
+      <el-tree
+        ref="quickTreeRef"
+        class="quick-config-tree"
+        :data="quickMenuTree"
+        node-key="key"
+        show-checkbox
+        default-expand-all
+        :props="quickTreeProps"
+      />
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="quickConfigOpen = false">取消</el-button>
+          <el-button type="primary" @click="saveQuickConfig">保存</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ArrowRight, Bell, ChatDotRound, DataAnalysis, Document, List, Promotion, RefreshRight, Tickets } from '@element-plus/icons-vue'
+import {
+  ArrowRight,
+  Bell,
+  Calendar,
+  ChatDotRound,
+  CircleCheck,
+  DataAnalysis,
+  Document,
+  Finished,
+  List,
+  Promotion,
+  RefreshRight,
+  Setting,
+  Sunny,
+  Tickets,
+  Timer,
+  TrendCharts,
+  Warning
+} from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getMyTodoList } from '@/api/workflow'
 import { listMessage } from '@/api/system/message'
+import { getWorkOrderBomOverview, getWorkOrderOverview } from '@/api/production/workOrder'
 import useUserStore from '@/store/modules/user'
+import usePermissionStore from '@/store/modules/permission'
 import { parseTime } from '@/utils/ruoyi'
 
 defineOptions({
@@ -160,10 +219,19 @@ defineOptions({
 
 const router = useRouter()
 const userStore = useUserStore()
+const permissionStore = usePermissionStore()
 
 const loading = ref(false)
 const now = ref(new Date())
+const periodType = ref('today')
+const activeTodoTab = ref('all')
+const quickConfigOpen = ref(false)
+const quickTreeRef = ref()
+const customQuickKeys = ref([])
 const messageRows = ref([])
+const workflowTodoRows = ref([])
+const workOrderOverview = ref({})
+const bomOverview = ref({})
 const locationText = ref('定位中...')
 const weatherText = ref('天气获取中...')
 const stats = ref({
@@ -173,11 +241,29 @@ const stats = ref({
 })
 
 let clockTimer = null
+const CUSTOM_QUICK_KEY = 'dashboard:customQuickKeys'
+
+const quickTreeProps = {
+  label: 'label',
+  children: 'children',
+  disabled: 'disabled'
+}
+
+const periodOptions = [
+  { label: '今天', value: 'today' },
+  { label: '昨天', value: 'yesterday' },
+  { label: '本周', value: 'week' },
+  { label: '本月', value: 'month' },
+  { label: '近7天', value: '7days' },
+  { label: '近30天', value: '30days' }
+]
 
 const permissionSet = computed(() => new Set(userStore.permissions || []))
 const displayName = computed(() => userStore.nickName || userStore.name || '用户')
 const canViewTodo = computed(() => hasPermission('workflow:todo:list'))
 const canViewMessage = computed(() => hasPermission('system:message:list'))
+const canViewWorkOrder = computed(() => hasPermission('production:workOrder:list'))
+const currentPeriodLabel = computed(() => periodOptions.find(item => item.value === periodType.value)?.label || '当前周期')
 
 const greeting = computed(() => {
   const hour = now.value.getHours()
@@ -195,15 +281,110 @@ const currentWeekText = computed(() => `星期${parseTime(now.value, '{a}') || '
 const todayFocusText = computed(() => {
   if (stats.value.unreadApprovalCount > 0) return `${stats.value.unreadApprovalCount} 条审批消息未读`
   if (stats.value.todoCount > 0) return `${stats.value.todoCount} 条待办待处理`
-  return '首页入口已接入审批与消息能力'
+  return '当前没有紧急审批事项'
 })
 
+const summary = computed(() => workOrderOverview.value.summary || {})
+const execution = computed(() => workOrderOverview.value.execution || {})
+const abnormal = computed(() => workOrderOverview.value.abnormal || {})
+
+const kpiCards = computed(() => [
+  {
+    key: 'total',
+    label: '工单总数',
+    value: formatNumber(summary.value.totalWorkOrders),
+    foot: `待下工单 ${formatNumber(summary.value.pendingScheduleWorkOrders)} 单`,
+    sideTop: '已完成',
+    sideValue: `${formatNumber(summary.value.completedWorkOrders)} 单`,
+    sideBottom: `进行中 ${formatNumber(summary.value.inProgressWorkOrders)} 单`,
+    icon: DataAnalysis,
+    tone: 'blue'
+  },
+  {
+    key: 'progress',
+    label: '进行中工单',
+    value: formatNumber(summary.value.inProgressWorkOrders),
+    foot: `已下工单 ${formatNumber(summary.value.scheduledWorkOrders)} 单`,
+    sideTop: '已完成',
+    sideValue: `${formatNumber(summary.value.completedWorkOrders)} 单`,
+    sideBottom: `开工 ${formatNumber(execution.value.todayStartedWorkOrders)} 单`,
+    icon: TrendCharts,
+    tone: 'cyan'
+  },
+  {
+    key: 'rate',
+    label: '工单完成率',
+    value: `${formatNumber(summary.value.completionRate)}%`,
+    foot: `已完成 ${formatNumber(summary.value.completedWorkOrders)} 单`,
+    sideTop: '已结工单',
+    sideValue: `${formatNumber(summary.value.completedWorkOrders)} 单`,
+    sideBottom: `工单总数 ${formatNumber(summary.value.totalWorkOrders)} 单`,
+    icon: CircleCheck,
+    tone: 'green'
+  },
+  {
+    key: 'completed',
+    label: '周期完工',
+    value: formatNumber(execution.value.todayCompletedWorkOrders),
+    foot: `开工 ${formatNumber(execution.value.todayStartedWorkOrders)} 单`,
+    sideTop: '产能达成率',
+    sideValue: `${formatNumber(summary.value.completionRate)}%`,
+    sideBottom: `已结工单 ${formatNumber(summary.value.completedWorkOrders)} 单`,
+    icon: Finished,
+    tone: 'purple'
+  },
+  {
+    key: 'shortage',
+    label: '缺料零件',
+    value: formatNumber(bomOverview.value.shortageParts),
+    foot: `受阻 ${formatNumber(bomOverview.value.blockedParts)} 个`,
+    sideTop: '齐套率',
+    sideValue: `${formatNumber(bomOverview.value.completeRate)}%`,
+    sideBottom: `库存总量 ${formatNumber(bomOverview.value.selectableParts)} 个`,
+    icon: Warning,
+    tone: 'orange'
+  },
+  {
+    key: 'abnormal',
+    label: '异常工单',
+    value: formatNumber(abnormal.value.abnormalWorkOrders),
+    foot: `待重排 ${formatNumber(abnormal.value.pendingRescheduleRequests)} 单`,
+    sideTop: '未关闭异常',
+    sideValue: formatNumber(abnormal.value.abnormalWorkOrders),
+    sideBottom: `累计异常 ${formatNumber(abnormal.value.abnormalWorkOrders)} 单`,
+    icon: Timer,
+    tone: 'red'
+  }
+])
+
+const toolEntries = [
+  { key: 'tax', label: '价税换算', icon: DataAnalysis },
+  { key: 'weight', label: '重量计算', icon: Finished },
+  { key: 'exchange', label: '汇率换算', icon: TrendCharts },
+  { key: 'calendar', label: '生产日历', icon: Calendar }
+]
+
 const quickEntries = computed(() => {
-  const entries = [
+  const defaultEntries = [
+    {
+      key: 'workOrder',
+      label: '工单管理',
+      icon: DataAnalysis,
+      tone: 'blue',
+      permission: 'production:workOrder:list',
+      route: { path: '/production/workOrder' }
+    },
+    {
+      key: 'visualScreen',
+      label: '运营看板',
+      icon: TrendCharts,
+      tone: 'cyan',
+      permission: 'production:visualScreen:list',
+      route: { path: '/visualScreen/index' }
+    },
     {
       key: 'aiChat',
       label: 'AI 对话',
-      desc: '进入 AI 对话入口直接发起业务查询和处理',
       icon: ChatDotRound,
       tone: 'amber',
       permission: 'ai:chat:list',
@@ -212,9 +393,8 @@ const quickEntries = computed(() => {
     {
       key: 'message',
       label: '审批消息',
-      desc: '统一查看审批留痕、结果和回跳入口',
       icon: Bell,
-      tone: 'blue',
+      tone: 'purple',
       permission: 'system:message:list',
       route: { name: 'ApprovalMessage', query: { from: 'workbench', readStatus: 'all' } },
       fallbackPath: '/workflow/approvalMessage'
@@ -222,33 +402,125 @@ const quickEntries = computed(() => {
     {
       key: 'application',
       label: '我的申请',
-      desc: '跟进我发起的流程，当前走到哪一步',
       icon: Document,
-      tone: 'teal',
+      tone: 'green',
       permission: 'workflow:application:list',
       route: { name: 'MyApplication' },
       fallbackPath: '/workflow/myApplication'
     },
     {
+      key: 'todo',
+      label: '我的待办',
+      icon: List,
+      tone: 'red',
+      permission: 'workflow:todo:list',
+      route: { name: 'MyTodo' },
+      fallbackPath: '/workflow/myTodo'
+    },
+    {
       key: 'purchase',
       label: '物料采购',
-      desc: '进入物料采购列表继续跟进审批后的业务动作',
       icon: Promotion,
-      tone: 'purple',
+      tone: 'orange',
       permission: 'purchase:request:list',
       route: { path: '/purchase/request' }
     },
     {
       key: 'designChange',
       label: '设变申请',
-      desc: '发起或跟进设变流程和执行动作',
       icon: Tickets,
-      tone: 'emerald',
+      tone: 'teal',
       permission: 'designChange:apply:list',
       route: { path: '/designChange/apply' }
     }
   ]
-  return entries.filter(item => hasPermission(item.permission))
+  const availableDefaults = defaultEntries.filter(item => hasPermission(item.permission))
+  if (!customQuickKeys.value.length) return availableDefaults
+
+  const menuMap = new Map(quickMenuLeafEntries.value.map(item => [item.key, item]))
+  const customEntries = customQuickKeys.value
+    .map(key => menuMap.get(key))
+    .filter(Boolean)
+
+  return customEntries.length ? customEntries : availableDefaults
+})
+
+const quickMenuTree = computed(() => {
+  return buildQuickMenuTree(permissionStore.sidebarRouters || [])
+})
+
+const quickMenuLeafEntries = computed(() => {
+  const entries = []
+  collectQuickLeafEntries(quickMenuTree.value, entries)
+  return entries
+})
+
+const latestOperationRows = computed(() => {
+  const workOrderActions = Array.isArray(workOrderOverview.value.latestActions) ? workOrderOverview.value.latestActions : []
+  if (workOrderActions.length) return workOrderActions
+  return messageRows.value.map(item => ({
+    id: item.messageKey,
+    type: 'message',
+    title: item.title || '审批消息',
+    action: item.messageTypeLabel || '消息',
+    operatorName: '消息中心',
+    objectName: item.contentPreview || item.content || '--',
+    time: item.createTime,
+    raw: item
+  }))
+})
+
+const allTodoRows = computed(() => {
+  const workflowRows = workflowTodoRows.value.map(item => ({
+    id: `workflow-${item.id}`,
+    source: 'workflow',
+    raw: item,
+    title: item.title || item.businessNo || '流程待办',
+    meta: `${businessTypeLabel(item.businessType)} · ${item.nodeName || '当前节点待处理'}`,
+    label: '审批',
+    type: 'warning',
+    category: workflowTodoCategory(item)
+  }))
+
+  const workOrderRows = (workOrderOverview.value.todoItems || []).map(item => ({
+    id: `work-order-${item.id}`,
+    source: 'work_order',
+    raw: item,
+    title: item.orderNo || item.partName || '工单待办',
+    meta: `${item.moldNo || '--'} · ${item.partName || '--'}`,
+    label: workOrderTodoLabel(item),
+    type: workOrderTodoType(item),
+    category: workOrderTodoCategory(item)
+  }))
+
+  return [...workflowRows, ...workOrderRows]
+})
+
+const todoTabs = computed(() => {
+  const tabs = [
+    { key: 'all', label: '全部' },
+    { key: 'sales', label: '销售' },
+    { key: 'purchase', label: '采购' },
+    { key: 'work_order', label: '工单' },
+    { key: 'abnormal', label: '异常' },
+    { key: 'quality', label: '质检' },
+    { key: 'equipment', label: '设备' },
+    { key: 'warehouse', label: '仓库' },
+    { key: 'outbound', label: '出库' }
+  ]
+  return tabs.map(tab => ({
+    ...tab,
+    count: tab.key === 'all'
+      ? allTodoRows.value.length
+      : allTodoRows.value.filter(item => item.category === tab.key).length
+  }))
+})
+
+const filteredTodoRows = computed(() => {
+  const rows = activeTodoTab.value === 'all'
+    ? allTodoRows.value
+    : allTodoRows.value.filter(item => item.category === activeTodoTab.value)
+  return rows
 })
 
 function hasPermission(permission) {
@@ -256,8 +528,97 @@ function hasPermission(permission) {
   return permissionSet.value.has('*:*:*') || permissionSet.value.has(permission)
 }
 
+function formatNumber(value) {
+  const number = Number(value ?? 0)
+  if (!Number.isFinite(number)) return 0
+  return Number.isInteger(number) ? number : number.toFixed(2)
+}
+
 function resolveTotal(response) {
   return Number(response?.total || response?.rows?.length || 0)
+}
+
+function responseData(response) {
+  return response?.data || {}
+}
+
+function normalizePath(path = '') {
+  return String(path || '').replace(/\/+/g, '/')
+}
+
+function joinRoutePath(parentPath = '', childPath = '') {
+  if (!childPath) return normalizePath(parentPath)
+  if (childPath.startsWith('/')) return normalizePath(childPath)
+  return normalizePath(`${parentPath}/${childPath}`)
+}
+
+function buildQuickMenuTree(routes = [], parentPath = '') {
+  return routes
+    .filter(route => !route.hidden && route.meta?.title)
+    .map(route => {
+      const path = joinRoutePath(parentPath, route.path)
+      const children = buildQuickMenuTree(route.children || [], path)
+      const hasChildren = children.length > 0
+      const selectable = Boolean(path && path !== '/dashboard' && path !== 'noRedirect' && route.redirect !== 'noRedirect' && !hasChildren)
+      const key = selectable ? path : `${path || route.meta.title}-${route.meta.title}`
+      return {
+        key,
+        label: route.meta.title,
+        path,
+        route: { path },
+        disabled: !selectable,
+        children
+      }
+    })
+    .filter(node => node.children.length || !node.disabled)
+}
+
+function collectQuickLeafEntries(nodes = [], entries = []) {
+  nodes.forEach(node => {
+    if (node.children?.length) {
+      collectQuickLeafEntries(node.children, entries)
+      return
+    }
+    if (!node.disabled) {
+      entries.push({
+        key: node.key,
+        label: node.label,
+        icon: Document,
+        tone: resolveQuickTone(entries.length),
+        route: node.route
+      })
+    }
+  })
+  return entries
+}
+
+function resolveQuickTone(index) {
+  return ['blue', 'cyan', 'amber', 'purple', 'green', 'red', 'orange', 'teal'][index % 8]
+}
+
+function loadCustomQuickKeys() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(CUSTOM_QUICK_KEY) || '[]')
+    customQuickKeys.value = Array.isArray(stored) ? stored.filter(Boolean) : []
+  } catch (error) {
+    customQuickKeys.value = []
+  }
+}
+
+function openQuickConfig() {
+  quickConfigOpen.value = true
+  nextTick(() => {
+    quickTreeRef.value?.setCheckedKeys(customQuickKeys.value)
+  })
+}
+
+function saveQuickConfig() {
+  const leafKeys = new Set(quickMenuLeafEntries.value.map(item => item.key))
+  const checkedKeys = (quickTreeRef.value?.getCheckedKeys(false) || []).filter(key => leafKeys.has(key))
+  customQuickKeys.value = checkedKeys
+  window.localStorage.setItem(CUSTOM_QUICK_KEY, JSON.stringify(checkedKeys))
+  quickConfigOpen.value = false
+  ElMessage.success('快捷入口已保存')
 }
 
 function normalizeMessageRow(row = {}) {
@@ -271,6 +632,24 @@ function formatTime(value) {
   return parseTime(value) || '-'
 }
 
+function businessTypeLabel(value) {
+  return {
+    purchase_request: '采购申请',
+    delivery_change: '交期变更',
+    design_change: '设变申请'
+  }[value] || '流程'
+}
+
+function workflowTodoCategory(item) {
+  const businessType = String(item.businessType || '')
+  if (businessType.includes('purchase')) return 'purchase'
+  if (businessType.includes('delivery')) return 'sales'
+  if (businessType.includes('quality')) return 'quality'
+  if (businessType.includes('warehouse')) return 'warehouse'
+  if (businessType.includes('outbound')) return 'outbound'
+  return 'sales'
+}
+
 function messageTypeTag(value) {
   return {
     approval: 'warning',
@@ -279,6 +658,33 @@ function messageTypeTag(value) {
     announcement: 'success',
     system: 'info'
   }[value] || 'info'
+}
+
+function operationTagType(item) {
+  if (item.type === 'message') return messageTypeTag(item.raw?.messageType)
+  if (['异常', '整修', '重排'].some(keyword => String(item.action || '').includes(keyword))) return 'danger'
+  if (['完工', '质检'].some(keyword => String(item.action || '').includes(keyword))) return 'success'
+  if (String(item.action || '').includes('开工')) return 'primary'
+  return 'info'
+}
+
+function workOrderTodoLabel(item) {
+  if (Number(item.rescheduleRequestStatus) === 1) return '待重排'
+  if ([1, 2, 3, 4].includes(Number(item.abnormalStatus))) return '异常'
+  if (Number(item.scheduleStatus) === 0) return '待排产'
+  return '工单'
+}
+
+function workOrderTodoType(item) {
+  if ([1, 2, 3, 4].includes(Number(item.abnormalStatus))) return 'danger'
+  if (Number(item.rescheduleRequestStatus) === 1) return 'warning'
+  return 'primary'
+}
+
+function workOrderTodoCategory(item) {
+  if ([1, 2, 3, 4].includes(Number(item.abnormalStatus))) return 'abnormal'
+  if (Number(item.status) === 5) return 'quality'
+  return 'work_order'
 }
 
 async function navigate(routeConfig, fallbackPath) {
@@ -299,10 +705,6 @@ async function navigate(routeConfig, fallbackPath) {
 
 function goToMyTodo() {
   return navigate({ name: 'MyTodo' }, '/workflow/myTodo')
-}
-
-function goToMyApplication() {
-  return navigate({ name: 'MyApplication' }, '/workflow/myApplication')
 }
 
 function goToApprovalMessage(extraQuery = {}) {
@@ -327,6 +729,32 @@ function openMessage(item) {
     messageType: item.messageType,
     readStatus: item.readFlag ? 'all' : 'unread'
   })
+}
+
+function openOperation(item) {
+  if (item.type === 'message' && item.raw) {
+    openMessage(item.raw)
+    return
+  }
+  navigate({ path: '/production/workOrder' })
+}
+
+function openTodo(item) {
+  if (item.source === 'workflow') {
+    goToMyTodo()
+    return
+  }
+  navigate({ path: '/production/workOrder' })
+}
+
+function openTool(tool) {
+  ElMessage.info(`${tool.label}暂未接入`)
+}
+
+function setPeriodType(value) {
+  if (periodType.value === value) return
+  periodType.value = value
+  refreshWorkbench()
 }
 
 function weatherCodeLabel(code) {
@@ -382,7 +810,7 @@ async function loadLocationWeather() {
 
   if (!position) {
     locationText.value = '定位不可用'
-    weatherText.value = '请允许浏览器定位后查看'
+    weatherText.value = '允许定位后可查看'
     return
   }
 
@@ -412,7 +840,7 @@ async function loadLocationWeather() {
     const temperature = current.temperature_2m
     const windSpeed = current.wind_speed_10m
     weatherText.value = Number.isFinite(Number(windSpeed))
-      ? `${weatherCodeLabel(current.weather_code)} ${temperature ?? '-'}°C · 风速 ${windSpeed} km/h`
+      ? `${weatherCodeLabel(current.weather_code)} ${temperature ?? '-'}°C · 风速${windSpeed} km/h`
       : `${weatherCodeLabel(current.weather_code)} ${temperature ?? '-'}°C`
   } else {
     weatherText.value = '天气服务未返回'
@@ -426,20 +854,29 @@ async function loadWorkbench() {
       todoResult,
       unreadResult,
       unreadApprovalResult,
-      latestMessageResult
+      latestMessageResult,
+      workOrderResult,
+      bomResult
     ] = await Promise.allSettled([
-      canViewTodo.value ? getMyTodoList({ pageNum: 1, pageSize: 4 }) : Promise.resolve(null),
+      canViewTodo.value ? getMyTodoList({ pageNum: 1, pageSize: 5 }) : Promise.resolve(null),
       canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread' }) : Promise.resolve(null),
       canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread', messageType: 'approval' }) : Promise.resolve(null),
-      canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 4, readStatus: 'all', messageType: 'approval' }) : Promise.resolve(null)
+      canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 5, readStatus: 'all', messageType: 'approval' }) : Promise.resolve(null),
+      canViewWorkOrder.value ? getWorkOrderOverview({ period_type: periodType.value }) : Promise.resolve(null),
+      canViewWorkOrder.value ? getWorkOrderBomOverview() : Promise.resolve(null)
     ])
 
     const todoRes = todoResult.status === 'fulfilled' ? todoResult.value : null
     const unreadRes = unreadResult.status === 'fulfilled' ? unreadResult.value : null
     const unreadApprovalRes = unreadApprovalResult.status === 'fulfilled' ? unreadApprovalResult.value : null
     const latestMessageRes = latestMessageResult.status === 'fulfilled' ? latestMessageResult.value : null
+    const workOrderRes = workOrderResult.status === 'fulfilled' ? workOrderResult.value : null
+    const bomRes = bomResult.status === 'fulfilled' ? bomResult.value : null
 
+    workflowTodoRows.value = todoRes?.rows || []
     messageRows.value = (latestMessageRes?.rows || []).map(normalizeMessageRow)
+    workOrderOverview.value = responseData(workOrderRes)
+    bomOverview.value = responseData(bomRes)
     stats.value = {
       todoCount: resolveTotal(todoRes),
       unreadCount: resolveTotal(unreadRes),
@@ -455,6 +892,7 @@ async function refreshWorkbench() {
 }
 
 onMounted(() => {
+  loadCustomQuickKeys()
   loadWorkbench()
   loadLocationWeather()
   clockTimer = window.setInterval(() => {
@@ -469,477 +907,702 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .workbench {
-  --wb-bg: #f4f7fb;
-  --wb-panel: rgba(255, 255, 255, 0.88);
-  --wb-text: #10233d;
-  --wb-muted: #61758f;
-  --wb-border: rgba(133, 156, 192, 0.18);
-  --wb-shadow: 0 18px 40px rgba(30, 64, 124, 0.08);
-  --wb-primary: #1456c5;
-  --wb-teal: #0e8f8f;
-  --wb-amber: #c27a00;
-  --wb-rose: #c04d73;
-  --wb-navy: #203a80;
-  min-height: calc(100vh - 84px);
-  padding-bottom: 24px;
-  background:
-    radial-gradient(circle at top left, rgba(56, 132, 255, 0.16), transparent 26%),
-    radial-gradient(circle at top right, rgba(14, 143, 143, 0.14), transparent 24%),
-    linear-gradient(180deg, #f9fbff 0%, var(--wb-bg) 100%);
+  --wb-bg: #f3f6fb;
+  --wb-card: #ffffff;
+  --wb-border: #e4e9f2;
+  --wb-text: #1f2d3d;
+  --wb-muted: #718096;
+  box-sizing: border-box;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(128px, 1fr) repeat(4, minmax(240px, 2fr));
+  grid-template-rows: 126px repeat(2, 126px) minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 12px;
+  overflow: hidden;
+  background: var(--wb-bg);
   color: var(--wb-text);
   font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
 }
 
-.hero-panel {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) 280px;
-  gap: 18px;
-  padding: 18px 20px;
+:global(.app-main:has(.workbench)) {
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+}
+
+:global(.app-main:has(.workbench) .copyright) {
+  display: none !important;
+}
+
+.top-card,
+.kpi-card,
+.quick-panel,
+.period-panel,
+.list-panel {
+  border: 1px solid var(--wb-border);
+  border-radius: 8px;
+  background: var(--wb-card);
+  box-shadow: 0 8px 22px rgba(28, 45, 78, 0.05);
+  min-width: 0;
+  min-height: 0;
+}
+
+.top-card {
+  padding: 14px 16px;
   overflow: hidden;
-  border: 1px solid rgba(85, 134, 218, 0.15);
-  border-radius: 22px;
-  background:
-    linear-gradient(135deg, rgba(16, 58, 126, 0.98) 0%, rgba(17, 89, 197, 0.95) 52%, rgba(45, 162, 180, 0.88) 100%);
-  box-shadow: none;
+}
+
+.welcome-card {
+  grid-column: 1 / 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: linear-gradient(135deg, #2468d8 0%, #1695b8 100%);
   color: #fff;
 }
 
-.hero-panel__backdrop {
-  position: absolute;
-  border-radius: 999px;
-  opacity: 0.22;
-  pointer-events: none;
+.weather-card {
+  grid-column: 3;
+  grid-row: 1;
 }
 
-.hero-panel__backdrop--left {
-  top: -80px;
-  left: -40px;
-  width: 220px;
-  height: 220px;
-  background: linear-gradient(135deg, #fff, transparent);
+.tools-card {
+  grid-column: 4;
+  grid-row: 1;
 }
 
-.hero-panel__backdrop--right {
-  right: -30px;
-  bottom: -60px;
-  width: 240px;
-  height: 240px;
-  background: linear-gradient(135deg, #7df3ff, transparent);
+.clock-card {
+  grid-column: 5;
+  grid-row: 1;
 }
 
-.hero-main,
-.hero-side {
-  position: relative;
-  z-index: 1;
-}
-
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 12px;
-  margin-bottom: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  letter-spacing: 0.18em;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.hero-title-row {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-}
-
-.hero-avatar {
-  flex: 0 0 64px;
-  width: 64px;
-  height: 64px;
+.avatar-wrap {
+  flex: 0 0 58px;
+  width: 58px;
+  height: 58px;
   padding: 3px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.22);
 }
 
-.hero-avatar img {
-  display: block;
+.avatar-wrap img {
   width: 100%;
   height: 100%;
-  border-radius: 17px;
+  border-radius: 13px;
   object-fit: cover;
 }
 
-.hero-copy h1 {
-  margin: 0;
-  font-size: 26px;
-  line-height: 1.15;
+.welcome-title {
+  overflow: hidden;
+  font-size: 20px;
   font-weight: 700;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.hero-copy p {
-  margin: 6px 0 0;
-  max-width: 860px;
+.welcome-meta {
+  margin-top: 6px;
   color: rgba(255, 255, 255, 0.82);
   font-size: 13px;
-  line-height: 1.6;
 }
 
-.hero-inline-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
+.welcome-status {
   margin-top: 10px;
-  color: rgba(255, 255, 255, 0.76);
+  color: rgba(255, 255, 255, 0.9);
   font-size: 12px;
 }
 
-.hero-inline-meta span {
-  position: relative;
-}
-
-.hero-inline-meta span:not(:last-child)::after {
-  position: absolute;
-  top: 50%;
-  right: -8px;
-  width: 3px;
-  height: 3px;
-  margin-top: -1px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.45);
-  content: '';
-}
-
-.hero-actions {
+.top-card__head {
   display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 14px;
-}
-
-.hero-action {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 12px;
-}
-
-.hero-action--primary {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #123a82;
-}
-
-.hero-link {
-  color: rgba(255, 255, 255, 0.88);
-}
-
-.hero-side {
-  display: flex;
-  align-items: stretch;
-}
-
-.hero-info-card {
-  width: 100%;
-  padding: 14px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 18px;
-  background: rgba(8, 29, 71, 0.22);
-  backdrop-filter: blur(10px);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
-}
-
-.hero-info-card__time {
-  font-size: 32px;
+  justify-content: space-between;
+  align-items: center;
+  color: #52637a;
+  font-size: 13px;
   font-weight: 700;
-  line-height: 1;
+}
+
+.top-card__head .el-icon {
+  color: #2372d8;
+  font-size: 18px;
+}
+
+.weather-main {
+  overflow: hidden;
+  margin-top: 14px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #1f2d3d;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weather-sub {
+  margin-top: 8px;
+  color: var(--wb-muted);
+  font-size: 13px;
+}
+
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.tool-grid button,
+.period-panel button,
+.quick-entry,
+.operation-item,
+.todo-item {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.tool-grid button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #f3f7fc;
+  color: #31445b;
+  font-size: 12px;
+}
+
+.tool-grid button:hover {
+  background: #e8f1ff;
+  color: #1456c5;
+}
+
+.clock-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  background: #172747;
   color: #fff;
 }
 
-.hero-info-card__date {
+.clock-time {
+  font-size: 29px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.clock-date,
+.clock-week {
   margin-top: 8px;
   color: rgba(255, 255, 255, 0.74);
   font-size: 12px;
 }
 
-.hero-info-card__meta {
+.period-panel {
+  grid-column: 1;
+  grid-row: 2 / 4;
   display: flex;
+  flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
-  align-items: center;
-  min-height: 34px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 12px;
-  line-height: 1.2;
+  gap: 8px;
+  padding: 10px;
+  overflow: hidden;
+  height: 100%;
 }
 
-.hero-info-card__label {
-  color: rgba(255, 255, 255, 0.62);
-  font-size: 12px;
-  line-height: 1.2;
-}
-
-.hero-info-card__value {
-  text-align: right;
-  line-height: 1.2;
+.period-panel button {
+  flex: 1 1 0;
+  min-height: 0;
+  border-radius: 6px;
+  color: #52637a;
   font-size: 13px;
-  font-weight: 600;
+  text-align: center;
 }
 
-.content-grid {
+.period-panel button:hover,
+.period-panel button.active {
+  background: #1769d8;
+  color: #fff;
+  font-weight: 700;
+}
+
+.quick-panel,
+.list-panel {
+  padding: 12px 14px;
+  overflow: hidden;
+}
+
+.kpi-panel {
+  grid-column: 2 / 5;
+  grid-row: 2 / 4;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.9fr) minmax(280px, 0.9fr);
-  gap: 10px;
-  margin-top: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
 }
 
-.panel {
-  padding: 14px;
-  border: 1px solid var(--wb-border);
-  border-radius: 18px;
-  background: var(--wb-panel);
-  box-shadow: var(--wb-shadow);
+.quick-panel {
+  grid-column: 5;
+  grid-row: 2 / 5;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
-.panel__header {
+.latest-panel {
+  grid-column: 1 / 3;
+  grid-row: 4;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.todo-panel {
+  grid-column: 3 / 5;
+  grid-row: 4;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.section-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
-  margin-bottom: 12px;
+  flex: 0 0 auto;
+  margin-bottom: 10px;
 }
 
-.panel__eyebrow {
-  color: #7790b0;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+.section-head h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
 }
 
-.panel__header h2 {
+.section-head p {
   margin: 4px 0 0;
-  font-size: 18px;
-  line-height: 1.2;
-}
-
-.panel__caption {
-  max-width: 360px;
   color: var(--wb-muted);
   font-size: 12px;
-  line-height: 1.6;
-  text-align: right;
 }
 
-.message-list {
-  display: grid;
-  gap: 12px;
+.quick-custom-btn {
+  padding: 0;
+  color: #1f2d3d;
+  font-size: 13px;
 }
 
-.node-list {
-  display: grid;
-  gap: 10px;
-}
-
-.node-item {
-  padding: 12px 13px;
-  border: 1px solid rgba(116, 139, 175, 0.14);
-  border-radius: 14px;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
-}
-
-.node-item__title {
-  color: var(--wb-text);
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.node-item__desc {
-  margin-top: 6px;
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.message-item {
-  width: 100%;
-  padding: 12px 13px;
-  border: 1px solid rgba(116, 139, 175, 0.16);
-  border-radius: 14px;
-  background: linear-gradient(180deg, #ffffff 0%, #f7fbff 100%);
-  text-align: left;
-  cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.message-item:hover,
-.entry-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(20, 86, 197, 0.28);
-  box-shadow: 0 16px 30px rgba(27, 71, 143, 0.1);
-}
-
-.message-item__foot {
+.kpi-card {
   display: flex;
-  justify-content: space-between;
-  gap: 10px;
   align-items: center;
-}
-
-.message-item__title {
-  font-weight: 700;
-  color: var(--wb-text);
-  font-size: 14px;
-}
-
-.message-item__content,
-.message-item__foot span {
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.message-item__content {
-  display: -webkit-box;
-  margin-top: 8px;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px 18px;
+  border: 1px solid #e7edf5;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #fff 0%, #f8fbff 100%);
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
-.message-item__foot {
-  margin-top: 8px;
+.kpi-main {
+  min-width: 0;
+  flex: 1;
 }
 
-.entry-grid {
+.kpi-label {
+  overflow: hidden;
+  color: #66788f;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kpi-value {
+  margin-top: 5px;
+  font-size: 26px;
+  line-height: 1;
+  font-weight: 700;
+  color: #1f2d3d;
+}
+
+.kpi-foot {
+  overflow: hidden;
+  margin-top: 7px;
+  color: #8795a8;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kpi-side {
+  display: grid;
+  gap: 7px;
+  justify-items: end;
+  flex: 0 0 92px;
+  min-width: 0;
+  padding-left: 16px;
+  border-left: 1px solid #e7edf5;
+  color: #7385a0;
+  font-size: 12px;
+}
+
+.kpi-side strong {
+  color: #31506f;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.kpi-card--blue .kpi-value {
+  color: #1769d8;
+}
+
+.kpi-card--cyan .kpi-value {
+  color: #0e8f9c;
+}
+
+.kpi-card--green .kpi-value {
+  color: #111827;
+}
+
+.kpi-card--purple .kpi-value {
+  color: #e76a18;
+}
+
+.kpi-card--orange .kpi-value {
+  color: #d38313;
+}
+
+.kpi-card--red .kpi-value {
+  color: #d64b4b;
+}
+
+.quick-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-auto-rows: 92px;
+  gap: 14px 16px;
+  flex: 1;
+  min-height: 0;
+  align-content: start;
+  padding-top: 8px;
 }
 
-.entry-card {
-  padding: 14px;
-  border: 1px solid rgba(116, 139, 175, 0.16);
-  border-radius: 16px;
-  background: #fff;
-  text-align: left;
-  cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+.quick-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #31445b;
+  font-size: 13px;
 }
 
-.entry-card__icon {
+.quick-entry .el-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  font-size: 17px;
-  margin-bottom: 12px;
+  width: 58px;
+  height: 58px;
+  border-radius: 7px;
+  font-size: 22px;
+  background: #eaf2ff;
 }
 
-.entry-card__name {
-  font-size: 15px;
+.quick-entry--blue {
+  color: #1f65c8;
+}
+
+.quick-entry--blue .el-icon {
+  background: #2f9df4;
+  color: #fff;
+}
+
+.quick-entry--cyan {
+  color: #0f8794;
+}
+
+.quick-entry--cyan .el-icon {
+  background: #39c9c1;
+  color: #fff;
+}
+
+.quick-entry--amber,
+.quick-entry--orange {
+  color: #b97813;
+}
+
+.quick-entry--amber .el-icon,
+.quick-entry--orange .el-icon {
+  background: #ffb22f;
+  color: #fff;
+}
+
+.quick-entry--purple {
+  color: #6652c7;
+}
+
+.quick-entry--purple .el-icon {
+  background: #7565f1;
+  color: #fff;
+}
+
+.quick-entry--green,
+.quick-entry--teal {
+  color: #168764;
+}
+
+.quick-entry--green .el-icon,
+.quick-entry--teal .el-icon {
+  background: #34d072;
+  color: #fff;
+}
+
+.quick-entry--red {
+  color: #c84848;
+}
+
+.quick-entry--red .el-icon {
+  background: #ff4972;
+  color: #fff;
+}
+
+.quick-entry:hover {
+  color: #1456c5;
+}
+
+.operation-list,
+.todo-list {
+  display: grid;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+.operation-list {
+  align-content: start;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.operation-list::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.todo-list {
+  align-content: start;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.todo-list::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.operation-item,
+.todo-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 0;
+  padding: 7px 10px;
+  border: 1px solid #edf1f6;
+  border-radius: 7px;
+  background: #fbfcff;
+  text-align: left;
+}
+
+.todo-item {
+  min-height: 58px;
+  flex: 0 0 auto;
+}
+
+.operation-item {
+  min-height: 46px;
+  flex: 0 0 auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.operation-item:hover,
+.todo-item:hover {
+  border-color: #c6dcff;
+  background: #f4f8ff;
+}
+
+.operation-dot {
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  margin-right: 12px;
+  border-radius: 50%;
+  background: #2372d8;
+}
+
+.operation-main,
+.todo-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.operation-title,
+.todo-title {
+  overflow: hidden;
+  color: #25364a;
+  font-size: 13px;
   font-weight: 700;
-  color: var(--wb-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.entry-card__desc {
-  margin-top: 6px;
-  color: var(--wb-muted);
+.operation-meta {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+  color: #7a8a9f;
   font-size: 12px;
-  line-height: 1.6;
 }
 
-.entry-card--amber .entry-card__icon {
-  background: rgba(194, 122, 0, 0.1);
-  color: var(--wb-amber);
+.operation-meta span {
+  overflow: hidden;
+  max-width: 180px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.entry-card--blue .entry-card__icon {
-  background: rgba(20, 86, 197, 0.1);
-  color: var(--wb-primary);
+.todo-meta {
+  overflow: hidden;
+  margin-top: 4px;
+  color: #7a8a9f;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.entry-card--teal .entry-card__icon {
-  background: rgba(14, 143, 143, 0.1);
-  color: var(--wb-teal);
+.todo-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  margin: -2px 0 9px;
+  padding: 0 2px;
+  overflow: hidden;
+  border-bottom: 1px solid #edf1f6;
 }
 
-.entry-card--navy .entry-card__icon {
-  background: rgba(32, 58, 128, 0.1);
-  color: var(--wb-navy);
+.todo-tabs button {
+  position: relative;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1f2d3d;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
-.entry-card--purple .entry-card__icon {
-  background: rgba(110, 88, 204, 0.1);
-  color: #6e58cc;
+.todo-tabs button.active {
+  color: #1769d8;
+  font-weight: 700;
 }
 
-.entry-card--emerald .entry-card__icon {
-  background: rgba(19, 148, 115, 0.1);
-  color: #139473;
+.todo-tabs button.active::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: #1769d8;
+  content: '';
 }
 
-@media (max-width: 1440px) {
-  .content-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.workbench :deep(.el-empty) {
+  padding: 18px 0;
 }
 
-@media (max-width: 1100px) {
-  .hero-panel,
-  .content-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .entry-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+:global(.quick-config-dialog .el-dialog__header) {
+  padding: 20px 22px 12px;
+  border-bottom: 1px solid #e5e7eb;
 }
 
-@media (max-width: 768px) {
+:global(.quick-config-dialog .el-dialog__title) {
+  position: relative;
+  padding-left: 14px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+:global(.quick-config-dialog .el-dialog__title::before) {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 6px;
+  height: 18px;
+  border-radius: 999px;
+  background: #1769d8;
+  transform: translateY(-50%);
+  content: '';
+}
+
+:global(.quick-config-dialog .el-dialog__body) {
+  padding: 18px 22px 10px;
+}
+
+:global(.quick-config-dialog .el-dialog__footer) {
+  padding: 16px 22px 20px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.quick-config-hint {
+  margin-bottom: 14px;
+  color: #4b5563;
+  font-size: 13px;
+}
+
+.quick-config-tree {
+  height: 380px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.quick-config-tree::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+@media (max-width: 1400px) {
   .workbench {
-    padding-right: 0;
-    padding-left: 0;
+    grid-template-columns: minmax(110px, 1fr) repeat(4, minmax(200px, 2fr));
+    gap: 10px;
   }
 
-  .hero-panel,
-  .panel {
-    border-radius: 16px;
-  }
-
-  .hero-panel {
-    padding: 16px;
-  }
-
-  .hero-title-row,
-  .panel__header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .content-grid,
-  .entry-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .panel__caption {
-    text-align: left;
-  }
-
-  .message-item__foot,
-  .hero-inline-meta {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .hero-info-card__meta {
-    align-items: flex-start;
-    flex-direction: column;
+  .todo-tabs {
+    gap: 16px;
   }
 }
 </style>

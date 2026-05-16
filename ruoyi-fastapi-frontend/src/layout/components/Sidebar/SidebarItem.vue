@@ -85,7 +85,10 @@ function resolvePath(routePath, routeQuery) {
   }
   if (routeQuery) {
     let query = JSON.parse(routeQuery);
-    return { path: getNormalPath(props.basePath + '/' + routePath), query: query }
+    return { path: getNormalPath(routePath.startsWith('/') ? routePath : props.basePath + '/' + routePath), query: query }
+  }
+  if (routePath.startsWith('/')) {
+    return getNormalPath(routePath)
   }
   return getNormalPath(props.basePath + '/' + routePath)
 }
