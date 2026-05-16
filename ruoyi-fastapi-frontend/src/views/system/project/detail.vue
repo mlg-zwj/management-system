@@ -1258,7 +1258,7 @@ const outsourceTypeOptions = [
   { label: '外部整套承接', value: 'package' },
 ]
 
-const nodeTypeOptions = ['设计', '采购', '加工', '组装', '试模', '整修', '入库']
+const nodeTypeOptions = ['设计', '采购', '加工', '组装', '试模', '交付']
 
 const nodeStatusOptions = [
   { label: '未开始', value: 0 },

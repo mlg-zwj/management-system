@@ -14,6 +14,7 @@ from module_admin.entity.do.project_do import Project
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.mold_service import MoldService
 from module_admin.service.outsource_package_order_service import OutsourcePackageOrderService
+from module_admin.service.project_node_service import ProjectNodeService
 from module_admin.entity.vo.project_vo import (
     DeleteProjectModel,
     ProjectExportModel,
@@ -52,6 +53,9 @@ class ProjectService:
         """
         cls._normalize_outsource_fields(project)
         db_project = await ProjectDao.add_project_dao(db, project)
+        await ProjectNodeService.ensure_default_project_nodes_services(
+            db, getattr(db_project, 'id', None), project.created_by
+        )
         await cls._sync_mold_types_for_project(db, getattr(db_project, 'id', None), project.project_type)
         await OutsourcePackageOrderService.sync_package_by_project_services(
             db, ProjectModel.model_validate(db_project), project.created_by
@@ -277,6 +281,9 @@ class ProjectService:
                 project_data.created_by = current_user_id
                 project_data.created_at = datetime.now()
                 db_project = await ProjectDao.add_project_dao(db, project_data)
+                await ProjectNodeService.ensure_default_project_nodes_services(
+                    db, getattr(db_project, 'id', None), current_user_id
+                )
                 await cls._sync_mold_types_for_project(db, getattr(db_project, 'id', None), project_type)
                 create_count += 1
 

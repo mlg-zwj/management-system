@@ -19,7 +19,13 @@ import useTagsViewStore from '@/store/modules/tagsView'
 
 const route = useRoute()
 const tagsViewStore = useTagsViewStore()
-const showCopyright = computed(() => route.name !== 'ProductionDrive')
+const showCopyright = computed(() => {
+  const routeKeys = [route.path, route.fullPath, route.meta?.activeMenu, route.name]
+  const isVisualScreen = routeKeys
+    .filter(Boolean)
+    .some((item) => String(item).includes('/visualScreen') || item === 'ProductionVisualScreen')
+  return route.name !== 'ProductionDrive' && !isVisualScreen
+})
 
 watch(
   () => route.fullPath,
@@ -53,7 +59,7 @@ function syncRouteState() {
   height: calc(100dvh - 50px);
   padding-bottom: 0 !important;
   overflow: hidden;
-  background: #f5f7fb;
+  background: #fff;
 }
 
 .fixed-header + .app-main {
@@ -70,7 +76,7 @@ function syncRouteState() {
   padding-bottom: 0 !important;
   overflow: hidden;
   scrollbar-gutter: auto;
-  background: #f5f7fb;
+  background: #fff;
 }
 
 .app-main:has(.copyright) {

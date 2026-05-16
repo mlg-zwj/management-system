@@ -44,6 +44,14 @@ class ProductionDriveService:
         5: '待质检',
     }
 
+    ABNORMAL_STATUS_LABELS = {
+        0: '正常',
+        1: '异常挂起',
+        2: '已整修',
+        3: '设变影响',
+        4: '申请重排',
+    }
+
     RISK_PRIORITY = ['overdue', 'abnormal', 'reschedule', 'designImpact', 'rework', 'paused', 'schedulePending']
     RISK_TITLES = {
         'overdue': '超期风险',
@@ -121,7 +129,7 @@ class ProductionDriveService:
                 func.count(WorkOrder.id).label('work_order_count'),
                 func.sum(func.coalesce(WorkOrder.plan_quantity, 0)).label('plan_quantity'),
                 func.sum(case((WorkOrder.status == 1, 1), else_=0)).label('in_progress_count'),
-                func.sum(case((WorkOrder.status.in_([3, 4]), 1), else_=0)).label('completed_count'),
+                func.sum(case((WorkOrder.status == 3, 1), else_=0)).label('completed_count'),
                 func.sum(case((WorkOrder.status == 5, 1), else_=0)).label('pending_quality_count'),
                 func.sum(case((WorkOrder.schedule_status == 0, 1), else_=0)).label('pending_schedule_count'),
                 func.sum(case((WorkOrder.abnormal_status > 0, 1), else_=0)).label('abnormal_count'),
@@ -792,7 +800,7 @@ class ProductionDriveService:
     @classmethod
     def _build_summary(cls, work_orders: list[WorkOrder]) -> dict[str, Any]:
         total = len(work_orders)
-        completed = sum(1 for item in work_orders if int(item.status or 0) in {3, 4})
+        completed = sum(1 for item in work_orders if int(item.status or 0) == 3)
         in_progress = sum(1 for item in work_orders if int(item.status or 0) == 1)
         pending_schedule = sum(1 for item in work_orders if int(item.schedule_status or 0) == 0)
         pending_quality = sum(1 for item in work_orders if int(item.status or 0) == 5)
@@ -1635,7 +1643,7 @@ class ProductionDriveService:
     def _build_work_report_summary(
         cls, work_orders: list[WorkOrder], work_reports: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        completed_work_orders = sum(1 for item in work_orders if int(item.status or 0) in {3, 4})
+        completed_work_orders = sum(1 for item in work_orders if int(item.status or 0) == 3)
         total_work_orders = len(work_orders)
         total_count = len(work_reports)
         start_count = sum(1 for item in work_reports if int(item.get('report_type') or 0) == 1)
@@ -1695,7 +1703,7 @@ class ProductionDriveService:
         complete_count = sum(1 for item in procedure_reports if str(item.get('report_type') or '') == 'complete')
         pause_count = sum(1 for item in procedure_reports if str(item.get('report_type') or '') == 'pause')
         in_progress_count = sum(1 for item in work_orders if int(item.status or 0) == 1)
-        completed_work_orders = sum(1 for item in work_orders if int(item.status or 0) in {3, 4})
+        completed_work_orders = sum(1 for item in work_orders if int(item.status or 0) == 3)
         total_work_orders = len(work_orders)
         latest_time_candidates = [item.get('report_time') for item in procedure_reports if item.get('report_time')]
         if total_work_orders and completed_work_orders == total_work_orders:
@@ -1756,7 +1764,7 @@ class ProductionDriveService:
         material_shortage = str(node_info.get('materialStatus') or '') == 'shortage'
         nc_shortage = str(node_info.get('ncProgramStatus') or '') == 'missing_program'
         part_shortage = str(node_info.get('partCompleteStatus') or '') == 'shortage'
-        completed_count = sum(1 for item in work_orders if int(item.status or 0) in {3, 4})
+        completed_count = sum(1 for item in work_orders if int(item.status or 0) == 3)
         total_count = len(work_orders)
         if abnormal_summary.get('abnormalCount'):
             return {'label': '异常处理中', 'statusType': 'danger', 'description': '当前节点存在异常工单，需要优先处理。'}
@@ -2016,7 +2024,7 @@ class ProductionDriveService:
         if int(work_order.abnormal_status or 0) > 0:
             return 'danger'
         status = int(work_order.status or 0)
-        if status in {3, 4} or int(work_order.progress or 0) >= 100:
+        if status == 3 or int(work_order.progress or 0) >= 100:
             return 'done'
         if status == 1 or int(work_order.progress or 0) > 0:
             return 'running'
@@ -2329,8 +2337,21 @@ class ProductionDriveService:
             'statusLabel': cls.STATUS_LABELS.get(status, '未知'),
             'scheduleStatus': int(work_order.schedule_status or 0),
             'abnormalStatus': int(work_order.abnormal_status or 0),
+            'abnormalStatusLabel': cls._work_order_abnormal_status_label(work_order),
+            'rescheduleRequestStatus': int(work_order.reschedule_request_status or 0),
+            'planQuantity': float(work_order.plan_quantity or 0),
+            'completedQuantity': float(work_order.completed_quantity or 0),
+            'qualifiedQuantity': float(work_order.qualified_quantity or 0),
+            'actualStartTime': work_order.actual_start_time,
+            'actualEndTime': work_order.actual_end_time,
             'progress': int(work_order.progress or 0),
         }
+
+    @classmethod
+    def _work_order_abnormal_status_label(cls, work_order: WorkOrder) -> str:
+        if int(work_order.reschedule_request_status or 0) == 1:
+            return '申请重排'
+        return cls.ABNORMAL_STATUS_LABELS.get(int(work_order.abnormal_status or 0), '正常')
 
     @classmethod
     def _build_actions(cls, node_type: str, node_info: dict[str, Any]) -> list[dict[str, Any]]:

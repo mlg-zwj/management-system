@@ -13,6 +13,15 @@ from module_admin.entity.vo.project_node_vo import (
 
 
 class ProjectNodeService:
+    DEFAULT_NODE_DEFINITIONS = [
+        {'node_code': 'design', 'node_name': '设计', 'node_type': '设计'},
+        {'node_code': 'purchase', 'node_name': '采购', 'node_type': '采购'},
+        {'node_code': 'machining', 'node_name': '加工', 'node_type': '加工'},
+        {'node_code': 'assembly', 'node_name': '组装', 'node_type': '组装'},
+        {'node_code': 'trial', 'node_name': '试模', 'node_type': '试模'},
+        {'node_code': 'delivery', 'node_name': '交付', 'node_type': '交付'},
+    ]
+
     @classmethod
     async def get_project_node_list_services(
         cls, db: AsyncSession, query_object: ProjectNodePageQueryModel, is_page: bool = False
@@ -30,6 +39,9 @@ class ProjectNodeService:
     async def get_project_nodes_by_project_id_services(
         cls, db: AsyncSession, project_id: int
     ) -> list[ProjectNodeModel]:
+        created = await cls.ensure_default_project_nodes_services(db, project_id)
+        if created:
+            await db.commit()
         nodes = await ProjectNodeDao.get_nodes_by_project_id(db, project_id)
         return [ProjectNodeModel.model_validate(node) for node in nodes]
 
@@ -39,6 +51,31 @@ class ProjectNodeService:
     ) -> None:
         project_node.created_by = created_by
         await ProjectNodeDao.add_project_node_dao(db, project_node)
+
+    @classmethod
+    async def ensure_default_project_nodes_services(
+        cls, db: AsyncSession, project_id: int | None, created_by: int | None = None
+    ) -> bool:
+        if not project_id:
+            return False
+        existing_nodes = await ProjectNodeDao.get_nodes_by_project_id(db, int(project_id))
+        if existing_nodes:
+            return False
+        nodes = [
+            ProjectNodeModel(
+                project_id=int(project_id),
+                node_code=item['node_code'],
+                node_name=item['node_name'],
+                node_type=item['node_type'],
+                status=0,
+                progress=0,
+                sort_order=index * 10,
+                created_by=created_by,
+            )
+            for index, item in enumerate(cls.DEFAULT_NODE_DEFINITIONS, start=1)
+        ]
+        await ProjectNodeDao.batch_add_project_nodes_dao(db, nodes, created_by or 0)
+        return True
 
     @classmethod
     async def batch_add_project_nodes_services(
