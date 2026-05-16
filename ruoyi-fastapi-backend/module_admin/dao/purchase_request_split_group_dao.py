@@ -173,6 +173,112 @@ class PurchaseRequestSplitGroupDao:
         return created_group_snapshots
 
     @classmethod
+    async def create_group(
+        cls,
+        db: AsyncSession,
+        *,
+        request_id: int,
+        group: dict,
+        operator_id: int | None = None,
+    ) -> dict:
+        now = datetime.now()
+        request_nos = group.get('request_nos') or []
+        flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
+            group_status=PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
+            has_order=False,
+            has_delivery=False,
+            has_arrival=False,
+            has_inbound=False,
+            abnormal_flag=bool(group.get('abnormal_flag', False)),
+            abnormal_reason=group.get('abnormal_reason'),
+            abnormal_note=group.get('abnormal_note'),
+            frozen_flag=False,
+        )
+        db_group = PurchaseRequestSplitGroup(
+            group_no=await cls._generate_group_no(db),
+            request_id=int(request_id),
+            request_no=request_nos[0] if request_nos else None,
+            group_uid=group.get('group_uid'),
+            group_name=group.get('group_name'),
+            biz_type=group.get('biz_type'),
+            category_name=group.get('category_name'),
+            match_rule_ids=group.get('match_rule_ids') or [],
+            split_status=group.get('split_status') or 'grouped',
+            group_status=group.get('group_status') or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
+            current_stage_code=flow_fields['current_stage_code'],
+            stage_snapshot=flow_fields['stage_snapshot'],
+            abnormal_flag=flow_fields['abnormal_flag'],
+            abnormal_reason=flow_fields['abnormal_reason'],
+            abnormal_note=flow_fields['abnormal_note'],
+            frozen_flag=flow_fields['frozen_flag'],
+            supplier_id=cls._optional_int(group.get('supplier_id')),
+            supplier_name=group.get('supplier_name'),
+            mold_id=cls._optional_int(group.get('mold_id')),
+            mold_no=group.get('mold_no'),
+            receive_mode=group.get('receive_mode') or 'company_warehouse',
+            detail_count=int(group.get('detail_count') or 0),
+            total_quantity=float(group.get('total_quantity') or 0),
+            total_amount=float(group.get('total_amount') or 0),
+            delivery_region=group.get('delivery_region'),
+            delivery_date=group.get('delivery_date'),
+            pricing_mode=group.get('pricing_mode'),
+            suggested_price=float(group.get('suggested_price')) if group.get('suggested_price') is not None else None,
+            final_confirmed_price=float(group.get('final_confirmed_price')) if group.get('final_confirmed_price') is not None else None,
+            pricing_remark=group.get('pricing_remark'),
+            source_group_id=cls._optional_int(group.get('source_group_id')),
+            source_order_id=cls._optional_int(group.get('source_order_id')),
+            source_order_no=group.get('source_order_no'),
+            transfer_from_supplier_id=cls._optional_int(group.get('transfer_from_supplier_id')),
+            transfer_from_supplier_name=group.get('transfer_from_supplier_name'),
+            transfer_reason=group.get('transfer_reason'),
+            created_by=operator_id,
+            created_at=now,
+            updated_by=operator_id,
+            updated_at=now,
+            is_deleted=0,
+        )
+        db.add(db_group)
+        await db.flush()
+        if not db_group.group_uid:
+            db_group.group_uid = cls._build_group_uid(
+                request_id=int(request_id),
+                group_no=getattr(db_group, 'group_no', None),
+                group_id=int(db_group.id) if getattr(db_group, 'id', None) is not None else None,
+            )
+
+        for index, detail in enumerate(group.get('details', []), start=1):
+            db.add(
+                PurchaseRequestSplitGroupDetail(
+                    group_id=int(db_group.id),
+                    request_detail_id=int(detail['request_detail_id']),
+                    group_quantity=float(detail.get('remaining_quantity') or 0),
+                    sorted_no=index,
+                    snapshot_supplier_id=int(detail['supplier_id']) if detail.get('supplier_id') is not None else None,
+                    snapshot_supplier_name=detail.get('supplier_name'),
+                    snapshot_receive_mode=detail.get('receive_mode') or 'company_warehouse',
+                    material_no=detail.get('material_no'),
+                    material_name=detail.get('material_name'),
+                    specification=detail.get('specification'),
+                    material_mark=detail.get('material_mark'),
+                    match_keyword=detail.get('match_keyword'),
+                    match_rule_id=cls._optional_int(detail.get('match_rule_id')),
+                    match_reason=detail.get('match_reason'),
+                    part_name=detail.get('part_name'),
+                    unit_price=float(detail.get('unit_price')) if detail.get('unit_price') is not None else None,
+                    total_price=float(detail.get('total_price') or 0),
+                    steel_base_unit_price=float(detail.get('steel_base_unit_price'))
+                    if detail.get('steel_base_unit_price') is not None
+                    else None,
+                    steel_long_fee_rule_id=cls._optional_int(detail.get('steel_long_fee_rule_id')),
+                    steel_long_fee_price=float(detail.get('steel_long_fee_price'))
+                    if detail.get('steel_long_fee_price') is not None
+                    else None,
+                    created_at=now,
+                )
+            )
+        return cls._build_group_snapshot(db_group)
+
+    @classmethod
     async def list_group_rows(cls, db: AsyncSession) -> list[PurchaseRequestSplitGroup]:
         rows = await db.execute(
             select(PurchaseRequestSplitGroup)
@@ -187,6 +293,42 @@ class PurchaseRequestSplitGroupDao:
             select(PurchaseRequestSplitGroup).where(
                 PurchaseRequestSplitGroup.id == int(group_id),
                 PurchaseRequestSplitGroup.is_deleted == 0,
+            )
+        )
+        return row.scalars().first()
+
+    @classmethod
+    async def get_group_by_order_id(cls, db: AsyncSession, order_id: int) -> PurchaseRequestSplitGroup | None:
+        row = await db.execute(
+            select(PurchaseRequestSplitGroup).where(
+                PurchaseRequestSplitGroup.order_id == int(order_id),
+                PurchaseRequestSplitGroup.is_deleted == 0,
+            )
+        )
+        return row.scalars().first()
+
+    @classmethod
+    async def list_groups_by_source_group_id(
+        cls, db: AsyncSession, source_group_id: int
+    ) -> list[PurchaseRequestSplitGroup]:
+        row = await db.execute(
+            select(PurchaseRequestSplitGroup)
+            .where(
+                PurchaseRequestSplitGroup.source_group_id == int(source_group_id),
+                PurchaseRequestSplitGroup.is_deleted == 0,
+            )
+            .order_by(PurchaseRequestSplitGroup.id.asc())
+        )
+        return list(row.scalars().all())
+
+    @classmethod
+    async def get_group_detail_by_request_detail_id(
+        cls, db: AsyncSession, group_id: int, request_detail_id: int
+    ) -> PurchaseRequestSplitGroupDetail | None:
+        row = await db.execute(
+            select(PurchaseRequestSplitGroupDetail).where(
+                PurchaseRequestSplitGroupDetail.group_id == int(group_id),
+                PurchaseRequestSplitGroupDetail.request_detail_id == int(request_detail_id),
             )
         )
         return row.scalars().first()

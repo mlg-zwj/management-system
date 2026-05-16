@@ -106,6 +106,9 @@
           <el-tooltip v-if="scope.row.status === 0" content="确认" placement="top">
             <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['purchase:order:edit']" />
           </el-tooltip>
+          <el-tooltip v-if="canHandleRejectTransfer(scope.row)" content="处理拒单" placement="top">
+            <el-button link type="danger" icon="Switch" @click="openRejectTransfer(scope.row)" v-hasPermi="['purchase:order:edit']" />
+          </el-tooltip>
           <el-tooltip v-if="canTrackExecution(scope.row)" content="执行跟进" placement="top">
             <el-button link type="primary" icon="Right" @click="openExecution(scope.row)" v-hasPermi="['purchase:order:list']" />
           </el-tooltip>
@@ -120,6 +123,40 @@
     </el-table>
 
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+
+    <el-dialog title="处理供应商拒单" v-model="rejectTransferOpen" width="900px" append-to-body>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="原订单">{{ rejectTransferForm.sourceOrderNo || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="拒单供应商">{{ rejectTransferForm.rejectedSupplierName || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="拒单原因">{{ rejectTransferForm.rejectReason || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="推荐供应商">{{ rejectTransferForm.recommendedSupplierName || "无可用备选" }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table :data="rejectTransferForm.details || []" border style="margin-top: 16px">
+        <el-table-column label="物料编码" prop="materialNo" width="140" />
+        <el-table-column label="物料名称" prop="materialName" min-width="160" />
+        <el-table-column label="规格" prop="specification" min-width="160" />
+        <el-table-column label="数量" prop="transferQuantity" width="100" />
+      </el-table>
+      <el-form label-width="110px" style="margin-top: 16px">
+        <el-form-item label="转单供应商">
+          <el-select v-model="rejectTransferSubmit.supplierId" filterable style="width: 100%">
+            <el-option
+              v-for="item in rejectTransferForm.candidates || []"
+              :key="item.supplierId"
+              :label="`${item.rankNo || '-'} / ${item.supplierName}`"
+              :value="item.supplierId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="rejectTransferSubmit.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button type="primary" :disabled="!rejectTransferSubmit.supplierId" @click="submitRejectTransfer">确认转单</el-button>
+        <el-button @click="rejectTransferOpen = false">取消</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog :title="title" v-model="open" width="1320px" top="5vh" class="purchase-order-dialog" append-to-body>
       <el-form ref="orderRef" :model="form" :rules="rules" label-width="96px" class="purchase-order-form">
@@ -297,6 +334,7 @@ import { getProject, listProject } from "@/api/system/project";
 import { deptTreeSelect, getUser, listUser } from "@/api/system/user";
 import { listMaterial } from "@/api/master/material";
 import { addPurchaseOrder, confirmPurchaseOrder, delPurchaseOrder, getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder, updatePurchaseOrder } from "@/api/purchase/order";
+import { confirmRejectTransfer, getRejectTransferTask, listRejectTransferTask } from "@/api/purchase/rejectTransfer";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -322,6 +360,9 @@ const deleteDisabled = ref(true);
 const total = ref(0);
 const title = ref("");
 const currentBuyer = ref({});
+const rejectTransferOpen = ref(false);
+const rejectTransferForm = ref({});
+const rejectTransferSubmit = ref({ supplierId: undefined, remark: undefined });
 
 const data = reactive({
   form: {},
@@ -439,9 +480,41 @@ function executionStageTagType(stageCode) {
   return map[stageCode] || "info";
 }
 
+function canHandleRejectTransfer(row = {}) {
+  return Number(row?.supplierConfirmStatus ?? row?.supplier_confirm_status ?? 0) === 2;
+}
+
 function canTrackExecution(row = {}) {
   const status = Number(row?.status ?? -1);
   return status === 1 || status === 2 || status === 3;
+}
+
+async function openRejectTransfer(row) {
+  const listResponse = await listRejectTransferTask({
+    pageNum: 1,
+    pageSize: 1,
+    sourceOrderNo: row.orderNo,
+    status: "pending_transfer",
+  });
+  const task = (listResponse.rows || [])[0];
+  if (!task) {
+    ElMessage.warning("未找到待转单任务，请刷新后重试");
+    return;
+  }
+  const detailResponse = await getRejectTransferTask(task.id);
+  rejectTransferForm.value = detailResponse.data || {};
+  rejectTransferSubmit.value = {
+    supplierId: rejectTransferForm.value.recommendedSupplierId,
+    remark: undefined,
+  };
+  rejectTransferOpen.value = true;
+}
+
+async function submitRejectTransfer() {
+  await confirmRejectTransfer(rejectTransferForm.value.id, rejectTransferSubmit.value);
+  ElMessage.success("转单成功");
+  rejectTransferOpen.value = false;
+  getList();
 }
 
 function openExecution(row = {}) {

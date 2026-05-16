@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const pageSource = readFileSync(
-  resolve("ruoyi-fastapi-frontend/src/views/purchase/decision/index.vue"),
+  resolve("src/views/purchase/decision/index.vue"),
   "utf8",
 );
 

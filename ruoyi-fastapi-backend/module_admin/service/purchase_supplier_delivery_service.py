@@ -9,6 +9,7 @@ from module_admin.dao.part_dao import PartDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.service.purchase_reject_transfer_service import PurchaseRejectTransferService
 from module_admin.dao.purchase_supplier_arrival_confirm_dao import PurchaseSupplierArrivalConfirmDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
     PurchaseSupplierDeliveryDao,
@@ -629,6 +630,9 @@ class PurchaseSupplierDeliveryService:
         user_name: str | None,
     ) -> None:
         await cls._get_order_for_partner(db, order_id, partner_id)
+        reject_reason = cls._clean_text(confirm_info.remark)
+        if not reject_reason:
+            raise ValueError('拒单必须填写原因')
         await PurchaseOrderDao.edit_purchase_order_dao(
             db,
             {
@@ -637,10 +641,17 @@ class PurchaseSupplierDeliveryService:
                 'supplier_confirm_time': datetime.now(),
                 'supplier_confirm_user_id': user_id,
                 'supplier_confirm_user_name': user_name,
-                'supplier_confirm_remark': confirm_info.remark,
+                'supplier_confirm_remark': reject_reason,
                 'updated_at': datetime.now(),
                 'updated_by': user_id,
             },
+        )
+        await PurchaseRejectTransferService.create_task_from_rejected_order(
+            db,
+            order_id=order_id,
+            reject_reason=reject_reason,
+            operator_id=user_id,
+            operator_name=user_name,
         )
         await db.commit()
 
