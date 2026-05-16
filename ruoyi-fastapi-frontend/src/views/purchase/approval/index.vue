@@ -52,8 +52,8 @@
       <el-table-column label="操作" align="center" width="200">
         <template #default="scope">
           <el-button link type="primary" icon="View" @click="handleView(scope.row)">查看</el-button>
-          <el-button link type="success" icon="Check" @click="handleApprove(scope.row, 'approve')">通过</el-button>
-          <el-button link type="danger" icon="Close" @click="handleApprove(scope.row, 'reject')">驳回</el-button>
+          <el-button link type="success" icon="Check" @click="handleApprove(scope.row)">通过</el-button>
+          <el-button link type="danger" icon="Close" @click="handleReject(scope.row)">驳回</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -75,7 +75,16 @@
           <el-descriptions-item label="申请部门">{{ detailData.request.department }}</el-descriptions-item>
           <el-descriptions-item label="预估金额">{{ detailData.request.totalAmount }}</el-descriptions-item>
           <el-descriptions-item label="期望到货日期">
-            {{ parseTime(detailData.request.expectedDate, '{y}-{m}-{d}') }}
+            <el-date-picker
+              v-if="pendingActionRow"
+              v-model="actionForm.expectedDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="请选择日期"
+              style="width: 100%"
+              clearable
+            />
+            <span v-else>{{ parseTime(detailData.request.expectedDate, '{y}-{m}-{d}') }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="业务类型">{{ detailData.request.designOrderType || '-' }}</el-descriptions-item>
           <el-descriptions-item label="加急状态">{{ detailData.request.urgencyLevel || '-' }}</el-descriptions-item>
@@ -128,7 +137,7 @@
         </el-timeline>
 
         <div v-if="pendingActionRow" style="margin-top: 16px; border-top: 1px solid var(--el-border-color); padding-top: 16px;">
-          <el-form :model="actionForm" label-width="80px">
+          <el-form :model="actionForm" label-width="90px">
             <el-form-item label="审批意见">
               <el-input v-model="actionForm.comment" type="textarea" :rows="3" placeholder="请输入审批意见" />
             </el-form-item>
@@ -180,6 +189,7 @@ const data = reactive({
     taskId: undefined,
     requestId: undefined,
     sourceMode: undefined,
+    expectedDate: undefined,
     comment: ''
   }
 })
@@ -199,6 +209,16 @@ function createEmptyDetailData() {
 function toNumber(value) {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+function normalizeExpectedDate(value) {
+  if (!value) {
+    return undefined
+  }
+  if (typeof value === 'string') {
+    return value.slice(0, 10)
+  }
+  return parseTime(value, '{y}-{m}-{d}') || undefined
 }
 
 function buildApprovalItemStatusLabel(item) {
@@ -267,21 +287,37 @@ function resetQuery() {
   handleQuery()
 }
 
-function handleView(row) {
-  pendingActionRow.value = null
+function fillActionForm(row) {
+  actionForm.value.taskId = row.taskId
+  actionForm.value.requestId = row.requestId
+  actionForm.value.sourceMode = row.sourceMode
+  actionForm.value.expectedDate = normalizeExpectedDate(row.expectedDate)
+  actionForm.value.comment = ''
+}
+
+function clearActionForm() {
   actionForm.value.taskId = undefined
   actionForm.value.requestId = undefined
   actionForm.value.sourceMode = undefined
+  actionForm.value.expectedDate = undefined
   actionForm.value.comment = ''
+}
+
+function handleView(row) {
+  pendingActionRow.value = null
+  clearActionForm()
   loadDetail(row)
 }
 
 function handleApprove(row) {
   pendingActionRow.value = row
-  actionForm.value.taskId = row.taskId
-  actionForm.value.requestId = row.requestId
-  actionForm.value.sourceMode = row.sourceMode
-  actionForm.value.comment = ''
+  fillActionForm(row)
+  loadDetail(row)
+}
+
+function handleReject(row) {
+  pendingActionRow.value = row
+  fillActionForm(row)
   loadDetail(row)
 }
 
@@ -291,16 +327,16 @@ function loadDetail(row) {
     : getPurchaseApprovalTaskDetail(row.taskId)
   requestFn.then(response => {
     detailData.value = normalizeApprovalDetail(response.data || {})
+    if (pendingActionRow.value) {
+      actionForm.value.expectedDate = normalizeExpectedDate(detailData.value.request?.expectedDate)
+    }
     detailOpen.value = true
   })
 }
 
 function resetPendingAction() {
   pendingActionRow.value = null
-  actionForm.value.taskId = undefined
-  actionForm.value.requestId = undefined
-  actionForm.value.sourceMode = undefined
-  actionForm.value.comment = ''
+  clearActionForm()
 }
 
 async function openRequestDetailByRoute(requestId) {
@@ -343,11 +379,13 @@ function submitAction(action) {
     taskId: actionForm.value.taskId,
     requestId: actionForm.value.requestId,
     sourceMode: actionForm.value.sourceMode,
+    expectedDate: actionForm.value.expectedDate,
     comment: actionForm.value.comment
   }).then(() => {
     proxy.$modal.msgSuccess('处理成功')
     detailOpen.value = false
     pendingActionRow.value = null
+    clearActionForm()
     getList()
   })
 }

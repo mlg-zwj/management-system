@@ -94,6 +94,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         selected_keys = {column.key for column in db.statement.selected_columns}
         self.assertIn('material_mark', selected_keys)
+        self.assertIn('length', selected_keys)
 
     def test_build_workbench_pending_detail_includes_weight_and_unit_price(self):
         detail = PurchaseWorkbenchService._build_workbench_pending_detail(
@@ -187,6 +188,70 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(enriched_rows[0]['final_price_source'], 'steel_weight_price')
         self.assertEqual(enriched_rows[0]['total_price'], 416.0)
         self.assertIsNone(enriched_rows[0]['supplier_id'])
+
+    async def test_enrich_split_pricing_adds_matching_long_fee_to_base_steel_price(self):
+        db = SimpleNamespace(execute=AsyncMock())
+        rows = [
+            {
+                'detail_id': 602,
+                'request_id': 9102,
+                'request_no': 'PR9102',
+                'quantity': 2,
+                'ordered_quantity': 0,
+                'remaining_quantity': 2,
+                'weight': 80,
+                'length': 550,
+                'unit_price': None,
+                'total_price': None,
+                'final_price_source': None,
+                'supplier_id': None,
+                'supplier_name': None,
+                'mold_id': None,
+                'mold_no': 'M-9102',
+                'material_no': 'GL-9102',
+                'material_name': 'Steel Plate',
+                'material_mark': 'TOOL0X44',
+                'specification': '100*200*30',
+                'material_category': 'steel_plate',
+                'receive_mode': 'company_warehouse',
+            }
+        ]
+        price_rows = [
+            SimpleNamespace(
+                id=2,
+                unit_price=Decimal('5.20'),
+                supplier_id=12,
+                supplier_name='Supplier B',
+                specification='300*400*50',
+            )
+        ]
+        fee_rule = SimpleNamespace(
+            id=9,
+            supplier_id=12,
+            material_mark='TOOL0X44',
+            length_start=Decimal('500'),
+            length_end=Decimal('600'),
+            fee_price=Decimal('67'),
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_active_steel_price_rows',
+                AsyncMock(return_value=price_rows),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_active_steel_long_fee_rules',
+                AsyncMock(return_value=[fee_rule]),
+            ),
+        ):
+            enriched_rows = await PurchaseWorkbenchService._enrich_rows_with_split_pricing(db, rows)
+
+        self.assertEqual(enriched_rows[0]['unit_price'], 72.2)
+        self.assertEqual(enriched_rows[0]['total_price'], 5776.0)
+        self.assertEqual(enriched_rows[0]['final_price_source'], 'steel_weight_price+steel_long_fee')
+        self.assertEqual(enriched_rows[0]['steel_base_unit_price'], 5.2)
+        self.assertEqual(enriched_rows[0]['steel_long_fee_rule_id'], 9)
+        self.assertEqual(enriched_rows[0]['steel_long_fee_price'], 67.0)
 
     def test_pick_lowest_steel_price_row_ignores_specification(self):
         price_rows = [

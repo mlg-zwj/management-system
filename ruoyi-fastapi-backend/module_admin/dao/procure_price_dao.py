@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.partner_do import Partner
-from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcurePriceApproval, ProcureSteelPrice
+from module_admin.entity.do.procure_price_do import (
+    ProcureHardwarePrice,
+    ProcurePriceApproval,
+    ProcureSteelLongFeeRule,
+    ProcureSteelPrice,
+)
 from module_admin.entity.do.purchase_request_supplier_candidate_do import PurchaseRequestSupplierMatchRule
 from module_admin.entity.vo.procure_price_vo import (
     ProcureHardwarePriceModel,
@@ -18,6 +23,7 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcurePriceQueryModel,
     ProcurePriceCompareRowModel,
     ProcurePriceExceptionRowModel,
+    ProcureSteelLongFeeRuleModel,
     ProcureSteelPriceModel,
     ProcureSplitRuleModel,
     ProcureSplitRuleQueryModel,
@@ -174,6 +180,74 @@ class ProcurePriceDao:
     @classmethod
     async def delete_steel_price(cls, db: AsyncSession, ids: list[int]) -> None:
         await db.execute(update(ProcureSteelPrice).where(ProcureSteelPrice.id.in_(ids)).values(is_deleted=1))
+
+    @classmethod
+    async def list_steel_long_fee_rules(cls, db: AsyncSession, query_object: ProcurePriceQueryModel, is_page: bool = False):
+        query = (
+            select(ProcureSteelLongFeeRule)
+            .where(
+                ProcureSteelLongFeeRule.material_mark.like(f'%{query_object.material_mark}%')
+                if query_object.material_mark
+                else True,
+                ProcureSteelLongFeeRule.supplier_name.like(f'%{query_object.supplier_name}%')
+                if query_object.supplier_name
+                else True,
+                ProcureSteelLongFeeRule.effective_status == query_object.effective_status if query_object.effective_status else True,
+                ProcureSteelLongFeeRule.approval_status == query_object.approval_status if query_object.approval_status else True,
+                ProcureSteelLongFeeRule.is_deleted == 0,
+            )
+            .order_by(ProcureSteelLongFeeRule.id.desc())
+        )
+        return await cls._paginate(db, query, query_object, is_page)
+
+    @classmethod
+    async def get_steel_long_fee_rule_by_id(cls, db: AsyncSession, rule_id: int) -> ProcureSteelLongFeeRule | None:
+        return (
+            await db.execute(
+                select(ProcureSteelLongFeeRule).where(
+                    ProcureSteelLongFeeRule.id == rule_id,
+                    ProcureSteelLongFeeRule.is_deleted == 0,
+                )
+            )
+        ).scalars().first()
+
+    @classmethod
+    async def add_steel_long_fee_rule(cls, db: AsyncSession, model: ProcureSteelLongFeeRuleModel) -> ProcureSteelLongFeeRule:
+        db_obj = ProcureSteelLongFeeRule(**model.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True))
+        db.add(db_obj)
+        await db.flush()
+        return db_obj
+
+    @classmethod
+    async def edit_steel_long_fee_rule(cls, db: AsyncSession, data: dict[str, Any]) -> None:
+        await db.execute(update(ProcureSteelLongFeeRule).where(ProcureSteelLongFeeRule.id == data.get('id')).values(**data))
+
+    @classmethod
+    async def delete_steel_long_fee_rule(cls, db: AsyncSession, ids: list[int]) -> None:
+        await db.execute(update(ProcureSteelLongFeeRule).where(ProcureSteelLongFeeRule.id.in_(ids)).values(is_deleted=1))
+
+    @classmethod
+    async def find_active_overlapping_steel_long_fee_rules(
+        cls,
+        db: AsyncSession,
+        *,
+        supplier_id: int,
+        material_mark: str,
+        length_start,
+        length_end,
+        exclude_id: int | None = None,
+    ) -> list[ProcureSteelLongFeeRule]:
+        query = select(ProcureSteelLongFeeRule).where(
+            ProcureSteelLongFeeRule.is_deleted == 0,
+            ProcureSteelLongFeeRule.supplier_id == int(supplier_id),
+            ProcureSteelLongFeeRule.material_mark == material_mark,
+            ProcureSteelLongFeeRule.length_start < length_end,
+            ProcureSteelLongFeeRule.length_end > length_start,
+        )
+        if exclude_id is not None:
+            query = query.where(ProcureSteelLongFeeRule.id != int(exclude_id))
+        rows = await db.execute(query.order_by(ProcureSteelLongFeeRule.id.asc()))
+        return list(rows.scalars().all())
 
     @classmethod
     async def list_hardware_prices(cls, db: AsyncSession, query_object: ProcurePriceQueryModel, is_page: bool = False):

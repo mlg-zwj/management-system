@@ -9,7 +9,7 @@ from module_admin.entity.do.design_change_do import DesignChange
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.mold_do import Mold
-from module_admin.entity.do.procure_price_do import ProcureSteelPrice
+from module_admin.entity.do.procure_price_do import ProcureSteelLongFeeRule, ProcureSteelPrice
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -118,6 +118,7 @@ class PurchaseWorkbenchService:
                     PurchaseRequestDetail.material_name.label('material_name'),
                     PurchaseRequestDetail.specification.label('specification'),
                     PurchaseRequestDetail.material_mark.label('material_mark'),
+                    PurchaseRequestDetail.length.label('length'),
                     PurchaseRequestDetail.quantity.label('quantity'),
                     PurchaseRequestDetail.weight.label('weight'),
                     PurchaseRequestDetail.unit_price.label('unit_price'),
@@ -383,6 +384,38 @@ class PurchaseWorkbenchService:
         return list(rows)
 
     @classmethod
+    async def _load_active_steel_long_fee_rules(
+        cls,
+        db: AsyncSession,
+        *,
+        supplier_id: int | None,
+        material_mark: str | None,
+    ) -> list[ProcureSteelLongFeeRule]:
+        normalized_mark = cls._clean_text(material_mark)
+        if supplier_id is None or not normalized_mark or not hasattr(db, 'execute'):
+            return []
+        result = await db.execute(
+            select(ProcureSteelLongFeeRule)
+            .where(
+                ProcureSteelLongFeeRule.supplier_id == int(supplier_id),
+                ProcureSteelLongFeeRule.material_mark == normalized_mark,
+                ProcureSteelLongFeeRule.effective_status == 'active',
+                ProcureSteelLongFeeRule.approval_status == 'approved',
+                ProcureSteelLongFeeRule.is_deleted == 0,
+            )
+            .order_by(ProcureSteelLongFeeRule.length_start.asc(), ProcureSteelLongFeeRule.id.asc())
+        )
+        scalars_result = result.scalars()
+        if inspect.isawaitable(scalars_result):
+            scalars_result = await scalars_result
+        if not hasattr(scalars_result, 'all'):
+            return []
+        rows = scalars_result.all()
+        if inspect.isawaitable(rows):
+            rows = await rows
+        return list(rows)
+
+    @classmethod
     def _pick_lowest_steel_price_row(cls, price_rows: list[ProcureSteelPrice], *, specification: str | None):
         del specification
         if not price_rows:
@@ -394,6 +427,25 @@ class PurchaseWorkbenchService:
                 int(getattr(row, 'id', 0) or 0),
             ),
         )
+
+    @classmethod
+    def _pick_matching_steel_long_fee_rule(
+        cls,
+        fee_rules: list[ProcureSteelLongFeeRule],
+        *,
+        length: float | None,
+    ):
+        if length is None:
+            return None
+        for rule in fee_rules:
+            try:
+                start = float(getattr(rule, 'length_start', 0) or 0)
+                end = float(getattr(rule, 'length_end', 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if start <= float(length) < end:
+                return rule
+        return None
 
     @classmethod
     async def _enrich_rows_with_split_pricing(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
@@ -419,8 +471,28 @@ class PurchaseWorkbenchService:
                         specification=enriched_row.get('specification'),
                     )
                     if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
-                        unit_price = float(matched_price.unit_price)
-                        final_price_source = final_price_source or 'steel_weight_price'
+                        base_unit_price = float(matched_price.unit_price)
+                        matched_fee_rule = await cls._load_active_steel_long_fee_rules(
+                            db,
+                            supplier_id=getattr(matched_price, 'supplier_id', None),
+                            material_mark=material_mark,
+                        )
+                        selected_fee_rule = cls._pick_matching_steel_long_fee_rule(
+                            matched_fee_rule,
+                            length=cls._to_number(enriched_row.get('length')) if enriched_row.get('length') is not None else None,
+                        )
+                        long_fee_price = (
+                            float(getattr(selected_fee_rule, 'fee_price', 0) or 0) if selected_fee_rule is not None else 0.0
+                        )
+                        unit_price = round(base_unit_price + long_fee_price, 4)
+                        final_price_source = (
+                            final_price_source or ('steel_weight_price+steel_long_fee' if long_fee_price else 'steel_weight_price')
+                        )
+                        enriched_row['steel_base_unit_price'] = base_unit_price
+                        enriched_row['steel_long_fee_rule_id'] = (
+                            int(getattr(selected_fee_rule, 'id')) if selected_fee_rule is not None else None
+                        )
+                        enriched_row['steel_long_fee_price'] = long_fee_price if long_fee_price else None
             enriched_row['unit_price'] = unit_price
             enriched_row['final_price_source'] = final_price_source
             enriched_row['total_price'] = cls._calculate_split_total_price(

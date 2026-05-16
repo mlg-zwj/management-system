@@ -24,6 +24,7 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcurePriceQueryModel,
     ProcureSplitRuleModel,
     ProcureSplitRuleQueryModel,
+    ProcureSteelLongFeeRuleModel,
     ProcureSupplierModel,
     ProcureSupplierQueryModel,
     ProcureSteelPriceModel,
@@ -316,6 +317,86 @@ async def delete_steel_price(
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     await ProcurePriceService.delete_steel_prices(query_db, DeleteIdsModel(ids=ids), current_user.user.user_id)
+    return ResponseUtil.success(msg='delete success')
+
+
+@procure_master_controller.get(
+    '/steel-long-fee/list',
+    response_model=PageResponseModel[ProcureSteelLongFeeRuleModel],
+    dependencies=[UserInterfaceAuthDependency('master:steelLongFee:list')],
+)
+async def list_steel_long_fee(
+    request: Request,
+    query: Annotated[ProcurePriceQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await ProcurePriceService.list_steel_long_fee_rules(query_db, query, is_page=True)
+    return ResponseUtil.success(model_content=result)
+
+
+@procure_master_controller.get(
+    '/steel-long-fee/{rule_id}',
+    response_model=DynamicResponseModel[ProcureSteelLongFeeRuleModel],
+    dependencies=[UserInterfaceAuthDependency('master:steelLongFee:list')],
+)
+async def get_steel_long_fee(
+    request: Request,
+    rule_id: Annotated[int, Path(description='rule id')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await ProcurePriceService.get_steel_long_fee_rule(query_db, rule_id)
+    return ResponseUtil.success(model_content=ProcureSteelLongFeeRuleModel.model_validate(result) if result else None)
+
+
+@procure_master_controller.post(
+    '/steel-long-fee',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('master:steelLongFee:add')],
+)
+@Log(title='Procure steel long fee', business_type=BusinessType.INSERT)
+async def add_steel_long_fee(
+    request: Request,
+    model: ProcureSteelLongFeeRuleModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    model.created_by = current_user.user.user_id
+    model.created_at = datetime.now()
+    await ProcurePriceService.add_steel_long_fee_rule(query_db, model, current_user.user.user_id)
+    return ResponseUtil.success(msg='add success')
+
+
+@procure_master_controller.put(
+    '/steel-long-fee',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('master:steelLongFee:edit')],
+)
+@Log(title='Procure steel long fee', business_type=BusinessType.UPDATE)
+async def edit_steel_long_fee(
+    request: Request,
+    model: ProcureSteelLongFeeRuleModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    model.updated_by = current_user.user.user_id
+    model.updated_at = datetime.now()
+    await ProcurePriceService.edit_steel_long_fee_rule(query_db, model, current_user.user.user_id)
+    return ResponseUtil.success(msg='edit success')
+
+
+@procure_master_controller.delete(
+    '/steel-long-fee/{ids}',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('master:steelLongFee:remove')],
+)
+@Log(title='Procure steel long fee', business_type=BusinessType.DELETE)
+async def delete_steel_long_fee(
+    request: Request,
+    ids: Annotated[str, Path(description='rule ids')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await ProcurePriceService.delete_steel_long_fee_rules(query_db, DeleteIdsModel(ids=ids), current_user.user.user_id)
     return ResponseUtil.success(msg='delete success')
 
 

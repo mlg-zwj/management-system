@@ -1,4 +1,5 @@
 import sys
+import types
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -7,6 +8,17 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 sys.argv = [sys.argv[0]]
+
+from sqlalchemy.orm import DeclarativeBase
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType('config.database')
+config_database_stub.Base = _TestBase
+sys.modules['config.database'] = config_database_stub
 
 from module_admin.service.procure_price_service import ProcurePriceAnalysisService
 from scripts.import_procurecrab_hardware_prices import iter_wj_price_rows, map_hardware_price
@@ -55,6 +67,17 @@ class ProcureCrabMasterPricePagesSqlTestCase(unittest.TestCase):
         self.assertIn('ADD COLUMN IF NOT EXISTS category_name VARCHAR(100)', content)
         self.assertIn('ADD COLUMN IF NOT EXISTS region_name VARCHAR(100)', content)
         self.assertIn('ADD COLUMN IF NOT EXISTS priority BIGINT DEFAULT 100', content)
+
+    def test_long_fee_migration_creates_rule_table_and_menu(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-16_steel_long_fee.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        self.assertIn('CREATE TABLE IF NOT EXISTS public.procure_steel_long_fee_rule', content)
+        self.assertIn('length_start NUMERIC(10, 3)', content)
+        self.assertIn('length_end NUMERIC(10, 3)', content)
+        self.assertIn('fee_price NUMERIC(18, 4)', content)
+        self.assertIn("'master/price/steelLongFee/index'", content)
+        self.assertIn('master:steelLongFee:list', content)
 
 
 class ProcureCrabSupplierImportTestCase(unittest.TestCase):
@@ -120,6 +143,19 @@ class ProcureCrabHardwarePricePageTestCase(unittest.TestCase):
         self.assertIn('v-model="form.effectiveStatus"', content)
         self.assertNotIn('sourceInfoLabel(form)', content)
         self.assertNotIn('来源信息', content)
+
+    def test_steel_long_fee_page_contains_range_and_fee_fields(self):
+        page_path = BACKEND_ROOT.parent / 'ruoyi-fastapi-frontend' / 'src' / 'views' / 'master' / 'price' / 'steelLongFee' / 'index.vue'
+        content = page_path.read_text(encoding='utf-8')
+
+        self.assertIn('v-model="form.materialMark"', content)
+        self.assertIn('materialMarkOptions', content)
+        self.assertIn('v-model="form.supplierId"', content)
+        self.assertIn('v-model="form.lengthStart"', content)
+        self.assertIn('v-model="form.lengthEnd"', content)
+        self.assertIn('v-model="form.feePrice"', content)
+        self.assertIn('listProcureSupplier', content)
+        self.assertIn('listDesignDensity', content)
 
 
 class ProcureCrabSplitRuleImportTestCase(unittest.TestCase):

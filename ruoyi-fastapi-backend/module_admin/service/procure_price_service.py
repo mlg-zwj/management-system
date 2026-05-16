@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.procure_price_dao import ProcurePriceDao, ProcurePriceQueryDao
-from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcureSteelPrice
+from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcureSteelLongFeeRule, ProcureSteelPrice
 from module_admin.entity.vo.procure_price_vo import (
     DeleteIdsModel,
     ProcureHardwarePriceModel,
@@ -20,6 +20,7 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcurePriceCompareRowModel,
     ProcurePriceExceptionRowModel,
     ProcurePriceQueryModel,
+    ProcureSteelLongFeeRuleModel,
     ProcureSplitRuleModel,
     ProcureSplitRuleQueryModel,
     ProcureSteelPriceModel,
@@ -222,6 +223,44 @@ class ProcurePriceService:
         model.unit = model.unit or 'kg'
 
     @classmethod
+    async def _prepare_steel_long_fee_rule(cls, db: AsyncSession, model: ProcureSteelLongFeeRuleModel) -> None:
+        if model.supplier_id is None:
+            raise ServiceException(message='supplier id is required')
+        if not str(model.material_mark or '').strip():
+            raise ServiceException(message='material mark is required')
+        if model.length_start is None or model.length_end is None or model.fee_price is None:
+            raise ServiceException(message='length range and fee price are required')
+        if Decimal(model.length_end) <= Decimal(model.length_start):
+            raise ServiceException(message='length_end must be greater than length_start')
+        if not model.supplier_code or not model.supplier_name:
+            supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
+            model.supplier_code = model.supplier_code or supplier_code
+            model.supplier_name = model.supplier_name or supplier_name
+        model.material_mark = str(model.material_mark or '').strip()
+        model.effective_status = model.effective_status or 'active'
+        model.approval_status = model.approval_status or 'approved'
+        model.unit = model.unit or 'piece'
+
+    @classmethod
+    async def _assert_no_steel_long_fee_overlap(
+        cls,
+        db: AsyncSession,
+        model: ProcureSteelLongFeeRuleModel,
+        *,
+        exclude_id: int | None = None,
+    ) -> None:
+        rows = await ProcurePriceDao.find_active_overlapping_steel_long_fee_rules(
+            db,
+            supplier_id=int(model.supplier_id),
+            material_mark=str(model.material_mark or '').strip(),
+            length_start=model.length_start,
+            length_end=model.length_end,
+            exclude_id=exclude_id,
+        )
+        if rows:
+            raise ServiceException(message='steel long fee rule range overlaps existing rule')
+
+    @classmethod
     async def _prepare_hardware(cls, db: AsyncSession, model: ProcureHardwarePriceModel) -> None:
         if model.supplier_id and (not model.supplier_code or not model.supplier_name):
             supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
@@ -243,6 +282,14 @@ class ProcurePriceService:
         return await ProcurePriceDao.get_steel_price_by_id(db, price_id)
 
     @classmethod
+    async def list_steel_long_fee_rules(cls, db: AsyncSession, query: ProcurePriceQueryModel, is_page: bool = True):
+        return await ProcurePriceDao.list_steel_long_fee_rules(db, query, is_page)
+
+    @classmethod
+    async def get_steel_long_fee_rule(cls, db: AsyncSession, rule_id: int):
+        return await ProcurePriceDao.get_steel_long_fee_rule_by_id(db, rule_id)
+
+    @classmethod
     async def add_steel_price(cls, db: AsyncSession, model: ProcureSteelPriceModel, user_id: int | None = None) -> None:
         await cls._prepare_steel(db, model)
         db_obj = await ProcurePriceDao.add_steel_price(db, model)
@@ -257,6 +304,26 @@ class ProcurePriceService:
             supplier_name=db_obj.supplier_name,
             before_price=None,
             after_price=db_obj.unit_price,
+            user_id=user_id,
+        )
+        await db.commit()
+
+    @classmethod
+    async def add_steel_long_fee_rule(cls, db: AsyncSession, model: ProcureSteelLongFeeRuleModel, user_id: int | None = None) -> None:
+        await cls._prepare_steel_long_fee_rule(db, model)
+        await cls._assert_no_steel_long_fee_overlap(db, model)
+        db_obj = await ProcurePriceDao.add_steel_long_fee_rule(db, model)
+        await cls._record_approval(
+            db,
+            price_type='steel_long_fee',
+            price_id=int(db_obj.id),
+            action_type='create',
+            material_no=db_obj.material_mark,
+            material_name=f'{db_obj.material_mark} long fee',
+            supplier_id=db_obj.supplier_id,
+            supplier_name=db_obj.supplier_name,
+            before_price=None,
+            after_price=db_obj.fee_price,
             user_id=user_id,
         )
         await db.commit()
@@ -288,6 +355,35 @@ class ProcurePriceService:
         await db.commit()
 
     @classmethod
+    async def edit_steel_long_fee_rule(
+        cls, db: AsyncSession, model: ProcureSteelLongFeeRuleModel, user_id: int | None = None
+    ) -> None:
+        if model.id is None:
+            raise ServiceException(message='steel long fee rule id is required')
+        original = await ProcurePriceDao.get_steel_long_fee_rule_by_id(db, int(model.id))
+        if not original:
+            raise ServiceException(message='steel long fee rule not found')
+        await cls._prepare_steel_long_fee_rule(db, model)
+        await cls._assert_no_steel_long_fee_overlap(db, model, exclude_id=int(model.id))
+        data = model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+        data['updated_at'] = datetime.now()
+        await ProcurePriceDao.edit_steel_long_fee_rule(db, data)
+        await cls._record_approval(
+            db,
+            price_type='steel_long_fee',
+            price_id=int(model.id),
+            action_type='update',
+            material_no=model.material_mark or original.material_mark,
+            material_name=f'{model.material_mark or original.material_mark} long fee',
+            supplier_id=model.supplier_id or original.supplier_id,
+            supplier_name=model.supplier_name or original.supplier_name,
+            before_price=original.fee_price,
+            after_price=model.fee_price or original.fee_price,
+            user_id=user_id,
+        )
+        await db.commit()
+
+    @classmethod
     async def delete_steel_prices(cls, db: AsyncSession, delete_model: DeleteIdsModel, user_id: int | None = None) -> None:
         ids = cls._id_list(delete_model)
         for item_id in ids:
@@ -308,6 +404,29 @@ class ProcurePriceService:
                 )
         if ids:
             await ProcurePriceDao.delete_steel_price(db, ids)
+            await db.commit()
+
+    @classmethod
+    async def delete_steel_long_fee_rules(cls, db: AsyncSession, delete_model: DeleteIdsModel, user_id: int | None = None) -> None:
+        ids = cls._id_list(delete_model)
+        for item_id in ids:
+            original = await ProcurePriceDao.get_steel_long_fee_rule_by_id(db, item_id)
+            if original:
+                await cls._record_approval(
+                    db,
+                    price_type='steel_long_fee',
+                    price_id=int(original.id),
+                    action_type='disable',
+                    material_no=original.material_mark,
+                    material_name=f'{original.material_mark} long fee',
+                    supplier_id=original.supplier_id,
+                    supplier_name=original.supplier_name,
+                    before_price=original.fee_price,
+                    after_price=None,
+                    user_id=user_id,
+                )
+        if ids:
+            await ProcurePriceDao.delete_steel_long_fee_rule(db, ids)
             await db.commit()
 
     @classmethod
@@ -402,6 +521,17 @@ class ProcurePriceService:
         }
 
     @staticmethod
+    def _row_from_steel_long_fee(item: ProcureSteelLongFeeRule) -> dict[str, Any]:
+        return {
+            'materialNo': item.material_mark,
+            'materialName': f'{item.material_mark} long fee',
+            'supplierId': item.supplier_id,
+            'supplierName': item.supplier_name,
+            'unitPrice': item.fee_price,
+            'sourceType': 'steel_long_fee',
+        }
+
+    @staticmethod
     def _row_from_hardware(item: ProcureHardwarePrice) -> dict[str, Any]:
         return {
             'materialNo': item.material_no,
@@ -427,6 +557,19 @@ class ProcurePriceService:
             .scalars()
             .all()
         )
+        steel_long_fee_rows = list(
+            (
+                await db.execute(
+                    select(ProcureSteelLongFeeRule).where(
+                        ProcureSteelLongFeeRule.is_deleted == 0,
+                        ProcureSteelLongFeeRule.effective_status == 'active',
+                        ProcureSteelLongFeeRule.approval_status == 'approved',
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
         hardware_rows = list(
             (
                 await db.execute(
@@ -440,7 +583,11 @@ class ProcurePriceService:
             .scalars()
             .all()
         )
-        return [cls._row_from_steel(item) for item in steel_rows] + [cls._row_from_hardware(item) for item in hardware_rows]
+        return (
+            [cls._row_from_steel(item) for item in steel_rows]
+            + [cls._row_from_steel_long_fee(item) for item in steel_long_fee_rows]
+            + [cls._row_from_hardware(item) for item in hardware_rows]
+        )
 
     @classmethod
     async def list_price_compare(cls, db: AsyncSession) -> list[ProcurePriceCompareRowModel]:

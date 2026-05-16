@@ -841,4 +841,18 @@
    - 新增 `2026-05-14-design-upload-v2-requirements-plan.md`、`2026-05-14-design-upload-v2-phased-execution-plan.md` 和 `2026-05-14-supplier-reject-transfer-execution-plan.md`，把设计上传 V2 和供应商驳回流转方案先写清楚。
    - 补充 `test_design_density_service.py`、`test_design_upload_parse_service.py`、`test_design_upload_import_service.py`、采购审批/决策/拆单工作台相关后端测试，以及 `design-density-page.test.mjs`、`design-upload-page.test.mjs` 等前端测试，先把关键行为回归住。
 
+# 2026-05-15 工作日志
+1. 把设计订单明细“材质、规格可修改”这条能力正式落到主链路里，先把入口、规则和返回口径补齐。
+   - 调整 `design_order_controller`、`design_order_vo`、`design_order_service`，新增设计订单明细修改接口和明细更新模型，补齐 `editable`、`editBlockedReason`、`modifyReason`、`requestStageCode` 等字段返回。
+   - 后端补上阶段化编辑规则：上传导入、审批确认、拆单分组、供应商决策阶段允许直接修改；跟单阶段改为提示先联系供应商；发货后禁止修改，避免前端能改、流程实际不能落的错位。
+2. 完善设计订单详情页交互，让每一项物料都能在页面内直接编辑并说明原因。
+   - 前端调整 `src/views/design/order/index.vue` 和 `src/api/design/order.js`，在设计订单详情弹窗里增加材质、规格、修改原因的行内编辑、保存/取消和状态提示，并新增 `updateDesignOrderItem` 接口调用。
+   - 对被流程限制的明细，页面不再假装可改，而是根据阶段展示禁改文案或供应商沟通提示，把“能不能改”这件事直接解释清楚。
+3. 顺手把设计上传预览侧的钢料字段承接再补一遍，避免设计订单可改了、上游预览却还是半成品。
+   - 调整 `UploadPreviewTable.vue`，在钢料预览表里补上品牌、时效处理的可选下拉，并继续承接铣面、研磨、倒角C、度数、深冷等字段展示。
+   - 同步微调 `design_upload_import_service`、`design_upload_parse_service` 及对应测试，保持设计上传预览、导入和设计订单详情之间的字段口径一致。
+4. 配套把数据库、测试和方案文档一起补上，先把这轮“设计订单明细可编辑”能力固化下来。
+   - 新增 `2026-05-15_design_order_item_edit.sql`，补充设计订单明细修改原因、修改时间、修改人字段，为后续追溯和审计留出口径。
+   - 补充 `test_design_order_service.py`、`design-order-page.test.mjs`、`design-upload-page.test.mjs`，并新增 `2026-05-15-design-order-item-edit-design.md`、`2026-05-15-ai-collaboration-architecture-note.md`、`2026-05-15-procurement-automation-roadmap.md`，把实现规则和后续演进方向一起落成文档。
+
 
