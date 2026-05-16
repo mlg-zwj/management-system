@@ -184,8 +184,11 @@ async function handleAccept(row) {
 }
 
 async function handleReject(row) {
-  const { value } = await ElMessageBox.prompt(`请输入拒绝 "${row.orderNo}" 的原因`, "拒绝接单", { inputType: "textarea" });
-  await rejectSupplierPurchaseOrder(row.id, { remark: value });
+  const { value } = await ElMessageBox.prompt(`请输入拒绝 "${row.orderNo}" 的原因`, "拒绝接单", {
+    inputType: "textarea",
+    inputValidator: (text) => Boolean(String(text || "").trim()) || "请填写拒单原因",
+  });
+  await rejectSupplierPurchaseOrder(row.id, { remark: String(value || "").trim() });
   ElMessage.success("已拒绝");
   getList();
 }

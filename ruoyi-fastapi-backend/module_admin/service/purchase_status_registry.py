@@ -11,6 +11,8 @@ class PurchaseStatusRegistry:
     GROUP_STATUS_DECISION_CONFIRMED = 'decision_confirmed'
     GROUP_STATUS_ORDERED = 'ordered'
     GROUP_STATUS_RECONFIRM_REQUIRED = 'reconfirm_required'
+    GROUP_STATUS_SUPPLIER_REJECTED = 'supplier_rejected'
+    GROUP_STATUS_PENDING_TRANSFER = 'pending_transfer'
 
     ORDER_STATUS_PENDING = 0
     ORDER_STATUS_CONFIRMED = 1
