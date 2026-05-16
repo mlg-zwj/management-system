@@ -14,7 +14,7 @@ class ProjectNodeModel(BaseModel):
     project_id: int | None = Field(default=None, description='项目ID')
     node_code: str | None = Field(default=None, description='节点编码')
     node_name: str | None = Field(default=None, description='节点名称')
-    node_type: str | None = Field(default=None, description='节点类型：设计/采购/加工/组装/试模/整修/入库')
+    node_type: str | None = Field(default=None, description='节点类型：设计/采购/加工/组装/试模/交付')
     department_id: int | None = Field(default=None, description='负责部门ID')
     assignee_id: int | None = Field(default=None, description='负责人ID')
     plan_start_date: datetime | None = Field(default=None, description='计划开始日期')

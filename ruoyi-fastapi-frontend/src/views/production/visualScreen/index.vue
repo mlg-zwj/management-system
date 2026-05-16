@@ -1,5 +1,5 @@
 <template>
-  <div class="visual-screen-page">
+  <div class="app-container visual-screen-page">
     <main id="screen" class="screen show-mode">
       <section class="hero">
         <article class="card hero-main">
@@ -36,7 +36,7 @@
                 <div class="sub">{{ item.sub }}</div>
               </div>
             </div>
-            <div class="hero-focus" v-if="heroFocusItems.length">
+            <div class="hero-focus">
               <div class="hero-focus-head">
                 <strong>重点工单提醒</strong>
                 <span class="hero-focus-tag">{{ heroFocusTag }}</span>
@@ -217,6 +217,11 @@ const fallbackRiskMatrixRows = [
 ]
 
 const selectedPeriodType = ref('month')
+const periodLabelMap = {
+  today: '今日',
+  '7days': '近7天',
+  month: '本月'
+}
 const heroKpiItems = ref([
   { key: 'todayStarted', label: '今日开工', value: '0', valueClass: 'blue', sub: '今日实际开工' },
   { key: 'todayCompleted', label: '今日完工', value: '0', valueClass: 'green', sub: '今日实际完工' },
@@ -306,8 +311,7 @@ onBeforeUnmount(() => {
 })
 
 function setProductionVisualScreenPageClass(enabled) {
-  document.documentElement.classList.toggle('production-visual-screen-page', enabled)
-  document.body.classList.toggle('production-visual-screen-page', enabled)
+  document.querySelector('.main-container')?.classList.toggle('production-visual-screen-main', enabled)
   document.querySelector('.app-main')?.classList.toggle('production-visual-screen-app-main', enabled)
 }
 
@@ -337,12 +341,13 @@ function applyStageOneData(overview, riskData) {
   const execution = overview.execution || {}
   const abnormal = overview.abnormal || {}
   const riskRows = riskData.rows || []
+  const periodLabel = periodLabelMap[selectedPeriodType.value] || '本月'
 
   sideSummary.value = { ...summary }
   sideAbnormal.value = { ...abnormal }
   heroKpiItems.value = [
-    { key: 'todayStarted', label: '今日开工', value: numberText(execution.todayStartedWorkOrders), valueClass: 'blue', sub: '今日实际开工' },
-    { key: 'todayCompleted', label: '今日完工', value: numberText(execution.todayCompletedWorkOrders), valueClass: 'green', sub: '今日实际完工' },
+    { key: 'todayStarted', label: `${periodLabel}开工`, value: numberText(execution.todayStartedWorkOrders), valueClass: 'blue', sub: `${periodLabel}实际开工` },
+    { key: 'todayCompleted', label: `${periodLabel}完工`, value: numberText(execution.todayCompletedWorkOrders), valueClass: 'green', sub: `${periodLabel}实际完工` },
     { key: 'pendingQuality', label: '待质检', value: numberText(summary.pendingQualityWorkOrders), valueClass: 'amber', sub: '检验队列排队' },
     { key: 'rework', label: '整修中', value: numberText(abnormal.reworkWorkOrders), valueClass: 'red', sub: '返工工单待复判' },
     { key: 'overdue', label: '延期新增', value: numberText(summary.overdueWorkOrders), valueClass: 'red', sub: '重点工单需跟踪' }
@@ -1198,7 +1203,8 @@ function responseData(response) {
 }
 
 function buildHeroFocusItems(rows = []) {
-  return rows.slice(0, 8).map((row) => ({ time: row.orderNo || '--', text: row.reason || row.riskLabel || '--' }))
+  const items = rows.slice(0, 8).map((row) => ({ time: row.orderNo || '--', text: row.reason || row.riskLabel || '--' }))
+  return items.length ? items : [{ time: '--', text: '当前周期暂无重点工单' }]
 }
 
 function numberText(value) {
@@ -1226,14 +1232,24 @@ function toneColor(tone) {
 </script>
 
 <style>
-html.production-visual-screen-page,
-body.production-visual-screen-page {
-  overflow: hidden !important;
+.main-container.production-visual-screen-main {
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  background: #f5f7fb !important;
 }
 
 .app-main.production-visual-screen-app-main {
-  overflow: hidden !important;
+  height: auto !important;
+  min-height: 0 !important;
   padding-bottom: 0 !important;
+  overflow: visible !important;
+  background: #f5f7fb !important;
+}
+
+.app-main.production-visual-screen-app-main .copyright,
+.main-container.production-visual-screen-main .copyright {
+  display: none !important;
 }
 </style>
 
@@ -1256,7 +1272,7 @@ body.production-visual-screen-page {
   --red-soft: #fff1f1;
   --shadow: 0 10px 28px rgba(18, 51, 92, 0.06);
   min-height: 100%;
-  padding: 20px;
+  padding: 13px;
   background: #f5f7fb;
   color: var(--text);
   box-sizing: border-box;
@@ -1264,7 +1280,7 @@ body.production-visual-screen-page {
 
 .screen {
   width: 100%;
-  min-height: calc(100vh - 124px);
+  min-height: auto;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -2110,6 +2126,28 @@ body.production-visual-screen-page {
   color: var(--text);
   font-weight: 700;
   white-space: nowrap;
+}
+
+@media (min-height: 900px) and (min-width: 1281px) {
+  .hero-overview {
+    grid-auto-rows: minmax(88px, auto);
+  }
+
+  .hero-kpi,
+  .hero-focus,
+  .meta-card {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+
+  .hero-side .meta-card--stat {
+    height: 100px;
+  }
+
+  .funnel-step {
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
 }
 
 @media (max-width: 1600px) {

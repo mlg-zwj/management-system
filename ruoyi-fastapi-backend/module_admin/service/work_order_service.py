@@ -247,18 +247,26 @@ class WorkOrderService:
 
         completion_rate = round((completed_count / total_count) * 100, 2) if total_count else 0
 
-        today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        today_end = today_start + timedelta(days=1)
-        today_started = await cls._count_work_orders(
+        execution_start = start_time or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        execution_end = end_time or datetime.now()
+        period_started = await cls._count_work_orders(
             db,
-            [WorkOrder.is_deleted == 0, WorkOrder.actual_start_time >= today_start, WorkOrder.actual_start_time < today_end],
+            [
+                WorkOrder.is_deleted == 0,
+                WorkOrder.actual_start_time >= execution_start,
+                WorkOrder.actual_start_time < execution_end,
+            ],
         )
-        today_completed = await cls._count_work_orders(
+        period_completed = await cls._count_work_orders(
             db,
-            [WorkOrder.is_deleted == 0, WorkOrder.actual_end_time >= today_start, WorkOrder.actual_end_time < today_end],
+            [
+                WorkOrder.is_deleted == 0,
+                WorkOrder.actual_end_time >= execution_start,
+                WorkOrder.actual_end_time < execution_end,
+            ],
         )
 
-        report_hours = await cls._sum_work_report_hours(db, today_start, today_end)
+        report_hours = await cls._sum_work_report_hours(db, execution_start, execution_end)
 
         return {
             'periodType': period_type or 'month',
@@ -271,8 +279,8 @@ class WorkOrderService:
                 'completionRate': completion_rate,
             },
             'execution': {
-                'todayStartedWorkOrders': today_started,
-                'todayCompletedWorkOrders': today_completed,
+                'todayStartedWorkOrders': period_started,
+                'todayCompletedWorkOrders': period_completed,
                 'reportHours': float(report_hours),
             },
             'abnormal': {

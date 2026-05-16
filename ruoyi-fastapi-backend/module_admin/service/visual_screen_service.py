@@ -54,12 +54,19 @@ class VisualScreenService:
         generated_at = datetime.now()
 
         summary = dict(board_overview.get('summary') or {})
-        summary['pausedWorkOrders'] = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.status == 2])
-        summary['closedWorkOrders'] = await cls._count_work_orders(db, [WorkOrder.is_deleted == 0, WorkOrder.status == 4])
-        summary['pendingQualityWorkOrders'] = await cls._count_work_orders(
-            db, [WorkOrder.is_deleted == 0, WorkOrder.status == 5]
+        period_conditions = cls._period_conditions(period_type)
+        summary['pausedWorkOrders'] = await cls._count_work_orders(
+            db, [WorkOrder.is_deleted == 0, WorkOrder.status == 2, *period_conditions]
         )
-        summary['overdueWorkOrders'] = await cls._count_work_orders(db, cls._risk_conditions('overdue'))
+        summary['closedWorkOrders'] = await cls._count_work_orders(
+            db, [WorkOrder.is_deleted == 0, WorkOrder.status == 4, *period_conditions]
+        )
+        summary['pendingQualityWorkOrders'] = await cls._count_work_orders(
+            db, [WorkOrder.is_deleted == 0, WorkOrder.status == 5, *period_conditions]
+        )
+        summary['overdueWorkOrders'] = await cls._count_work_orders(
+            db, cls._risk_conditions('overdue') + period_conditions
+        )
 
         return {
             'generatedAt': generated_at,
@@ -67,7 +74,7 @@ class VisualScreenService:
             'summary': summary,
             'execution': board_overview.get('execution') or {},
             'abnormal': board_overview.get('abnormal') or {},
-            'statusDistribution': await cls._build_status_distribution(db),
+            'statusDistribution': await cls._build_status_distribution(db, period_type),
             'trend': await cls._build_trend(db),
             'cascade': await cls._build_cascade(db, period_type),
             'broadcast': {
@@ -422,11 +429,12 @@ class VisualScreenService:
         return base_conditions + ([condition] if condition is not None else [])
 
     @classmethod
-    async def _build_status_distribution(cls, db: AsyncSession) -> list[dict[str, Any]]:
+    async def _build_status_distribution(cls, db: AsyncSession, period_type: str | None = None) -> list[dict[str, Any]]:
+        period_conditions = cls._period_conditions(period_type)
         rows = (
             await db.execute(
                 select(WorkOrder.status, func.count(WorkOrder.id))
-                .where(WorkOrder.is_deleted == 0)
+                .where(WorkOrder.is_deleted == 0, *period_conditions)
                 .group_by(WorkOrder.status)
             )
         ).all()

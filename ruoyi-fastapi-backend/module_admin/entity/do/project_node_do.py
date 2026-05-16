@@ -17,7 +17,7 @@ class ProjectNode(Base):
     project_id = Column(BigInteger, nullable=False, comment='项目ID')
     node_code = Column(String(50), nullable=True, comment='节点编码')
     node_name = Column(String(100), nullable=False, comment='节点名称')
-    node_type = Column(String(50), nullable=True, comment='节点类型：设计/采购/加工/组装/试模/整修/入库')
+    node_type = Column(String(50), nullable=True, comment='节点类型：设计/采购/加工/组装/试模/交付')
     department_id = Column(BigInteger, nullable=True, comment='负责部门ID')
     assignee_id = Column(BigInteger, nullable=True, comment='负责人ID')
     plan_start_date = Column(DateTime, nullable=True, comment='计划开始日期')

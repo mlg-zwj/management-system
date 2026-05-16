@@ -29,7 +29,6 @@ const needTagsView = computed(() => settingsStore.tagsView);
 const fixedHeader = computed(() => settingsStore.fixedHeader);
 const route = useRoute()
 const isProductionDrive = computed(() => route.name === 'ProductionDrive')
-
 const classObj = computed(() => ({
   hideSidebar: !sidebar.value.opened,
   openSidebar: sidebar.value.opened,
@@ -90,7 +89,7 @@ function setLayout() {
   min-height: 100dvh;
   height: 100dvh;
   overflow: hidden;
-  background: #f5f7fb;
+  background: #fff;
 }
 
 .main-container.is-production-drive:has(.fixed-header) {
