@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -472,6 +473,34 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         approve_model = approve_services.await_args.args[1]
         self.assertEqual(approve_model.action, 'reject')
+        self.assertEqual(approve_model.task_id, 11)
+
+    async def test_approve_task_updates_expected_date_before_workflow_approval(self):
+        db = SimpleNamespace(commit=AsyncMock())
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.edit_purchase_request_dao',
+                AsyncMock(),
+            ) as edit_purchase_request_dao,
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowService.approve_services',
+                AsyncMock(),
+            ) as approve_services,
+        ):
+            await PurchaseApprovalService.approve_task_services(
+                db,
+                PurchaseApprovalActionModel(task_id=11, request_id=18, expected_date='2026-05-18'),
+                7,
+                'manager',
+            )
+
+        edit_purchase_request_dao.assert_awaited_once_with(
+            db,
+            {'id': 18, 'expected_date': datetime(2026, 5, 18, 0, 0)},
+        )
+        approve_model = approve_services.await_args.args[1]
+        self.assertEqual(approve_model.action, 'approve')
         self.assertEqual(approve_model.task_id, 11)
 
 

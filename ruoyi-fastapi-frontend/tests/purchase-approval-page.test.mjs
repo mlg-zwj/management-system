@@ -25,6 +25,17 @@ assert.match(pageSource, /detailData\.items/, "purchase approval detail should r
 assert.match(pageSource, /normalizeApprovalDetail/, "purchase approval page should normalize approval detail payload");
 assert.match(pageSource, /materialNo/, "purchase approval detail should use unified material code field");
 assert.match(pageSource, /supplierName/, "purchase approval detail should expose unified supplier field");
+assert.match(
+  pageSource,
+  /el-descriptions-item label="期望到货日期">[\s\S]*?el-date-picker/,
+  "purchase approval page should edit expected date in the detail field itself",
+);
+assert.doesNotMatch(
+  pageSource,
+  /el-form-item label="期望到货"/,
+  "purchase approval page should not render a duplicate expected date form item",
+);
+assert.match(pageSource, /expectedDate:\s*actionForm\.value\.expectedDate/, "purchase approval approve action should submit expected date");
 
 assert.match(apiSource, /\/purchase\/approval\/todo\/list/, "purchase approval API should call todo list endpoint");
 assert.match(apiSource, /\/purchase\/approval\/task\//, "purchase approval API should call task detail endpoint");

@@ -152,6 +152,13 @@ class PurchaseRequestSplitGroupDao:
                         part_name=detail.get('part_name'),
                         unit_price=float(detail.get('unit_price')) if detail.get('unit_price') is not None else None,
                         total_price=float(detail.get('total_price') or 0),
+                        steel_base_unit_price=float(detail.get('steel_base_unit_price'))
+                        if detail.get('steel_base_unit_price') is not None
+                        else None,
+                        steel_long_fee_rule_id=cls._optional_int(detail.get('steel_long_fee_rule_id')),
+                        steel_long_fee_price=float(detail.get('steel_long_fee_price'))
+                        if detail.get('steel_long_fee_price') is not None
+                        else None,
                         created_at=now,
                     )
                 )

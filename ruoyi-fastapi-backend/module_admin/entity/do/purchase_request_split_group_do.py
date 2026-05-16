@@ -75,4 +75,7 @@ class PurchaseRequestSplitGroupDetail(Base):
     part_name = Column(String(200), nullable=True, comment='Part name')
     unit_price = Column(Numeric(18, 4), nullable=True, comment='Snapshot unit price')
     total_price = Column(Numeric(18, 2), nullable=True, comment='Snapshot total price')
+    steel_base_unit_price = Column(Numeric(18, 4), nullable=True, comment='Steel base unit price snapshot')
+    steel_long_fee_rule_id = Column(BigInteger, nullable=True, comment='Steel long fee rule id snapshot')
+    steel_long_fee_price = Column(Numeric(18, 4), nullable=True, comment='Steel long fee price snapshot')
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='Created at')

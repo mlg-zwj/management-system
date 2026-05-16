@@ -28,7 +28,7 @@ common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=
 common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
-from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
+from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup, PurchaseRequestSplitGroupDetail
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 
 
@@ -148,6 +148,10 @@ class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(created_group.current_stage_code, 'supplier_decision')
         self.assertEqual(created_group.stage_snapshot['currentStageCode'], 'supplier_decision')
         self.assertFalse(created_group.frozen_flag)
+        created_detail = next(obj for obj in db.added if isinstance(obj, PurchaseRequestSplitGroupDetail))
+        self.assertIsNone(created_detail.steel_base_unit_price)
+        self.assertIsNone(created_detail.steel_long_fee_rule_id)
+        self.assertIsNone(created_detail.steel_long_fee_price)
 
     async def test_replace_request_groups_allows_missing_supplier_and_mold_snapshots(self):
         db = _FakeWorkDb()

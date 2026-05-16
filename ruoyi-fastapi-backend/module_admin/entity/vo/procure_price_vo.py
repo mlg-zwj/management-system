@@ -106,6 +106,30 @@ class ProcureSteelPriceModel(BaseModel):
     is_deleted: int | None = Field(default=0, description='is deleted')
 
 
+class ProcureSteelLongFeeRuleModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
+
+    id: int | None = Field(default=None, description='id')
+    supplier_id: int | None = Field(default=None, description='supplier id')
+    supplier_code: str | None = Field(default=None, description='supplier code')
+    supplier_name: str | None = Field(default=None, description='supplier name')
+    material_mark: str | None = Field(default=None, description='steel mark')
+    length_start: Decimal | None = Field(default=None, description='length start')
+    length_end: Decimal | None = Field(default=None, description='length end')
+    fee_price: Decimal | None = Field(default=None, description='long fee price')
+    unit: str | None = Field(default='piece', description='unit')
+    effective_status: str | None = Field(default='active', description='effective status')
+    approval_status: str | None = Field(default='approved', description='approval status')
+    effective_date: datetime | None = Field(default=None, description='effective date')
+    expire_date: datetime | None = Field(default=None, description='expire date')
+    remark: str | None = Field(default=None, description='remark')
+    created_by: int | None = Field(default=None, description='created by')
+    created_at: datetime | None = Field(default=None, description='created at')
+    updated_by: int | None = Field(default=None, description='updated by')
+    updated_at: datetime | None = Field(default=None, description='updated at')
+    is_deleted: int | None = Field(default=0, description='is deleted')
+
+
 class ProcureHardwarePriceModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 

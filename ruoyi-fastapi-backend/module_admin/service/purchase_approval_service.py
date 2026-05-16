@@ -106,6 +106,33 @@ class PurchaseApprovalService:
         return (1, str(created_at))
 
     @classmethod
+    def _normalize_expected_date_value(cls, value) -> datetime | None:
+        if value in (None, ''):
+            return None
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().replace('T', ' ').replace('Z', '')
+            if not normalized:
+                return None
+            if len(normalized) == 10:
+                return datetime.strptime(normalized, '%Y-%m-%d')
+            return datetime.fromisoformat(normalized)
+        raise ValueError('expected_date 格式不正确')
+
+    @classmethod
+    async def _sync_expected_date_for_action(cls, db, action_model: PurchaseApprovalActionModel) -> None:
+        if not action_model.request_id or not action_model.expected_date:
+            return
+        await PurchaseRequestDao.edit_purchase_request_dao(
+            db,
+            {
+                'id': int(action_model.request_id),
+                'expected_date': cls._normalize_expected_date_value(action_model.expected_date),
+            },
+        )
+
+    @classmethod
     async def _filter_unbootstrapped_legacy_rows(cls, db, rows: list[dict]) -> list[dict]:
         filtered_rows: list[dict] = []
         for row in rows:
@@ -242,6 +269,7 @@ class PurchaseApprovalService:
         is_admin: bool = False,
     ) -> None:
         task_id = await cls._resolve_task_id_for_action(db, action_model, user_id, is_admin)
+        await cls._sync_expected_date_for_action(db, action_model)
         approve_model = ApproveModel(task_id=task_id, action='approve', comment=action_model.comment)
         await WorkflowService.approve_services(db, approve_model, user_id, user_name or str(user_id), is_admin)
         await db.commit()
