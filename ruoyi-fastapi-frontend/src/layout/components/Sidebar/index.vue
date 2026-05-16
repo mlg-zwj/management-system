@@ -37,11 +37,86 @@ const appStore = useAppStore()
 const settingsStore = useSettingsStore()
 const permissionStore = usePermissionStore()
 
-const sidebarRouters = computed(() => permissionStore.sidebarRouters);
+const sidebarRouters = computed(() => buildDashboardSidebarRoutes(permissionStore.sidebarRouters));
 const showLogo = computed(() => settingsStore.sidebarLogo);
 const sideTheme = computed(() => settingsStore.sideTheme);
 const theme = computed(() => settingsStore.theme);
 const isCollapse = computed(() => !appStore.sidebar.opened);
+
+function buildDashboardSidebarRoutes(routes = []) {
+  if (routes.some(route => route.path === '/dashboard' && route.meta?.title === '仪表盘')) {
+    return routes
+  }
+
+  const dashboardChildren = []
+  const restRoutes = []
+
+  routes.forEach(route => {
+    const workspaceRoute = normalizeWorkspaceRoute(route)
+    if (workspaceRoute) {
+      dashboardChildren.push(workspaceRoute)
+      return
+    }
+
+    const visualScreenRoute = normalizeVisualScreenRoute(route)
+    if (visualScreenRoute) {
+      dashboardChildren.push(visualScreenRoute)
+      return
+    }
+
+    restRoutes.push(route)
+  })
+
+  if (!dashboardChildren.length) {
+    return routes
+  }
+
+  return [
+    {
+      path: '/dashboard',
+      redirect: 'noRedirect',
+      alwaysShow: true,
+      meta: { title: '仪表盘', icon: 'dashboard' },
+      children: dashboardChildren,
+    },
+    ...restRoutes,
+  ]
+}
+
+function normalizeWorkspaceRoute(route) {
+  const firstChild = route.children?.[0]
+  if (route.path !== '' || firstChild?.path !== '/index') {
+    return null
+  }
+  return {
+    ...firstChild,
+    path: '/index',
+    meta: {
+      ...(firstChild.meta || {}),
+      title: '工作台',
+      icon: firstChild.meta?.icon || 'dashboard',
+    },
+  }
+}
+
+function normalizeVisualScreenRoute(route) {
+  if (route.path !== '/visualScreen' && route.path !== 'visualScreen') {
+    return null
+  }
+  const firstChild = route.children?.find(child => !child.hidden) || route.children?.[0]
+  if (!firstChild) {
+    return null
+  }
+  return {
+    ...firstChild,
+    path: '/visualScreen/index',
+    meta: {
+      ...(firstChild.meta || {}),
+      title: '运营看板',
+      icon: firstChild.meta?.icon || route.meta?.icon || 'monitor',
+    },
+  }
+}
 
 // 获取菜单背景色
 const getMenuBackground = computed(() => {
