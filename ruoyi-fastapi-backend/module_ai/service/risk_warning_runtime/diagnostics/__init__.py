@@ -1,0 +1,2 @@
+"""Risk warning domain diagnostics."""
+
