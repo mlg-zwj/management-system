@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -6,32 +6,46 @@ from pydantic.alias_generators import to_camel
 
 class OutsourceOrderModel(BaseModel):
     """
-    委外工单表对应pydantic模型
+    委外采购/委外工单表对应 pydantic 模型
     """
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
     id: int | None = Field(default=None, description='主键')
     order_no: str | None = Field(default=None, description='委外单号')
+    source_no: str | None = Field(default=None, description='源单')
     work_order_id: int | None = Field(default=None, description='关联工单ID')
     project_id: int | None = Field(default=None, description='项目ID')
     project_no: str | None = Field(default=None, description='项目编号')
     mold_id: int | None = Field(default=None, description='模具ID')
-    mold_no: str | None = Field(default=None, description='模具编号')
+    mold_no: str | None = Field(default=None, description='模具号')
     part_id: int | None = Field(default=None, description='零件ID')
     part_no: str | None = Field(default=None, description='零件编号')
     part_name: str | None = Field(default=None, description='零件名称')
+    material: str | None = Field(default=None, description='材质')
+    length: float | None = Field(default=None, description='长')
+    width: float | None = Field(default=None, description='宽')
+    height: float | None = Field(default=None, description='高')
+    theoretical_weight: float | None = Field(default=None, description='理论重量（kg）')
+    heat_treatment: str | None = Field(default=None, description='热处理')
     process_id: int | None = Field(default=None, description='工艺ID')
     process_name: str | None = Field(default=None, description='工艺名称')
     operation_id: int | None = Field(default=None, description='工序ID')
     operation_name: str | None = Field(default=None, description='工序名称')
     supplier_id: int | None = Field(default=None, description='供应商ID')
     supplier_name: str | None = Field(default=None, description='供应商名称')
-    quantity: float | None = Field(default=None, description='委外数量')
+    quantity: float | None = Field(default=None, description='数量')
     unit_price: float | None = Field(default=None, description='单价')
-    total_amount: float | None = Field(default=None, description='总金额')
+    accounting_unit_price: float | None = Field(default=None, description='核算单价')
+    accounting_heat_treatment_fee: float | None = Field(default=None, description='核算热处理费')
+    accounting_process: str | None = Field(default=None, description='核算加工工艺')
+    accounting_processing_fee: float | None = Field(default=None, description='核算加工费')
+    total_amount: float | None = Field(default=None, description='总计费用')
     currency: str | None = Field(default=None, description='币种')
     plan_delivery_date: datetime | None = Field(default=None, description='计划交付日期')
     actual_delivery_date: datetime | None = Field(default=None, description='实际交付日期')
+    request_line_remark: str | None = Field(default=None, description='请购行备注')
+    required_ship_date: date | None = Field(default=None, description='需求发货日期')
+    required_receive_date: date | None = Field(default=None, description='需求收货日期')
     outsource_start_time: datetime | None = Field(default=None, description='委外开始时间')
     outsource_end_time: datetime | None = Field(default=None, description='委外结束时间')
     status: int | None = Field(default=None, description='状态：0-待发单 1-已发单 2-生产中 3-已完成 4-已取消')
@@ -49,7 +63,7 @@ class OutsourceOrderModel(BaseModel):
 
 class OutsourceOrderQueryModel(OutsourceOrderModel):
     """
-    委外工单不分页查询模型
+    委外采购/委外工单不分页查询模型
     """
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
@@ -57,7 +71,7 @@ class OutsourceOrderQueryModel(OutsourceOrderModel):
 
 class OutsourceOrderPageQueryModel(OutsourceOrderQueryModel):
     """
-    委外工单分页查询模型
+    委外采购/委外工单分页查询模型
     """
     page_num: int = Field(default=1, description='当前页码')
     page_size: int = Field(default=10, description='每页记录数')
@@ -65,15 +79,15 @@ class OutsourceOrderPageQueryModel(OutsourceOrderQueryModel):
 
 class DeleteOutsourceOrderModel(BaseModel):
     """
-    删除委外工单模型
+    删除委外采购/委外工单模型
     """
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-    ids: str = Field(description='需要删除的委外工单ID列表')
+    ids: str = Field(description='需要删除的委外采购/委外工单ID列表')
 
 
 class OutsourceTrackingModel(BaseModel):
     """
-    委外跟踪记录表对应pydantic模型
+    委外跟踪记录表对应 pydantic 模型
     """
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 

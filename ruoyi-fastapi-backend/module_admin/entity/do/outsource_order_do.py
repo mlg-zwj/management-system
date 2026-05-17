@@ -1,39 +1,53 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Column, Date, DateTime, Numeric, SmallInteger, String, Text
 
 from config.database import Base
 
 
 class OutsourceOrder(Base):
     """
-    委外工单表
+    委外采购/委外工单表
     """
     __tablename__ = 'outsource_order'
-    __table_args__ = {'comment': '委外工单表'}
+    __table_args__ = {'comment': '委外采购/委外工单表'}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='主键')
     order_no = Column(String(50), nullable=False, unique=True, comment='委外单号')
+    source_no = Column(String(100), nullable=True, comment='源单')
     work_order_id = Column(BigInteger, nullable=True, comment='关联工单ID')
     project_id = Column(BigInteger, nullable=True, comment='项目ID')
     project_no = Column(String(50), nullable=True, comment='项目编号')
     mold_id = Column(BigInteger, nullable=True, comment='模具ID')
-    mold_no = Column(String(50), nullable=True, comment='模具编号')
+    mold_no = Column(String(50), nullable=True, comment='模具号')
     part_id = Column(BigInteger, nullable=True, comment='零件ID')
     part_no = Column(String(50), nullable=True, comment='零件编号')
     part_name = Column(String(200), nullable=True, comment='零件名称')
+    material = Column(String(100), nullable=True, comment='材质')
+    length = Column(Numeric(14, 2), nullable=True, comment='长')
+    width = Column(Numeric(14, 2), nullable=True, comment='宽')
+    height = Column(Numeric(14, 2), nullable=True, comment='高')
+    theoretical_weight = Column(Numeric(14, 3), nullable=True, comment='理论重量（kg）')
+    heat_treatment = Column(String(100), nullable=True, comment='热处理')
     process_id = Column(BigInteger, nullable=True, comment='工艺ID')
     process_name = Column(String(200), nullable=True, comment='工艺名称')
     operation_id = Column(BigInteger, nullable=True, comment='工序ID')
     operation_name = Column(String(200), nullable=True, comment='工序名称')
-    supplier_id = Column(BigInteger, nullable=False, comment='供应商ID')
+    supplier_id = Column(BigInteger, nullable=True, comment='供应商ID')
     supplier_name = Column(String(200), nullable=True, comment='供应商名称')
-    quantity = Column(Numeric(10, 2), nullable=True, default=1, comment='委外数量')
+    quantity = Column(Numeric(10, 2), nullable=True, default=1, comment='数量')
     unit_price = Column(Numeric(14, 2), nullable=True, comment='单价')
-    total_amount = Column(Numeric(14, 2), nullable=True, comment='总金额')
+    accounting_unit_price = Column(Numeric(14, 2), nullable=True, comment='核算单价')
+    accounting_heat_treatment_fee = Column(Numeric(14, 2), nullable=True, comment='核算热处理费')
+    accounting_process = Column(String(200), nullable=True, comment='核算加工工艺')
+    accounting_processing_fee = Column(Numeric(14, 2), nullable=True, comment='核算加工费')
+    total_amount = Column(Numeric(14, 2), nullable=True, comment='总计费用')
     currency = Column(String(10), nullable=True, default='CNY', comment='币种')
     plan_delivery_date = Column(DateTime, nullable=True, comment='计划交付日期')
     actual_delivery_date = Column(DateTime, nullable=True, comment='实际交付日期')
+    request_line_remark = Column(Text, nullable=True, comment='请购行备注')
+    required_ship_date = Column(Date, nullable=True, comment='需求发货日期')
+    required_receive_date = Column(Date, nullable=True, comment='需求收货日期')
     outsource_start_time = Column(DateTime, nullable=True, comment='委外开始时间')
     outsource_end_time = Column(DateTime, nullable=True, comment='委外结束时间')
     status = Column(SmallInteger, nullable=True, default=0, comment='状态：0-待发单 1-已发单 2-生产中 3-已完成 4-已取消')
