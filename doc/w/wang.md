@@ -855,4 +855,21 @@
    - 新增 `2026-05-15_design_order_item_edit.sql`，补充设计订单明细修改原因、修改时间、修改人字段，为后续追溯和审计留出口径。
    - 补充 `test_design_order_service.py`、`design-order-page.test.mjs`、`design-upload-page.test.mjs`，并新增 `2026-05-15-design-order-item-edit-design.md`、`2026-05-15-ai-collaboration-architecture-note.md`、`2026-05-15-procurement-automation-roadmap.md`，把实现规则和后续演进方向一起落成文档。
 
+# 2026-05-16 工作日志
+1. 落地钢料“长条费”能力，把价格维护从基础费率扩展到更细的钢料计价口径。
+   - 新增 `procure_price_controller`、`procure_price_service`、`procure_price_dao`、`procure_price_vo` 和 `2026-05-16_steel_long_fee.sql`，把长条费主数据、维护接口和页面落到主系统里。
+   - 前端新增 `src/views/master/price/steelLongFee/index.vue` 和 `src/api/master/price/steelLongFee.js`，让钢料价格页可以直接维护长条费数据，不再靠脚本或手工口头同步。
+2. 把长条费接入采购审批、工作台和拆单分组计算链路，避免价格页和实际采购口径脱节。
+   - 调整 `purchase_approval_service`、`purchase_workbench_service`、`purchase_request_split_group_dao`、`purchase_approval_vo`，把长条费相关展示和计算字段同步到审批页、工作台和分组结果里。
+   - 同步补强 `procure_price_dao`、`procure_price_service`、`purchase_workbench_service` 的查询与组装逻辑，让长条费能参与采购判断和页面展示。
+
+   
+3. 同步落地拒单转移链路，把供应商拒单后的后续处理正式收口。
+   - 新增 `purchase_reject_transfer_controller`、`purchase_reject_transfer_service`、`purchase_reject_transfer_dao`、`purchase_reject_transfer_vo` 和 `2026-05-14_purchase_supplier_reject_transfer.sql`，把拒单转移流程、状态注册和数据结构补齐。
+   - 调整 `purchase_supplier_delivery_service`、`purchase_status_registry`、`purchase_request_split_group_dao`，让拒单后的状态流转、分组承接和后续页面入口能继续往下走。
+4. 配套把方案文档、测试和前端页面一起补齐，先把这轮采购计价和拒单流转规则固化下来。
+   - 新增 `2026-05-16-long-strip-fee-design.md` 和相关设计文档，明确长条费的业务口径和页面交互。
+   - 补充 `test_steel_long_fee_service.py`、`test_procurecrab_master_price_pages.py`、`test_purchase_reject_transfer_service.py`、`test_purchase_reject_transfer_controller.py` 等后端测试，以及 `purchase-approval-page.test.mjs`、`purchase-reject-transfer-page.test.mjs` 等前端测试，确保长条费和拒单转移都能回归住。
+
+
 
