@@ -9,6 +9,7 @@ from module_ai.dao.ai_skill_dao import AiSkillDao
 from module_ai.entity.vo.ai_skill_vo import AiSkillModel, AiSkillPageQueryModel, DeleteAiSkillModel
 from module_ai.service.workflow_runtime.contract_data_skill import ContractDataSkillService
 from module_ai.service.workflow_runtime.contract_import_skill import ContractImportWorkflowSkillService
+from module_ai.service.workflow_runtime.risk_warning_skill import RiskWarningSkillService
 from utils.common_util import CamelCaseUtil
 
 
@@ -22,6 +23,7 @@ class AiSkillService:
         skills = [
             ContractImportWorkflowSkillService.build_builtin_skill(),
             ContractDataSkillService.build_builtin_skill(),
+            RiskWarningSkillService.build_builtin_skill(),
         ]
         return {skill.skill_code: skill for skill in skills}
 
@@ -30,6 +32,7 @@ class AiSkillService:
         skills = [
             ContractDataSkillService.build_builtin_skill(),
             ContractImportWorkflowSkillService.build_builtin_skill(),
+            RiskWarningSkillService.build_builtin_skill(),
         ]
         return sorted(skills, key=lambda item: (item.skill_sort or 0, item.skill_name or ''))
 

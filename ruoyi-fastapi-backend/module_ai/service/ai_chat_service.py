@@ -44,6 +44,7 @@ from module_ai.service.workflow_runtime.contract_data_skill import ContractDataS
 from module_ai.service.workflow_runtime.contract_import_skill import ContractImportWorkflowSkillService
 from module_ai.service.workflow_runtime.contract_import_skill.actions import build_import_result_action
 from module_ai.service.workflow_runtime.contract_import_skill.executor import ContractImportExecutor
+from module_ai.service.workflow_runtime.risk_warning_skill import RiskWarningSkillService
 from utils.common_util import CamelCaseUtil, SnakeCaseUtil
 from utils.langgraph_util import LangGraphUtil
 from utils.upload_util import UploadUtil
@@ -468,6 +469,15 @@ class AiChatService:
             if skill:
                 return skill
 
+        if RiskWarningSkillService.should_route(user_message, attachment_paths):
+            skill = await cls._load_enabled_skill(
+                query_db,
+                RiskWarningSkillService.SUPPORTED_SKILL_CODE,
+                strict=False,
+            )
+            if skill:
+                return skill
+
         db_skill = await cls._load_enabled_skill(
             query_db,
             EntityActionRuntimeService.SUPPORTED_SKILL_CODE,
@@ -640,6 +650,134 @@ class AiChatService:
         session_metrics = SnakeCaseUtil.transform_result(metrics or {})
         session_metrics['duration'] = duration
         return session_metrics
+
+    @classmethod
+    def _format_execution_trace(cls, message: str) -> str:
+        text = (message or '').strip()
+        return f'{text}\n' if text else ''
+
+    @classmethod
+    def _tool_display_name(cls, tool: Any) -> str:
+        return str(getattr(tool, 'name', None) or getattr(tool, '__name__', None) or tool.__class__.__name__)
+
+    @classmethod
+    def _format_loaded_tools_trace(cls, tools: list[Any]) -> str:
+        tool_names = [cls._tool_display_name(item) for item in tools if item]
+        if not tool_names:
+            return ''
+        return cls._format_execution_trace(f'已加载工具：{" / ".join(tool_names)}')
+
+    @classmethod
+    def _extract_event_tool_name(cls, event: dict[str, Any]) -> str:
+        return str(event.get('name') or event.get('metadata', {}).get('name') or 'unknown_tool')
+
+    @classmethod
+    def _extract_tool_output_payload(cls, output: Any) -> Any:
+        if output is None:
+            return None
+        content = getattr(output, 'content', None)
+        if content is not None:
+            output = content
+        if isinstance(output, str):
+            text = output.strip()
+            if not text:
+                return ''
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return text
+        return output
+
+    @classmethod
+    def _format_business_object_summary(cls, item: dict[str, Any] | None) -> str:
+        if not isinstance(item, dict):
+            return ''
+        object_type = item.get('type') or ''
+        object_no = item.get('no') or item.get('code') or item.get('id') or ''
+        if object_type and object_no:
+            return f'{object_type} {object_no}'
+        return str(object_no or object_type or '')
+
+    @classmethod
+    def _format_risk_result_summary(cls, payload: dict[str, Any]) -> str | None:
+        risk = payload.get('risk')
+        if not isinstance(risk, dict):
+            return None
+        parts = []
+        level = risk.get('level')
+        domain = risk.get('mainBlockingDomain') or risk.get('main_blocking_domain')
+        point = risk.get('mainBlockingPoint') or risk.get('main_blocking_point')
+        blocking = risk.get('blocking')
+        if level:
+            parts.append(f'风险等级 {level}')
+        if blocking is not None:
+            parts.append('存在阻塞' if blocking else '未发现阻塞')
+        if domain:
+            parts.append(f'阻塞域 {domain}')
+        if point:
+            parts.append(f'阻塞点 {point}')
+        return '，'.join(parts) if parts else None
+
+    @classmethod
+    def _format_context_summary(cls, payload: dict[str, Any]) -> str | None:
+        context = payload.get('context') if isinstance(payload.get('context'), dict) else payload
+        if not isinstance(context, dict):
+            return None
+        objects = []
+        for key in ('workOrder', 'part', 'mold', 'project', 'contract'):
+            summary = cls._format_business_object_summary(context.get(key))
+            if summary:
+                objects.append(summary)
+        if not objects:
+            return None
+        return '已解析业务对象：' + ' / '.join(objects)
+
+    @classmethod
+    def _format_domain_findings_summary(cls, payload: dict[str, Any]) -> str | None:
+        findings = payload.get('findings')
+        if not isinstance(findings, list) or not findings:
+            return None
+        summaries = []
+        for item in findings[:3]:
+            if not isinstance(item, dict):
+                continue
+            domain = item.get('domain')
+            point = item.get('blockingPoint') or item.get('blocking_point')
+            blocking = item.get('blocking')
+            level = item.get('level')
+            fragment = ' / '.join(str(value) for value in [domain, level, point] if value)
+            if fragment:
+                summaries.append(f'{fragment} / {"阻塞" if blocking else "非阻塞"}')
+        if not summaries:
+            return None
+        suffix = ' 等' if len(findings) > 3 else ''
+        return '诊断结果：' + '；'.join(summaries) + suffix
+
+    @classmethod
+    def _format_tool_feedback_trace(cls, tool_name: str, output: Any) -> str:
+        payload = cls._extract_tool_output_payload(output)
+        summary = None
+        if isinstance(payload, dict):
+            summary = (
+                cls._format_risk_result_summary(payload)
+                or cls._format_domain_findings_summary(payload)
+                or cls._format_context_summary(payload)
+            )
+        elif isinstance(payload, str):
+            summary = payload.replace('\n', ' ').strip()
+            if len(summary) > 120:
+                summary = summary[:120] + '...'
+
+        if not summary:
+            summary = '工具已返回结果，正在继续分析。'
+        return cls._format_execution_trace(f'工具反馈：{tool_name}，{summary}')
+
+    @classmethod
+    def _format_tool_error_trace(cls, tool_name: str, error: Any) -> str:
+        text = str(error or '').replace('\n', ' ').strip()
+        if len(text) > 120:
+            text = text[:120] + '...'
+        return cls._format_execution_trace(f'工具异常：{tool_name}，{text or "调用失败"}')
 
     @classmethod
     def _split_tagged_reasoning(
@@ -1124,6 +1262,12 @@ class AiChatService:
         try:
             yield json.dumps({'session_id': session_id, 'type': 'meta'}) + '\n'
             yield json.dumps({'run_id': run_id, 'type': 'run_info'}) + '\n'
+            if selected_skill:
+                skill_trace = cls._format_execution_trace(
+                    f'已识别技能：{selected_skill.skill_name or selected_skill.skill_code}'
+                )
+                full_reasoning += skill_trace
+                yield json.dumps({'content': skill_trace, 'type': 'reasoning'}) + '\n'
 
             if cls._should_auto_execute_contract_import(selected_skill, attachment_paths):
                 progress_queue: asyncio.Queue[str] = asyncio.Queue()
@@ -1182,11 +1326,21 @@ class AiChatService:
                     if not tools:
                         raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
                     skill_prompt = ContractDataSkillService.build_skill_prompt(selected_skill)
+                elif RiskWarningSkillService.supports_skill(selected_skill):
+                    tools = RiskWarningSkillService.build_tools(query_db, selected_skill)
+                    if not tools:
+                        raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
+                    skill_prompt = RiskWarningSkillService.build_skill_prompt(selected_skill)
                 elif ContractImportWorkflowSkillService.supports_skill(selected_skill):
                     tools = ContractImportWorkflowSkillService.build_tools(selected_skill)
                     skill_prompt = ContractImportWorkflowSkillService.build_skill_prompt(selected_skill)
                 else:
                     raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
+
+            loaded_tools_trace = cls._format_loaded_tools_trace(tools)
+            if loaded_tools_trace:
+                full_reasoning += loaded_tools_trace
+                yield json.dumps({'content': loaded_tools_trace, 'type': 'reasoning'}) + '\n'
 
             graph = (
                 LangGraphUtil.build_tool_agent_graph(chat_model, tools)
@@ -1201,12 +1355,40 @@ class AiChatService:
                 images=local_image_paths,
             )
 
+            completed_tool_calls = 0
+            final_generation_trace_sent = False
             async for event in graph.astream_events({'messages': conversation_messages}, version='v2'):
                 if cancel_event.is_set():
                     status = 'cancelled'
                     break
 
+                if event.get('event') == 'on_tool_start':
+                    tool_name = cls._extract_event_tool_name(event)
+                    trace_message = cls._format_execution_trace(f'正在调用工具：{tool_name}')
+                    full_reasoning += trace_message
+                    yield json.dumps({'content': trace_message, 'type': 'reasoning'}) + '\n'
+
+                if event.get('event') == 'on_tool_end':
+                    tool_name = cls._extract_event_tool_name(event)
+                    completed_tool_calls += 1
+                    event_data = event.get('data', {}) or {}
+                    if event_data.get('error'):
+                        trace_message = cls._format_tool_error_trace(tool_name, event_data.get('error'))
+                    else:
+                        trace_message = cls._format_tool_feedback_trace(
+                            tool_name,
+                            event_data.get('output'),
+                        )
+                    full_reasoning += trace_message
+                    yield json.dumps({'content': trace_message, 'type': 'reasoning'}) + '\n'
+
                 if event.get('event') == 'on_chat_model_stream':
+                    if completed_tool_calls > 0 and not final_generation_trace_sent:
+                        final_generation_trace = cls._format_execution_trace('正在生成最终分析结论...')
+                        full_reasoning += final_generation_trace
+                        yield json.dumps({'content': final_generation_trace, 'type': 'reasoning'}) + '\n'
+                        final_generation_trace_sent = True
+
                     chunk = event.get('data', {}).get('chunk')
                     reasoning_delta = LangGraphUtil.extract_chunk_reasoning(chunk)
                     if reasoning_delta and is_reasoning:
