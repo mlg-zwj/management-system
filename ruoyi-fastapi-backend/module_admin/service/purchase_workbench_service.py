@@ -1015,6 +1015,10 @@ class PurchaseWorkbenchService:
             bizType=group.get('biz_type'),
             categoryName=group.get('category_name'),
             receiveMode=group.get('receive_mode') or 'company_warehouse',
+            receiveSiteId=cls._optional_int(group.get('receive_site_id')),
+            receiveSiteName=group.get('receive_site_name'),
+            receiveSiteType=group.get('receive_site_type'),
+            receiveAddressSnapshot=group.get('receive_address_snapshot'),
             detailCount=int(group.get('detail_count') or 0),
             totalQuantity=cls._to_number(group.get('total_quantity')),
             totalAmount=0,
@@ -1334,6 +1338,11 @@ class PurchaseWorkbenchService:
                 raise ValueError(f'目标分组不存在: {assignment.targetGroupKey}')
             source_group, detail = current_group_detail
             if source_group is target_group:
+                if assignment.receiveSiteId is not None:
+                    target_group['receive_site_id'] = int(assignment.receiveSiteId)
+                    target_group['receive_site_name'] = assignment.receiveSiteName
+                    target_group['receive_site_type'] = assignment.receiveSiteType
+                    target_group['receive_address_snapshot'] = assignment.receiveAddressSnapshot
                 continue
             source_group['details'] = [item for item in source_group.get('details', []) if int(item.get('request_detail_id') or 0) != request_detail_id]
             target_group.setdefault('details', []).append(detail)
@@ -1342,6 +1351,11 @@ class PurchaseWorkbenchService:
             detail['mold_id'] = target_group['mold_id']
             detail['mold_no'] = target_group.get('mold_no')
             detail['receive_mode'] = target_group.get('receive_mode') or 'company_warehouse'
+            if assignment.receiveSiteId is not None:
+                target_group['receive_site_id'] = int(assignment.receiveSiteId)
+                target_group['receive_site_name'] = assignment.receiveSiteName
+                target_group['receive_site_type'] = assignment.receiveSiteType
+                target_group['receive_address_snapshot'] = assignment.receiveAddressSnapshot
             detail_lookup[request_detail_id] = (target_group, detail)
 
         recalculated_groups: list[dict] = []

@@ -81,9 +81,11 @@
 
           <section class="drawer-section">
             <div class="drawer-section__title">组内摘要</div>
-            <div class="summary-list">
+<div class="summary-list">
               <div class="summary-list__row"><span>模具号</span><strong>{{ detail.moldNo || "-" }}</strong></div>
               <div class="summary-list__row"><span>收货方式</span><strong>{{ receiveModeLabel(detail.receiveMode) }}</strong></div>
+              <div class="summary-list__row"><span>收货点</span><strong>{{ detail.receiveSiteName || "-" }}</strong></div>
+              <div class="summary-list__row"><span>点类型</span><strong>{{ detail.receiveSiteType || "-" }}</strong></div>
               <div class="summary-list__row"><span>明细数</span><strong>{{ detail.detailCount }}</strong></div>
               <div class="summary-list__row"><span>总数量</span><strong>{{ detail.totalQuantity }}</strong></div>
               <div class="summary-list__row"><span>测算金额</span><strong>{{ formatMoney(detail.totalAmount) }}</strong></div>
@@ -137,9 +139,11 @@
 
           <section class="drawer-section">
             <div class="drawer-section__title">候选供应商</div>
-            <el-table :data="detail.candidates" border size="small">
+<el-table :data="detail.candidates" border size="small">
               <el-table-column prop="rankNo" label="排序" width="80" />
               <el-table-column prop="partnerName" label="供应商" min-width="160" show-overflow-tooltip />
+              <el-table-column prop="sitePriorityLevel" label="点优先" width="90" />
+              <el-table-column prop="rankingReason" label="排序原因" width="130" />
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
@@ -222,6 +226,9 @@ function normalizeRow(item = {}) {
     bizType: item.bizType ?? item.biz_type ?? "",
     moldNo: item.moldNo ?? item.mold_no ?? "",
     receiveMode: item.receiveMode ?? item.receive_mode ?? "",
+    receiveSiteId: item.receiveSiteId ?? item.receive_site_id,
+    receiveSiteName: item.receiveSiteName ?? item.receive_site_name ?? "",
+    receiveSiteType: item.receiveSiteType ?? item.receive_site_type ?? "",
     supplierName: item.supplierName ?? item.supplier_name ?? "",
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
@@ -246,6 +253,10 @@ function normalizeDetail(source = {}) {
     supplierName: source.supplierName ?? source.supplier_name ?? "",
     moldNo: source.moldNo ?? source.mold_no ?? "",
     receiveMode: source.receiveMode ?? source.receive_mode ?? "",
+    receiveSiteId: source.receiveSiteId ?? source.receive_site_id,
+    receiveSiteName: source.receiveSiteName ?? source.receive_site_name ?? "",
+    receiveSiteType: source.receiveSiteType ?? source.receive_site_type ?? "",
+    receiveAddressSnapshot: source.receiveAddressSnapshot ?? source.receive_address_snapshot ?? "",
     detailCount: Number(source.detailCount ?? source.detail_count ?? 0),
     totalQuantity: Number(source.totalQuantity ?? source.total_quantity ?? 0),
     totalAmount: Number(source.totalAmount ?? source.total_amount ?? 0),
@@ -263,6 +274,9 @@ function normalizeDetail(source = {}) {
       partnerId: item.partnerId ?? item.partner_id,
       partnerName: item.partnerName ?? item.partner_name ?? "",
       rankNo: item.rankNo ?? item.rank_no,
+      sitePriorityLevel: item.sitePriorityLevel ?? item.site_priority_level,
+      sitePriorityType: item.sitePriorityType ?? item.site_priority_type ?? "",
+      rankingReason: item.rankingReason ?? item.ranking_reason ?? "",
       totalScore: item.totalScore ?? item.total_score,
       status: item.status ?? "",
       matchReason: item.matchReason ?? item.match_reason ?? "",

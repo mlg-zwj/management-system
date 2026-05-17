@@ -64,6 +64,10 @@ class PurchaseWorkbenchSplitGroupModel(BaseModel):
     bizType: str | None = Field(default=None, description='Business type')
     categoryName: str | None = Field(default=None, description='Rule category name')
     receiveMode: str = Field(default='company_warehouse', description='Receive mode')
+    receiveSiteId: int | None = Field(default=None, description='Receive site id')
+    receiveSiteName: str | None = Field(default=None, description='Receive site name')
+    receiveSiteType: str | None = Field(default=None, description='Receive site type')
+    receiveAddressSnapshot: str | None = Field(default=None, description='Receive address snapshot')
     detailCount: int = Field(default=0, description='Detail count')
     totalQuantity: float = Field(default=0, description='Total quantity')
     totalAmount: float = Field(default=0, description='Total amount')
@@ -80,6 +84,10 @@ class PurchaseWorkbenchSplitDetailModel(BaseModel):
 class PurchaseWorkbenchGroupAssignmentModel(BaseModel):
     requestDetailId: int = Field(description='Moved purchase request detail id')
     targetGroupKey: str = Field(description='Existing target group key')
+    receiveSiteId: int | None = Field(default=None, description='Receive site id')
+    receiveSiteName: str | None = Field(default=None, description='Receive site name')
+    receiveSiteType: str | None = Field(default=None, description='Receive site type')
+    receiveAddressSnapshot: str | None = Field(default=None, description='Receive address snapshot')
 
 
 class PurchaseWorkbenchSplitConfirmModel(BaseModel):
