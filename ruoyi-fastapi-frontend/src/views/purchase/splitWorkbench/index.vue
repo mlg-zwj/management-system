@@ -140,6 +140,7 @@
                     <span class="group-card__count">{{ group.detailIds.length }} 条</span>
                   </div>
                   <div class="group-card__meta">模具：{{ group.moldNo || "-" }}</div>
+                  <div class="group-card__meta">收货点：{{ group.receiveSiteName || "未选择" }}</div>
                   <div class="group-card__meta">数量：{{ group.totalQuantity }}</div>
                 </button>
               </div>
@@ -157,8 +158,28 @@
                 <div class="preview-card">
                   <div class="preview-card__row"><span>分组类型</span><strong>{{ formatGroupTypeLabel(activeGroup) }}</strong></div>
                   <div class="preview-card__row"><span>模具</span><strong>{{ activeGroup.moldNo || "-" }}</strong></div>
+<div class="preview-card__row"><span>收货方式</span><strong>{{ receiveModeDisplayLabel(activeGroup.receiveMode) }}</strong></div>
+                  <div class="preview-card__row"><span>收货点</span><strong>{{ activeGroup.receiveSiteName || "-" }}</strong></div>
                   <div class="preview-card__row"><span>明细数</span><strong>{{ activeGroup.detailIds.length }}</strong></div>
                   <div class="preview-card__row"><span>总数量</span><strong>{{ activeGroup.totalQuantity }}</strong></div>
+                </div>
+
+                <div class="preview-list">
+                  <div class="preview-list__title">收货点选择</div>
+                  <el-select
+                    v-model="activeGroupReceiveSiteId"
+                    placeholder="请选择收货点"
+                    style="width: 100%;"
+                    clearable
+                    @change="handleActiveGroupReceiveSiteChange"
+                  >
+                    <el-option
+                      v-for="site in receiveSiteOptions"
+                      :key="site.id"
+                      :label="`${site.siteName} (${site.siteTypeLabel})`"
+                      :value="site.id"
+                    />
+                  </el-select>
                 </div>
 
                 <div class="preview-list">
@@ -193,6 +214,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
 import { labelProcurementCategory } from "@/utils/procurementMeta";
+import { listReceiveSite } from "@/api/purchase/receiveSite";
 import {
   confirmPurchaseWorkbenchSplit,
   getPurchaseWorkbenchSplitDetail,
@@ -210,6 +232,7 @@ const confirming = ref(false);
 const splitDrawerOpen = ref(false);
 const detailKeyword = ref("");
 const detailTableRef = ref();
+const receiveSiteOptions = ref([]);
 
 const summary = ref({
   metrics: [],
@@ -268,12 +291,18 @@ function normalizePendingDetail(item = {}) {
 
 function normalizeGroup(item = {}) {
   const moldId = item.moldId ?? item.mold_id;
+  const receiveSiteId = item.receiveSiteId ?? item.receive_site_id;
   return {
     groupKey: item.groupKey ?? item.group_key ?? "",
     moldId: moldId === undefined || moldId === null || moldId === "" ? null : Number(moldId),
     moldNo: item.moldNo ?? item.mold_no ?? "",
     bizType: item.bizType ?? item.biz_type ?? "",
     categoryName: item.categoryName ?? item.category_name ?? "",
+    receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
+    receiveSiteId: receiveSiteId === undefined || receiveSiteId === null || receiveSiteId === "" ? null : Number(receiveSiteId),
+    receiveSiteName: item.receiveSiteName ?? item.receive_site_name ?? "",
+    receiveSiteType: item.receiveSiteType ?? item.receive_site_type ?? "",
+    receiveAddressSnapshot: item.receiveAddressSnapshot ?? item.receive_address_snapshot ?? "",
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
     detailIds: (item.detailIds ?? item.detail_ids ?? []).map(value => Number(value)),
@@ -333,9 +362,53 @@ const derivedGroups = computed(() => {
 
 const activeGroup = computed(() => derivedGroups.value.find(item => item.groupKey === activeGroupKey.value) || null);
 
+const activeGroupReceiveSiteId = computed({
+  get() {
+    return activeGroup.value?.receiveSiteId ?? null;
+  },
+  set(value) {
+    if (!activeGroup.value) {
+      return;
+    }
+    applyReceiveSiteToGroup(activeGroup.value, value);
+  }
+});
+
 function formatNumber(value) {
   const number = Number(value || 0);
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
+}
+
+function receiveModeLabel(receiveMode) {
+  if (receiveMode === "direct_to_outsource") {
+    return "鐩撮€佸澶?";
+  }
+  if (receiveMode === "company_warehouse") {
+    return "鏈叕鍙镐粨搴?";
+  }
+  return "鏈煡";
+}
+
+function receiveModeDisplayLabel(receiveMode) {
+  if (receiveMode === "direct_to_outsource") {
+    return "直送委外加工商";
+  }
+  if (receiveMode === "company_warehouse") {
+    return "本公司仓库";
+  }
+  return "待确认";
+}
+
+function normalizeReceiveSite(item = {}) {
+  const siteType = item.siteType ?? item.site_type ?? "";
+  return {
+    id: Number(item.id || 0),
+    siteCode: item.siteCode ?? item.site_code ?? "",
+    siteName: item.siteName ?? item.site_name ?? "",
+    siteType,
+    siteTypeLabel: siteType === "outsource" ? "委外点" : siteType === "factory" ? "本厂" : siteType || "-",
+    address: item.address ?? "",
+  };
 }
 
 function formatGroupTypeLabel(group = {}) {
@@ -348,6 +421,21 @@ function getGroupLabelForDetail(requestDetailId) {
     return "-";
   }
   return `${formatGroupTypeLabel(group)} / ${group.moldNo || "-"}`;
+}
+
+function applyReceiveSiteToGroup(group, receiveSiteId) {
+  const matched = receiveSiteOptions.value.find(item => item.id === receiveSiteId);
+  group.receiveSiteId = receiveSiteId ?? null;
+  group.receiveSiteName = matched?.siteName || "";
+  group.receiveSiteType = matched?.siteType || "";
+  group.receiveAddressSnapshot = matched?.address || "";
+}
+
+function handleActiveGroupReceiveSiteChange(value) {
+  if (!activeGroup.value) {
+    return;
+  }
+  applyReceiveSiteToGroup(activeGroup.value, value);
 }
 
 function handleDetailSelectionChange(rows) {
@@ -407,10 +495,16 @@ async function loadSplitRows() {
   }
 }
 
+async function loadReceiveSites() {
+  const response = await listReceiveSite({ pageNum: 1, pageSize: 200, status: "active" });
+  const rows = response?.rows || response?.data?.rows || response?.data || response || [];
+  receiveSiteOptions.value = (rows || []).map(item => normalizeReceiveSite(item));
+}
+
 async function loadPage() {
   loading.value = true;
   try {
-    await Promise.all([loadSummary(), loadSplitRows()]);
+    await Promise.all([loadSummary(), loadSplitRows(), loadReceiveSites()]);
   } catch (error) {
     ElMessage.error(error?.message || "加载采购工作台失败");
   } finally {
@@ -468,10 +562,16 @@ async function confirmSplitAndCreateOrders() {
   try {
     const payload = {
       requestId: drawerData.value.requestId,
-      assignments: Object.entries(stagedAssignments.value).map(([requestDetailId, targetGroupKey]) => ({
-        requestDetailId: Number(requestDetailId),
-        targetGroupKey,
-      })),
+      assignments: derivedGroups.value.flatMap(group =>
+        group.detailIds.map(requestDetailId => ({
+          requestDetailId: Number(requestDetailId),
+          targetGroupKey: group.groupKey,
+          receiveSiteId: group.receiveSiteId,
+          receiveSiteName: group.receiveSiteName,
+          receiveSiteType: group.receiveSiteType,
+          receiveAddressSnapshot: group.receiveAddressSnapshot,
+        }))
+      ),
     };
     const response = await confirmPurchaseWorkbenchSplit(payload);
     const firstGroupId = Number(response?.data?.groups?.[0]?.groupId ?? response?.data?.groups?.[0]?.group_id ?? 0);

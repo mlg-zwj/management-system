@@ -29,6 +29,9 @@ class PurchaseDecisionRowModel(BaseModel):
     biz_type: str | None = Field(default=None, description='Business type')
     mold_no: str | None = Field(default=None, description='Mold no')
     receive_mode: str | None = Field(default='company_warehouse', description='Receive mode')
+    receive_site_id: int | None = Field(default=None, description='Receive site id')
+    receive_site_name: str | None = Field(default=None, description='Receive site name')
+    receive_site_type: str | None = Field(default=None, description='Receive site type')
     supplier_name: str | None = Field(default=None, description='Supplier name')
     detail_count: int = Field(default=0, description='Detail count')
     total_quantity: float = Field(default=0, description='Total quantity')
@@ -79,6 +82,9 @@ class PurchaseDecisionGroupCandidateModel(BaseModel):
     status: str | None = Field(default=None, description='Candidate status')
     source_type: str | None = Field(default=None, description='Source type')
     match_reason: str | None = Field(default=None, description='Match reason')
+    site_priority_level: int | None = Field(default=None, description='Receive site priority level')
+    site_priority_type: str | None = Field(default=None, description='Receive site priority type')
+    ranking_reason: str | None = Field(default=None, description='Ranking reason')
 
 
 class PurchaseDecisionDetailModel(BaseModel):
@@ -93,6 +99,10 @@ class PurchaseDecisionDetailModel(BaseModel):
     supplier_name: str | None = Field(default=None, description='Supplier name')
     mold_no: str | None = Field(default=None, description='Mold no')
     receive_mode: str | None = Field(default='company_warehouse', description='Receive mode')
+    receive_site_id: int | None = Field(default=None, description='Receive site id')
+    receive_site_name: str | None = Field(default=None, description='Receive site name')
+    receive_site_type: str | None = Field(default=None, description='Receive site type')
+    receive_address_snapshot: str | None = Field(default=None, description='Receive address snapshot')
     detail_count: int = Field(default=0, description='Detail count')
     total_quantity: float = Field(default=0, description='Total quantity')
     total_amount: float = Field(default=0, description='Total amount')

@@ -278,6 +278,57 @@ class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(build_kwargs['abnormal_reason'], 'supplier_candidate_missing')
         self.assertEqual(build_kwargs['abnormal_note'], 'No supplier candidates available')
 
+    async def test_replace_request_groups_persists_receive_site_snapshot_fields(self):
+        db = _FakeWorkDb()
+
+        with patch(
+            'module_admin.dao.purchase_request_split_group_dao.UnifiedProcurementFlowService.build_group_flow_fields',
+            return_value={
+                'current_stage_code': 'supplier_decision',
+                'stage_snapshot': {'currentStageCode': 'supplier_decision', 'nodes': []},
+                'abnormal_flag': False,
+                'abnormal_reason': None,
+                'abnormal_note': None,
+                'frozen_flag': False,
+            },
+        ):
+            await PurchaseRequestSplitGroupDao.replace_request_groups(
+                db,
+                request_id=21,
+                groups=[
+                    {
+                        'group_uid': 'MS-21-501',
+                        'group_name': '钢料-模架',
+                        'receive_mode': 'direct_to_outsource',
+                        'receive_site_id': 88,
+                        'receive_site_name': '江苏委外点',
+                        'receive_site_type': 'outsource',
+                        'receive_address_snapshot': '江苏省苏州市昆山市张浦镇',
+                        'detail_count': 1,
+                        'total_quantity': 2,
+                        'total_amount': 0,
+                        'request_nos': ['PR21'],
+                        'details': [
+                            {
+                                'request_detail_id': 501,
+                                'remaining_quantity': 2,
+                                'supplier_id': None,
+                                'supplier_name': None,
+                                'receive_mode': 'direct_to_outsource',
+                            }
+                        ],
+                    }
+                ],
+                operator_id=7,
+            )
+
+        created_group = next(obj for obj in db.added if isinstance(obj, PurchaseRequestSplitGroup))
+        self.assertEqual(created_group.receive_mode, 'direct_to_outsource')
+        self.assertEqual(created_group.receive_site_id, 88)
+        self.assertEqual(created_group.receive_site_name, '江苏委外点')
+        self.assertEqual(created_group.receive_site_type, 'outsource')
+        self.assertEqual(created_group.receive_address_snapshot, '江苏省苏州市昆山市张浦镇')
+
     async def test_mark_group_ordered_persists_follow_up_stage_and_frozen_flag(self):
         db = SimpleNamespace(execute=AsyncMock())
 

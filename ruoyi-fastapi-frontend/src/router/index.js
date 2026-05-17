@@ -302,6 +302,36 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/purchase/receive-site',
+    redirect: '/purchase/receive-site/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:workbench:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/receiveSite/index.vue'),
+        name: 'PurchaseReceiveSite',
+        meta: { title: '收货点配置', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
+    path: '/purchase/receive-site-priority',
+    redirect: '/purchase/receive-site-priority/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:workbench:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/receiveSitePriority/index.vue'),
+        name: 'PurchaseReceiveSitePriority',
+        meta: { title: '收货点供应商优先级', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
     path: '/purchase/arrival-confirm',
     redirect: '/purchase/arrival-confirm/index',
     component: Layout,

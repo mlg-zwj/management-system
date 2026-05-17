@@ -6,6 +6,9 @@ from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDa
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
+from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.receive_site_dao import ReceiveSiteDao
+from module_admin.dao.supplier_receive_site_priority_dao import SupplierReceiveSitePriorityDao
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
@@ -23,6 +26,20 @@ from module_admin.service.unified_procurement_flow_service import UnifiedProcure
 
 
 class PurchaseDecisionService:
+    DEFAULT_FACTORY_RECEIVE_SITE = {
+        'receive_site_id': None,
+        'receive_site_name': '本厂默认仓',
+        'receive_site_type': 'factory',
+        'receive_address_snapshot': None,
+    }
+
+    DEFAULT_OUTSOURCE_RECEIVE_SITE = {
+        'receive_site_id': None,
+        'receive_site_name': '委外默认点',
+        'receive_site_type': 'outsource',
+        'receive_address_snapshot': None,
+    }
+
     @staticmethod
     def _clean_text(value) -> str | None:
         text = str(value or '').strip()
@@ -62,6 +79,10 @@ class PurchaseDecisionService:
             'mold_id',
             'mold_no',
             'receive_mode',
+            'receive_site_id',
+            'receive_site_name',
+            'receive_site_type',
+            'receive_address_snapshot',
             'detail_count',
             'total_quantity',
             'total_amount',
@@ -79,7 +100,14 @@ class PurchaseDecisionService:
             'frozen_flag',
             'order_no',
         )
-        return {field: cls._get_group_value(group, field, None) for field in snapshot_fields}
+        snapshot = {field: cls._get_group_value(group, field, None) for field in snapshot_fields}
+        if snapshot.get('receive_site_id') is None:
+            receive_mode = cls._clean_text(snapshot.get('receive_mode'))
+            fallback = cls.DEFAULT_OUTSOURCE_RECEIVE_SITE if receive_mode == 'direct_to_outsource' else cls.DEFAULT_FACTORY_RECEIVE_SITE
+            for key, value in fallback.items():
+                if snapshot.get(key) is None:
+                    snapshot[key] = value
+        return snapshot
 
     @classmethod
     def _snapshot_group_details(cls, details: list) -> list[dict]:
@@ -210,6 +238,83 @@ class PurchaseDecisionService:
             'group_total_amount': round(total_amount, 2) if details else None,
         }
 
+    @staticmethod
+    def _normalize_region_tuple(obj) -> tuple[str | None, str | None, str | None]:
+        if obj is None:
+            return None, None, None
+        province = getattr(obj, 'province_code', None) if not isinstance(obj, dict) else obj.get('province_code')
+        city = getattr(obj, 'city_code', None) if not isinstance(obj, dict) else obj.get('city_code')
+        district = getattr(obj, 'district_code', None) if not isinstance(obj, dict) else obj.get('district_code')
+        return province, city, district
+
+    @classmethod
+    def _calculate_geo_rank_score(cls, receive_site, partner) -> tuple[int, str]:
+        site_province, site_city, _site_district = cls._normalize_region_tuple(receive_site)
+        partner_province, partner_city, _partner_district = cls._normalize_region_tuple(partner)
+        if site_city and partner_city and site_city == partner_city:
+            return 1, 'same_city'
+        if site_province and partner_province and site_province == partner_province:
+            return 2, 'same_province'
+        return 3, 'cross_province'
+
+    @classmethod
+    async def _apply_receive_site_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
+        receive_site_id = cls._get_group_value(group, 'receive_site_id', None)
+        if not payloads:
+            return payloads
+        if receive_site_id is None:
+            for item in payloads:
+                item['ranking_reason'] = item.get('ranking_reason') or 'existing_rank'
+            return payloads
+
+        supplier_ids = [int(item.get('partner_id')) for item in payloads if item.get('partner_id') is not None]
+        site_priorities = await SupplierReceiveSitePriorityDao.list_by_receive_site_and_suppliers(
+            db, int(receive_site_id), supplier_ids
+        )
+        priority_map = {
+            int(item.supplier_id): item
+            for item in site_priorities
+            if getattr(item, 'supplier_id', None) is not None
+        }
+        receive_site = await ReceiveSiteDao.get_by_id(db, int(receive_site_id))
+        partner_rows = await PartnerDao.list_partners_by_ids(db, supplier_ids)
+        partner_map = {int(item.id): item for item in partner_rows if getattr(item, 'id', None) is not None}
+
+        for item in payloads:
+            partner_id = int(item.get('partner_id'))
+            priority = priority_map.get(partner_id)
+            if priority is not None:
+                item['site_priority_level'] = int(getattr(priority, 'priority_level', 9) or 9)
+                item['site_priority_type'] = getattr(priority, 'priority_type', None)
+                item['ranking_reason'] = 'receive_site_priority'
+                continue
+
+            item['site_priority_level'] = None
+            item['site_priority_type'] = None
+            partner = partner_map.get(partner_id)
+            if receive_site is not None and partner is not None:
+                geo_rank, geo_reason = cls._calculate_geo_rank_score(receive_site, partner)
+                item['geo_rank'] = geo_rank
+                item['ranking_reason'] = geo_reason
+            else:
+                item['geo_rank'] = 99
+                item['ranking_reason'] = 'existing_rank'
+
+        payloads = sorted(
+            payloads,
+            key=lambda item: (
+                int(item.get('site_priority_level') or 999999),
+                int(item.get('geo_rank') or 999999),
+                int(item.get('rank_no') or 999999),
+                -float(item.get('total_score') or 0),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(payloads, start=1):
+            payload['rank_no'] = index
+            payload.pop('geo_rank', None)
+        return payloads
+
     @classmethod
     def _build_group_candidate_payloads(
         cls,
@@ -307,6 +412,7 @@ class PurchaseDecisionService:
             details=details,
             detail_candidate_map=detail_candidate_map,
         )
+        payloads = await cls._apply_receive_site_priority(db, group, payloads)
         if not payloads:
             return []
 
@@ -397,6 +503,9 @@ class PurchaseDecisionService:
                     biz_type=group_snapshot.get('biz_type'),
                     mold_no=group_snapshot.get('mold_no'),
                     receive_mode=group_snapshot.get('receive_mode'),
+                    receive_site_id=int(group_snapshot['receive_site_id']) if group_snapshot.get('receive_site_id') is not None else None,
+                    receive_site_name=group_snapshot.get('receive_site_name'),
+                    receive_site_type=group_snapshot.get('receive_site_type'),
                     supplier_name=group_snapshot.get('supplier_name'),
                     detail_count=int(group_snapshot.get('detail_count') or 0),
                     total_quantity=cls._to_number(group_snapshot.get('total_quantity', 0)),
@@ -434,6 +543,10 @@ class PurchaseDecisionService:
             supplier_name=group_snapshot.get('supplier_name'),
             mold_no=group_snapshot.get('mold_no'),
             receive_mode=group_snapshot.get('receive_mode'),
+            receive_site_id=int(group_snapshot['receive_site_id']) if group_snapshot.get('receive_site_id') is not None else None,
+            receive_site_name=group_snapshot.get('receive_site_name'),
+            receive_site_type=group_snapshot.get('receive_site_type'),
+            receive_address_snapshot=group_snapshot.get('receive_address_snapshot'),
             detail_count=int(group_snapshot.get('detail_count') or 0),
             total_quantity=cls._to_number(group_snapshot.get('total_quantity', 0)),
             total_amount=pricing_payload.get('group_total_amount')

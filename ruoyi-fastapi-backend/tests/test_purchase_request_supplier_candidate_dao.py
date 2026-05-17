@@ -107,6 +107,27 @@ class PurchaseRequestSupplierCandidateDaoTestCase(unittest.IsolatedAsyncioTestCa
         self.assertIsInstance(db.added[0], PurchaseRequestGroupSupplierCandidate)
         db.flush.assert_awaited_once()
 
+    async def test_add_group_candidate_accepts_receive_site_priority_fields(self):
+        db = _FakeDb()
+
+        await PurchaseRequestSupplierCandidateDao.add_group_candidate(
+            db,
+            {
+                'request_id': 100,
+                'split_group_id': 500,
+                'partner_id': 9,
+                'partner_name': '渚涘簲鍟咥',
+                'site_priority_level': 1,
+                'site_priority_type': 'preferred',
+                'ranking_reason': 'receive_site_priority',
+            },
+        )
+
+        self.assertEqual(db.added[0].site_priority_level, 1)
+        self.assertEqual(db.added[0].site_priority_type, 'preferred')
+        self.assertEqual(db.added[0].ranking_reason, 'receive_site_priority')
+        db.flush.assert_awaited_once()
+
     async def test_mark_group_candidate_selected_updates_group_pool_statuses(self):
         db = _FakeDb()
 

@@ -120,6 +120,30 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(detail.unitPrice)
         self.assertEqual(detail.totalAmount, 0)
 
+    def test_build_workbench_group_model_includes_receive_site_fields(self):
+        group = PurchaseWorkbenchService._build_workbench_group_model(
+            {
+                'group_key': 'pc:steel_plate:parts:no_mold:direct_to_outsource',
+                'mold_id': None,
+                'mold_no': 'M-1001',
+                'biz_type': 'steel_plate',
+                'category_name': 'parts',
+                'receive_mode': 'direct_to_outsource',
+                'receive_site_id': 88,
+                'receive_site_name': '昆山委外点',
+                'receive_site_type': 'outsource',
+                'receive_address_snapshot': '江苏省苏州市昆山市张浦镇',
+                'detail_count': 1,
+                'total_quantity': 2,
+                'details': [{'request_detail_id': 501}],
+            }
+        )
+
+        self.assertEqual(group.receiveSiteId, 88)
+        self.assertEqual(group.receiveSiteName, '昆山委外点')
+        self.assertEqual(group.receiveSiteType, 'outsource')
+        self.assertEqual(group.receiveAddressSnapshot, '江苏省苏州市昆山市张浦镇')
+
     def test_build_split_candidates_uses_weight_pricing_for_steel_rows(self):
         candidates = PurchaseWorkbenchService._build_split_candidates_from_workbench_rows(
             [
@@ -1326,6 +1350,67 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted_group['split_status'], 'pending_supplier_decision')
         self.assertTrue(persisted_group['abnormal_flag'])
         self.assertEqual(persisted_group['abnormal_reason'], 'supplier_candidate_missing')
+
+    async def test_confirm_split_workbench_persists_receive_site_selection(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 50,
+                'request_id': 500,
+                'request_no': 'PR500',
+                'quantity': 4,
+                'supplier_id': None,
+                'supplier_name': None,
+                'supplier_confirmed_flag': 0,
+                'mold_id': None,
+                'mold_no': 'M-500',
+                'receive_mode': 'direct_to_outsource',
+                'material_no': 'GL-500',
+                'material_name': 'Steel Plate',
+                'specification': '20x30',
+                'material_category': 'steel_plate',
+                'expected_date': None,
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.list_rules',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
+                AsyncMock(return_value=[{'id': 3, 'group_no': 'PG20260517003'}]),
+            ) as replace_groups,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
+                AsyncMock(return_value={}),
+            ),
+        ):
+            await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=500,
+                assignments=[
+                    {
+                        'requestDetailId': 50,
+                        'targetGroupKey': 'pc:steel_plate:steel_plate:M-500:direct_to_outsource',
+                        'receiveSiteId': 88,
+                        'receiveSiteName': '昆山委外点',
+                        'receiveSiteType': 'outsource',
+                        'receiveAddressSnapshot': '江苏省苏州市昆山市张浦镇',
+                    }
+                ],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        persisted_group = replace_groups.await_args.kwargs['groups'][0]
+        self.assertEqual(persisted_group['receive_site_id'], 88)
+        self.assertEqual(persisted_group['receive_site_name'], '昆山委外点')
+        self.assertEqual(persisted_group['receive_site_type'], 'outsource')
+        self.assertEqual(persisted_group['receive_address_snapshot'], '江苏省苏州市昆山市张浦镇')
 
     async def test_confirm_split_workbench_marks_price_exception_when_steel_row_has_no_price(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())

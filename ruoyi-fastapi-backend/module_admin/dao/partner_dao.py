@@ -20,6 +20,19 @@ class PartnerDao:
         return partner_info
 
     @classmethod
+    async def list_partners_by_ids(cls, db: AsyncSession, partner_ids: list[int] | set[int]) -> list[Partner]:
+        normalized_ids = [int(item) for item in partner_ids if item is not None]
+        if not normalized_ids:
+            return []
+        rows = await db.execute(
+            select(Partner).where(
+                Partner.id.in_(normalized_ids),
+                Partner.is_deleted == 0,
+            )
+        )
+        return list(rows.scalars().all())
+
+    @classmethod
     async def get_partner_list(
         cls, db: AsyncSession, query_object: PartnerPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
