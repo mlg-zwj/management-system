@@ -26,6 +26,9 @@
         <el-table-column label="交付时间" min-width="160">
           <template #default="{ row }">{{ parseTime(row.deliveryDate, "{y}-{m}-{d} {h}:{i}") || "-" }}</template>
         </el-table-column>
+        <el-table-column prop="totalAmount" label="测算金额" min-width="120">
+          <template #default="{ row }">{{ formatMoney(row.totalAmount) }}</template>
+        </el-table-column>
         <el-table-column prop="finalConfirmedPrice" label="最终价格" min-width="120">
           <template #default="{ row }">{{ formatMoney(row.finalConfirmedPrice) }}</template>
         </el-table-column>
@@ -83,6 +86,7 @@
               <div class="summary-list__row"><span>收货方式</span><strong>{{ receiveModeLabel(detail.receiveMode) }}</strong></div>
               <div class="summary-list__row"><span>明细数</span><strong>{{ detail.detailCount }}</strong></div>
               <div class="summary-list__row"><span>总数量</span><strong>{{ detail.totalQuantity }}</strong></div>
+              <div class="summary-list__row"><span>测算金额</span><strong>{{ formatMoney(detail.totalAmount) }}</strong></div>
               <div class="summary-list__row"><span>当前订单</span><strong>{{ detail.orderNo || "-" }}</strong></div>
             </div>
           </section>
@@ -152,7 +156,9 @@
                 <div class="detail-card__title">{{ item.materialName || "-" }}</div>
                 <div class="detail-card__meta">{{ item.materialNo || "-" }} / {{ item.specification || "-" }}</div>
                 <div class="detail-card__meta">零件：{{ item.partName || "-" }}</div>
+                <div class="detail-card__meta">材质：{{ item.materialMark || "-" }} / 重量：{{ formatNumber(item.weight) }}</div>
                 <div class="detail-card__meta">分组数量：{{ item.groupQuantity }}</div>
+                <div class="detail-card__meta">单价：{{ formatMoney(item.unitPrice) }} / 金额：{{ formatMoney(item.totalPrice) }}</div>
               </div>
             </div>
           </section>
@@ -215,7 +221,7 @@ function normalizeRow(item = {}) {
     requestNo: item.requestNo ?? item.request_no ?? "",
     bizType: item.bizType ?? item.biz_type ?? "",
     moldNo: item.moldNo ?? item.mold_no ?? "",
-    receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
+    receiveMode: item.receiveMode ?? item.receive_mode ?? "",
     supplierName: item.supplierName ?? item.supplier_name ?? "",
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
@@ -239,7 +245,7 @@ function normalizeDetail(source = {}) {
     supplierId: source.supplierId ?? source.supplier_id,
     supplierName: source.supplierName ?? source.supplier_name ?? "",
     moldNo: source.moldNo ?? source.mold_no ?? "",
-    receiveMode: source.receiveMode ?? source.receive_mode ?? "company_warehouse",
+    receiveMode: source.receiveMode ?? source.receive_mode ?? "",
     detailCount: Number(source.detailCount ?? source.detail_count ?? 0),
     totalQuantity: Number(source.totalQuantity ?? source.total_quantity ?? 0),
     totalAmount: Number(source.totalAmount ?? source.total_amount ?? 0),
@@ -252,7 +258,7 @@ function normalizeDetail(source = {}) {
     groupStatus: source.groupStatus ?? source.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: source.decisionStatusLabel ?? source.decision_status_label ?? "待决策",
     orderNo: source.orderNo ?? source.order_no ?? "",
-    candidates: (source.candidates || []).map(item => ({
+    candidates: (source.candidates || source.candidateList || source.candidate_list || []).map(item => ({
       id: Number(item.id || 0),
       partnerId: item.partnerId ?? item.partner_id,
       partnerName: item.partnerName ?? item.partner_name ?? "",
@@ -266,8 +272,12 @@ function normalizeDetail(source = {}) {
       materialNo: item.materialNo ?? item.material_no ?? "",
       materialName: item.materialName ?? item.material_name ?? "",
       specification: item.specification ?? "",
+      materialMark: item.materialMark ?? item.material_mark ?? "",
       partName: item.partName ?? item.part_name ?? "",
       groupQuantity: Number(item.groupQuantity ?? item.group_quantity ?? 0),
+      weight: item.weight ?? null,
+      unitPrice: item.unitPrice ?? item.unit_price,
+      totalPrice: Number(item.totalPrice ?? item.total_price ?? 0),
     })),
   };
 }
@@ -287,7 +297,13 @@ function decisionActionText(row = {}) {
 }
 
 function receiveModeLabel(receiveMode) {
-  return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
+  if (receiveMode === "direct_to_outsource") {
+    return "直送委外";
+  }
+  if (receiveMode === "company_warehouse") {
+    return "本公司仓库";
+  }
+  return "决策阶段选择";
 }
 
 function formatMoney(value) {
@@ -302,6 +318,14 @@ function formatScore(value) {
     return "-";
   }
   return Number(value).toFixed(2);
+}
+
+function formatNumber(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  const number = Number(value || 0);
+  return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
 }
 
 function isSteelPricingGroup(row = {}) {

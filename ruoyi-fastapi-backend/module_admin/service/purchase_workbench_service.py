@@ -314,7 +314,7 @@ class PurchaseWorkbenchService:
 
     @classmethod
     def _is_steel_biz_type(cls, biz_type: str | None) -> bool:
-        normalized = cls._clean_text(biz_type).lower()
+        normalized = (cls._clean_text(biz_type) or '').lower()
         return normalized in {'steel', 'steel_plate'}
 
     @classmethod
@@ -563,6 +563,29 @@ class PurchaseWorkbenchService:
         return matched
 
     @classmethod
+    def _select_row_match_rules(cls, row: dict, rules: list) -> tuple[object | None, list[str], list]:
+        specific_matches: list[tuple[object, list[str]]] = []
+        fallback_matches: list[tuple[object, list[str]]] = []
+
+        for rule in rules:
+            matched_keywords = cls._match_rule_keywords(row, rule)
+            rule_keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+            if rule_keywords and not matched_keywords:
+                continue
+            if matched_keywords == ['fallback']:
+                fallback_matches.append((rule, matched_keywords))
+            else:
+                specific_matches.append((rule, matched_keywords))
+
+        selected_matches = specific_matches if specific_matches else fallback_matches
+        if not selected_matches:
+            return None, [], []
+
+        matched_rule, matched_keywords = selected_matches[-1]
+        matched_rules = [rule for rule, _ in selected_matches]
+        return matched_rule, matched_keywords, matched_rules
+
+    @classmethod
     def _build_rule_candidate_supplier_snapshot(cls, rules: list) -> tuple[list[dict], str | None]:
         candidates: list[dict] = []
         seen_supplier_ids: set[int] = set()
@@ -613,16 +636,7 @@ class PurchaseWorkbenchService:
                     material_category,
                     material_id,
                 )
-            matched_rule = None
-            matched_keywords: list[str] = []
-            matched_rules: list = []
-            for rule in rule_cache[cache_key]:
-                matched_keywords = cls._match_rule_keywords(row, rule)
-                rule_keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
-                if rule_keywords and not matched_keywords:
-                    continue
-                matched_rules.append(rule)
-                matched_rule = rule
+            matched_rule, matched_keywords, matched_rules = cls._select_row_match_rules(row, rule_cache[cache_key])
             if matched_rule:
                 candidate_suppliers, candidate_supplier_summary = cls._build_rule_candidate_supplier_snapshot(
                     matched_rules
@@ -995,7 +1009,7 @@ class PurchaseWorkbenchService:
             groupKey=group.get('group_key') or group_key,
             supplierId=None,
             supplierName=None,
-            candidateSupplierSummary=group.get('candidate_supplier_summary'),
+            candidateSupplierSummary=None,
             moldId=cls._optional_int(group.get('mold_id')),
             moldNo=group.get('mold_no'),
             bizType=group.get('biz_type'),
@@ -1003,7 +1017,7 @@ class PurchaseWorkbenchService:
             receiveMode=group.get('receive_mode') or 'company_warehouse',
             detailCount=int(group.get('detail_count') or 0),
             totalQuantity=cls._to_number(group.get('total_quantity')),
-            totalAmount=round(float(group.get('total_amount') or 0), 2),
+            totalAmount=0,
             detailIds=[int(item.get('request_detail_id')) for item in group.get('details', []) if item.get('request_detail_id') is not None],
         )
 
@@ -1018,7 +1032,7 @@ class PurchaseWorkbenchService:
             specification=row.get('specification'),
             supplierId=None,
             supplierName=None,
-            candidateSupplierSummary=row.get('candidate_supplier_summary'),
+            candidateSupplierSummary=None,
             moldId=int(row.get('mold_id')) if row.get('mold_id') is not None else None,
             moldNo=row.get('mold_no'),
             receiveMode=cls._clean_text(row.get('receive_mode')) or 'company_warehouse',
@@ -1026,8 +1040,8 @@ class PurchaseWorkbenchService:
             orderedQuantity=cls._to_number(row.get('ordered_quantity')),
             remainingQuantity=cls._to_number(row.get('remaining_quantity')),
             weight=cls._to_number(row.get('weight')),
-            unitPrice=float(row.get('unit_price')) if row.get('unit_price') is not None else None,
-            totalAmount=round(float(row.get('total_price') or 0), 2),
+            unitPrice=None,
+            totalAmount=0,
         )
 
     @classmethod
@@ -1417,7 +1431,6 @@ class PurchaseWorkbenchService:
             [int(row.get('detail_id')) for row in scoped_rows if row.get('detail_id') is not None],
         )
         request_rows = cls._decorate_request_rows(scoped_rows, ordered_quantity_map)
-        request_rows = await cls._enrich_rows_with_split_pricing(db, request_rows)
         ready_rows = [
             row
             for row in request_rows
@@ -1444,7 +1457,6 @@ class PurchaseWorkbenchService:
             [int(row.get('detail_id')) for row in detail_rows if row.get('detail_id') is not None],
         )
         request_rows = cls._decorate_request_rows(detail_rows, ordered_quantity_map)
-        request_rows = await cls._enrich_rows_with_split_pricing(db, request_rows)
         ready_rows = [
             row
             for row in request_rows
@@ -1758,7 +1770,6 @@ class PurchaseWorkbenchService:
             [int(row.get('detail_id')) for row in scoped_rows if row.get('detail_id') is not None],
         )
         request_rows = cls._decorate_request_rows(scoped_rows, ordered_quantity_map)
-        request_rows = await cls._enrich_rows_with_split_pricing(db, request_rows)
         ready_rows = [
             row
             for row in request_rows
@@ -1774,12 +1785,6 @@ class PurchaseWorkbenchService:
             db,
             request_id=request_id,
             groups=final_groups,
-            operator_id=operator_id,
-        )
-        await cls._persist_group_supplier_candidates(
-            db,
-            groups=final_groups,
-            persisted_groups=persisted_groups,
             operator_id=operator_id,
         )
         return PurchaseDecisionSplitSubmitResultModel(

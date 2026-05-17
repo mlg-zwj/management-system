@@ -33,9 +33,6 @@
         </el-table-column>
         <el-table-column prop="quantity" label="请购数量" min-width="100" />
         <el-table-column prop="pendingDetailCount" label="待拆明细数" min-width="110" />
-        <el-table-column prop="supplierSummary" label="推荐供应商" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.supplierSummary || "待采购决策确认" }}</template>
-        </el-table-column>
         <el-table-column prop="splitStatusLabel" label="拆单状态" min-width="100">
           <template #default="{ row }">
             <el-tag type="warning">{{ row.splitStatusLabel }}</el-tag>
@@ -89,7 +86,7 @@
                   <div class="pane__title">待拆明细</div>
                   <div class="pane__desc">先勾选明细，再选择中栏目标分组。</div>
                 </div>
-                <el-input v-model="detailKeyword" clearable placeholder="筛选物料/模具/推荐供应商" class="pane__search" />
+                <el-input v-model="detailKeyword" clearable placeholder="筛选物料/模具" class="pane__search" />
               </div>
 
               <div class="pane__toolbar">
@@ -114,9 +111,6 @@
                   </template>
                 </el-table-column>
                 <el-table-column prop="moldNo" label="模具" min-width="100" />
-                <el-table-column prop="candidateSupplierSummary" label="推荐供应商" min-width="120" show-overflow-tooltip>
-                  <template #default="{ row }">{{ row.candidateSupplierSummary || "待采购决策确认" }}</template>
-                </el-table-column>
                 <el-table-column prop="remainingQuantity" label="剩余数量" min-width="90" />
                 <el-table-column label="当前分组" min-width="120">
                   <template #default="{ row }">{{ getGroupLabelForDetail(row.requestDetailId) }}</template>
@@ -145,11 +139,8 @@
                     <span class="group-card__supplier">{{ formatGroupTypeLabel(group) }}</span>
                     <span class="group-card__count">{{ group.detailIds.length }} 条</span>
                   </div>
-                  <div class="group-card__meta">推荐供应商：{{ group.candidateSupplierSummary || "待采购决策确认" }}</div>
                   <div class="group-card__meta">模具：{{ group.moldNo || "-" }}</div>
-                  <div class="group-card__meta">收货：{{ receiveModeLabel(group.receiveMode) }}</div>
                   <div class="group-card__meta">数量：{{ group.totalQuantity }}</div>
-                  <div class="group-card__meta">金额：{{ formatMoney(group.totalAmount) }}</div>
                 </button>
               </div>
             </div>
@@ -158,19 +149,16 @@
               <div class="pane__header">
                 <div>
                   <div class="pane__title">子订单预览</div>
-                  <div class="pane__desc">确认后会保存拆单组，并进入采购决策页补齐交期和定价。</div>
+                  <div class="pane__desc">拆单阶段仅确认分组；推荐供应商、收货区域和金额在采购决策环节计算。</div>
                 </div>
               </div>
 
               <template v-if="activeGroup">
                 <div class="preview-card">
                   <div class="preview-card__row"><span>分组类型</span><strong>{{ formatGroupTypeLabel(activeGroup) }}</strong></div>
-                  <div class="preview-card__row"><span>推荐供应商</span><strong>{{ activeGroup.candidateSupplierSummary || "待采购决策确认" }}</strong></div>
                   <div class="preview-card__row"><span>模具</span><strong>{{ activeGroup.moldNo || "-" }}</strong></div>
-                  <div class="preview-card__row"><span>收货方式</span><strong>{{ receiveModeLabel(activeGroup.receiveMode) }}</strong></div>
                   <div class="preview-card__row"><span>明细数</span><strong>{{ activeGroup.detailIds.length }}</strong></div>
                   <div class="preview-card__row"><span>总数量</span><strong>{{ activeGroup.totalQuantity }}</strong></div>
-                  <div class="preview-card__row"><span>总金额</span><strong>{{ formatMoney(activeGroup.totalAmount) }}</strong></div>
                 </div>
 
                 <div class="preview-list">
@@ -179,9 +167,6 @@
                     <div class="detail-primary">{{ detail.materialName || "-" }}</div>
                     <div class="detail-secondary">
                       {{ detail.materialNo || "-" }} / 剩余 {{ formatNumber(detail.remainingQuantity) }} / 重量 {{ formatNumber(detail.weight) }}
-                    </div>
-                    <div class="detail-secondary">
-                      单价 {{ formatMoney(detail.unitPrice) }} / 金额 {{ formatMoney(detail.totalAmount) }}
                     </div>
                   </div>
                 </div>
@@ -260,7 +245,6 @@ function normalizeSplitRow(item = {}) {
     expectedDate: item.expectedDate ?? item.expected_date,
     quantity: Number(item.quantity || 0),
     pendingDetailCount: Number(item.pendingDetailCount ?? item.pending_detail_count ?? 0),
-    supplierSummary: item.supplierSummary ?? item.supplier_summary ?? "",
     splitStatusLabel: item.splitStatusLabel ?? item.split_status_label ?? "待拆单",
   };
 }
@@ -273,37 +257,25 @@ function normalizePendingDetail(item = {}) {
     materialNo: item.materialNo ?? item.material_no ?? "",
     materialName: item.materialName ?? item.material_name ?? "",
     specification: item.specification ?? "",
-    supplierId: item.supplierId ?? item.supplier_id,
-    supplierName: item.supplierName ?? item.supplier_name ?? "",
-    candidateSupplierSummary: item.candidateSupplierSummary ?? item.candidate_supplier_summary ?? "",
     moldId: item.moldId ?? item.mold_id,
     moldNo: item.moldNo ?? item.mold_no ?? "",
-    receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
     quantity: Number(item.quantity || 0),
     orderedQuantity: Number(item.orderedQuantity ?? item.ordered_quantity ?? 0),
     remainingQuantity: Number(item.remainingQuantity ?? item.remaining_quantity ?? 0),
     weight: Number(item.weight ?? 0),
-    unitPrice: item.unitPrice ?? item.unit_price,
-    totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0),
   };
 }
 
 function normalizeGroup(item = {}) {
-  const supplierId = item.supplierId ?? item.supplier_id;
   const moldId = item.moldId ?? item.mold_id;
   return {
     groupKey: item.groupKey ?? item.group_key ?? "",
-    supplierId: supplierId === undefined || supplierId === null || supplierId === "" ? null : Number(supplierId),
-    supplierName: item.supplierName ?? item.supplier_name ?? "",
-    candidateSupplierSummary: item.candidateSupplierSummary ?? item.candidate_supplier_summary ?? "",
     moldId: moldId === undefined || moldId === null || moldId === "" ? null : Number(moldId),
     moldNo: item.moldNo ?? item.mold_no ?? "",
     bizType: item.bizType ?? item.biz_type ?? "",
     categoryName: item.categoryName ?? item.category_name ?? "",
-    receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
-    totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0),
     detailIds: (item.detailIds ?? item.detail_ids ?? []).map(value => Number(value)),
   };
 }
@@ -330,7 +302,7 @@ const filteredPendingDetails = computed(() => {
     return list;
   }
   return list.filter(item =>
-    [item.materialName, item.materialNo, item.moldNo, item.candidateSupplierSummary]
+    [item.materialName, item.materialNo, item.moldNo]
       .filter(Boolean)
       .some(text => String(text).toLowerCase().includes(keyword))
   );
@@ -342,7 +314,6 @@ const derivedGroups = computed(() => {
     detailIds: [],
     details: [],
     totalQuantity: 0,
-    totalAmount: 0,
   }));
   const groupMap = new Map(baseGroups.map(group => [group.groupKey, group]));
   const details = drawerData.value?.pendingDetails || [];
@@ -356,27 +327,15 @@ const derivedGroups = computed(() => {
     group.detailIds.push(detail.requestDetailId);
     group.details.push(detail);
     group.totalQuantity = Number((group.totalQuantity + Number(detail.remainingQuantity || 0)).toFixed(3));
-    group.totalAmount = Number((group.totalAmount + Number(detail.totalAmount || 0)).toFixed(2));
   });
   return baseGroups;
 });
 
 const activeGroup = computed(() => derivedGroups.value.find(item => item.groupKey === activeGroupKey.value) || null);
 
-function formatMoney(value) {
-  if (value === undefined || value === null || value === "") {
-    return "-";
-  }
-  return Number(value || 0).toFixed(2);
-}
-
 function formatNumber(value) {
   const number = Number(value || 0);
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
-}
-
-function receiveModeLabel(receiveMode) {
-  return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
 }
 
 function formatGroupTypeLabel(group = {}) {

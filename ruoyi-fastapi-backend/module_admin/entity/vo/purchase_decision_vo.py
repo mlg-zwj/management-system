@@ -52,8 +52,15 @@ class PurchaseDecisionDetailItemModel(BaseModel):
     material_no: str | None = Field(default=None, description='Material no')
     material_name: str | None = Field(default=None, description='Material name')
     specification: str | None = Field(default=None, description='Specification')
+    material_mark: str | None = Field(default=None, description='Material mark')
     part_name: str | None = Field(default=None, description='Part name')
     group_quantity: float = Field(default=0, description='Grouped quantity')
+    weight: float | None = Field(default=None, description='Weight')
+    unit_price: float | None = Field(default=None, description='Decision-stage unit price')
+    total_price: float = Field(default=0, description='Decision-stage total price')
+    steel_base_unit_price: float | None = Field(default=None, description='Steel base unit price')
+    steel_long_fee_rule_id: int | None = Field(default=None, description='Steel long fee rule ID')
+    steel_long_fee_price: float | None = Field(default=None, description='Steel long fee price')
 
 
 class PurchaseDecisionGroupCandidateModel(BaseModel):
