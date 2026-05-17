@@ -36,10 +36,16 @@ class OutsourceOrderDao:
         conditions = [OutsourceOrder.is_deleted == 0]
         if query_object.order_no:
             conditions.append(OutsourceOrder.order_no.like(f'%{query_object.order_no}%'))
+        if query_object.source_no:
+            conditions.append(OutsourceOrder.source_no.like(f'%{query_object.source_no}%'))
         if query_object.project_id is not None:
             conditions.append(OutsourceOrder.project_id == query_object.project_id)
         if query_object.mold_id is not None:
             conditions.append(OutsourceOrder.mold_id == query_object.mold_id)
+        if query_object.mold_no:
+            conditions.append(OutsourceOrder.mold_no.like(f'%{query_object.mold_no}%'))
+        if query_object.part_no:
+            conditions.append(OutsourceOrder.part_no.like(f'%{query_object.part_no}%'))
         if query_object.supplier_id is not None:
             conditions.append(OutsourceOrder.supplier_id == query_object.supplier_id)
         if query_object.status is not None:
@@ -51,7 +57,7 @@ class OutsourceOrderDao:
         query = (
             select(OutsourceOrder)
             .where(*conditions)
-            .order_by(OutsourceOrder.created_at.desc())
+            .order_by(OutsourceOrder.created_at.asc())
         )
         if is_page:
             count_query = select(func.count()).select_from(OutsourceOrder).where(*conditions)

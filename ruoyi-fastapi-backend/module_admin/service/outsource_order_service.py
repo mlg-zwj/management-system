@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
 
 from common.vo import PageModel
 from module_admin.dao.outsource_order_dao import OutsourceOrderDao, OutsourceTrackingDao
@@ -100,7 +101,8 @@ class OutsourceOrderService:
         today = datetime.now().strftime('%Y%m%d')
         prefix = f'WW{today}'
         result = await db.execute(
-            f"SELECT order_no FROM outsource_order WHERE order_no LIKE '{prefix}%' ORDER BY order_no DESC LIMIT 1"
+            text(f"SELECT order_no FROM outsource_order WHERE order_no LIKE '{prefix}%' ORDER BY order_no DESC LIMIT 1")
+            
         )
         last_no = result.scalar()
         if last_no:

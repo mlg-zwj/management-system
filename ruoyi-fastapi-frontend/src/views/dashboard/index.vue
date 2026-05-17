@@ -85,7 +85,10 @@
           :class="`quick-entry--${entry.tone}`"
           @click="navigate(entry.route, entry.fallbackPath)"
         >
-          <el-icon><component :is="entry.icon" /></el-icon>
+          <el-icon v-if="entry.iconType !== 'svg'"><component :is="entry.icon" /></el-icon>
+          <span v-else class="quick-entry__svg-icon">
+            <svg-icon :icon-class="entry.icon" />
+          </span>
           <span>{{ entry.label }}</span>
         </button>
       </div>
@@ -203,6 +206,7 @@ import {
   TrendCharts,
   Warning
 } from '@element-plus/icons-vue'
+import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -566,6 +570,7 @@ function buildQuickMenuTree(routes = [], parentPath = '') {
         label: route.meta.title,
         path,
         route: { path },
+        icon: route.meta?.icon,
         disabled: !selectable,
         children
       }
@@ -583,13 +588,23 @@ function collectQuickLeafEntries(nodes = [], entries = []) {
       entries.push({
         key: node.key,
         label: node.label,
-        icon: Document,
+        ...resolveQuickIcon(node.icon),
         tone: resolveQuickTone(entries.length),
         route: node.route
       })
     }
   })
   return entries
+}
+
+function resolveQuickIcon(icon) {
+  if (!icon || icon === '#') {
+    return { icon: Document, iconType: 'component' }
+  }
+  if (ElementPlusIconsVue[icon]) {
+    return { icon: ElementPlusIconsVue[icon], iconType: 'component' }
+  }
+  return { icon, iconType: 'svg' }
 }
 
 function resolveQuickTone(index) {
@@ -1312,7 +1327,8 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.quick-entry .el-icon {
+.quick-entry .el-icon,
+.quick-entry__svg-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1323,11 +1339,17 @@ onBeforeUnmount(() => {
   background: #eaf2ff;
 }
 
+.quick-entry__svg-icon :deep(.svg-icon) {
+  width: 1em;
+  height: 1em;
+}
+
 .quick-entry--blue {
   color: #1f65c8;
 }
 
-.quick-entry--blue .el-icon {
+.quick-entry--blue .el-icon,
+.quick-entry--blue .quick-entry__svg-icon {
   background: #2f9df4;
   color: #fff;
 }
@@ -1336,7 +1358,8 @@ onBeforeUnmount(() => {
   color: #0f8794;
 }
 
-.quick-entry--cyan .el-icon {
+.quick-entry--cyan .el-icon,
+.quick-entry--cyan .quick-entry__svg-icon {
   background: #39c9c1;
   color: #fff;
 }
@@ -1347,7 +1370,9 @@ onBeforeUnmount(() => {
 }
 
 .quick-entry--amber .el-icon,
-.quick-entry--orange .el-icon {
+.quick-entry--orange .el-icon,
+.quick-entry--amber .quick-entry__svg-icon,
+.quick-entry--orange .quick-entry__svg-icon {
   background: #ffb22f;
   color: #fff;
 }
@@ -1356,7 +1381,8 @@ onBeforeUnmount(() => {
   color: #6652c7;
 }
 
-.quick-entry--purple .el-icon {
+.quick-entry--purple .el-icon,
+.quick-entry--purple .quick-entry__svg-icon {
   background: #7565f1;
   color: #fff;
 }
@@ -1367,7 +1393,9 @@ onBeforeUnmount(() => {
 }
 
 .quick-entry--green .el-icon,
-.quick-entry--teal .el-icon {
+.quick-entry--teal .el-icon,
+.quick-entry--green .quick-entry__svg-icon,
+.quick-entry--teal .quick-entry__svg-icon {
   background: #34d072;
   color: #fff;
 }
@@ -1376,7 +1404,8 @@ onBeforeUnmount(() => {
   color: #c84848;
 }
 
-.quick-entry--red .el-icon {
+.quick-entry--red .el-icon,
+.quick-entry--red .quick-entry__svg-icon {
   background: #ff4972;
   color: #fff;
 }
