@@ -1,7 +1,9 @@
 from datetime import datetime
+from pathlib import Path as FilePath
 from typing import Annotated
 
 from fastapi import File, Form, Path, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -17,6 +19,29 @@ from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.part_service import PartService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
+
+
+def resolve_part_nc_attachment_path(attachments: list[dict], file_name: str) -> FilePath | None:
+    normalized_name = FilePath(file_name or '').name
+    if not normalized_name:
+        return None
+    for item in attachments:
+        item_name = FilePath(str(item.get('fileName') or item.get('name') or '')).name
+        source_name = FilePath(str(item.get('sourceFileName') or '')).name
+        item_path = FilePath(str(item.get('filePath') or ''))
+        if normalized_name in {item_name, source_name} and item_path.exists() and item_path.is_file():
+            return item_path
+    return None
+
+
+def resolve_part_nc_attachment_download_name(attachments: list[dict], file_name: str, local_path: FilePath) -> str:
+    normalized_name = FilePath(file_name or '').name
+    for item in attachments:
+        item_name = FilePath(str(item.get('fileName') or item.get('name') or '')).name
+        source_name = FilePath(str(item.get('sourceFileName') or '')).name
+        if normalized_name in {item_name, source_name}:
+            return item_name or local_path.name
+    return local_path.name
 
 part_controller = APIRouterPro(
     prefix='/system/part',
@@ -162,6 +187,65 @@ async def query_part_process_operations(
     logger.info(f'查询零件工序成功 part_id={part_id}')
     operation_models = [ProcessOperationModel.model_validate(item) for item in operations]
     return ResultModel.ok(operation_models)
+
+
+@part_controller.get(
+    '/{part_id}/nc-program-attachments',
+    summary='查询零件NC程序附件',
+    description='根据零件 ID 查询 ZIP 导入工作区中匹配到的 NC 加工程序单附件',
+    response_model=ResultModel,
+    dependencies=[UserInterfaceAuthDependency('system:part:query')],
+)
+async def query_part_nc_program_attachments(
+    request: Request,
+    part_id: Annotated[int, Path(description='零件ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    attachments = await PartService.get_part_nc_program_attachments_services(query_db, part_id)
+    logger.info(f'查询零件NC程序附件成功 part_id={part_id}')
+    return ResultModel.ok(attachments)
+
+
+@part_controller.get(
+    '/{part_id}/nc-program-attachments/download',
+    summary='下载零件NC程序附件',
+    dependencies=[UserInterfaceAuthDependency('system:part:query')],
+)
+async def download_part_nc_program_attachment(
+    request: Request,
+    part_id: Annotated[int, Path(description='零件ID')],
+    file_name: Annotated[str, Query(alias='fileName', description='附件文件名')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> FileResponse:
+    attachments = await PartService.get_part_nc_program_attachments_services(query_db, part_id)
+    local_path = resolve_part_nc_attachment_path(attachments, file_name)
+    if local_path is None:
+        raise FileNotFoundError('NC程序附件不存在或不属于当前零件')
+    download_name = resolve_part_nc_attachment_download_name(attachments, file_name, local_path)
+    return FileResponse(
+        path=local_path,
+        filename=download_name,
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+
+
+@part_controller.get(
+    '/{part_id}/nc-program-attachments/preview',
+    summary='预览零件NC程序附件',
+    dependencies=[UserInterfaceAuthDependency('system:part:query')],
+)
+async def preview_part_nc_program_attachment(
+    request: Request,
+    part_id: Annotated[int, Path(description='零件ID')],
+    file_name: Annotated[str, Query(alias='fileName', description='附件文件名')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    attachments = await PartService.get_part_nc_program_attachments_services(query_db, part_id)
+    local_path = resolve_part_nc_attachment_path(attachments, file_name)
+    if local_path is None:
+        raise FileNotFoundError('NC程序附件不存在或不属于当前零件')
+    preview_data = PartService.build_nc_program_attachment_preview(local_path)
+    return ResultModel.ok(preview_data)
 
 
 @part_controller.post(

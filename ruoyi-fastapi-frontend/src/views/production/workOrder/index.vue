@@ -1,5 +1,5 @@
 <template>
-  <div class="app-container">
+  <div class="app-container work-order-page">
     <el-card shadow="never" class="board-hero">
       <div class="board-hero-content">
         <div>
@@ -30,12 +30,13 @@
         <el-button type="danger" plain icon="Warning" :disabled="repairDisabled" @click="openRepairDialog()" v-hasPermi="['production:workOrder:edit']">发起整修</el-button>
         <el-button type="warning" plain icon="RefreshRight" :disabled="rescheduleApplyDisabled" @click="openRescheduleDialog()" v-hasPermi="['production:workOrder:edit']">重排申请</el-button>
         <el-button type="primary" plain icon="Edit" :disabled="reportDisabled" @click="openReportDialog()" v-hasPermi="['production:workReport:add']">报工</el-button>
+        <el-button type="primary" plain icon="Document" :disabled="single" @click="openElectronicOrderDialog()" v-hasPermi="['production:workOrder:query']">电子工单</el-button>
         <el-button type="success" plain icon="Edit" :disabled="updateDisabled" @click="handleUpdate()" v-hasPermi="['production:workOrder:edit']">修改</el-button>
         <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()" v-hasPermi="['production:workOrder:remove']">删除</el-button>
         <el-button type="info" plain icon="View" :disabled="single" @click="openDetailDialog()" v-hasPermi="['production:workOrder:query']">详细</el-button>
       </div>
       <div class="toolbar-actions-right">
-        <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" class="toolbar-search-form">
+        <el-form :model="queryParams" ref="queryRef" :inline="true" class="toolbar-search-form">
           <el-form-item label="关键词" prop="orderNo">
             <el-input v-model="queryParams.orderNo" placeholder="工单号 / 项目号 / 模具号 / 零件号" clearable style="width: 240px" @keyup.enter="handleQuery" />
           </el-form-item>
@@ -65,7 +66,6 @@
             <el-button icon="Refresh" @click="resetQuery">重置</el-button>
           </el-form-item>
         </el-form>
-        <right-toolbar v-model:showSearch="showSearch" @queryTable="handleQuery" />
       </div>
     </div>
 
@@ -124,9 +124,10 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" fixed="right" min-width="150">
+      <el-table-column label="操作" align="center" fixed="right" width="220">
         <template #default="scope">
           <el-button link type="primary" @click="handleExecutionDetail(scope.row)" v-hasPermi="['production:workOrder:query']">执行详情</el-button>
+          <el-button link type="primary" @click="openElectronicOrderDialog(scope.row)" v-hasPermi="['production:workOrder:query']">电子工单</el-button>
           <el-button link type="danger" @click="handleDelete(scope.row)" v-hasPermi="['production:workOrder:remove']">删除</el-button>
         </template>
       </el-table-column>
@@ -213,6 +214,203 @@
           <el-button @click="detailOpen = false">关 闭</el-button>
         </div>
       </template>
+    </el-dialog>
+
+    <el-dialog v-model="electronicOrderOpen" width="1180px" append-to-body class="electronic-order-dialog" @closed="handleElectronicOrderClosed">
+      <template #header>
+        <div class="electronic-order-header">
+          <div>
+            <div class="electronic-order-title">电子工单预览</div>
+            <div class="electronic-order-subtitle">可先调整本次导出内容，再导出电子工单文件。</div>
+          </div>
+          <div class="electronic-order-header-actions">
+            <el-button icon="FolderOpened" @click="openElectronicOrderNcAttachmentDialog">NC程序单附件</el-button>
+            <el-button type="primary" icon="Download" @click="exportElectronicOrderExcel">导出 Excel</el-button>
+            <el-button icon="Document" @click="exportElectronicOrderPdf">导出 PDF</el-button>
+          </div>
+        </div>
+      </template>
+      <div v-loading="electronicOrderLoading" class="electronic-order-body">
+        <el-form :model="electronicOrderForm" label-width="92px" class="electronic-order-form">
+          <div class="electronic-order-sheet">
+            <div class="electronic-order-top">
+              <div class="electronic-order-section">
+                <div class="electronic-order-section-title">工单信息</div>
+                <div class="electronic-order-grid">
+                  <el-form-item label="工单号"><el-input v-model="electronicOrderForm.workOrder.orderNo" /></el-form-item>
+                  <el-form-item label="项目号"><el-input v-model="electronicOrderForm.workOrder.projectNo" /></el-form-item>
+                  <el-form-item label="模具号"><el-input v-model="electronicOrderForm.workOrder.moldNo" /></el-form-item>
+                  <el-form-item label="模具名称"><el-input v-model="electronicOrderForm.workOrder.moldName" /></el-form-item>
+                  <el-form-item label="零件号"><el-input v-model="electronicOrderForm.workOrder.partNo" /></el-form-item>
+                  <el-form-item label="零件名称"><el-input v-model="electronicOrderForm.workOrder.partName" /></el-form-item>
+                  <el-form-item label="工艺编号"><el-input v-model="electronicOrderForm.workOrder.processId" /></el-form-item>
+                  <el-form-item label="工艺路线"><el-input v-model="electronicOrderForm.workOrder.processName" /></el-form-item>
+                  <el-form-item label="计划数量"><el-input-number v-model="electronicOrderForm.workOrder.planQuantity" :min="0" style="width: 100%" /></el-form-item>
+                  <el-form-item label="计划工时"><el-input-number v-model="electronicOrderForm.workOrder.planHours" :min="0" :precision="1" style="width: 100%" /></el-form-item>
+                </div>
+              </div>
+              <div class="electronic-order-qr">
+                <div class="qr-box">二维码</div>
+                <el-input v-model="electronicOrderForm.qrCode.url" type="textarea" :rows="3" />
+              </div>
+            </div>
+
+            <div class="electronic-order-section">
+              <div class="electronic-order-section-title">工序区</div>
+              <el-table :data="electronicOrderForm.operationRows" size="small" border>
+                <el-table-column label="序号" prop="index" width="70" />
+                <el-table-column label="工序编号" min-width="110">
+                  <template #default="scope"><el-input v-model="scope.row.operationNo" /></template>
+                </el-table-column>
+                <el-table-column label="工序名称" min-width="120">
+                  <template #default="scope"><el-input v-model="scope.row.operationName" /></template>
+                </el-table-column>
+                <el-table-column label="面编号" width="90">
+                  <template #default="scope"><el-input v-model="scope.row.faceCode" /></template>
+                </el-table-column>
+                <el-table-column label="面名称" width="100">
+                  <template #default="scope"><el-input v-model="scope.row.faceName" /></template>
+                </el-table-column>
+                <el-table-column label="工作内容/注意事项" min-width="180">
+                  <template #default="scope"><el-input v-model="scope.row.workContent" /></template>
+                </el-table-column>
+                <el-table-column label="机代码" min-width="160">
+                  <template #default="scope"><el-input v-model="scope.row.programSheetName" /></template>
+                </el-table-column>
+              </el-table>
+            </div>
+
+            <div class="electronic-order-section">
+              <div class="electronic-order-section-title">用料区</div>
+              <el-table :data="electronicOrderForm.materialRows" size="small" border>
+                <el-table-column label="序号" prop="index" width="70" />
+                <el-table-column label="物料编号" min-width="120">
+                  <template #default="scope"><el-input v-model="scope.row.materialNo" /></template>
+                </el-table-column>
+                <el-table-column label="物料名称" min-width="140">
+                  <template #default="scope"><el-input v-model="scope.row.materialName" /></template>
+                </el-table-column>
+                <el-table-column label="需求" width="100">
+                  <template #default="scope"><el-input-number v-model="scope.row.requiredQuantity" :min="0" style="width: 100%" /></template>
+                </el-table-column>
+                <el-table-column label="预占" width="100">
+                  <template #default="scope"><el-input-number v-model="scope.row.reservedQuantity" :min="0" style="width: 100%" /></template>
+                </el-table-column>
+                <el-table-column label="领料" width="100">
+                  <template #default="scope"><el-input-number v-model="scope.row.issuedQuantity" :min="0" style="width: 100%" /></template>
+                </el-table-column>
+                <el-table-column label="批次/库位" min-width="150">
+                  <template #default="scope"><el-input v-model="scope.row.warehouse" /></template>
+                </el-table-column>
+                <el-table-column label="状态" min-width="120">
+                  <template #default="scope"><el-input v-model="scope.row.status" /></template>
+                </el-table-column>
+              </el-table>
+            </div>
+
+            <div class="electronic-order-section">
+              <div class="electronic-order-section-title">排产区 / 现场记录区</div>
+              <div class="electronic-order-grid">
+                <el-form-item label="设备"><el-input v-model="electronicOrderForm.scheduleInfo.equipmentName" /></el-form-item>
+                <el-form-item label="人员"><el-input v-model="electronicOrderForm.scheduleInfo.workerName" /></el-form-item>
+                <el-form-item label="计划开始"><el-input v-model="electronicOrderForm.scheduleInfo.plannedStartTime" /></el-form-item>
+                <el-form-item label="计划结束"><el-input v-model="electronicOrderForm.scheduleInfo.plannedEndTime" /></el-form-item>
+                <el-form-item label="实际开工"><el-input v-model="electronicOrderForm.siteRecord.actualStartTime" /></el-form-item>
+                <el-form-item label="实际完工"><el-input v-model="electronicOrderForm.siteRecord.actualEndTime" /></el-form-item>
+                <el-form-item label="质检结果"><el-input v-model="electronicOrderForm.siteRecord.qualityResult" /></el-form-item>
+                <el-form-item label="签字确认"><el-input v-model="electronicOrderForm.siteRecord.productionConfirm" /></el-form-item>
+              </div>
+            </div>
+          </div>
+        </el-form>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" icon="Download" @click="exportElectronicOrderExcel">导出 Excel</el-button>
+          <el-button icon="Document" @click="exportElectronicOrderPdf">导出 PDF</el-button>
+          <el-button @click="electronicOrderOpen = false">关 闭</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="electronicOrderNcAttachmentOpen" title="NC程序单附件" width="960px" append-to-body>
+      <el-table v-loading="electronicOrderNcAttachmentLoading" :data="electronicOrderNcAttachmentList" border>
+        <el-table-column label="附件名称" prop="fileName" min-width="260" show-overflow-tooltip />
+        <el-table-column label="覆盖面" min-width="140">
+          <template #default="scope">{{ formatNcAttachmentFaceCodes(scope.row.faceCodes) }}</template>
+        </el-table-column>
+        <el-table-column label="程序数" prop="programCount" width="90" align="center" />
+        <el-table-column label="大小" width="110" align="center">
+          <template #default="scope">{{ formatNcAttachmentFileSize(scope.row.size) }}</template>
+        </el-table-column>
+        <el-table-column label="来源" width="110" align="center">
+          <template #default="scope">
+            <el-tag type="info">{{ scope.row.source === 'zip_import' ? 'ZIP导入' : scope.row.source || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" align="center" fixed="right">
+          <template #default="scope">
+            <el-button link type="primary" @click="previewElectronicOrderNcAttachment(scope.row)">预览</el-button>
+            <el-button link type="primary" @click="downloadElectronicOrderNcAttachment(scope.row)">下载</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty
+        v-if="!electronicOrderNcAttachmentLoading && !electronicOrderNcAttachmentList.length"
+        description="当前工单暂无NC程序单附件"
+        :image-size="72"
+      />
+    </el-dialog>
+
+    <el-dialog
+      v-model="electronicOrderNcPreviewOpen"
+      :title="electronicOrderNcPreviewTitle"
+      width="90vw"
+      append-to-body
+      destroy-on-close
+      @closed="resetElectronicOrderNcPreview"
+    >
+      <div v-loading="electronicOrderNcPreviewLoading" class="nc-excel-preview">
+        <vue-office-excel
+          v-if="electronicOrderNcPreviewSrc"
+          :src="electronicOrderNcPreviewSrc"
+          class="nc-excel-preview__viewer"
+          @rendered="handleElectronicOrderNcPreviewRendered"
+          @error="handleElectronicOrderNcPreviewError"
+        />
+        <div v-if="electronicOrderNcPreviewFallbackVisible" class="nc-preview-fallback">
+          <el-tabs v-model="electronicOrderNcPreviewActiveSheet" class="nc-preview-fallback__tabs">
+            <el-tab-pane
+              v-for="sheet in electronicOrderNcPreviewSheets"
+              :key="sheet.name"
+              :name="sheet.name"
+              :label="sheet.name"
+            >
+              <div class="nc-preview-sheet">
+                <div class="nc-preview-sheet__meta">
+                  <span>{{ sheet.maxRow }} 行</span>
+                  <span>{{ sheet.maxColumn }} 列</span>
+                </div>
+                <div class="nc-preview-grid-wrap">
+                  <div class="nc-preview-grid" :style="getNcPreviewGridStyle(sheet)">
+                    <div
+                      v-for="cell in getNcPreviewRenderedCells(sheet)"
+                      :key="cell.key"
+                      class="nc-preview-grid__cell"
+                      :class="cell.className"
+                      :style="cell.style"
+                    >
+                      <template v-if="cell.type === 'index'">{{ cell.label }}</template>
+                      <template v-else-if="cell.type === 'text'">{{ cell.text }}</template>
+                      <img v-else-if="cell.type === 'image'" :src="cell.src" :alt="cell.alt" class="nc-preview-grid__image" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </el-tab-pane>
+          </el-tabs>
+        </div>
+      </div>
     </el-dialog>
 
     <el-dialog
@@ -482,9 +680,12 @@
 import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
+import VueOfficeExcel from '@vue-office/excel'
+import { delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderElectronicOrder, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import { getMold } from '@/api/system/mold'
+import { getPartNcProgramAttachments, previewPartNcProgramAttachment } from '@/api/system/part'
+import { downloadAttachmentWithAuth, fetchAttachmentObjectUrl, revokeAttachmentObjectUrl } from '@/utils/contractAttachment'
 import { parseTime } from '@/utils/ruoyi'
 import { clearViewState, isViewStateDirty, loadViewState, markViewStateDirty, saveViewState } from '@/utils/viewStateCache'
 
@@ -509,12 +710,27 @@ const candidateList = ref([])
 const boardLoading = ref(false)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
+const electronicOrderOpen = ref(false)
+const electronicOrderLoading = ref(false)
+const electronicOrderWorkOrderId = ref(undefined)
+const electronicOrderNcAttachmentOpen = ref(false)
+const electronicOrderNcAttachmentLoading = ref(false)
+const electronicOrderNcAttachmentList = ref([])
+const electronicOrderNcPreviewOpen = ref(false)
+const electronicOrderNcPreviewLoading = ref(false)
+const electronicOrderNcPreviewTitle = ref('')
+const electronicOrderNcPreviewSrc = ref('')
+const electronicOrderNcPreviewFallbackVisible = ref(false)
+const electronicOrderNcPreviewSheets = ref([])
+const electronicOrderNcPreviewActiveSheet = ref('')
+const electronicOrderNcPreviewCurrentRow = ref(null)
 const generateOpen = ref(false)
 const editOpen = ref(false)
 const reportOpen = ref(false)
 const rescheduleOpen = ref(false)
 const title = ref('')
 const detailForm = ref({})
+const electronicOrderForm = ref(createEmptyElectronicOrderForm())
 const currentRescheduleOrderId = ref(undefined)
 let skipInitialActivated = true
 const summary = ref({})
@@ -896,6 +1112,30 @@ const candidateSummaryText = computed(() => {
 
 function dataOf(res) {
   return res?.data ?? res?.result ?? res ?? {}
+}
+
+function createEmptyElectronicOrderForm() {
+  return {
+    workOrder: {},
+    operationRows: [],
+    materialRows: [],
+    scheduleInfo: {},
+    siteRecord: {},
+    qrCode: {},
+    templateInfo: {}
+  }
+}
+
+function normalizeElectronicOrder(source = {}) {
+  return {
+    workOrder: { ...(source.workOrder || {}) },
+    operationRows: Array.isArray(source.operationRows) ? source.operationRows.map((item) => ({ ...item })) : [],
+    materialRows: Array.isArray(source.materialRows) ? source.materialRows.map((item) => ({ ...item })) : [],
+    scheduleInfo: { ...(source.scheduleInfo || {}) },
+    siteRecord: { ...(source.siteRecord || {}) },
+    qrCode: { ...(source.qrCode || {}) },
+    templateInfo: { ...(source.templateInfo || {}) }
+  }
 }
 
 function num(value) {
@@ -1360,6 +1600,334 @@ function handleExecutionDetail(row) {
   const workOrderId = targetRow?.id || ids.value[0]
   if (!workOrderId) return
   router.push(`/production/workOrder-execution/index/${workOrderId}`)
+}
+
+function openElectronicOrderDialog(row) {
+  const targetRow = row || selectedRows.value[0]
+  const workOrderId = targetRow?.id || ids.value[0]
+  if (!workOrderId) {
+    ElMessage.warning('请选择一条工单数据')
+    return
+  }
+  electronicOrderWorkOrderId.value = workOrderId
+  electronicOrderForm.value = createEmptyElectronicOrderForm()
+  electronicOrderOpen.value = true
+  electronicOrderLoading.value = true
+  getWorkOrderElectronicOrder(workOrderId).then((response) => {
+    electronicOrderForm.value = normalizeElectronicOrder(dataOf(response))
+  }).catch(() => {
+    electronicOrderOpen.value = false
+  }).finally(() => {
+    electronicOrderLoading.value = false
+  })
+}
+
+function exportElectronicOrderExcel() {
+  const workOrderId = electronicOrderWorkOrderId.value
+  if (!workOrderId) {
+    ElMessage.warning('未获取到工单 ID')
+    return
+  }
+  const workOrder = electronicOrderForm.value.workOrder || {}
+  const orderNo = workOrder.orderNo || workOrderId
+  const partNo = workOrder.partNo || 'part'
+  proxy.download(
+    `production/workOrder/${workOrderId}/electronic-order/export`,
+    electronicOrderForm.value,
+    `生产派工单_${orderNo}_${partNo}_${parseTime(new Date(), '{y}{m}{d}{h}{i}')}.xlsx`,
+    {
+      headers: { 'Content-Type': 'application/json;charset=utf-8' },
+      transformRequest: [(data) => JSON.stringify(data)]
+    }
+  )
+}
+
+function exportElectronicOrderPdf() {
+  ElMessage.warning('PDF导出暂未接入。现有PDF能力主要用于合同PDF解析，电子工单PDF生成需要单独接入生成器。')
+}
+
+function handleElectronicOrderClosed() {
+  electronicOrderNcAttachmentOpen.value = false
+  electronicOrderNcAttachmentList.value = []
+  resetElectronicOrderNcPreview()
+}
+
+function getElectronicOrderPartId() {
+  return num(electronicOrderForm.value?.workOrder?.partId ?? selectedWorkOrder.value?.partId ?? selectedRows.value[0]?.partId)
+}
+
+function electronicOrderNcAttachmentResource(row) {
+  const partId = getElectronicOrderPartId()
+  if (!partId || !row?.fileName) {
+    return null
+  }
+  return {
+    name: row.fileName,
+    url: `/system/part/${partId}/nc-program-attachments/download?fileName=${encodeURIComponent(row.sourceFileName || row.fileName)}`
+  }
+}
+
+async function openElectronicOrderNcAttachmentDialog() {
+  const partId = getElectronicOrderPartId()
+  if (!partId) {
+    ElMessage.warning('当前工单未关联零件，无法查看NC程序单附件')
+    return
+  }
+  electronicOrderNcAttachmentOpen.value = true
+  electronicOrderNcAttachmentLoading.value = true
+  try {
+    const response = await getPartNcProgramAttachments(partId)
+    electronicOrderNcAttachmentList.value = response?.data ?? response ?? []
+  } catch (error) {
+    console.error('获取电子工单NC程序单附件失败:', error)
+    electronicOrderNcAttachmentList.value = []
+  } finally {
+    electronicOrderNcAttachmentLoading.value = false
+  }
+}
+
+async function previewElectronicOrderNcAttachment(row) {
+  const attachment = electronicOrderNcAttachmentResource(row)
+  if (!attachment) {
+    return
+  }
+  resetElectronicOrderNcPreview()
+  electronicOrderNcPreviewOpen.value = true
+  electronicOrderNcPreviewLoading.value = true
+  electronicOrderNcPreviewTitle.value = attachment.name || 'NC程序单附件预览'
+  electronicOrderNcPreviewCurrentRow.value = row
+  try {
+    electronicOrderNcPreviewSrc.value = await fetchAttachmentObjectUrl(attachment.url)
+  } catch (error) {
+    electronicOrderNcPreviewLoading.value = false
+    console.error('电子工单NC程序单附件预览失败:', error)
+    await loadElectronicOrderNcPreviewFallback(row)
+  }
+}
+
+function resetElectronicOrderNcPreview() {
+  revokeAttachmentObjectUrl(electronicOrderNcPreviewSrc.value)
+  electronicOrderNcPreviewSrc.value = ''
+  electronicOrderNcPreviewTitle.value = ''
+  electronicOrderNcPreviewLoading.value = false
+  electronicOrderNcPreviewFallbackVisible.value = false
+  electronicOrderNcPreviewSheets.value = []
+  electronicOrderNcPreviewActiveSheet.value = ''
+  electronicOrderNcPreviewCurrentRow.value = null
+}
+
+function handleElectronicOrderNcPreviewRendered() {
+  electronicOrderNcPreviewLoading.value = false
+}
+
+function handleElectronicOrderNcPreviewError(error) {
+  console.error('电子工单NC程序单附件渲染失败:', error)
+  loadElectronicOrderNcPreviewFallbackByCurrent()
+}
+
+async function loadElectronicOrderNcPreviewFallback(row) {
+  const partId = getElectronicOrderPartId()
+  if (!partId) {
+    return
+  }
+  try {
+    const response = await previewPartNcProgramAttachment(partId, row.sourceFileName || row.fileName)
+    const data = response?.data ?? response ?? {}
+    electronicOrderNcPreviewFallbackVisible.value = true
+    electronicOrderNcPreviewSheets.value = Array.isArray(data.sheets) ? data.sheets : []
+    electronicOrderNcPreviewActiveSheet.value = electronicOrderNcPreviewSheets.value[0]?.name || ''
+    revokeAttachmentObjectUrl(electronicOrderNcPreviewSrc.value)
+    electronicOrderNcPreviewSrc.value = ''
+  } catch (error) {
+    console.error('电子工单NC程序单附件后备预览失败:', error)
+    ElMessage.warning(error?.message || 'Excel预览失败，请下载原文件查看')
+  } finally {
+    electronicOrderNcPreviewLoading.value = false
+  }
+}
+
+function loadElectronicOrderNcPreviewFallbackByCurrent() {
+  if (!electronicOrderNcPreviewCurrentRow.value) {
+    ElMessage.warning('Excel预览失败，请下载原文件查看')
+    return
+  }
+  loadElectronicOrderNcPreviewFallback(electronicOrderNcPreviewCurrentRow.value)
+}
+
+function getNcPreviewGridStyle(sheet) {
+  const columns = [`48px`]
+  for (let i = 1; i <= (sheet?.maxColumn || 0); i += 1) {
+    columns.push(`${getNcPreviewColumnWidth(sheet, i)}px`)
+  }
+  const rows = []
+  for (let i = 1; i <= (sheet?.maxRow || 0); i += 1) {
+    const height = Number(sheet?.rowHeights?.[i] || 15)
+    rows.push(`${Math.max(24, height * 1.35)}px`)
+  }
+  return {
+    gridTemplateColumns: columns.join(' '),
+    gridTemplateRows: rows.join(' '),
+  }
+}
+
+function getNcPreviewColumnWidth(sheet, colIndex) {
+  const baseWidth = Math.max(48, Number(sheet?.columnWidths?.[colIndex] || 8) * 7)
+  let contentWidth = 0
+  for (const cell of sheet?.cells || []) {
+    if (cell.col !== colIndex) {
+      continue
+    }
+    const text = String(cell.value || '')
+    if (!text) {
+      continue
+    }
+    contentWidth = Math.max(contentWidth, getNcPreviewTextWidth(text))
+  }
+  return Math.min(360, Math.max(baseWidth, contentWidth))
+}
+
+function getNcPreviewTextWidth(text) {
+  if (!text) {
+    return 0
+  }
+  if (/^[序号刀号刀具转速时间进给备注客户路径日期模号]+$/.test(text)) {
+    return Math.max(56, text.length * 18 + 20)
+  }
+  if (text.includes('\\') || text.includes('/')) {
+    return Math.min(360, text.length * 6 + 28)
+  }
+  if (text.includes('-') && text.length >= 14) {
+    return Math.min(240, text.length * 7 + 24)
+  }
+  if (/[\u4e00-\u9fa5]/.test(text)) {
+    return Math.min(180, text.length * 16 + 20)
+  }
+  return Math.min(160, text.length * 8 + 20)
+}
+
+function getNcPreviewRenderedCells(sheet) {
+  const cells = []
+  const mergeMap = new Map()
+  for (const merge of sheet?.merges || []) {
+    for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
+      for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
+        mergeMap.set(`${row}:${col}`, merge)
+      }
+    }
+  }
+  const cellMap = new Map((sheet?.cells || []).map((cell) => [`${cell.row}:${cell.col}`, cell]))
+  const used = new Set()
+  for (let rowIndex = 1; rowIndex <= (sheet?.maxRow || 0); rowIndex += 1) {
+    cells.push({
+      key: `index-${rowIndex}`,
+      type: 'index',
+      label: rowIndex,
+      className: 'nc-preview-grid__index',
+      style: { gridRow: rowIndex, gridColumn: 1 },
+    })
+    for (let colIndex = 1; colIndex <= (sheet?.maxColumn || 0); colIndex += 1) {
+      const key = `${rowIndex}:${colIndex}`
+      if (used.has(key)) {
+        continue
+      }
+      const merge = mergeMap.get(key)
+      const cell = cellMap.get(key)
+      if (merge && (merge.minRow !== rowIndex || merge.minCol !== colIndex)) {
+        continue
+      }
+      const rowspan = merge ? merge.maxRow - merge.minRow + 1 : 1
+      const colspan = merge ? merge.maxCol - merge.minCol + 1 : 1
+      if (merge) {
+        for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
+          for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
+            used.add(`${row}:${col}`)
+          }
+        }
+      } else {
+        used.add(key)
+      }
+      const image = (sheet?.images || []).find((item) => item.fromRow === rowIndex && item.fromCol === colIndex)
+      if (image) {
+        const imageSpan = getNcPreviewImageSpan(sheet, image)
+        cells.push({
+          key: `img-${rowIndex}-${colIndex}`,
+          type: 'image',
+          src: image.src,
+          alt: image.name,
+          className: 'nc-preview-grid__image-cell',
+          style: {
+            gridRow: `${rowIndex} / span ${imageSpan.rowspan}`,
+            gridColumn: `${colIndex + 1} / span ${imageSpan.colspan}`,
+          },
+        })
+        continue
+      }
+      cells.push({
+        key,
+        type: 'text',
+        text: cell?.value || '',
+        className: cell?.value ? 'has-value' : '',
+        style: {
+          gridRow: `${rowIndex} / span ${rowspan}`,
+          gridColumn: `${colIndex + 1} / span ${colspan}`,
+        },
+      })
+    }
+  }
+  return cells
+}
+
+function getNcPreviewImageSpan(sheet, image) {
+  const targetWidth = Number(image?.widthPx || 0)
+  const targetHeight = Number(image?.heightPx || 0)
+  let width = 0
+  let colspan = 1
+  for (let col = image.fromCol; col <= (sheet?.maxColumn || image.fromCol); col += 1) {
+    width += getNcPreviewColumnWidth(sheet, col)
+    colspan = col - image.fromCol + 1
+    if (targetWidth && width >= targetWidth) {
+      break
+    }
+  }
+  let height = 0
+  let rowspan = 1
+  for (let row = image.fromRow; row <= (sheet?.maxRow || image.fromRow); row += 1) {
+    height += Math.max(24, Number(sheet?.rowHeights?.[row] || 15) * 1.35)
+    rowspan = row - image.fromRow + 1
+    if (targetHeight && height >= targetHeight) {
+      break
+    }
+  }
+  return { colspan, rowspan }
+}
+
+async function downloadElectronicOrderNcAttachment(row) {
+  const attachment = electronicOrderNcAttachmentResource(row)
+  if (!attachment) {
+    return
+  }
+  await downloadAttachmentWithAuth(attachment)
+}
+
+function formatNcAttachmentFaceCodes(value) {
+  if (!Array.isArray(value) || !value.length) {
+    return '-'
+  }
+  return value.join('、')
+}
+
+function formatNcAttachmentFileSize(value) {
+  const size = Number(value || 0)
+  if (!size) {
+    return '-'
+  }
+  if (size < 1024) {
+    return `${size} B`
+  }
+  if (size < 1024 * 1024) {
+    return `${(size / 1024).toFixed(1)} KB`
+  }
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
 function candidateSelectable(row) {
@@ -1909,6 +2477,10 @@ onActivated(() => {
 </script>
 
 <style scoped>
+.work-order-page {
+  padding: 16px !important;
+}
+
 .toolbar-bar {
   display: flex;
   justify-content: space-between;
@@ -1928,10 +2500,14 @@ onActivated(() => {
   margin-left: 0;
 }
 
+.board-actions,
 .toolbar-actions-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0px;
+}
+
+.toolbar-actions-right {
   margin-left: auto;
 }
 
@@ -1959,7 +2535,7 @@ onActivated(() => {
 .board-hero-content {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
 }
 
@@ -1991,8 +2567,16 @@ onActivated(() => {
   padding: 16px;
 }
 
+.board-hero :deep(.el-card__body) {
+  padding: 12px 18px !important;
+}
+
+.board-stat-card :deep(.el-card__body) {
+  padding: 12px 18px !important;
+}
+
 .board-stat-card {
-  min-height: 104px;
+  min-height: 92px;
 }
 
 .board-stat-label {
@@ -2075,6 +2659,194 @@ onActivated(() => {
   overflow: visible;
   text-overflow: clip;
   line-height: 1.5;
+}
+
+.work-order-table :deep(.el-table__fixed-right .el-button + .el-button) {
+  margin-left: 8px;
+}
+
+.electronic-order-dialog :deep(.el-dialog__body) {
+  padding-top: 8px;
+}
+
+.electronic-order-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.electronic-order-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.electronic-order-subtitle {
+  margin-top: 4px;
+  color: #667085;
+  font-size: 13px;
+}
+
+.electronic-order-header-actions {
+  display: flex;
+  gap: 0px;
+}
+
+.electronic-order-body {
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
+.electronic-order-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.electronic-order-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 12px;
+}
+
+.electronic-order-section {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+  background: #fff;
+}
+
+.electronic-order-section-title {
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 10px;
+}
+
+.electronic-order-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+
+.electronic-order-form :deep(.el-form-item) {
+  margin-bottom: 10px;
+}
+
+.electronic-order-qr {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+  background: #f8fafc;
+}
+
+.qr-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  margin-bottom: 10px;
+  border: 1px dashed #94a3b8;
+  border-radius: 6px;
+  color: #64748b;
+  background: #fff;
+}
+
+.nc-excel-preview {
+  height: 70vh;
+  min-height: 520px;
+  overflow: hidden;
+}
+
+.nc-excel-preview__viewer {
+  height: 100%;
+}
+
+.nc-excel-preview :deep(.vue-office-excel) {
+  height: 100%;
+}
+
+.nc-preview-fallback {
+  height: 100%;
+  overflow: hidden;
+}
+
+.nc-preview-fallback__tabs {
+  height: 100%;
+}
+
+.nc-preview-fallback__tabs :deep(.el-tabs__content) {
+  height: calc(100% - 48px);
+}
+
+.nc-preview-fallback__tabs :deep(.el-tab-pane) {
+  height: 100%;
+}
+
+.nc-preview-sheet {
+  height: 100%;
+  overflow: hidden;
+  background: #fff;
+}
+
+.nc-preview-sheet__meta {
+  display: flex;
+  gap: 12px;
+  padding: 6px 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.nc-preview-grid-wrap {
+  height: calc(100% - 28px);
+  overflow: auto;
+}
+
+.nc-preview-grid {
+  position: relative;
+  display: grid;
+  min-width: 100%;
+  background: #fff;
+  font-size: 12px;
+}
+
+.nc-preview-grid__cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  overflow: hidden;
+  white-space: nowrap;
+  word-break: keep-all;
+  text-overflow: clip;
+}
+
+.nc-preview-grid__index {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  text-align: center;
+  font-weight: 400;
+}
+
+.nc-preview-grid__image-cell {
+  padding: 0;
+  overflow: hidden;
+}
+
+.nc-preview-grid__image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 
 .candidate-summary {
@@ -2231,10 +3003,16 @@ onActivated(() => {
     align-items: flex-start;
   }
 
+  .board-actions,
   .toolbar-actions-right,
   .toolbar-search-form {
     width: 100%;
     justify-content: flex-start;
+    align-items: flex-start;
+  }
+
+  .toolbar-search-form {
+    flex-wrap: wrap;
   }
 }
 </style>

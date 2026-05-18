@@ -7,6 +7,7 @@
       <template #extra>
         <div class="execution-header__actions">
           <el-button @click="goBack">返回工单列表</el-button>
+          <el-button type="primary" plain @click="exportElectronicOrder">导出电子工单</el-button>
           <el-button type="primary" @click="loadDetail">刷新</el-button>
         </div>
       </template>
@@ -401,7 +402,7 @@
 </template>
 
 <script setup name="WorkOrderExecution">
-import { computed, reactive, ref } from 'vue'
+import { computed, getCurrentInstance, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
@@ -411,6 +412,7 @@ import { getMold } from '@/api/system/mold'
 
 const route = useRoute()
 const router = useRouter()
+const { proxy } = getCurrentInstance()
 
 const loading = ref(false)
 const activeTab = ref('reservation')
@@ -803,6 +805,21 @@ function formatDateTime(value) {
 function formatQuantity(value) {
   const next = Number(value || 0)
   return Number.isInteger(next) ? String(next) : next.toFixed(3).replace(/\.?0+$/, '')
+}
+
+function exportElectronicOrder() {
+  const workOrderId = Number(route.params.workOrderId || workOrder.value.id || 0)
+  if (!workOrderId) {
+    ElMessage.warning('未获取到工单 ID')
+    return
+  }
+  const orderNo = workOrder.value.orderNo || workOrderId
+  const partNo = workOrder.value.partNo || 'part'
+  proxy.download(
+    `production/workOrder/${workOrderId}/electronic-order/export`,
+    {},
+    `生产派工单_${orderNo}_${partNo}_${parseTime(new Date(), '{y}{m}{d}{h}{i}')}.xlsx`
+  )
 }
 
 function resetReportForm() {

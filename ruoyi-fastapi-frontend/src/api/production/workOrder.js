@@ -37,6 +37,13 @@ export function getWorkOrderExecutionDetail(id) {
   })
 }
 
+export function getWorkOrderElectronicOrder(id) {
+  return request({
+    url: '/production/workOrder/' + id + '/electronic-order',
+    method: 'get'
+  })
+}
+
 export function submitWorkOrderMaterialAction(data) {
   return request({
     url: '/production/workOrder/material-action',

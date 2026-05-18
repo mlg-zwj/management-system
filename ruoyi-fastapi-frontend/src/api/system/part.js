@@ -33,6 +33,23 @@ export function getPartProcessOperations(partId) {
   })
 }
 
+// 查询零件 NC 程序附件
+export function getPartNcProgramAttachments(partId) {
+  return request({
+    url: '/system/part/' + partId + '/nc-program-attachments',
+    method: 'get'
+  })
+}
+
+// 预览零件 NC 程序附件
+export function previewPartNcProgramAttachment(partId, fileName) {
+  return request({
+    url: '/system/part/' + partId + '/nc-program-attachments/preview',
+    method: 'get',
+    params: { fileName }
+  })
+}
+
 // 查询零件关联的钢料需求
 export function listMaterialRequirementByPart(partId) {
   return request({

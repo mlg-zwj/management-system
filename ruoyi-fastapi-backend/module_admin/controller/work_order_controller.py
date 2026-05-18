@@ -1,7 +1,9 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import Path, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -30,6 +32,7 @@ from module_admin.entity.vo.work_order_vo import (
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.work_order_service import WorkOrderService
+from utils.common_util import bytes2file_response
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -415,6 +418,60 @@ async def get_work_order_execution_detail(
     result = await WorkOrderService.get_work_order_execution_detail_services(query_db, work_order_id)
     logger.info('获取工单执行详情成功')
     return ResultModel.ok(result)
+
+
+@work_order_controller.get(
+    '/{work_order_id}/electronic-order',
+    summary='获取电子工单数据接口',
+    description='用于获取单张工单电子工单预览/导出所需的结构化数据',
+    response_model=ResultModel,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:query')],
+)
+async def get_work_order_electronic_order(
+    request: Request,
+    work_order_id: Annotated[int, Path(description='工单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await WorkOrderService.get_work_order_electronic_order_services(
+        query_db,
+        work_order_id,
+        operator_name=current_user.user.nick_name or current_user.user.user_name,
+        base_url=str(request.base_url).rstrip('/'),
+    )
+    logger.info('获取电子工单数据成功')
+    return ResultModel.ok(result)
+
+
+@work_order_controller.post(
+    '/{work_order_id}/electronic-order/export',
+    summary='导出电子工单接口',
+    description='用于导出单张工单电子工单 Excel 文件',
+    response_class=StreamingResponse,
+    dependencies=[UserInterfaceAuthDependency('production:workOrder:query')],
+)
+@Log(title='工单管理', business_type=BusinessType.EXPORT)
+async def export_work_order_electronic_order(
+    request: Request,
+    work_order_id: Annotated[int, Path(description='工单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    export_data: dict[str, Any] | None = None,
+) -> Response:
+    file_bytes, filename = await WorkOrderService.export_work_order_electronic_order_services(
+        query_db,
+        work_order_id,
+        operator_name=current_user.user.nick_name or current_user.user.user_name,
+        base_url=str(request.base_url).rstrip('/'),
+        export_data=export_data,
+    )
+    headers = {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"}
+    logger.info('导出电子工单成功')
+    return ResponseUtil.streaming(
+        data=bytes2file_response(file_bytes),
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers=headers,
+    )
 
 
 @work_order_controller.post(
