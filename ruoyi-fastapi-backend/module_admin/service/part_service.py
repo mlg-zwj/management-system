@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -171,6 +174,193 @@ class PartService:
         part_dict = {**part.__dict__}
         part_dict.pop('_sa_instance_state', None)
         return part_dict
+
+    @classmethod
+    async def get_part_nc_program_attachments_services(cls, db: AsyncSession, part_id: int) -> list[dict[str, Any]]:
+        part = await PartDao.get_part_by_id(db, part_id)
+        if not part:
+            raise ServiceException(message='零件不存在')
+
+        mold_id = cls._parse_int(getattr(part, 'mold_id', None))
+        if mold_id is None:
+            return []
+
+        latest_task = None
+        preferred_task_id = str(getattr(part, 'last_import_task_id', '') or '').strip()
+        if preferred_task_id:
+            latest_task = await MoldImportTaskDao.get_task_by_task_id(db, preferred_task_id)
+        if latest_task is None:
+            latest_task = await MoldImportTaskDao.get_latest_task_by_mold_id(db, mold_id)
+        if latest_task is None:
+            return []
+
+        workspace_root = Path(str(getattr(latest_task, 'workspace_root', '') or '')).resolve()
+        sheet_root = workspace_root / '07_Output' / 'Engineering_Sheets'
+        if not sheet_root.exists():
+            return []
+
+        lookup_index = ProgramSheetCheckService.build_file_lookup_index(sheet_root, '*.xlsx', '*.xlsm')
+        workbook_path = ProgramSheetCheckService._resolve_workbook_path(
+            sheet_root,
+            part,
+            lookup_index=lookup_index,
+        )
+        if workbook_path is None or not workbook_path.exists():
+            return []
+
+        workbook = ProgramSheetCheckService.get_workbook_summary(
+            {
+                'partNo': getattr(part, 'part_no', None),
+                'partName': getattr(part, 'part_name', None),
+                'moldNo': getattr(part, 'mold_no', None),
+                'program_sheet_root': str(sheet_root),
+                'program_sheet_lookup_index': lookup_index,
+            }
+        )
+        stat = workbook_path.stat()
+        face_codes = sorted((workbook.face_programs or {}).keys()) or sorted((workbook.face_types or {}).keys())
+        program_count = sum(
+            len(programs)
+            for programs_by_type in (workbook.face_programs or {}).values()
+            for programs in programs_by_type.values()
+        )
+        display_file_name = cls._build_nc_program_sheet_display_name(workbook_path)
+        return [
+            {
+                'name': display_file_name,
+                'fileName': display_file_name,
+                'sourceFileName': workbook_path.name,
+                'filePath': str(workbook_path),
+                'size': stat.st_size,
+                'updatedAt': datetime.fromtimestamp(stat.st_mtime),
+                'faceCodes': face_codes,
+                'programCount': program_count,
+                'source': 'zip_import',
+            }
+        ]
+
+    @staticmethod
+    def _build_nc_program_sheet_display_name(workbook_path: Path) -> str:
+        suffix = workbook_path.suffix or '.xlsx'
+        stem = workbook_path.stem
+        if 'NC程序单' in stem:
+            return workbook_path.name
+        return f'{stem}-NC程序单{suffix}'
+
+    @classmethod
+    def build_nc_program_attachment_preview(cls, workbook_path: Path) -> dict[str, Any]:
+        workbook = load_workbook(workbook_path, data_only=False, read_only=False)
+        sheets: list[dict[str, Any]] = []
+        try:
+            for worksheet in workbook.worksheets:
+                cells: list[dict[str, Any]] = []
+                content_max_row = 0
+                content_max_column = 0
+                for row in worksheet.iter_rows():
+                    for cell in row:
+                        value = cell.value
+                        if value is None:
+                            continue
+                        text = str(value)
+                        if text == '':
+                            continue
+                        content_max_row = max(content_max_row, cell.row)
+                        content_max_column = max(content_max_column, cell.column)
+                        cells.append(
+                            {
+                                'row': cell.row,
+                                'col': cell.column,
+                                'value': text,
+                            }
+                        )
+
+                merge_ranges = []
+                for item in worksheet.merged_cells.ranges:
+                    has_content = any(
+                        cell['row'] >= item.min_row
+                        and cell['row'] <= item.max_row
+                        and cell['col'] >= item.min_col
+                        and cell['col'] <= item.max_col
+                        for cell in cells
+                    )
+                    if has_content:
+                        content_max_row = max(content_max_row, item.max_row)
+                        content_max_column = max(content_max_column, item.max_col)
+                    merge_ranges.append(
+                        {
+                            'minRow': item.min_row,
+                            'maxRow': item.max_row,
+                            'minCol': item.min_col,
+                            'maxCol': item.max_col,
+                        }
+                    )
+                images: list[dict[str, Any]] = []
+                for image_index, image in enumerate(getattr(worksheet, '_images', []) or [], start=1):
+                    anchor = getattr(image, 'anchor', None)
+                    anchor_from = getattr(anchor, '_from', None)
+                    ext = getattr(anchor, 'ext', None)
+                    image_bytes = image._data() if hasattr(image, '_data') else b''
+                    image_format = (getattr(image, 'format', None) or 'png').lower()
+                    from_row = (getattr(anchor_from, 'row', 0) or 0) + 1
+                    from_col = (getattr(anchor_from, 'col', 0) or 0) + 1
+                    width_px = round((getattr(ext, 'cx', 0) or getattr(image, 'width', 0) or 0) / 9525, 2)
+                    height_px = round((getattr(ext, 'cy', 0) or getattr(image, 'height', 0) or 0) / 9525, 2)
+                    content_max_row = max(content_max_row, from_row)
+                    content_max_column = max(content_max_column, from_col)
+                    images.append(
+                        {
+                            'id': image_index,
+                            'name': getattr(image, 'path', None) or f'image-{image_index}',
+                            'mimeType': f'image/{image_format}',
+                            'src': f'data:image/{image_format};base64,{base64.b64encode(image_bytes).decode("ascii")}'
+                            if image_bytes
+                            else '',
+                            'fromRow': from_row,
+                            'fromCol': from_col,
+                            'rowOffsetPx': round((getattr(anchor_from, 'rowOff', 0) or 0) / 9525, 2),
+                            'colOffsetPx': round((getattr(anchor_from, 'colOff', 0) or 0) / 9525, 2),
+                            'widthPx': width_px,
+                            'heightPx': height_px,
+                        }
+                    )
+                max_row = content_max_row
+                max_column = content_max_column
+                column_widths = {
+                    index: float(
+                        worksheet.column_dimensions[get_column_letter(index)].width
+                        or worksheet.sheet_format.defaultColWidth
+                        or 8
+                    )
+                    for index in range(1, max_column + 1)
+                }
+                row_heights = {
+                    index: float(
+                        worksheet.row_dimensions[index].height
+                        or worksheet.sheet_format.defaultRowHeight
+                        or 15
+                    )
+                    for index in range(1, max_row + 1)
+                }
+                sheets.append(
+                    {
+                        'name': worksheet.title,
+                        'maxRow': max_row,
+                        'maxColumn': max_column,
+                        'cells': cells,
+                        'merges': merge_ranges,
+                        'images': images,
+                        'columnWidths': column_widths,
+                        'rowHeights': row_heights,
+                    }
+                )
+        finally:
+            workbook.close()
+
+        return {
+            'fileName': cls._build_nc_program_sheet_display_name(workbook_path),
+            'sourceFileName': workbook_path.name,
+            'sheets': sheets,
+        }
 
     @classmethod
     async def recheck_part_services(cls, db: AsyncSession, part_id: int, current_user_id: int) -> dict[str, Any]:

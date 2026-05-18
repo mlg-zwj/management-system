@@ -391,11 +391,85 @@
         <el-button v-if="activeTab === 'demand'" class="tabs-action" link type="primary" :icon="Plus" @click="handleAddBom">
           新增物料
         </el-button>
+        <el-button class="tabs-action" link type="primary" :icon="Paperclip" @click="openNcAttachmentDialog">
+          NC附件
+        </el-button>
         <el-button class="tabs-action" link type="primary" :icon="RefreshRight" @click="handleRefreshCurrentTab">
           刷新
         </el-button>
       </div>
     </div>
+
+    <el-dialog v-model="ncAttachmentVisible" title="NC程序附件" width="960px" append-to-body>
+      <el-table v-loading="ncAttachmentLoading" :data="ncAttachmentList" border>
+        <el-table-column label="附件名称" prop="fileName" min-width="260" show-overflow-tooltip />
+        <el-table-column label="覆盖面" min-width="140">
+          <template #default="scope">{{ formatFaceCodes(scope.row.faceCodes) }}</template>
+        </el-table-column>
+        <el-table-column label="程序数" prop="programCount" width="90" align="center" />
+        <el-table-column label="大小" width="110" align="center">
+          <template #default="scope">{{ formatFileSize(scope.row.size) }}</template>
+        </el-table-column>
+        <el-table-column label="来源" width="110" align="center">
+          <template #default="scope">
+            <el-tag type="info">{{ scope.row.source === 'zip_import' ? 'ZIP导入' : scope.row.source || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" align="center" fixed="right">
+          <template #default="scope">
+            <el-button link type="primary" @click="previewNcAttachment(scope.row)">预览</el-button>
+            <el-button link type="primary" @click="downloadNcAttachment(scope.row)">下载</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!ncAttachmentLoading && !ncAttachmentList.length" description="当前零件暂无NC程序附件" :image-size="72" />
+    </el-dialog>
+
+    <el-dialog
+      v-model="ncPreviewVisible"
+      :title="ncPreviewTitle"
+      width="90vw"
+      append-to-body
+      destroy-on-close
+      @closed="resetNcPreview"
+    >
+      <div v-loading="ncPreviewLoading" class="nc-excel-preview">
+        <vue-office-excel
+          v-if="ncPreviewSrc"
+          :src="ncPreviewSrc"
+          class="nc-excel-preview__viewer"
+          @rendered="handleNcPreviewRendered"
+          @error="handleNcPreviewError"
+        />
+        <div v-if="ncPreviewFallbackVisible" class="nc-preview-fallback">
+          <el-tabs v-model="ncPreviewActiveSheet" class="nc-preview-fallback__tabs">
+            <el-tab-pane v-for="sheet in ncPreviewSheets" :key="sheet.name" :name="sheet.name" :label="sheet.name">
+              <div class="nc-preview-sheet">
+                <div class="nc-preview-sheet__meta">
+                  <span>{{ sheet.maxRow }} 行</span>
+                  <span>{{ sheet.maxColumn }} 列</span>
+                </div>
+                <div class="nc-preview-grid-wrap">
+                  <div class="nc-preview-grid" :style="getNcPreviewGridStyle(sheet)">
+                    <div
+                      v-for="cell in getNcPreviewRenderedCells(sheet)"
+                      :key="cell.key"
+                      class="nc-preview-grid__cell"
+                      :class="cell.className"
+                      :style="cell.style"
+                    >
+                      <template v-if="cell.type === 'index'">{{ cell.label }}</template>
+                      <template v-else-if="cell.type === 'text'">{{ cell.text }}</template>
+                      <img v-else-if="cell.type === 'image'" :src="cell.src" :alt="cell.alt" class="nc-preview-grid__image" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </el-tab-pane>
+          </el-tabs>
+        </div>
+      </div>
+    </el-dialog>
 
     <el-dialog v-model="partEditVisible" title="编辑零件" width="820px" append-to-body @closed="resetPartEditForm">
       <el-form ref="partEditRef" :model="partEditForm" :rules="partEditRules" label-width="110px">
@@ -776,18 +850,21 @@
 </template>
 
 <script setup name="PartDetail">
-import { Plus, RefreshRight, View, Edit, Delete } from '@element-plus/icons-vue'
+import { Delete, Edit, Paperclip, Plus, RefreshRight, View } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import VueOfficeExcel from '@vue-office/excel'
+import '@vue-office/excel/lib/index.css'
 import { parseTime } from '@/utils/ruoyi'
-import { getPart, getPartProcessOperations, listMaterialRequirementByPart, recheckPart, updatePart } from '@/api/system/part'
+import { getPart, getPartNcProgramAttachments, getPartProcessOperations, listMaterialRequirementByPart, previewPartNcProgramAttachment, recheckPart, updatePart } from '@/api/system/part'
 import { listBom, addBom, updateBom, delBom, getBom } from '@/api/system/bom'
 import { getMaterialRequirement, updateMaterialRequirement, delMaterialRequirement } from '@/api/system/materialRequirement'
 import { listProcess, updateProcessOperations } from '@/api/system/process'
 import { listMold } from '@/api/system/mold'
 import { listMaterial } from '@/api/master/material'
 import { mergeMaterialDemandRows } from '@/utils/materialDemand'
+import { downloadAttachmentWithAuth, fetchAttachmentObjectUrl, revokeAttachmentObjectUrl } from '@/utils/contractAttachment'
 
 const route = useRoute()
 const router = useRouter()
@@ -817,6 +894,17 @@ const operationEditTitle = ref('')
 const operationEditOperationIndex = ref(-1)
 const operationEditSubmitting = ref(false)
 const operationEditForm = ref(newOperationEditForm())
+const ncAttachmentVisible = ref(false)
+const ncAttachmentLoading = ref(false)
+const ncAttachmentList = ref([])
+const ncPreviewVisible = ref(false)
+const ncPreviewLoading = ref(false)
+const ncPreviewTitle = ref('')
+const ncPreviewSrc = ref('')
+const ncPreviewFallbackVisible = ref(false)
+const ncPreviewSheets = ref([])
+const ncPreviewActiveSheet = ref('')
+const ncPreviewCurrentRow = ref(null)
 
 const PART_STATUS_META = {
   pending: { label: '待加工', tagType: 'info' },
@@ -1973,6 +2061,279 @@ function handleRefreshCurrentTab() {
   }
 }
 
+async function openNcAttachmentDialog() {
+  ncAttachmentVisible.value = true
+  ncAttachmentLoading.value = true
+  try {
+    const response = await getPartNcProgramAttachments(route.params.partId)
+    ncAttachmentList.value = response?.data ?? response ?? []
+  } catch (error) {
+    console.error('获取NC程序附件失败:', error)
+    ncAttachmentList.value = []
+  } finally {
+    ncAttachmentLoading.value = false
+  }
+}
+
+function ncAttachmentResource(row) {
+  if (!row?.fileName) {
+    return null
+  }
+  return {
+    name: row.fileName,
+    url: `/system/part/${route.params.partId}/nc-program-attachments/download?fileName=${encodeURIComponent(row.sourceFileName || row.fileName)}`
+  }
+}
+
+async function previewNcAttachment(row) {
+  const attachment = ncAttachmentResource(row)
+  if (!attachment) {
+    return
+  }
+  resetNcPreview()
+  ncPreviewVisible.value = true
+  ncPreviewLoading.value = true
+  ncPreviewTitle.value = attachment.name || 'NC程序附件预览'
+  ncPreviewCurrentRow.value = row
+  try {
+    ncPreviewSrc.value = await fetchAttachmentObjectUrl(attachment.url)
+  } catch (error) {
+    ncPreviewLoading.value = false
+    console.error('NC程序附件预览失败:', error)
+    await loadNcPreviewFallback(row)
+  }
+}
+
+function resetNcPreview() {
+  revokeAttachmentObjectUrl(ncPreviewSrc.value)
+  ncPreviewSrc.value = ''
+  ncPreviewTitle.value = ''
+  ncPreviewLoading.value = false
+  ncPreviewFallbackVisible.value = false
+  ncPreviewSheets.value = []
+  ncPreviewActiveSheet.value = ''
+  ncPreviewCurrentRow.value = null
+}
+
+function handleNcPreviewRendered() {
+  ncPreviewLoading.value = false
+}
+
+function handleNcPreviewError(error) {
+  console.error('NC程序附件渲染失败:', error)
+  loadNcPreviewFallbackByCurrent()
+}
+
+async function loadNcPreviewFallback(row) {
+  try {
+    const response = await previewPartNcProgramAttachment(route.params.partId, row.sourceFileName || row.fileName)
+    const data = response?.data ?? response ?? {}
+    ncPreviewFallbackVisible.value = true
+    ncPreviewSheets.value = Array.isArray(data.sheets) ? data.sheets : []
+    ncPreviewActiveSheet.value = ncPreviewSheets.value[0]?.name || ''
+    revokeAttachmentObjectUrl(ncPreviewSrc.value)
+    ncPreviewSrc.value = ''
+  } catch (error) {
+    console.error('NC程序附件后备预览失败:', error)
+    ElMessage.warning(error?.message || 'Excel预览失败，请下载原文件查看')
+  } finally {
+    ncPreviewLoading.value = false
+  }
+}
+
+function loadNcPreviewFallbackByCurrent() {
+  if (!ncPreviewCurrentRow.value) {
+    ElMessage.warning('Excel预览失败，请下载原文件查看')
+    return
+  }
+  loadNcPreviewFallback(ncPreviewCurrentRow.value)
+}
+
+function getNcPreviewCellText(sheet, rowIndex, colIndex) {
+  const cell = sheet?.cells?.find((item) => item.row === rowIndex && item.col === colIndex)
+  return cell?.value || ''
+}
+
+function getNcPreviewGridStyle(sheet) {
+  const columns = [`48px`]
+  for (let i = 1; i <= (sheet?.maxColumn || 0); i += 1) {
+    columns.push(`${getNcPreviewColumnWidth(sheet, i)}px`)
+  }
+  const rows = []
+  for (let i = 1; i <= (sheet?.maxRow || 0); i += 1) {
+    const height = Number(sheet?.rowHeights?.[i] || 15)
+    rows.push(`${Math.max(24, height * 1.35)}px`)
+  }
+  return {
+    gridTemplateColumns: columns.join(' '),
+    gridTemplateRows: rows.join(' '),
+  }
+}
+
+function getNcPreviewColumnWidth(sheet, colIndex) {
+  const baseWidth = Math.max(48, Number(sheet?.columnWidths?.[colIndex] || 8) * 7)
+  let contentWidth = 0
+  for (const cell of sheet?.cells || []) {
+    if (cell.col !== colIndex) {
+      continue
+    }
+    const text = String(cell.value || '')
+    if (!text) {
+      continue
+    }
+    const minTextWidth = getNcPreviewTextWidth(text)
+    contentWidth = Math.max(contentWidth, minTextWidth)
+  }
+  return Math.min(360, Math.max(baseWidth, contentWidth))
+}
+
+function getNcPreviewTextWidth(text) {
+  if (!text) {
+    return 0
+  }
+  if (/^[序号刀号刀具转速时间进给备注客户路径日期模号]+$/.test(text)) {
+    return Math.max(56, text.length * 18 + 20)
+  }
+  if (text.includes('\\') || text.includes('/')) {
+    return Math.min(360, text.length * 6 + 28)
+  }
+  if (text.includes('-') && text.length >= 14) {
+    return Math.min(240, text.length * 7 + 24)
+  }
+  if (/[\u4e00-\u9fa5]/.test(text)) {
+    return Math.min(180, text.length * 16 + 20)
+  }
+  return Math.min(160, text.length * 8 + 20)
+}
+
+function getNcPreviewRenderedCells(sheet) {
+  const cells = []
+  const mergeMap = new Map()
+  for (const merge of sheet?.merges || []) {
+    for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
+      for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
+        mergeMap.set(`${row}:${col}`, merge)
+      }
+    }
+  }
+  const cellMap = new Map((sheet?.cells || []).map((cell) => [`${cell.row}:${cell.col}`, cell]))
+  const used = new Set()
+  for (let rowIndex = 1; rowIndex <= (sheet?.maxRow || 0); rowIndex += 1) {
+    cells.push({
+      key: `index-${rowIndex}`,
+      type: 'index',
+      label: rowIndex,
+      className: 'nc-preview-grid__index',
+      style: { gridRow: rowIndex, gridColumn: 1 },
+    })
+    for (let colIndex = 1; colIndex <= (sheet?.maxColumn || 0); colIndex += 1) {
+      const key = `${rowIndex}:${colIndex}`
+      if (used.has(key)) {
+        continue
+      }
+      const merge = mergeMap.get(key)
+      const cell = cellMap.get(key)
+      if (merge && (merge.minRow !== rowIndex || merge.minCol !== colIndex)) {
+        continue
+      }
+      const rowspan = merge ? merge.maxRow - merge.minRow + 1 : 1
+      const colspan = merge ? merge.maxCol - merge.minCol + 1 : 1
+      if (merge) {
+        for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
+          for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
+            used.add(`${row}:${col}`)
+          }
+        }
+      } else {
+        used.add(key)
+      }
+      const image = (sheet?.images || []).find((item) => item.fromRow === rowIndex && item.fromCol === colIndex)
+      const style = {
+        gridRow: `${rowIndex} / span ${rowspan}`,
+        gridColumn: `${colIndex + 1} / span ${colspan}`,
+      }
+      if (image) {
+        const imageSpan = getNcPreviewImageSpan(sheet, image)
+        cells.push({
+          key: `img-${rowIndex}-${colIndex}`,
+          type: 'image',
+          src: image.src,
+          alt: image.name,
+          className: 'nc-preview-grid__image-cell',
+          style: {
+            gridRow: `${rowIndex} / span ${imageSpan.rowspan}`,
+            gridColumn: `${colIndex + 1} / span ${imageSpan.colspan}`,
+          },
+        })
+        continue
+      }
+      cells.push({
+        key,
+        type: 'text',
+        text: cell?.value || '',
+        className: cell?.value ? 'has-value' : '',
+        style,
+      })
+    }
+  }
+  return cells
+}
+
+function getNcPreviewImageSpan(sheet, image) {
+  const targetWidth = Number(image?.widthPx || 0)
+  const targetHeight = Number(image?.heightPx || 0)
+  let width = 0
+  let colspan = 1
+  for (let col = image.fromCol; col <= (sheet?.maxColumn || image.fromCol); col += 1) {
+    const columnWidth = getNcPreviewColumnWidth(sheet, col)
+    width += columnWidth
+    colspan = col - image.fromCol + 1
+    if (targetWidth && width >= targetWidth) {
+      break
+    }
+  }
+  let height = 0
+  let rowspan = 1
+  for (let row = image.fromRow; row <= (sheet?.maxRow || image.fromRow); row += 1) {
+    const rowHeight = Math.max(24, Number(sheet?.rowHeights?.[row] || 15) * 1.35)
+    height += rowHeight
+    rowspan = row - image.fromRow + 1
+    if (targetHeight && height >= targetHeight) {
+      break
+    }
+  }
+  return { colspan, rowspan }
+}
+
+async function downloadNcAttachment(row) {
+  const attachment = ncAttachmentResource(row)
+  if (!attachment) {
+    return
+  }
+  await downloadAttachmentWithAuth(attachment)
+}
+
+function formatFaceCodes(value) {
+  if (!Array.isArray(value) || !value.length) {
+    return '-'
+  }
+  return value.join('、')
+}
+
+function formatFileSize(value) {
+  const size = Number(value || 0)
+  if (!size) {
+    return '-'
+  }
+  if (size < 1024) {
+    return `${size} B`
+  }
+  if (size < 1024 * 1024) {
+    return `${(size / 1024).toFixed(1)} KB`
+  }
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
 async function handleAddBom() {
   await loadMaterialOptions()
   bomForm.value = newBomForm()
@@ -2178,7 +2539,7 @@ onMounted(() => {
 }
 
 .project-tabs :deep(.el-tabs__header) {
-  padding-right: 220px;
+  padding-right: 300px;
 }
 
 .project-tabs :deep(.el-tabs__nav-wrap::after) {
@@ -2246,6 +2607,103 @@ onMounted(() => {
 
 .operation-panel :deep(.el-table__expanded-cell) {
   padding: 6px 8px !important;
+}
+
+.nc-excel-preview {
+  height: 70vh;
+  min-height: 520px;
+  overflow: hidden;
+}
+
+.nc-excel-preview__viewer {
+  height: 100%;
+}
+
+.nc-excel-preview :deep(.vue-office-excel) {
+  height: 100%;
+}
+
+.nc-preview-fallback {
+  height: 100%;
+  overflow: hidden;
+}
+
+.nc-preview-fallback__tabs {
+  height: 100%;
+}
+
+.nc-preview-fallback__tabs :deep(.el-tabs__content) {
+  height: calc(100% - 48px);
+}
+
+.nc-preview-fallback__tabs :deep(.el-tab-pane) {
+  height: 100%;
+}
+
+.nc-preview-sheet {
+  height: 100%;
+  overflow: hidden;
+  background: #fff;
+}
+
+.nc-preview-sheet__meta {
+  display: flex;
+  gap: 12px;
+  padding: 6px 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.nc-preview-grid-wrap {
+  height: calc(100% - 28px);
+  overflow: auto;
+}
+
+.nc-preview-grid {
+  position: relative;
+  display: grid;
+  min-width: 100%;
+  background: #fff;
+  font-size: 12px;
+}
+
+.nc-preview-grid__cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  overflow: hidden;
+  white-space: nowrap;
+  word-break: keep-all;
+  text-overflow: clip;
+}
+
+.nc-preview-grid__index {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  text-align: center;
+  font-weight: 400;
+}
+
+.nc-preview-grid__image-cell {
+  padding: 0;
+  overflow: hidden;
+}
+
+.nc-preview-grid__image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 
 .operation-face-panel :deep(.el-table td),
