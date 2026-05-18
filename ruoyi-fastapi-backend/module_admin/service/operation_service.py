@@ -4,6 +4,7 @@ from common.vo import PageModel
 from module_admin.dao.operation_dao import OperationDao
 from module_admin.entity.do.operation_do import Operation
 from module_admin.entity.vo.operation_vo import DeleteOperationModel, OperationModel, OperationPageQueryModel
+from module_admin.service.operation_code_mapping import OperationCodeMapping
 
 
 class OperationService:
@@ -19,6 +20,8 @@ class OperationService:
         获取工序列表
         """
 
+        if await cls.sync_mapped_operation_codes(db):
+            await db.commit()
         return await OperationDao.get_operation_list(db, query_object, is_page)
 
     @classmethod
@@ -27,6 +30,7 @@ class OperationService:
         新增工序
         """
 
+        cls._normalize_operation_code(operation)
         cls._normalize_program_sheet_fields(operation)
         await OperationDao.add_operation_dao(db, operation)
         await db.commit()
@@ -37,6 +41,7 @@ class OperationService:
         修改工序
         """
 
+        cls._normalize_operation_code(operation)
         cls._normalize_program_sheet_fields(operation)
         operation_dict = operation.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         operation_dict.pop('operation_id', None)
@@ -61,6 +66,33 @@ class OperationService:
         """
 
         return await OperationDao.get_operation_by_id(db, operation_id)
+
+    @classmethod
+    async def sync_mapped_operation_codes(cls, db: AsyncSession) -> bool:
+        operations = await OperationDao.get_active_operations(db)
+        changed = False
+        for operation in operations:
+            mapped_code = OperationCodeMapping.resolve_code(
+                getattr(operation, 'operation_name', None),
+                getattr(operation, 'operation_no', None),
+            )
+            if not mapped_code or getattr(operation, 'operation_no', None) == mapped_code:
+                continue
+            await OperationDao.edit_operation_dao(
+                db,
+                {
+                    'id': operation.id,
+                    'operation_no': mapped_code,
+                },
+            )
+            changed = True
+        return changed
+
+    @staticmethod
+    def _normalize_operation_code(operation: OperationModel) -> None:
+        mapped_code = OperationCodeMapping.resolve_code(operation.operation_name, operation.operation_no)
+        if mapped_code:
+            operation.operation_no = mapped_code
 
     @staticmethod
     def _normalize_program_sheet_fields(operation: OperationModel) -> None:

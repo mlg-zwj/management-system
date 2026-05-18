@@ -16,7 +16,7 @@ from common.router import APIRouterPro
 from common.vo import DataResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_ai.entity.do.ai_skill_do import AiSkills
-from module_ai.entity.vo.ai_skill_vo import AiSkillModel, AiSkillPageQueryModel, DeleteAiSkillModel
+from module_ai.entity.vo.ai_skill_vo import AiSkillModel, AiSkillPageQueryModel, AiSkillToolStatusModel, DeleteAiSkillModel
 from module_ai.service.ai_skill_service import AiSkillService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
@@ -131,6 +131,44 @@ async def delete_ai_skill(
         if not current_user.user.admin:
             await AiSkillService.check_ai_skill_data_scope_services(query_db, int(skill_id), data_scope_sql)
     result = await AiSkillService.delete_ai_skill_services(query_db, DeleteAiSkillModel(skillIds=skill_ids))
+    logger.info(result.message)
+    return ResponseUtil.success(msg=result.message)
+
+
+@ai_skill_controller.get(
+    '/{skill_code}/tools',
+    summary='获取AI技能工具列表',
+    description='获取指定AI技能关联工具及启停状态',
+    response_model=DataResponseModel[list],
+    dependencies=[UserInterfaceAuthDependency('ai:skill:query')],
+)
+async def get_ai_skill_tools(
+    request: Request,
+    skill_code: Annotated[str, Path(description='技能编码')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await AiSkillService.get_skill_tools_services(query_db, skill_code)
+    logger.info(f'获取 skill_code={skill_code} 的工具列表成功')
+    return ResponseUtil.success(data=result)
+
+
+@ai_skill_controller.put(
+    '/{skill_code}/tools/{tool_code}/status',
+    summary='修改AI技能工具启停状态',
+    description='修改指定AI技能下某个工具的启停状态',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('ai:skill:edit')],
+)
+async def update_ai_skill_tool_status(
+    request: Request,
+    skill_code: Annotated[str, Path(description='技能编码')],
+    tool_code: Annotated[str, Path(description='工具编码')],
+    status_model: AiSkillToolStatusModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    user_name = current_user.user.user_name if current_user and current_user.user else ''
+    result = await AiSkillService.update_skill_tool_status_services(query_db, skill_code, tool_code, status_model, user_name)
     logger.info(result.message)
     return ResponseUtil.success(msg=result.message)
 

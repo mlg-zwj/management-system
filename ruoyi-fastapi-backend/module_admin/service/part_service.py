@@ -33,6 +33,7 @@ from module_admin.entity.vo.process_operation_face_vo import ProcessOperationFac
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.process_vo import ProcessModel
 from module_admin.service.external_hours_lookup_service import ExternalHoursLookupService
+from module_admin.service.operation_code_mapping import OperationCodeMapping
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
 from utils.log_util import logger
 
@@ -674,6 +675,7 @@ class PartService:
             processing,
             part_no=part_no,
             mold_no=getattr(mold, 'mold_no', None),
+            part_name=resolved_part_name,
             workbook_summary=workbook_summary,
             external_hours_result=external_hours_result,
         )
@@ -1049,6 +1051,7 @@ class PartService:
         processing: str,
         part_no: str,
         mold_no: str,
+        part_name: str | None = None,
         workbook_summary=None,
         external_hours_result=None,
     ):
@@ -1138,9 +1141,11 @@ class PartService:
                     zero_or_missing_external_operations,
                 )
 
-        process_name = '->'.join(normalized_names)
+        process_name = cls._build_json_part_process_name(part_no, mold_no, part_name)
         process_no = cls._build_json_part_process_no(part_no, mold_no)
         existing_process = await ProcessDao.get_process_by_process_no(db, process_no, include_deleted=True)
+        if not existing_process:
+            existing_process = await cls._get_existing_json_part_process_by_old_no(db, part_no, mold_no)
         if existing_process:
             refreshed_process = await cls._sync_json_route_process(
                 db,
@@ -1241,7 +1246,7 @@ class PartService:
             return existed_operation, False
 
         defaults = cls.JSON_OPERATION_DEFAULTS.get(operation_name, {})
-        operation_no = f"JSON-OP-{hashlib.sha1(operation_name.encode('utf-8')).hexdigest()[:10].upper()}"
+        operation_no = OperationCodeMapping.resolve_code(operation_name)
         operation_model = OperationModel(
             operation_no=operation_no,
             operation_name=operation_name,
@@ -1315,11 +1320,16 @@ class PartService:
         operation,
         program_sheet_defaults: dict[str, Any],
     ) -> dict[str, Any] | None:
-        if not program_sheet_defaults:
-            return None
-
         payload: dict[str, Any] = {'id': int(operation.id)}
         changed = False
+        mapped_operation_no = OperationCodeMapping.resolve_code(
+            getattr(operation, 'operation_name', None),
+            getattr(operation, 'operation_no', None),
+        )
+        if mapped_operation_no and getattr(operation, 'operation_no', None) != mapped_operation_no:
+            payload['operation_no'] = mapped_operation_no
+            changed = True
+
         for field_name, expected_value in program_sheet_defaults.items():
             if getattr(operation, field_name, None) == expected_value:
                 continue
@@ -1331,9 +1341,36 @@ class PartService:
     def _build_json_part_process_no(cls, part_no: str, mold_no: str) -> str:
         normalized_part_no = (cls._clean(part_no) or '').upper()
         normalized_mold_no = (cls._clean(mold_no) or '').upper()
+        if normalized_mold_no and normalized_part_no:
+            return f'GY-{normalized_mold_no}-{normalized_part_no}'
+        if normalized_part_no:
+            return f'GY-{normalized_part_no}'
         source = f'{normalized_mold_no}|{normalized_part_no}'
         digest = hashlib.sha1(source.encode('utf-8')).hexdigest()[:16].upper()
         return f'JSON-PART-{digest}'
+
+    @classmethod
+    def _build_legacy_json_part_process_no(cls, part_no: str, mold_no: str) -> str:
+        normalized_part_no = (cls._clean(part_no) or '').upper()
+        normalized_mold_no = (cls._clean(mold_no) or '').upper()
+        source = f'{normalized_mold_no}|{normalized_part_no}'
+        digest = hashlib.sha1(source.encode('utf-8')).hexdigest()[:16].upper()
+        return f'JSON-PART-{digest}'
+
+    @classmethod
+    def _build_json_part_process_name(cls, part_no: str, mold_no: str, part_name: str | None = None) -> str:
+        parts = [
+            cls._clean(mold_no),
+            cls._clean(part_no),
+            cls._clean(part_name),
+        ]
+        label = ' / '.join(item for item in parts if item)
+        return f'{label} 工艺路线' if label else '零件工艺路线'
+
+    @classmethod
+    async def _get_existing_json_part_process_by_old_no(cls, db: AsyncSession, part_no: str, mold_no: str):
+        legacy_process_no = cls._build_legacy_json_part_process_no(part_no, mold_no)
+        return await ProcessDao.get_process_by_process_no(db, legacy_process_no, include_deleted=True)
 
     @classmethod
     def _normalize_json_route_step(cls, raw_step: str) -> tuple[str, str]:

@@ -40,6 +40,10 @@ class OperationDao:
         ).scalars().first()
 
     @classmethod
+    async def get_active_operations(cls, db: AsyncSession) -> list[Operation]:
+        return (await db.execute(select(Operation).where(Operation.is_deleted == 0))).scalars().all()
+
+    @classmethod
     async def get_operation_list(
         cls, db: AsyncSession, query_object: OperationPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
