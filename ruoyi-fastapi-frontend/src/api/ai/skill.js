@@ -44,3 +44,18 @@ export function delSkill(skillId) {
     method: "delete",
   });
 }
+
+export function listSkillTools(skillCode) {
+  return request({
+    url: "/ai/skill/" + skillCode + "/tools",
+    method: "get",
+  });
+}
+
+export function updateSkillToolStatus(skillCode, toolCode, status) {
+  return request({
+    url: "/ai/skill/" + skillCode + "/tools/" + toolCode + "/status",
+    method: "put",
+    data: { status },
+  });
+}

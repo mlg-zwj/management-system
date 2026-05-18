@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -60,3 +60,31 @@ class DeleteAiSkillModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
     skill_ids: str = Field(description='技能ID集合')
+
+
+class AiSkillToolModel(BaseModel):
+    """
+    AI skill tool model.
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
+
+    skill_code: str = Field(description='技能编码')
+    tool_code: str = Field(description='工具编码')
+    tool_name: str | None = Field(default=None, description='工具名称')
+    display_name: str | None = Field(default=None, description='工具中文注解')
+    description: str | None = Field(default=None, description='工具说明')
+    status: Literal['0', '1'] = Field(default='0', description='状态（0启用 1停用）')
+    enabled: bool = Field(default=True, description='是否启用')
+    builtin_flag: Literal['Y', 'N'] = Field(default='Y', description='是否内置工具')
+    schema: dict[str, Any] | None = Field(default=None, description='工具参数Schema')
+
+
+class AiSkillToolStatusModel(BaseModel):
+    """
+    AI skill tool status update model.
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel)
+
+    status: Literal['0', '1'] = Field(description='状态（0启用 1停用）')

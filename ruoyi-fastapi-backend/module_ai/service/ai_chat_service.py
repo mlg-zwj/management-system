@@ -1336,6 +1336,7 @@ class AiChatService:
                     skill_prompt = ContractImportWorkflowSkillService.build_skill_prompt(selected_skill)
                 else:
                     raise ServiceException(message=f'技能[{selected_skill.skill_code}]暂未实现运行时工具')
+                tools = await AiSkillService.filter_enabled_tools(query_db, selected_skill, tools)
 
             loaded_tools_trace = cls._format_loaded_tools_trace(tools)
             if loaded_tools_trace:

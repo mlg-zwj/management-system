@@ -200,7 +200,7 @@
               <el-table-column
                 align="center"
                 label="工序编号"
-                width="160"
+                width="110"
                 prop="operationNo"
                 show-overflow-tooltip
                 class-name="operation-code-column"
@@ -235,7 +235,7 @@
                   <span v-else>{{ formatHours(scope.row.reserveHours) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column align="center" label="面明细" width="120" class-name="face-summary-column">
+              <el-table-column align="center" label="面明细" width="180" class-name="face-summary-column">
                 <template #default="scope">
                   <el-tag :type="getOperationFaceSummaryTagType(scope.row)" effect="light">
                     {{ formatOperationFaceSummary(scope.row) }}
@@ -873,7 +873,7 @@ const currentProcessId = computed(() => {
 })
 
 const displayProcessName = computed(() => {
-  return normalizeDisplayProcessName(part.value?.processName ?? part.value?.process_name ?? part.value?.processRoute)
+  return normalizeDisplayProcessName(part.value?.processRoute ?? part.value?.processName ?? part.value?.process_name)
 })
 
 const bomRules = {
@@ -1150,6 +1150,14 @@ function formatOperationFaceSummary(row = {}) {
     return '可拆面'
   }
   return '不拆面'
+}
+
+function formatOperationRoute(operations = []) {
+  if (!Array.isArray(operations) || !operations.length) return ''
+  return operations
+    .map((item) => item.operationName || item.operation_name || '-')
+    .filter(Boolean)
+    .join(' -> ')
 }
 
 function getOperationFaceSummaryTagType(row = {}) {
@@ -1933,6 +1941,9 @@ async function getOperationList() {
   try {
     const response = await getPartProcessOperations(partId)
     operationList.value = rowsOf(response)
+    if (part.value) {
+      part.value.processRoute = formatOperationRoute(operationList.value)
+    }
   } catch (error) {
     console.error('获取工序列表失败:', error)
     operationList.value = []

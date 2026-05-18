@@ -48,6 +48,8 @@
     <el-table
       v-loading="loading"
       :data="skillList"
+      class="skill-table"
+      @row-click="handleOpenTools"
     >
       <el-table-column label="技能ID" align="center" width="90">
         <template #default="scope">
@@ -206,13 +208,86 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-drawer
+      v-model="toolDrawerOpen"
+      :title="toolDrawerTitle"
+      size="680px"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-if="selectedSkill.skillCode" class="tool-drawer">
+        <div class="tool-skill-meta">
+          <div class="tool-skill-name">{{ selectedSkill.skillName || "-" }}</div>
+          <div class="tool-skill-code">{{ selectedSkill.skillCode }}</div>
+          <div class="tool-skill-desc">{{ selectedSkill.description || "暂无技能说明" }}</div>
+        </div>
+
+        <el-table
+          v-loading="toolLoading"
+          :data="toolList"
+          border
+          size="small"
+          empty-text="当前技能暂无可管理工具"
+        >
+          <el-table-column label="工具" min-width="180">
+            <template #default="scope">
+              <div class="tool-code">{{ scope.row.toolCode }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="中文注解" min-width="150">
+            <template #default="scope">
+              <div class="tool-name">{{ scope.row.displayName || scope.row.toolName || "-" }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="90" align="center">
+            <template #default="scope">
+              <el-tag :type="scope.row.status === '0' ? 'success' : 'info'">
+                {{ scope.row.status === "0" ? "启用" : "关闭" }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="启停" width="90" align="center">
+            <template #default="scope">
+              <el-switch
+                :model-value="scope.row.status === '0'"
+                :loading="scope.row.updating"
+                @change="(value) => handleToolStatusChange(scope.row, value)"
+              />
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="tool-detail-list">
+          <div
+            v-for="tool in toolList"
+            :key="tool.toolCode"
+            class="tool-detail-item"
+          >
+            <div class="tool-detail-title">
+              {{ tool.displayName || tool.toolCode }}
+              <span class="tool-detail-code">{{ tool.toolCode }}</span>
+            </div>
+            <div class="tool-detail-desc">{{ tool.description || "暂无工具说明" }}</div>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup name="AiSkill">
-import { getCurrentInstance, reactive, ref, toRefs } from "vue";
+import { computed, getCurrentInstance, reactive, ref, toRefs } from "vue";
 import { parseTime } from "@/utils/ruoyi";
-import { listSkill, addSkill, delSkill, getSkill, updateSkill } from "@/api/ai/skill";
+import {
+  listSkill,
+  addSkill,
+  delSkill,
+  getSkill,
+  updateSkill,
+  listSkillTools,
+  updateSkillToolStatus,
+} from "@/api/ai/skill";
 
 const { proxy } = getCurrentInstance();
 const { sys_normal_disable, sys_yes_no } = proxy.useDict("sys_normal_disable", "sys_yes_no");
@@ -226,6 +301,13 @@ const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
 const title = ref("");
+const toolDrawerOpen = ref(false);
+const toolLoading = ref(false);
+const toolList = ref([]);
+const selectedSkill = ref({});
+const toolDrawerTitle = computed(() => {
+  return selectedSkill.value.skillName ? `${selectedSkill.value.skillName} - 工具管理` : "工具管理";
+});
 
 const data = reactive({
   form: {},
@@ -346,6 +428,43 @@ function handleDelete(row) {
     .catch(() => {});
 }
 
+function handleOpenTools(row) {
+  if (!row || !row.skillCode) {
+    return;
+  }
+  selectedSkill.value = row;
+  toolDrawerOpen.value = true;
+  toolLoading.value = true;
+  listSkillTools(row.skillCode)
+    .then((response) => {
+      toolList.value = (response.data || []).map((item) => ({ ...item, updating: false }));
+    })
+    .finally(() => {
+      toolLoading.value = false;
+    });
+}
+
+function handleToolStatusChange(row, enabled) {
+  if (!selectedSkill.value.skillCode || !row.toolCode) {
+    return;
+  }
+  const oldStatus = row.status;
+  const nextStatus = enabled ? "0" : "1";
+  row.updating = true;
+  updateSkillToolStatus(selectedSkill.value.skillCode, row.toolCode, nextStatus)
+    .then(() => {
+      row.status = nextStatus;
+      row.enabled = enabled;
+      proxy.$modal.msgSuccess(enabled ? "工具已启用" : "工具已关闭");
+    })
+    .catch(() => {
+      row.status = oldStatus;
+    })
+    .finally(() => {
+      row.updating = false;
+    });
+}
+
 getList();
 </script>
 
@@ -363,5 +482,92 @@ getList();
   white-space: nowrap;
   word-break: normal;
   overflow-wrap: normal;
+}
+
+.skill-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.tool-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tool-skill-meta {
+  padding: 12px 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.tool-skill-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.tool-skill-code,
+.tool-code {
+  margin-top: 4px;
+  font-family: Consolas, Monaco, monospace;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.tool-code {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+.tool-skill-desc {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #4b5563;
+}
+
+.tool-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.tool-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tool-detail-item {
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.tool-detail-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.tool-detail-code {
+  font-family: Consolas, Monaco, monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: #6b7280;
+  word-break: break-all;
+}
+
+.tool-detail-desc {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #4b5563;
+  word-break: break-word;
 }
 </style>
