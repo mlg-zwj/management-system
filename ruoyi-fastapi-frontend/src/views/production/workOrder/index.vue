@@ -216,7 +216,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="electronicOrderOpen" width="1180px" append-to-body class="electronic-order-dialog" @closed="handleElectronicOrderClosed">
+    <el-dialog v-model="electronicOrderOpen" width="76vw" append-to-body class="electronic-order-dialog" @closed="handleElectronicOrderClosed">
       <template #header>
         <div class="electronic-order-header">
           <div>
@@ -224,6 +224,7 @@
             <div class="electronic-order-subtitle">可先调整本次导出内容，再导出电子工单文件。</div>
           </div>
           <div class="electronic-order-header-actions">
+            <el-button icon="Link" :disabled="!electronicOrderForm.qrCode.url" @click="openElectronicOrderScanPage">跳转页面</el-button>
             <el-button icon="FolderOpened" @click="openElectronicOrderNcAttachmentDialog">NC程序单附件</el-button>
             <el-button type="primary" icon="Download" @click="exportElectronicOrderExcel">导出 Excel</el-button>
             <el-button icon="Document" @click="exportElectronicOrderPdf">导出 PDF</el-button>
@@ -236,22 +237,77 @@
             <div class="electronic-order-top">
               <div class="electronic-order-section">
                 <div class="electronic-order-section-title">工单信息</div>
-                <div class="electronic-order-grid">
-                  <el-form-item label="工单号"><el-input v-model="electronicOrderForm.workOrder.orderNo" /></el-form-item>
-                  <el-form-item label="项目号"><el-input v-model="electronicOrderForm.workOrder.projectNo" /></el-form-item>
-                  <el-form-item label="模具号"><el-input v-model="electronicOrderForm.workOrder.moldNo" /></el-form-item>
-                  <el-form-item label="模具名称"><el-input v-model="electronicOrderForm.workOrder.moldName" /></el-form-item>
-                  <el-form-item label="零件号"><el-input v-model="electronicOrderForm.workOrder.partNo" /></el-form-item>
-                  <el-form-item label="零件名称"><el-input v-model="electronicOrderForm.workOrder.partName" /></el-form-item>
-                  <el-form-item label="工艺编号"><el-input v-model="electronicOrderForm.workOrder.processId" /></el-form-item>
-                  <el-form-item label="工艺路线"><el-input v-model="electronicOrderForm.workOrder.processName" /></el-form-item>
-                  <el-form-item label="计划数量"><el-input-number v-model="electronicOrderForm.workOrder.planQuantity" :min="0" style="width: 100%" /></el-form-item>
-                  <el-form-item label="计划工时"><el-input-number v-model="electronicOrderForm.workOrder.planHours" :min="0" :precision="1" style="width: 100%" /></el-form-item>
+                <div class="electronic-order-info-table">
+                  <div class="electronic-order-info-label">工单号</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.orderNo" /></div>
+                  <div class="electronic-order-info-label">项目号</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.projectNo" /></div>
+                  <div class="electronic-order-info-label">派工日期</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.templateInfo.generatedAt" /></div>
+                  <div class="electronic-order-info-label">模具号</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.moldNo" /></div>
+                  <div class="electronic-order-info-label">模具名称</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.moldName" /></div>
+                  <div class="electronic-order-info-label">排产单号</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.scheduleNo" /></div>
+                  <div class="electronic-order-info-label">零件号</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.partNo" /></div>
+                  <div class="electronic-order-info-label">零件名称</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.partName" /></div>
+                  <div class="electronic-order-info-label">计划数量</div>
+                  <div class="electronic-order-info-value">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('header', 0, 'planQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('header', 0, 'planQuantity')"
+                        v-model="electronicOrderForm.workOrder.planQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planQuantity) }}</span>
+                    </div>
+                  </div>
+                  <div class="electronic-order-info-label">工艺路线</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.processName" /></div>
+                  <div class="electronic-order-info-label">计划工时</div>
+                  <div class="electronic-order-info-value">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('header', 0, 'planHours')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('header', 0, 'planHours')"
+                        v-model="electronicOrderForm.workOrder.planHours"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planHours')"
+                        @blur="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planHours')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planHours) }}</span>
+                    </div>
+                  </div>
+                  <div class="electronic-order-info-label">预留工时</div>
+                  <div class="electronic-order-info-value">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('header', 0, 'reserveHours')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('header', 0, 'reserveHours')"
+                        v-model="electronicOrderForm.workOrder.reserveHours"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'reserveHours')"
+                        @blur="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'reserveHours')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.reserveHours) }}</span>
+                    </div>
+                  </div>
+                  <div class="electronic-order-info-label">执行状态</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.statusLabel" /></div>
+                  <div class="electronic-order-info-label">排产状态</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.scheduleStatusLabel" /></div>
+                  <div class="electronic-order-info-label">要求完成</div>
+                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.requiredEndTime" /></div>
                 </div>
               </div>
               <div class="electronic-order-qr">
-                <div class="qr-box">二维码</div>
-                <el-input v-model="electronicOrderForm.qrCode.url" type="textarea" :rows="3" />
+                <div class="qr-box">
+                  <img v-if="electronicOrderQrDataUrl" :src="electronicOrderQrDataUrl" alt="工单二维码" />
+                  <span v-else>二维码</span>
+                </div>
               </div>
             </div>
 
@@ -265,17 +321,45 @@
                 <el-table-column label="工序名称" min-width="120">
                   <template #default="scope"><el-input v-model="scope.row.operationName" /></template>
                 </el-table-column>
-                <el-table-column label="面编号" width="90">
-                  <template #default="scope"><el-input v-model="scope.row.faceCode" /></template>
-                </el-table-column>
                 <el-table-column label="面名称" width="100">
                   <template #default="scope"><el-input v-model="scope.row.faceName" /></template>
                 </el-table-column>
-                <el-table-column label="工作内容/注意事项" min-width="180">
-                  <template #default="scope"><el-input v-model="scope.row.workContent" /></template>
+                <el-table-column label="计划工时" width="112">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('operation', scope.$index, 'planHours')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('operation', scope.$index, 'planHours')"
+                        v-model="scope.row.planHours"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'planHours')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'planHours')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.planHours) }}</span>
+                    </div>
+                  </template>
                 </el-table-column>
-                <el-table-column label="机代码" min-width="160">
-                  <template #default="scope"><el-input v-model="scope.row.programSheetName" /></template>
+                <el-table-column label="预留工时" width="112">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('operation', scope.$index, 'reserveHours')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('operation', scope.$index, 'reserveHours')"
+                        v-model="scope.row.reserveHours"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'reserveHours')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'reserveHours')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.reserveHours) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="是否委外" width="96">
+                  <template #default="scope"><el-input v-model="scope.row.isOutsourced" /></template>
+                </el-table-column>
+                <el-table-column label="机代码状态" width="110">
+                  <template #default="scope"><el-input v-model="scope.row.programStatus" /></template>
+                </el-table-column>
+                <el-table-column label="工作内容/注意事项" min-width="220">
+                  <template #default="scope"><el-input v-model="scope.row.workContent" /></template>
                 </el-table-column>
               </el-table>
             </div>
@@ -290,36 +374,164 @@
                 <el-table-column label="物料名称" min-width="140">
                   <template #default="scope"><el-input v-model="scope.row.materialName" /></template>
                 </el-table-column>
-                <el-table-column label="需求" width="100">
-                  <template #default="scope"><el-input-number v-model="scope.row.requiredQuantity" :min="0" style="width: 100%" /></template>
+                <el-table-column label="规格/用途" min-width="130">
+                  <template #default="scope"><el-input v-model="scope.row.specification" /></template>
                 </el-table-column>
-                <el-table-column label="预占" width="100">
-                  <template #default="scope"><el-input-number v-model="scope.row.reservedQuantity" :min="0" style="width: 100%" /></template>
+                <el-table-column label="需求数量" width="104">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('material', scope.$index, 'requiredQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('material', scope.$index, 'requiredQuantity')"
+                        v-model="scope.row.requiredQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'requiredQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'requiredQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.requiredQuantity) }}</span>
+                    </div>
+                  </template>
                 </el-table-column>
-                <el-table-column label="领料" width="100">
-                  <template #default="scope"><el-input-number v-model="scope.row.issuedQuantity" :min="0" style="width: 100%" /></template>
+                <el-table-column label="已预占数量" width="112">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('material', scope.$index, 'reservedQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('material', scope.$index, 'reservedQuantity')"
+                        v-model="scope.row.reservedQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'reservedQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'reservedQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.reservedQuantity) }}</span>
+                    </div>
+                  </template>
                 </el-table-column>
-                <el-table-column label="批次/库位" min-width="150">
+                <el-table-column label="已领数量" width="104">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('material', scope.$index, 'issuedQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('material', scope.$index, 'issuedQuantity')"
+                        v-model="scope.row.issuedQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'issuedQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'issuedQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.issuedQuantity) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="批次号" min-width="120">
+                  <template #default="scope"><el-input v-model="scope.row.batchNo" /></template>
+                </el-table-column>
+                <el-table-column label="库位/仓库" min-width="130">
                   <template #default="scope"><el-input v-model="scope.row.warehouse" /></template>
                 </el-table-column>
-                <el-table-column label="状态" min-width="120">
+                <el-table-column label="状态/备注" min-width="140">
                   <template #default="scope"><el-input v-model="scope.row.status" /></template>
                 </el-table-column>
               </el-table>
             </div>
 
             <div class="electronic-order-section">
-              <div class="electronic-order-section-title">排产区 / 现场记录区</div>
-              <div class="electronic-order-grid">
-                <el-form-item label="设备"><el-input v-model="electronicOrderForm.scheduleInfo.equipmentName" /></el-form-item>
-                <el-form-item label="人员"><el-input v-model="electronicOrderForm.scheduleInfo.workerName" /></el-form-item>
-                <el-form-item label="计划开始"><el-input v-model="electronicOrderForm.scheduleInfo.plannedStartTime" /></el-form-item>
-                <el-form-item label="计划结束"><el-input v-model="electronicOrderForm.scheduleInfo.plannedEndTime" /></el-form-item>
-                <el-form-item label="实际开工"><el-input v-model="electronicOrderForm.siteRecord.actualStartTime" /></el-form-item>
-                <el-form-item label="实际完工"><el-input v-model="electronicOrderForm.siteRecord.actualEndTime" /></el-form-item>
-                <el-form-item label="质检结果"><el-input v-model="electronicOrderForm.siteRecord.qualityResult" /></el-form-item>
-                <el-form-item label="签字确认"><el-input v-model="electronicOrderForm.siteRecord.productionConfirm" /></el-form-item>
-              </div>
+              <div class="electronic-order-section-title">排产与现场记录</div>
+              <el-table :data="electronicOrderForm.scheduleRecordRows" size="small" border>
+                <el-table-column label="序号" prop="index" width="58" />
+                <el-table-column label="加工工序" min-width="110">
+                  <template #default="scope"><el-input v-model="scope.row.operationName" /></template>
+                </el-table-column>
+                <el-table-column label="操作者" min-width="90">
+                  <template #default="scope"><el-input v-model="scope.row.operatorName" /></template>
+                </el-table-column>
+                <el-table-column label="使用设备" min-width="110">
+                  <template #default="scope"><el-input v-model="scope.row.equipmentName" /></template>
+                </el-table-column>
+                <el-table-column label="实际工时" width="96">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'actualHours')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'actualHours')"
+                        v-model="scope.row.actualHours"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'actualHours')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'actualHours')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.actualHours) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="计划完成量" width="104">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'plannedQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'plannedQuantity')"
+                        v-model="scope.row.plannedQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'plannedQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'plannedQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.plannedQuantity) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="实际完成量" width="104">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'actualQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'actualQuantity')"
+                        v-model="scope.row.actualQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'actualQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'actualQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.actualQuantity) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="合格" width="82">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'qualifiedQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'qualifiedQuantity')"
+                        v-model="scope.row.qualifiedQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'qualifiedQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'qualifiedQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.qualifiedQuantity) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="返修" width="82">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'reworkQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'reworkQuantity')"
+                        v-model="scope.row.reworkQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'reworkQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'reworkQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.reworkQuantity) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="报废" width="82">
+                  <template #default="scope">
+                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'scrapQuantity')">
+                      <el-input
+                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'scrapQuantity')"
+                        v-model="scope.row.scrapQuantity"
+                        autofocus
+                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'scrapQuantity')"
+                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'scrapQuantity')"
+                      />
+                      <span v-else>{{ formatElectronicOrderNumber(scope.row.scrapQuantity) }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="备注" min-width="140">
+                  <template #default="scope"><el-input v-model="scope.row.scheduleRemark" /></template>
+                </el-table-column>
+              </el-table>
             </div>
           </div>
         </el-form>
@@ -681,6 +893,7 @@ import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, to
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import VueOfficeExcel from '@vue-office/excel'
+import QRCode from 'qrcode'
 import { delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderElectronicOrder, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import { getMold } from '@/api/system/mold'
@@ -713,6 +926,7 @@ const detailLoading = ref(false)
 const electronicOrderOpen = ref(false)
 const electronicOrderLoading = ref(false)
 const electronicOrderWorkOrderId = ref(undefined)
+const electronicOrderQrDataUrl = ref('')
 const electronicOrderNcAttachmentOpen = ref(false)
 const electronicOrderNcAttachmentLoading = ref(false)
 const electronicOrderNcAttachmentList = ref([])
@@ -731,6 +945,7 @@ const rescheduleOpen = ref(false)
 const title = ref('')
 const detailForm = ref({})
 const electronicOrderForm = ref(createEmptyElectronicOrderForm())
+const electronicOrderNumberEditing = ref('')
 const currentRescheduleOrderId = ref(undefined)
 let skipInitialActivated = true
 const summary = ref({})
@@ -1118,6 +1333,7 @@ function createEmptyElectronicOrderForm() {
   return {
     workOrder: {},
     operationRows: [],
+    scheduleRecordRows: [],
     materialRows: [],
     scheduleInfo: {},
     siteRecord: {},
@@ -1127,14 +1343,55 @@ function createEmptyElectronicOrderForm() {
 }
 
 function normalizeElectronicOrder(source = {}) {
+  const workOrder = { ...(source.workOrder || {}) }
+  const scheduleInfo = { ...(source.scheduleInfo || {}) }
+  const siteRecord = { ...(source.siteRecord || {}) }
+  const operationRows = Array.isArray(source.operationRows) ? source.operationRows.map((item) => normalizeElectronicOrderOperationRow(item, workOrder, scheduleInfo, siteRecord)) : []
   return {
-    workOrder: { ...(source.workOrder || {}) },
-    operationRows: Array.isArray(source.operationRows) ? source.operationRows.map((item) => ({ ...item })) : [],
+    workOrder,
+    operationRows,
+    scheduleRecordRows: Array.isArray(source.scheduleRecordRows) && source.scheduleRecordRows.length
+      ? source.scheduleRecordRows.map((item) => normalizeElectronicOrderOperationRow(item, workOrder, scheduleInfo, siteRecord))
+      : buildElectronicOrderScheduleRecordRows(operationRows, workOrder, scheduleInfo, siteRecord),
     materialRows: Array.isArray(source.materialRows) ? source.materialRows.map((item) => ({ ...item })) : [],
-    scheduleInfo: { ...(source.scheduleInfo || {}) },
-    siteRecord: { ...(source.siteRecord || {}) },
+    scheduleInfo,
+    siteRecord,
     qrCode: { ...(source.qrCode || {}) },
     templateInfo: { ...(source.templateInfo || {}) }
+  }
+}
+
+function buildElectronicOrderScheduleRecordRows(operationRows = [], workOrder = {}, scheduleInfo = {}, siteRecord = {}) {
+  const rowMap = new Map()
+  operationRows.forEach((item) => {
+    const operationKey = item.operationNo || item.operationName || item.index
+    if (!operationKey || rowMap.has(operationKey)) {
+      return
+    }
+    rowMap.set(operationKey, normalizeElectronicOrderOperationRow({
+      ...item,
+      index: rowMap.size + 1,
+      scheduleRemark: ''
+    }, workOrder, scheduleInfo, siteRecord))
+  })
+  return Array.from(rowMap.values())
+}
+
+function normalizeElectronicOrderOperationRow(item = {}, workOrder = {}, scheduleInfo = {}, siteRecord = {}) {
+  return {
+    ...item,
+    isOutsourced: item.isOutsourced ?? item.outsourceFlag ?? '否',
+    partName: item.partName ?? workOrder.partName,
+    operatorName: item.operatorName ?? scheduleInfo.workerName,
+    equipmentName: item.equipmentName ?? scheduleInfo.equipmentName,
+    actualHours: item.actualHours ?? '',
+    plannedQuantity: item.plannedQuantity ?? workOrder.planQuantity,
+    actualQuantity: item.actualQuantity ?? '',
+    actualEndTime: item.actualEndTime ?? '',
+    qualifiedQuantity: item.qualifiedQuantity ?? '',
+    reworkQuantity: item.reworkQuantity ?? '',
+    scrapQuantity: item.scrapQuantity ?? '',
+    scheduleRemark: item.scheduleRemark ?? ''
   }
 }
 
@@ -1611,6 +1868,7 @@ function openElectronicOrderDialog(row) {
   }
   electronicOrderWorkOrderId.value = workOrderId
   electronicOrderForm.value = createEmptyElectronicOrderForm()
+  electronicOrderQrDataUrl.value = ''
   electronicOrderOpen.value = true
   electronicOrderLoading.value = true
   getWorkOrderElectronicOrder(workOrderId).then((response) => {
@@ -1646,10 +1904,101 @@ function exportElectronicOrderPdf() {
   ElMessage.warning('PDF导出暂未接入。现有PDF能力主要用于合同PDF解析，电子工单PDF生成需要单独接入生成器。')
 }
 
+function openElectronicOrderScanPage() {
+  const url = String(electronicOrderForm.value?.qrCode?.url || '').trim()
+  if (!url) {
+    ElMessage.warning('当前电子工单未生成二维码跳转地址')
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+function electronicOrderNumberEditKey(area, rowIndex, field) {
+  return `${area}:${rowIndex}:${field}`
+}
+
+function startElectronicOrderNumberEdit(area, rowIndex, field) {
+  electronicOrderNumberEditing.value = electronicOrderNumberEditKey(area, rowIndex, field)
+}
+
+function isElectronicOrderNumberEditing(area, rowIndex, field) {
+  return electronicOrderNumberEditing.value === electronicOrderNumberEditKey(area, rowIndex, field)
+}
+
+function confirmElectronicOrderNumberEdit(row, field) {
+  if (row && field) {
+    const value = row[field]
+    if (value !== '' && value !== undefined && value !== null) {
+      const numericValue = Number(value)
+      row[field] = Number.isNaN(numericValue) ? value : numericValue
+    }
+  }
+  refreshElectronicOrderPlanHours()
+  electronicOrderNumberEditing.value = ''
+}
+
+function refreshElectronicOrderPlanHours() {
+  const rows = electronicOrderForm.value?.operationRows
+  if (!Array.isArray(rows) || !electronicOrderForm.value?.workOrder) {
+    return
+  }
+  const total = rows.reduce((sum, item) => {
+    return sum + electronicOrderNumberValue(item.planHours) + electronicOrderNumberValue(item.reserveHours)
+  }, 0)
+  electronicOrderForm.value.workOrder.planHours = Number(total.toFixed(3))
+}
+
+function electronicOrderNumberValue(value) {
+  if (value === undefined || value === null || value === '') {
+    return 0
+  }
+  const numericValue = Number(value)
+  return Number.isNaN(numericValue) ? 0 : numericValue
+}
+
+function formatElectronicOrderNumber(value) {
+  if (value === undefined || value === null || value === '') {
+    return ''
+  }
+  const numericValue = Number(value)
+  if (Number.isNaN(numericValue)) {
+    return value
+  }
+  return Number(numericValue.toFixed(3)).toString()
+}
+
 function handleElectronicOrderClosed() {
   electronicOrderNcAttachmentOpen.value = false
   electronicOrderNcAttachmentList.value = []
+  electronicOrderNumberEditing.value = ''
+  electronicOrderQrDataUrl.value = ''
   resetElectronicOrderNcPreview()
+}
+
+let electronicOrderQrGenerateSeq = 0
+
+async function refreshElectronicOrderQrCode(url) {
+  const currentSeq = ++electronicOrderQrGenerateSeq
+  const qrUrl = String(url || '').trim()
+  if (!qrUrl) {
+    electronicOrderQrDataUrl.value = ''
+    return
+  }
+  try {
+    const dataUrl = await QRCode.toDataURL(qrUrl, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 220
+    })
+    if (currentSeq === electronicOrderQrGenerateSeq) {
+      electronicOrderQrDataUrl.value = dataUrl
+    }
+  } catch (error) {
+    if (currentSeq === electronicOrderQrGenerateSeq) {
+      electronicOrderQrDataUrl.value = ''
+    }
+    console.error('电子工单二维码生成失败:', error)
+  }
 }
 
 function getElectronicOrderPartId() {
@@ -1835,8 +2184,8 @@ function getNcPreviewRenderedCells(sheet) {
       if (merge && (merge.minRow !== rowIndex || merge.minCol !== colIndex)) {
         continue
       }
-      const rowspan = merge ? merge.maxRow - merge.minRow + 1 : 1
-      const colspan = merge ? merge.maxCol - merge.minCol + 1 : 1
+      const rowspan = getNcPreviewSpanSize(merge, rowIndex, colIndex, 'rowspan')
+      const colspan = getNcPreviewSpanSize(merge, rowIndex, colIndex, 'colspan')
       if (merge) {
         for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
           for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
@@ -1848,7 +2197,6 @@ function getNcPreviewRenderedCells(sheet) {
       }
       const image = (sheet?.images || []).find((item) => item.fromRow === rowIndex && item.fromCol === colIndex)
       if (image) {
-        const imageSpan = getNcPreviewImageSpan(sheet, image)
         cells.push({
           key: `img-${rowIndex}-${colIndex}`,
           type: 'image',
@@ -1856,8 +2204,8 @@ function getNcPreviewRenderedCells(sheet) {
           alt: image.name,
           className: 'nc-preview-grid__image-cell',
           style: {
-            gridRow: `${rowIndex} / span ${imageSpan.rowspan}`,
-            gridColumn: `${colIndex + 1} / span ${imageSpan.colspan}`,
+            gridRow: `${rowIndex} / span ${rowspan}`,
+            gridColumn: `${colIndex + 1} / span ${colspan}`,
           },
         })
         continue
@@ -1877,28 +2225,14 @@ function getNcPreviewRenderedCells(sheet) {
   return cells
 }
 
-function getNcPreviewImageSpan(sheet, image) {
-  const targetWidth = Number(image?.widthPx || 0)
-  const targetHeight = Number(image?.heightPx || 0)
-  let width = 0
-  let colspan = 1
-  for (let col = image.fromCol; col <= (sheet?.maxColumn || image.fromCol); col += 1) {
-    width += getNcPreviewColumnWidth(sheet, col)
-    colspan = col - image.fromCol + 1
-    if (targetWidth && width >= targetWidth) {
-      break
-    }
+function getNcPreviewSpanSize(merge, rowIndex, colIndex, type) {
+  if (!merge) {
+    return 1
   }
-  let height = 0
-  let rowspan = 1
-  for (let row = image.fromRow; row <= (sheet?.maxRow || image.fromRow); row += 1) {
-    height += Math.max(24, Number(sheet?.rowHeights?.[row] || 15) * 1.35)
-    rowspan = row - image.fromRow + 1
-    if (targetHeight && height >= targetHeight) {
-      break
-    }
+  if (type === 'rowspan') {
+    return Math.max(1, merge.maxRow - rowIndex + 1)
   }
-  return { colspan, rowspan }
+  return Math.max(1, merge.maxCol - colIndex + 1)
 }
 
 async function downloadElectronicOrderNcAttachment(row) {
@@ -2460,6 +2794,14 @@ watch(
   }
 )
 
+watch(
+  () => electronicOrderForm.value?.qrCode?.url,
+  (url) => {
+    refreshElectronicOrderQrCode(url)
+  },
+  { immediate: true }
+)
+
 onActivated(() => {
   if (skipInitialActivated) {
     skipInitialActivated = false
@@ -2669,6 +3011,10 @@ onActivated(() => {
   padding-top: 8px;
 }
 
+.electronic-order-dialog :deep(.el-dialog) {
+  max-width: 1440px;
+}
+
 .electronic-order-header {
   display: flex;
   justify-content: space-between;
@@ -2694,7 +3040,7 @@ onActivated(() => {
 }
 
 .electronic-order-body {
-  max-height: 68vh;
+  max-height: 76vh;
   overflow-y: auto;
 }
 
@@ -2702,11 +3048,50 @@ onActivated(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  font-family: Helvetica Neue, Helvetica, PingFang SC, Hiragino Sans GB, Microsoft YaHei, Arial, sans-serif;
+}
+
+.electronic-order-section :deep(.el-table th),
+.electronic-order-section :deep(.el-table td) {
+  text-align: center;
+}
+
+.electronic-order-section :deep(.el-table th .cell),
+.electronic-order-section :deep(.el-table td .cell) {
+  text-align: center;
+}
+
+.electronic-order-section :deep(.el-input__inner) {
+  text-align: center;
+}
+
+.electronic-order-section :deep(.el-table .el-input__wrapper) {
+  box-shadow: none;
+  background: transparent;
+}
+
+.electronic-order-number-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  width: 100%;
+  color: var(--el-text-color-regular);
+  font-size: 14px;
+  cursor: text;
+}
+
+.electronic-order-number-cell :deep(.el-input) {
+  width: 100%;
+}
+
+.electronic-order-number-cell :deep(.el-input__inner) {
+  text-align: center;
 }
 
 .electronic-order-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
+  grid-template-columns: minmax(0, 1fr) 256px;
   gap: 12px;
 }
 
@@ -2733,10 +3118,52 @@ onActivated(() => {
   margin-bottom: 10px;
 }
 
+.electronic-order-info-table {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 88px minmax(0, 1fr) 88px minmax(0, 1fr);
+  border-top: 1px solid var(--el-border-color-lighter);
+  border-left: 1px solid var(--el-border-color-lighter);
+}
+
+.electronic-order-info-label,
+.electronic-order-info-value {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 4px 8px;
+  border-right: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.electronic-order-info-label {
+  justify-content: center;
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+  background: var(--el-fill-color-light);
+}
+
+.electronic-order-info-value {
+  justify-content: center;
+}
+
+.electronic-order-info-value :deep(.el-input) {
+  width: 100%;
+}
+
+.electronic-order-info-value :deep(.el-input__wrapper) {
+  box-shadow: none;
+  background: transparent;
+}
+
+.electronic-order-info-value :deep(.el-input__inner) {
+  text-align: center;
+}
+
 .electronic-order-qr {
+  justify-self: end;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
-  padding: 12px;
+  padding: 14px;
   background: #f8fafc;
 }
 
@@ -2744,12 +3171,18 @@ onActivated(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 120px;
-  margin-bottom: 10px;
+  width: 226px;
+  height: 226px;
   border: 1px dashed #94a3b8;
   border-radius: 6px;
   color: #64748b;
   background: #fff;
+}
+
+.qr-box img {
+  width: 210px;
+  height: 210px;
+  display: block;
 }
 
 .nc-excel-preview {

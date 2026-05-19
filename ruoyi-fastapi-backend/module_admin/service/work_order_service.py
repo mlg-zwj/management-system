@@ -1,8 +1,12 @@
 import io
+from pathlib import Path
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Any
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as OpenpyxlImage
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from sqlalchemy import and_, func, or_, select, text
@@ -33,6 +37,7 @@ from module_admin.entity.do.user_do import SysUser
 from module_admin.service.bom_service import BomService
 from module_admin.service.design_change_service import DesignChangeService
 from module_admin.service.material_requirement_service import MaterialRequirementService
+from module_admin.service.part_service import PartService
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
 from module_admin.service.repair_order_service import RepairOrderService
 from module_admin.service.work_order_db_bridge_service import WorkOrderDbBridgeService
@@ -852,8 +857,10 @@ class WorkOrderService:
         site_record = await cls._build_electronic_order_site_record(db, work_order_id, work_order_detail)
         qr_code_url = cls._build_work_order_qr_code_url(work_order_id, base_url=base_url)
 
+        work_order_header = cls._build_electronic_order_work_order_header(work_order_detail)
+        work_order_header['planHours'] = cls._sum_electronic_order_operation_hours(operation_rows)
         return {
-            'workOrder': cls._build_electronic_order_work_order_header(work_order_detail),
+            'workOrder': work_order_header,
             'operationRows': operation_rows,
             'materialRows': material_rows,
             'scheduleInfo': schedule_info,
@@ -897,6 +904,85 @@ class WorkOrderService:
             'templateVersion'
         ) or cls.ELECTRONIC_ORDER_TEMPLATE_VERSION
         return cls._export_electronic_order_excel(data)
+
+    @classmethod
+    async def get_work_order_scan_detail_services(
+        cls,
+        db: AsyncSession,
+        work_order_id: int,
+        *,
+        base_url: str | None = None,
+    ) -> dict[str, Any] | None:
+        electronic_order = await cls.get_work_order_electronic_order_services(
+            db,
+            work_order_id,
+            operator_name=None,
+            base_url=base_url,
+        )
+        if not electronic_order:
+            return None
+
+        work_order = electronic_order.get('workOrder') or {}
+        part_id = cls._parse_int(work_order.get('partId'))
+        nc_attachments: list[dict[str, Any]] = []
+        if part_id is not None:
+            nc_attachments = await PartService.get_part_nc_program_attachments_services(db, part_id)
+
+        operation_rows = list(electronic_order.get('operationRows') or [])
+        material_rows = list(electronic_order.get('materialRows') or [])
+        schedule_rows = list(
+            electronic_order.get('scheduleRecordRows')
+            or cls._build_scan_schedule_record_rows(operation_rows, work_order, electronic_order.get('scheduleInfo') or {})
+        )
+
+        return {
+            'workOrder': work_order,
+            'operationRows': operation_rows,
+            'materialRows': material_rows,
+            'scheduleInfo': electronic_order.get('scheduleInfo') or {},
+            'siteRecord': electronic_order.get('siteRecord') or {},
+            'scheduleRecordRows': schedule_rows,
+            'ncAttachments': nc_attachments,
+            'qrCode': electronic_order.get('qrCode') or {},
+            'actionEntry': {
+                'reportEnabled': False,
+                'reportHint': '报工入口后续接入登录或工号确认后开放',
+                'pcExecutionPath': f"/production/workOrder-execution/index/{work_order_id}",
+            },
+            'refreshedAt': datetime.now(),
+        }
+
+    @classmethod
+    def _build_scan_schedule_record_rows(
+        cls,
+        operation_rows: list[dict[str, Any]],
+        work_order: dict[str, Any],
+        schedule_info: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for item in operation_rows or []:
+            key = str(item.get('operationNo') or item.get('operationName') or item.get('index') or '').strip()
+            if key and key in seen_keys:
+                continue
+            if key:
+                seen_keys.add(key)
+            rows.append(
+                {
+                    'index': len(rows) + 1,
+                    'operationName': item.get('operationName'),
+                    'operatorName': schedule_info.get('workerName'),
+                    'equipmentName': schedule_info.get('equipmentName'),
+                    'actualHours': '',
+                    'plannedQuantity': work_order.get('planQuantity'),
+                    'actualQuantity': '',
+                    'qualifiedQuantity': '',
+                    'reworkQuantity': '',
+                    'scrapQuantity': '',
+                    'scheduleRemark': '',
+                }
+            )
+        return rows
 
     @classmethod
     def _build_electronic_order_work_order_header(cls, work_order: dict[str, Any]) -> dict[str, Any]:
@@ -977,6 +1063,14 @@ class WorkOrderService:
                 }
             )
         return rows
+
+    @classmethod
+    def _sum_electronic_order_operation_hours(cls, operation_rows: list[dict[str, Any]]) -> float:
+        total = sum(
+            cls._number_or_zero(item.get('planHours')) + cls._number_or_zero(item.get('reserveHours'))
+            for item in operation_rows or []
+        )
+        return round(total, 3)
 
     @classmethod
     async def _build_electronic_order_material_rows(
@@ -1079,9 +1173,33 @@ class WorkOrderService:
 
     @staticmethod
     def _build_work_order_qr_code_url(work_order_id: int, *, base_url: str | None = None) -> str:
-        path = f'/production/workOrder-execution/index/{work_order_id}'
+        path = f'/scan/work-order/{work_order_id}'
         normalized_base = str(base_url or '').strip().rstrip('/')
         return f'{normalized_base}{path}' if normalized_base else path
+
+    @staticmethod
+    def _build_qr_code_image(value: str) -> io.BytesIO | None:
+        text = str(value or '').strip()
+        if not text:
+            return None
+        try:
+            import qrcode
+        except ImportError:
+            return None
+
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=10,
+            border=2,
+        )
+        qr.add_data(text)
+        qr.make(fit=True)
+        image = qr.make_image(fill_color='black', back_color='white')
+        buffer = io.BytesIO()
+        image.save(buffer, format='PNG')
+        buffer.seek(0)
+        return buffer
 
     @staticmethod
     def _number_or_zero(value: Any) -> float:
@@ -1178,96 +1296,146 @@ class WorkOrderService:
         wb = Workbook()
         ws = wb.active
         ws.title = '电子工单'
-        thin = Side(style='thin', color='808080')
+        thin = Side(style='thin', color='AAB4C0')
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
         title_font = Font(name='Microsoft YaHei', size=18, bold=True)
         header_font = Font(name='Microsoft YaHei', size=11, bold=True)
         normal_font = Font(name='Microsoft YaHei', size=10)
-        section_fill = PatternFill('solid', fgColor='EAF2F8')
-        table_fill = PatternFill('solid', fgColor='F2F2F2')
+        section_fill = PatternFill('solid', fgColor='E8F1F8')
+        table_fill = PatternFill('solid', fgColor='F6F8FA')
 
-        for col, width in enumerate([10, 15, 15, 16, 16, 16, 16, 18, 18, 20], start=1):
+        excel_total_cols = 11
+        for col, width in enumerate([8, 13, 13, 13, 13, 14, 13, 14, 14, 14.5, 14.5], start=1):
             ws.column_dimensions[get_column_letter(col)].width = width
+        ws.sheet_view.showGridLines = False
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.orientation = 'landscape'
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
+        ws.page_margins.left = 0.3
+        ws.page_margins.right = 0.3
+        ws.page_margins.top = 0.4
+        ws.page_margins.bottom = 0.4
 
-        def style_range(start_row: int, end_row: int, start_col: int = 1, end_col: int = 10) -> None:
+        def style_range(start_row: int, end_row: int, start_col: int = 1, end_col: int = excel_total_cols) -> None:
             for row in ws.iter_rows(min_row=start_row, max_row=end_row, min_col=start_col, max_col=end_col):
                 for cell in row:
                     cell.border = border
                     cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
                     cell.font = normal_font
 
-        def section(row: int, title: str) -> int:
-            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=10)
+        def section(row: int, title: str, end_col: int = excel_total_cols) -> int:
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=end_col)
             cell = ws.cell(row=row, column=1, value=title)
             cell.fill = section_fill
             cell.font = header_font
-            cell.alignment = Alignment(horizontal='left', vertical='center')
-            style_range(row, row)
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            style_range(row, row, 1, end_col)
+            ws.row_dimensions[row].height = 18
             return row + 1
 
         work_order = data.get('workOrder') or {}
         qr_code = data.get('qrCode') or {}
         template_info = data.get('templateInfo') or {}
-        ws.merge_cells(start_row=1, start_column=1, end_row=2, end_column=8)
+        ws.merge_cells(start_row=1, start_column=1, end_row=2, end_column=9)
         ws.cell(row=1, column=1, value='生产派工单')
+        style_range(1, 2, 1, 9)
         ws.cell(row=1, column=1).font = title_font
         ws.cell(row=1, column=1).alignment = Alignment(horizontal='center', vertical='center')
-        ws.merge_cells(start_row=1, start_column=9, end_row=1, end_column=10)
-        ws.cell(row=1, column=9, value='二维码区域')
-        ws.merge_cells(start_row=2, start_column=9, end_row=3, end_column=10)
-        ws.cell(row=2, column=9, value=f"{qr_code.get('hint') or '扫码查看工单详情'}\n{qr_code.get('url') or ''}")
-        style_range(1, 3)
+        ws.merge_cells(start_row=1, start_column=10, end_row=8, end_column=11)
+        qr_image_source = cls._build_qr_code_image(qr_code.get('url'))
+        qr_placeholder_path = next((Path(__file__).resolve().parents[3] / 'doc').glob('23*/123.png'), None)
+        if qr_image_source is None and qr_placeholder_path and qr_placeholder_path.exists():
+            qr_image_source = str(qr_placeholder_path)
+        if qr_image_source is not None:
+            qr_image = OpenpyxlImage(qr_image_source)
+            qr_image.width = 225
+            qr_image.height = 225
+            qr_image.anchor = OneCellAnchor(
+                _from=AnchorMarker(col=9, row=0, colOff=10000, rowOff=0),
+                ext=XDRPositiveSize2D(cx=2143125, cy=2143125),
+            )
+            ws.add_image(qr_image)
+        else:
+            ws.cell(row=1, column=10, value='工单二维码\n（占位）')
+            ws.cell(row=1, column=10).alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            ws.cell(row=1, column=10).font = normal_font
+        style_range(1, 8, 10, 11)
+        ws.row_dimensions[1].height = 21
+        ws.row_dimensions[2].height = 21
+        for title_row in range(3, 9):
+            ws.row_dimensions[title_row].height = 19
 
-        row = 4
-        row = section(row, '一、工单信息')
+        row = 3
+        row = section(row, '一、工单信息', 9)
         info_rows = [
             ('工单号', work_order.get('orderNo'), '项目号', work_order.get('projectNo'), '派工日期', datetime.now()),
             ('模具号', work_order.get('moldNo'), '模具名称', work_order.get('moldName'), '排产单号', work_order.get('scheduleNo')),
             ('零件号', work_order.get('partNo'), '零件名称', work_order.get('partName'), '计划数量', work_order.get('planQuantity')),
-            ('工艺编号', work_order.get('processId'), '工艺路线/名称', work_order.get('processName'), '计划工时', work_order.get('planHours')),
+            ('工艺路线', work_order.get('processName'), '计划工时', work_order.get('planHours'), '预留工时', work_order.get('reserveHours')),
             ('执行状态', work_order.get('statusLabel'), '排产状态', work_order.get('scheduleStatusLabel'), '要求完成', work_order.get('requiredEndTime')),
         ]
         for item in info_rows:
-            ws.append([item[0], cls._format_excel_value(item[1]), item[2], cls._format_excel_value(item[3]), item[4], cls._format_excel_value(item[5]), '', '', '', ''])
-            ws.merge_cells(start_row=row, start_column=6, end_row=row, end_column=10)
+            ws.cell(row=row, column=1, value=item[0])
+            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=4)
+            ws.cell(row=row, column=2, value=cls._format_excel_value(item[1]))
+            ws.cell(row=row, column=5, value=item[2])
+            ws.cell(row=row, column=6, value=cls._format_excel_value(item[3]))
+            ws.cell(row=row, column=7, value=item[4])
+            ws.merge_cells(start_row=row, start_column=8, end_row=row, end_column=9)
+            ws.cell(row=row, column=8, value=cls._format_excel_value(item[5]))
+            ws.row_dimensions[row].height = 22
             row += 1
-        style_range(row - len(info_rows), row - 1)
+        style_range(row - len(info_rows), row - 1, 1, 9)
 
-        row = section(row, '二、工序区')
-        op_headers = ['序号', '工序编号', '工序名称', '面编号', '面名称', '工作内容/注意事项', '计划工时', '预留工时', '机代码状态', '机代码']
-        ws.append(op_headers)
-        for cell in ws[row]:
+        op_headers = ['序号', '工序编号', '工序名称', '面名称', '计划工时', '预留工时', '是否委外', '机代码状态', '工作内容/注意事项']
+        row = section(row, '二、工序区', excel_total_cols)
+        for col, header in enumerate(op_headers[:8], start=1):
+            ws.cell(row=row, column=col, value=header)
+        ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=11)
+        ws.cell(row=row, column=9, value=op_headers[8])
+        for cell in ws[row][:excel_total_cols]:
             cell.fill = table_fill
             cell.font = header_font
+        ws.row_dimensions[row].height = 20
         row += 1
         for item in data.get('operationRows') or []:
-            ws.append([
+            values = [
                 item.get('index'),
                 item.get('operationNo'),
                 item.get('operationName'),
-                item.get('faceCode'),
                 item.get('faceName'),
-                item.get('workContent'),
                 cls._format_excel_value(item.get('planHours')),
                 cls._format_excel_value(item.get('reserveHours')),
+                item.get('isOutsourced') or item.get('outsourceFlag') or '否',
                 item.get('programStatus'),
-                item.get('programSheetName') or item.get('fileName') or item.get('remark'),
-            ])
+            ]
+            for col, value in enumerate(values, start=1):
+                ws.cell(row=row, column=col, value=value)
+            ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=11)
+            ws.cell(row=row, column=9, value=item.get('workContent'))
+            ws.row_dimensions[row].height = 22
             row += 1
         if not data.get('operationRows'):
-            ws.append(['', '暂无工序数据', '', '', '', '', '', '', '', ''])
+            ws.cell(row=row, column=1, value='')
+            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=11)
+            ws.cell(row=row, column=2, value='暂无工序数据')
             row += 1
-        style_range(row - max(len(data.get('operationRows') or []), 1) - 1, row - 1)
+        style_range(row - max(len(data.get('operationRows') or []), 1) - 1, row - 1, 1, excel_total_cols)
 
-        row = section(row, '三、用料区')
         material_headers = ['序号', '物料编号', '物料名称', '规格/用途', '需求数量', '已预占数量', '已领数量', '批次号', '库位/仓库', '状态/备注']
-        ws.append(material_headers)
-        for cell in ws[row]:
+        row = section(row, '三、用料区', excel_total_cols)
+        for col, header in enumerate(material_headers[:9], start=1):
+            ws.cell(row=row, column=col, value=header)
+        ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=11)
+        ws.cell(row=row, column=10, value=material_headers[9])
+        for cell in ws[row][:excel_total_cols]:
             cell.fill = table_fill
             cell.font = header_font
+        ws.row_dimensions[row].height = 20
         row += 1
         for item in data.get('materialRows') or []:
-            ws.append([
+            values = [
                 item.get('index'),
                 item.get('materialNo'),
                 item.get('materialName'),
@@ -1277,58 +1445,71 @@ class WorkOrderService:
                 cls._format_excel_value(item.get('issuedQuantity')),
                 item.get('batchNo'),
                 item.get('warehouse'),
-                f"{item.get('status') or ''} {item.get('remark') or ''}".strip(),
-            ])
+            ]
+            for col, value in enumerate(values, start=1):
+                ws.cell(row=row, column=col, value=value)
+            ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=11)
+            ws.cell(row=row, column=10, value=f"{item.get('status') or ''} {item.get('remark') or ''}".strip())
+            ws.row_dimensions[row].height = 22
             row += 1
         if not data.get('materialRows'):
-            ws.append(['', '暂无用料/预占数据', '', '', '', '', '', '', '', ''])
+            ws.cell(row=row, column=1, value='')
+            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=11)
+            ws.cell(row=row, column=2, value='暂无用料/预占数据')
             row += 1
-        style_range(row - max(len(data.get('materialRows') or []), 1) - 1, row - 1)
+        material_data_count = max(len(data.get('materialRows') or []), 1)
+        ws.cell(row=row, column=1, value=material_data_count + 1)
+        ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=11)
+        ws.row_dimensions[row].height = 22
+        row += 1
+        style_range(row - material_data_count - 2, row - 1, 1, excel_total_cols)
 
-        row = section(row, '四、排产区')
-        schedule = data.get('scheduleInfo') or {}
-        schedule_rows = [
-            ('排产单号', schedule.get('scheduleNo'), '设备', schedule.get('equipmentName'), '操作人', schedule.get('workerName')),
-            ('计划开始', schedule.get('plannedStartTime'), '计划结束', schedule.get('plannedEndTime'), '状态', schedule.get('status')),
-            ('排产备注', schedule.get('remark'), '', '', '', ''),
-        ]
-        for item in schedule_rows:
-            ws.append([item[0], cls._format_excel_value(item[1]), item[2], cls._format_excel_value(item[3]), item[4], cls._format_excel_value(item[5]), '', '', '', ''])
-            ws.merge_cells(start_row=row, start_column=6, end_row=row, end_column=10)
+        schedule_record_headers = ['序号', '加工工序', '操作者', '使用设备', '实际工时', '计划完成量', '实际完成量', '合格', '返修', '报废', '备注']
+        row = section(row, '四、排产与现场记录', excel_total_cols)
+        for col, header in enumerate(schedule_record_headers, start=1):
+            ws.cell(row=row, column=col, value=header)
+        for cell in ws[row][:excel_total_cols]:
+            cell.fill = table_fill
+            cell.font = header_font
+        ws.row_dimensions[row].height = 20
+        row += 1
+        schedule_record_rows = data.get('scheduleRecordRows') or data.get('operationRows') or []
+        for item in schedule_record_rows:
+            ws.append([
+                item.get('index'),
+                item.get('operationName'),
+                item.get('operatorName'),
+                item.get('equipmentName'),
+                cls._format_excel_value(item.get('actualHours')),
+                cls._format_excel_value(item.get('plannedQuantity')),
+                cls._format_excel_value(item.get('actualQuantity')),
+                cls._format_excel_value(item.get('qualifiedQuantity')),
+                cls._format_excel_value(item.get('reworkQuantity')),
+                cls._format_excel_value(item.get('scrapQuantity')),
+                item.get('scheduleRemark'),
+            ])
+            ws.row_dimensions[row].height = 22
             row += 1
-        style_range(row - len(schedule_rows), row - 1)
-
-        row = section(row, '五、现场记录区')
-        site = data.get('siteRecord') or {}
-        site_rows = [
-            ('实际开工', site.get('actualStartTime'), '实际完工', site.get('actualEndTime'), '质检结果', site.get('qualityResult')),
-            ('完成数量', site.get('completedQuantity'), '合格数量', site.get('qualifiedQuantity'), '不合格数量', site.get('unqualifiedQuantity')),
-            ('操作人签字', site.get('operatorSignature'), '检验人签字', site.get('inspectorSignature'), '生产确认', site.get('productionConfirm')),
-            ('备注', site.get('remark'), '', '', '', ''),
-        ]
-        for item in site_rows:
-            ws.append([item[0], cls._format_excel_value(item[1]), item[2], cls._format_excel_value(item[3]), item[4], cls._format_excel_value(item[5]), '', '', '', ''])
-            ws.merge_cells(start_row=row, start_column=6, end_row=row, end_column=10)
+        if not schedule_record_rows:
+            ws.append(['', '暂无排产与现场记录', '', '', '', '', '', '', '', '', ''])
             row += 1
-        style_range(row - len(site_rows), row - 1)
+        style_range(row - max(len(schedule_record_rows), 1) - 1, row - 1, 1, excel_total_cols)
 
-        row = section(row, '模板信息')
-        ws.append([
-            '模板版本',
-            template_info.get('templateVersion'),
-            '生成时间',
-            cls._format_excel_value(template_info.get('generatedAt')),
-            '生成用户',
-            template_info.get('generatedBy'),
-            '',
-            '',
-            '',
-            '',
-        ])
-        ws.merge_cells(start_row=row, start_column=6, end_row=row, end_column=10)
-        style_range(row, row)
+        row = section(row, '模板信息', excel_total_cols)
+        ws.cell(row=row, column=1, value='模板版本')
+        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
+        ws.cell(row=row, column=2, value=template_info.get('templateVersion'))
+        ws.cell(row=row, column=4, value='生成时间')
+        ws.merge_cells(start_row=row, start_column=5, end_row=row, end_column=7)
+        ws.cell(row=row, column=5, value=cls._format_excel_value(template_info.get('generatedAt')))
+        ws.cell(row=row, column=8, value='生成用户')
+        ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=11)
+        ws.cell(row=row, column=9, value=template_info.get('generatedBy'))
+        ws.row_dimensions[row].height = 22
+        style_range(row, row, 1, excel_total_cols)
 
-        ws.freeze_panes = 'A4'
+        ws.freeze_panes = None
+        ws.print_title_rows = '1:2'
         buffer = io.BytesIO()
         wb.save(buffer)
         buffer.seek(0)
@@ -3673,8 +3854,9 @@ class WorkOrderService:
                 )
                 continue
 
-            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
+            total_process_hours = sum(float(operation.hours or 0) for operation in process_operations)
             total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
+            total_plan_hours = total_process_hours + total_reserve_hours
 
             per_part_material_consumed: dict[int, Decimal] = {}
             per_part_reservation_entries: list[dict[str, Any]] = []
@@ -5191,8 +5373,9 @@ class WorkOrderService:
                 )
                 continue
 
-            total_plan_hours = sum(float(operation.hours or 0) for operation in process_operations)
+            total_process_hours = sum(float(operation.hours or 0) for operation in process_operations)
             total_reserve_hours = sum(float(operation.reserve_hours or 0) for operation in process_operations)
+            total_plan_hours = total_process_hours + total_reserve_hours
 
             per_part_material_consumed: dict[int, Decimal] = {}
             per_part_reservation_entries = cls._build_reservation_entries_by_plan(

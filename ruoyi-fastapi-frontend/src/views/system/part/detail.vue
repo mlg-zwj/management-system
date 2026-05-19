@@ -2236,8 +2236,8 @@ function getNcPreviewRenderedCells(sheet) {
       if (merge && (merge.minRow !== rowIndex || merge.minCol !== colIndex)) {
         continue
       }
-      const rowspan = merge ? merge.maxRow - merge.minRow + 1 : 1
-      const colspan = merge ? merge.maxCol - merge.minCol + 1 : 1
+      const rowspan = getNcPreviewSpanSize(merge, rowIndex, colIndex, 'rowspan')
+      const colspan = getNcPreviewSpanSize(merge, rowIndex, colIndex, 'colspan')
       if (merge) {
         for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
           for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
@@ -2253,17 +2253,13 @@ function getNcPreviewRenderedCells(sheet) {
         gridColumn: `${colIndex + 1} / span ${colspan}`,
       }
       if (image) {
-        const imageSpan = getNcPreviewImageSpan(sheet, image)
         cells.push({
           key: `img-${rowIndex}-${colIndex}`,
           type: 'image',
           src: image.src,
           alt: image.name,
           className: 'nc-preview-grid__image-cell',
-          style: {
-            gridRow: `${rowIndex} / span ${imageSpan.rowspan}`,
-            gridColumn: `${colIndex + 1} / span ${imageSpan.colspan}`,
-          },
+          style,
         })
         continue
       }
@@ -2279,30 +2275,14 @@ function getNcPreviewRenderedCells(sheet) {
   return cells
 }
 
-function getNcPreviewImageSpan(sheet, image) {
-  const targetWidth = Number(image?.widthPx || 0)
-  const targetHeight = Number(image?.heightPx || 0)
-  let width = 0
-  let colspan = 1
-  for (let col = image.fromCol; col <= (sheet?.maxColumn || image.fromCol); col += 1) {
-    const columnWidth = getNcPreviewColumnWidth(sheet, col)
-    width += columnWidth
-    colspan = col - image.fromCol + 1
-    if (targetWidth && width >= targetWidth) {
-      break
-    }
+function getNcPreviewSpanSize(merge, rowIndex, colIndex, type) {
+  if (!merge) {
+    return 1
   }
-  let height = 0
-  let rowspan = 1
-  for (let row = image.fromRow; row <= (sheet?.maxRow || image.fromRow); row += 1) {
-    const rowHeight = Math.max(24, Number(sheet?.rowHeights?.[row] || 15) * 1.35)
-    height += rowHeight
-    rowspan = row - image.fromRow + 1
-    if (targetHeight && height >= targetHeight) {
-      break
-    }
+  if (type === 'rowspan') {
+    return Math.max(1, merge.maxRow - rowIndex + 1)
   }
-  return { colspan, rowspan }
+  return Math.max(1, merge.maxCol - colIndex + 1)
 }
 
 async function downloadNcAttachment(row) {

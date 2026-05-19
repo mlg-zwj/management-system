@@ -36,6 +36,17 @@ from utils.common_util import bytes2file_response
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
+
+def resolve_frontend_base_url(request: Request) -> str:
+    origin = str(request.headers.get('origin') or '').strip().rstrip('/')
+    if origin:
+        return origin
+    referer = str(request.headers.get('referer') or '').strip()
+    if referer:
+        return referer.split('/#/', 1)[0].split('/production/', 1)[0].split('/scan/', 1)[0].rstrip('/')
+    return str(request.base_url).rstrip('/')
+
+
 work_order_controller = APIRouterPro(
     prefix='/production/workOrder', order_num=30, tags=['生产管理-工单管理'], dependencies=[PreAuthDependency()]
 )
@@ -437,7 +448,7 @@ async def get_work_order_electronic_order(
         query_db,
         work_order_id,
         operator_name=current_user.user.nick_name or current_user.user.user_name,
-        base_url=str(request.base_url).rstrip('/'),
+        base_url=resolve_frontend_base_url(request),
     )
     logger.info('获取电子工单数据成功')
     return ResultModel.ok(result)
@@ -462,7 +473,7 @@ async def export_work_order_electronic_order(
         query_db,
         work_order_id,
         operator_name=current_user.user.nick_name or current_user.user.user_name,
-        base_url=str(request.base_url).rstrip('/'),
+        base_url=resolve_frontend_base_url(request),
         export_data=export_data,
     )
     headers = {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"}
