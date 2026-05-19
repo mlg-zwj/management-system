@@ -101,6 +101,7 @@ class WorkOrderCandidateModel(BaseModel):
     part_quantity: int | None = Field(default=None, description="Part quantity")
     completed_quantity: int | None = Field(default=None, description="Completed quantity")
     remaining_quantity: int | None = Field(default=None, description="Remaining quantity")
+    work_order_count: int | None = Field(default=None, description="Existing work order count")
     process_id: int | None = Field(default=None, description="Process ID")
     process_name: str | None = Field(default=None, description="Process name")
     mold_id: int = Field(description="Mold ID")

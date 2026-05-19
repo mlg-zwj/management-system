@@ -986,6 +986,13 @@ class WorkOrderService:
 
     @classmethod
     def _build_electronic_order_work_order_header(cls, work_order: dict[str, Any]) -> dict[str, Any]:
+        process_name = work_order.get('process_name') or work_order.get('processName')
+        display_process_name = cls._resolve_electronic_order_process_name(
+            process_name,
+            mold_no=work_order.get('mold_no') or work_order.get('moldNo'),
+            part_no=work_order.get('part_no') or work_order.get('partNo'),
+            part_name=work_order.get('part_name') or work_order.get('partName'),
+        )
         return {
             'id': work_order.get('id'),
             'orderNo': work_order.get('order_no') or work_order.get('orderNo'),
@@ -996,19 +1003,42 @@ class WorkOrderService:
             'partNo': work_order.get('part_no') or work_order.get('partNo'),
             'partName': work_order.get('part_name') or work_order.get('partName'),
             'processId': work_order.get('process_id') or work_order.get('processId'),
-            'processName': work_order.get('process_name') or work_order.get('processName'),
+            'processName': display_process_name,
             'operationNo': work_order.get('operation_no') or work_order.get('operationNo'),
             'operationName': work_order.get('operation_name') or work_order.get('operationName'),
             'planQuantity': cls._number_or_zero(work_order.get('plan_quantity') or work_order.get('planQuantity')),
+            'completedQuantity': cls._number_or_zero(work_order.get('completed_quantity') or work_order.get('completedQuantity')),
+            'qualifiedQuantity': cls._number_or_zero(work_order.get('qualified_quantity') or work_order.get('qualifiedQuantity')),
+            'unqualifiedQuantity': cls._number_or_zero(
+                work_order.get('unqualified_quantity') or work_order.get('unqualifiedQuantity')
+            ),
             'planHours': cls._number_or_zero(work_order.get('plan_hours') or work_order.get('planHours')),
             'reserveHours': cls._number_or_zero(work_order.get('reserve_hours') or work_order.get('reserveHours')),
+            'actualHours': cls._number_or_zero(work_order.get('actual_hours') or work_order.get('actualHours')),
             'requiredEndTime': work_order.get('required_end_time') or work_order.get('requiredEndTime'),
             'planStartTime': work_order.get('plan_start_time') or work_order.get('planStartTime'),
             'planEndTime': work_order.get('plan_end_time') or work_order.get('planEndTime'),
             'scheduleNo': work_order.get('schedule_no') or work_order.get('scheduleNo'),
+            'status': work_order.get('status'),
+            'scheduleStatus': work_order.get('schedule_status') or work_order.get('scheduleStatus'),
             'statusLabel': cls._work_order_status_label(work_order.get('status')),
             'scheduleStatusLabel': cls._schedule_status_label(work_order.get('schedule_status') or work_order.get('scheduleStatus')),
         }
+
+    @classmethod
+    def _resolve_electronic_order_process_name(
+        cls,
+        process_name: Any,
+        *,
+        mold_no: Any = None,
+        part_no: Any = None,
+        part_name: Any = None,
+    ) -> str | None:
+        text = str(process_name or '').strip()
+        if text and '->' not in text and '→' not in text:
+            return text
+        label = ' / '.join(str(item).strip() for item in [mold_no, part_no, part_name] if str(item or '').strip())
+        return f'{label} 工艺路线' if label else (text or None)
 
     @classmethod
     def _build_electronic_order_operation_rows(cls, process_operations: list[Any]) -> list[dict[str, Any]]:
@@ -4782,6 +4812,14 @@ class WorkOrderService:
             return 'not_required', '不涉及'
         return 'unknown', '待校验'
 
+    @classmethod
+    def _resolve_part_remaining_quantity(cls, part: Any, work_order_count: int = 0) -> int:
+        part_quantity = int(cls._read_attr(part, 'quantity', 'partQuantity') or 0)
+        completed_quantity = int(cls._read_attr(part, 'completed_quantity', 'completedQuantity') or 0)
+        if work_order_count <= 0:
+            return max(part_quantity, 0)
+        return max(part_quantity - completed_quantity, 0)
+
     @staticmethod
     def _select_boms_for_part(
         part_id: int | None,
@@ -5324,7 +5362,8 @@ class WorkOrderService:
                 skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': effective_part_name, 'reason': '工艺未配置工序'})
                 continue
 
-            remaining_quantity = max(int(part.quantity or 0) - int(part.completed_quantity or 0), 0)
+            part_work_orders = await WorkOrderDao.get_work_order_list_by_part_id(db, part_id) if part_id is not None else []
+            remaining_quantity = cls._resolve_part_remaining_quantity(part, len(part_work_orders))
             if remaining_quantity <= 0:
                 skipped_details.append({'partId': part_id, 'partNo': part.part_no, 'partName': effective_part_name, 'reason': '零件已全部完工'})
                 continue

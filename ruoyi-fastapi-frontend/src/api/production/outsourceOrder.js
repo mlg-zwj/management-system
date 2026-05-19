@@ -1,8 +1,17 @@
 import request from '@/utils/request'
+import { download } from '@/utils/request'
 
 export function listOutsourceOrder(query) {
   return request({
     url: '/system/outsourceOrder/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function listOutsourceOrderMold(query) {
+  return request({
+    url: '/system/outsourceOrder/moldList',
     method: 'get',
     params: query
   })
@@ -36,6 +45,10 @@ export function delOutsourceOrder(outsourceOrderIds) {
     url: '/system/outsourceOrder/' + outsourceOrderIds,
     method: 'delete'
   })
+}
+
+export function exportOutsourcePurchaseByMold(data, filename) {
+  return download('/system/outsourceOrder/exportByMold', data, filename)
 }
 
 export function sendOutsourceOrder(outsourceOrderId) {

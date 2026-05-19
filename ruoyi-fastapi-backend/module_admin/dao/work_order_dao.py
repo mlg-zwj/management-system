@@ -506,6 +506,20 @@ class WorkOrderDao:
              func.coalesce(Part.quantity, 0) - func.coalesce(Part.completed_quantity, 0)),
             else_=0,
         )
+        work_order_count_subquery = (
+            select(
+                WorkOrder.part_id.label('part_id'),
+                func.count(WorkOrder.id).label('work_order_count'),
+            )
+            .where(WorkOrder.is_deleted == 0, WorkOrder.part_id.is_not(None))
+            .group_by(WorkOrder.part_id)
+            .subquery()
+        )
+        effective_remaining_quantity_expr = case(
+            (func.coalesce(work_order_count_subquery.c.work_order_count, 0) <= 0, func.coalesce(Part.quantity, 0)),
+            (remaining_quantity_expr > 0, remaining_quantity_expr),
+            else_=0,
+        )
 
         query = (
             select(
@@ -513,9 +527,10 @@ class WorkOrderDao:
                 Part.id.label('part_id'),
                 Part.part_no,
                 Part.part_name,
-                remaining_quantity_expr.label('part_quantity'),
+                effective_remaining_quantity_expr.label('part_quantity'),
                 func.coalesce(Part.completed_quantity, 0).label('completed_quantity'),
-                remaining_quantity_expr.label('remaining_quantity'),
+                effective_remaining_quantity_expr.label('remaining_quantity'),
+                func.coalesce(work_order_count_subquery.c.work_order_count, 0).label('work_order_count'),
                 process_id_expr.label('process_id'),
                 Part.process_name,
                 Mold.id.label('mold_id'),
@@ -572,6 +587,7 @@ class WorkOrderDao:
             .outerjoin(mold_bom_summary_subquery, mold_bom_summary_subquery.c.mold_id == Part.mold_id)
             .outerjoin(part_transit_subquery, part_transit_subquery.c.part_id == Part.id)
             .outerjoin(mold_common_transit_subquery, mold_common_transit_subquery.c.mold_id == Part.mold_id)
+            .outerjoin(work_order_count_subquery, work_order_count_subquery.c.part_id == Part.id)
             .where(
                 Part.is_deleted == 0,
                 Mold.is_deleted == 0,
