@@ -48,6 +48,13 @@ export const constantRoutes = [
     hidden: true
   },
   {
+    path: '/scan/work-order/:workOrderId(\\d+)',
+    component: () => import('@/views/scan/workOrder/index.vue'),
+    name: 'ScanWorkOrder',
+    hidden: true,
+    meta: { title: '工单扫码详情', noCache: true }
+  },
+  {
     path: "/:pathMatch(.*)*",
     component: () => import('@/views/error/404'),
     hidden: true

@@ -44,6 +44,23 @@ export function getWorkOrderElectronicOrder(id) {
   })
 }
 
+export function getScanWorkOrderDetail(id) {
+  return request({
+    url: '/scan/work-order/' + id + '/detail',
+    method: 'get',
+    headers: { isToken: false }
+  })
+}
+
+export function previewScanWorkOrderNcAttachment(id, fileName) {
+  return request({
+    url: '/scan/work-order/' + id + '/nc-program-attachments/preview',
+    method: 'get',
+    params: { fileName },
+    headers: { isToken: false }
+  })
+}
+
 export function submitWorkOrderMaterialAction(data) {
   return request({
     url: '/production/workOrder/material-action',

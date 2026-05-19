@@ -39,6 +39,7 @@
     "mermaid": ">=11.12.2",
     "nprogress": "0.2.0",
     "pinia": "3.0.4",
+    "qrcode": "^1.5.4",
     "shiki": "^3.21.0",
     "splitpanes": "4.0.4",
     "stream-markdown": ">=0.0.14",
