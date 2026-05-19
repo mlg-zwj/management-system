@@ -39,7 +39,6 @@ class PurchaseRequestSplitGroup(Base):
     detail_count = Column(BigInteger, nullable=True, default=0, comment='Detail count')
     total_quantity = Column(Numeric(18, 3), nullable=True, default=0, comment='Total quantity')
     total_amount = Column(Numeric(18, 2), nullable=True, default=0, comment='Total amount')
-    delivery_region = Column(String(100), nullable=True, comment='Delivery region')
     delivery_date = Column(DateTime, nullable=True, comment='Delivery date')
     pricing_mode = Column(String(50), nullable=True, comment='Pricing mode')
     suggested_price = Column(Numeric(18, 2), nullable=True, comment='Suggested price')

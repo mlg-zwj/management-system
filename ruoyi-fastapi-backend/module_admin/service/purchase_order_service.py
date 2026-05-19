@@ -721,6 +721,7 @@ class PurchaseOrderService:
         request_ids: set[int] = set()
         payload_request_quantities: dict[int, float] = {}
         request_detail_supplier_ids: set[int] = set()
+        excluded_order_ids = {int(order_id) for order_id in (getattr(purchase_order, 'exclude_order_ids', None) or []) if order_id is not None}
 
         for detail in purchase_order.detail_list or []:
             if detail.request_detail_id:
@@ -768,6 +769,7 @@ class PurchaseOrderService:
                         select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0)).where(
                             PurchaseOrderDetail.request_detail_id == request_detail_id,
                             PurchaseOrderDetail.order_id != purchase_order.id if purchase_order.id is not None else True,
+                            PurchaseOrderDetail.order_id.not_in(excluded_order_ids) if excluded_order_ids else True,
                         )
                     )
                     or 0
@@ -1203,6 +1205,7 @@ class PurchaseOrderService:
         operator_id: int | None = None,
         operator_name: str | None = None,
         remark: str | None = None,
+        exclude_order_ids: list[int] | None = None,
     ) -> PurchaseOrderBatchCreateResultModel:
         created_orders: list[PurchaseOrderBatchCreateItemModel] = []
         now = datetime.now()
@@ -1238,6 +1241,7 @@ class PurchaseOrderService:
                     remark=remark,
                     created_by=operator_id,
                     created_at=now,
+                    exclude_order_ids=list(exclude_order_ids or []),
                     detail_list=detail_list,
                 )
                 db_purchase_order = await cls._create_purchase_order_core(db, purchase_order)

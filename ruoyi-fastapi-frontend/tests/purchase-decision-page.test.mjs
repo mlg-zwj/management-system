@@ -21,7 +21,10 @@ assert.match(pageSource, /decisionActionText/, "purchase decision page should us
 assert.match(pageSource, /isDecisionConfirmed\(row\.groupStatus\) \?/, "confirmed decision rows should be view-only actions");
 assert.match(pageSource, /isSteelPricingGroup/, "purchase decision page should detect steel split groups");
 assert.match(pageSource, /createDecisionFormDefaults/, "purchase decision page should centralize decision form defaults");
+assert.match(pageSource, /supplierId: detail\.supplierId \?\? detail\.candidates\?\.\[0\]\?\.partnerId/, "purchase decision page should default supplier to the first candidate");
+assert.match(pageSource, /deliveryDate: detail\.deliveryDate \|\| ""/, "purchase decision page should default delivery date from split group delivery date");
 assert.match(pageSource, /pricingMode: detail\.pricingMode \|\| \(isSteelPricingGroup\(detail\) \? "weight_based" : ""\)/, "steel decision form should default to weight-based pricing");
+assert.match(pageSource, /<el-input-number v-model="form\.suggestedPrice"[^>]*disabled/, "purchase decision page should make suggested price read-only");
 assert.match(pageSource, /suggestedPrice: detail\.suggestedPrice \?\? defaultDecisionPrice/, "steel decision form should default suggested price from split total amount");
 assert.match(pageSource, /finalConfirmedPrice: detail\.finalConfirmedPrice \?\? defaultDecisionPrice/, "steel decision form should default final price from split total amount");
 assert.doesNotMatch(pageSource, /groupStatus !== 'decision_confirmed'/, "purchase decision page should not hardcode decision_confirmed checks");

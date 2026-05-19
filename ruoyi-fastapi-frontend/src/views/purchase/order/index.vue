@@ -25,18 +25,6 @@
     </el-form>
 
     <el-row :gutter="10" class="mb8">
-      <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:order:add']">新增</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['purchase:order:edit']">修改</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="warning" plain icon="Select" :disabled="single" @click="handleConfirm" v-hasPermi="['purchase:order:edit']">确认</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="danger" plain icon="Delete" :disabled="deleteDisabled" @click="handleDelete" v-hasPermi="['purchase:order:remove']">删除</el-button>
-      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
@@ -103,7 +91,7 @@
       <el-table-column label="联系方式" align="center" prop="buyerPhone" width="140" />
       <el-table-column label="操作" align="center" width="240" class-name="small-padding fixed-width">
         <template #default="scope">
-          <el-tooltip v-if="scope.row.status === 0" content="确认" placement="top">
+          <el-tooltip v-if="canConfirmOrder(scope.row)" content="确认" placement="top">
             <el-button link type="primary" icon="Select" @click="handleConfirm(scope.row)" v-hasPermi="['purchase:order:edit']" />
           </el-tooltip>
           <el-tooltip v-if="canHandleRejectTransfer(scope.row)" content="处理拒单" placement="top">
@@ -112,7 +100,7 @@
           <el-tooltip v-if="canTrackExecution(scope.row)" content="执行跟进" placement="top">
             <el-button link type="primary" icon="Right" @click="openExecution(scope.row)" v-hasPermi="['purchase:order:list']" />
           </el-tooltip>
-          <el-tooltip content="修改" placement="top">
+          <el-tooltip v-if="canEditOrder(scope.row)" content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:order:edit']" />
           </el-tooltip>
           <el-tooltip v-if="canDeleteOrder(scope.row)" content="删除" placement="top">
@@ -356,6 +344,8 @@ const showSearch = ref(true);
 const ids = ref([]);
 const single = ref(true);
 const multiple = ref(true);
+const editDisabled = ref(true);
+const confirmDisabled = ref(true);
 const deleteDisabled = ref(true);
 const total = ref(0);
 const title = ref("");
@@ -480,6 +470,12 @@ function executionStageTagType(stageCode) {
   return map[stageCode] || "info";
 }
 
+function canConfirmOrder(row = {}) {
+  const status = Number(row?.status ?? -1);
+  const supplierConfirmStatus = Number(row?.supplierConfirmStatus ?? row?.supplier_confirm_status ?? 0);
+  return status === 0 && supplierConfirmStatus !== 2;
+}
+
 function canHandleRejectTransfer(row = {}) {
   return Number(row?.supplierConfirmStatus ?? row?.supplier_confirm_status ?? 0) === 2;
 }
@@ -487,6 +483,12 @@ function canHandleRejectTransfer(row = {}) {
 function canTrackExecution(row = {}) {
   const status = Number(row?.status ?? -1);
   return status === 1 || status === 2 || status === 3;
+}
+
+function canEditOrder(row = {}) {
+  const status = Number(row?.status ?? -1);
+  const supplierConfirmStatus = Number(row?.supplierConfirmStatus ?? row?.supplier_confirm_status ?? 0);
+  return status === 0 && supplierConfirmStatus === 0;
 }
 
 async function openRejectTransfer(row) {
@@ -824,19 +826,15 @@ function handleSelectionChange(selection) {
   ids.value = selection.map(item => item.id);
   single.value = selection.length !== 1;
   multiple.value = !selection.length;
+  editDisabled.value = selection.length !== 1 || selection.some(item => !canEditOrder(item));
+  confirmDisabled.value = selection.length !== 1 || selection.some(item => !canConfirmOrder(item));
   deleteDisabled.value = !selection.length || selection.some(item => !canDeleteOrder(item));
 }
 
-function canDeleteOrder(row) {
+function canDeleteOrder(row = {}) {
   const status = Number(row?.status ?? -1);
   const supplierConfirmStatus = Number(row?.supplierConfirmStatus ?? row?.supplier_confirm_status ?? 0);
-  if (status === 2 || status === 3) {
-    return false;
-  }
-  if (supplierConfirmStatus === 1) {
-    return false;
-  }
-  return true;
+  return status === 0 && supplierConfirmStatus === 0;
 }
 
 async function handleAdd() {
@@ -869,7 +867,7 @@ async function handleConfirm(row) {
   const currentRow = row || orderList.value.find(item => item.id === ids.value[0]);
   const orderId = currentRow?.id || ids.value[0];
   if (!orderId) return ElMessage.warning("请选择采购订单");
-  if (Number(currentRow?.status) !== 0) return ElMessage.warning("只有待确认状态的采购订单才能确认");
+  if (!canConfirmOrder(currentRow)) return ElMessage.warning("只有待确认且未被供应商拒单的采购订单才能确认");
   await ElMessageBox.confirm(`是否确认采购订单 "${currentRow?.orderNo || orderId}"？`, "提示", { type: "warning" });
   await confirmPurchaseOrder(orderId);
   ElMessage.success("确认成功");

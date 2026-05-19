@@ -227,7 +227,6 @@ class PurchaseRequestSplitGroupDao:
             detail_count=int(group.get('detail_count') or 0),
             total_quantity=float(group.get('total_quantity') or 0),
             total_amount=float(group.get('total_amount') or 0),
-            delivery_region=group.get('delivery_region'),
             delivery_date=group.get('delivery_date'),
             pricing_mode=group.get('pricing_mode'),
             suggested_price=float(group.get('suggested_price')) if group.get('suggested_price') is not None else None,

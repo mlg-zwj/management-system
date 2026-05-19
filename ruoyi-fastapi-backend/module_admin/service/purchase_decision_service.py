@@ -65,6 +65,48 @@ class PurchaseDecisionService:
         return getattr(group, field_name, default)
 
     @classmethod
+    async def _sync_group_request_detail_supplier_confirmation(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        supplier_id: int,
+        supplier_name: str | None,
+        operator_id: int,
+    ) -> None:
+        now = datetime.now()
+        group_details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        for item in group_details:
+            request_detail_id = cls._get_detail_value(item, 'request_detail_id')
+            if request_detail_id is None:
+                continue
+            await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(
+                db,
+                {
+                    'id': int(request_detail_id),
+                    'supplier_id': int(supplier_id),
+                    'supplier_name': supplier_name,
+                    'supplier_confirmed_flag': 1,
+                    'updated_by': operator_id,
+                    'updated_at': now,
+                },
+            )
+
+    @classmethod
+    async def _resolve_group_delivery_date(cls, db: AsyncSession, group_snapshot: dict) -> object:
+        delivery_date = group_snapshot.get('delivery_date')
+        if delivery_date is not None:
+            return delivery_date
+        request_id = group_snapshot.get('request_id')
+        if request_id is None:
+            return delivery_date
+        try:
+            purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(request_id))
+        except Exception:
+            return delivery_date
+        return getattr(purchase_request, 'expected_date', None) if purchase_request else None
+
+    @classmethod
     def _snapshot_group(cls, group) -> dict:
         snapshot_fields = (
             'id',
@@ -86,7 +128,6 @@ class PurchaseDecisionService:
             'detail_count',
             'total_quantity',
             'total_amount',
-            'delivery_region',
             'delivery_date',
             'pricing_mode',
             'suggested_price',
@@ -512,8 +553,7 @@ class PurchaseDecisionService:
                     total_amount=pricing_payload.get('group_total_amount')
                     if pricing_payload.get('group_total_amount') is not None
                     else round(float(group_snapshot.get('total_amount') or 0), 2),
-                    delivery_region=group_snapshot.get('delivery_region'),
-                    delivery_date=group_snapshot.get('delivery_date'),
+                    delivery_date=await cls._resolve_group_delivery_date(db, group_snapshot),
                     pricing_mode=group_snapshot.get('pricing_mode'),
                     final_confirmed_price=float(group_snapshot.get('final_confirmed_price', 0))
                     if group_snapshot.get('final_confirmed_price') is not None
@@ -552,8 +592,7 @@ class PurchaseDecisionService:
             total_amount=pricing_payload.get('group_total_amount')
             if pricing_payload.get('group_total_amount') is not None
             else round(float(group_snapshot.get('total_amount') or 0), 2),
-            delivery_region=group_snapshot.get('delivery_region'),
-            delivery_date=group_snapshot.get('delivery_date'),
+            delivery_date=await cls._resolve_group_delivery_date(db, group_snapshot),
             pricing_mode=group_snapshot.get('pricing_mode'),
             suggested_price=float(group_snapshot.get('suggested_price', 0))
             if group_snapshot.get('suggested_price') is not None
@@ -620,7 +659,6 @@ class PurchaseDecisionService:
                 'group_status': PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
                 'supplier_id': supplier_id,
                 'supplier_name': supplier_name,
-                'delivery_region': payload.delivery_region,
                 'delivery_date': payload.delivery_date,
                 'pricing_mode': payload.pricing_mode,
                 'suggested_price': payload.suggested_price,
@@ -643,6 +681,13 @@ class PurchaseDecisionService:
             group_id=group_id,
             supplier_id=supplier_id,
             supplier_name=supplier_name,
+        )
+        await cls._sync_group_request_detail_supplier_confirmation(
+            db,
+            group_id=group_id,
+            supplier_id=supplier_id,
+            supplier_name=supplier_name,
+            operator_id=operator_id,
         )
         await PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, group_id, supplier_id)
         await db.commit()

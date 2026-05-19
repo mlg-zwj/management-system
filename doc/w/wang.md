@@ -862,8 +862,6 @@
 2. 把长条费接入采购审批、工作台和拆单分组计算链路，避免价格页和实际采购口径脱节。
    - 调整 `purchase_approval_service`、`purchase_workbench_service`、`purchase_request_split_group_dao`、`purchase_approval_vo`，把长条费相关展示和计算字段同步到审批页、工作台和分组结果里。
    - 同步补强 `procure_price_dao`、`procure_price_service`、`purchase_workbench_service` 的查询与组装逻辑，让长条费能参与采购判断和页面展示。
-
-   
 3. 同步落地拒单转移链路，把供应商拒单后的后续处理正式收口。
    - 新增 `purchase_reject_transfer_controller`、`purchase_reject_transfer_service`、`purchase_reject_transfer_dao`、`purchase_reject_transfer_vo` 和 `2026-05-14_purchase_supplier_reject_transfer.sql`，把拒单转移流程、状态注册和数据结构补齐。
    - 调整 `purchase_supplier_delivery_service`、`purchase_status_registry`、`purchase_request_split_group_dao`，让拒单后的状态流转、分组承接和后续页面入口能继续往下走。
@@ -871,5 +869,19 @@
    - 新增 `2026-05-16-long-strip-fee-design.md` 和相关设计文档，明确长条费的业务口径和页面交互。
    - 补充 `test_steel_long_fee_service.py`、`test_procurecrab_master_price_pages.py`、`test_purchase_reject_transfer_service.py`、`test_purchase_reject_transfer_controller.py` 等后端测试，以及 `purchase-approval-page.test.mjs`、`purchase-reject-transfer-page.test.mjs` 等前端测试，确保长条费和拒单转移都能回归住。
 
-
+# 2026-05-17 工作日志
+1. 继续收紧采购分组边界，把“哪些单能进拆单、哪些单只能停在工作台”这条线彻底理顺。
+   - 调整 `purchase_decision_service`、`purchase_workbench_service`、`purchase_decision_vo`，补齐采购分组决策边界相关字段和页面口径，让分组结果、决策结果和工作台展示保持一致。
+   - 新增 `2026-05-17-split-group-decision-boundary-plan.md`，把拆单分组与采购决策之间的职责边界、流转条件和异常处理先写清楚，避免后续一边补页面一边改规则。
+   - 同步补充 `test_purchase_decision_service.py`、`test_purchase_workbench_service.py` 和前端 `purchase/decision`、`purchase/splitWorkbench` 页面的测试，先把这条边界收住。
+2. 落地收货点和供应商优先级链路，把采购决策从“能分组”进一步推进到“按收货点和优先级出结果”。
+   - 新增 `receive_site_controller`、`receive_site_service`、`receive_site_dao`、`receive_site_vo`、`supplier_receive_site_priority_controller`、`supplier_receive_site_priority_service`、`supplier_receive_site_priority_dao`，把收货点维护和供应商收货点优先级维护正式接入系统。
+   - 配套新增 `2026-05-17_receive_site_backfill_seed.sql`、`2026-05-17_receive_site_supplier_priority.sql` 和 `2026-05-17_purchase_group_supplier_candidate_priority.sql`，把收货点回填、供应商优先级和拆单候选优先级的数据基础补齐。
+   - 前端新增 `src/views/purchase/receiveSite/index.vue`、`src/views/purchase/receiveSitePriority/index.vue`，并新增 `src/api/purchase/receiveSite.js`、`src/api/purchase/receiveSitePriority.js`，让收货点和优先级可以直接维护。
+3. 把采购工作台、拆单工作台和采购决策页一起接到新的收货点优先级逻辑上，避免数据算出来但页面和路由还停在旧模型。
+   - 调整 `purchase_decision_service`、`purchase_workbench_service`、`purchase_request_split_group_dao`、`purchase_request_supplier_candidate_dao`，让收货点、候选优先级和分组结果能在工作台与决策页里正确排序和展示。
+   - 前端同步调整 `src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue` 和路由配置，把收货点、优先级和发货模式的展示口径统一起来。
+4. 配套把方案文档和测试一并补上，先把这轮分组边界和收货点优先级规则固化下来。
+   - 新增 `2026-05-17-receive-site-supplier-priority-staged-execution-plan.md`，把收货点与供应商优先级的阶段执行方案先写清楚。
+   - 补充 `test_receive_site_service.py`、`test_receive_site_models.py`、`test_receive_site_backfill_sql.py`、`test_receive_site_supplier_priority_sql.py`、`test_purchase_group_supplier_candidate_priority_sql.py`，以及相关前后端页面测试，确保这轮优化不是只改排序而已。
 

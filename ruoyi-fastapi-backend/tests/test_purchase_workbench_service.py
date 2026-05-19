@@ -1412,6 +1412,73 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted_group['receive_site_type'], 'outsource')
         self.assertEqual(persisted_group['receive_address_snapshot'], '江苏省苏州市昆山市张浦镇')
 
+    async def test_confirm_split_workbench_persists_earliest_request_expected_date_as_delivery_date(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 51,
+                'request_id': 501,
+                'request_no': 'PR501',
+                'quantity': 2,
+                'supplier_id': None,
+                'supplier_name': None,
+                'supplier_confirmed_flag': 0,
+                'mold_id': None,
+                'mold_no': 'M-501',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'GL-501',
+                'material_name': 'Steel Plate A',
+                'specification': '20x30',
+                'material_category': 'steel_plate',
+                'expected_date': '2026-05-24 00:00:00',
+            },
+            {
+                'detail_id': 52,
+                'request_id': 501,
+                'request_no': 'PR501',
+                'quantity': 3,
+                'supplier_id': None,
+                'supplier_name': None,
+                'supplier_confirmed_flag': 0,
+                'mold_id': None,
+                'mold_no': 'M-501',
+                'receive_mode': 'company_warehouse',
+                'material_no': 'GL-502',
+                'material_name': 'Steel Plate B',
+                'specification': '25x35',
+                'material_category': 'steel_plate',
+                'expected_date': '2026-05-22 00:00:00',
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.list_rules',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.replace_request_groups',
+                AsyncMock(return_value=[{'id': 4, 'group_no': 'PG20260517004'}]),
+            ) as replace_groups,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
+                AsyncMock(return_value={}),
+            ),
+        ):
+            await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=501,
+                assignments=[],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        persisted_group = replace_groups.await_args.kwargs['groups'][0]
+        self.assertEqual(persisted_group['request_expected_dates'], ['2026-05-22 00:00:00', '2026-05-24 00:00:00'])
+        self.assertEqual(persisted_group['delivery_date'], '2026-05-22 00:00:00')
+
     async def test_confirm_split_workbench_marks_price_exception_when_steel_row_has_no_price(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
         detail_rows = [

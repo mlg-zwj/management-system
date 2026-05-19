@@ -29,9 +29,53 @@ common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
+from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel
 
 
 class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_add_purchase_order_ignores_non_persistent_summary_fields(self):
+        db = SimpleNamespace(add=lambda value: None, flush=AsyncMock())
+        purchase_order = PurchaseOrderModel(
+            orderNo='PO20260519001',
+            requestId=70,
+            requestNo='PR20260515082106',
+            partnerId=920209,
+            partnerName='青岛宏兴泰精密机械有限公司',
+            orderedQuantity=12,
+            deliveryQuantity=3,
+            arrivalConfirmedQuantity=1,
+            inboundQuantity=0,
+            pendingDeliveryQuantity=9,
+            pendingArrivalQuantity=2,
+            pendingInboundQuantity=1,
+            executionProgressPercent=30,
+            currentStageCode='place_order',
+            currentStageLabel='待供应商接单',
+            detailList=[],
+        )
+
+        created_payload = {}
+
+        def fake_purchase_order(**kwargs):
+            created_payload.update(kwargs)
+            return SimpleNamespace(**kwargs)
+
+        with patch('module_admin.dao.purchase_order_dao.PurchaseOrder', side_effect=fake_purchase_order):
+            await PurchaseOrderDao.add_purchase_order_dao(db, purchase_order)
+
+        self.assertEqual(created_payload['order_no'], 'PO20260519001')
+        self.assertNotIn('ordered_quantity', created_payload)
+        self.assertNotIn('delivery_quantity', created_payload)
+        self.assertNotIn('arrival_confirmed_quantity', created_payload)
+        self.assertNotIn('inbound_quantity', created_payload)
+        self.assertNotIn('pending_delivery_quantity', created_payload)
+        self.assertNotIn('pending_arrival_quantity', created_payload)
+        self.assertNotIn('pending_inbound_quantity', created_payload)
+        self.assertNotIn('execution_progress_percent', created_payload)
+        self.assertNotIn('current_stage_code', created_payload)
+        self.assertNotIn('current_stage_label', created_payload)
+        self.assertNotIn('detail_list', created_payload)
+
     async def test_get_purchase_order_list_applies_request_id_filter(self):
         query_object = SimpleNamespace(
             order_no=None,

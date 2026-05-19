@@ -4,6 +4,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from module_admin.entity.do.partner_do import Partner
+from module_admin.entity.do.receive_site_do import ReceiveSite
 from module_admin.entity.do.supplier_receive_site_priority_do import SupplierReceiveSitePriority
 from module_admin.entity.vo.receive_site_vo import (
     SupplierReceiveSitePriorityModel,
@@ -54,7 +56,23 @@ class SupplierReceiveSitePriorityDao:
         cls, db: AsyncSession, query_object: SupplierReceiveSitePriorityPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
         query = (
-            select(SupplierReceiveSitePriority)
+            select(
+                SupplierReceiveSitePriority.id,
+                SupplierReceiveSitePriority.supplier_id,
+                SupplierReceiveSitePriority.receive_site_id,
+                SupplierReceiveSitePriority.priority_level,
+                SupplierReceiveSitePriority.priority_type,
+                SupplierReceiveSitePriority.remark,
+                SupplierReceiveSitePriority.created_at,
+                SupplierReceiveSitePriority.updated_at,
+                SupplierReceiveSitePriority.is_deleted,
+                SupplierReceiveSitePriority.created_by,
+                SupplierReceiveSitePriority.updated_by,
+                ReceiveSite.site_name.label('receive_site_name'),
+                Partner.partner_name.label('supplier_name'),
+            )
+            .outerjoin(ReceiveSite, ReceiveSite.id == SupplierReceiveSitePriority.receive_site_id)
+            .outerjoin(Partner, Partner.id == SupplierReceiveSitePriority.supplier_id)
             .where(
                 SupplierReceiveSitePriority.supplier_id == query_object.supplier_id
                 if query_object.supplier_id is not None

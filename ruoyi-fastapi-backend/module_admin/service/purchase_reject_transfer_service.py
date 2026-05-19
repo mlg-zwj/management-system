@@ -6,6 +6,7 @@ from common.vo import PageModel
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_reject_transfer_dao import PurchaseRejectTransferDao
+from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
 from module_admin.entity.vo.purchase_reject_transfer_vo import (
@@ -30,6 +31,47 @@ class PurchaseRejectTransferService:
             return float(value or 0)
         except (TypeError, ValueError):
             return 0.0
+
+    @staticmethod
+    def _extract_task_id(task) -> int | None:
+        if task is None:
+            return None
+        if isinstance(task, dict):
+            value = task.get('id')
+        else:
+            value = getattr(task, 'id', None)
+        if value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    async def _sync_group_request_detail_supplier_confirmation(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        supplier_id: int,
+        supplier_name: str | None,
+        operator_id: int | None,
+    ) -> None:
+        now = datetime.now()
+        group_details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        for item in group_details:
+            request_detail_id = getattr(item, 'request_detail_id', None)
+            if request_detail_id is None:
+                continue
+            request_detail = await PurchaseRequestDetailDao.get_purchase_request_detail_by_id(db, int(request_detail_id))
+            if request_detail is None:
+                continue
+            request_detail.supplier_id = int(supplier_id)
+            request_detail.supplier_name = supplier_name
+            request_detail.supplier_confirmed_flag = 1
+            request_detail.updated_by = operator_id
+            request_detail.updated_at = now
+        await db.flush()
 
     @classmethod
     async def create_task_from_rejected_order(
@@ -194,6 +236,20 @@ class PurchaseRejectTransferService:
 
         new_group_id = int(created_group['id'])
         new_group_no = created_group['group_no']
+        await db.flush()
+        await PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot(
+            db,
+            group_id=new_group_id,
+            supplier_id=int(payload.supplier_id),
+            supplier_name=getattr(matched_candidate, 'partner_name', None),
+        )
+        await cls._sync_group_request_detail_supplier_confirmation(
+            db,
+            group_id=new_group_id,
+            supplier_id=int(payload.supplier_id),
+            supplier_name=getattr(matched_candidate, 'partner_name', None),
+            operator_id=operator_id,
+        )
         for item in details:
             target_detail = await PurchaseRequestSplitGroupDao.get_group_detail_by_request_detail_id(
                 db, new_group_id, int(item.request_detail_id)
@@ -241,6 +297,7 @@ class PurchaseRejectTransferService:
             operator_id=operator_id,
             operator_name=operator_name,
             remark=cls._clean_text(payload.remark),
+            exclude_order_ids=[int(task.source_order_id)],
         )
         first_order = create_result.orders[0] if getattr(create_result, 'orders', None) else None
         created_order_detail_map: dict[int, int] = {}
@@ -303,7 +360,10 @@ class PurchaseRejectTransferService:
         if is_page:
             rows = []
             for item in task_page_or_rows.rows:
-                task_model = await cls.get_task_detail_services(db, int(item.id))
+                task_id = cls._extract_task_id(item)
+                if task_id is None:
+                    continue
+                task_model = await cls.get_task_detail_services(db, task_id)
                 if task_model is not None:
                     rows.append(task_model)
             return PageModel(
@@ -315,7 +375,10 @@ class PurchaseRejectTransferService:
             )
         rows = []
         for item in task_page_or_rows:
-            task_model = await cls.get_task_detail_services(db, int(item.id))
+            task_id = cls._extract_task_id(item)
+            if task_id is None:
+                continue
+            task_model = await cls.get_task_detail_services(db, task_id)
             if task_model is not None:
                 rows.append(task_model)
         return rows

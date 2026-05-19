@@ -1,5 +1,7 @@
 from typing import Annotated
 
+from datetime import datetime
+
 from fastapi import Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,5 +48,22 @@ async def add_receive_site(
     site_model: ReceiveSiteModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
+    site_model.created_at = datetime.now()
     await ReceiveSiteService.add_receive_site_services(query_db, site_model)
     return ResponseUtil.success(msg='新增成功')
+
+
+@receive_site_controller.put(
+    '',
+    summary='Edit receive site',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:receiveSite:edit')],
+)
+async def edit_receive_site(
+    request: Request,
+    site_model: ReceiveSiteModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    site_model.updated_at = datetime.now()
+    await ReceiveSiteService.edit_receive_site_services(query_db, site_model)
+    return ResponseUtil.success(msg='修改成功')

@@ -15,3 +15,11 @@ export function addReceiveSite(data) {
     data
   })
 }
+
+export function updateReceiveSite(data) {
+  return request({
+    url: '/purchase/receiveSite',
+    method: 'put',
+    data
+  })
+}

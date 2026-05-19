@@ -62,7 +62,7 @@ class PurchaseRejectTransferTaskModel(BaseModel):
 class PurchaseRejectTransferConfirmModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    task_id: int
+    task_id: int | None = None
     supplier_id: int
     delivery_date: datetime | None = None
     remark: str | None = None

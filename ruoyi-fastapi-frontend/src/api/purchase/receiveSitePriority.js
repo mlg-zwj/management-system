@@ -15,3 +15,11 @@ export function addReceiveSitePriority(data) {
     data
   })
 }
+
+export function updateReceiveSitePriority(data) {
+  return request({
+    url: '/purchase/receiveSitePriority',
+    method: 'put',
+    data
+  })
+}
