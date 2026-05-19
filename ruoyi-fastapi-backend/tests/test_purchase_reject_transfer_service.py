@@ -92,7 +92,7 @@ class PurchaseRejectTransferServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(task.id, 9001)
 
     async def test_confirm_transfer_creates_new_order_from_task(self):
-        db = SimpleNamespace(commit=AsyncMock())
+        db = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
         task = SimpleNamespace(
             id=1,
             source_group_id=11,
@@ -136,10 +136,12 @@ class PurchaseRejectTransferServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.get_group_by_id', AsyncMock(return_value=source_group)),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.create_group', AsyncMock(return_value={'id': 12, 'group_no': 'PG12'})),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.get_group_detail_by_request_detail_id', AsyncMock(return_value=SimpleNamespace(id=501))),
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.list_group_details', AsyncMock(return_value=[SimpleNamespace(request_detail_id=5001)])),
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot', AsyncMock()) as update_group_detail_supplier_snapshot,
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_id', AsyncMock(return_value=SimpleNamespace(id=5001, supplier_id=88, supplier_name='A', supplier_confirmed_flag=1, updated_by=None, updated_at=None))) as get_purchase_request_detail_by_id,
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.list_groups_by_source_group_id', AsyncMock(return_value=[new_group])),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.mark_group_ordered', AsyncMock()),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.update_group', AsyncMock()),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot', AsyncMock()),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services', AsyncMock(return_value=SimpleNamespace(orders=[SimpleNamespace(order_id=500, order_no='PO-500')] ))),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id', AsyncMock(return_value=[created_order_detail])),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected', AsyncMock()) as mark_selected,
@@ -157,6 +159,9 @@ class PurchaseRejectTransferServiceTestCase(unittest.IsolatedAsyncioTestCase):
         update_payload = update_task_detail.await_args_list[-1].args[2]
         self.assertEqual(update_payload['target_group_detail_id'], 501)
         self.assertEqual(update_payload['target_order_detail_id'], 801)
+        update_group_detail_supplier_snapshot.assert_awaited_once()
+        get_purchase_request_detail_by_id.assert_awaited_once_with(db, 5001)
+        self.assertGreaterEqual(db.flush.await_count, 2)
 
     async def test_list_tasks_services_filters_by_source_order_no(self):
         task = SimpleNamespace(
@@ -189,6 +194,57 @@ class PurchaseRejectTransferServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(result.total, 1)
+        self.assertEqual(result.rows[0].source_order_no, 'PO-200')
+
+    async def test_list_tasks_services_accepts_paginated_dict_rows(self):
+        task_dict = {
+            'id': 1,
+            'sourceGroupId': 11,
+            'sourceOrderId': 200,
+            'sourceOrderNo': 'PO-200',
+            'requestId': 18,
+            'requestNo': 'PR-18',
+            'rejectedSupplierId': 88,
+            'rejectedSupplierName': 'A',
+            'rejectReason': 'reason',
+            'status': 'pending_transfer',
+            'recommendedSupplierId': 99,
+            'recommendedSupplierName': 'B',
+            'targetOrderId': None,
+            'targetOrderNo': None,
+            'createdAt': None,
+        }
+        task = SimpleNamespace(
+            id=1,
+            source_group_id=11,
+            source_order_id=200,
+            source_order_no='PO-200',
+            request_id=18,
+            request_no='PR-18',
+            rejected_supplier_id=88,
+            rejected_supplier_name='A',
+            reject_reason='reason',
+            status='pending_transfer',
+            recommended_supplier_id=99,
+            recommended_supplier_name='B',
+            target_order_id=None,
+            target_order_no=None,
+            created_at=None,
+        )
+        with (
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.get_task_list', AsyncMock(return_value=types.SimpleNamespace(rows=[task_dict], page_num=1, page_size=10, total=1, has_next=False))),
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.get_task_by_id', AsyncMock(return_value=task)),
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.list_task_details', AsyncMock(return_value=[])),
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.list_next_candidates', AsyncMock(return_value=[])),
+        ):
+            result = await PurchaseRejectTransferService.list_tasks_services(
+                db=object(),
+                query_object=types.SimpleNamespace(source_order_no='PO-200', status='pending_transfer', page_size=10),
+                is_page=True,
+            )
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.rows[0].id, 1)
         self.assertEqual(result.rows[0].source_order_no, 'PO-200')
 
 

@@ -367,10 +367,7 @@ const activeGroupReceiveSiteId = computed({
     return activeGroup.value?.receiveSiteId ?? null;
   },
   set(value) {
-    if (!activeGroup.value) {
-      return;
-    }
-    applyReceiveSiteToGroup(activeGroup.value, value);
+    applyReceiveSiteToActiveGroup(value);
   }
 });
 
@@ -431,11 +428,19 @@ function applyReceiveSiteToGroup(group, receiveSiteId) {
   group.receiveAddressSnapshot = matched?.address || "";
 }
 
-function handleActiveGroupReceiveSiteChange(value) {
-  if (!activeGroup.value) {
+function applyReceiveSiteToActiveGroup(receiveSiteId) {
+  if (!activeGroup.value || !drawerData.value?.groups) {
     return;
   }
-  applyReceiveSiteToGroup(activeGroup.value, value);
+  const targetGroup = drawerData.value.groups.find(group => group.groupKey === activeGroup.value.groupKey);
+  if (!targetGroup) {
+    return;
+  }
+  applyReceiveSiteToGroup(targetGroup, receiveSiteId);
+}
+
+function handleActiveGroupReceiveSiteChange(value) {
+  applyReceiveSiteToActiveGroup(value);
 }
 
 function handleDetailSelectionChange(rows) {

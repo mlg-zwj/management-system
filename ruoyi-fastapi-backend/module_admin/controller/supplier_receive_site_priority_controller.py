@@ -1,5 +1,7 @@
 from typing import Annotated
 
+from datetime import datetime
+
 from fastapi import Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,5 +51,22 @@ async def add_supplier_receive_site_priority(
     priority_model: SupplierReceiveSitePriorityModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
+    priority_model.created_at = datetime.now()
     await SupplierReceiveSitePriorityService.add_priority_services(query_db, priority_model)
     return ResponseUtil.success(msg='新增成功')
+
+
+@supplier_receive_site_priority_controller.put(
+    '',
+    summary='Edit supplier receive site priority',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:receiveSitePriority:edit')],
+)
+async def edit_supplier_receive_site_priority(
+    request: Request,
+    priority_model: SupplierReceiveSitePriorityModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    priority_model.updated_at = datetime.now()
+    await SupplierReceiveSitePriorityService.edit_priority_services(query_db, priority_model)
+    return ResponseUtil.success(msg='修改成功')

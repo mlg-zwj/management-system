@@ -31,6 +31,8 @@ from exceptions.exception import ServiceException
 from module_admin.entity.vo.receive_site_vo import ReceiveSiteModel, SupplierReceiveSitePriorityModel
 from module_admin.service.receive_site_service import ReceiveSiteService
 from module_admin.service.supplier_receive_site_priority_service import SupplierReceiveSitePriorityService
+from module_admin.dao.supplier_receive_site_priority_dao import SupplierReceiveSitePriorityDao
+from module_admin.entity.vo.receive_site_vo import SupplierReceiveSitePriorityPageQueryModel
 
 
 class ReceiveSiteServiceTestCase(unittest.IsolatedAsyncioTestCase):
@@ -78,6 +80,21 @@ class ReceiveSiteServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 await SupplierReceiveSitePriorityService.add_priority_services(db, model)
 
         db.commit.assert_not_awaited()
+
+    async def test_priority_list_query_selects_receive_site_and_supplier_names(self):
+        db = object()
+        query = SupplierReceiveSitePriorityPageQueryModel(pageNum=1, pageSize=10, priorityType='normal')
+
+        with patch(
+            'module_admin.dao.supplier_receive_site_priority_dao.PageUtil.paginate',
+            AsyncMock(return_value=[]),
+        ) as paginate:
+            await SupplierReceiveSitePriorityDao.get_priority_list(db, query, True)
+
+        executed_query = paginate.await_args.args[1]
+        query_text = str(executed_query)
+        self.assertIn('receive_site.site_name', query_text)
+        self.assertIn('partner.partner_name', query_text)
 
 
 if __name__ == '__main__':

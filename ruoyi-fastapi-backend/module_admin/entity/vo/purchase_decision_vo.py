@@ -36,7 +36,6 @@ class PurchaseDecisionRowModel(BaseModel):
     detail_count: int = Field(default=0, description='Detail count')
     total_quantity: float = Field(default=0, description='Total quantity')
     total_amount: float = Field(default=0, description='Total amount')
-    delivery_region: str | None = Field(default=None, description='Delivery region')
     delivery_date: datetime | None = Field(default=None, description='Delivery date')
     pricing_mode: str | None = Field(default=None, description='Pricing mode')
     final_confirmed_price: float | None = Field(default=None, description='Final confirmed price')
@@ -106,7 +105,6 @@ class PurchaseDecisionDetailModel(BaseModel):
     detail_count: int = Field(default=0, description='Detail count')
     total_quantity: float = Field(default=0, description='Total quantity')
     total_amount: float = Field(default=0, description='Total amount')
-    delivery_region: str | None = Field(default=None, description='Delivery region')
     delivery_date: datetime | None = Field(default=None, description='Delivery date')
     pricing_mode: str | None = Field(default=None, description='Pricing mode')
     suggested_price: float | None = Field(default=None, description='Suggested price')
@@ -127,7 +125,6 @@ class PurchaseDecisionConfirmModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     supplier_id: int | None = Field(default=None, description='Confirmed supplier ID')
-    delivery_region: str = Field(description='Delivery region')
     delivery_date: datetime = Field(description='Delivery date')
     pricing_mode: str = Field(description='Pricing mode')
     suggested_price: float | None = Field(default=None, description='Suggested price')

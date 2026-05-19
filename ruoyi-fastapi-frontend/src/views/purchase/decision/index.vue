@@ -22,7 +22,6 @@
         <el-table-column prop="requestNo" label="来源申请单号" min-width="160" />
         <el-table-column prop="moldNo" label="模具号" min-width="120" />
         <el-table-column prop="supplierName" label="最终供应商" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="deliveryRegion" label="交付区域" min-width="120" />
         <el-table-column label="交付时间" min-width="160">
           <template #default="{ row }">{{ parseTime(row.deliveryDate, "{y}-{m}-{d} {h}:{i}") || "-" }}</template>
         </el-table-column>
@@ -85,7 +84,7 @@
               <div class="summary-list__row"><span>模具号</span><strong>{{ detail.moldNo || "-" }}</strong></div>
               <div class="summary-list__row"><span>收货方式</span><strong>{{ receiveModeLabel(detail.receiveMode) }}</strong></div>
               <div class="summary-list__row"><span>收货点</span><strong>{{ detail.receiveSiteName || "-" }}</strong></div>
-              <div class="summary-list__row"><span>点类型</span><strong>{{ detail.receiveSiteType || "-" }}</strong></div>
+              <div class="summary-list__row"><span>点类型</span><strong>{{ receiveSiteTypeLabel(detail.receiveSiteType) }}</strong></div>
               <div class="summary-list__row"><span>明细数</span><strong>{{ detail.detailCount }}</strong></div>
               <div class="summary-list__row"><span>总数量</span><strong>{{ detail.totalQuantity }}</strong></div>
               <div class="summary-list__row"><span>测算金额</span><strong>{{ formatMoney(detail.totalAmount) }}</strong></div>
@@ -106,9 +105,6 @@
                   />
                 </el-select>
               </el-form-item>
-              <el-form-item label="交付区域">
-                <el-input v-model="form.deliveryRegion" placeholder="请输入交付区域" />
-              </el-form-item>
               <el-form-item label="交付时间">
                 <el-date-picker
                   v-model="form.deliveryDate"
@@ -126,7 +122,7 @@
                 </el-select>
               </el-form-item>
               <el-form-item label="建议价">
-                <el-input-number v-model="form.suggestedPrice" :min="0" :precision="2" :step="100" style="width: 100%;" />
+                <el-input-number v-model="form.suggestedPrice" :min="0" :precision="2" :step="100" disabled style="width: 100%;" />
               </el-form-item>
               <el-form-item label="最终价格">
                 <el-input-number v-model="form.finalConfirmedPrice" :min="0" :precision="2" :step="100" style="width: 100%;" />
@@ -143,11 +139,15 @@
               <el-table-column prop="rankNo" label="排序" width="80" />
               <el-table-column prop="partnerName" label="供应商" min-width="160" show-overflow-tooltip />
               <el-table-column prop="sitePriorityLevel" label="点优先" width="90" />
-              <el-table-column prop="rankingReason" label="排序原因" width="130" />
+              <el-table-column label="排序原因" width="130">
+                <template #default="{ row }">{{ rankingReasonLabel(row.rankingReason) }}</template>
+              </el-table-column>
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
-              <el-table-column prop="status" label="状态" width="120" />
+              <el-table-column label="状态" width="120">
+                <template #default="{ row }">{{ candidateStatusLabel(row.status) }}</template>
+              </el-table-column>
               <el-table-column prop="matchReason" label="匹配原因" min-width="220" show-overflow-tooltip />
             </el-table>
             <el-empty v-if="!detail.candidates.length" description="暂无组级候选供应商" :image-size="72" />
@@ -208,7 +208,6 @@ const form = ref(createEmptyForm());
 function createEmptyForm() {
   return {
     supplierId: undefined,
-    deliveryRegion: "",
     deliveryDate: "",
     pricingMode: "",
     suggestedPrice: undefined,
@@ -233,7 +232,6 @@ function normalizeRow(item = {}) {
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
     totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0),
-    deliveryRegion: item.deliveryRegion ?? item.delivery_region ?? "",
     deliveryDate: item.deliveryDate ?? item.delivery_date ?? "",
     pricingMode: item.pricingMode ?? item.pricing_mode ?? "",
     finalConfirmedPrice: item.finalConfirmedPrice ?? item.final_confirmed_price,
@@ -260,7 +258,6 @@ function normalizeDetail(source = {}) {
     detailCount: Number(source.detailCount ?? source.detail_count ?? 0),
     totalQuantity: Number(source.totalQuantity ?? source.total_quantity ?? 0),
     totalAmount: Number(source.totalAmount ?? source.total_amount ?? 0),
-    deliveryRegion: source.deliveryRegion ?? source.delivery_region ?? "",
     deliveryDate: source.deliveryDate ?? source.delivery_date ?? "",
     pricingMode: source.pricingMode ?? source.pricing_mode ?? "",
     suggestedPrice: source.suggestedPrice ?? source.suggested_price,
@@ -320,6 +317,48 @@ function receiveModeLabel(receiveMode) {
   return "决策阶段选择";
 }
 
+function receiveSiteTypeLabel(receiveSiteType) {
+  if (receiveSiteType === "factory") {
+    return "本厂";
+  }
+  if (receiveSiteType === "outsource") {
+    return "委外点";
+  }
+  return receiveSiteType || "-";
+}
+
+function rankingReasonLabel(rankingReason) {
+  if (rankingReason === "receive_site_priority") {
+    return "收货点优先级";
+  }
+  if (rankingReason === "same_city") {
+    return "同城";
+  }
+  if (rankingReason === "same_province") {
+    return "同省";
+  }
+  if (rankingReason === "cross_province") {
+    return "跨省";
+  }
+  if (rankingReason === "existing_rank") {
+    return "沿用原始排序";
+  }
+  return rankingReason || "-";
+}
+
+function candidateStatusLabel(status) {
+  if (status === "pending") {
+    return "待确认";
+  }
+  if (status === "selected") {
+    return "已选中";
+  }
+  if (status === "rejected") {
+    return "已淘汰";
+  }
+  return status || "-";
+}
+
 function formatMoney(value) {
   if (value === undefined || value === null || value === "") {
     return "-";
@@ -349,8 +388,7 @@ function isSteelPricingGroup(row = {}) {
 function createDecisionFormDefaults(detail = {}) {
   const defaultDecisionPrice = isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
   return {
-    supplierId: detail.supplierId,
-    deliveryRegion: detail.deliveryRegion || "",
+    supplierId: detail.supplierId ?? detail.candidates?.[0]?.partnerId,
     deliveryDate: detail.deliveryDate || "",
     pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : ""),
     suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
@@ -401,8 +439,8 @@ async function submitDecision() {
   if (!detail.value) {
     return;
   }
-  if (!form.value.supplierId || !form.value.deliveryRegion || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
-    ElMessage.warning("请先补齐供应商、交付区域、交付时间、定价方式和最终价格");
+  if (!form.value.supplierId || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
+    ElMessage.warning("请先补齐供应商、交付时间、定价方式和最终价格");
     return;
   }
   confirming.value = true;

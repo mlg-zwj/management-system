@@ -1308,7 +1308,17 @@ class PurchaseWorkbenchService:
         cls, groups: list[dict], assignments: list[PurchaseWorkbenchGroupAssignmentModel] | list[dict]
     ) -> list[dict]:
         if not assignments:
-            return groups
+            return [
+                {
+                    **group,
+                    'delivery_date': (
+                        sorted(item for item in (group.get('request_expected_dates') or []) if item is not None)[0]
+                        if any(item is not None for item in (group.get('request_expected_dates') or []))
+                        else group.get('delivery_date')
+                    ),
+                }
+                for group in groups
+            ]
         normalized_groups = [
             {
                 **group,
@@ -1378,6 +1388,7 @@ class PurchaseWorkbenchService:
                     'request_ids': request_ids,
                     'request_nos': request_nos,
                     'request_expected_dates': request_expected_dates,
+                    'delivery_date': request_expected_dates[0] if request_expected_dates else group.get('delivery_date'),
                     'detail_count': len(details),
                     'total_quantity': round(sum(float(item.get('remaining_quantity') or 0) for item in details), 3),
                     'total_amount': round(sum(float(item.get('total_price') or 0) for item in details), 2),

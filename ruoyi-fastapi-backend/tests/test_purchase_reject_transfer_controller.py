@@ -108,6 +108,20 @@ class PurchaseRejectTransferControllerTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         confirm_transfer.assert_awaited_once()
 
+    def test_confirm_reject_transfer_accepts_body_without_task_id(self):
+        app = FastAPI()
+        app.include_router(purchase_reject_transfer_controller)
+        client = TestClient(app)
+
+        with patch(
+            'module_admin.controller.purchase_reject_transfer_controller.PurchaseRejectTransferService.confirm_transfer_services',
+            AsyncMock(return_value=None),
+        ) as confirm_transfer:
+            response = client.post('/purchase/reject-transfer/1/confirm', json={'supplierId': 22, 'remark': 'ok'})
+
+        self.assertEqual(response.status_code, 200)
+        confirm_transfer.assert_awaited_once()
+
     def test_list_reject_transfer_tasks_invokes_service(self):
         app = FastAPI()
         app.include_router(purchase_reject_transfer_controller)
