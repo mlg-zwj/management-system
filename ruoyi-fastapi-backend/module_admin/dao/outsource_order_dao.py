@@ -1,12 +1,15 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.do.outsource_order_do import OutsourceOrder, OutsourceTracking
 from module_admin.entity.vo.outsource_order_vo import (
+    OutsourceOrderExportModel,
+    OutsourceOrderMoldPageQueryModel,
     OutsourceOrderModel,
     OutsourceOrderPageQueryModel,
     OutsourceTrackingModel,
@@ -43,7 +46,10 @@ class OutsourceOrderDao:
         if query_object.mold_id is not None:
             conditions.append(OutsourceOrder.mold_id == query_object.mold_id)
         if query_object.mold_no:
-            conditions.append(OutsourceOrder.mold_no.like(f'%{query_object.mold_no}%'))
+            if isinstance(query_object, OutsourceOrderExportModel) and query_object.exact_mold_no:
+                conditions.append(OutsourceOrder.mold_no == query_object.mold_no)
+            else:
+                conditions.append(OutsourceOrder.mold_no.like(f'%{query_object.mold_no}%'))
         if query_object.part_no:
             conditions.append(OutsourceOrder.part_no.like(f'%{query_object.part_no}%'))
         if query_object.supplier_id is not None:
@@ -54,10 +60,24 @@ class OutsourceOrderDao:
             conditions.append(OutsourceOrder.priority == query_object.priority)
         if query_object.quality_status is not None:
             conditions.append(OutsourceOrder.quality_status == query_object.quality_status)
+        selected_ids = []
+        if isinstance(query_object, OutsourceOrderExportModel) and query_object.ids:
+            selected_ids = [
+                int(item)
+                for item in query_object.ids.split(',')
+                if str(item).strip().isdigit()
+            ]
+            if selected_ids:
+                conditions.append(OutsourceOrder.id.in_(selected_ids))
+        order_by = (
+            (OutsourceOrder.mold_no.asc().nullslast(), OutsourceOrder.created_at.asc(), OutsourceOrder.id.asc())
+            if isinstance(query_object, OutsourceOrderExportModel)
+            else (OutsourceOrder.created_at.asc(),)
+        )
         query = (
             select(OutsourceOrder)
             .where(*conditions)
-            .order_by(OutsourceOrder.created_at.asc())
+            .order_by(*order_by)
         )
         if is_page:
             count_query = select(func.count()).select_from(OutsourceOrder).where(*conditions)
@@ -73,7 +93,85 @@ class OutsourceOrderDao:
             )
         else:
             result = await db.execute(query)
-            return [row.__dict__ for row in result.scalars().all()]
+            return [
+                {key: value for key, value in row.__dict__.items() if key != '_sa_instance_state'}
+                for row in result.scalars().all()
+            ]
+
+    @classmethod
+    async def get_outsource_order_mold_list(
+        cls, db: AsyncSession, query_object: OutsourceOrderMoldPageQueryModel, is_page: bool = False
+    ) -> PageModel | list[dict[str, Any]]:
+        conditions = [
+            OutsourceOrder.is_deleted == 0,
+            or_(OutsourceOrder.mold_id.is_not(None), OutsourceOrder.mold_no.is_not(None)),
+        ]
+        if query_object.project_no:
+            conditions.append(
+                or_(
+                    OutsourceOrder.project_no.like(f'%{query_object.project_no}%'),
+                    Mold.project_no.like(f'%{query_object.project_no}%'),
+                )
+            )
+        if query_object.mold_no:
+            conditions.append(OutsourceOrder.mold_no.like(f'%{query_object.mold_no}%'))
+        if query_object.mold_name:
+            conditions.append(Mold.mold_name.like(f'%{query_object.mold_name}%'))
+
+        mold_id_expr = func.coalesce(OutsourceOrder.mold_id, Mold.id)
+        project_id_expr = func.coalesce(OutsourceOrder.project_id, Mold.project_id)
+        project_no_expr = func.coalesce(OutsourceOrder.project_no, Mold.project_no)
+        query = (
+            select(
+                mold_id_expr.label('id'),
+                project_id_expr.label('project_id'),
+                project_no_expr.label('project_no'),
+                OutsourceOrder.mold_no,
+                Mold.mold_name,
+                Mold.mold_type,
+                Mold.status,
+                Mold.planned_end_time,
+                func.count(OutsourceOrder.id).label('order_count'),
+            )
+            .select_from(OutsourceOrder)
+            .outerjoin(
+                Mold,
+                or_(
+                    and_(OutsourceOrder.mold_id.is_not(None), OutsourceOrder.mold_id == Mold.id),
+                    and_(OutsourceOrder.mold_id.is_(None), OutsourceOrder.mold_no == Mold.mold_no),
+                ),
+            )
+            .where(*conditions)
+            .group_by(
+                mold_id_expr,
+                project_id_expr,
+                project_no_expr,
+                OutsourceOrder.mold_no,
+                Mold.mold_name,
+                Mold.mold_type,
+                Mold.status,
+                Mold.planned_end_time,
+            )
+            .order_by(OutsourceOrder.mold_no.asc().nullslast())
+        )
+
+        if is_page:
+            count_query = select(func.count()).select_from(query.subquery())
+            total = (await db.execute(count_query)).scalar() or 0
+            page_result = await db.execute(
+                query.offset((query_object.page_num - 1) * query_object.page_size).limit(query_object.page_size)
+            )
+            has_next = (total + query_object.page_size - 1) // query_object.page_size > query_object.page_num
+            return PageModel(
+                rows=[dict(row._mapping) for row in page_result.all()],
+                total=total,
+                pageNum=query_object.page_num,
+                pageSize=query_object.page_size,
+                hasNext=has_next,
+            )
+
+        result = await db.execute(query)
+        return [dict(row._mapping) for row in result.all()]
 
     @classmethod
     async def add_outsource_order_dao(cls, db: AsyncSession, outsource_order: OutsourceOrderModel) -> OutsourceOrder:

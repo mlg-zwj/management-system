@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import Path, Query, Request, Response
+from fastapi import Form, Path, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -13,12 +14,16 @@ from common.router import APIRouterPro
 from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.outsource_order_vo import (
     DeleteOutsourceOrderModel,
+    OutsourceOrderExportModel,
+    OutsourceOrderMoldModel,
+    OutsourceOrderMoldPageQueryModel,
     OutsourceOrderModel,
     OutsourceOrderPageQueryModel,
     OutsourceTrackingModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.outsource_order_service import OutsourceOrderService
+from utils.common_util import bytes2file_response
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -47,6 +52,46 @@ async def get_system_outsource_order_list(
     )
     logger.info('获取委外工单列表成功')
     return ResponseUtil.success(model_content=outsource_order_page_query_result)
+
+
+@outsource_order_controller.post(
+    '/exportByMold',
+    summary='按模具导出委外采购单接口',
+    description='用于按模具生成委外采购单 Excel',
+    response_class=StreamingResponse,
+    dependencies=[UserInterfaceAuthDependency('system:outsourceOrder:list')],
+)
+@Log(title='委外采购单', business_type=BusinessType.EXPORT)
+async def export_outsource_purchase_by_mold(
+    request: Request,
+    outsource_order_export_query: Annotated[OutsourceOrderExportModel, Form()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    outsource_order_list = await OutsourceOrderService.get_outsource_order_export_data_services(
+        query_db, outsource_order_export_query
+    )
+    export_result = await OutsourceOrderService.export_outsource_purchase_by_mold_services(outsource_order_list)
+    logger.info('按模具导出委外采购单成功')
+    return ResponseUtil.streaming(data=bytes2file_response(export_result))
+
+
+@outsource_order_controller.get(
+    '/moldList',
+    summary='获取委外管理内模具分页列表接口',
+    description='用于获取委外管理中已有委外明细的模具分页列表',
+    response_model=PageResponseModel[OutsourceOrderMoldModel],
+    dependencies=[UserInterfaceAuthDependency('system:outsourceOrder:list')],
+)
+async def get_system_outsource_order_mold_list(
+    request: Request,
+    outsource_order_mold_page_query: Annotated[OutsourceOrderMoldPageQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    outsource_order_mold_page_query_result = await OutsourceOrderService.get_outsource_order_mold_list_services(
+        query_db, outsource_order_mold_page_query, is_page=True
+    )
+    logger.info('获取委外管理内模具列表成功')
+    return ResponseUtil.success(model_content=outsource_order_mold_page_query_result)
 
 
 @outsource_order_controller.get(

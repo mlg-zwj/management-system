@@ -26,6 +26,9 @@
       <el-col :span="1.5">
         <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:outsourceOrder:remove']">删除</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="Download" @click="openMoldExportDialog" v-hasPermi="['system:outsourceOrder:list']">按模具导出</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
 
@@ -207,11 +210,61 @@
         </el-descriptions-item>
       </el-descriptions>
     </el-dialog>
+
+    <el-dialog title="选择导出模具" v-model="moldExportOpen" width="960px" append-to-body>
+      <el-form ref="moldExportQueryRef" :model="moldExportQuery" :inline="true">
+        <el-form-item label="项目编号" prop="projectNo">
+          <el-input v-model="moldExportQuery.projectNo" placeholder="请输入项目编号" clearable style="width: 180px" @keyup.enter="handleMoldExportQuery" />
+        </el-form-item>
+        <el-form-item label="模具编号" prop="moldNo">
+          <el-input v-model="moldExportQuery.moldNo" placeholder="请输入模具编号" clearable style="width: 180px" @keyup.enter="handleMoldExportQuery" />
+        </el-form-item>
+        <el-form-item label="模具名称" prop="moldName">
+          <el-input v-model="moldExportQuery.moldName" placeholder="请输入模具名称" clearable style="width: 180px" @keyup.enter="handleMoldExportQuery" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" icon="Search" @click="handleMoldExportQuery">搜索</el-button>
+          <el-button icon="Refresh" @click="resetMoldExportQuery">重置</el-button>
+        </el-form-item>
+      </el-form>
+      <el-table
+        ref="moldExportTableRef"
+        v-loading="moldExportLoading"
+        :data="moldExportList"
+        class="mold-export-table"
+        border
+        highlight-current-row
+        height="360"
+        @current-change="handleMoldExportCurrentChange"
+        @row-dblclick="confirmMoldExport"
+      >
+        <el-table-column label="项目编号" align="center" prop="projectNo" min-width="140" show-overflow-tooltip />
+        <el-table-column label="模具编号" align="center" prop="moldNo" min-width="150" show-overflow-tooltip />
+        <el-table-column label="模具名称" align="center" prop="moldName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="模具类型" align="center" prop="moldType" width="120" show-overflow-tooltip />
+        <el-table-column label="状态" align="center" prop="status" width="110">
+          <template #default="scope">
+            <el-tag :type="moldStatusTag(scope.row.status)">{{ moldStatusLabel(scope.row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="委外明细" align="center" prop="orderCount" width="100" />
+        <el-table-column label="计划完成" align="center" prop="plannedEndTime" width="130">
+          <template #default="scope">{{ formatDate(scope.row.plannedEndTime) }}</template>
+        </el-table-column>
+      </el-table>
+      <pagination v-show="moldExportTotal > 0" :total="moldExportTotal" v-model:page="moldExportQuery.pageNum" v-model:limit="moldExportQuery.pageSize" @pagination="getMoldExportList" />
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :disabled="!selectedExportMold" @click="confirmMoldExport">导出</el-button>
+          <el-button @click="moldExportOpen = false">取消</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="OutsourceOrder">
-import { listOutsourceOrder, getOutsourceOrder, delOutsourceOrder, addOutsourceOrder, updateOutsourceOrder } from "@/api/production/outsourceOrder";
+import { listOutsourceOrder, listOutsourceOrderMold, getOutsourceOrder, delOutsourceOrder, addOutsourceOrder, updateOutsourceOrder, exportOutsourcePurchaseByMold } from "@/api/production/outsourceOrder";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, getCurrentInstance, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -231,6 +284,12 @@ const total = ref(0);
 const title = ref("");
 const detailOpen = ref(false);
 const detailForm = ref({});
+const moldExportOpen = ref(false);
+const moldExportLoading = ref(false);
+const moldExportList = ref([]);
+const moldExportTotal = ref(0);
+const selectedExportMold = ref(null);
+const moldExportTableRef = ref(null);
 
 const detailFields = [
   { label: '源单', prop: 'sourceNo' },
@@ -265,12 +324,19 @@ const data = reactive({
     moldNo: undefined,
     partNo: undefined
   },
+  moldExportQuery: {
+    pageNum: 1,
+    pageSize: 10,
+    projectNo: undefined,
+    moldNo: undefined,
+    moldName: undefined
+  },
   rules: {
     quantity: [{ required: true, message: "数量不能为空", trigger: "blur" }]
   }
 });
 
-const { queryParams, form, rules } = toRefs(data);
+const { queryParams, moldExportQuery, form, rules } = toRefs(data);
 
 function firstDefined(...values) {
   return values.find((item) => item !== undefined && item !== null);
@@ -333,6 +399,64 @@ function resetQuery() {
   proxy.resetForm("queryRef");
   applyRouteQuery(false);
   handleQuery();
+}
+
+function buildExportFilename(mold) {
+  const moldNo = mold?.moldNo || mold?.mold_no || mold?.moldName || mold?.mold_name || '未选模具';
+  return `委外采购单_${moldNo}_${parseTime(new Date(), '{y}{m}{d}{h}{i}')}.xlsx`;
+}
+
+function openMoldExportDialog() {
+  moldExportOpen.value = true;
+  selectedExportMold.value = null;
+  if (queryParams.value.moldNo && !moldExportQuery.value.moldNo) {
+    moldExportQuery.value.moldNo = queryParams.value.moldNo;
+  }
+  getMoldExportList();
+}
+
+function getMoldExportList() {
+  moldExportLoading.value = true;
+  listOutsourceOrderMold(moldExportQuery.value).then(response => {
+    moldExportList.value = response.rows || [];
+    moldExportTotal.value = response.total || 0;
+    selectedExportMold.value = null;
+    moldExportLoading.value = false;
+  }).catch(() => {
+    moldExportLoading.value = false;
+  });
+}
+
+function handleMoldExportQuery() {
+  moldExportQuery.value.pageNum = 1;
+  getMoldExportList();
+}
+
+function resetMoldExportQuery() {
+  proxy.resetForm("moldExportQueryRef");
+  handleMoldExportQuery();
+}
+
+function handleMoldExportCurrentChange(row) {
+  selectedExportMold.value = row || null;
+}
+
+async function confirmMoldExport(row) {
+  const mold = row?.id || row?.moldNo || row?.mold_no ? row : selectedExportMold.value;
+  if (!mold?.id && !mold?.moldNo && !mold?.mold_no) {
+    ElMessage.warning('请先选择要导出的模具');
+    return;
+  }
+  const params = {
+    pageNum: 1,
+    pageSize: 10,
+    exportScope: 'all',
+    moldId: mold.id,
+    moldNo: mold.moldNo || mold.mold_no,
+    exactMoldNo: true
+  };
+  await exportOutsourcePurchaseByMold(params, buildExportFilename(mold));
+  moldExportOpen.value = false;
 }
 
 function applyRouteQuery(resetPage = true) {
@@ -432,6 +556,38 @@ function handleDetail(row) {
   detailOpen.value = true;
 }
 
+function moldStatusLabel(value) {
+  return (
+    {
+      designing: '设计中',
+      machining: '加工中',
+      assembling: '组装中',
+      completed: '已完成',
+      missing_program: '缺程序单',
+      0: '设计中',
+      1: '加工中',
+      2: '组装中',
+      3: '已完成'
+    }[value] || value || '-'
+  );
+}
+
+function moldStatusTag(value) {
+  return (
+    {
+      designing: 'primary',
+      machining: 'warning',
+      assembling: 'info',
+      completed: 'success',
+      missing_program: 'danger',
+      0: 'primary',
+      1: 'warning',
+      2: 'info',
+      3: 'success'
+    }[value] || 'info'
+  );
+}
+
 onMounted(() => {
   applyRouteQuery();
   getList();
@@ -449,6 +605,18 @@ watch(
 <style scoped>
 .outsource-order-page :deep(.el-table .cell) {
   white-space: nowrap;
+}
+
+.outsource-order-page :deep(.mold-export-table .el-table__body tr) {
+  cursor: pointer;
+}
+
+.outsource-order-page :deep(.mold-export-table .el-table__body tr:hover > td.el-table__cell) {
+  background-color: #ecf5ff;
+}
+
+.outsource-order-page :deep(.mold-export-table .el-table__body tr.current-row > td.el-table__cell) {
+  background-color: #d9ecff;
 }
 
 .form-section-title {

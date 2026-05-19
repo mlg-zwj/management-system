@@ -77,6 +77,45 @@ class OutsourceOrderPageQueryModel(OutsourceOrderQueryModel):
     page_size: int = Field(default=10, description='每页记录数')
 
 
+class OutsourceOrderExportModel(OutsourceOrderPageQueryModel):
+    """
+    委外采购单按模具导出查询模型
+    """
+    export_scope: str = Field(default='all', description='导出范围：page/selected/all')
+    ids: str | None = Field(default=None, description='选中导出的委外工单ID列表')
+    exact_mold_no: bool = Field(default=False, description='是否按模具号精确匹配')
+
+
+class OutsourceOrderMoldModel(BaseModel):
+    """
+    委外管理中存在委外明细的模具
+    """
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
+
+    id: int | None = Field(default=None, description='模具ID')
+    project_id: int | None = Field(default=None, description='项目ID')
+    project_no: str | None = Field(default=None, description='项目编号')
+    mold_no: str | None = Field(default=None, description='模具编号')
+    mold_name: str | None = Field(default=None, description='模具名称')
+    mold_type: str | None = Field(default=None, description='模具类型')
+    status: str | None = Field(default=None, description='模具状态')
+    planned_end_time: datetime | None = Field(default=None, description='计划完成时间')
+    order_count: int = Field(default=0, description='委外明细数量')
+
+
+class OutsourceOrderMoldPageQueryModel(BaseModel):
+    """
+    委外管理中模具分页查询模型
+    """
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    page_num: int = Field(default=1, description='当前页码')
+    page_size: int = Field(default=10, description='每页记录数')
+    project_no: str | None = Field(default=None, description='项目编号')
+    mold_no: str | None = Field(default=None, description='模具编号')
+    mold_name: str | None = Field(default=None, description='模具名称')
+
+
 class DeleteOutsourceOrderModel(BaseModel):
     """
     删除委外采购/委外工单模型

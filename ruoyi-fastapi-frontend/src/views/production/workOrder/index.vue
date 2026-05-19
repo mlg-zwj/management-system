@@ -221,7 +221,7 @@
         <div class="electronic-order-header">
           <div>
             <div class="electronic-order-title">电子工单预览</div>
-            <div class="electronic-order-subtitle">可先调整本次导出内容，再导出电子工单文件。</div>
+            <div class="electronic-order-subtitle">用于导出前确认工单信息，现场操作请通过二维码工作台处理。</div>
           </div>
           <div class="electronic-order-header-actions">
             <el-button icon="Link" :disabled="!electronicOrderForm.qrCode.url" @click="openElectronicOrderScanPage">跳转页面</el-button>
@@ -239,68 +239,35 @@
                 <div class="electronic-order-section-title">工单信息</div>
                 <div class="electronic-order-info-table">
                   <div class="electronic-order-info-label">工单号</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.orderNo" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.orderNo) }}</div>
                   <div class="electronic-order-info-label">项目号</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.projectNo" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.projectNo) }}</div>
                   <div class="electronic-order-info-label">派工日期</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.templateInfo.generatedAt" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.templateInfo.generatedAt) }}</div>
                   <div class="electronic-order-info-label">模具号</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.moldNo" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.moldNo) }}</div>
                   <div class="electronic-order-info-label">模具名称</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.moldName" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.moldName) }}</div>
                   <div class="electronic-order-info-label">排产单号</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.scheduleNo" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.scheduleNo) }}</div>
                   <div class="electronic-order-info-label">零件号</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.partNo" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.partNo) }}</div>
                   <div class="electronic-order-info-label">零件名称</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.partName" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.partName) }}</div>
                   <div class="electronic-order-info-label">计划数量</div>
-                  <div class="electronic-order-info-value">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('header', 0, 'planQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('header', 0, 'planQuantity')"
-                        v-model="electronicOrderForm.workOrder.planQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planQuantity) }}</span>
-                    </div>
-                  </div>
+                  <div class="electronic-order-info-value">{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planQuantity) || '--' }}</div>
                   <div class="electronic-order-info-label">工艺路线</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.processName" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.processName) }}</div>
                   <div class="electronic-order-info-label">计划工时</div>
-                  <div class="electronic-order-info-value">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('header', 0, 'planHours')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('header', 0, 'planHours')"
-                        v-model="electronicOrderForm.workOrder.planHours"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planHours')"
-                        @blur="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'planHours')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planHours) }}</span>
-                    </div>
-                  </div>
+                  <div class="electronic-order-info-value">{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planHours) || '--' }}</div>
                   <div class="electronic-order-info-label">预留工时</div>
-                  <div class="electronic-order-info-value">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('header', 0, 'reserveHours')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('header', 0, 'reserveHours')"
-                        v-model="electronicOrderForm.workOrder.reserveHours"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'reserveHours')"
-                        @blur="confirmElectronicOrderNumberEdit(electronicOrderForm.workOrder, 'reserveHours')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.reserveHours) }}</span>
-                    </div>
-                  </div>
+                  <div class="electronic-order-info-value">{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.reserveHours) || '--' }}</div>
                   <div class="electronic-order-info-label">执行状态</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.statusLabel" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.statusLabel) }}</div>
                   <div class="electronic-order-info-label">排产状态</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.scheduleStatusLabel" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.scheduleStatusLabel) }}</div>
                   <div class="electronic-order-info-label">要求完成</div>
-                  <div class="electronic-order-info-value"><el-input v-model="electronicOrderForm.workOrder.requiredEndTime" /></div>
+                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.requiredEndTime) }}</div>
                 </div>
               </div>
               <div class="electronic-order-qr">
@@ -315,52 +282,18 @@
               <div class="electronic-order-section-title">工序区</div>
               <el-table :data="electronicOrderForm.operationRows" size="small" border>
                 <el-table-column label="序号" prop="index" width="70" />
-                <el-table-column label="工序编号" min-width="110">
-                  <template #default="scope"><el-input v-model="scope.row.operationNo" /></template>
-                </el-table-column>
-                <el-table-column label="工序名称" min-width="120">
-                  <template #default="scope"><el-input v-model="scope.row.operationName" /></template>
-                </el-table-column>
-                <el-table-column label="面名称" width="100">
-                  <template #default="scope"><el-input v-model="scope.row.faceName" /></template>
-                </el-table-column>
+                <el-table-column label="工序编号" prop="operationNo" min-width="110" />
+                <el-table-column label="工序名称" prop="operationName" min-width="120" />
+                <el-table-column label="面名称" prop="faceName" width="100" />
                 <el-table-column label="计划工时" width="112">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('operation', scope.$index, 'planHours')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('operation', scope.$index, 'planHours')"
-                        v-model="scope.row.planHours"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'planHours')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'planHours')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.planHours) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.planHours) }}</template>
                 </el-table-column>
                 <el-table-column label="预留工时" width="112">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('operation', scope.$index, 'reserveHours')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('operation', scope.$index, 'reserveHours')"
-                        v-model="scope.row.reserveHours"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'reserveHours')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'reserveHours')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.reserveHours) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.reserveHours) }}</template>
                 </el-table-column>
-                <el-table-column label="是否委外" width="96">
-                  <template #default="scope"><el-input v-model="scope.row.isOutsourced" /></template>
-                </el-table-column>
-                <el-table-column label="机代码状态" width="110">
-                  <template #default="scope"><el-input v-model="scope.row.programStatus" /></template>
-                </el-table-column>
-                <el-table-column label="工作内容/注意事项" min-width="220">
-                  <template #default="scope"><el-input v-model="scope.row.workContent" /></template>
-                </el-table-column>
+                <el-table-column label="是否委外" prop="isOutsourced" width="96" />
+                <el-table-column label="机代码状态" prop="programStatus" width="110" />
+                <el-table-column label="工作内容/注意事项" prop="workContent" min-width="220" />
               </el-table>
             </div>
 
@@ -368,66 +301,21 @@
               <div class="electronic-order-section-title">用料区</div>
               <el-table :data="electronicOrderForm.materialRows" size="small" border>
                 <el-table-column label="序号" prop="index" width="70" />
-                <el-table-column label="物料编号" min-width="120">
-                  <template #default="scope"><el-input v-model="scope.row.materialNo" /></template>
-                </el-table-column>
-                <el-table-column label="物料名称" min-width="140">
-                  <template #default="scope"><el-input v-model="scope.row.materialName" /></template>
-                </el-table-column>
-                <el-table-column label="规格/用途" min-width="130">
-                  <template #default="scope"><el-input v-model="scope.row.specification" /></template>
-                </el-table-column>
+                <el-table-column label="物料编号" prop="materialNo" min-width="120" />
+                <el-table-column label="物料名称" prop="materialName" min-width="140" />
+                <el-table-column label="规格/用途" prop="specification" min-width="130" />
                 <el-table-column label="需求数量" width="104">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('material', scope.$index, 'requiredQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('material', scope.$index, 'requiredQuantity')"
-                        v-model="scope.row.requiredQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'requiredQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'requiredQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.requiredQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.requiredQuantity) }}</template>
                 </el-table-column>
                 <el-table-column label="已预占数量" width="112">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('material', scope.$index, 'reservedQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('material', scope.$index, 'reservedQuantity')"
-                        v-model="scope.row.reservedQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'reservedQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'reservedQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.reservedQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.reservedQuantity) }}</template>
                 </el-table-column>
                 <el-table-column label="已领数量" width="104">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('material', scope.$index, 'issuedQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('material', scope.$index, 'issuedQuantity')"
-                        v-model="scope.row.issuedQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'issuedQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'issuedQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.issuedQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.issuedQuantity) }}</template>
                 </el-table-column>
-                <el-table-column label="批次号" min-width="120">
-                  <template #default="scope"><el-input v-model="scope.row.batchNo" /></template>
-                </el-table-column>
-                <el-table-column label="库位/仓库" min-width="130">
-                  <template #default="scope"><el-input v-model="scope.row.warehouse" /></template>
-                </el-table-column>
-                <el-table-column label="状态/备注" min-width="140">
-                  <template #default="scope"><el-input v-model="scope.row.status" /></template>
-                </el-table-column>
+                <el-table-column label="批次号" prop="batchNo" min-width="120" />
+                <el-table-column label="库位/仓库" prop="warehouse" min-width="130" />
+                <el-table-column label="状态/备注" prop="status" min-width="140" />
               </el-table>
             </div>
 
@@ -435,102 +323,28 @@
               <div class="electronic-order-section-title">排产与现场记录</div>
               <el-table :data="electronicOrderForm.scheduleRecordRows" size="small" border>
                 <el-table-column label="序号" prop="index" width="58" />
-                <el-table-column label="加工工序" min-width="110">
-                  <template #default="scope"><el-input v-model="scope.row.operationName" /></template>
-                </el-table-column>
-                <el-table-column label="操作者" min-width="90">
-                  <template #default="scope"><el-input v-model="scope.row.operatorName" /></template>
-                </el-table-column>
-                <el-table-column label="使用设备" min-width="110">
-                  <template #default="scope"><el-input v-model="scope.row.equipmentName" /></template>
-                </el-table-column>
+                <el-table-column label="加工工序" prop="operationName" min-width="110" />
+                <el-table-column label="操作者" prop="operatorName" min-width="90" />
+                <el-table-column label="使用设备" prop="equipmentName" min-width="110" />
                 <el-table-column label="实际工时" width="96">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'actualHours')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'actualHours')"
-                        v-model="scope.row.actualHours"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'actualHours')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'actualHours')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.actualHours) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.actualHours) }}</template>
                 </el-table-column>
                 <el-table-column label="计划完成量" width="104">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'plannedQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'plannedQuantity')"
-                        v-model="scope.row.plannedQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'plannedQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'plannedQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.plannedQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.plannedQuantity) }}</template>
                 </el-table-column>
                 <el-table-column label="实际完成量" width="104">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'actualQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'actualQuantity')"
-                        v-model="scope.row.actualQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'actualQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'actualQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.actualQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.actualQuantity) }}</template>
                 </el-table-column>
                 <el-table-column label="合格" width="82">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'qualifiedQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'qualifiedQuantity')"
-                        v-model="scope.row.qualifiedQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'qualifiedQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'qualifiedQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.qualifiedQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.qualifiedQuantity) }}</template>
                 </el-table-column>
                 <el-table-column label="返修" width="82">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'reworkQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'reworkQuantity')"
-                        v-model="scope.row.reworkQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'reworkQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'reworkQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.reworkQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.reworkQuantity) }}</template>
                 </el-table-column>
                 <el-table-column label="报废" width="82">
-                  <template #default="scope">
-                    <div class="electronic-order-number-cell" @dblclick="startElectronicOrderNumberEdit('schedule', scope.$index, 'scrapQuantity')">
-                      <el-input
-                        v-if="isElectronicOrderNumberEditing('schedule', scope.$index, 'scrapQuantity')"
-                        v-model="scope.row.scrapQuantity"
-                        autofocus
-                        @keyup.enter="confirmElectronicOrderNumberEdit(scope.row, 'scrapQuantity')"
-                        @blur="confirmElectronicOrderNumberEdit(scope.row, 'scrapQuantity')"
-                      />
-                      <span v-else>{{ formatElectronicOrderNumber(scope.row.scrapQuantity) }}</span>
-                    </div>
-                  </template>
+                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.scrapQuantity) }}</template>
                 </el-table-column>
-                <el-table-column label="备注" min-width="140">
-                  <template #default="scope"><el-input v-model="scope.row.scheduleRemark" /></template>
-                </el-table-column>
+                <el-table-column label="备注" prop="scheduleRemark" min-width="140" />
               </el-table>
             </div>
           </div>
@@ -538,8 +352,6 @@
       </div>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" icon="Download" @click="exportElectronicOrderExcel">导出 Excel</el-button>
-          <el-button icon="Document" @click="exportElectronicOrderPdf">导出 PDF</el-button>
           <el-button @click="electronicOrderOpen = false">关 闭</el-button>
         </div>
       </template>
@@ -945,7 +757,6 @@ const rescheduleOpen = ref(false)
 const title = ref('')
 const detailForm = ref({})
 const electronicOrderForm = ref(createEmptyElectronicOrderForm())
-const electronicOrderNumberEditing = ref('')
 const currentRescheduleOrderId = ref(undefined)
 let skipInitialActivated = true
 const summary = ref({})
@@ -1913,49 +1724,6 @@ function openElectronicOrderScanPage() {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-function electronicOrderNumberEditKey(area, rowIndex, field) {
-  return `${area}:${rowIndex}:${field}`
-}
-
-function startElectronicOrderNumberEdit(area, rowIndex, field) {
-  electronicOrderNumberEditing.value = electronicOrderNumberEditKey(area, rowIndex, field)
-}
-
-function isElectronicOrderNumberEditing(area, rowIndex, field) {
-  return electronicOrderNumberEditing.value === electronicOrderNumberEditKey(area, rowIndex, field)
-}
-
-function confirmElectronicOrderNumberEdit(row, field) {
-  if (row && field) {
-    const value = row[field]
-    if (value !== '' && value !== undefined && value !== null) {
-      const numericValue = Number(value)
-      row[field] = Number.isNaN(numericValue) ? value : numericValue
-    }
-  }
-  refreshElectronicOrderPlanHours()
-  electronicOrderNumberEditing.value = ''
-}
-
-function refreshElectronicOrderPlanHours() {
-  const rows = electronicOrderForm.value?.operationRows
-  if (!Array.isArray(rows) || !electronicOrderForm.value?.workOrder) {
-    return
-  }
-  const total = rows.reduce((sum, item) => {
-    return sum + electronicOrderNumberValue(item.planHours) + electronicOrderNumberValue(item.reserveHours)
-  }, 0)
-  electronicOrderForm.value.workOrder.planHours = Number(total.toFixed(3))
-}
-
-function electronicOrderNumberValue(value) {
-  if (value === undefined || value === null || value === '') {
-    return 0
-  }
-  const numericValue = Number(value)
-  return Number.isNaN(numericValue) ? 0 : numericValue
-}
-
 function formatElectronicOrderNumber(value) {
   if (value === undefined || value === null || value === '') {
     return ''
@@ -1970,7 +1738,6 @@ function formatElectronicOrderNumber(value) {
 function handleElectronicOrderClosed() {
   electronicOrderNcAttachmentOpen.value = false
   electronicOrderNcAttachmentList.value = []
-  electronicOrderNumberEditing.value = ''
   electronicOrderQrDataUrl.value = ''
   resetElectronicOrderNcPreview()
 }
@@ -3013,6 +2780,14 @@ onActivated(() => {
 
 .electronic-order-dialog :deep(.el-dialog) {
   max-width: 1440px;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+
+.electronic-order-dialog :deep(.el-dialog__body) {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .electronic-order-header {
@@ -3042,6 +2817,14 @@ onActivated(() => {
 .electronic-order-body {
   max-height: 76vh;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.electronic-order-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .electronic-order-sheet {
@@ -3068,25 +2851,6 @@ onActivated(() => {
 .electronic-order-section :deep(.el-table .el-input__wrapper) {
   box-shadow: none;
   background: transparent;
-}
-
-.electronic-order-number-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  width: 100%;
-  color: var(--el-text-color-regular);
-  font-size: 14px;
-  cursor: text;
-}
-
-.electronic-order-number-cell :deep(.el-input) {
-  width: 100%;
-}
-
-.electronic-order-number-cell :deep(.el-input__inner) {
-  text-align: center;
 }
 
 .electronic-order-top {
