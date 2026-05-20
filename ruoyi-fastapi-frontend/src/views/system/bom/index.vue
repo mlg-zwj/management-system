@@ -108,6 +108,9 @@
               <span v-if="isSharedFollowerRow(row)" class="bom-demand-table__shared-hint">
                 共料于 {{ row.boardPartCode || '-' }}
               </span>
+              <span v-else-if="isSharedBoardRow(row)" class="bom-demand-table__master-hint">
+                主板
+              </span>
             </div>
           </template>
         </el-table-column>
@@ -117,6 +120,9 @@
               <span>{{ formatPartNameDisplay(row) }}</span>
               <span v-if="isSharedFollowerRow(row)" class="bom-demand-table__shared-hint">
                 使用共料板
+              </span>
+              <span v-else-if="isSharedBoardRow(row)" class="bom-demand-table__master-hint">
+                共料主板
               </span>
             </div>
           </template>
@@ -1626,7 +1632,7 @@ function demandTypeBadgeLabel(row = {}) {
     return '标准需求'
   }
   if (row.scopeType === 'shared_group') {
-    return '共料板'
+    return isSharedBoardRow(row) ? '主板' : '共料板'
   }
   return '独占料'
 }
@@ -1636,7 +1642,7 @@ function demandTypeBadgeClass(row = {}) {
     return 'is-standard'
   }
   if (row.scopeType === 'shared_group') {
-    return 'is-shared'
+    return isSharedBoardRow(row) ? 'is-master' : 'is-shared'
   }
   return 'is-exclusive'
 }
@@ -2017,6 +2023,12 @@ init()
   line-height: 1.2;
 }
 
+.bom-demand-table__master-hint {
+  font-size: 12px;
+  color: #d9822b;
+  line-height: 1.2;
+}
+
 .text-danger {
   color: #f56c6c;
   font-weight: 600;
@@ -2058,5 +2070,11 @@ init()
   color: #d9822b;
   background: #fff3e6;
   border-color: #f3d2ad;
+}
+
+.demand-type-badge.is-master {
+  color: #c56a18;
+  background: #fff7ed;
+  border-color: #f6c99b;
 }
 </style>

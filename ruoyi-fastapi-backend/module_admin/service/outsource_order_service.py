@@ -110,7 +110,13 @@ class OutsourceOrderService:
 
     @staticmethod
     def _normalize_export_item(item: dict | object) -> dict[str, Any]:
-        return CamelCaseUtil.transform_result(item)
+        normalized = CamelCaseUtil.transform_result(item)
+        scope = str(normalized.get('outsourceScope') or normalized.get('outsource_scope') or '').strip().lower()
+        if not scope:
+            scope = 'operation' if normalized.get('operationId') or normalized.get('operationName') else 'part'
+        normalized['outsourceScope'] = scope
+        normalized['outsourceScopeLabel'] = '工序委外' if scope == 'operation' else '零件委外'
+        return normalized
 
     @staticmethod
     def _safe_decimal(value: Any) -> Decimal:
@@ -146,6 +152,10 @@ class OutsourceOrderService:
         if decimal_value == decimal_value.to_integral_value():
             return int(decimal_value)
         return float(decimal_value)
+
+    @staticmethod
+    def _scope_label(value: Any) -> str:
+        return '工序委外' if str(value or '').strip().lower() == 'operation' else '零件委外'
 
     @staticmethod
     def _unique_sheet_name(value: str, used_names: set[str]) -> str:
@@ -321,6 +331,7 @@ class OutsourceOrderService:
     ) -> OutsourceOrder:
         outsource_order.created_by = created_by
         outsource_order.status = 0
+        outsource_order.outsource_scope = cls._normalize_outsource_scope(outsource_order)
         if not outsource_order.order_no:
             outsource_order.order_no = await cls.generate_order_no(db)
         if outsource_order.quantity and outsource_order.unit_price:
@@ -336,12 +347,20 @@ class OutsourceOrderService:
         outsource_order.updated_by = updated_by
         save_time = outsource_order.updated_at or datetime.now()
         outsource_order.updated_at = save_time
+        outsource_order.outsource_scope = cls._normalize_outsource_scope(outsource_order)
         if outsource_order.status is not None and int(outsource_order.status) == 3:
             outsource_order.outsource_end_time = save_time
         if outsource_order.quantity and outsource_order.unit_price:
             outsource_order.total_amount = outsource_order.quantity * outsource_order.unit_price
         await OutsourceOrderDao.edit_outsource_order_dao(db, outsource_order.model_dump(exclude_none=True))
         await db.commit()
+
+    @staticmethod
+    def _normalize_outsource_scope(outsource_order: OutsourceOrderModel) -> str:
+        raw_scope = str(getattr(outsource_order, 'outsource_scope', '') or '').strip().lower()
+        if raw_scope in {'part', 'operation'}:
+            return raw_scope
+        return 'part'
 
     @classmethod
     async def delete_outsource_order_services(

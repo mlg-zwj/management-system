@@ -324,6 +324,7 @@ def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dic
         quantity = decimal_to_int(work_order.get('plan_quantity'))
     now = datetime.now()
     material_hardness = build_material_hardness_value(work_order)
+    weight = decimal_or_none(work_order.get('part_weight'))
     dimension_x, dimension_y, dimension_z = resolve_item_dimensions(work_order)
 
     detail_segments = [part_name or part_no or item_name]
@@ -346,6 +347,7 @@ def build_remote_item_payload(item_name: str, work_order: dict[str, Any]) -> dic
         'part_code': part_no or None,
         'process_id': process_id or None,
         'material_hardness': material_hardness,
+        'weight': weight,
         'dimension_x': dimension_x,
         'dimension_y': dimension_y,
         'dimension_z': dimension_z,
@@ -410,7 +412,8 @@ def fetch_work_order_by_id(local_conn, order_id: int) -> dict[str, Any] | None:
                 p.dimension,
                 p.length,
                 p.width,
-                p.height
+                p.height,
+                p.weight AS part_weight
             FROM work_order wo
             LEFT JOIN mold m ON m.id = wo.mold_id
             LEFT JOIN part p ON p.id = wo.part_id
@@ -436,7 +439,8 @@ def fetch_work_order_by_no(local_conn, order_no: str) -> dict[str, Any] | None:
                 p.dimension,
                 p.length,
                 p.width,
-                p.height
+                p.height,
+                p.weight AS part_weight
             FROM work_order wo
             LEFT JOIN mold m ON m.id = wo.mold_id
             LEFT JOIN part p ON p.id = wo.part_id
@@ -470,7 +474,8 @@ def fetch_work_orders_by_order_no(
                     p.dimension,
                     p.length,
                     p.width,
-                    p.height
+                    p.height,
+                    p.weight AS part_weight
                 FROM work_order wo
                 LEFT JOIN mold m ON m.id = wo.mold_id
                 LEFT JOIN part p ON p.id = wo.part_id
@@ -493,7 +498,8 @@ def fetch_work_orders_by_order_no(
                     p.dimension,
                     p.length,
                     p.width,
-                    p.height
+                    p.height,
+                    p.weight AS part_weight
                 FROM work_order wo
                 LEFT JOIN mold m ON m.id = wo.mold_id
                 LEFT JOIN part p ON p.id = wo.part_id
@@ -523,7 +529,8 @@ def fetch_latest_work_order_by_mold_part(local_conn, mold_id: int | None, part_i
                 p.dimension,
                 p.length,
                 p.width,
-                p.height
+                p.height,
+                p.weight AS part_weight
             FROM work_order wo
             LEFT JOIN mold m ON m.id = wo.mold_id
             LEFT JOIN part p ON p.id = wo.part_id
@@ -579,6 +586,7 @@ def fetch_shared_group_parts(local_conn, mold_id: int | None, shared_group_code:
                 mr.part_id,
                 p.part_no,
                 p.part_name,
+                p.weight AS part_weight,
                 mr.board_part_code,
                 mr.board_part_name
             FROM material_requirement mr
@@ -591,6 +599,7 @@ def fetch_shared_group_parts(local_conn, mold_id: int | None, shared_group_code:
                 mr.part_id,
                 p.part_no,
                 p.part_name,
+                p.weight,
                 mr.board_part_code,
                 mr.board_part_name
             ORDER BY
@@ -679,6 +688,7 @@ def build_remote_sync_work_order(local_conn, work_order: dict[str, Any]) -> dict
                 'part_name': shared_part_name or str(demand_row_source.get('part_name') or '').strip() or None,
                 'material': text_or_none(demand_row_source.get('material')),
                 'part_quantity': demand_row_source.get('part_quantity'),
+                'part_weight': shared_part.get('part_weight') if shared_part.get('part_weight') is not None else demand_row_source.get('part_weight'),
                 'dimension': text_or_none(demand_row_source.get('dimension')),
                 'length': demand_row_source.get('length'),
                 'width': demand_row_source.get('width'),
@@ -1844,6 +1854,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
                     'part_name': item.get('part_name'),
                     'material': item.get('material'),
                     'part_quantity': item.get('part_quantity'),
+                    'part_weight': item.get('part_weight'),
                     'dimension': item.get('dimension'),
                     'length': item.get('length'),
                     'width': item.get('width'),
@@ -1859,6 +1870,7 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
                 'part_name': bridge_work_order.get('part_name'),
                 'material': bridge_work_order.get('material'),
                 'part_quantity': bridge_work_order.get('part_quantity'),
+                'part_weight': bridge_work_order.get('part_weight'),
                 'dimension': bridge_work_order.get('dimension'),
                 'length': bridge_work_order.get('length'),
                 'width': bridge_work_order.get('width'),
@@ -1883,6 +1895,8 @@ def sync_work_order(local_conn, remote_conn, work_order: dict[str, Any], dry_run
             candidate_work_order['material'] = item.get('material')
         if item.get('part_quantity') is not None:
             candidate_work_order['part_quantity'] = item.get('part_quantity')
+        if item.get('part_weight') is not None:
+            candidate_work_order['part_weight'] = item.get('part_weight')
         if item.get('dimension') is not None:
             candidate_work_order['dimension'] = item.get('dimension')
         if item.get('length') is not None:

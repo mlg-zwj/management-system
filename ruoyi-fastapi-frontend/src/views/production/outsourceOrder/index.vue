@@ -39,6 +39,13 @@
       <el-table-column label="模具号" align="center" prop="moldNo" min-width="140" show-overflow-tooltip />
       <el-table-column label="零件编号" align="center" prop="partNo" min-width="160" show-overflow-tooltip />
       <el-table-column label="零件名称" align="center" prop="partName" min-width="160" show-overflow-tooltip />
+      <el-table-column label="委外范围" align="center" prop="outsourceScopeLabel" width="110">
+        <template #default="scope">
+          <el-tag :type="outsourceScopeTagType(scope.row.outsourceScope)" effect="light" class="outsource-scope-tag">
+            {{ formatOutsourceScopeLabel(scope.row.outsourceScopeLabel, scope.row.outsourceScope) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="材质" align="center" prop="material" min-width="110" show-overflow-tooltip />
       <el-table-column label="长" align="center" prop="length" width="90" />
       <el-table-column label="宽" align="center" prop="width" width="90" />
@@ -111,6 +118,16 @@
           <el-col :span="8">
             <el-form-item label="材质" prop="material">
               <el-input v-model="form.material" placeholder="请输入材质" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="8">
+            <el-form-item label="委外范围" prop="outsourceScope">
+              <el-select v-model="form.outsourceScope" style="width: 100%">
+                <el-option label="零件委外" value="part" />
+                <el-option label="工序委外" value="operation" />
+              </el-select>
             </el-form-item>
           </el-col>
         </el-row>
@@ -206,7 +223,14 @@
     <el-dialog title="委外采购详情" v-model="detailOpen" width="1100px" append-to-body>
       <el-descriptions :column="3" border>
         <el-descriptions-item v-for="item in detailFields" :key="item.prop" :label="item.label">
-          {{ item.formatter ? item.formatter(detailForm[item.prop]) : (detailForm[item.prop] ?? '-') }}
+          <template v-if="item.prop === 'outsourceScopeLabel'">
+            <el-tag :type="outsourceScopeTagType(detailForm.outsourceScope)" effect="light" class="outsource-scope-tag">
+              {{ formatOutsourceScopeLabel(detailForm.outsourceScopeLabel, detailForm.outsourceScope) }}
+            </el-tag>
+          </template>
+          <template v-else>
+            {{ item.formatter ? item.formatter(detailForm[item.prop]) : (detailForm[item.prop] ?? '-') }}
+          </template>
         </el-descriptions-item>
       </el-descriptions>
     </el-dialog>
@@ -296,6 +320,7 @@ const detailFields = [
   { label: '模具号', prop: 'moldNo' },
   { label: '零件编号', prop: 'partNo' },
   { label: '零件名称', prop: 'partName' },
+  { label: '委外范围', prop: 'outsourceScopeLabel' },
   { label: '材质', prop: 'material' },
   { label: '长', prop: 'length' },
   { label: '宽', prop: 'width' },
@@ -343,6 +368,10 @@ function firstDefined(...values) {
 }
 
 function normalizeOutsourceOrder(order = {}) {
+  const outsourceScope = firstDefined(order.outsourceScope, order.outsource_scope, '')
+  const normalizedOutsourceScope = String(outsourceScope || '').trim().toLowerCase() || (
+    order.operationId || order.operation_id ? 'operation' : 'part'
+  )
   return {
     ...order,
     orderNo: firstDefined(order.orderNo, order.order_no),
@@ -350,6 +379,8 @@ function normalizeOutsourceOrder(order = {}) {
     moldNo: firstDefined(order.moldNo, order.mold_no),
     partNo: firstDefined(order.partNo, order.part_no),
     partName: firstDefined(order.partName, order.part_name),
+    outsourceScope: normalizedOutsourceScope,
+    outsourceScopeLabel: normalizedOutsourceScope === 'operation' ? '工序委外' : '零件委外',
     theoreticalWeight: firstDefined(order.theoreticalWeight, order.theoretical_weight),
     heatTreatment: firstDefined(order.heatTreatment, order.heat_treatment),
     accountingUnitPrice: firstDefined(order.accountingUnitPrice, order.accounting_unit_price, order.unitPrice, order.unit_price),
@@ -388,6 +419,14 @@ function formatAmount(value) {
 
 function formatDate(value) {
   return parseTime(value, '{y}-{m}-{d}') || '-';
+}
+
+function formatOutsourceScopeLabel(label, scope) {
+  return label || (String(scope || '').trim().toLowerCase() === 'operation' ? '工序委外' : '零件委外');
+}
+
+function outsourceScopeTagType(scope) {
+  return String(scope || '').trim().toLowerCase() === 'operation' ? 'success' : 'danger';
 }
 
 function handleQuery() {
@@ -482,6 +521,7 @@ function reset() {
     moldNo: undefined,
     partNo: undefined,
     partName: undefined,
+    outsourceScope: 'part',
     material: undefined,
     length: undefined,
     width: undefined,
@@ -617,6 +657,11 @@ watch(
 
 .outsource-order-page :deep(.mold-export-table .el-table__body tr.current-row > td.el-table__cell) {
   background-color: #d9ecff;
+}
+
+.outsource-order-page :deep(.outsource-scope-tag) {
+  min-width: 72px;
+  justify-content: center;
 }
 
 .form-section-title {

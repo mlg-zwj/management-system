@@ -33,6 +33,7 @@ class OutsourceOrder(Base):
     process_name = Column(String(200), nullable=True, comment='工艺名称')
     operation_id = Column(BigInteger, nullable=True, comment='工序ID')
     operation_name = Column(String(200), nullable=True, comment='工序名称')
+    outsource_scope = Column(String(20), nullable=True, default='part', comment='委外范围：part-零件委外 operation-工序委外')
     supplier_id = Column(BigInteger, nullable=True, comment='供应商ID')
     supplier_name = Column(String(200), nullable=True, comment='供应商名称')
     quantity = Column(Numeric(10, 2), nullable=True, default=1, comment='数量')

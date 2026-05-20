@@ -1786,7 +1786,7 @@ function schedulePersistDetailState() {
 
 async function loadPartAndWorkOrder(targetMoldId = route.params.moldId, requestId = detailRequestId) {
   const [partResponse, workOrderResponse] = await Promise.allSettled([
-    listPart({ moldId: targetMoldId }),
+    listPart({ moldId: targetMoldId, pageNum: 1, pageSize: 1000 }),
     listWorkOrder({ pageNum: 1, pageSize: 1, moldId: targetMoldId }),
   ])
   if (!isSameDetailRequest(requestId, targetMoldId)) {
