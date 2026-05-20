@@ -46,7 +46,6 @@ class ProcureSupplierModel(BaseModel):
 class ProcureSplitRuleQueryModel(ProcureBasePageQueryModel):
     keyword_text: str | None = Field(default=None, description='keyword')
     category_name: str | None = Field(default=None, description='category')
-    supplier_name: str | None = Field(default=None, description='supplier')
     status: str | None = Field(default=None, description='status')
 
 
@@ -57,9 +56,6 @@ class ProcureSplitRuleModel(BaseModel):
     keyword_text: str | None = Field(default=None, description='keyword')
     category_name: str | None = Field(default=None, description='category')
     material_category: str | None = Field(default=None, description='material category')
-    supplier_id: int | None = Field(default=None, description='supplier id')
-    supplier_code: str | None = Field(default=None, description='supplier code')
-    supplier_name: str | None = Field(default=None, description='supplier name')
     match_scope: str | None = Field(default='material_name', description='match scope')
     group_prefix: str | None = Field(default=None, description='group prefix')
     is_exact: int | None = Field(default=0, description='is exact')

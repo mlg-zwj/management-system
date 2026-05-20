@@ -8,6 +8,7 @@ from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSpl
 from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.dao.receive_site_dao import ReceiveSiteDao
+from module_admin.dao.supplier_split_category_config_dao import SupplierSplitCategoryConfigDao
 from module_admin.dao.supplier_receive_site_priority_dao import SupplierReceiveSitePriorityDao
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
@@ -63,6 +64,77 @@ class PurchaseDecisionService:
         if isinstance(group, dict):
             return group.get(field_name, default)
         return getattr(group, field_name, default)
+
+    @staticmethod
+    def _sort_supplier_category_configs(rows: list) -> list:
+        enabled_rows = [row for row in rows if int(getattr(row, 'enabled', 0) or 0) == 1]
+        return sorted(
+            enabled_rows,
+            key=lambda item: (
+                getattr(item, 'priority_no', None) is None,
+                int(getattr(item, 'priority_no', 0) or 0) if getattr(item, 'priority_no', None) is not None else 999999,
+                int(getattr(item, 'supplier_id', 0) or 0),
+            ),
+        )
+
+    @classmethod
+    async def _apply_supplier_category_config_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
+        material_category = cls._clean_text(cls._get_group_value(group, 'biz_type', None))
+        category_name = cls._clean_text(cls._get_group_value(group, 'category_name', None))
+        if not payloads or not material_category or not category_name or not hasattr(db, 'execute'):
+            return payloads
+
+        config_rows = await SupplierSplitCategoryConfigDao.list_by_category(
+            db,
+            material_category=material_category,
+            category_name=category_name,
+        )
+        if not config_rows:
+            return payloads
+
+        sorted_configs = cls._sort_supplier_category_configs(config_rows)
+        allowed_supplier_ids = {int(getattr(item, 'supplier_id')) for item in sorted_configs if getattr(item, 'supplier_id', None) is not None}
+        if not allowed_supplier_ids:
+            return []
+
+        config_order_map = {
+            int(getattr(item, 'supplier_id')): index
+            for index, item in enumerate(sorted_configs, start=1)
+            if getattr(item, 'supplier_id', None) is not None
+        }
+        config_priority_map = {
+            int(getattr(item, 'supplier_id')): getattr(item, 'priority_no', None)
+            for item in sorted_configs
+            if getattr(item, 'supplier_id', None) is not None
+        }
+
+        filtered_payloads = []
+        for item in payloads:
+            partner_id = item.get('partner_id')
+            if partner_id is None:
+                continue
+            normalized_partner_id = int(partner_id)
+            if normalized_partner_id not in allowed_supplier_ids:
+                continue
+            item['config_priority_no'] = config_priority_map.get(normalized_partner_id)
+            item['config_rank_order'] = config_order_map.get(normalized_partner_id, 999999)
+            item['ranking_reason'] = item.get('ranking_reason') or 'supplier_category_config'
+            filtered_payloads.append(item)
+
+        filtered_payloads = sorted(
+            filtered_payloads,
+            key=lambda item: (
+                int(item.get('config_rank_order') or 999999),
+                int(item.get('site_priority_level') or 999999),
+                int(item.get('rank_no') or 999999),
+                -float(item.get('total_score') or 0),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(filtered_payloads, start=1):
+            payload['rank_no'] = index
+            payload.pop('config_rank_order', None)
+        return filtered_payloads
 
     @classmethod
     async def _sync_group_request_detail_supplier_confirmation(
@@ -454,6 +526,7 @@ class PurchaseDecisionService:
             detail_candidate_map=detail_candidate_map,
         )
         payloads = await cls._apply_receive_site_priority(db, group, payloads)
+        payloads = await cls._apply_supplier_category_config_priority(db, group, payloads)
         if not payloads:
             return []
 

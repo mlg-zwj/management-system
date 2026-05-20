@@ -114,17 +114,6 @@ class ProcureMasterService:
 
     @classmethod
     async def add_split_rule(cls, db: AsyncSession, model: ProcureSplitRuleModel) -> None:
-        if model.supplier_code and (model.supplier_id is None or not model.supplier_name):
-            supplier_id, supplier_name = await cls._supplier_snapshot_by_code(db, model.supplier_code)
-            model.supplier_id = model.supplier_id or supplier_id
-            model.supplier_name = model.supplier_name or supplier_name
-        if model.supplier_id and (not model.supplier_code or not model.supplier_name):
-            supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
-            model.supplier_code = model.supplier_code or supplier_code
-            model.supplier_name = model.supplier_name or supplier_name
-        if model.supplier_id and not model.supplier_name:
-            _, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
-            model.supplier_name = supplier_name
         model.match_scope = model.match_scope or 'material_name'
         model.status = model.status or 'active'
         model.priority = model.priority if model.priority is not None else 100
@@ -135,17 +124,6 @@ class ProcureMasterService:
     async def edit_split_rule(cls, db: AsyncSession, model: ProcureSplitRuleModel) -> None:
         if model.id is None:
             raise ServiceException(message='split rule id is required')
-        if model.supplier_code and (model.supplier_id is None or not model.supplier_name):
-            supplier_id, supplier_name = await cls._supplier_snapshot_by_code(db, model.supplier_code)
-            model.supplier_id = model.supplier_id or supplier_id
-            model.supplier_name = model.supplier_name or supplier_name
-        if model.supplier_id and (not model.supplier_code or not model.supplier_name):
-            supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
-            model.supplier_code = model.supplier_code or supplier_code
-            model.supplier_name = model.supplier_name or supplier_name
-        if model.supplier_id and not model.supplier_name:
-            _, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
-            model.supplier_name = supplier_name
         model.match_scope = model.match_scope or 'material_name'
         data = model.model_dump(exclude_unset=True)
         data['updated_at'] = datetime.now()
