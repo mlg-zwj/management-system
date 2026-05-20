@@ -106,9 +106,6 @@ class ProcurePriceDao:
                 PurchaseRequestSupplierMatchRule.category_name.like(f'%{query_object.category_name}%')
                 if query_object.category_name
                 else True,
-                PurchaseRequestSupplierMatchRule.supplier_name.like(f'%{query_object.supplier_name}%')
-                if query_object.supplier_name
-                else True,
                 PurchaseRequestSupplierMatchRule.status == query_object.status if query_object.status else True,
             )
             .order_by(PurchaseRequestSupplierMatchRule.priority.asc(), PurchaseRequestSupplierMatchRule.id.desc())

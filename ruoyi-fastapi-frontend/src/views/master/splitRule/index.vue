@@ -7,9 +7,6 @@
       <el-form-item label="分组/类别" prop="categoryName">
         <el-input v-model="queryParams.categoryName" placeholder="请输入分组/类别" clearable style="width: 180px" @keyup.enter="handleQuery" />
       </el-form-item>
-      <el-form-item label="供应商" prop="supplierName">
-        <el-input v-model="queryParams.supplierName" placeholder="请输入供应商" clearable style="width: 200px" @keyup.enter="handleQuery" />
-      </el-form-item>
       <el-form-item label="状态" prop="status">
         <el-select v-model="queryParams.status" placeholder="请选择状态" clearable style="width: 120px">
           <el-option label="启用" value="active" />
@@ -41,12 +38,6 @@
       <el-table-column label="分组/类别" prop="categoryName" width="140" />
       <el-table-column label="品类" prop="materialCategory" width="120">
         <template #default="{ row }">{{ materialCategoryLabel(row.materialCategory) }}</template>
-      </el-table-column>
-      <el-table-column label="供应商" prop="supplierName" min-width="180" show-overflow-tooltip>
-        <template #default="{ row }">
-          <div>{{ row.supplierName || '-' }}</div>
-          <div class="supplier-code">{{ row.supplierCode }}</div>
-        </template>
       </el-table-column>
       <el-table-column label="匹配方式" prop="isExact" width="110" align="center">
         <template #default="{ row }">{{ matchModeLabel(row.isExact) }}</template>
@@ -86,9 +77,6 @@
         </el-form-item>
         <el-form-item label="分组/类别名" prop="categoryName">
           <el-input v-model="form.categoryName" placeholder="请输入分组/类别名" />
-        </el-form-item>
-        <el-form-item label="供应商编码" prop="supplierCode">
-          <el-input v-model="form.supplierCode" placeholder="请输入供应商编码" />
         </el-form-item>
         <el-form-item label="品类" prop="materialCategory">
           <el-select v-model="form.materialCategory" placeholder="请选择品类" clearable style="width: 100%">
@@ -142,7 +130,7 @@ const rules = {
 };
 
 function newQuery() {
-  return { pageNum: 1, pageSize: 10, keywordText: undefined, categoryName: undefined, supplierName: undefined, status: undefined };
+  return { pageNum: 1, pageSize: 10, keywordText: undefined, categoryName: undefined, status: undefined };
 }
 
 function newForm() {
@@ -151,8 +139,6 @@ function newForm() {
     keywordText: undefined,
     categoryName: undefined,
     materialCategory: undefined,
-    supplierCode: undefined,
-    supplierName: undefined,
     matchScope: "material_name",
     priority: 100,
     isExact: 0,
@@ -262,12 +248,6 @@ onMounted(getList);
 </script>
 
 <style scoped>
-.supplier-code {
-  color: #909399;
-  font-size: 12px;
-  line-height: 18px;
-}
-
 .split-rule-checks :deep(.el-form-item__content) {
   display: flex;
   gap: 16px;

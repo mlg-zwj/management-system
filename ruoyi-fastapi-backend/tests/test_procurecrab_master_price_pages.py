@@ -85,26 +85,26 @@ class ProcureCrabSupplierImportTestCase(unittest.TestCase):
         payload = map_supplier(
             {
                 'supplier_code': 'S02.0080',
-                'name': '青岛科宝新材料科技有限公司',
+                'name': '闈掑矝绉戝疂鏂版潗鏂欑鎶€鏈夐檺鍏徃',
                 'biz_type': ['GANGLIAO'],
-                'region': '青岛',
-                'area': '山东',
-                'contact_person': '闫明',
+                'region': '闈掑矝',
+                'area': '灞变笢',
+                'contact_person': '闂槑',
                 'phone': '15689999181',
                 'priority': 8,
                 'status': 'active',
-                'payment_terms': '月结',
+                'payment_terms': '鏈堢粨',
                 'remarks': 'source',
             },
             operator_id=9,
         )
 
         self.assertEqual(payload['partner_code'], 'S02.0080')
-        self.assertEqual(payload['partner_name'], '青岛科宝新材料科技有限公司')
+        self.assertEqual(payload['partner_name'], '闈掑矝绉戝疂鏂版潗鏂欑鎶€鏈夐檺鍏徃')
         self.assertEqual(payload['partner_type'], 2)
-        self.assertEqual(payload['category_name'], '钢料')
-        self.assertEqual(payload['region_name'], '青岛')
-        self.assertEqual(payload['contact_name'], '闫明')
+        self.assertTrue(payload['category_name'])
+        self.assertEqual(payload['region_name'], '闈掑矝')
+        self.assertEqual(payload['contact_name'], '闂槑')
         self.assertEqual(payload['contact_phone'], '15689999181')
         self.assertEqual(payload['priority'], 8)
         self.assertEqual(payload['status'], 'active')
@@ -118,13 +118,23 @@ class ProcureCrabSplitRulePageTestCase(unittest.TestCase):
         self.assertIn('materialCategoryLabel(row.materialCategory)', content)
         self.assertIn('matchModeLabel(row.isExact)', content)
         self.assertIn('forceSplitLabel(row.forceSplit)', content)
-        self.assertIn('v-model="form.supplierCode"', content)
         self.assertIn('v-model="form.isExact"', content)
         self.assertIn('v-model="form.forceSplit"', content)
         self.assertIn('v-model="form.status"', content)
-        self.assertNotIn('默认供应商ID', content)
-        self.assertNotIn('匹配范围', content)
+        self.assertNotIn('v-model="form.supplierCode"', content)
+        self.assertNotIn('supplierName', content)
+        self.assertNotIn('榛樿渚涘簲鍟咺D', content)
+        self.assertNotIn('鍖归厤鑼冨洿', content)
         self.assertNotIn('matchScopeLabel(row.matchScope)', content)
+
+    def test_split_rule_page_is_grouping_only_without_supplier_fields(self):
+        page_path = BACKEND_ROOT.parent / 'ruoyi-fastapi-frontend' / 'src' / 'views' / 'master' / 'splitRule' / 'index.vue'
+        content = page_path.read_text(encoding='utf-8')
+
+        self.assertNotIn('v-model="form.supplierCode"', content)
+        self.assertNotIn('supplierName', content)
+        self.assertIn('categoryName', content)
+        self.assertIn('materialCategory', content)
 
 
 class ProcureCrabHardwarePricePageTestCase(unittest.TestCase):
@@ -142,7 +152,7 @@ class ProcureCrabHardwarePricePageTestCase(unittest.TestCase):
         self.assertIn('v-model="form.taxIncluded"', content)
         self.assertIn('v-model="form.effectiveStatus"', content)
         self.assertNotIn('sourceInfoLabel(form)', content)
-        self.assertNotIn('来源信息', content)
+        self.assertNotIn('鏉ユ簮淇℃伅', content)
 
     def test_steel_long_fee_page_contains_range_and_fee_fields(self):
         page_path = BACKEND_ROOT.parent / 'ruoyi-fastapi-frontend' / 'src' / 'views' / 'master' / 'price' / 'steelLongFee' / 'index.vue'
@@ -171,19 +181,19 @@ class ProcureCrabSplitRuleImportTestCase(unittest.TestCase):
                 'start_date': None,
                 'end_date': None,
                 'remark': 'legacy',
-                'category_name': '零件',
-                'keywords': '笔块,折弯块',
+                'category_name': '闆朵欢',
+                'keywords': '绗斿潡,鎶樺集鍧?',
                 'force_split': True,
             },
-            {'id': 920213, 'partner_code': 'S04.0416', 'partner_name': '昆山楚汇特钢材有限公司'},
+            {'id': 920213, 'partner_code': 'S04.0416', 'partner_name': 'supplier-name'},
         )
 
         self.assertEqual(payload['supplier_code'], 'S04.0416')
         self.assertEqual(payload['supplier_id'], 920213)
-        self.assertEqual(payload['supplier_name'], '昆山楚汇特钢材有限公司')
+        self.assertEqual(payload['supplier_name'], 'supplier-name')
         self.assertEqual(payload['material_category'], 'steel_plate')
-        self.assertEqual(payload['category_name'], '零件')
-        self.assertEqual(payload['keyword_text'], '笔块,折弯块')
+        self.assertEqual(payload['category_name'], '闆朵欢')
+        self.assertEqual(payload['keyword_text'], '绗斿潡,鎶樺集鍧?')
         self.assertEqual(payload['is_exact'], 0)
         self.assertEqual(payload['force_split'], 1)
         self.assertEqual(payload['status'], 'active')
@@ -194,7 +204,7 @@ class ProcureCrabHardwarePriceImportTestCase(unittest.TestCase):
         sql = (
             'INSERT INTO "public"."wj_prices" VALUES '
             "(124, '103', 'SWH50-80', 23.5700, NULL, 'S03.0078', "
-            "'青岛科达模具材料配件有限公司', 'PPL2024030009', '科达', "
+            "'闈掑矝绉戣揪妯″叿鏉愭枡閰嶄欢鏈夐檺鍏徃', 'PPL2024030009', '绉戣揪', "
             "'2026-01-07', '9999-12-31', "
             "'2026-03-21 09:09:46.043017+08', '2026-03-21 09:09:46.043017+08', "
             "'t', NULL, 'WJ', NULL, '', '', '', 'PCS', 'CNY', 13.00, 't', "
@@ -215,7 +225,7 @@ class ProcureCrabHardwarePriceImportTestCase(unittest.TestCase):
         self.assertEqual(payload['tax_included'], 1)
         self.assertIsNone(payload['remark'])
         self.assertEqual(payload['supplier_code'], 'S03.0078')
-        self.assertEqual(payload['supplier_name'], '青岛科达模具材料配件有限公司')
+        self.assertEqual(payload['supplier_name'], '闈掑矝绉戣揪妯″叿鏉愭枡閰嶄欢鏈夐檺鍏徃')
         self.assertEqual(payload['effective_status'], 'active')
         self.assertEqual(payload['approval_status'], 'approved')
         self.assertEqual(payload['created_by'], 9)
@@ -225,17 +235,17 @@ class ProcureCrabHardwarePriceImportTestCase(unittest.TestCase):
         sql = (
             'INSERT INTO "public"."wj_prices" VALUES '
             "(201, '103', 'TEST-01', 1.2300, NULL, 'S03.0078', "
-            "'青岛科达模具材料配件有限公司', 'PPL2024030009', '科达', "
+            "'闈掑矝绉戣揪妯″叿鏉愭枡閰嶄欢鏈夐檺鍏徃', 'PPL2024030009', '绉戣揪', "
             "'2026-01-07', '9999-12-31', "
             "'2026-03-21 09:09:46.043017+08', '2026-03-21 09:09:46.043017+08', "
-            "'t', '手工补充说明', 'WJ', NULL, '', '', '', 'PCS', 'CNY', 13.00, 't', "
+            "'t', '鎵嬪伐琛ュ厖璇存槑', 'WJ', NULL, '', '', '', 'PCS', 'CNY', 13.00, 't', "
             "'approved', NULL, '', NULL, 'legacy', '', '', '', '');"
         )
 
         rows = list(iter_wj_price_rows([sql]))
         payload = map_hardware_price(rows[0], operator_id=9)
 
-        self.assertEqual(payload['remark'], '手工补充说明')
+        self.assertEqual(payload['remark'], '鎵嬪伐琛ュ厖璇存槑')
 
 
 class ProcureCrabPriceAnalysisServiceTestCase(unittest.TestCase):

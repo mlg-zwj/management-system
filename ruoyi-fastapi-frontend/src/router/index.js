@@ -360,6 +360,21 @@ export const dynamicRoutes = [
         meta: { title: '采购视图', activeMenu: '/purchase/workbench' }
       }
     ]
+  },
+  {
+    path: '/master/supplierSplitCategoryConfig',
+    redirect: '/master/supplierSplitCategoryConfig/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['master:supplierSplitCategoryConfig:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/master/supplierSplitCategoryConfig/index.vue'),
+        name: 'MasterSupplierSplitCategoryConfig',
+        meta: { title: '供应商分组配置', activeMenu: '/master/supplier' }
+      }
+    ]
   }
 ]
 

@@ -69,6 +69,18 @@ from module_admin.service.purchase_decision_service import PurchaseDecisionServi
 
 
 class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_sort_supplier_category_configs_puts_null_priority_after_ranked_items(self):
+        rows = [
+            SimpleNamespace(supplier_id=2, enabled=1, priority_no=None),
+            SimpleNamespace(supplier_id=3, enabled=1, priority_no=2),
+            SimpleNamespace(supplier_id=1, enabled=1, priority_no=1),
+            SimpleNamespace(supplier_id=4, enabled=0, priority_no=1),
+        ]
+
+        result = PurchaseDecisionService._sort_supplier_category_configs(rows)
+
+        self.assertEqual([item.supplier_id for item in result], [1, 3, 2])
+
     def test_purchase_order_batch_create_item_allows_missing_mold_id(self):
         item = PurchaseOrderBatchCreateItemModel(
             orderId=1,
@@ -771,6 +783,101 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db.commit.assert_not_awaited()
         self.assertEqual(len(result.candidates), 2)
         self.assertEqual(result.candidates[0].partner_name, '昆山楚汇特钢材有限公司')
+
+    async def test_get_group_detail_rebuild_applies_supplier_category_config_priority(self):
+        db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock())
+        group = SimpleNamespace(
+            id=40,
+            group_no='PG20260513040',
+            request_id=66,
+            request_no='PR20260513100956',
+            supplier_id=None,
+            supplier_name=None,
+            biz_type='steel_plate',
+            category_name='闆朵欢',
+            mold_no='M260013-P3',
+            receive_mode='company_warehouse',
+            detail_count=2,
+            total_quantity=73,
+            total_amount=0,
+            group_status='pending_supplier_confirm',
+        )
+        details = [
+            SimpleNamespace(request_detail_id=584, material_no='U1-01', material_name='part-a', specification='100*100*20', part_name=None, group_quantity=1),
+            SimpleNamespace(request_detail_id=590, material_no='UB-01', material_name='part-b', specification='50*150*85.8T', part_name=None, group_quantity=4),
+        ]
+        detail_candidates = [
+            SimpleNamespace(
+                partner_id=920216,
+                partner_name='supplier-a',
+                rank_no=1,
+                match_score=70,
+                price_score=10,
+                delivery_score=8,
+                quality_score=8,
+                cooperation_score=6,
+                total_score=102,
+                source_type='match_rule',
+                match_reason='rule-a',
+            ),
+            SimpleNamespace(
+                partner_id=920209,
+                partner_name='supplier-b',
+                rank_no=2,
+                match_score=68,
+                price_score=9,
+                delivery_score=8,
+                quality_score=8,
+                cooperation_score=6,
+                total_score=99,
+                source_type='match_rule',
+                match_reason='rule-b',
+            ),
+        ]
+        config_rows = [
+            SimpleNamespace(supplier_id=920216, enabled=1, priority_no=2),
+            SimpleNamespace(supplier_id=920209, enabled=1, priority_no=1),
+        ]
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=details),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.add_group_candidate',
+                AsyncMock(side_effect=lambda _db, payload: SimpleNamespace(**payload)),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierMatchService.list_candidates_by_detail_services',
+                AsyncMock(return_value=detail_candidates),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.SupplierSplitCategoryConfigDao.list_by_category',
+                AsyncMock(return_value=config_rows),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 40)
+
+        self.assertEqual(len(result.candidates), 2)
+        self.assertEqual(result.candidates[0].partner_id, 920209)
+        self.assertEqual(result.candidates[1].partner_id, 920216)
 
     async def test_get_group_detail_rebuild_keeps_group_state_available_after_candidate_rebuild(self):
         class ExpiringGroup:

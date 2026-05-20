@@ -53,6 +53,36 @@ from module_admin.entity.vo.purchase_request_supplier_candidate_vo import Purcha
 
 
 class PurchaseRequestSupplierMatchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_build_match_rule_reason_keeps_grouping_without_supplier_binding(self):
+        rule = SimpleNamespace(
+            material_category='steel_plate',
+            material_id=None,
+            supplier_id=None,
+            supplier_name=None,
+            keyword_text='moldbase',
+            is_exact=0,
+            force_split=0,
+            category_name='mold-base',
+        )
+        detail = SimpleNamespace(
+            material_no='GL-01',
+            material_name='moldbase plate',
+            specification='100*100*20',
+            part_name='A-part',
+            remark=None,
+            mold_no='M-01',
+        )
+
+        matched = PurchaseRequestSupplierMatchService._match_rule_keywords(detail, rule)
+        reason = PurchaseRequestSupplierMatchService._build_match_rule_reason(
+            rule,
+            matched_keywords=matched,
+            material_category='steel_plate',
+        )
+
+        self.assertIn('=', reason)
+        self.assertIn('moldbase', reason)
+
     def test_build_match_rule_reason_uses_category_and_keyword_labels(self):
         rule = SimpleNamespace(material_category='steel_plate', material_id=None, force_split=0)
 
