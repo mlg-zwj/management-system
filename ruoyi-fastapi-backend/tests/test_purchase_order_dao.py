@@ -76,6 +76,64 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('current_stage_label', created_payload)
         self.assertNotIn('detail_list', created_payload)
 
+    async def test_add_purchase_order_ignores_exclude_order_ids(self):
+        db = SimpleNamespace(add=lambda value: None, flush=AsyncMock())
+        purchase_order = PurchaseOrderModel(
+            orderNo='PO20260520001',
+            requestId=18,
+            partnerId=99,
+            partnerName='B',
+            excludeOrderIds=[200],
+            detailList=[],
+        )
+
+        created_payload = {}
+
+        def fake_purchase_order(**kwargs):
+            created_payload.update(kwargs)
+            return SimpleNamespace(**kwargs)
+
+        with patch('module_admin.dao.purchase_order_dao.PurchaseOrder', side_effect=fake_purchase_order):
+            await PurchaseOrderDao.add_purchase_order_dao(db, purchase_order)
+
+        self.assertEqual(created_payload['order_no'], 'PO20260520001')
+        self.assertNotIn('exclude_order_ids', created_payload)
+
+    async def test_add_purchase_order_ignores_reject_transfer_and_read_only_fields(self):
+        db = SimpleNamespace(add=lambda value: None, flush=AsyncMock())
+        purchase_order = PurchaseOrderModel(
+            orderNo='PO20260520002',
+            requestId=19,
+            partnerId=100,
+            partnerName='C',
+            partNo='PART-01',
+            buyerPhone='13800000000',
+            rejectTransferTaskId=12,
+            rejectTransferStatus='pending_transfer',
+            rejectTransferTargetOrderId=88,
+            rejectTransferTargetOrderNo='PO20260518001',
+            hasOpenRejectTransferTask=False,
+            detailList=[],
+        )
+
+        created_payload = {}
+
+        def fake_purchase_order(**kwargs):
+            created_payload.update(kwargs)
+            return SimpleNamespace(**kwargs)
+
+        with patch('module_admin.dao.purchase_order_dao.PurchaseOrder', side_effect=fake_purchase_order):
+            await PurchaseOrderDao.add_purchase_order_dao(db, purchase_order)
+
+        self.assertEqual(created_payload['order_no'], 'PO20260520002')
+        self.assertNotIn('part_no', created_payload)
+        self.assertNotIn('buyer_phone', created_payload)
+        self.assertNotIn('reject_transfer_task_id', created_payload)
+        self.assertNotIn('reject_transfer_status', created_payload)
+        self.assertNotIn('reject_transfer_target_order_id', created_payload)
+        self.assertNotIn('reject_transfer_target_order_no', created_payload)
+        self.assertNotIn('has_open_reject_transfer_task', created_payload)
+
     async def test_get_purchase_order_list_applies_request_id_filter(self):
         query_object = SimpleNamespace(
             order_no=None,

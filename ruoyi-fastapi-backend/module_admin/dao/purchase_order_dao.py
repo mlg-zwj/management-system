@@ -13,7 +13,9 @@ from utils.page_util import PageUtil
 
 class PurchaseOrderDao:
     NON_PERSISTENT_FIELDS = {
+        'part_no',
         'buyer_phone',
+        'exclude_order_ids',
         'detail_list',
         'latest_expected_date',
         'delay_flag',
@@ -27,6 +29,11 @@ class PurchaseOrderDao:
         'pending_arrival_quantity',
         'pending_inbound_quantity',
         'execution_progress_percent',
+        'reject_transfer_task_id',
+        'reject_transfer_status',
+        'reject_transfer_target_order_id',
+        'reject_transfer_target_order_no',
+        'has_open_reject_transfer_task',
     }
     """
     采购订单数据库操作层

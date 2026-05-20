@@ -885,3 +885,18 @@
    - 新增 `2026-05-17-receive-site-supplier-priority-staged-execution-plan.md`，把收货点与供应商优先级的阶段执行方案先写清楚。
    - 补充 `test_receive_site_service.py`、`test_receive_site_models.py`、`test_receive_site_backfill_sql.py`、`test_receive_site_supplier_priority_sql.py`、`test_purchase_group_supplier_candidate_priority_sql.py`，以及相关前后端页面测试，确保这轮优化不是只改排序而已。
 
+# 2026-05-19 工作日志
+1. 继续补强供应商拒单后的转移链路，把“拒单后重新分组、重新落供应商、重新建单”这段正式收口。
+   - 调整 `purchase_reject_transfer_service`、`purchase_decision_service`、`purchase_order_service`、`purchase_workbench_service`，补齐拒单转移后拆单组明细供应商快照、采购申请明细最终供应商确认和重新建单时排除原拒单订单等逻辑。
+   - 同步调整 `purchase_order_dao`、`purchase_order_vo`、`purchase_reject_transfer_vo` 等口径，避免拒单转单后出现重复统计、错误继承或页面状态不一致的问题。
+2. 把收货点和收货供应商从“能维护”推进到“菜单、增改、执行方案都齐”。
+   - 调整 `receive_site_controller`、`supplier_receive_site_priority_controller`、`receive_site_service`、`supplier_receive_site_priority_dao`，补上收货点和收货供应商优先级的编辑能力与时间字段处理。
+   - 新增 `2026-05-19_receive_site_menu.sql`，把收货点和收货供应商菜单正式补进采购菜单树，避免功能落了但页面入口不完整。
+   - 新增 `2026-05-19-receive-site-menu-and-execution-plan.md`，把收货点菜单和后续执行方案一并写清楚，方便继续往下收口。
+3. 同步收紧采购订单页、供应商订单页和采购决策页的操作边界，避免拒单状态下还能走错动作。
+   - 调整 `src/views/purchase/order/index.vue`、`src/views/supplier/order/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue`，按订单状态和供应商确认状态重新约束确认、修改、删除、拒单转移、接单等入口。
+   - 前端顺手优化了收货点页与收货供应商页的查询、编辑和页面结构，并补了 `check-receive-site-config.mjs`、`check-split-workbench-receive-site.mjs` 这类脚本校验。
+4. 配套把后端控制器、DAO 和前端页面测试一起补齐，先把这轮拒单与收货点菜单优化固化下来。
+   - 新增或增强 `test_purchase_reject_transfer_service.py`、`test_purchase_order_dao.py`、`test_receive_site_controller.py`、`test_receive_site_menu_sql.py`、`test_purchase_decision_service.py`、`test_purchase_workbench_service.py` 等后端测试。
+   - 前端补充 `purchase-order-action-visibility.test.mjs`、`supplier-order-page.test.mjs` 以及采购决策页相关测试，重点把按钮可见性、状态边界和拒单后的页面行为回归住。
+

@@ -1,5 +1,7 @@
 from datetime import datetime
+from types import SimpleNamespace
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 
@@ -16,6 +18,8 @@ from module_admin.entity.vo.purchase_reject_transfer_vo import (
     PurchaseRejectTransferTaskModel,
     PurchaseRejectTransferTaskPageQueryModel,
 )
+from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.service.purchase_order_service import PurchaseOrderService
 
 
@@ -32,6 +36,58 @@ class PurchaseRejectTransferService:
         except (TypeError, ValueError):
             return 0.0
 
+    @classmethod
+    async def _rebuild_transfer_group_candidates(
+        cls,
+        db: AsyncSession,
+        *,
+        new_group_id: int,
+        source_group,
+        candidates: list,
+        selected_supplier_id: int,
+        operator_id: int | None,
+    ) -> None:
+        await PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id(db, new_group_id)
+        request_id = int(getattr(source_group, 'request_id', 0) or 0)
+        group_uid = getattr(source_group, 'group_uid', None)
+        biz_type = getattr(source_group, 'biz_type', None)
+        category_name = getattr(source_group, 'category_name', None)
+        for item in candidates:
+            partner_id = getattr(item, 'partner_id', None)
+            if partner_id is None:
+                continue
+            partner_id = int(partner_id)
+            await PurchaseRequestSupplierCandidateDao.add_group_candidate(
+                db,
+                {
+                    'request_id': request_id,
+                    'split_group_id': int(new_group_id),
+                    'group_uid': group_uid,
+                    'biz_type': biz_type,
+                    'category_name': category_name,
+                    'partner_id': partner_id,
+                    'partner_name': getattr(item, 'partner_name', None),
+                    'rank_no': getattr(item, 'rank_no', None),
+                    'match_score': cls._to_float(getattr(item, 'match_score', 0)),
+                    'price_score': cls._to_float(getattr(item, 'price_score', 0)),
+                    'delivery_score': cls._to_float(getattr(item, 'delivery_score', 0)),
+                    'quality_score': cls._to_float(getattr(item, 'quality_score', 0)),
+                    'cooperation_score': cls._to_float(getattr(item, 'cooperation_score', 0)),
+                    'total_score': cls._to_float(getattr(item, 'total_score', 0)),
+                    'price': cls._to_float(getattr(item, 'price', 0)),
+                    'status': 'selected' if partner_id == int(selected_supplier_id) else 'pending',
+                    'source_type': getattr(item, 'source_type', None),
+                    'match_rule_id': getattr(item, 'match_rule_id', None),
+                    'match_reason': getattr(item, 'match_reason', None),
+                    'site_priority_level': getattr(item, 'site_priority_level', None),
+                    'site_priority_type': getattr(item, 'site_priority_type', None),
+                    'ranking_reason': getattr(item, 'ranking_reason', None),
+                    'metadata': getattr(item, 'metadata_json', None),
+                    'created_by': operator_id,
+                    'updated_by': operator_id,
+                },
+            )
+
     @staticmethod
     def _extract_task_id(task) -> int | None:
         if task is None:
@@ -46,6 +102,75 @@ class PurchaseRejectTransferService:
             return int(value)
         except (TypeError, ValueError):
             return None
+
+    @classmethod
+    async def _find_existing_transfer_group(
+        cls,
+        db: AsyncSession,
+        *,
+        source_group_id: int,
+        source_order_id: int,
+        supplier_id: int,
+    ):
+        groups = await PurchaseRequestSplitGroupDao.list_groups_by_source_group_id(db, source_group_id)
+        for group in groups:
+            if int(getattr(group, 'source_order_id', 0) or 0) != int(source_order_id):
+                continue
+            if int(getattr(group, 'supplier_id', 0) or 0) != int(supplier_id):
+                continue
+            return group
+        return None
+
+    @classmethod
+    async def _find_existing_transfer_order(
+        cls,
+        db: AsyncSession,
+        *,
+        request_id: int,
+        supplier_id: int,
+        source_order_id: int,
+        detail_snapshots: list[dict],
+    ):
+        expected_quantities = {
+            int(item['request_detail_id']): cls._to_float(item['transfer_quantity'])
+            for item in detail_snapshots
+            if item.get('request_detail_id') is not None
+        }
+        if not expected_quantities:
+            return None
+
+        rows = await db.execute(
+            select(PurchaseOrder.id, PurchaseOrder.order_no)
+            .where(
+                PurchaseOrder.request_id == int(request_id),
+                PurchaseOrder.partner_id == int(supplier_id),
+                PurchaseOrder.id != int(source_order_id),
+                PurchaseOrder.is_deleted == 0,
+            )
+            .order_by(PurchaseOrder.id.desc())
+        )
+        for row in rows.mappings().all():
+            order_id = int(row['id'])
+            detail_rows = await db.execute(
+                select(
+                    PurchaseOrderDetail.request_detail_id,
+                    PurchaseOrderDetail.quantity,
+                ).where(PurchaseOrderDetail.order_id == order_id)
+            )
+            actual_quantities = {
+                int(detail_row.request_detail_id): cls._to_float(detail_row.quantity)
+                for detail_row in detail_rows.all()
+                if detail_row.request_detail_id is not None
+            }
+            if actual_quantities.keys() != expected_quantities.keys():
+                continue
+            if any(
+                abs(actual_quantities[request_detail_id] - expected_quantity) > 1e-6
+                for request_detail_id, expected_quantity in expected_quantities.items()
+            ):
+                continue
+            return SimpleNamespace(order_id=order_id, order_no=str(row['order_no']))
+        return None
 
     @classmethod
     async def _sync_group_request_detail_supplier_confirmation(
@@ -176,58 +301,160 @@ class PurchaseRejectTransferService:
         if matched_candidate is None:
             raise ValueError('确认供应商必须来自原拆单组候选池')
 
+        task_id = int(task.id)
+        source_group_id = int(task.source_group_id)
+        source_order_id = int(task.source_order_id)
+        source_order_no = getattr(task, 'source_order_no', None)
+        rejected_supplier_id = int(task.rejected_supplier_id) if task.rejected_supplier_id is not None else None
+        rejected_supplier_name = getattr(task, 'rejected_supplier_name', None)
+        reject_reason = getattr(task, 'reject_reason', None)
+        supplier_id = int(payload.supplier_id)
+        supplier_name = getattr(matched_candidate, 'partner_name', None)
+        request_id = int(source_group.request_id)
+        request_no = getattr(source_group, 'request_no', None)
+        group_name = getattr(source_group, 'group_name', None)
+        biz_type = getattr(source_group, 'biz_type', None)
+        category_name = getattr(source_group, 'category_name', None)
+        match_rule_ids = list(getattr(source_group, 'match_rule_ids', None) or [])
+        mold_id = getattr(source_group, 'mold_id', None)
+        mold_no = getattr(source_group, 'mold_no', None)
+        receive_mode = getattr(source_group, 'receive_mode', None) or 'company_warehouse'
+        pricing_mode = getattr(source_group, 'pricing_mode', None)
+        detail_snapshots = [
+            {
+                'id': int(getattr(item, 'id', None)) if getattr(item, 'id', None) is not None else None,
+                'request_detail_id': int(getattr(item, 'request_detail_id', None))
+                if getattr(item, 'request_detail_id', None) is not None
+                else None,
+                'material_no': getattr(item, 'material_no', None),
+                'material_name': getattr(item, 'material_name', None),
+                'specification': getattr(item, 'specification', None),
+                'part_name': getattr(item, 'part_name', None),
+                'transfer_quantity': cls._to_float(getattr(item, 'transfer_quantity', 0)),
+                'unit_price': cls._to_float(getattr(item, 'unit_price', 0)),
+                'total_price': cls._to_float(getattr(item, 'total_price', 0)),
+            }
+            for item in details
+        ]
+
+        existing_group = await cls._find_existing_transfer_group(
+            db,
+            source_group_id=source_group_id,
+            source_order_id=source_order_id,
+            supplier_id=supplier_id,
+        )
+        existing_order = await cls._find_existing_transfer_order(
+            db,
+            request_id=request_id,
+            supplier_id=supplier_id,
+            source_order_id=source_order_id,
+            detail_snapshots=detail_snapshots,
+        )
+        if existing_group and existing_order:
+            new_group_id = int(existing_group.id)
+            new_group_no = str(existing_group.group_no)
+            created_order_details = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(
+                db, int(existing_order.order_id)
+            )
+            created_order_detail_map = {
+                int(item.request_detail_id): int(item.id)
+                for item in created_order_details
+                if getattr(item, 'request_detail_id', None) is not None and getattr(item, 'id', None) is not None
+            }
+            for item in detail_snapshots:
+                if item['id'] is None or item['request_detail_id'] is None:
+                    continue
+                target_detail = await PurchaseRequestSplitGroupDao.get_group_detail_by_request_detail_id(
+                    db, new_group_id, int(item['request_detail_id'])
+                )
+                await PurchaseRejectTransferDao.update_task_detail(
+                    db,
+                    item['id'],
+                    {
+                        'target_group_detail_id': int(target_detail.id) if target_detail is not None else None,
+                        'target_order_detail_id': created_order_detail_map.get(int(item['request_detail_id'])),
+                    },
+                )
+            await PurchaseRequestSplitGroupDao.mark_group_ordered(
+                db,
+                group_id=new_group_id,
+                order_id=int(existing_order.order_id),
+                order_no=existing_order.order_no,
+                operator_id=operator_id,
+            )
+            await PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, source_group_id, supplier_id)
+            await PurchaseRejectTransferDao.update_task(
+                db,
+                task_id,
+                {
+                    'status': 'ordered',
+                    'recommended_supplier_id': supplier_id,
+                    'recommended_supplier_name': supplier_name,
+                    'target_group_id': new_group_id,
+                    'target_group_no': new_group_no,
+                    'target_order_id': int(existing_order.order_id),
+                    'target_order_no': existing_order.order_no,
+                    'handled_by': operator_id,
+                    'handled_by_name': operator_name,
+                    'handled_at': datetime.now(),
+                    'remark': payload.remark,
+                },
+            )
+            await db.commit()
+            return None
+
         group_payload = {
             'group_uid': None,
-            'group_name': getattr(source_group, 'group_name', None),
-            'biz_type': getattr(source_group, 'biz_type', None),
-            'category_name': getattr(source_group, 'category_name', None),
-            'match_rule_ids': getattr(source_group, 'match_rule_ids', None) or [],
+            'group_name': group_name,
+            'biz_type': biz_type,
+            'category_name': category_name,
+            'match_rule_ids': match_rule_ids,
             'split_status': 'grouped',
-            'supplier_id': int(payload.supplier_id),
-            'supplier_name': getattr(matched_candidate, 'partner_name', None),
-            'mold_id': getattr(source_group, 'mold_id', None),
-            'mold_no': getattr(source_group, 'mold_no', None),
-            'receive_mode': getattr(source_group, 'receive_mode', None) or 'company_warehouse',
-            'detail_count': len(details),
-            'total_quantity': round(sum(cls._to_float(getattr(item, 'transfer_quantity', 0)) for item in details), 3),
-            'total_amount': round(sum(cls._to_float(getattr(item, 'total_price', 0)) for item in details), 2),
-            'request_nos': [getattr(source_group, 'request_no', None)] if getattr(source_group, 'request_no', None) else [],
+            'supplier_id': supplier_id,
+            'supplier_name': supplier_name,
+            'mold_id': mold_id,
+            'mold_no': mold_no,
+            'receive_mode': receive_mode,
+            'detail_count': len(detail_snapshots),
+            'total_quantity': round(sum(item['transfer_quantity'] for item in detail_snapshots), 3),
+            'total_amount': round(sum(item['total_price'] for item in detail_snapshots), 2),
+            'request_nos': [request_no] if request_no else [],
             'details': [],
         }
-        for item in details:
+        for item in detail_snapshots:
             group_payload['details'].append(
                 {
-                    'request_detail_id': int(item.request_detail_id),
-                    'remaining_quantity': cls._to_float(getattr(item, 'transfer_quantity', 0)),
-                    'supplier_id': int(payload.supplier_id),
-                    'supplier_name': getattr(matched_candidate, 'partner_name', None),
-                    'receive_mode': getattr(source_group, 'receive_mode', None) or 'company_warehouse',
-                    'material_no': getattr(item, 'material_no', None),
-                    'material_name': getattr(item, 'material_name', None),
-                    'specification': getattr(item, 'specification', None),
-                    'part_name': getattr(item, 'part_name', None),
-                    'unit_price': cls._to_float(getattr(item, 'unit_price', 0)),
-                    'total_price': cls._to_float(getattr(item, 'total_price', 0)),
+                    'request_detail_id': int(item['request_detail_id']),
+                    'remaining_quantity': item['transfer_quantity'],
+                    'supplier_id': supplier_id,
+                    'supplier_name': supplier_name,
+                    'receive_mode': receive_mode,
+                    'material_no': item['material_no'],
+                    'material_name': item['material_name'],
+                    'specification': item['specification'],
+                    'part_name': item['part_name'],
+                    'unit_price': item['unit_price'],
+                    'total_price': item['total_price'],
                     'match_rule_id': None,
                 }
             )
 
         created_group = await PurchaseRequestSplitGroupDao.create_group(
             db,
-            request_id=int(source_group.request_id),
+            request_id=request_id,
             group={
                 **group_payload,
                 'group_status': 'decision_confirmed',
                 'delivery_date': payload.delivery_date,
-                'pricing_mode': getattr(source_group, 'pricing_mode', None),
+                'pricing_mode': pricing_mode,
                 'final_confirmed_price': group_payload['total_amount'],
                 'pricing_remark': cls._clean_text(payload.remark),
-                'source_group_id': int(task.source_group_id),
-                'source_order_id': int(task.source_order_id),
-                'source_order_no': task.source_order_no,
-                'transfer_from_supplier_id': int(task.rejected_supplier_id) if task.rejected_supplier_id is not None else None,
-                'transfer_from_supplier_name': task.rejected_supplier_name,
-                'transfer_reason': task.reject_reason,
+                'source_group_id': source_group_id,
+                'source_order_id': source_order_id,
+                'source_order_no': source_order_no,
+                'transfer_from_supplier_id': rejected_supplier_id,
+                'transfer_from_supplier_name': rejected_supplier_name,
+                'transfer_reason': reject_reason,
             },
             operator_id=operator_id,
         )
@@ -237,28 +464,36 @@ class PurchaseRejectTransferService:
         new_group_id = int(created_group['id'])
         new_group_no = created_group['group_no']
         await db.flush()
+        await cls._rebuild_transfer_group_candidates(
+            db,
+            new_group_id=new_group_id,
+            source_group=source_group,
+            candidates=candidates,
+            selected_supplier_id=supplier_id,
+            operator_id=operator_id,
+        )
         await PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot(
             db,
             group_id=new_group_id,
-            supplier_id=int(payload.supplier_id),
-            supplier_name=getattr(matched_candidate, 'partner_name', None),
+            supplier_id=supplier_id,
+            supplier_name=supplier_name,
         )
         await cls._sync_group_request_detail_supplier_confirmation(
             db,
             group_id=new_group_id,
-            supplier_id=int(payload.supplier_id),
-            supplier_name=getattr(matched_candidate, 'partner_name', None),
+            supplier_id=supplier_id,
+            supplier_name=supplier_name,
             operator_id=operator_id,
         )
-        for item in details:
+        for item in detail_snapshots:
             target_detail = await PurchaseRequestSplitGroupDao.get_group_detail_by_request_detail_id(
-                db, new_group_id, int(item.request_detail_id)
+                db, new_group_id, int(item['request_detail_id'])
             )
-            if target_detail is None or getattr(item, 'id', None) is None:
+            if target_detail is None or item['id'] is None:
                 continue
             await PurchaseRejectTransferDao.update_task_detail(
                 db,
-                int(item.id),
+                item['id'],
                 {
                     'target_group_detail_id': int(target_detail.id),
                 },
@@ -268,28 +503,28 @@ class PurchaseRejectTransferService:
             db,
             [
                 {
-                    'supplier_id': int(payload.supplier_id),
-                    'supplier_name': getattr(matched_candidate, 'partner_name', None),
-                    'mold_id': getattr(source_group, 'mold_id', None),
-                    'mold_no': getattr(source_group, 'mold_no', None),
-                    'receive_mode': getattr(source_group, 'receive_mode', None) or 'company_warehouse',
+                    'supplier_id': supplier_id,
+                    'supplier_name': supplier_name,
+                    'mold_id': mold_id,
+                    'mold_no': mold_no,
+                    'receive_mode': receive_mode,
                     'receive_party_type': 'company',
                     'receive_party_id': None,
                     'receive_party_name': None,
-                    'request_ids': [int(source_group.request_id)],
-                    'request_nos': [getattr(source_group, 'request_no', None)] if getattr(source_group, 'request_no', None) else [],
+                    'request_ids': [request_id],
+                    'request_nos': [request_no] if request_no else [],
                     'request_expected_dates': [payload.delivery_date] if payload.delivery_date else [],
-                    'detail_count': len(details),
+                    'detail_count': len(detail_snapshots),
                     'total_quantity': group_payload['total_quantity'],
                     'total_amount': group_payload['total_amount'],
                     'details': [
                         {
-                            'request_detail_id': int(item.request_detail_id),
-                            'remaining_quantity': cls._to_float(getattr(item, 'transfer_quantity', 0)),
-                            'unit_price': cls._to_float(getattr(item, 'unit_price', 0)),
-                            'total_price': cls._to_float(getattr(item, 'total_price', 0)),
+                            'request_detail_id': int(item['request_detail_id']),
+                            'remaining_quantity': item['transfer_quantity'],
+                            'unit_price': item['unit_price'],
+                            'total_price': item['total_price'],
                         }
-                        for item in details
+                        for item in detail_snapshots
                     ],
                 }
             ],
@@ -297,7 +532,8 @@ class PurchaseRejectTransferService:
             operator_id=operator_id,
             operator_name=operator_name,
             remark=cls._clean_text(payload.remark),
-            exclude_order_ids=[int(task.source_order_id)],
+            exclude_order_ids=[source_order_id],
+            commit=False,
         )
         first_order = create_result.orders[0] if getattr(create_result, 'orders', None) else None
         created_order_detail_map: dict[int, int] = {}
@@ -310,18 +546,18 @@ class PurchaseRejectTransferService:
                 for item in created_order_details
                 if getattr(item, 'request_detail_id', None) is not None and getattr(item, 'id', None) is not None
             }
-            for item in details:
-                if getattr(item, 'id', None) is None or getattr(item, 'request_detail_id', None) is None:
+            for item in detail_snapshots:
+                if item['id'] is None or item['request_detail_id'] is None:
                     continue
                 target_detail = await PurchaseRequestSplitGroupDao.get_group_detail_by_request_detail_id(
-                    db, new_group_id, int(item.request_detail_id)
+                    db, new_group_id, int(item['request_detail_id'])
                 )
                 await PurchaseRejectTransferDao.update_task_detail(
                     db,
-                    int(item.id),
+                    item['id'],
                     {
                         'target_group_detail_id': int(target_detail.id) if target_detail is not None else None,
-                        'target_order_detail_id': created_order_detail_map.get(int(item.request_detail_id)),
+                        'target_order_detail_id': created_order_detail_map.get(int(item['request_detail_id'])),
                     },
                 )
         await PurchaseRequestSplitGroupDao.mark_group_ordered(
@@ -331,14 +567,14 @@ class PurchaseRejectTransferService:
             order_no=getattr(first_order, 'order_no', None) if first_order else None,
             operator_id=operator_id,
         )
-        await PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, int(task.source_group_id), int(payload.supplier_id))
+        await PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, source_group_id, supplier_id)
         await PurchaseRejectTransferDao.update_task(
             db,
-            int(task.id),
+            task_id,
             {
                 'status': 'ordered',
-                'recommended_supplier_id': int(payload.supplier_id),
-                'recommended_supplier_name': getattr(matched_candidate, 'partner_name', None),
+                'recommended_supplier_id': supplier_id,
+                'recommended_supplier_name': supplier_name,
                 'target_group_id': new_group_id,
                 'target_group_no': new_group_no,
                 'target_order_id': int(first_order.order_id) if first_order else None,

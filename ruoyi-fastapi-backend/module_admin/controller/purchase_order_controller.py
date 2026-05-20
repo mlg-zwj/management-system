@@ -192,22 +192,3 @@ async def query_detail_purchase_order(
     logger.info('Get purchase order detail successfully')
     purchase_order_model = PurchaseOrderModel.model_validate(purchase_order) if purchase_order else None
     return ResponseUtil.success(data=purchase_order_model)
-
-
-@purchase_order_controller.put(
-    '/{purchase_order_id}/confirm',
-    summary='Confirm purchase order',
-    description='Confirm a purchase order in pending status',
-    response_model=ResponseBaseModel,
-    dependencies=[UserInterfaceAuthDependency('purchase:order:edit')],
-)
-@Log(title='Purchase Order', business_type=BusinessType.UPDATE)
-async def confirm_purchase_order(
-    request: Request,
-    purchase_order_id: Annotated[int, Path(description='Purchase order ID')],
-    query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
-) -> Response:
-    await PurchaseOrderService.confirm_purchase_order_services(query_db, purchase_order_id, current_user.user.user_id)
-    logger.info('Confirmed purchase order successfully')
-    return ResponseUtil.success(msg='确认成功')

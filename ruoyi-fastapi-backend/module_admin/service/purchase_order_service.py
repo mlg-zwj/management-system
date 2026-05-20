@@ -21,6 +21,7 @@ from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_reject_transfer_do import PurchaseRejectTransferTask
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
@@ -44,6 +45,15 @@ from module_admin.service.unified_procurement_flow_service import UnifiedProcure
 class PurchaseOrderService:
     """Purchase order service."""
 
+    OPEN_REJECT_TRANSFER_STATUSES = {'pending_transfer', 'manual_required'}
+
+    @staticmethod
+    def _row_value(row: dict, *keys: str, default=None):
+        for key in keys:
+            if key in row and row.get(key) is not None:
+                return row.get(key)
+        return default
+
     @staticmethod
     def _to_float(value) -> float:
         try:
@@ -58,7 +68,8 @@ class PurchaseOrderService:
         arrival_confirmed_quantity = cls._to_float(metrics.get('arrival_confirmed_quantity'))
         inbound_quantity = cls._to_float(metrics.get('inbound_quantity'))
 
-        order_status = int(row.get('status') or 0)
+        order_status = int(cls._row_value(row, 'status', default=0) or 0)
+        supplier_confirm_status = int(cls._row_value(row, 'supplier_confirm_status', 'supplierConfirmStatus', default=0) or 0)
         if order_status == 4:
             current_stage_code = 'cancelled'
             current_stage_label = '已取消'
@@ -71,7 +82,7 @@ class PurchaseOrderService:
         elif delivery_quantity > 0:
             current_stage_code = 'shipping_logistics'
             current_stage_label = UnifiedProcurementFlowService.stage_label(current_stage_code)
-        elif order_status >= 1:
+        elif supplier_confirm_status == 1 and order_status >= 1:
             current_stage_code = 'follow_up'
             current_stage_label = UnifiedProcurementFlowService.stage_label(current_stage_code)
         else:
@@ -96,6 +107,28 @@ class PurchaseOrderService:
             'pendingArrivalQuantity': pending_arrival_quantity,
             'pendingInboundQuantity': pending_inbound_quantity,
             'executionProgressPercent': execution_progress_percent,
+        }
+
+    @classmethod
+    def _build_reject_transfer_fields(cls, row: dict, task: dict | None) -> dict:
+        supplier_confirm_status = int(cls._row_value(row, 'supplier_confirm_status', 'supplierConfirmStatus', default=0) or 0)
+        if supplier_confirm_status != 2 or not task:
+            return {
+                'rejectTransferTaskId': None,
+                'rejectTransferStatus': None,
+                'rejectTransferTargetOrderId': None,
+                'rejectTransferTargetOrderNo': None,
+                'hasOpenRejectTransferTask': False,
+            }
+
+        task_status = task.get('status')
+        target_order_id = task.get('target_order_id')
+        return {
+            'rejectTransferTaskId': task.get('task_id'),
+            'rejectTransferStatus': task_status,
+            'rejectTransferTargetOrderId': target_order_id,
+            'rejectTransferTargetOrderNo': task.get('target_order_no'),
+            'hasOpenRejectTransferTask': task_status in cls.OPEN_REJECT_TRANSFER_STATUSES and target_order_id is None,
         }
 
     @staticmethod
@@ -517,12 +550,45 @@ class PurchaseOrderService:
     async def _enrich_order_execution_rows(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
         order_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
         snapshot_map = await cls._load_order_execution_snapshot_map(db, order_ids)
+        reject_transfer_task_map = await cls._load_reject_transfer_task_map(db, order_ids)
         enriched_rows: list[dict] = []
         for row in rows:
             order_id = int(row.get('id') or 0)
             execution_fields = cls._build_order_execution_fields(row, snapshot_map.get(order_id, {}))
-            enriched_rows.append({**row, **execution_fields})
+            reject_transfer_fields = cls._build_reject_transfer_fields(row, reject_transfer_task_map.get(order_id))
+            enriched_rows.append({**row, **execution_fields, **reject_transfer_fields})
         return enriched_rows
+
+    @classmethod
+    async def _load_reject_transfer_task_map(cls, db: AsyncSession, order_ids: list[int]) -> dict[int, dict]:
+        normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
+        if not normalized_order_ids:
+            return {}
+
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseRejectTransferTask.source_order_id.label('source_order_id'),
+                    PurchaseRejectTransferTask.id.label('task_id'),
+                    PurchaseRejectTransferTask.status.label('status'),
+                    PurchaseRejectTransferTask.target_order_id.label('target_order_id'),
+                    PurchaseRejectTransferTask.target_order_no.label('target_order_no'),
+                    PurchaseRejectTransferTask.handled_at.label('handled_at'),
+                )
+                .where(
+                    PurchaseRejectTransferTask.source_order_id.in_(normalized_order_ids),
+                    PurchaseRejectTransferTask.is_deleted == 0,
+                )
+                .order_by(PurchaseRejectTransferTask.id.desc())
+            )
+        ).mappings().all()
+
+        task_map: dict[int, dict] = {}
+        for row in rows:
+            source_order_id = int(row.get('source_order_id') or 0)
+            if source_order_id and source_order_id not in task_map:
+                task_map[source_order_id] = dict(row)
+        return task_map
 
     @staticmethod
     def _apply_material_snapshot(detail, material) -> None:
@@ -1206,6 +1272,7 @@ class PurchaseOrderService:
         operator_name: str | None = None,
         remark: str | None = None,
         exclude_order_ids: list[int] | None = None,
+        commit: bool = True,
     ) -> PurchaseOrderBatchCreateResultModel:
         created_orders: list[PurchaseOrderBatchCreateItemModel] = []
         now = datetime.now()
@@ -1264,9 +1331,11 @@ class PurchaseOrderService:
                         total_amount=float(group.get('total_amount') or 0),
                     )
                 )
-            await db.commit()
+            if commit:
+                await db.commit()
         except Exception:
-            await db.rollback()
+            if commit:
+                await db.rollback()
             raise
 
         return PurchaseOrderBatchCreateResultModel(
@@ -1372,41 +1441,6 @@ class PurchaseOrderService:
 
         await PurchaseRequestDetailService.sync_tracking_for_request_details(db, synced_request_detail_ids)
         await cls._sync_bom_purchase_state(db, synced_bom_ids)
-        await db.commit()
-
-    @classmethod
-    async def confirm_purchase_order_services(
-        cls, db: AsyncSession, purchase_order_id: int, updated_by: int | None = None
-    ) -> None:
-        purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, purchase_order_id)
-        if not purchase_order:
-            raise ValueError('采购订单不存在')
-        current_status = int(purchase_order.get('status') or 0)
-        if current_status != 0:
-            raise ValueError('只有待确认状态的采购订单才能确认')
-
-        detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order_id)
-        for detail in detail_list:
-            if detail.material_id is None:
-                continue
-            if detail.material_no and detail.material_name and detail.specification and detail.unit:
-                continue
-            material = await MaterialDao.get_by_id(db, int(detail.material_id))
-            cls._apply_material_snapshot(detail, material)
-            detail.updated_at = datetime.now()
-
-        update_dict = {
-            'id': purchase_order_id,
-            'status': 1,
-            'supplier_confirm_status': 0,
-            'updated_at': datetime.now(),
-        }
-        if purchase_order.get('order_date') is None:
-            update_dict['order_date'] = datetime.now()
-        if updated_by is not None:
-            update_dict['updated_by'] = updated_by
-
-        await PurchaseOrderDao.edit_purchase_order_dao(db, update_dict)
         await db.commit()
 
     @classmethod

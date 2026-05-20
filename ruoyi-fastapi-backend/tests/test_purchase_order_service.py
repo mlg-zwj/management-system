@@ -55,8 +55,87 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
         self.assertEqual(result['currentStageCode'], 'finish_inbound')
         self.assertEqual(result['executionProgressPercent'], 100)
 
+    def test_build_order_execution_fields_waits_for_supplier_acceptance_before_follow_up(self):
+        row = {'status': 1, 'supplier_confirm_status': 0, 'receive_mode': 'company_warehouse'}
+        metrics = {'ordered_quantity': 10, 'delivery_quantity': 0, 'arrival_confirmed_quantity': 0, 'inbound_quantity': 0}
+
+        result = PurchaseOrderService._build_order_execution_fields(row, metrics)
+
+        self.assertEqual(result['currentStageCode'], 'place_order')
+
+    def test_build_reject_transfer_fields_marks_only_open_tasks_actionable(self):
+        pending = PurchaseOrderService._build_reject_transfer_fields(
+            {'id': 55, 'supplier_confirm_status': 2},
+            {'status': 'pending_transfer', 'task_id': 1},
+        )
+        ordered = PurchaseOrderService._build_reject_transfer_fields(
+            {'id': 55, 'supplier_confirm_status': 2},
+            {'status': 'ordered', 'task_id': 1, 'target_order_id': 56, 'target_order_no': 'PO202605200001'},
+        )
+
+        self.assertTrue(pending['hasOpenRejectTransferTask'])
+        self.assertFalse(ordered['hasOpenRejectTransferTask'])
+        self.assertEqual(ordered['rejectTransferTargetOrderNo'], 'PO202605200001')
+
+    def test_build_reject_transfer_fields_accepts_camel_case_rows(self):
+        pending = PurchaseOrderService._build_reject_transfer_fields(
+            {'id': 57, 'supplierConfirmStatus': 2},
+            {'status': 'pending_transfer', 'task_id': 2},
+        )
+
+        self.assertEqual(pending['rejectTransferTaskId'], 2)
+        self.assertTrue(pending['hasOpenRejectTransferTask'])
+
+    def test_build_order_execution_fields_accepts_camel_case_rows(self):
+        row = {'status': 1, 'supplierConfirmStatus': 1, 'receiveMode': 'company_warehouse'}
+        metrics = {'ordered_quantity': 10, 'delivery_quantity': 0, 'arrival_confirmed_quantity': 0, 'inbound_quantity': 0}
+
+        result = PurchaseOrderService._build_order_execution_fields(row, metrics)
+
+        self.assertEqual(result['currentStageCode'], 'follow_up')
+
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_create_purchase_orders_from_workbench_groups_can_defer_commit_to_outer_transaction(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = {
+            'supplier_id': 99,
+            'supplier_name': 'B',
+            'mold_id': 33,
+            'mold_no': 'M-33',
+            'receive_mode': 'company_warehouse',
+            'request_ids': [18],
+            'request_nos': ['PR-18'],
+            'request_expected_dates': [],
+            'detail_count': 1,
+            'total_quantity': 3,
+            'total_amount': 30,
+            'details': [
+                {
+                    'request_detail_id': 5001,
+                    'remaining_quantity': 3,
+                    'unit_price': 10,
+                    'total_price': 30,
+                }
+            ],
+        }
+
+        with patch(
+            'module_admin.service.purchase_order_service.PurchaseOrderService._create_purchase_order_core',
+            AsyncMock(return_value=SimpleNamespace(id=500, order_no='PO-500')),
+        ):
+            result = await PurchaseOrderService.create_purchase_orders_from_workbench_groups_services(
+                db,
+                [group],
+                operator_id=7,
+                operator_name='tester',
+                commit=False,
+            )
+
+        self.assertEqual(result.order_count, 1)
+        db.commit.assert_not_awaited()
+        db.rollback.assert_not_awaited()
+
     async def test_prepare_order_details_excludes_source_order_quantity(self):
         purchase_order = PurchaseOrderModel(
             request_id=70,
