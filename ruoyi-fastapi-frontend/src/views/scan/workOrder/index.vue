@@ -10,8 +10,7 @@
         <div class="scan-actions">
           <el-tag effect="dark" :type="statusTag">{{ workOrder.statusLabel || '--' }}</el-tag>
           <el-button-group>
-            <el-button size="small" type="primary" :disabled="!canStartWorkOrder" @click="openWorkReportDialog(1)">开工</el-button>
-            <el-button size="small" type="success" :disabled="!canFinishWorkOrder" @click="openWorkReportDialog(3)">完工</el-button>
+            <el-button size="small" type="primary" :disabled="!canReportWorkOrder" @click="openWorkReportDialog()">工单报工</el-button>
             <el-button size="small" @click="openProcedureWorkReport">工序报工</el-button>
           </el-button-group>
         </div>
@@ -40,7 +39,7 @@
           <el-table :data="operationRows" size="small" border>
             <el-table-column label="序号" prop="index" width="64" align="center" />
             <el-table-column label="工序编号" prop="operationNo" width="110" align="center" />
-            <el-table-column label="工序名称" prop="operationName" min-width="120" align="center" />
+            <el-table-column label="报工对象" prop="operationName" min-width="120" align="center" />
             <el-table-column label="面名称" prop="faceName" min-width="96" align="center" />
             <el-table-column label="加工时间" width="96" align="center">
               <template #default="scope">{{ formatNumber(scope.row.planHours) }}</template>
@@ -102,48 +101,219 @@
       </section>
 
       <section class="scan-section">
-        <div class="section-title">排产与现场记录</div>
-        <el-descriptions :column="3" border size="small" class="basic-descriptions">
-          <el-descriptions-item label="排产单号">{{ scheduleInfo.scheduleNo || workOrder.scheduleNo || '待排产' }}</el-descriptions-item>
-          <el-descriptions-item label="设备">{{ scheduleInfo.equipmentName || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="人员">{{ scheduleInfo.workerName || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="计划开始">{{ formatDateTime(scheduleInfo.plannedStartTime || workOrder.planStartTime) }}</el-descriptions-item>
-          <el-descriptions-item label="计划结束">{{ formatDateTime(scheduleInfo.plannedEndTime || workOrder.planEndTime) }}</el-descriptions-item>
-          <el-descriptions-item label="要求完成">{{ formatDateTime(workOrder.requiredEndTime) }}</el-descriptions-item>
-        </el-descriptions>
+        <div class="section-title">生产记录</div>
         <div v-if="scheduleRecordRows.length" class="schedule-record-table">
           <el-table :data="scheduleRecordRows" size="small" border>
-            <el-table-column label="序号" prop="index" width="64" align="center" />
-            <el-table-column label="加工工序" prop="operationName" min-width="120" align="center" />
-            <el-table-column label="设备" prop="equipmentName" min-width="120" align="center" />
-            <el-table-column label="人员" prop="operatorName" min-width="100" align="center" />
-            <el-table-column label="实际工时" prop="actualHours" width="96" align="center" />
+            <el-table-column label="报工时间" min-width="132" align="center">
+              <template #default="scope">{{ formatDateTime(scope.row.reportTime) }}</template>
+            </el-table-column>
+            <el-table-column label="报工类型" min-width="86" align="center">
+              <template #default="scope">{{ scope.row.reportTypeLabel || scope.row.reportType || '--' }}</template>
+            </el-table-column>
+            <el-table-column label="工序名称" prop="operationName" min-width="120" align="center" />
+            <el-table-column label="面别" min-width="96" align="center">
+              <template #default="scope">{{ scope.row.faceDetail || '--' }}</template>
+            </el-table-column>
+            <el-table-column label="使用设备" prop="equipmentName" min-width="120" align="center" />
+            <el-table-column label="操作者" prop="operatorName" min-width="100" align="center" />
+            <el-table-column label="实际工时" width="96" align="center">
+              <template #default="scope">{{ formatNumber(scope.row.actualHours) }}</template>
+            </el-table-column>
+            <el-table-column label="完成数量" width="96" align="center">
+              <template #default="scope">{{ formatNumber(scope.row.actualQuantity) }}</template>
+            </el-table-column>
+            <el-table-column label="合格" width="82" align="center">
+              <template #default="scope">{{ formatNumber(scope.row.qualifiedQuantity) }}</template>
+            </el-table-column>
             <el-table-column label="备注" prop="scheduleRemark" min-width="140" align="center" />
           </el-table>
         </div>
+        <el-empty v-else description="暂无现场报工记录" :image-size="72" />
       </section>
     </main>
 
     <el-empty v-else-if="!loading" description="未找到工单扫码数据" />
 
-    <el-dialog v-model="reportOpen" :title="reportTitle" width="420px" append-to-body>
-      <el-form :model="reportForm" label-width="90px">
+    <el-dialog v-model="reportOpen" title="工单执行" width="560px" append-to-body>
+      <el-form ref="reportRef" :model="reportForm" :rules="reportRules" label-width="110px">
         <el-form-item label="工单号">
-          <el-input :model-value="workOrder.orderNo || '--'" disabled />
+          <el-input v-model="reportForm.orderNo" disabled />
         </el-form-item>
-        <el-form-item label="本次数量" v-if="reportForm.reportType === 3">
-          <el-input-number v-model="reportForm.reportQuantity" :min="0" :precision="3" controls-position="right" style="width: 100%" />
+        <el-form-item label="模具编号">
+          <el-input v-model="reportForm.moldNo" disabled />
         </el-form-item>
-        <el-form-item label="工时">
-          <el-input-number v-model="reportForm.workHours" :min="0" :precision="2" controls-position="right" style="width: 100%" />
+        <el-form-item label="零件编号">
+          <el-input v-model="reportForm.partNo" disabled />
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="reportForm.remark" type="textarea" :rows="3" />
+        <el-form-item label="零件名称">
+          <el-input v-model="reportForm.partName" disabled />
+        </el-form-item>
+        <el-form-item label="工艺名称">
+          <el-input v-model="reportForm.processName" disabled />
+        </el-form-item>
+        <el-form-item label="计划数量">
+          <el-input v-model="reportForm.planQuantity" disabled />
+        </el-form-item>
+        <el-form-item label="已完工数量">
+          <el-input v-model="reportForm.completedQuantity" disabled />
+        </el-form-item>
+        <el-form-item label="待完工数量">
+          <el-input v-model="reportForm.remainingQuantity" disabled />
+        </el-form-item>
+        <el-form-item label="待质检数量" v-if="Number(reportForm.currentStatus) === 5">
+          <el-input v-model="reportForm.pendingInspectionQuantity" disabled />
+        </el-form-item>
+        <el-form-item label="执行类型" prop="reportType">
+          <el-radio-group v-model="reportForm.reportType" @change="applyReportQuantityDefaults">
+            <el-radio :label="1" :disabled="isReportTypeDisabled(1)">开工</el-radio>
+            <el-radio :label="3" :disabled="isReportTypeDisabled(3)">完工</el-radio>
+            <el-radio :label="4" :disabled="isReportTypeDisabled(4)">关闭</el-radio>
+            <el-radio :label="5" :disabled="isReportTypeDisabled(5)">质检</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="完工数量" prop="reportQuantity" v-if="reportForm.reportType === 3">
+          <el-input-number v-model="reportForm.reportQuantity" :min="0" :max="reportForm.remainingQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="质检数量" prop="reportQuantity" v-if="reportForm.reportType === 5">
+          <el-input-number v-model="reportForm.reportQuantity" :min="0" :max="reportForm.pendingInspectionQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="合格数量" prop="qualifiedQuantity" v-if="reportForm.reportType === 5">
+          <el-input-number v-model="reportForm.qualifiedQuantity" :min="0" :max="reportForm.reportQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="不合格数量" prop="unqualifiedQuantity" v-if="reportForm.reportType === 5">
+          <el-input-number v-model="reportForm.unqualifiedQuantity" :min="0" :max="reportForm.reportQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="备注" prop="remark">
+          <el-input v-model="reportForm.remark" type="textarea" :rows="2" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="reportOpen = false">取消</el-button>
         <el-button type="primary" :loading="reportSubmitting" @click="submitWorkReport">确定</el-button>
+        <el-button @click="reportOpen = false">取消</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="procedureOpen" title="工序报工" width="620px" append-to-body>
+      <el-form ref="procedureRef" :model="procedureForm" :rules="procedureRules" label-width="110px" v-loading="procedureLoading">
+        <el-form-item label="工单号">
+          <el-input :model-value="workOrder.orderNo || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="工序" prop="processName">
+          <el-select
+            v-model="procedureForm.processName"
+            placeholder="请选择工序"
+            filterable
+            style="width: 100%"
+            @change="handleProcedureProcessChange"
+          >
+            <el-option
+              v-for="item in procedureProcessOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="项目编号">
+          <el-input :model-value="selectedProcedure.projectCode || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="模具编号">
+          <el-input :model-value="selectedProcedure.moldCode || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="零件编号">
+          <el-input :model-value="selectedProcedure.partCode || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="面别明细">
+          <el-select
+            v-model="procedureForm.faceDetail"
+            placeholder="请选择面别"
+            filterable
+            clearable
+            style="width: 100%"
+            @change="handleProcedureFaceChange"
+          >
+            <el-option
+              v-for="item in procedureFaceOptions"
+              :key="item.value || '__empty_face__'"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="设备">
+          <el-select
+            v-model="procedureForm.resource"
+            placeholder="请选择设备"
+            filterable
+            clearable
+            style="width: 100%"
+            @change="handleProcedureResourceChange"
+          >
+            <el-option
+              v-for="item in procedureResourceOptions"
+              :key="item.value || '__empty_resource__'"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="对应人员">
+          <el-select
+            v-model="procedureForm.operator"
+            placeholder="请选择人员"
+            filterable
+            clearable
+            style="width: 100%"
+            @change="handleProcedureOperatorChange"
+          >
+            <el-option
+              v-for="item in procedureOperatorOptions"
+              :key="item.value || '__empty_operator__'"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="计划开始">
+          <el-input v-model="procedureForm.startTimeText" disabled />
+        </el-form-item>
+        <el-form-item label="计划结束">
+          <el-input v-model="procedureForm.endTimeText" disabled />
+        </el-form-item>
+        <el-form-item label="执行类型" prop="action">
+          <el-radio-group v-model="procedureForm.action" @change="applyProcedureQuantityDefaults">
+            <el-radio
+              v-for="item in procedureActionOptions"
+              :key="item.value"
+              :label="item.value"
+              :disabled="!canProcedureAction(currentProcedureRow, item.value)"
+            >
+              {{ item.label }}
+            </el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="计划数" v-if="procedureForm.action === 'complete'">
+          <el-input v-model="procedureForm.planQuantity" disabled />
+        </el-form-item>
+        <el-form-item label="实际完成量" prop="actualQuantity" v-if="procedureForm.action === 'complete'">
+          <el-input-number v-model="procedureForm.actualQuantity" :min="0" :max="procedureForm.planQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="合格" prop="qualifiedQuantity" v-if="procedureForm.action === 'complete'">
+          <el-input-number v-model="procedureForm.qualifiedQuantity" :min="0" :max="procedureForm.actualQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="返修" prop="reworkQuantity" v-if="procedureForm.action === 'complete'">
+          <el-input-number v-model="procedureForm.reworkQuantity" :min="0" :max="procedureForm.actualQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="报废" prop="scrapQuantity" v-if="procedureForm.action === 'complete'">
+          <el-input-number v-model="procedureForm.scrapQuantity" :min="0" :max="procedureForm.actualQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="procedureForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button type="primary" :loading="procedureSubmitting" @click="submitProcedureReport">确定</el-button>
+        <el-button @click="procedureOpen = false">取消</el-button>
       </template>
     </el-dialog>
 
@@ -182,21 +352,32 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import VueOfficeExcel from '@vue-office/excel'
 import '@vue-office/excel/lib/index.css'
 import { parseTime } from '@/utils/ruoyi'
 import { getScanWorkOrderDetail, previewScanWorkOrderNcAttachment } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
+import {
+  listDashboardOrders,
+  outsourceDashboardOrder,
+  runDashboardOrderAction
+} from '@/api/production/procedureWorkReport'
 
 const route = useRoute()
-const router = useRouter()
 const loading = ref(false)
 const loaded = ref(false)
 const scanData = ref({})
 const reportOpen = ref(false)
 const reportSubmitting = ref(false)
+const reportRef = ref(null)
+const procedureOpen = ref(false)
+const procedureLoading = ref(false)
+const procedureSubmitting = ref(false)
+const procedureRef = ref(null)
+const procedureRows = ref([])
+const procedureRowsWorkOrderNo = ref('')
 const previewOpen = ref(false)
 const previewTitle = ref('')
 const previewSrc = ref('')
@@ -208,11 +389,74 @@ const previewCurrentAttachment = ref(null)
 let previewObjectUrl = ''
 
 const reportForm = reactive({
+  orderId: undefined,
+  orderNo: '',
+  moldNo: '',
+  partNo: '',
+  partName: '',
+  processName: '',
+  planQuantity: 0,
+  completedQuantity: 0,
+  qualifiedQuantityDone: 0,
+  unqualifiedQuantityDone: 0,
+  remainingQuantity: 0,
+  pendingInspectionQuantity: 0,
+  currentStatus: undefined,
   reportType: 1,
   reportQuantity: 0,
+  qualifiedQuantity: 0,
+  unqualifiedQuantity: 0,
   workHours: undefined,
   remark: '',
 })
+
+const reportRules = {
+  reportType: [{ required: true, message: '执行类型不能为空', trigger: 'change' }],
+  reportQuantity: [{ validator: validateReportQuantity, trigger: ['blur', 'change'] }],
+  qualifiedQuantity: [{ validator: validateQualityQuantity, trigger: ['blur', 'change'] }],
+  unqualifiedQuantity: [{ validator: validateQualityQuantity, trigger: ['blur', 'change'] }],
+}
+
+const procedureForm = reactive({
+  reference: '',
+  processName: '',
+  action: 'start',
+  faceDetail: '',
+  resource: '',
+  operator: '',
+  startTimeText: '',
+  endTimeText: '',
+  planQuantity: 0,
+  actualQuantity: 0,
+  qualifiedQuantity: 0,
+  reworkQuantity: 0,
+  scrapQuantity: 0,
+  remark: '',
+})
+
+const procedureRules = {
+  reference: [{ required: true, message: '请选择工序', trigger: 'change' }],
+  processName: [{ required: true, message: '请选择工序', trigger: 'change' }],
+  action: [{ required: true, message: '请选择执行类型', trigger: 'change' }],
+  actualQuantity: [{ validator: validateProcedureQuantity, trigger: ['blur', 'change'] }],
+  qualifiedQuantity: [{ validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] }],
+  reworkQuantity: [{ validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] }],
+  scrapQuantity: [{ validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] }],
+}
+
+const procedureActionOptions = [
+  { label: '开始', value: 'start' },
+  { label: '派回', value: 'sendback' },
+  { label: '完成', value: 'complete' },
+  { label: '取消', value: 'cancel' },
+  { label: '暂停', value: 'pause' },
+  { label: '委外', value: 'outsource' },
+]
+
+const procedureActionLabelMap = procedureActionOptions.reduce((result, item) => {
+  result[item.value] = item.label
+  return result
+}, {})
 
 const workOrder = computed(() => scanData.value.workOrder || {})
 const operationRows = computed(() => Array.isArray(scanData.value.operationRows) ? scanData.value.operationRows : [])
@@ -220,6 +464,50 @@ const materialRows = computed(() => Array.isArray(scanData.value.materialRows) ?
 const ncAttachments = computed(() => Array.isArray(scanData.value.ncAttachments) ? scanData.value.ncAttachments : [])
 const scheduleInfo = computed(() => scanData.value.scheduleInfo || {})
 const scheduleRecordRows = computed(() => Array.isArray(scanData.value.scheduleRecordRows) ? scanData.value.scheduleRecordRows : [])
+const routeOperationNames = computed(() => {
+  return distinctProcedureOptions(
+    operationRows.value
+      .map((item) => normalizeProcedureText(item.operationName))
+      .filter(Boolean)
+  )
+})
+const procedureProcessOptions = computed(() => {
+  const routeNames = routeOperationNames.value
+  const rowNames = distinctProcedureOptions(procedureRows.value.map((item) => item.processName).filter(Boolean))
+  return [...routeNames, ...rowNames.filter((item) => !routeNames.includes(item))]
+    .filter((item) => procedureRows.value.some((row) => row.processName === item))
+    .map((item) => ({ label: item, value: item }))
+})
+const procedureFaceOptions = computed(() => {
+  return distinctProcedureOptions(procedureRowsForProcess.value.map((item) => item.faceDetail))
+    .map((item) => ({ label: item || '无面别', value: item }))
+})
+const procedureResourceOptions = computed(() => {
+  return distinctProcedureOptions(procedureRowsForFace.value.map((item) => item.scheduledResource))
+    .map((item) => ({ label: item || '未指定设备', value: item }))
+})
+const procedureOperatorOptions = computed(() => {
+  return distinctProcedureOptions(procedureRowsForResource.value.map((item) => item.operator))
+    .map((item) => ({ label: item || '未指定人员', value: item }))
+})
+const procedureRowsForProcess = computed(() => {
+  return procedureRows.value.filter((item) => item.processName === procedureForm.processName)
+})
+const procedureRowsForFace = computed(() => {
+  return procedureRowsForProcess.value.filter((item) => item.faceDetail === procedureForm.faceDetail)
+})
+const procedureRowsForResource = computed(() => {
+  return procedureRowsForFace.value.filter((item) => item.scheduledResource === procedureForm.resource)
+})
+const selectedProcedure = computed(() => {
+  return procedureRows.value.find((item) => item.reference === procedureForm.reference) || findProcedureBySelection() || {}
+})
+const currentProcedureRow = computed(() => ({
+  ...selectedProcedure.value,
+  faceDetail: procedureForm.faceDetail,
+  scheduledResource: procedureForm.resource,
+  operator: procedureForm.operator,
+}))
 
 const statusTag = computed(() => {
   const text = String(workOrder.value.statusLabel || '')
@@ -229,17 +517,10 @@ const statusTag = computed(() => {
   return 'primary'
 })
 
-const canStartWorkOrder = computed(() => {
+const canReportWorkOrder = computed(() => {
   const status = Number(workOrder.value.status)
-  return status === 0 || String(workOrder.value.statusLabel || '').includes('待开工')
+  return [0, 1, 5].includes(status)
 })
-
-const canFinishWorkOrder = computed(() => {
-  const status = Number(workOrder.value.status)
-  return status === 1 || String(workOrder.value.statusLabel || '').includes('进行中')
-})
-
-const reportTitle = computed(() => reportForm.reportType === 1 ? '工单开工' : '工单完工')
 
 onMounted(loadScanDetail)
 onBeforeUnmount(revokePreviewUrl)
@@ -261,11 +542,27 @@ async function loadScanDetail() {
 }
 
 function openWorkReportDialog(reportType) {
-  reportForm.reportType = reportType
-  reportForm.reportQuantity = reportType === 3 ? remainingQuantity() : 0
-  reportForm.workHours = undefined
-  reportForm.remark = ''
+  const status = Number(workOrder.value.status)
+  if (![0, 1, 5].includes(status)) {
+    ElMessage.warning('只有待开工、进行中或待质检的工单可以执行')
+    return
+  }
+  fillReportForm()
+  reportForm.reportType = reportType || defaultReportTypeByStatus(status)
+  if (isReportTypeDisabled(reportForm.reportType)) {
+    ElMessage.warning(disabledReportTypeMessage(reportForm.reportType))
+    return
+  }
+  applyReportQuantityDefaults()
+  reportRef.value?.clearValidate?.()
   reportOpen.value = true
+}
+
+function defaultReportTypeByStatus(status) {
+  if (Number(status) === 0) return 1
+  if (Number(status) === 1) return 3
+  if (Number(status) === 5) return 5
+  return 1
 }
 
 async function submitWorkReport() {
@@ -273,16 +570,22 @@ async function submitWorkReport() {
     ElMessage.warning('未获取到工单ID')
     return
   }
+  const valid = await reportRef.value?.validate?.().catch(() => false)
+  if (!valid) {
+    return
+  }
   reportSubmitting.value = true
   try {
     await addWorkReport({
-      orderId: workOrder.value.id,
+      orderId: reportForm.orderId,
       reportType: reportForm.reportType,
-      reportQuantity: reportForm.reportType === 3 ? reportForm.reportQuantity : 0,
+      reportQuantity: [3, 5].includes(Number(reportForm.reportType)) ? reportForm.reportQuantity : 0,
+      qualifiedQuantity: Number(reportForm.reportType) === 5 ? reportForm.qualifiedQuantity : 0,
+      unqualifiedQuantity: Number(reportForm.reportType) === 5 ? reportForm.unqualifiedQuantity : 0,
       workHours: reportForm.workHours,
       remark: reportForm.remark,
     })
-    ElMessage.success(reportForm.reportType === 1 ? '开工成功' : '完工成功')
+    ElMessage.success('执行成功')
     reportOpen.value = false
     await loadScanDetail()
   } finally {
@@ -290,22 +593,527 @@ async function submitWorkReport() {
   }
 }
 
-function openProcedureWorkReport() {
-  router.push({
-    path: '/production/procedureWorkReport/index',
-    query: {
-      orderNo: workOrder.value.orderNo,
-      workOrderId: workOrder.value.id,
-    },
+function fillReportForm() {
+  const row = workOrder.value || {}
+  reportForm.orderId = row.id
+  reportForm.orderNo = row.orderNo || ''
+  reportForm.moldNo = row.moldNo || ''
+  reportForm.partNo = row.partNo || ''
+  reportForm.partName = row.partName || ''
+  reportForm.processName = row.processName || ''
+  reportForm.planQuantity = Number(row.planQuantity || 0)
+  reportForm.completedQuantity = Number(row.completedQuantity || 0)
+  reportForm.qualifiedQuantityDone = Number(row.qualifiedQuantity || 0)
+  reportForm.unqualifiedQuantityDone = Number(row.unqualifiedQuantity || 0)
+  reportForm.remainingQuantity = Math.max(reportForm.planQuantity - reportForm.completedQuantity, 0)
+  reportForm.pendingInspectionQuantity = Math.max(
+    reportForm.completedQuantity - reportForm.qualifiedQuantityDone - reportForm.unqualifiedQuantityDone,
+    0
+  )
+  reportForm.currentStatus = Number(row.status)
+  reportForm.reportQuantity = 0
+  reportForm.qualifiedQuantity = 0
+  reportForm.unqualifiedQuantity = 0
+  reportForm.workHours = undefined
+  reportForm.remark = ''
+}
+
+function applyReportQuantityDefaults() {
+  const reportType = Number(reportForm.reportType)
+  if (reportType === 3) {
+    reportForm.reportQuantity = Number(reportForm.remainingQuantity || 0)
+    reportForm.qualifiedQuantity = 0
+    reportForm.unqualifiedQuantity = 0
+    return
+  }
+  if (reportType === 5) {
+    reportForm.reportQuantity = Number(reportForm.pendingInspectionQuantity || 0)
+    reportForm.qualifiedQuantity = Number(reportForm.pendingInspectionQuantity || 0)
+    reportForm.unqualifiedQuantity = 0
+    return
+  }
+  reportForm.reportQuantity = 0
+  reportForm.qualifiedQuantity = 0
+  reportForm.unqualifiedQuantity = 0
+}
+
+function isReportTypeDisabled(reportType) {
+  const currentStatus = Number(reportForm.currentStatus)
+  if (reportType === 1) {
+    return currentStatus !== 0
+  }
+  if (reportType === 3) {
+    return currentStatus !== 1 || Number(reportForm.remainingQuantity || 0) <= 0
+  }
+  if (reportType === 4) {
+    return currentStatus !== 1
+  }
+  if (reportType === 5) {
+    return currentStatus !== 5 || Number(reportForm.pendingInspectionQuantity || 0) <= 0
+  }
+  return true
+}
+
+function disabledReportTypeMessage(reportType) {
+  if (reportType === 1) return '只有待开工工单可以开工'
+  if (reportType === 3) return '只有进行中且存在待完工数量的工单可以完工'
+  if (reportType === 4) return '只有进行中工单可以关闭'
+  if (reportType === 5) return '只有待质检且存在待质检数量的工单可以质检'
+  return '当前执行类型不可用'
+}
+
+function validateReportQuantity(rule, value, callback) {
+  const reportType = Number(reportForm.reportType)
+  if (![3, 5].includes(reportType)) {
+    callback()
+    return
+  }
+  const reportQuantity = Number(value)
+  const limitQuantity = reportType === 5
+    ? Number(reportForm.pendingInspectionQuantity || 0)
+    : Number(reportForm.remainingQuantity || 0)
+  if (Number.isNaN(reportQuantity) || reportQuantity < 0) {
+    callback(new Error(reportType === 5 ? '质检数量不能小于0' : '完工数量不能小于0'))
+    return
+  }
+  if (reportQuantity > limitQuantity) {
+    callback(new Error(reportType === 5 ? `质检数量不能大于待质检数量（${limitQuantity}）` : `完工数量不能大于待完工数量（${limitQuantity}）`))
+    return
+  }
+  if (reportType === 5 && reportQuantity !== limitQuantity) {
+    callback(new Error(`质检数量必须等于待质检数量（${limitQuantity}）`))
+    return
+  }
+  if (reportType === 5 && reportQuantity === 0) {
+    callback(new Error('质检数量必须大于0'))
+    return
+  }
+  callback()
+}
+
+function validateQualityQuantity(rule, value, callback) {
+  if (Number(reportForm.reportType) !== 5) {
+    callback()
+    return
+  }
+  const qualifiedQuantity = Number(reportForm.qualifiedQuantity ?? 0)
+  const unqualifiedQuantity = Number(reportForm.unqualifiedQuantity ?? 0)
+  const reportQuantity = Number(reportForm.reportQuantity || 0)
+  if (qualifiedQuantity < 0 || unqualifiedQuantity < 0) {
+    callback(new Error('质检数量不能小于0'))
+    return
+  }
+  if (qualifiedQuantity + unqualifiedQuantity !== reportQuantity) {
+    callback(new Error(`合格数量 + 不合格数量必须等于本次质检数量（${reportQuantity}）`))
+    return
+  }
+  callback()
+}
+
+async function openProcedureWorkReport() {
+  if (!workOrder.value.orderNo) {
+    ElMessage.warning('未获取到工单号')
+    return
+  }
+  procedureOpen.value = true
+  procedureForm.reference = ''
+  procedureForm.processName = ''
+  procedureForm.action = 'start'
+  procedureForm.faceDetail = ''
+  procedureForm.resource = ''
+  procedureForm.operator = ''
+  procedureForm.startTimeText = ''
+  procedureForm.endTimeText = ''
+  procedureForm.planQuantity = 0
+  procedureForm.actualQuantity = 0
+  procedureForm.qualifiedQuantity = 0
+  procedureForm.reworkQuantity = 0
+  procedureForm.scrapQuantity = 0
+  procedureForm.remark = ''
+  procedureRef.value?.clearValidate?.()
+  await loadProcedureRows()
+}
+
+function normalizeProcedureText(value) {
+  return String(value ?? '').trim()
+}
+
+function distinctProcedureOptions(values = []) {
+  const result = []
+  values.forEach((value) => {
+    const text = normalizeProcedureText(value)
+    if (!result.includes(text)) {
+      result.push(text)
+    }
   })
+  return result
+}
+
+function normalizeProcedureStatus(value) {
+  return normalizeProcedureText(value).toLowerCase()
+}
+
+function statusFromProcedureReportType(reportType) {
+  return (
+    {
+      start: 'running',
+      progress: 'running',
+      pause: 'paused',
+      complete: 'completed',
+      sendback: 'sendback',
+      cancel: 'canceled',
+      canceled: 'canceled',
+      outsource: 'outsourced',
+      outsourced: 'outsourced',
+    }[normalizeProcedureStatus(reportType)] || ''
+  )
+}
+
+function normalizeProcedureRow(row = {}) {
+  const latestReportType = normalizeProcedureStatus(row.latestReportType ?? row.latest_report_type)
+  const operationStatus =
+    normalizeProcedureStatus(row.operationStatus ?? row.operation_status ?? row.business_status ?? row.status) ||
+    statusFromProcedureReportType(latestReportType)
+  return {
+    reference: normalizeProcedureText(row.reference ?? row.action_reference),
+    gongdanId: normalizeProcedureText(row.workOrderNo ?? row.work_order_no ?? row.gongdanId ?? row.gongdan_id),
+    projectCode: normalizeProcedureText(row.projectCode ?? row.project_code),
+    moldCode: normalizeProcedureText(row.moldCode ?? row.mold_code),
+    partCode: normalizeProcedureText(row.partCode ?? row.part_code),
+    processName: normalizeProcedureText(row.processName ?? row.process_name ?? row.process_label),
+    faceDetail: normalizeProcedureText(row.faceDetail ?? row.face_detail ?? row.faceName ?? row.face_name),
+    scheduledResource: normalizeProcedureText(row.scheduledResource ?? row.scheduled_resource),
+    operator: normalizeProcedureText(row.operator ?? row.operatorName ?? row.operator_name),
+    operationplanStatus: normalizeProcedureStatus(row.operationplanStatus ?? row.operationplan_status ?? row.db_status),
+    operationStatus,
+    latestReportType,
+    startTime: row.startTime ?? row.start_time ?? row.startdate ?? null,
+    endTime: row.endTime ?? row.end_time ?? row.enddate ?? null,
+    quantity: Number(row.quantity ?? row.planQuantity ?? row.planned_quantity ?? 0),
+    quantityCompleted: Number(row.quantityCompleted ?? row.quantity_completed ?? 0),
+    isOutsourced:
+      Boolean(row.isOutsourced ?? row.is_outsourced) || ['outsource', 'outsourced'].includes(latestReportType),
+  }
+}
+
+function procedureRouteIndex(processName) {
+  const index = routeOperationNames.value.indexOf(processName)
+  return index >= 0 ? index : 9999
+}
+
+function procedureFaceRouteIndex(processName, faceDetail) {
+  const index = operationRows.value.findIndex((item) => {
+    return normalizeProcedureText(item.operationName) === processName &&
+      normalizeProcedureText(item.faceName ?? item.faceDetail) === faceDetail
+  })
+  return index >= 0 ? index : 9999
+}
+
+function compareProcedureRouteOrder(a, b) {
+  const routeDiff = procedureRouteIndex(a.processName) - procedureRouteIndex(b.processName)
+  if (routeDiff !== 0) return routeDiff
+  const faceDiff = procedureFaceRouteIndex(a.processName, a.faceDetail) - procedureFaceRouteIndex(b.processName, b.faceDetail)
+  if (faceDiff !== 0) return faceDiff
+  return String(a.startTime || '').localeCompare(String(b.startTime || '')) || String(a.reference || '').localeCompare(String(b.reference || ''))
+}
+
+async function loadProcedureRows() {
+  const currentWorkOrderNo = workOrder.value.orderNo || ''
+  if (procedureRowsWorkOrderNo.value === currentWorkOrderNo && procedureRows.value.length) {
+    const firstActionable = procedureRows.value.find((item) => defaultProcedureAction(item)) || procedureRows.value[0]
+    applyProcedureSelection(firstActionable)
+    return
+  }
+  procedureLoading.value = true
+  try {
+    const response = await listDashboardOrders({
+      filter: 'all',
+      page: 1,
+      page_size: 1000,
+      q: currentWorkOrderNo,
+    })
+    const rows = (response.rows || []).map((item) => normalizeProcedureRow(item))
+    procedureRows.value = rows
+      .filter((item) => item.reference && item.gongdanId === currentWorkOrderNo)
+      .sort(compareProcedureRouteOrder)
+    procedureRowsWorkOrderNo.value = currentWorkOrderNo
+    if (!procedureRows.value.length) {
+      ElMessage.warning('当前工单暂无可报工工序')
+      return
+    }
+    const firstActionable = procedureRows.value.find((item) => defaultProcedureAction(item)) || procedureRows.value[0]
+    applyProcedureSelection(firstActionable)
+  } finally {
+    procedureLoading.value = false
+  }
+}
+
+function procedureOptionLabel(row = {}) {
+  return [
+    row.processName || '工序',
+    row.faceDetail,
+    row.scheduledResource,
+    row.operator,
+  ].filter(Boolean).join(' / ')
+}
+
+function procedureState(row = {}) {
+  if (row.isOutsourced) return 'outsourced'
+  if (row.operationStatus) return row.operationStatus
+  const operationplanStatusMap = {
+    proposed: 'pending',
+    approved: 'scheduled',
+    confirmed: 'running',
+    completed: 'completed',
+    closed: 'closed',
+  }
+  return operationplanStatusMap[row.operationplanStatus] || 'pending'
+}
+
+function canProcedureAction(row = {}, actionType) {
+  const dbStatus = normalizeProcedureStatus(row.operationplanStatus)
+  const businessStatus = normalizeProcedureStatus(row.operationStatus || procedureState(row))
+  if (!row.reference || row.isOutsourced) return false
+  if (actionType === 'start') {
+    return ['proposed', 'approved'].includes(dbStatus) || ['paused', 'sendback', 'canceled'].includes(businessStatus)
+  }
+  if (actionType === 'sendback') {
+    return ['approved', 'confirmed'].includes(dbStatus) || ['running', 'paused'].includes(businessStatus)
+  }
+  if (actionType === 'complete') {
+    return ['approved', 'confirmed'].includes(dbStatus) || ['running', 'paused'].includes(businessStatus)
+  }
+  if (actionType === 'cancel') {
+    return (
+      ['proposed', 'approved', 'confirmed'].includes(dbStatus) ||
+      ['running', 'paused', 'sendback'].includes(businessStatus)
+    )
+  }
+  if (actionType === 'pause') {
+    return businessStatus === 'running'
+  }
+  if (actionType === 'outsource') {
+    return ['proposed', 'approved', 'confirmed', 'pending', 'scheduled', 'canceled', 'sendback'].includes(
+      businessStatus || dbStatus
+    )
+  }
+  return false
+}
+
+function defaultProcedureAction(row = {}) {
+  return procedureActionOptions.find((item) => canProcedureAction(row, item.value))?.value || ''
+}
+
+function getProcedureRowsBySelection({ processName, faceDetail, resource, operator } = {}) {
+  return procedureRows.value.filter((item) => {
+    if (processName !== undefined && item.processName !== processName) return false
+    if (faceDetail !== undefined && item.faceDetail !== faceDetail) return false
+    if (resource !== undefined && item.scheduledResource !== resource) return false
+    if (operator !== undefined && item.operator !== operator) return false
+    return true
+  })
+}
+
+function firstProcedureValue(rows = [], field) {
+  return distinctProcedureOptions(rows.map((item) => item[field]))[0] ?? ''
+}
+
+function findProcedureBySelection() {
+  return getProcedureRowsBySelection({
+    processName: procedureForm.processName,
+    faceDetail: procedureForm.faceDetail,
+    resource: procedureForm.resource,
+    operator: procedureForm.operator,
+  })[0] || getProcedureRowsBySelection({
+    processName: procedureForm.processName,
+    faceDetail: procedureForm.faceDetail,
+    resource: procedureForm.resource,
+  })[0] || getProcedureRowsBySelection({
+    processName: procedureForm.processName,
+    faceDetail: procedureForm.faceDetail,
+  })[0] || getProcedureRowsBySelection({
+    processName: procedureForm.processName,
+  })[0]
+}
+
+function applyProcedureSelection(row = {}, options = {}) {
+  if (!options.keepSelection) {
+    procedureForm.processName = row.processName || ''
+    procedureForm.faceDetail = row.faceDetail || ''
+    procedureForm.resource = row.scheduledResource || ''
+    procedureForm.operator = row.operator || ''
+  }
+  procedureForm.reference = row.reference || ''
+  procedureForm.startTimeText = formatDateTime(row.startTime)
+  procedureForm.endTimeText = formatDateTime(row.endTime)
+  procedureForm.planQuantity = Number(row.quantity || 0)
+  procedureForm.action = defaultProcedureAction(row)
+  applyProcedureQuantityDefaults()
+}
+
+function syncProcedureSelectionFromCascade() {
+  const row = findProcedureBySelection() || {}
+  applyProcedureSelection(row, { keepSelection: true })
+}
+
+function handleProcedureProcessChange(processName) {
+  const processRows = getProcedureRowsBySelection({ processName })
+  procedureForm.faceDetail = firstProcedureValue(processRows, 'faceDetail')
+  const faceRows = getProcedureRowsBySelection({ processName, faceDetail: procedureForm.faceDetail })
+  procedureForm.resource = firstProcedureValue(faceRows, 'scheduledResource')
+  const resourceRows = getProcedureRowsBySelection({
+    processName,
+    faceDetail: procedureForm.faceDetail,
+    resource: procedureForm.resource,
+  })
+  procedureForm.operator = firstProcedureValue(resourceRows, 'operator')
+  syncProcedureSelectionFromCascade()
+  procedureRef.value?.clearValidate?.(['processName', 'reference', 'action'])
+}
+
+function handleProcedureFaceChange(faceDetail) {
+  const faceRows = getProcedureRowsBySelection({ processName: procedureForm.processName, faceDetail })
+  procedureForm.resource = firstProcedureValue(faceRows, 'scheduledResource')
+  const resourceRows = getProcedureRowsBySelection({
+    processName: procedureForm.processName,
+    faceDetail,
+    resource: procedureForm.resource,
+  })
+  procedureForm.operator = firstProcedureValue(resourceRows, 'operator')
+  syncProcedureSelectionFromCascade()
+  procedureRef.value?.clearValidate?.(['reference', 'action'])
+}
+
+function handleProcedureResourceChange(resource) {
+  const resourceRows = getProcedureRowsBySelection({
+    processName: procedureForm.processName,
+    faceDetail: procedureForm.faceDetail,
+    resource,
+  })
+  procedureForm.operator = firstProcedureValue(resourceRows, 'operator')
+  syncProcedureSelectionFromCascade()
+  procedureRef.value?.clearValidate?.(['reference', 'action'])
+}
+
+function handleProcedureOperatorChange() {
+  syncProcedureSelectionFromCascade()
+  procedureRef.value?.clearValidate?.('action')
+}
+
+function applyProcedureQuantityDefaults() {
+  if (procedureForm.action !== 'complete') {
+    procedureForm.actualQuantity = 0
+    procedureForm.qualifiedQuantity = 0
+    procedureForm.reworkQuantity = 0
+    procedureForm.scrapQuantity = 0
+    return
+  }
+  const planQuantity = Number(procedureForm.planQuantity || selectedProcedure.value.quantity || 0)
+  const completedQuantity = Number(selectedProcedure.value.quantityCompleted || 0)
+  const remainingQuantity = Math.max(planQuantity - completedQuantity, 0)
+  procedureForm.actualQuantity = remainingQuantity || planQuantity
+  procedureForm.qualifiedQuantity = procedureForm.actualQuantity
+  procedureForm.reworkQuantity = 0
+  procedureForm.scrapQuantity = 0
+}
+
+function validateProcedureQuantity(rule, value, callback) {
+  if (procedureForm.action !== 'complete') {
+    callback()
+    return
+  }
+  const actualQuantity = Number(value)
+  const planQuantity = Number(procedureForm.planQuantity || 0)
+  if (Number.isNaN(actualQuantity) || actualQuantity < 0) {
+    callback(new Error('实际完成量不能小于0'))
+    return
+  }
+  if (planQuantity > 0 && actualQuantity > planQuantity) {
+    callback(new Error(`实际完成量不能大于计划数（${planQuantity}）`))
+    return
+  }
+  callback()
+}
+
+function validateProcedureResultQuantity(rule, value, callback) {
+  if (procedureForm.action !== 'complete') {
+    callback()
+    return
+  }
+  const actualQuantity = Number(procedureForm.actualQuantity || 0)
+  const qualifiedQuantity = Number(procedureForm.qualifiedQuantity || 0)
+  const reworkQuantity = Number(procedureForm.reworkQuantity || 0)
+  const scrapQuantity = Number(procedureForm.scrapQuantity || 0)
+  if ([qualifiedQuantity, reworkQuantity, scrapQuantity].some((item) => Number.isNaN(item) || item < 0)) {
+    callback(new Error('结果数量不能小于0'))
+    return
+  }
+  if (qualifiedQuantity + reworkQuantity + scrapQuantity !== actualQuantity) {
+    callback(new Error(`合格 + 返修 + 报废必须等于实际完成量（${actualQuantity}）`))
+    return
+  }
+  callback()
+}
+
+async function submitProcedureReport() {
+  const valid = await procedureRef.value?.validate?.().catch(() => false)
+  if (!valid) return
+  if (!procedureForm.reference) {
+    ElMessage.warning('请选择有效的工序排产节点')
+    return
+  }
+  if (!canProcedureAction(currentProcedureRow.value, procedureForm.action)) {
+    ElMessage.warning('当前工序状态不支持该操作')
+    return
+  }
+  procedureSubmitting.value = true
+  try {
+    if (procedureForm.action === 'outsource') {
+      await outsourceDashboardOrder({
+        reference: procedureForm.reference,
+        confirm: true,
+        reason: procedureForm.remark || '扫码工作台委外',
+        create_outsource_order: false,
+        faceDetail: procedureForm.faceDetail || undefined,
+        resource: procedureForm.resource || undefined,
+        operator: procedureForm.operator || undefined,
+        process: selectedProcedure.value.processName || undefined,
+        part_code: selectedProcedure.value.partCode || undefined,
+        mold_code: selectedProcedure.value.moldCode || undefined,
+        project_code: selectedProcedure.value.projectCode || undefined,
+      })
+    } else {
+      const dashboardAction = {
+        start: 'start',
+        sendback: 'sendback',
+        complete: 'finish',
+        cancel: 'cancel',
+        pause: 'pause',
+      }[procedureForm.action]
+      await runDashboardOrderAction({
+        reference: procedureForm.reference,
+        action: dashboardAction,
+        faceDetail: procedureForm.faceDetail || undefined,
+        resource: procedureForm.resource || undefined,
+        operator: procedureForm.operator || undefined,
+        actualQuantity: procedureForm.action === 'complete' ? procedureForm.actualQuantity : undefined,
+        qualifiedQuantity: procedureForm.action === 'complete' ? procedureForm.qualifiedQuantity : undefined,
+        reworkQuantity: procedureForm.action === 'complete' ? procedureForm.reworkQuantity : undefined,
+        scrapQuantity: procedureForm.action === 'complete' ? procedureForm.scrapQuantity : undefined,
+        remark: procedureForm.remark || undefined,
+      })
+    }
+    ElMessage.success(`${procedureActionLabelMap[procedureForm.action] || '操作'}成功`)
+    procedureOpen.value = false
+    procedureRowsWorkOrderNo.value = ''
+    await loadScanDetail()
+  } finally {
+    procedureSubmitting.value = false
+  }
 }
 
 function formatFaceCodes(faceCodes) {
   return Array.isArray(faceCodes) && faceCodes.length ? faceCodes.join(', ') : '--'
-}
-
-function remainingQuantity() {
-  return Math.max(Number(workOrder.value.planQuantity || 0) - Number(workOrder.value.completedQuantity || 0), 0)
 }
 
 function attachmentDownloadUrl(item = {}) {
@@ -382,7 +1190,27 @@ function fallbackCellValue(sheet, rowIndex, colIndex) {
 }
 
 function formatDateTime(value) {
-  return value ? parseTime(value) : '--'
+  if (!value) {
+    return '--'
+  }
+  const parsedValue = parseDateTimeValue(value)
+  return parsedValue ? parseTime(parsedValue) : (parseTime(value) || String(value).replace('T', ' ').replace(/\.\d+.*$/, ''))
+}
+
+function parseDateTimeValue(value) {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value
+  }
+  if (typeof value !== 'string') {
+    return null
+  }
+  const text = value.trim()
+  if (!text) {
+    return null
+  }
+  const isoText = text.includes('T') ? text : text.replace(' ', 'T')
+  const dateValue = new Date(isoText)
+  return Number.isNaN(dateValue.getTime()) ? null : dateValue
 }
 
 function formatNumber(value) {

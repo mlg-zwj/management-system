@@ -96,6 +96,9 @@
             <span v-if="isSharedFollowerRow(scope.row)" class="material-manage-table__shared-hint">
               共料于 {{ getSharedBoardPartCode(scope.row) || "-" }}
             </span>
+            <span v-else-if="isSharedMasterRow(scope.row)" class="material-manage-table__master-hint">
+              主板
+            </span>
           </div>
         </template>
       </el-table-column>
@@ -105,6 +108,9 @@
             <span>{{ scope.row.boardPartName || "-" }}</span>
             <span v-if="isSharedFollowerRow(scope.row)" class="material-manage-table__shared-hint">
               使用共料板
+            </span>
+            <span v-else-if="isSharedMasterRow(scope.row)" class="material-manage-table__master-hint">
+              共料主板
             </span>
           </div>
         </template>
@@ -774,7 +780,12 @@ const inventoryModeOptions = INVENTORY_MODE_OPTIONS;
 const ownershipModeOptions = OWNERSHIP_MODE_OPTIONS;
 const dimensionControlModeOptions = DIMENSION_CONTROL_MODE_OPTIONS;
 const requirementScopeOptions = REQUIREMENT_SCOPE_OPTIONS;
-const demandTypeOptions = [{ label: "标准需求", value: "standard" }, ...REQUIREMENT_SCOPE_OPTIONS];
+const demandTypeOptions = [
+  { label: "标准需求", value: "standard" },
+  { label: "独占料", value: "part" },
+  { label: "主板", value: "shared_master" },
+  { label: "共料板", value: "shared_group" },
+];
 const materialStatusOptions = [
   { label: "启用", value: "active" },
   { label: "停用", value: "disabled" },
@@ -1182,12 +1193,37 @@ const requirementByPartKey = computed(() => {
   return map;
 });
 
+const sharedRequirementByLinkedPartKey = computed(() => {
+  const map = new Map();
+  requirementList.value
+    .filter((item) => item.scopeType === "shared_group")
+    .forEach((item) => {
+      const linkedParts = Array.isArray(item.linkedParts) ? item.linkedParts : Array.isArray(item.linked_parts) ? item.linked_parts : [];
+      linkedParts.forEach((linked) => {
+        const linkedPartId = linked.partId ?? linked.part_id ?? linked.id;
+        const linkedPartCode = linked.partNo ?? linked.part_no ?? linked.sourcePartCode ?? linked.source_part_code;
+        if (linkedPartId) {
+          map.set(`id:${linkedPartId}`, item);
+        }
+        if (linkedPartCode) {
+          map.set(`code:${normalizeCodeText(linkedPartCode)}`, item);
+        }
+      });
+    });
+  return map;
+});
+
 function applyRequirementRelationToMaterial(row = {}) {
   const partId = row.partId ?? row.part_id;
   const partCode = row.boardPartCode;
   let requirement =
-    requirementByPartKey.value.get(partId ? `id:${partId}` : "") ||
-    requirementByPartKey.value.get(partCode ? `code:${partCode}` : "");
+    sharedRequirementByLinkedPartKey.value.get(partId ? `id:${partId}` : "") ||
+    sharedRequirementByLinkedPartKey.value.get(partCode ? `code:${normalizeCodeText(partCode)}` : "");
+  if (!requirement) {
+    requirement =
+      requirementByPartKey.value.get(partId ? `id:${partId}` : "") ||
+      requirementByPartKey.value.get(partCode ? `code:${partCode}` : "");
+  }
   if (!requirement) {
     requirement = requirementList.value.find((item) => {
       const linkedParts = Array.isArray(item.linkedParts) ? item.linkedParts : Array.isArray(item.linked_parts) ? item.linked_parts : [];
@@ -1233,7 +1269,14 @@ const filteredRows = computed(() =>
       if (queryParams.value.demandType === "standard" && resolvedDemandType !== "standard") {
         return false;
       }
-      if (queryParams.value.demandType !== "standard" && resolvedDemandType !== queryParams.value.demandType) {
+      if (queryParams.value.demandType === "shared_group" && !["shared_group", "shared_master"].includes(resolvedDemandType)) {
+        return false;
+      }
+      if (
+        queryParams.value.demandType !== "standard" &&
+        queryParams.value.demandType !== "shared_group" &&
+        resolvedDemandType !== queryParams.value.demandType
+      ) {
         return false;
       }
     }
@@ -1279,10 +1322,13 @@ function formatSupplierOwnerTitle(owner = {}) {
 
 function resolveDemandTypeValue(row = {}) {
   if (row.rowType === "requirement") {
-    return row.scopeType === "shared_group" ? "shared_group" : "part";
+    if (row.scopeType === "shared_group") {
+      return isSharedFollowerByCode(row) ? "shared_group" : "shared_master";
+    }
+    return "part";
   }
   if (row.materialCategory === "steel_plate" && row.scopeType === "shared_group") {
-    return "shared_group";
+    return isSharedFollowerByCode(row) ? "shared_group" : "shared_master";
   }
   if (row.materialCategory === "steel_plate") {
     return row.partId ? "part" : "shared_group";
@@ -1294,10 +1340,7 @@ function getSharedBoardPartCode(row = {}) {
   return row.sharedBoardPartCode || row.sharedGroupCode || "";
 }
 
-function isSharedFollowerRow(row = {}) {
-  if (resolveDemandTypeValue(row) !== "shared_group") {
-    return false;
-  }
+function isSharedFollowerByCode(row = {}) {
   const currentPartCode = normalizeCodeText(row.boardPartCode);
   const sharedBoardCode = normalizeCodeText(getSharedBoardPartCode(row));
   if (!currentPartCode || !sharedBoardCode) {
@@ -1306,10 +1349,21 @@ function isSharedFollowerRow(row = {}) {
   return currentPartCode !== sharedBoardCode;
 }
 
+function isSharedFollowerRow(row = {}) {
+  return row.scopeType === "shared_group" && isSharedFollowerByCode(row);
+}
+
+function isSharedMasterRow(row = {}) {
+  return resolveDemandTypeValue(row) === "shared_master";
+}
+
 function demandTypeBadgeLabel(row = {}) {
   const demandType = resolveDemandTypeValue(row);
   if (demandType === "standard") {
     return "标准需求";
+  }
+  if (demandType === "shared_master") {
+    return "主板";
   }
   if (demandType === "shared_group") {
     return "共料板";
@@ -1321,6 +1375,9 @@ function demandTypeBadgeClass(row = {}) {
   const demandType = resolveDemandTypeValue(row);
   if (demandType === "standard") {
     return "is-standard";
+  }
+  if (demandType === "shared_master") {
+    return "is-master";
   }
   if (demandType === "shared_group") {
     return "is-shared";
@@ -1879,7 +1936,12 @@ onActivated(() => {
 }
 
 .material-manage-table__shared-hint {
-  color: #8a97ab;
+  color: #d9822b;
+  font-size: 12px;
+}
+
+.material-manage-table__master-hint {
+  color: #d9822b;
   font-size: 12px;
 }
 
@@ -1914,6 +1976,12 @@ onActivated(() => {
   color: #d9822b;
   background: #fff3e6;
   border-color: #f3d2ad;
+}
+
+.demand-type-badge.is-master {
+  color: #c56a18;
+  background: #fff7ed;
+  border-color: #f6c99b;
 }
 
 .cleanup-toolbar {

@@ -320,14 +320,19 @@
             </div>
 
             <div class="electronic-order-section">
-              <div class="electronic-order-section-title">排产与现场记录</div>
+              <div class="electronic-order-section-title">生产记录</div>
               <el-table :data="electronicOrderForm.scheduleRecordRows" size="small" border>
                 <el-table-column label="序号" prop="index" width="58" />
-                <el-table-column label="加工工序" prop="operationName" min-width="110" />
+                <el-table-column label="加工工序" min-width="132">
+                  <template #default="scope">{{ formatScheduleOperationName(scope.row) }}</template>
+                </el-table-column>
                 <el-table-column label="操作者" prop="operatorName" min-width="90" />
                 <el-table-column label="使用设备" prop="equipmentName" min-width="110" />
-                <el-table-column label="实际工时" width="96">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.actualHours) }}</template>
+                <el-table-column label="实际开始时间" min-width="132">
+                  <template #default="scope">{{ formatDateTime(scope.row.actualStartTime) }}</template>
+                </el-table-column>
+                <el-table-column label="实际结束时间" min-width="132">
+                  <template #default="scope">{{ formatDateTime(scope.row.actualEndTime) }}</template>
                 </el-table-column>
                 <el-table-column label="计划完成量" width="104">
                   <template #default="scope">{{ formatElectronicOrderNumber(scope.row.plannedQuantity) }}</template>
@@ -335,14 +340,8 @@
                 <el-table-column label="实际完成量" width="104">
                   <template #default="scope">{{ formatElectronicOrderNumber(scope.row.actualQuantity) }}</template>
                 </el-table-column>
-                <el-table-column label="合格" width="82">
+                <el-table-column label="合格数量" width="96">
                   <template #default="scope">{{ formatElectronicOrderNumber(scope.row.qualifiedQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="返修" width="82">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.reworkQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="报废" width="82">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.scrapQuantity) }}</template>
                 </el-table-column>
                 <el-table-column label="备注" prop="scheduleRemark" min-width="140" />
               </el-table>
@@ -1158,12 +1157,13 @@ function normalizeElectronicOrder(source = {}) {
   const scheduleInfo = { ...(source.scheduleInfo || {}) }
   const siteRecord = { ...(source.siteRecord || {}) }
   const operationRows = Array.isArray(source.operationRows) ? source.operationRows.map((item) => normalizeElectronicOrderOperationRow(item, workOrder, scheduleInfo, siteRecord)) : []
+  const scheduleRecordRows = Array.isArray(source.scheduleRecordRows)
+    ? source.scheduleRecordRows.map((item) => normalizeElectronicOrderOperationRow(item, workOrder, scheduleInfo, siteRecord))
+    : []
   return {
     workOrder,
     operationRows,
-    scheduleRecordRows: Array.isArray(source.scheduleRecordRows) && source.scheduleRecordRows.length
-      ? source.scheduleRecordRows.map((item) => normalizeElectronicOrderOperationRow(item, workOrder, scheduleInfo, siteRecord))
-      : buildElectronicOrderScheduleRecordRows(operationRows, workOrder, scheduleInfo, siteRecord),
+    scheduleRecordRows,
     materialRows: Array.isArray(source.materialRows) ? source.materialRows.map((item) => ({ ...item })) : [],
     scheduleInfo,
     siteRecord,
@@ -1188,6 +1188,114 @@ function buildElectronicOrderScheduleRecordRows(operationRows = [], workOrder = 
   return Array.from(rowMap.values())
 }
 
+function aggregateElectronicOrderScheduleRecordRows(rows = []) {
+  const rowMap = new Map()
+  rows.forEach((item) => {
+    const operationKey = String(item.operationName || item.operationNo || item.index || '').trim()
+    if (!operationKey) {
+      return
+    }
+    if (!rowMap.has(operationKey)) {
+      rowMap.set(operationKey, {
+        ...item,
+        index: rowMap.size + 1,
+        operatorName: joinDistinctValues([item.operatorName]),
+        equipmentName: joinDistinctValues([item.equipmentName]),
+        actualHours: sumElectronicOrderNumber([item.actualHours]),
+        actualStartTime: minElectronicOrderTime([item.actualStartTime]),
+        actualEndTime: maxElectronicOrderTime([item.actualEndTime]),
+        plannedQuantity: maxElectronicOrderNumber([item.plannedQuantity]),
+        actualQuantity: maxElectronicOrderNumber([item.actualQuantity]),
+        qualifiedQuantity: maxElectronicOrderNumber([item.qualifiedQuantity]),
+        reworkQuantity: maxElectronicOrderNumber([item.reworkQuantity]),
+        scrapQuantity: maxElectronicOrderNumber([item.scrapQuantity]),
+        scheduleRemark: joinDistinctValues([item.scheduleRemark])
+      })
+      return
+    }
+
+    const target = rowMap.get(operationKey)
+    target.operatorName = joinDistinctValues([target.operatorName, item.operatorName])
+    target.equipmentName = joinDistinctValues([target.equipmentName, item.equipmentName])
+    target.actualHours = sumElectronicOrderNumber([target.actualHours, item.actualHours])
+    target.actualStartTime = minElectronicOrderTime([target.actualStartTime, item.actualStartTime])
+    target.actualEndTime = maxElectronicOrderTime([target.actualEndTime, item.actualEndTime])
+    target.plannedQuantity = maxElectronicOrderNumber([target.plannedQuantity, item.plannedQuantity])
+    target.actualQuantity = maxElectronicOrderNumber([target.actualQuantity, item.actualQuantity])
+    target.qualifiedQuantity = maxElectronicOrderNumber([target.qualifiedQuantity, item.qualifiedQuantity])
+    target.reworkQuantity = maxElectronicOrderNumber([target.reworkQuantity, item.reworkQuantity])
+    target.scrapQuantity = maxElectronicOrderNumber([target.scrapQuantity, item.scrapQuantity])
+    target.scheduleRemark = joinDistinctValues([target.scheduleRemark, item.scheduleRemark])
+  })
+  return Array.from(rowMap.values())
+}
+
+function joinDistinctValues(values = []) {
+  return Array.from(
+    new Set(
+      values
+        .flatMap((item) => String(item ?? '').split('、'))
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
+  ).join('、')
+}
+
+function sumElectronicOrderNumber(values = []) {
+  let hasNumber = false
+  const total = values.reduce((sum, item) => {
+    if (item === undefined || item === null || item === '') {
+      return sum
+    }
+    const numericValue = Number(item)
+    if (Number.isNaN(numericValue)) {
+      return sum
+    }
+    hasNumber = true
+    return sum + numericValue
+  }, 0)
+  return hasNumber ? total : ''
+}
+
+function maxElectronicOrderNumber(values = []) {
+  const numericValues = values
+    .filter((item) => item !== undefined && item !== null && item !== '')
+    .map((item) => Number(item))
+    .filter((item) => !Number.isNaN(item))
+  return numericValues.length ? Math.max(...numericValues) : ''
+}
+
+function sortElectronicOrderTimes(values = []) {
+  return values
+    .filter((item) => item !== undefined && item !== null && item !== '')
+    .map((item) => ({
+      value: item,
+      sortKey: Number.isNaN(Date.parse(item)) ? String(item) : Date.parse(item)
+    }))
+    .sort((a, b) => {
+      if (typeof a.sortKey === 'number' && typeof b.sortKey === 'number') {
+        return a.sortKey - b.sortKey
+      }
+      return String(a.sortKey).localeCompare(String(b.sortKey))
+    })
+}
+
+function minElectronicOrderTime(values = []) {
+  return sortElectronicOrderTimes(values)[0]?.value || ''
+}
+
+function maxElectronicOrderTime(values = []) {
+  const sortedValues = sortElectronicOrderTimes(values)
+  return sortedValues[sortedValues.length - 1]?.value || ''
+}
+
+function formatScheduleOperationName(row = {}) {
+  if (row.operationDisplayName) {
+    return row.operationDisplayName
+  }
+  return [row.operationName, row.faceDetail].filter(Boolean).join('-') || '--'
+}
+
 function normalizeElectronicOrderOperationRow(item = {}, workOrder = {}, scheduleInfo = {}, siteRecord = {}) {
   return {
     ...item,
@@ -1195,7 +1303,13 @@ function normalizeElectronicOrderOperationRow(item = {}, workOrder = {}, schedul
     partName: item.partName ?? workOrder.partName,
     operatorName: item.operatorName ?? scheduleInfo.workerName,
     equipmentName: item.equipmentName ?? scheduleInfo.equipmentName,
+    reportTime: item.reportTime ?? '',
+    reportType: item.reportType ?? '',
+    reportTypeLabel: item.reportTypeLabel ?? '',
+    faceDetail: item.faceDetail ?? item.faceName ?? '',
+    operationDisplayName: item.operationDisplayName ?? '',
     actualHours: item.actualHours ?? '',
+    actualStartTime: item.actualStartTime ?? '',
     plannedQuantity: item.plannedQuantity ?? workOrder.planQuantity,
     actualQuantity: item.actualQuantity ?? '',
     actualEndTime: item.actualEndTime ?? '',
@@ -2385,11 +2499,32 @@ function moldTypeTag(value) {
 }
 
 function formatDateTime(value) {
-  return value ? parseTime(value) : '--'
+  if (!value) {
+    return '--'
+  }
+  const parsedValue = parseDateTimeValue(value)
+  return parsedValue ? parseTime(parsedValue) : (parseTime(value) || String(value).replace('T', ' ').replace(/\.\d+.*$/, ''))
 }
 
 function formatDate(value) {
   return value ? parseTime(value, '{y}-{m}-{d}') : '--'
+}
+
+function parseDateTimeValue(value) {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value
+  }
+  if (typeof value !== 'string') {
+    return null
+  }
+  const text = value.trim()
+  if (!text) {
+    return null
+  }
+  const normalizedText = text.endsWith('Z') ? text : text.replace(/([+-]\d{2}:\d{2})$/, '$1')
+  const isoText = normalizedText.includes('T') ? normalizedText : normalizedText.replace(' ', 'T')
+  const dateValue = new Date(isoText)
+  return Number.isNaN(dateValue.getTime()) ? null : dateValue
 }
 
 function formatOwnershipMode(value) {

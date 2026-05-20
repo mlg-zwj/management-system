@@ -31,6 +31,7 @@ class OutsourceOrderModel(BaseModel):
     process_name: str | None = Field(default=None, description='工艺名称')
     operation_id: int | None = Field(default=None, description='工序ID')
     operation_name: str | None = Field(default=None, description='工序名称')
+    outsource_scope: str | None = Field(default=None, description='委外范围：part-零件委外 operation-工序委外')
     supplier_id: int | None = Field(default=None, description='供应商ID')
     supplier_name: str | None = Field(default=None, description='供应商名称')
     quantity: float | None = Field(default=None, description='数量')

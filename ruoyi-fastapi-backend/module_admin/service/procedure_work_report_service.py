@@ -63,6 +63,41 @@ class ProcedureWorkReportService:
             raise ServiceException(message='开始时间不能晚于结束时间')
 
     @classmethod
+    def _normalize_quantity(cls, value: Any, field_label: str) -> float | None:
+        if value in (None, ''):
+            return None
+        numeric_value = cls._to_float(value)
+        if numeric_value is None:
+            raise ServiceException(message=f'{field_label}必须是有效数字')
+        if numeric_value < 0:
+            raise ServiceException(message=f'{field_label}不能小于0')
+        return numeric_value
+
+    @classmethod
+    def _validate_completion_quantities(
+        cls,
+        *,
+        total_quantity: Any,
+        actual_quantity: float | None,
+        qualified_quantity: float | None,
+        rework_quantity: float | None,
+        scrap_quantity: float | None,
+    ) -> tuple[float, float, float, float]:
+        total_qty = cls._to_float(total_quantity)
+        actual_qty = actual_quantity if actual_quantity is not None else total_qty
+        if actual_qty is None:
+            raise ServiceException(message='实际完成量不能为空')
+        qualified_qty = qualified_quantity if qualified_quantity is not None else actual_qty
+        rework_qty = rework_quantity if rework_quantity is not None else 0
+        scrap_qty = scrap_quantity if scrap_quantity is not None else 0
+        if total_qty is not None and actual_qty > total_qty:
+            raise ServiceException(message=f'实际完成量不能大于计划数（{total_qty:g}）')
+        result_total = round(qualified_qty + rework_qty + scrap_qty, 6)
+        if round(actual_qty, 6) != result_total:
+            raise ServiceException(message=f'合格 + 返修 + 报废必须等于实际完成量（{actual_qty:g}）')
+        return actual_qty, qualified_qty, rework_qty, scrap_qty
+
+    @classmethod
     def _is_completed(
         cls,
         raw_status: str | None,
@@ -181,6 +216,8 @@ class ProcedureWorkReportService:
             model['planHours'] = snapshot_payload.get('plan_hours')
         if not cls._clean_text(model.get('resource')) and cls._clean_text(snapshot_payload.get('scheduled_resource')):
             model['resource'] = snapshot_payload.get('scheduled_resource')
+        resource_name = cls._clean_text(snapshot_payload.get('resource_name'))
+        operator = cls._clean_text(snapshot_payload.get('operator'))
 
         return {
             **model,
@@ -190,6 +227,8 @@ class ProcedureWorkReportService:
             'operationplanStatus': snapshot_payload.get('operationplan_status'),
             'operationStatus': snapshot_payload.get('operation_status'),
             'scheduledResource': snapshot_payload.get('scheduled_resource'),
+            'resourceName': resource_name,
+            'operator': operator or model.get('operator'),
             'quantity': snapshot_payload.get('quantity'),
             'quantityCompleted': snapshot_payload.get('quantity_completed'),
             'startTime': snapshot_payload.get('startdate'),
@@ -242,6 +281,8 @@ class ProcedureWorkReportService:
                     'faceDetail': row.get('face_detail'),
                     'unit': row.get('unit') or '件',
                     'scheduledResource': row.get('scheduled_resource'),
+                    'resourceName': row.get('resource_name'),
+                    'operator': row.get('operator'),
                     'planHours': row.get('plan_hours'),
                     'quantity': row.get('quantity'),
                     'quantityCompleted': row.get('quantity_completed'),
@@ -315,6 +356,8 @@ class ProcedureWorkReportService:
 
         process_name = cls._clean_text(raw_row.get('process_name'))
         resource = cls._clean_text(raw_row.get('scheduled_resource'))
+        resource_name = cls._clean_text(raw_row.get('resource_name')) or resource
+        operator = cls._clean_text(raw_row.get('operator'))
 
         return {
             'reference': cls._clean_text(raw_row.get('reference')),
@@ -328,6 +371,8 @@ class ProcedureWorkReportService:
             'unit': cls._clean_text(raw_row.get('unit')) or '件',
             'resource': resource,
             'scheduled_resource': resource,
+            'resource_name': resource_name,
+            'operator': operator,
             'quantity': raw_row.get('quantity'),
             'quantity_completed': raw_row.get('quantity_completed'),
             'startdate': raw_row.get('startdate'),
@@ -424,6 +469,13 @@ class ProcedureWorkReportService:
         user_id: int | None,
         operator_name: str | None,
         remark: str | None = None,
+        face_detail: str | None = None,
+        resource: str | None = None,
+        operator: str | None = None,
+        actual_quantity: float | None = None,
+        qualified_quantity: float | None = None,
+        rework_quantity: float | None = None,
+        scrap_quantity: float | None = None,
     ) -> dict[str, Any]:
         normalized_reference = cls._clean_text(reference)
         if not normalized_reference:
@@ -435,7 +487,13 @@ class ProcedureWorkReportService:
         payload = ProcedureWorkReportSaveModel(
             report_type=report_type,
             order_ref=normalized_reference,
-            operator=cls._clean_text(operator_name) or None,
+            face_detail=cls._clean_text(face_detail) or None,
+            resource=cls._clean_text(resource) or None,
+            operator=cls._clean_text(operator) or None,
+            actual_quantity=actual_quantity,
+            qualified_quantity=qualified_quantity,
+            rework_quantity=rework_quantity,
+            scrap_quantity=scrap_quantity,
             remark=cls._clean_text(remark) or None,
         )
         await cls.add_procedure_work_report_services(db, payload, user_id, cls._clean_text(operator_name))
@@ -453,6 +511,9 @@ class ProcedureWorkReportService:
         user_id: int | None,
         operator_name: str | None,
         reason: str | None = None,
+        face_detail: str | None = None,
+        resource: str | None = None,
+        operator: str | None = None,
     ) -> dict[str, Any]:
         normalized_reference = cls._clean_text(reference)
         if not normalized_reference:
@@ -461,7 +522,9 @@ class ProcedureWorkReportService:
         payload = ProcedureWorkReportSaveModel(
             report_type='outsource',
             order_ref=normalized_reference,
-            operator=cls._clean_text(operator_name) or None,
+            face_detail=cls._clean_text(face_detail) or None,
+            resource=cls._clean_text(resource) or None,
+            operator=cls._clean_text(operator) or None,
             remark=cls._clean_text(reason) or 'manual outsource',
         )
         await cls.add_procedure_work_report_services(db, payload, user_id, cls._clean_text(operator_name))
@@ -493,8 +556,29 @@ class ProcedureWorkReportService:
         if cls._clean_text(snapshot.get('operationplan_status')).lower() in {'completed', 'closed'}:
             raise ServiceException(message='当前工序已完成，不能重复报工')
 
+        actual_quantity = cls._normalize_quantity(payload.actual_quantity, '实际完成量')
+        qualified_quantity = cls._normalize_quantity(payload.qualified_quantity, '合格数量')
+        rework_quantity = cls._normalize_quantity(payload.rework_quantity, '返修数量')
+        scrap_quantity = cls._normalize_quantity(payload.scrap_quantity, '报废数量')
+        if report_type == 'complete':
+            actual_quantity, qualified_quantity, rework_quantity, scrap_quantity = cls._validate_completion_quantities(
+                total_quantity=snapshot.get('quantity'),
+                actual_quantity=actual_quantity,
+                qualified_quantity=qualified_quantity,
+                rework_quantity=rework_quantity,
+                scrap_quantity=scrap_quantity,
+            )
+
         resource = cls._clean_text(payload.resource) or cls._clean_text(snapshot.get('scheduled_resource')) or None
-        operator = cls._clean_text(payload.operator) or cls._clean_text(operator_name) or None
+        operator = cls._clean_text(payload.operator) or None
+        face_detail = cls._clean_text(payload.face_detail)
+        await ProcedureWorkReportDao.update_operation_assignment(
+            db,
+            order_ref,
+            face_detail=face_detail or None,
+            resource=resource,
+            operator=operator,
+        )
         progress = cls._normalize_progress(report_type, payload.progress)
         plan_hours = snapshot.get('plan_hours')
         actual_hours = payload.actual_hours
@@ -511,6 +595,10 @@ class ProcedureWorkReportService:
             plan_hours=plan_hours,
             actual_hours=payload.actual_hours,
             setup_hours=payload.setup_hours,
+            actual_quantity=actual_quantity if report_type == 'complete' else None,
+            qualified_quantity=qualified_quantity if report_type == 'complete' else None,
+            rework_quantity=rework_quantity if report_type == 'complete' else None,
+            scrap_quantity=scrap_quantity if report_type == 'complete' else None,
             progress=progress,
             deviation=deviation,
             delay_start_time=payload.delay_start_time,
@@ -526,7 +614,16 @@ class ProcedureWorkReportService:
         )
         db_report = await ProcedureWorkReportDao.add_procedure_work_report_dao(db, report_model)
         report_id = db_report.id
-        await ProcedureWorkReportDao.apply_operation_report(db, order_ref, report_type, progress)
+        await ProcedureWorkReportDao.apply_operation_report(
+            db,
+            order_ref,
+            report_type,
+            progress,
+            actual_quantity=actual_quantity,
+            qualified_quantity=qualified_quantity,
+            rework_quantity=rework_quantity,
+            scrap_quantity=scrap_quantity,
+        )
         await db.commit()
 
         result_model = report_model.model_copy(update={'id': report_id})

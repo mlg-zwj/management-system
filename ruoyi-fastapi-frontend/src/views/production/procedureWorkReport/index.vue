@@ -26,7 +26,7 @@
         <el-form-item label="关键字">
           <el-input
             v-model="queryParams.keyword"
-            placeholder="工单/项目/模具/零件/工序/面别"
+            placeholder="工单/项目/模具/零件/工序/设备/人员/面别"
             clearable
             style="width: 320px"
             @keyup.enter="handleSearch"
@@ -51,32 +51,35 @@
           <template #default="{ row }">
             <div class="ref-cell">
               <span class="ref-link">{{ row.gongdanId || row.reference || '-' }}</span>
-              <span v-if="row.reference && row.reference !== row.gongdanId" class="ref-meta">
-                {{ row.reference }}
-              </span>
             </div>
             <el-tag v-if="isOverdue(row)" type="danger" size="small">逾期</el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column label="项目编号" prop="projectCode" min-width="120" show-overflow-tooltip />
-        <el-table-column label="模具编号" prop="moldCode" min-width="130" show-overflow-tooltip />
-        <el-table-column label="零件编号" prop="partCode" min-width="170" show-overflow-tooltip />
-        <el-table-column label="工序" prop="processName" min-width="110" show-overflow-tooltip />
-        <el-table-column label="面别明细" min-width="120" show-overflow-tooltip>
+        <el-table-column key="projectCode" label="项目编号" prop="projectCode" min-width="120" show-overflow-tooltip />
+        <el-table-column key="moldCode" label="模具编号" prop="moldCode" min-width="130" show-overflow-tooltip />
+        <el-table-column key="partCode" label="零件编号" prop="partCode" min-width="170" show-overflow-tooltip />
+        <el-table-column key="processName" label="工序" prop="processName" min-width="110" show-overflow-tooltip />
+        <el-table-column key="faceDetail" label="面别明细" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ row.faceDetail || '-' }}</template>
         </el-table-column>
+        <el-table-column key="equipment" label="设备" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatEquipment(row) }}</template>
+        </el-table-column>
+        <el-table-column key="operator" label="对应人员" min-width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.operator || '-' }}</template>
+        </el-table-column>
 
-        <el-table-column label="计划开始" min-width="160" align="center">
+        <el-table-column key="startTime" label="计划开始" min-width="160" align="center">
           <template #default="{ row }">{{ formatDateTime(row.startTime) }}</template>
         </el-table-column>
-        <el-table-column label="计划结束" min-width="160" align="center">
+        <el-table-column key="endTime" label="计划结束" min-width="160" align="center">
           <template #default="{ row }">{{ formatDateTime(row.endTime) }}</template>
         </el-table-column>
-        <el-table-column label="实际开始时间" min-width="160" align="center">
+        <el-table-column key="actualStart" label="实际开始时间" min-width="160" align="center">
           <template #default="{ row }">{{ formatDateTime(row.actualStart) }}</template>
         </el-table-column>
-        <el-table-column label="实际结束时间" min-width="160" align="center">
+        <el-table-column key="actualEnd" label="实际结束时间" min-width="160" align="center">
           <template #default="{ row }">{{ formatDateTime(row.actualEnd) }}</template>
         </el-table-column>
 
@@ -313,6 +316,8 @@ function normalizeOrderRow(row = {}) {
     faceDetail: resolveFaceDetail(row),
     unit: normalizeText(row.unit) || '件',
     scheduledResource: normalizeText(row.scheduledResource ?? row.scheduled_resource),
+    resourceName: normalizeText(row.resourceName ?? row.resource_name),
+    operator: normalizeText(row.operator ?? row.operatorName ?? row.operator_name),
     operationplanStatus: normalizeStatus(row.operationplanStatus ?? row.operationplan_status ?? row.db_status),
     operationStatus:
       normalizeStatus(row.operationStatus ?? row.operation_status ?? row.business_status ?? row.status) ||
@@ -337,6 +342,11 @@ function formatDateTime(value) {
 
 function formatQuantity(value) {
   return Number.isFinite(Number(value)) ? Number(value) : '-'
+}
+
+function formatEquipment(row = {}) {
+  const resourceCode = normalizeText(row.scheduledResource)
+  return resourceCode || '-'
 }
 
 function toDate(value) {
@@ -531,7 +541,9 @@ const filteredRows = computed(() => {
         item.partCode,
         item.processName,
         item.faceDetail,
-        item.scheduledResource
+        item.scheduledResource,
+        item.resourceName,
+        item.operator
       ]
       const matched = haystack.some((value) => normalizeText(value).toLowerCase().includes(keyword))
       if (!matched) return false
@@ -624,12 +636,20 @@ onMounted(() => {
 .procedure-work-progress {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
 }
 
 .toolbar-card,
 .content-card {
   border-radius: 10px;
+}
+
+.toolbar-card :deep(.el-card__body) {
+  padding: 10px 18px 8px;
+}
+
+.content-card :deep(.el-card__body) {
+  padding: 10px 18px 12px;
 }
 
 .toolbar {
@@ -647,7 +667,7 @@ onMounted(() => {
 }
 
 .page-subtitle {
-  margin-top: 6px;
+  margin-top: 3px;
   font-size: 13px;
   color: var(--el-text-color-regular);
 }
@@ -659,7 +679,7 @@ onMounted(() => {
 }
 
 .status-tabs {
-  margin-top: 14px;
+  margin-top: 8px;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -681,8 +701,12 @@ onMounted(() => {
 }
 
 .filter-form {
-  margin-top: 14px;
-  margin-bottom: 4px;
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+
+.filter-form :deep(.el-form-item) {
+  margin-bottom: 0;
 }
 
 .progress-table {
@@ -698,11 +722,6 @@ onMounted(() => {
 .ref-link {
   color: var(--el-color-primary);
   font-weight: 600;
-}
-
-.ref-meta {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
 }
 
 .pagination-wrap {

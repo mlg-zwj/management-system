@@ -1,6 +1,6 @@
 import io
 from pathlib import Path
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Any
 from openpyxl import Workbook
@@ -23,6 +23,7 @@ from module_admin.entity.vo.repair_order_vo import RepairOrderModel
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.dao.process_dao import ProcessDao
+from module_admin.dao.procedure_work_report_dao import ProcedureWorkReportDao
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.entity.do.bom_do import Bom as BomEntity
 from module_admin.entity.do.material_do import Material
@@ -859,10 +860,15 @@ class WorkOrderService:
 
         work_order_header = cls._build_electronic_order_work_order_header(work_order_detail)
         work_order_header['planHours'] = cls._sum_electronic_order_operation_hours(operation_rows)
+        schedule_record_rows = await cls._build_electronic_order_schedule_summary_rows_from_operationplan(
+            db,
+            work_order_header,
+        )
         return {
             'workOrder': work_order_header,
             'operationRows': operation_rows,
             'materialRows': material_rows,
+            'scheduleRecordRows': schedule_record_rows,
             'scheduleInfo': schedule_info,
             'siteRecord': site_record,
             'qrCode': {
@@ -930,10 +936,7 @@ class WorkOrderService:
 
         operation_rows = list(electronic_order.get('operationRows') or [])
         material_rows = list(electronic_order.get('materialRows') or [])
-        schedule_rows = list(
-            electronic_order.get('scheduleRecordRows')
-            or cls._build_scan_schedule_record_rows(operation_rows, work_order, electronic_order.get('scheduleInfo') or {})
-        )
+        schedule_rows = await cls._build_scan_schedule_record_rows(db, work_order)
 
         return {
             'workOrder': work_order,
@@ -953,36 +956,155 @@ class WorkOrderService:
         }
 
     @classmethod
-    def _build_scan_schedule_record_rows(
+    async def _build_scan_schedule_record_rows(
         cls,
-        operation_rows: list[dict[str, Any]],
+        db: AsyncSession,
         work_order: dict[str, Any],
-        schedule_info: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        seen_keys: set[str] = set()
-        for item in operation_rows or []:
-            key = str(item.get('operationNo') or item.get('operationName') or item.get('index') or '').strip()
-            if key and key in seen_keys:
-                continue
-            if key:
-                seen_keys.add(key)
-            rows.append(
+        rows = [
+            *await cls._build_work_order_report_record_rows(db, work_order),
+            *await cls._build_scan_schedule_record_rows_from_operationplan(db, work_order),
+        ]
+        rows.sort(key=lambda item: (str(item.get('reportTime') or ''), str(item.get('sourceType') or ''), int(item.get('sourceId') or 0)))
+        for index, item in enumerate(rows, start=1):
+            item['index'] = index
+        return rows
+
+    @classmethod
+    async def _build_work_order_report_record_rows(
+        cls,
+        db: AsyncSession,
+        work_order: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        work_order_id = cls._parse_int(work_order.get('id') or work_order.get('orderId') or work_order.get('order_id'))
+        order_no = str(work_order.get('orderNo') or work_order.get('order_no') or '').strip()
+        if work_order_id is None and not order_no:
+            return []
+
+        statement = select(WorkReport)
+        if work_order_id is not None:
+            statement = statement.where(WorkReport.order_id == work_order_id)
+        else:
+            statement = statement.where(WorkReport.order_no == order_no)
+        statement = statement.order_by(WorkReport.created_at.asc(), WorkReport.id.asc())
+        reports = (await db.execute(statement)).scalars().all()
+
+        result: list[dict[str, Any]] = []
+        for item in reports:
+            report_type = int(getattr(item, 'report_type', 0) or 0)
+            report_quantity = getattr(item, 'report_quantity', None)
+            qualified_quantity = getattr(item, 'qualified_quantity', None)
+            result.append(
                 {
-                    'index': len(rows) + 1,
-                    'operationName': item.get('operationName'),
-                    'operatorName': schedule_info.get('workerName'),
-                    'equipmentName': schedule_info.get('equipmentName'),
-                    'actualHours': '',
-                    'plannedQuantity': work_order.get('planQuantity'),
-                    'actualQuantity': '',
-                    'qualifiedQuantity': '',
-                    'reworkQuantity': '',
-                    'scrapQuantity': '',
-                    'scheduleRemark': '',
+                    'index': len(result) + 1,
+                    'sourceType': 'work_order',
+                    'sourceId': getattr(item, 'id', None),
+                    'reportTime': getattr(item, 'created_at', None) or getattr(item, 'start_time', None) or getattr(item, 'end_time', None) or '',
+                    'reportType': report_type,
+                    'reportTypeLabel': cls._work_order_report_type_label(report_type),
+                    'operationName': '工单',
+                    'faceDetail': '',
+                    'operatorName': getattr(item, 'worker_name', None) or '',
+                    'equipmentName': getattr(item, 'equipment_name', None) or '',
+                    'actualHours': getattr(item, 'work_hours', None) if getattr(item, 'work_hours', None) is not None else '',
+                    'actualQuantity': report_quantity if report_type in {2, 3, 5} and report_quantity is not None else '',
+                    'qualifiedQuantity': qualified_quantity if report_type == 5 and qualified_quantity is not None else '',
+                    'scheduleRemark': getattr(item, 'remark', None) or '',
                 }
             )
-        return rows
+        return result
+
+    @classmethod
+    async def _build_scan_schedule_record_rows_from_operationplan(
+        cls,
+        db: AsyncSession,
+        work_order: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        rows = await ProcedureWorkReportDao.get_schedule_record_rows_by_work_order_no(
+            db,
+            str(work_order.get('orderNo') or work_order.get('order_no') or ''),
+        )
+        result: list[dict[str, Any]] = []
+        for index, item in enumerate(rows, start=1):
+            actual_quantity = item.get('actual_quantity')
+            result.append(
+                {
+                    'index': index,
+                    'sourceType': 'procedure',
+                    'sourceId': item.get('id'),
+                    'reportTime': item.get('report_time') or '',
+                    'reportType': item.get('report_type') or '',
+                    'reportTypeLabel': cls._procedure_report_type_label(item.get('report_type')),
+                    'operationName': item.get('operation_name'),
+                    'faceDetail': item.get('face_detail') or '',
+                    'operatorName': item.get('operator_name') or '',
+                    'equipmentName': item.get('equipment_name') or '',
+                    'actualHours': item.get('actual_hours') if item.get('actual_hours') is not None else '',
+                    'actualQuantity': actual_quantity if actual_quantity is not None else '',
+                    'qualifiedQuantity': item.get('qualified_quantity') if item.get('qualified_quantity') is not None else '',
+                    'scheduleRemark': item.get('schedule_remark') or '',
+                }
+            )
+        return result
+
+    @classmethod
+    async def _build_electronic_order_schedule_summary_rows_from_operationplan(
+        cls,
+        db: AsyncSession,
+        work_order: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        rows = await ProcedureWorkReportDao.get_schedule_summary_rows_by_work_order_no(
+            db,
+            str(work_order.get('orderNo') or work_order.get('order_no') or ''),
+        )
+        result: list[dict[str, Any]] = []
+        for index, item in enumerate(rows, start=1):
+            operation_name = item.get('operation_name') or ''
+            face_detail = item.get('face_detail') or ''
+            result.append(
+                {
+                    'index': index,
+                    'operationName': operation_name,
+                    'faceDetail': face_detail,
+                    'operationDisplayName': f'{operation_name}-{face_detail}' if face_detail else operation_name,
+                    'operatorName': item.get('operator_name') or '',
+                    'equipmentName': item.get('equipment_name') or '',
+                    'actualStartTime': item.get('actual_start_time') or '',
+                    'actualEndTime': item.get('actual_end_time') or '',
+                    'plannedQuantity': item.get('planned_quantity'),
+                    'actualQuantity': item.get('actual_quantity') if item.get('actual_quantity') is not None else '',
+                    'qualifiedQuantity': item.get('qualified_quantity') if item.get('qualified_quantity') is not None else '',
+                    'scheduleRemark': item.get('schedule_remark') or '',
+                }
+            )
+        return result
+
+    @staticmethod
+    def _procedure_report_type_label(value: Any) -> str:
+        type_map = {
+            'start': '工序开始',
+            'progress': '工序进度',
+            'complete': '工序完成',
+            'pause': '工序暂停',
+            'sendback': '工序派回',
+            'cancel': '工序取消',
+            'outsource': '工序委外',
+        }
+        return type_map.get(str(value or '').strip().lower(), str(value or '').strip())
+
+    @staticmethod
+    def _work_order_report_type_label(value: Any) -> str:
+        type_map = {
+            1: '工单开工',
+            2: '工单报工',
+            3: '工单完工',
+            4: '工单关闭',
+            5: '工单质检',
+        }
+        try:
+            return type_map.get(int(value), str(value or '').strip())
+        except (TypeError, ValueError):
+            return str(value or '').strip()
 
     @classmethod
     def _build_electronic_order_work_order_header(cls, work_order: dict[str, Any]) -> dict[str, Any]:
@@ -1101,6 +1223,131 @@ class WorkOrderService:
             for item in operation_rows or []
         )
         return round(total, 3)
+
+    @staticmethod
+    def _join_distinct_text(values: list[Any]) -> str:
+        result: list[str] = []
+        for value in values:
+            for item in str(value or '').split('、'):
+                text_value = item.strip()
+                if text_value and text_value not in result:
+                    result.append(text_value)
+        return '、'.join(result)
+
+    @staticmethod
+    def _sum_optional_numbers(values: list[Any]) -> float | str:
+        has_number = False
+        total = 0.0
+        for value in values:
+            if value in (None, ''):
+                continue
+            try:
+                total += float(value)
+                has_number = True
+            except (TypeError, ValueError):
+                continue
+        if not has_number:
+            return ''
+        return round(total, 3)
+
+    @staticmethod
+    def _max_optional_numbers(values: list[Any]) -> float | str:
+        numeric_values: list[float] = []
+        for value in values:
+            if value in (None, ''):
+                continue
+            try:
+                numeric_values.append(float(value))
+            except (TypeError, ValueError):
+                continue
+        if not numeric_values:
+            return ''
+        result = max(numeric_values)
+        return int(result) if result.is_integer() else round(result, 3)
+
+    @staticmethod
+    def _min_optional_datetimes(values: list[Any]) -> Any:
+        normalized_values = [value for value in values if value not in (None, '')]
+        if not normalized_values:
+            return ''
+        return min(normalized_values, key=lambda value: str(value))
+
+    @staticmethod
+    def _max_optional_datetimes(values: list[Any]) -> Any:
+        normalized_values = [value for value in values if value not in (None, '')]
+        if not normalized_values:
+            return ''
+        return max(normalized_values, key=lambda value: str(value))
+
+    @classmethod
+    def _aggregate_electronic_order_schedule_record_rows(cls, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        row_map: dict[str, dict[str, Any]] = {}
+        for item in rows or []:
+            operation_key = str(item.get('operationName') or item.get('operationNo') or item.get('index') or '').strip()
+            if not operation_key:
+                continue
+            if operation_key not in row_map:
+                row_map[operation_key] = {
+                    **item,
+                    'index': len(row_map) + 1,
+                    'operatorName': cls._join_distinct_text([item.get('operatorName')]),
+                    'equipmentName': cls._join_distinct_text([item.get('equipmentName')]),
+                    'actualHours': cls._sum_optional_numbers([item.get('actualHours')]),
+                    'actualStartTime': cls._min_optional_datetimes([item.get('actualStartTime')]),
+                    'actualEndTime': cls._max_optional_datetimes([item.get('actualEndTime')]),
+                    'plannedQuantity': cls._max_optional_numbers([item.get('plannedQuantity')]),
+                    'actualQuantity': cls._max_optional_numbers([item.get('actualQuantity')]),
+                    'qualifiedQuantity': cls._max_optional_numbers([item.get('qualifiedQuantity')]),
+                    'reworkQuantity': cls._max_optional_numbers([item.get('reworkQuantity')]),
+                    'scrapQuantity': cls._max_optional_numbers([item.get('scrapQuantity')]),
+                    'scheduleRemark': cls._join_distinct_text([item.get('scheduleRemark')]),
+                }
+                continue
+
+            target = row_map[operation_key]
+            target['operatorName'] = cls._join_distinct_text([target.get('operatorName'), item.get('operatorName')])
+            target['equipmentName'] = cls._join_distinct_text([target.get('equipmentName'), item.get('equipmentName')])
+            target['actualHours'] = cls._sum_optional_numbers([target.get('actualHours'), item.get('actualHours')])
+            target['actualStartTime'] = cls._min_optional_datetimes([target.get('actualStartTime'), item.get('actualStartTime')])
+            target['actualEndTime'] = cls._max_optional_datetimes([target.get('actualEndTime'), item.get('actualEndTime')])
+            target['plannedQuantity'] = cls._max_optional_numbers([target.get('plannedQuantity'), item.get('plannedQuantity')])
+            target['actualQuantity'] = cls._max_optional_numbers([target.get('actualQuantity'), item.get('actualQuantity')])
+            target['qualifiedQuantity'] = cls._max_optional_numbers([target.get('qualifiedQuantity'), item.get('qualifiedQuantity')])
+            target['reworkQuantity'] = cls._max_optional_numbers([target.get('reworkQuantity'), item.get('reworkQuantity')])
+            target['scrapQuantity'] = cls._max_optional_numbers([target.get('scrapQuantity'), item.get('scrapQuantity')])
+            target['scheduleRemark'] = cls._join_distinct_text([target.get('scheduleRemark'), item.get('scheduleRemark')])
+        return list(row_map.values())
+
+    @classmethod
+    def _build_electronic_order_schedule_record_rows(
+        cls,
+        operation_rows: list[dict[str, Any]],
+        work_order: dict[str, Any],
+        schedule_info: dict[str, Any],
+        site_record: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        row_map: dict[str, dict[str, Any]] = {}
+        for item in operation_rows or []:
+            operation_key = str(item.get('operationName') or item.get('operationNo') or item.get('index') or '').strip()
+            if not operation_key:
+                continue
+            if operation_key not in row_map:
+                row_map[operation_key] = {
+                    'index': len(row_map) + 1,
+                    'operationName': item.get('operationName'),
+                    'operatorName': schedule_info.get('workerName') or site_record.get('operatorName') or '',
+                    'equipmentName': schedule_info.get('equipmentName') or '',
+                    'actualHours': '',
+                    'actualStartTime': '',
+                    'plannedQuantity': work_order.get('planQuantity'),
+                    'actualQuantity': '',
+                    'actualEndTime': '',
+                    'qualifiedQuantity': '',
+                    'reworkQuantity': '',
+                    'scrapQuantity': '',
+                    'scheduleRemark': '',
+                }
+        return list(row_map.values())
 
     @classmethod
     async def _build_electronic_order_material_rows(
@@ -1240,17 +1487,41 @@ class WorkOrderService:
         except (TypeError, ValueError):
             return 0
 
-    @staticmethod
-    def _format_excel_value(value: Any) -> str:
+    @classmethod
+    def _format_excel_value(cls, value: Any) -> str:
         if value is None:
             return ''
         if isinstance(value, datetime):
-            return value.strftime('%Y-%m-%d %H:%M')
+            if value.tzinfo is not None:
+                value = value.astimezone(timezone(timedelta(hours=8))).replace(tzinfo=None)
+            return value.strftime('%Y-%m-%d %H:%M:%S')
         if isinstance(value, date):
             return value.strftime('%Y-%m-%d')
+        if isinstance(value, str):
+            text_value = value.strip()
+            parsed_value = cls._parse_excel_datetime_string(text_value)
+            if parsed_value is not None:
+                return parsed_value.strftime('%Y-%m-%d %H:%M:%S')
+            return text_value
         if isinstance(value, float):
             return str(int(value)) if value.is_integer() else str(round(value, 3))
         return str(value)
+
+    @staticmethod
+    def _parse_excel_datetime_string(value: str) -> datetime | None:
+        if not value or ('T' not in value and ':' not in value):
+            return None
+        normalized_value = value.replace('Z', '+00:00')
+        try:
+            parsed_value = datetime.fromisoformat(normalized_value)
+        except ValueError:
+            try:
+                parsed_value = datetime.fromisoformat(normalized_value.replace(' ', 'T', 1))
+            except ValueError:
+                return None
+        if parsed_value.tzinfo is not None:
+            parsed_value = parsed_value.astimezone(timezone(timedelta(hours=8))).replace(tzinfo=None)
+        return parsed_value
 
     @staticmethod
     def _work_order_status_label(value: Any) -> str:
@@ -1334,8 +1605,8 @@ class WorkOrderService:
         section_fill = PatternFill('solid', fgColor='E8F1F8')
         table_fill = PatternFill('solid', fgColor='F6F8FA')
 
-        excel_total_cols = 11
-        for col, width in enumerate([8, 13, 13, 13, 13, 14, 13, 14, 14, 14.5, 14.5], start=1):
+        excel_total_cols = 12
+        for col, width in enumerate([7, 12, 12, 18, 20, 20, 12, 12, 12, 12, 14, 14], start=1):
             ws.column_dimensions[get_column_letter(col)].width = width
         ws.sheet_view.showGridLines = False
         ws.sheet_properties.pageSetUpPr.fitToPage = True
@@ -1367,12 +1638,12 @@ class WorkOrderService:
         work_order = data.get('workOrder') or {}
         qr_code = data.get('qrCode') or {}
         template_info = data.get('templateInfo') or {}
-        ws.merge_cells(start_row=1, start_column=1, end_row=2, end_column=9)
+        ws.merge_cells(start_row=1, start_column=1, end_row=2, end_column=10)
         ws.cell(row=1, column=1, value='生产派工单')
-        style_range(1, 2, 1, 9)
+        style_range(1, 2, 1, 10)
         ws.cell(row=1, column=1).font = title_font
         ws.cell(row=1, column=1).alignment = Alignment(horizontal='center', vertical='center')
-        ws.merge_cells(start_row=1, start_column=10, end_row=8, end_column=11)
+        ws.merge_cells(start_row=1, start_column=11, end_row=8, end_column=12)
         qr_image_source = cls._build_qr_code_image(qr_code.get('url'))
         qr_placeholder_path = next((Path(__file__).resolve().parents[3] / 'doc').glob('23*/123.png'), None)
         if qr_image_source is None and qr_placeholder_path and qr_placeholder_path.exists():
@@ -1382,22 +1653,22 @@ class WorkOrderService:
             qr_image.width = 225
             qr_image.height = 225
             qr_image.anchor = OneCellAnchor(
-                _from=AnchorMarker(col=9, row=0, colOff=10000, rowOff=0),
+                _from=AnchorMarker(col=10, row=0, colOff=10000, rowOff=0),
                 ext=XDRPositiveSize2D(cx=2143125, cy=2143125),
             )
             ws.add_image(qr_image)
         else:
-            ws.cell(row=1, column=10, value='工单二维码\n（占位）')
-            ws.cell(row=1, column=10).alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-            ws.cell(row=1, column=10).font = normal_font
-        style_range(1, 8, 10, 11)
+            ws.cell(row=1, column=11, value='工单二维码\n（占位）')
+            ws.cell(row=1, column=11).alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            ws.cell(row=1, column=11).font = normal_font
+        style_range(1, 8, 11, 12)
         ws.row_dimensions[1].height = 21
         ws.row_dimensions[2].height = 21
         for title_row in range(3, 9):
             ws.row_dimensions[title_row].height = 19
 
         row = 3
-        row = section(row, '一、工单信息', 9)
+        row = section(row, '一、工单信息', 10)
         info_rows = [
             ('工单号', work_order.get('orderNo'), '项目号', work_order.get('projectNo'), '派工日期', datetime.now()),
             ('模具号', work_order.get('moldNo'), '模具名称', work_order.get('moldName'), '排产单号', work_order.get('scheduleNo')),
@@ -1412,17 +1683,17 @@ class WorkOrderService:
             ws.cell(row=row, column=5, value=item[2])
             ws.cell(row=row, column=6, value=cls._format_excel_value(item[3]))
             ws.cell(row=row, column=7, value=item[4])
-            ws.merge_cells(start_row=row, start_column=8, end_row=row, end_column=9)
+            ws.merge_cells(start_row=row, start_column=8, end_row=row, end_column=10)
             ws.cell(row=row, column=8, value=cls._format_excel_value(item[5]))
             ws.row_dimensions[row].height = 22
             row += 1
-        style_range(row - len(info_rows), row - 1, 1, 9)
+        style_range(row - len(info_rows), row - 1, 1, 10)
 
         op_headers = ['序号', '工序编号', '工序名称', '面名称', '计划工时', '预留工时', '是否委外', '机代码状态', '工作内容/注意事项']
         row = section(row, '二、工序区', excel_total_cols)
         for col, header in enumerate(op_headers[:8], start=1):
             ws.cell(row=row, column=col, value=header)
-        ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=11)
+        ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=12)
         ws.cell(row=row, column=9, value=op_headers[8])
         for cell in ws[row][:excel_total_cols]:
             cell.fill = table_fill
@@ -1442,13 +1713,13 @@ class WorkOrderService:
             ]
             for col, value in enumerate(values, start=1):
                 ws.cell(row=row, column=col, value=value)
-            ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=11)
+            ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=12)
             ws.cell(row=row, column=9, value=item.get('workContent'))
             ws.row_dimensions[row].height = 22
             row += 1
         if not data.get('operationRows'):
             ws.cell(row=row, column=1, value='')
-            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=11)
+            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=12)
             ws.cell(row=row, column=2, value='暂无工序数据')
             row += 1
         style_range(row - max(len(data.get('operationRows') or []), 1) - 1, row - 1, 1, excel_total_cols)
@@ -1457,7 +1728,7 @@ class WorkOrderService:
         row = section(row, '三、用料区', excel_total_cols)
         for col, header in enumerate(material_headers[:9], start=1):
             ws.cell(row=row, column=col, value=header)
-        ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=11)
+        ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=12)
         ws.cell(row=row, column=10, value=material_headers[9])
         for cell in ws[row][:excel_total_cols]:
             cell.fill = table_fill
@@ -1478,24 +1749,24 @@ class WorkOrderService:
             ]
             for col, value in enumerate(values, start=1):
                 ws.cell(row=row, column=col, value=value)
-            ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=11)
+            ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=12)
             ws.cell(row=row, column=10, value=f"{item.get('status') or ''} {item.get('remark') or ''}".strip())
             ws.row_dimensions[row].height = 22
             row += 1
         if not data.get('materialRows'):
             ws.cell(row=row, column=1, value='')
-            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=11)
+            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=12)
             ws.cell(row=row, column=2, value='暂无用料/预占数据')
             row += 1
         material_data_count = max(len(data.get('materialRows') or []), 1)
         ws.cell(row=row, column=1, value=material_data_count + 1)
-        ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=11)
+        ws.merge_cells(start_row=row, start_column=10, end_row=row, end_column=12)
         ws.row_dimensions[row].height = 22
         row += 1
         style_range(row - material_data_count - 2, row - 1, 1, excel_total_cols)
 
-        schedule_record_headers = ['序号', '加工工序', '操作者', '使用设备', '实际工时', '计划完成量', '实际完成量', '合格', '返修', '报废', '备注']
-        row = section(row, '四、排产与现场记录', excel_total_cols)
+        schedule_record_headers = ['序号', '加工工序', '操作者', '使用设备', '实际开始时间', '实际结束时间', '计划完成量', '实际完成量', '合格数量', '备注']
+        row = section(row, '四、生产记录', excel_total_cols)
         for col, header in enumerate(schedule_record_headers, start=1):
             ws.cell(row=row, column=col, value=header)
         for cell in ws[row][:excel_total_cols]:
@@ -1503,25 +1774,29 @@ class WorkOrderService:
             cell.font = header_font
         ws.row_dimensions[row].height = 20
         row += 1
-        schedule_record_rows = data.get('scheduleRecordRows') or data.get('operationRows') or []
+        schedule_record_rows = data.get('scheduleRecordRows') or []
         for item in schedule_record_rows:
+            operation_display_name = item.get('operationDisplayName') or '-'.join(
+                str(value).strip()
+                for value in [item.get('operationName'), item.get('faceDetail')]
+                if str(value or '').strip()
+            )
             ws.append([
                 item.get('index'),
-                item.get('operationName'),
+                operation_display_name,
                 item.get('operatorName'),
                 item.get('equipmentName'),
-                cls._format_excel_value(item.get('actualHours')),
+                cls._format_excel_value(item.get('actualStartTime')),
+                cls._format_excel_value(item.get('actualEndTime')),
                 cls._format_excel_value(item.get('plannedQuantity')),
                 cls._format_excel_value(item.get('actualQuantity')),
                 cls._format_excel_value(item.get('qualifiedQuantity')),
-                cls._format_excel_value(item.get('reworkQuantity')),
-                cls._format_excel_value(item.get('scrapQuantity')),
                 item.get('scheduleRemark'),
             ])
             ws.row_dimensions[row].height = 22
             row += 1
         if not schedule_record_rows:
-            ws.append(['', '暂无排产与现场记录', '', '', '', '', '', '', '', '', ''])
+            ws.append(['暂无生产记录', '', '', '', '', '', '', '', '', '', '', ''])
             row += 1
         style_range(row - max(len(schedule_record_rows), 1) - 1, row - 1, 1, excel_total_cols)
 
@@ -1533,7 +1808,7 @@ class WorkOrderService:
         ws.merge_cells(start_row=row, start_column=5, end_row=row, end_column=7)
         ws.cell(row=row, column=5, value=cls._format_excel_value(template_info.get('generatedAt')))
         ws.cell(row=row, column=8, value='生成用户')
-        ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=11)
+        ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=12)
         ws.cell(row=row, column=9, value=template_info.get('generatedBy'))
         ws.row_dimensions[row].height = 22
         style_range(row, row, 1, excel_total_cols)

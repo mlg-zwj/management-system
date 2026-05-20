@@ -1,7 +1,8 @@
 from typing import Annotated
 
 from fastapi import Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.aspect.db_seesion import DBSessionDependency
@@ -21,14 +22,28 @@ scheduling_dashboard_controller = APIRouterPro(
 
 
 class DashboardOrderActionModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
     reference: str = Field(description='order reference')
     action: str = Field(description='start/sendback/finish/cancel/pause')
     remark: str | None = Field(default=None, description='optional remark')
+    face_detail: str | None = Field(default=None, description='face detail')
+    resource: str | None = Field(default=None, description='resource code')
+    operator: str | None = Field(default=None, description='operator')
+    actual_quantity: float | None = Field(default=None, description='actual completed quantity')
+    qualified_quantity: float | None = Field(default=None, description='qualified quantity')
+    rework_quantity: float | None = Field(default=None, description='rework quantity')
+    scrap_quantity: float | None = Field(default=None, description='scrap quantity')
 
 
 class DashboardOutsourceModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
     reference: str = Field(description='order reference')
     reason: str | None = Field(default=None, description='optional reason')
+    face_detail: str | None = Field(default=None, description='face detail')
+    resource: str | None = Field(default=None, description='resource code')
+    operator: str | None = Field(default=None, description='operator')
     confirm: bool | None = Field(default=None, description='reserved')
     create_outsource_order: bool | None = Field(default=None, description='reserved')
     supplier_id: int | None = Field(default=None, description='reserved')
@@ -81,6 +96,13 @@ async def run_dashboard_order_action(
         user_id=current_user.user.user_id,
         operator_name=operator_name,
         remark=payload.remark,
+        face_detail=payload.face_detail,
+        resource=payload.resource,
+        operator=payload.operator,
+        actual_quantity=payload.actual_quantity,
+        qualified_quantity=payload.qualified_quantity,
+        rework_quantity=payload.rework_quantity,
+        scrap_quantity=payload.scrap_quantity,
     )
     return ResponseUtil.success(msg=result.get('message') or 'success', dict_content=result)
 
@@ -102,5 +124,8 @@ async def run_dashboard_outsource(
         user_id=current_user.user.user_id,
         operator_name=operator_name,
         reason=payload.reason,
+        face_detail=payload.face_detail,
+        resource=payload.resource,
+        operator=payload.operator,
     )
     return ResponseUtil.success(msg=result.get('message') or 'success', dict_content=result)

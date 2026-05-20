@@ -267,6 +267,7 @@ export const dynamicRoutes = [
     path: '/production/procedureWorkReport',
     component: Layout,
     hidden: true,
+    redirect: '/production/procedureWorkReport/index',
     permissions: ['production:procedureWorkReport:list'],
     children: [
       {
