@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS public.supplier_split_category_config (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_supplier_split_category_config_key
-    ON public.supplier_split_category_config (supplier_id, material_category, category_name)
+    ON public.supplier_split_category_config (material_category, category_name, supplier_id)
     WHERE is_deleted = 0;
 
 CREATE INDEX IF NOT EXISTS idx_supplier_split_category_config_category

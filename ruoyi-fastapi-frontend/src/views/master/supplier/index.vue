@@ -46,7 +46,6 @@
       <el-table-column label="区域" prop="regionName" width="140" show-overflow-tooltip />
       <el-table-column label="联系人" prop="contactName" width="110" />
       <el-table-column label="电话" prop="contactPhone" width="140" />
-      <el-table-column label="优先级" prop="priority" width="90" align="center" />
       <el-table-column label="状态" prop="status" width="110" align="center">
         <template #default="{ row }">
           <el-switch
@@ -110,11 +109,6 @@
           </el-col>
         </el-row>
         <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="优先级" prop="priority">
-              <el-input-number v-model="form.priority" :min="0" :step="10" style="width: 100%" />
-            </el-form-item>
-          </el-col>
           <el-col :span="12">
             <el-form-item label="状态" prop="status">
               <el-select v-model="form.status" style="width: 100%">

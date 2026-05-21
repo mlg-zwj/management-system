@@ -638,9 +638,6 @@ class PurchaseWorkbenchService:
                 )
             matched_rule, matched_keywords, matched_rules = cls._select_row_match_rules(row, rule_cache[cache_key])
             if matched_rule:
-                candidate_suppliers, candidate_supplier_summary = cls._build_rule_candidate_supplier_snapshot(
-                    matched_rules
-                )
                 category_name = (
                     cls._clean_text(getattr(matched_rule, 'category_name', None))
                     or cls._clean_text(getattr(matched_rule, 'legacy_category_name', None))
@@ -661,8 +658,8 @@ class PurchaseWorkbenchService:
                             int(rule.id) for rule in matched_rules if getattr(rule, 'id', None) is not None
                         ],
                         'match_reason': match_reason,
-                        'candidate_suppliers': candidate_suppliers,
-                        'candidate_supplier_summary': candidate_supplier_summary,
+                        'candidate_suppliers': [],
+                        'candidate_supplier_summary': None,
                     }
                 )
             else:
@@ -709,14 +706,9 @@ class PurchaseWorkbenchService:
             normalized_mold_id = cls._optional_int(mold_id)
             biz_type = cls._derive_biz_type(row)
             category_name = cls._derive_category_name(row)
-            unit_price = float(row.get('unit_price')) if row.get('unit_price') is not None else None
-            total_price = cls._calculate_split_total_price(row, unit_price=unit_price, biz_type=biz_type)
-            split_status, abnormal_flag, abnormal_reason, abnormal_note = cls._resolve_split_exception(
-                row,
-                biz_type=biz_type,
-                has_supplier_candidates=bool(row.get('candidate_suppliers')),
-                unit_price=unit_price,
-            )
+            unit_price = None
+            total_price = 0.0
+            split_status, abnormal_flag, abnormal_reason, abnormal_note = 'grouped', False, None, None
             group_key = cls._build_group_key(
                 supplier_id=None,
                 mold_id=normalized_mold_id,
@@ -739,8 +731,8 @@ class PurchaseWorkbenchService:
                     'biz_type': biz_type,
                     'category_name': category_name,
                     'match_rule_ids': row.get('match_rule_ids') or [],
-                    'candidate_suppliers': row.get('candidate_suppliers') or [],
-                    'candidate_supplier_summary': row.get('candidate_supplier_summary'),
+                    'candidate_suppliers': [],
+                    'candidate_supplier_summary': None,
                     'split_status': split_status,
                     'abnormal_flag': abnormal_flag,
                     'abnormal_reason': abnormal_reason,
@@ -749,6 +741,10 @@ class PurchaseWorkbenchService:
                     'receive_party_type': 'company',
                     'receive_party_id': None,
                     'receive_party_name': None,
+                    'receive_site_id': row.get('receive_site_id'),
+                    'receive_site_name': row.get('receive_site_name'),
+                    'receive_site_type': row.get('receive_site_type'),
+                    'receive_address_snapshot': row.get('receive_address_snapshot'),
                     'material_id': row.get('material_id'),
                     'material_no': row.get('material_no'),
                     'material_name': row.get('material_name'),
@@ -804,6 +800,10 @@ class PurchaseWorkbenchService:
                     'receive_party_type': item.get('receive_party_type'),
                     'receive_party_id': item.get('receive_party_id'),
                     'receive_party_name': item.get('receive_party_name'),
+                    'receive_site_id': item.get('receive_site_id'),
+                    'receive_site_name': item.get('receive_site_name'),
+                    'receive_site_type': item.get('receive_site_type'),
+                    'receive_address_snapshot': item.get('receive_address_snapshot'),
                     'request_ids': set(),
                     'request_nos': set(),
                     'request_expected_dates': set(),
@@ -825,16 +825,6 @@ class PurchaseWorkbenchService:
                 group['request_expected_dates'].add(request_expected_date)
             if item.get('match_rule_id') is not None and item.get('match_rule_id') not in group['match_rule_ids']:
                 group['match_rule_ids'].append(item.get('match_rule_id'))
-            for supplier in item.get('candidate_suppliers') or []:
-                supplier_id = cls._optional_int(supplier.get('supplier_id'))
-                supplier_name = cls._clean_text(supplier.get('supplier_name'))
-                if supplier_id is not None and all(
-                    cls._optional_int(existing.get('supplier_id')) != supplier_id
-                    for existing in group['candidate_suppliers']
-                ):
-                    group['candidate_suppliers'].append(supplier)
-                if supplier_name:
-                    group['candidate_supplier_names'].add(supplier_name)
             if item.get('split_status') == 'pending_pricing_confirm':
                 group['split_status'] = 'pending_pricing_confirm'
             elif group.get('split_status') != 'pending_pricing_confirm' and item.get('split_status') == 'pending_supplier_decision':
@@ -855,12 +845,10 @@ class PurchaseWorkbenchService:
             group['request_nos'] = sorted(group['request_nos'])
             group['request_expected_dates'] = sorted(group['request_expected_dates'])
             group['match_rule_ids'] = sorted(int(item) for item in group['match_rule_ids'] if item is not None)
-            group['candidate_supplier_names'] = sorted(group['candidate_supplier_names'])
-            group['candidate_supplier_summary'] = (
-                ', '.join(group['candidate_supplier_names'][:3]) if group['candidate_supplier_names'] else None
-            )
+            group['candidate_supplier_names'] = []
+            group['candidate_supplier_summary'] = None
             group['total_quantity'] = round(group['total_quantity'], 3)
-            group['total_amount'] = round(group['total_amount'], 2)
+            group['total_amount'] = 0.0
             group['details'] = sorted(
                 group['details'],
                 key=lambda item: (item.get('request_no') or '', int(item.get('request_detail_id') or 0)),
@@ -1515,7 +1503,6 @@ class PurchaseWorkbenchService:
             [int(row.get('detail_id')) for row in detail_rows if row.get('detail_id') is not None],
         )
         request_rows = cls._decorate_request_rows(detail_rows, ordered_quantity_map)
-        request_rows = await cls._enrich_rows_with_split_pricing(db, request_rows)
         order_rows = await cls._load_order_overview_rows(db)
         delivery_rows = await cls._load_delivery_overview_rows(db)
         inbound_rows = await cls._load_inbound_overview_rows(db)

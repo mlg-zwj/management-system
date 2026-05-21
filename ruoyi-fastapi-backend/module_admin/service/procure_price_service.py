@@ -149,6 +149,32 @@ class ProcurePriceService:
         return [int(item) for item in delete_model.ids.split(',') if item] if delete_model.ids else []
 
     @staticmethod
+    def _normalize_supplier_ids(model: ProcureSteelPriceModel) -> list[int]:
+        raw_ids: list[Any] = []
+        if model.supplier_ids:
+            raw_ids.extend(model.supplier_ids)
+        elif model.supplier_list:
+            for item in model.supplier_list:
+                if isinstance(item, dict):
+                    raw_ids.append(item.get('supplierId') if item.get('supplierId') is not None else item.get('supplier_id'))
+                else:
+                    raw_ids.append(getattr(item, 'supplier_id', None))
+        elif model.supplier_id is not None:
+            raw_ids.append(model.supplier_id)
+
+        normalized: list[int] = []
+        seen_ids: set[int] = set()
+        for item in raw_ids:
+            if item is None:
+                continue
+            supplier_id = int(item)
+            if supplier_id in seen_ids:
+                continue
+            seen_ids.add(supplier_id)
+            normalized.append(supplier_id)
+        return normalized
+
+    @staticmethod
     async def _supplier_snapshot(db: AsyncSession, supplier_id: int | None) -> tuple[str | None, str | None]:
         if supplier_id is None:
             return None, None
@@ -156,6 +182,17 @@ class ProcurePriceService:
         if not supplier:
             return None, None
         return supplier.partner_code, supplier.partner_name
+
+    @classmethod
+    async def _assert_unique_steel_price(cls, db: AsyncSession, model: ProcureSteelPriceModel, *, exclude_id: int | None = None) -> None:
+        rows = await ProcurePriceDao.find_active_steel_price_by_material_and_price(
+            db,
+            material_mark=str(model.material_mark or '').strip(),
+            unit_price=model.unit_price,
+            exclude_id=exclude_id,
+        )
+        if rows:
+            raise ServiceException(message='steel price already exists for the same material and price')
 
     @staticmethod
     async def _record_approval(
@@ -192,6 +229,10 @@ class ProcurePriceService:
 
     @classmethod
     async def _prepare_steel(cls, db: AsyncSession, model: ProcureSteelPriceModel) -> None:
+        supplier_ids = cls._normalize_supplier_ids(model)
+        if supplier_ids:
+            model.supplier_ids = supplier_ids
+            model.supplier_id = supplier_ids[0]
         if model.supplier_id and (not model.supplier_code or not model.supplier_name):
             supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
             model.supplier_code = model.supplier_code or supplier_code
@@ -269,8 +310,18 @@ class ProcurePriceService:
 
     @classmethod
     async def add_steel_price(cls, db: AsyncSession, model: ProcureSteelPriceModel, user_id: int | None = None) -> None:
+        supplier_ids = cls._normalize_supplier_ids(model)
+        model.supplier_ids = supplier_ids
         await cls._prepare_steel(db, model)
+        await cls._assert_unique_steel_price(db, model)
         db_obj = await ProcurePriceDao.add_steel_price(db, model)
+        await ProcurePriceDao.replace_steel_price_suppliers(
+            db,
+            price_id=int(db_obj.id),
+            supplier_ids=supplier_ids,
+            primary_supplier_id=supplier_ids[0] if supplier_ids else None,
+            user_id=user_id,
+        )
         await cls._record_approval(
             db,
             price_type='steel',
@@ -313,10 +364,22 @@ class ProcurePriceService:
         original = await ProcurePriceDao.get_steel_price_by_id(db, int(model.id))
         if not original:
             raise ServiceException(message='steel price not found')
+        supplier_ids = cls._normalize_supplier_ids(model)
+        model.supplier_ids = supplier_ids
         await cls._prepare_steel(db, model)
+        await cls._assert_unique_steel_price(db, model, exclude_id=int(model.id))
         data = model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+        data.pop('supplier_list', None)
+        data.pop('supplier_ids', None)
         data['updated_at'] = datetime.now()
         await ProcurePriceDao.edit_steel_price(db, data)
+        await ProcurePriceDao.replace_steel_price_suppliers(
+            db,
+            price_id=int(model.id),
+            supplier_ids=supplier_ids,
+            primary_supplier_id=supplier_ids[0] if supplier_ids else None,
+            user_id=user_id,
+        )
         await cls._record_approval(
             db,
             price_type='steel',

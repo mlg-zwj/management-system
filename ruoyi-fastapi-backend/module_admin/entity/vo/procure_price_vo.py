@@ -90,11 +90,29 @@ class ProcureSteelPriceModel(BaseModel):
     supplier_id: int | None = Field(default=None, description='supplier id')
     supplier_code: str | None = Field(default=None, description='supplier code')
     supplier_name: str | None = Field(default=None, description='supplier name')
+    supplier_ids: list[int] = Field(default_factory=list, description='supplier ids')
+    supplier_list: list['ProcureSteelPriceSupplierModel'] = Field(default_factory=list, description='supplier list')
     effective_status: str | None = Field(default='active', description='effective status')
     approval_status: str | None = Field(default='approved', description='approval status')
     effective_date: datetime | None = Field(default=None, description='effective date')
     expire_date: datetime | None = Field(default=None, description='expire date')
     remark: str | None = Field(default=None, description='remark')
+    created_by: int | None = Field(default=None, description='created by')
+    created_at: datetime | None = Field(default=None, description='created at')
+    updated_by: int | None = Field(default=None, description='updated by')
+    updated_at: datetime | None = Field(default=None, description='updated at')
+    is_deleted: int | None = Field(default=0, description='is deleted')
+
+
+class ProcureSteelPriceSupplierModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
+
+    id: int | None = Field(default=None, description='id')
+    steel_price_id: int | None = Field(default=None, description='steel price id')
+    supplier_id: int | None = Field(default=None, description='supplier id')
+    supplier_code: str | None = Field(default=None, description='supplier code')
+    supplier_name: str | None = Field(default=None, description='supplier name')
+    is_primary: int | None = Field(default=0, description='primary supplier flag')
     created_by: int | None = Field(default=None, description='created by')
     created_at: datetime | None = Field(default=None, description='created at')
     updated_by: int | None = Field(default=None, description='updated by')
@@ -252,3 +270,6 @@ class DeleteIdsModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     ids: str
+
+
+ProcureSteelPriceModel.model_rebuild()
