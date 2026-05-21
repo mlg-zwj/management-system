@@ -1,8 +1,13 @@
+import io
+import re
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import String, and_, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from common.vo import PageModel
 from exceptions.exception import ServiceException
@@ -13,10 +18,15 @@ from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.operation_do import Operation
+from module_admin.entity.do.part_do import Part
+from module_admin.entity.do.process_do import Process
+from module_admin.entity.do.process_operation_do import ProcessOperation
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_order_material_reservation_do import WorkOrderMaterialReservation
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel, DeleteBomModel
 from module_admin.entity.vo.material_vo import MaterialModel
+from module_admin.entity.vo.part_vo import PartModel
 from module_admin.service.material_requirement_service import MaterialRequirementService
 from module_admin.service.material_service import MaterialService
 
@@ -25,6 +35,25 @@ class BomService:
     """
     物料清单管理模块服务层
     """
+    BOM_EXCEL_HEADERS = [
+        '序号',
+        '名称',
+        '编号',
+        '材质',
+        '长',
+        '宽',
+        '高',
+        '数量',
+        '重量',
+        '热处理',
+        '材料单价',
+        '材料费',
+        '热处理单价',
+        '热处理费',
+        '工艺',
+        '加工费',
+        '总计',
+    ]
 
     @staticmethod
     def _to_decimal(value) -> Decimal:
@@ -38,6 +67,72 @@ class BomService:
     def _clean_text(value) -> str | None:
         text = str(value or '').strip()
         return text or None
+
+    @classmethod
+    def _to_decimal_or_none(cls, value) -> Decimal | None:
+        text = str(value or '').strip()
+        if not text:
+            return None
+        text = text.replace(',', '')
+        try:
+            return Decimal(text)
+        except Exception:
+            return None
+
+    @classmethod
+    def _decimal_text(cls, value, precision: int = 2) -> str:
+        if value in (None, ''):
+            return ''
+        try:
+            decimal_value = Decimal(str(value))
+        except Exception:
+            return str(value)
+        normalized = decimal_value.quantize(Decimal('1.' + ('0' * precision)))
+        return f'{normalized:.{precision}f}'
+
+    @classmethod
+    def _plain_decimal_text(cls, value) -> str:
+        if value in (None, ''):
+            return ''
+        try:
+            decimal_value = Decimal(str(value))
+        except Exception:
+            return str(value)
+        text = format(decimal_value.normalize(), 'f')
+        if '.' in text:
+            text = text.rstrip('0').rstrip('.')
+        return text or '0'
+
+    @classmethod
+    def _number_value(cls, value):
+        if value in (None, ''):
+            return None
+        try:
+            decimal_value = Decimal(str(value))
+        except Exception:
+            return value
+        if decimal_value == decimal_value.to_integral_value():
+            return int(decimal_value)
+        return float(decimal_value)
+
+    @staticmethod
+    def _dimension_text(row: dict) -> str:
+        spec = str(row.get('specification') or '').strip()
+        if spec:
+            return spec
+        values = [row.get('length'), row.get('width'), row.get('height')]
+        cleaned = [BomService._plain_decimal_text(item) for item in values if item not in (None, '')]
+        return ' x '.join(cleaned)
+
+    @classmethod
+    def _parse_dimension(cls, value) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+        text = str(value or '').strip()
+        if not text:
+            return None, None, None
+        parts = re.split(r'\s*[×xX*]\s*', text)
+        numbers = [cls._to_decimal_or_none(item) for item in parts[:3]]
+        numbers.extend([None] * (3 - len(numbers)))
+        return numbers[0], numbers[1], numbers[2]
 
     @classmethod
     async def _try_create_shared_group_requirement_from_existing_material(
@@ -751,6 +846,468 @@ class BomService:
         """
         rows = await BomDao.get_bom_shortage_by_mold_id(db, mold_id, part_id=part_id)
         return cls._decorate_purchase_status(rows)
+
+    @classmethod
+    async def export_bom_by_mold_services(cls, db: AsyncSession, mold_id: int) -> bytes:
+        mold = await MoldDao.get_mold_by_id(db, mold_id)
+        if not mold or int(getattr(mold, 'is_deleted', 0) or 0) == 1:
+            raise ServiceException(message='模具不存在')
+
+        bom_rows = await BomDao.get_bom_list(
+            db,
+            BomPageQueryModel(page_num=1, page_size=10000, mold_id=mold_id),
+            is_page=False,
+        )
+        requirement_rows = await cls._build_requirement_export_rows(db, mold_id, bom_rows)
+        rows = cls._normalize_export_source_rows([*bom_rows, *requirement_rows])
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'BOM工艺清单'
+        thin = Side(style='thin', color='B7CDE3')
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+        title_font = Font(name='Microsoft YaHei', size=18, bold=True)
+        header_font = Font(name='Microsoft YaHei', size=10, bold=True)
+        normal_font = Font(name='Microsoft YaHei', size=10)
+        label_fill = PatternFill('solid', fgColor='F5F7FA')
+        table_fill = PatternFill('solid', fgColor='EAF5FF')
+
+        widths = [6, 18, 14, 12, 10, 10, 10, 10, 10, 12, 12, 12, 14, 12, 16, 12, 12]
+        for index, width in enumerate(widths, start=1):
+            ws.column_dimensions[get_column_letter(index)].width = width
+
+        def style(row: int, col: int, *, font=None, fill=None, align=None) -> None:
+            cell = ws.cell(row=row, column=col)
+            cell.border = border
+            cell.font = font or normal_font
+            cell.alignment = align or Alignment(horizontal='center', vertical='center', wrap_text=True)
+            if fill:
+                cell.fill = fill
+
+        def merge(row: int, start_col: int, end_col: int, value, *, font=None, fill=None, align=None) -> None:
+            ws.merge_cells(start_row=row, start_column=start_col, end_row=row, end_column=end_col)
+            ws.cell(row=row, column=start_col, value=value)
+            for col in range(start_col, end_col + 1):
+                style(row, col, font=font, fill=fill, align=align)
+
+        now_text = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        bom_no = f"MJBOM{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        merge(1, 1, 3, 'RUILIJIE Metal', font=Font(name='Arial', size=16, bold=True))
+        merge(1, 4, 14, f'{mold.mold_no or mold.mold_name or ""}  -  BOM工艺清单', font=title_font)
+        merge(1, 15, 17, f'单号：{bom_no}', font=Font(name='Microsoft YaHei', size=9))
+
+        summary_rows = [
+            ('提交人', '', '提交部门', '', '提交日期', now_text),
+            ('U9核算组织', '瑞利来-模具事业部', 'U9料品大类', '模具成品套件', '', ''),
+            ('U9模具套件号', (mold.project_no or '').split('.')[0] if getattr(mold, 'project_no', None) else '', 'U9模号', mold.mold_no or '', '', ''),
+            ('整单备注', '', '', '', '', ''),
+            ('附件', '', '', '', '', ''),
+        ]
+        current_row = 2
+        for item in summary_rows:
+            merge(current_row, 1, 3, item[0], fill=label_fill, font=header_font)
+            merge(current_row, 4, 6, item[1])
+            merge(current_row, 7, 9, item[2], fill=label_fill, font=header_font)
+            merge(current_row, 10, 12, item[3])
+            merge(current_row, 13, 14, item[4], fill=label_fill, font=header_font)
+            merge(current_row, 15, 17, item[5])
+            current_row += 1
+
+        merge(current_row, 1, 17, '明细表    Excel导入', fill=PatternFill('solid', fgColor='D9FFF6'), font=header_font, align=Alignment(horizontal='left', vertical='center'))
+        current_row += 1
+        header_row = current_row
+        for col, header in enumerate(cls.BOM_EXCEL_HEADERS, start=1):
+            ws.cell(header_row, col, header)
+            style(header_row, col, fill=table_fill, font=header_font)
+        current_row += 1
+
+        total_quantity = Decimal('0')
+        total_material_fee = Decimal('0')
+        total_heat_fee = Decimal('0')
+        total_processing_fee = Decimal('0')
+        total_amount = Decimal('0')
+        for index, row in enumerate(rows, start=1):
+            length = row.get('length')
+            width = row.get('width')
+            height = row.get('height')
+            if not any(item not in (None, '') for item in (length, width, height)):
+                length, width, height = cls._parse_dimension(row.get('specification'))
+            quantity = cls._to_decimal(row.get('quantity'))
+            material_fee = cls._to_decimal(row.get('materialFee') or row.get('material_fee'))
+            heat_fee = cls._to_decimal(row.get('heatTreatmentFee') or row.get('heat_treatment_fee'))
+            processing_fee = cls._to_decimal(row.get('processingFee') or row.get('processing_fee'))
+            amount = cls._to_decimal(row.get('totalAmount') or row.get('total_amount'))
+            total_quantity += quantity
+            total_material_fee += material_fee
+            total_heat_fee += heat_fee
+            total_processing_fee += processing_fee
+            total_amount += amount
+            values = [
+                index,
+                row.get('partName') or row.get('part_name') or row.get('materialName') or row.get('material_name'),
+                row.get('partNo') or row.get('part_no') or row.get('materialNo') or row.get('material_no'),
+                row.get('materialName') or row.get('material_name'),
+                cls._number_value(length),
+                cls._number_value(width),
+                cls._number_value(height),
+                cls._number_value(quantity),
+                cls._number_value(row.get('weight')),
+                row.get('heatTreatment') or row.get('heat_treatment'),
+                cls._number_value(row.get('materialUnitPrice') or row.get('material_unit_price')),
+                cls._number_value(material_fee),
+                cls._number_value(row.get('heatTreatmentUnitPrice') or row.get('heat_treatment_unit_price')),
+                cls._number_value(heat_fee),
+                row.get('processName') or row.get('process_name'),
+                cls._number_value(processing_fee),
+                cls._number_value(amount),
+            ]
+            for col, value in enumerate(values, start=1):
+                ws.cell(current_row, col, value)
+                style(current_row, col)
+            current_row += 1
+
+        summary_values = ['', '', '', '', '', '', '', cls._number_value(total_quantity), '', '', '', cls._number_value(total_material_fee), '', cls._number_value(total_heat_fee), '', cls._number_value(total_processing_fee), cls._number_value(total_amount)]
+        for col, value in enumerate(summary_values, start=1):
+            ws.cell(current_row, col, value)
+            style(current_row, col, fill=PatternFill('solid', fgColor='FFF2CC'), font=header_font)
+
+        output = io.BytesIO()
+        wb.save(output)
+        return output.getvalue()
+
+    @classmethod
+    def _find_bom_header_row(cls, ws) -> tuple[int, dict[str, int]]:
+        for row_index in range(1, min(ws.max_row, 30) + 1):
+            headers = {
+                str(ws.cell(row_index, col).value or '').strip(): col
+                for col in range(1, ws.max_column + 1)
+                if str(ws.cell(row_index, col).value or '').strip()
+            }
+            if {'序号', '名称', '编号', '材质'}.issubset(set(headers)):
+                return row_index, headers
+        raise ServiceException(message='未找到BOM明细表头，请确认Excel包含“序号、名称、编号、材质”等列')
+
+    @classmethod
+    def _excel_cell(cls, ws, row_index: int, headers: dict[str, int], header: str):
+        col = headers.get(header)
+        if not col:
+            return None
+        return ws.cell(row_index, col).value
+
+    @classmethod
+    def _first_value(cls, row: dict, *keys):
+        for key in keys:
+            value = row.get(key)
+            if value not in (None, ''):
+                return value
+        return None
+
+    @classmethod
+    def _normalize_export_source_rows(cls, rows: list[dict]) -> list[dict]:
+        normalized_rows = []
+        for row in rows:
+            length = cls._first_value(row, 'length')
+            width = cls._first_value(row, 'width')
+            height = cls._first_value(row, 'height')
+            if not any(item not in (None, '') for item in (length, width, height)):
+                length, width, height = cls._parse_dimension(cls._first_value(row, 'specification', 'materialSpecification', 'material_specification'))
+            normalized_rows.append(
+                {
+                    **row,
+                    'part_name': cls._first_value(row, 'partName', 'part_name', 'boardPartName', 'board_part_name', 'materialName', 'material_name'),
+                    'part_no': cls._first_value(row, 'partNo', 'part_no', 'boardPartCode', 'board_part_code', 'materialNo', 'material_no'),
+                    'material_name': cls._first_value(row, 'materialName', 'material_name'),
+                    'length': length,
+                    'width': width,
+                    'height': height,
+                    'quantity': cls._first_value(row, 'quantity'),
+                    'weight': cls._first_value(row, 'weight'),
+                    'heat_treatment': cls._first_value(row, 'heatTreatment', 'heat_treatment'),
+                    'material_unit_price': cls._first_value(row, 'materialUnitPrice', 'material_unit_price'),
+                    'material_fee': cls._first_value(row, 'materialFee', 'material_fee'),
+                    'heat_treatment_unit_price': cls._first_value(row, 'heatTreatmentUnitPrice', 'heat_treatment_unit_price'),
+                    'heat_treatment_fee': cls._first_value(row, 'heatTreatmentFee', 'heat_treatment_fee'),
+                    'process_name': cls._first_value(row, 'processName', 'process_name'),
+                    'processing_fee': cls._first_value(row, 'processingFee', 'processing_fee'),
+                    'total_amount': cls._first_value(row, 'totalAmount', 'total_amount'),
+                }
+            )
+        return normalized_rows
+
+    @classmethod
+    async def _build_requirement_export_rows(cls, db: AsyncSession, mold_id: int, existing_rows: list[dict]) -> list[dict]:
+        existing_keys = {
+            (
+                str(cls._first_value(row, 'partId', 'part_id') or ''),
+                str(cls._first_value(row, 'materialId', 'material_id') or ''),
+            )
+            for row in existing_rows
+        }
+        requirement_models = await MaterialRequirementService.get_requirement_list_by_mold_id_services(db, mold_id)
+        part_ids = [
+            int(model.part_id)
+            for model in requirement_models
+            if getattr(model, 'part_id', None) is not None
+        ]
+        process_route_map = await cls._build_part_process_route_map(db, part_ids)
+        export_rows: list[dict] = []
+        seen_keys: set[tuple[str, str, str]] = set()
+        for model in requirement_models:
+            row = model.model_dump(by_alias=True)
+            quantity = cls._to_decimal(cls._first_value(row, 'quantity'))
+            if quantity <= 0:
+                continue
+            part_id = cls._first_value(row, 'partId', 'part_id')
+            material_id = cls._first_value(row, 'materialId', 'material_id')
+            if (str(part_id or ''), str(material_id or '')) in existing_keys:
+                continue
+            part_no = cls._first_value(row, 'boardPartCode', 'board_part_code', 'sharedGroupCode', 'shared_group_code')
+            part_name = cls._first_value(row, 'boardPartName', 'board_part_name')
+            material_name = cls._first_value(row, 'materialName', 'material_name')
+            row_key = (str(part_no or ''), str(material_name or ''), str(cls._first_value(row, 'materialSpecification', 'material_specification') or ''))
+            if row_key in seen_keys:
+                continue
+            seen_keys.add(row_key)
+            export_rows.append(
+                {
+                    'part_id': part_id,
+                    'material_id': material_id,
+                    'part_no': part_no,
+                    'part_name': part_name,
+                    'material_no': cls._first_value(row, 'materialNo', 'material_no'),
+                    'material_name': material_name,
+                    'specification': cls._first_value(row, 'materialSpecification', 'material_specification'),
+                    'length': cls._first_value(row, 'length'),
+                    'width': cls._first_value(row, 'width'),
+                    'height': cls._first_value(row, 'height'),
+                    'quantity': quantity,
+                    'unit': cls._first_value(row, 'unit') or '张',
+                    'weight': cls._first_value(row, 'weight'),
+                    'process_name': process_route_map.get(int(part_id)) if part_id is not None else None,
+                }
+            )
+        return export_rows
+
+    @classmethod
+    async def _build_part_process_route_map(cls, db: AsyncSession, part_ids: list[int]) -> dict[int, str]:
+        normalized_part_ids = sorted({int(part_id) for part_id in part_ids if part_id is not None})
+        if not normalized_part_ids:
+            return {}
+        result = await db.execute(
+            select(
+                Part.id,
+                Operation.operation_no,
+                Operation.operation_name,
+            )
+            .select_from(Part)
+            .join(Process, cast(Process.id, String) == Part.process_id)
+            .join(
+                ProcessOperation,
+                and_(ProcessOperation.process_id == Process.id, ProcessOperation.is_deleted == 0),
+            )
+            .join(Operation, and_(Operation.id == ProcessOperation.operation_id, Operation.is_deleted == 0))
+            .where(Part.id.in_(normalized_part_ids), Part.is_deleted == 0, Process.is_deleted == 0)
+            .order_by(Part.id.asc(), ProcessOperation.sequence.asc(), ProcessOperation.id.asc())
+        )
+        route_parts: dict[int, list[str]] = {}
+        for part_id, operation_no, operation_name in result.all():
+            route_value = str(operation_no or operation_name or '').strip()
+            if route_value:
+                route_parts.setdefault(int(part_id), []).append(route_value)
+        route_map = {
+            part_id: '-'.join(operation_values)
+            for part_id, operation_values in route_parts.items()
+        }
+        return route_map
+
+    @classmethod
+    async def _ensure_import_part(cls, db: AsyncSession, mold, row: dict, user_id: int | None):
+        part_no = cls._clean_text(row.get('part_no'))
+        part_name = cls._clean_text(row.get('part_name')) or part_no
+        if not part_no:
+            raise ServiceException(message=f"第{row.get('row_index')}行零件编号不能为空")
+        part = await PartDao.get_part_by_mold_and_part_no(db, int(mold.id), part_no)
+        if part:
+            update_payload = {}
+            if part_name and getattr(part, 'part_name', None) != part_name:
+                update_payload['part_name'] = part_name
+            for key in ('length', 'width', 'height', 'weight', 'process_name', 'material'):
+                value = row.get(key)
+                if value not in (None, ''):
+                    update_payload[key] = value
+            if update_payload:
+                update_payload.update({'id': part.id, 'updated_by': user_id, 'updated_at': datetime.now()})
+                await PartDao.edit_part_dao(db, update_payload)
+            return part
+        return await PartDao.add_part_dao(
+            db,
+            PartModel(
+                part_no=part_no,
+                part_name=part_name or part_no,
+                mold_id=int(mold.id),
+                mold_no=mold.mold_no,
+                material=row.get('material_name'),
+                weight=row.get('weight'),
+                dimension=row.get('specification'),
+                length=row.get('length'),
+                width=row.get('width'),
+                height=row.get('height'),
+                quantity=int(cls._to_decimal(row.get('quantity')) or 1),
+                process_name=row.get('process_name'),
+                status='pending',
+                is_deleted=0,
+                created_by=user_id,
+                created_at=datetime.now(),
+            ),
+        )
+
+    @classmethod
+    async def _ensure_import_material(cls, db: AsyncSession, mold, part, row: dict, user_id: int | None):
+        material_name = cls._clean_text(row.get('material_name'))
+        if not material_name:
+            raise ServiceException(message=f"第{row.get('row_index')}行材质不能为空")
+        specification = cls._clean_text(row.get('specification')) or cls._dimension_text(row)
+        result = await db.execute(
+            select(Material).where(
+                Material.mold_id == int(mold.id),
+                Material.part_id == int(part.id),
+                Material.material_name == material_name,
+                Material.specification == specification,
+                Material.is_deleted == 0,
+            ).order_by(Material.id.desc())
+        )
+        material = result.scalars().first()
+        if material:
+            update_data = {'id': material.id}
+            if row.get('material_unit_price') is not None:
+                update_data['unit_price'] = row.get('material_unit_price')
+            if update_data.keys() != {'id'}:
+                update_data['updated_by'] = user_id
+                update_data['updated_at'] = datetime.now()
+                await MaterialDao.edit(db, update_data)
+            return material
+        normalized = await MaterialService.prepare_model_for_create(
+            db,
+            MaterialModel(
+                material_name=material_name,
+                material_category=MaterialService.MATERIAL_CATEGORY_STEEL,
+                material_type=MaterialService.MATERIAL_TYPE_CUSTOM,
+                mold_id=int(mold.id),
+                part_id=int(part.id),
+                specification=specification,
+                unit=row.get('unit') or 'PCS',
+                unit_price=row.get('material_unit_price'),
+                stock_quantity=Decimal('0'),
+                safety_stock=Decimal('0'),
+                status=MaterialService.STATUS_ACTIVE,
+                created_by=user_id,
+            ),
+        )
+        return await MaterialDao.add(db, normalized)
+
+    @classmethod
+    def _build_import_rows(cls, content: bytes) -> list[dict]:
+        wb = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
+        ws = wb.active
+        header_row, headers = cls._find_bom_header_row(ws)
+        rows = []
+        for row_index in range(header_row + 1, ws.max_row + 1):
+            part_no = cls._clean_text(cls._excel_cell(ws, row_index, headers, '编号'))
+            part_name = cls._clean_text(cls._excel_cell(ws, row_index, headers, '名称'))
+            material_name = cls._clean_text(cls._excel_cell(ws, row_index, headers, '材质'))
+            if not any([part_no, part_name, material_name]):
+                continue
+            length = cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '长'))
+            width = cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '宽'))
+            height = cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '高'))
+            specification = cls._dimension_text({'length': length, 'width': width, 'height': height})
+            rows.append(
+                {
+                    'row_index': row_index,
+                    'part_name': part_name,
+                    'part_no': part_no,
+                    'material_name': material_name,
+                    'length': length,
+                    'width': width,
+                    'height': height,
+                    'specification': specification,
+                    'quantity': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '数量')) or Decimal('1'),
+                    'unit': 'PCS',
+                    'weight': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '重量')),
+                    'heat_treatment': cls._clean_text(cls._excel_cell(ws, row_index, headers, '热处理')),
+                    'material_unit_price': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '材料单价')),
+                    'material_fee': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '材料费')),
+                    'heat_treatment_unit_price': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '热处理单价')),
+                    'heat_treatment_fee': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '热处理费')),
+                    'process_name': cls._clean_text(cls._excel_cell(ws, row_index, headers, '工艺')),
+                    'processing_fee': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '加工费')),
+                    'total_amount': cls._to_decimal_or_none(cls._excel_cell(ws, row_index, headers, '总计')),
+                }
+            )
+        return rows
+
+    @classmethod
+    async def import_bom_by_mold_services(cls, db: AsyncSession, mold_id: int, content: bytes, user_id: int | None = None) -> dict:
+        mold = await MoldDao.get_mold_by_id(db, mold_id)
+        if not mold or int(getattr(mold, 'is_deleted', 0) or 0) == 1:
+            raise ServiceException(message='模具不存在')
+        import_rows = cls._build_import_rows(content)
+        if not import_rows:
+            raise ServiceException(message='Excel中没有可导入的BOM明细')
+
+        created_count = 0
+        updated_count = 0
+        material_ids: set[int] = set()
+        for row in import_rows:
+            part = await cls._ensure_import_part(db, mold, row, user_id)
+            material = await cls._ensure_import_material(db, mold, part, row, user_id)
+            material_ids.add(int(material.id))
+            existing_bom = await BomDao.get_bom_by_unique_key(db, int(mold.id), int(part.id), int(material.id))
+            bom_model = BomModel(
+                id=int(existing_bom.id) if existing_bom else None,
+                bom_no=material.material_no,
+                mold_id=int(mold.id),
+                part_id=int(part.id),
+                material_id=int(material.id),
+                material_no=material.material_no,
+                material_name=material.material_name,
+                specification=material.specification,
+                length=row.get('length'),
+                width=row.get('width'),
+                height=row.get('height'),
+                quantity=row.get('quantity'),
+                unit=material.unit or row.get('unit') or 'PCS',
+                weight=row.get('weight'),
+                heat_treatment=row.get('heat_treatment'),
+                material_unit_price=row.get('material_unit_price'),
+                material_fee=row.get('material_fee'),
+                heat_treatment_unit_price=row.get('heat_treatment_unit_price'),
+                heat_treatment_fee=row.get('heat_treatment_fee'),
+                process_name=row.get('process_name'),
+                processing_fee=row.get('processing_fee'),
+                total_amount=row.get('total_amount'),
+                is_purchased=0,
+                remark=None,
+                created_by=user_id,
+                updated_by=user_id,
+            )
+            await cls._validate_and_prepare_bom(db, bom_model, exclude_id=int(existing_bom.id) if existing_bom else None)
+            payload = bom_model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
+            if existing_bom:
+                payload['id'] = int(existing_bom.id)
+                payload['updated_at'] = datetime.now()
+                await BomDao.edit_bom_dao(db, payload)
+                updated_count += 1
+            else:
+                bom_model.created_at = datetime.now()
+                await BomDao.add_bom_dao(db, bom_model)
+                created_count += 1
+
+        affected_mold_ids = await cls.sync_bom_shortage_by_material_ids(db, material_ids, updated_by=user_id)
+        affected_mold_ids.add(int(mold.id))
+        await cls.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids, updated_by=user_id)
+        await db.commit()
+        return {'total': len(import_rows), 'created': created_count, 'updated': updated_count}
 
     @classmethod
     async def get_bom_mold_summary_report_services(

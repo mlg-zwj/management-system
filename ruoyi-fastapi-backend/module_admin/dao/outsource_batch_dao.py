@@ -235,6 +235,16 @@ class OutsourceBatchDao:
             )
         )
 
+    @classmethod
+    async def update_batch_status(cls, db: AsyncSession, batch_id: int, status: int, updated_by: int | None = None) -> None:
+        await cls.ensure_schema(db)
+        update_time = datetime.now()
+        await db.execute(
+            update(OutsourceBatch)
+            .where(OutsourceBatch.id == batch_id, OutsourceBatch.is_deleted == 0)
+            .values(status=status, updated_by=updated_by, updated_at=update_time)
+        )
+
 
 class OutsourceBatchItemDao:
     """

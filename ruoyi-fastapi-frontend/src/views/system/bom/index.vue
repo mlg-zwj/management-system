@@ -62,6 +62,30 @@
           删除
         </el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button
+          v-if="activeTab === 'demand'"
+          type="warning"
+          plain
+          icon="Upload"
+          @click="openBomImportDialog"
+          v-hasPermi="['system:bom:add']"
+        >
+          按模具导入
+        </el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button
+          v-if="activeTab === 'demand'"
+          type="info"
+          plain
+          icon="Download"
+          @click="openBomExportDialog"
+          v-hasPermi="['system:bom:list']"
+        >
+          按模具导出
+        </el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="loadActiveTab"></right-toolbar>
     </el-row>
 
@@ -500,6 +524,66 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-dialog title="按模具导出BOM工艺清单" v-model="bomExportOpen" width="520px" append-to-body>
+      <el-form label-width="100px">
+        <el-form-item label="模具编号" required>
+          <el-select v-model="bomExportForm.moldId" placeholder="请选择模具" filterable style="width: 100%">
+            <el-option
+              v-for="item in moldOptions"
+              :key="item.id"
+              :label="item.moldNo || item.moldName"
+              :value="item.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :loading="bomExportLoading" @click="submitBomExport">导 出</el-button>
+          <el-button @click="cancelBomExport">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog title="按模具导入BOM工艺清单" v-model="bomImportOpen" width="560px" append-to-body>
+      <el-form label-width="100px">
+        <el-form-item label="模具编号" required>
+          <el-select v-model="bomImportForm.moldId" placeholder="请选择模具" filterable style="width: 100%">
+            <el-option
+              v-for="item in moldOptions"
+              :key="item.id"
+              :label="item.moldNo || item.moldName"
+              :value="item.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="Excel文件" required>
+          <el-upload
+            ref="bomImportUploadRef"
+            drag
+            action="#"
+            accept=".xlsx,.xls"
+            :auto-upload="false"
+            :limit="1"
+            :on-change="handleBomImportFileChange"
+            :on-remove="handleBomImportFileRemove"
+          >
+            <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+            <div class="el-upload__text">拖拽文件到这里，或点击选择</div>
+            <template #tip>
+              <div class="bom-import-tip">请使用 BOM工艺清单 模板，导入会按当前模具写入或更新BOM明细。</div>
+            </template>
+          </el-upload>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :loading="bomImportLoading" @click="submitBomImport">导 入</el-button>
+          <el-button @click="cancelBomImport">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -507,10 +591,13 @@
 import { computed, getCurrentInstance, reactive, ref, toRefs } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { UploadFilled } from '@element-plus/icons-vue'
 import {
   addBom,
   delBom,
+  exportBomByMold,
   getBom,
+  importBomByMold,
   listBom,
   updateBom
 } from '@/api/system/bom'
@@ -558,6 +645,18 @@ const moldOptions = ref([])
 const allPartOptions = ref([])
 const currentPartOptions = ref([])
 const materialOptions = ref([])
+const bomExportOpen = ref(false)
+const bomExportLoading = ref(false)
+const bomExportForm = reactive({
+  moldId: undefined
+})
+const bomImportOpen = ref(false)
+const bomImportLoading = ref(false)
+const bomImportUploadRef = ref()
+const bomImportFile = ref(null)
+const bomImportForm = reactive({
+  moldId: undefined
+})
 function defaultQueryParams() {
   return {
     pageNum: 1,
@@ -1599,6 +1698,95 @@ async function submitForm() {
 function cancel() {
   open.value = false
   reset()
+}
+
+function selectedMoldOption(moldId = queryParams.value.moldId) {
+  const normalizedMoldId = normalizeId(moldId)
+  return moldOptions.value.find(item => normalizeId(item.id) === normalizedMoldId)
+}
+
+function requireSelectedMold(moldId = queryParams.value.moldId) {
+  const mold = selectedMoldOption(moldId)
+  if (!mold) {
+    ElMessage.warning('请先选择模具')
+    return null
+  }
+  return mold
+}
+
+function openBomExportDialog() {
+  bomExportForm.moldId = queryParams.value.moldId
+  bomExportOpen.value = true
+}
+
+function cancelBomExport() {
+  bomExportOpen.value = false
+}
+
+async function submitBomExport() {
+  const mold = requireSelectedMold(bomExportForm.moldId)
+  if (!mold) {
+    return
+  }
+  const moldLabel = mold.moldNo || mold.moldName || mold.id
+  bomExportLoading.value = true
+  try {
+    await exportBomByMold(
+      { moldId: mold.id },
+      `BOM工艺清单_${moldLabel}_${parseTime(new Date(), '{y}{m}{d}{h}{i}')}.xlsx`
+    )
+    bomExportOpen.value = false
+  } finally {
+    bomExportLoading.value = false
+  }
+}
+
+function openBomImportDialog() {
+  bomImportForm.moldId = queryParams.value.moldId
+  bomImportFile.value = null
+  bomImportUploadRef.value?.clearFiles()
+  bomImportOpen.value = true
+}
+
+function handleBomImportFileChange(uploadFile) {
+  bomImportFile.value = uploadFile?.raw || null
+}
+
+function handleBomImportFileRemove() {
+  bomImportFile.value = null
+}
+
+function cancelBomImport() {
+  bomImportOpen.value = false
+  bomImportFile.value = null
+  bomImportUploadRef.value?.clearFiles()
+}
+
+async function submitBomImport() {
+  const mold = requireSelectedMold(bomImportForm.moldId)
+  if (!mold) {
+    return
+  }
+  if (!bomImportFile.value) {
+    ElMessage.warning('请选择需要导入的Excel文件')
+    return
+  }
+  const formData = new FormData()
+  formData.append('moldId', mold.id)
+  formData.append('file', bomImportFile.value)
+  bomImportLoading.value = true
+  try {
+    const response = await importBomByMold(formData)
+    const data = response?.data || {}
+    ElMessage.success(response?.msg || `导入成功：新增${data.created || 0}条，更新${data.updated || 0}条`)
+    queryParams.value.moldId = mold.id
+    bomImportOpen.value = false
+    bomImportFile.value = null
+    bomImportUploadRef.value?.clearFiles()
+    await loadActiveTab()
+  } finally {
+    bomImportLoading.value = false
+  }
 }
 
 function handleQuery() {

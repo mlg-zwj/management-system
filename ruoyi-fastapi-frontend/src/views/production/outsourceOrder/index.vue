@@ -279,8 +279,8 @@
       <el-form :inline="true" class="mold-export-scope-form">
         <el-form-item label="委外范围" required>
           <el-radio-group v-model="selectedExportScope" :disabled="!selectedExportMold">
-            <el-radio-button label="part">零件委外</el-radio-button>
-            <el-radio-button label="operation">工序委外</el-radio-button>
+            <el-radio-button label="part" :disabled="isExportScopeDisabled('part')">零件委外</el-radio-button>
+            <el-radio-button label="operation" :disabled="isExportScopeDisabled('operation')">工序委外</el-radio-button>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -378,7 +378,7 @@ function firstDefined(...values) {
 function normalizeOutsourceOrder(order = {}) {
   const outsourceScope = firstDefined(order.outsourceScope, order.outsource_scope, '')
   const normalizedOutsourceScope = String(outsourceScope || '').trim().toLowerCase() || (
-    order.operationId || order.operation_id ? 'operation' : 'part'
+    order.operationId || order.operation_id || order.operationName || order.operation_name ? 'operation' : 'part'
   )
   return {
     ...order,
@@ -437,6 +437,32 @@ function outsourceScopeTagType(scope) {
   return String(scope || '').trim().toLowerCase() === 'operation' ? 'success' : 'danger';
 }
 
+function getMoldScopeCount(mold, scope) {
+  const field = scope === 'operation' ? 'operationCount' : 'partCount';
+  const snakeField = scope === 'operation' ? 'operation_count' : 'part_count';
+  const value = firstDefined(mold?.[field], mold?.[snakeField]);
+  return value === undefined || value === null || value === '' ? null : Number(value);
+}
+
+function getOnlyAvailableExportScope(mold) {
+  const partCount = getMoldScopeCount(mold, 'part');
+  const operationCount = getMoldScopeCount(mold, 'operation');
+  if (partCount > 0 && operationCount === 0) {
+    return 'part';
+  }
+  if (operationCount > 0 && partCount === 0) {
+    return 'operation';
+  }
+  return undefined;
+}
+
+function isExportScopeDisabled(scope) {
+  if (!selectedExportMold.value) {
+    return true;
+  }
+  return getMoldScopeCount(selectedExportMold.value, scope) === 0;
+}
+
 function handleQuery() {
   queryParams.value.pageNum = 1;
   getList();
@@ -488,7 +514,7 @@ function resetMoldExportQuery() {
 
 function handleMoldExportCurrentChange(row) {
   selectedExportMold.value = row || null;
-  selectedExportScope.value = undefined;
+  selectedExportScope.value = getOnlyAvailableExportScope(row);
 }
 
 async function confirmMoldExport(row) {
@@ -501,11 +527,14 @@ async function confirmMoldExport(row) {
     ElMessage.warning('请选择委外范围');
     return;
   }
+  if (isExportScopeDisabled(selectedExportScope.value)) {
+    ElMessage.warning('当前模具没有该委外范围的可导出明细');
+    return;
+  }
   const params = {
     pageNum: 1,
     pageSize: 10,
     exportScope: 'all',
-    moldId: mold.id,
     moldNo: mold.moldNo || mold.mold_no,
     exactMoldNo: true,
     outsourceScope: selectedExportScope.value

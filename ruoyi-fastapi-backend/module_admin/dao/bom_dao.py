@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, case, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -28,6 +28,24 @@ class BomDao:
     """
     物料清单管理模块数据库操作层
     """
+    @classmethod
+    async def ensure_schema(cls, db: AsyncSession) -> None:
+        statements = [
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS length NUMERIC(14, 3)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS width NUMERIC(14, 3)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS height NUMERIC(14, 3)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS weight NUMERIC(14, 3)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS heat_treatment VARCHAR(100)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS material_unit_price NUMERIC(14, 2)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS material_fee NUMERIC(14, 2)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS heat_treatment_unit_price NUMERIC(14, 2)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS heat_treatment_fee NUMERIC(14, 2)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS process_name VARCHAR(200)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS processing_fee NUMERIC(14, 2)",
+            "ALTER TABLE bom ADD COLUMN IF NOT EXISTS total_amount NUMERIC(14, 2)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
 
     @staticmethod
     def _material_name_expr():
@@ -304,8 +322,20 @@ class BomDao:
                 Material.category.label('material_category'),
                 material_name_expr.label('material_name'),
                 specification_expr.label('specification'),
+                Bom.length,
+                Bom.width,
+                Bom.height,
                 Bom.quantity,
                 unit_expr.label('unit'),
+                Bom.weight,
+                Bom.heat_treatment,
+                Bom.material_unit_price,
+                Bom.material_fee,
+                Bom.heat_treatment_unit_price,
+                Bom.heat_treatment_fee,
+                Bom.process_name,
+                Bom.processing_fee,
+                Bom.total_amount,
                 total_stock_quantity_expr.label('stock_quantity'),
                 total_stock_quantity_expr.label('total_stock_quantity'),
                 assigned_quantity_expr.label('assigned_quantity'),
@@ -394,12 +424,14 @@ class BomDao:
         """
         根据BOM id获取BOM实体信息
         """
+        await cls.ensure_schema(db)
         return (await db.execute(select(Bom).where(Bom.id == bom_id))).scalars().first()
 
     @classmethod
     async def get_boms_by_ids(cls, db: AsyncSession, bom_ids: list[int]) -> list[Bom]:
         if not bom_ids:
             return []
+        await cls.ensure_schema(db)
         result = await db.execute(select(Bom).where(Bom.id.in_(bom_ids), Bom.is_deleted == 0))
         return result.scalars().all()
 
@@ -407,6 +439,7 @@ class BomDao:
     async def get_boms_by_material_ids(cls, db: AsyncSession, material_ids: list[int]) -> list[Bom]:
         if not material_ids:
             return []
+        await cls.ensure_schema(db)
         result = await db.execute(select(Bom).where(Bom.material_id.in_(material_ids), Bom.is_deleted == 0))
         return result.scalars().all()
 
@@ -414,6 +447,7 @@ class BomDao:
     async def get_boms_by_part_ids(cls, db: AsyncSession, part_ids: list[int]) -> list[Bom]:
         if not part_ids:
             return []
+        await cls.ensure_schema(db)
         result = await db.execute(select(Bom).where(Bom.part_id.in_(part_ids), Bom.is_deleted == 0))
         return result.scalars().all()
 
@@ -421,6 +455,7 @@ class BomDao:
     async def get_boms_by_mold_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Bom]:
         if not mold_ids:
             return []
+        await cls.ensure_schema(db)
         result = await db.execute(select(Bom).where(Bom.mold_id.in_(mold_ids), Bom.is_deleted == 0))
         return result.scalars().all()
 
@@ -428,6 +463,7 @@ class BomDao:
     async def get_common_boms_by_mold_ids(cls, db: AsyncSession, mold_ids: list[int]) -> list[Bom]:
         if not mold_ids:
             return []
+        await cls.ensure_schema(db)
         result = await db.execute(
             select(Bom).where(Bom.mold_id.in_(mold_ids), Bom.part_id.is_(None), Bom.is_deleted == 0)
         )
@@ -438,6 +474,7 @@ class BomDao:
         """
         根据BOM id获取BOM详情信息
         """
+        await cls.ensure_schema(db)
         query = cls._build_detail_query().where(Bom.id == bom_id)
         result = await db.execute(query)
         row = result.mappings().first()
@@ -464,6 +501,7 @@ class BomDao:
         """
         根据查询参数获取BOM列表信息
         """
+        await cls.ensure_schema(db)
         query = cls._build_detail_query(query_object)
         bom_list: PageModel | list[dict[str, Any]] = await PageUtil.paginate(
             db, query, query_object.page_num, query_object.page_size, is_page
@@ -475,22 +513,32 @@ class BomDao:
         """
         新增物料清单数据库操作
         """
-        db_bom = Bom(
-            **bom.model_dump(
-                exclude={
-                    'id',
-                    'created_at',
-                    'updated_at',
-                    'mold_name',
-                    'part_name',
-                    'material_no',
-                    'purchase_status',
-                    'shortage_quantity',
-                    'allocated_quantity',
-                },
-                exclude_none=True,
-            )
+        await cls.ensure_schema(db)
+        exclude_keys = {
+            'id',
+            'created_at',
+            'updated_at',
+            'mold_name',
+            'mold_no',
+            'part_name',
+            'part_no',
+            'material_no',
+            'purchase_status',
+            'total_stock_quantity',
+            'assigned_quantity',
+            'available_quantity',
+            'unassigned_quantity',
+            'reserved_quantity',
+            'issued_quantity',
+            'consumed_quantity',
+            'allocated_quantity',
+        }
+        allowed_columns = {column.name for column in Bom.__table__.columns}
+        payload = (
+            bom.model_dump(exclude=exclude_keys, exclude_none=True)
         )
+        payload = {key: value for key, value in payload.items() if key in allowed_columns}
+        db_bom = Bom(**payload)
         db.add(db_bom)
         await db.flush()
         return db_bom
@@ -500,16 +548,27 @@ class BomDao:
         """
         编辑物料清单数据库操作
         """
+        await cls.ensure_schema(db)
         exclude_keys = {
             'id',
             'mold_name',
+            'mold_no',
             'part_name',
+            'part_no',
             'material_no',
             'purchase_status',
+            'total_stock_quantity',
+            'assigned_quantity',
+            'available_quantity',
+            'unassigned_quantity',
+            'reserved_quantity',
+            'issued_quantity',
+            'consumed_quantity',
             'shortage_quantity',
             'allocated_quantity',
         }
-        filtered_bom = {k: v for k, v in bom.items() if k not in exclude_keys}
+        allowed_columns = {column.name for column in Bom.__table__.columns}
+        filtered_bom = {k: v for k, v in bom.items() if k not in exclude_keys and k in allowed_columns}
         await db.execute(update(Bom).where(Bom.id == bom.get('id')).values(**filtered_bom))
 
     @classmethod
@@ -517,18 +576,21 @@ class BomDao:
         """
         删除物料清单数据库操作
         """
+        await cls.ensure_schema(db)
         await db.execute(delete(Bom).where(Bom.id.in_(bom_ids)))
 
     @classmethod
     async def delete_boms_by_mold_ids_hard(cls, db: AsyncSession, mold_ids: list[int]) -> None:
         if not mold_ids:
             return
+        await cls.ensure_schema(db)
         await db.execute(delete(Bom).where(Bom.mold_id.in_(mold_ids)))
 
     @classmethod
     async def delete_boms_by_part_ids_hard(cls, db: AsyncSession, part_ids: list[int]) -> None:
         if not part_ids:
             return
+        await cls.ensure_schema(db)
         await db.execute(delete(Bom).where(Bom.part_id.in_(part_ids)))
 
     @classmethod
@@ -538,6 +600,7 @@ class BomDao:
         """
         根据模具ID获取BOM缺料信息
         """
+        await cls.ensure_schema(db)
         report_query = BomReportQueryModel(mold_id=mold_id, part_id=part_id)
         return await cls.get_purchase_progress_report(db, report_query)
 
@@ -545,6 +608,7 @@ class BomDao:
     async def get_bom_by_unique_key(
         cls, db: AsyncSession, mold_id: int, part_id: int | None, material_id: int, exclude_id: int | None = None
     ) -> Bom | None:
+        await cls.ensure_schema(db)
         query = select(Bom).where(
             Bom.mold_id == mold_id,
             Bom.material_id == material_id,
@@ -559,6 +623,7 @@ class BomDao:
     async def has_related_records(cls, db: AsyncSession, bom_ids: list[int]) -> bool:
         if not bom_ids:
             return False
+        await cls.ensure_schema(db)
 
         statements = (
             select(func.count()).select_from(PurchaseRequestDetail).where(PurchaseRequestDetail.bom_id.in_(bom_ids)),
@@ -575,6 +640,7 @@ class BomDao:
     async def get_mold_summary_report(
         cls, db: AsyncSession, query_object: BomReportQueryModel
     ) -> list[dict[str, Any]]:
+        await cls.ensure_schema(db)
         detail_subquery = cls._build_detail_query(query_object).subquery()
         quantity_sum_expr = func.coalesce(func.sum(detail_subquery.c.quantity), 0)
         total_stock_quantity_expr = func.max(func.coalesce(detail_subquery.c.total_stock_quantity, 0))
@@ -626,6 +692,7 @@ class BomDao:
     async def get_material_summary_report(
         cls, db: AsyncSession, query_object: BomReportQueryModel
     ) -> list[dict[str, Any]]:
+        await cls.ensure_schema(db)
         detail_subquery = cls._build_detail_query(query_object).subquery()
         quantity_sum_expr = func.coalesce(func.sum(detail_subquery.c.quantity), 0)
         total_stock_quantity_expr = func.max(func.coalesce(detail_subquery.c.total_stock_quantity, 0))
@@ -673,6 +740,7 @@ class BomDao:
     async def get_purchase_progress_report(
         cls, db: AsyncSession, query_object: BomReportQueryModel
     ) -> list[dict[str, Any]]:
+        await cls.ensure_schema(db)
         request_subquery = cls._purchase_request_subquery()
         order_subquery = cls._purchase_order_subquery()
         inbound_subquery = cls._material_inbound_subquery()

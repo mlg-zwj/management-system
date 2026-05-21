@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import Path, Query, Request, Response
+from fastapi import File, Form, Path, Query, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -14,6 +15,7 @@ from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.bom_vo import BomModel, BomPageQueryModel, BomReportQueryModel, DeleteBomModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.bom_service import BomService
+from utils.common_util import bytes2file_response
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -108,6 +110,50 @@ async def get_bom_pending_purchase_report(
     rows = await BomService.get_bom_pending_purchase_report_services(query_db, report_query)
     logger.info('获取 BOM 待采购报表成功')
     return ResponseUtil.success(data=rows)
+
+
+@bom_controller.post(
+    '/exportByMold',
+    summary='按模具导出 BOM 工艺清单',
+    description='用于按模具生成 BOM 工艺清单 Excel',
+    response_class=StreamingResponse,
+    dependencies=[UserInterfaceAuthDependency('system:bom:list')],
+)
+@Log(title='BOM 工艺清单', business_type=BusinessType.EXPORT)
+async def export_bom_by_mold(
+    request: Request,
+    mold_id: Annotated[int, Form(alias='moldId', description='模具 ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    export_result = await BomService.export_bom_by_mold_services(query_db, mold_id)
+    logger.info(f'按模具导出 BOM 工艺清单成功，mold_id={mold_id}')
+    return ResponseUtil.streaming(data=bytes2file_response(export_result))
+
+
+@bom_controller.post(
+    '/importByMold',
+    summary='按模具导入 BOM 工艺清单',
+    description='用于按模具导入 BOM 工艺清单 Excel',
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency('system:bom:add')],
+)
+@Log(title='BOM 工艺清单', business_type=BusinessType.IMPORT)
+async def import_bom_by_mold(
+    request: Request,
+    mold_id: Annotated[int, Form(alias='moldId', description='模具 ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    file: UploadFile = File(..., description='Excel 文件'),
+) -> Response:
+    content = await file.read()
+    result = await BomService.import_bom_by_mold_services(
+        query_db,
+        mold_id,
+        content,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info(f'按模具导入 BOM 工艺清单成功，mold_id={mold_id}, result={result}')
+    return ResponseUtil.success(data=result, msg=f"导入成功：新增{result.get('created', 0)}条，更新{result.get('updated', 0)}条")
 
 
 @bom_controller.post(

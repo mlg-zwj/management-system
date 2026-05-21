@@ -12,7 +12,9 @@ from module_admin.controller.part_controller import (
     resolve_part_nc_attachment_download_name,
     resolve_part_nc_attachment_path,
 )
+from module_admin.dao.repair_order_dao import RepairOrderDao
 from module_admin.service.part_service import PartService
+from module_admin.service.repair_order_service import RepairOrderService
 from module_admin.service.work_order_service import WorkOrderService
 from utils.log_util import logger
 
@@ -52,6 +54,47 @@ async def get_scan_work_order_detail(
     )
     logger.info(f'获取扫码工单详情成功 work_order_id={work_order_id}')
     return ResultModel.ok(result)
+
+
+@work_order_scan_controller.get(
+    '/{work_order_id}/repair/{repair_order_id}/flow',
+    summary='获取扫码工单关联整修单流程',
+    description='用于二维码工作台查看当前工单已关联整修单的只读流程进度',
+    response_model=ResultModel,
+)
+async def get_scan_work_order_repair_flow(
+    work_order_id: Annotated[int, Path(description='工单ID')],
+    repair_order_id: Annotated[int, Path(description='整修单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    scan_detail = await WorkOrderService.get_work_order_scan_detail_services(query_db, work_order_id)
+    work_order = (scan_detail or {}).get('workOrder') or {}
+    linked_repair_order_id = WorkOrderService._parse_int(work_order.get('repairOrderId'))
+    repair_order = await RepairOrderDao.get_repair_order_by_id(query_db, repair_order_id)
+    if not repair_order:
+        raise FileNotFoundError('整修单不存在')
+
+    repair_source_type = getattr(repair_order, 'source_type', None)
+    repair_source_id = WorkOrderService._parse_int(getattr(repair_order, 'source_id', None))
+    linked_by_work_order = linked_repair_order_id == repair_order_id
+    linked_by_repair_source = repair_source_type == 'work_order' and repair_source_id == work_order_id
+    if not linked_by_work_order and not linked_by_repair_source:
+        logger.warning(
+            'scan work order repair link mismatch '
+            f'work_order_id={work_order_id}, repair_order_id={repair_order_id}, '
+            f'work_order_repair_order_id={linked_repair_order_id}, '
+            f'repair_source_type={repair_source_type}, repair_source_id={repair_source_id}'
+        )
+        raise FileNotFoundError('当前工单未关联该整修单')
+    if linked_by_repair_source and not linked_by_work_order:
+        logger.warning(
+            'scan work order repair link is out of sync '
+            f'work_order_id={work_order_id}, repair_order_id={repair_order_id}, '
+            f'work_order_repair_order_id={linked_repair_order_id}'
+        )
+    detail = await RepairOrderService.get_repair_order_flow_detail_services(query_db, repair_order_id)
+    logger.info(f'获取扫码工单关联整修单流程成功 work_order_id={work_order_id}, repair_order_id={repair_order_id}')
+    return ResultModel.ok(detail)
 
 
 @work_order_scan_controller.get(

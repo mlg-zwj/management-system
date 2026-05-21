@@ -182,6 +182,13 @@ class OutsourceOrderService:
         return '工序外发加工' if str(value or '').strip().lower() == 'operation' else '零件外发加工'
 
     @staticmethod
+    def _clean_export_text(value: Any) -> str:
+        text = str(value or '').strip()
+        if text and set(text) == {'?'}:
+            return ''
+        return text
+
+    @staticmethod
     def _unique_sheet_name(value: str, used_names: set[str]) -> str:
         name = re.sub(r'[:\\/?*\[\]]', '_', str(value or '委外采购单')).strip()[:31] or '委外采购单'
         if name not in used_names:
@@ -241,7 +248,9 @@ class OutsourceOrderService:
         accounting_processing_fee = cls._sum_amount(rows, 'accountingProcessingFee')
         accounting_heat_fee = cls._sum_amount(rows, 'accountingHeatTreatmentFee')
         batch_no = batch_info.get('batchNo') if batch_info else ''
-        order_no = batch_no or rows[0].get('orderNo') or ''
+        order_no = rows[0].get('orderNo') or ''
+        document_label = '批次号' if batch_no else '单号'
+        document_no = batch_no or order_no
         source_no_set = [str(row.get('sourceNo')) for row in rows if row.get('sourceNo')]
         source_no = '、'.join(dict.fromkeys(source_no_set))
         outsource_type = cls._outsource_type_label(
@@ -252,17 +261,21 @@ class OutsourceOrderService:
         created_times = [row.get('createdAt') for row in rows if row.get('createdAt')]
         submit_date = cls._date_text(min(created_times)) if created_times else datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         title_suffix = f"{batch_no} - {mold_no}" if batch_no else mold_no
+        remark_text = (
+            cls._clean_export_text(batch_info.get('remark') if batch_info else '')
+            or cls._clean_export_text(rows[0].get('remark'))
+        )
 
         merge_value(1, 1, 4, 'RUILIJIE Metal', font=Font(name='Arial', size=16, bold=True))
         merge_value(1, 5, 16, f'委外采购单 - {title_suffix}', font=title_font)
-        merge_value(1, 17, 20, f'单号：{order_no}', font=small_font)
+        merge_value(1, 17, 20, f'{document_label}：{document_no}', font=small_font)
 
         summary_rows = [
             ('提交人', '', '提交部门', '模具采购', '提交日期', submit_date),
             ('U9核算组织', '', 'U9核算币种', '人民币元', 'U9成品大类', ''),
             ('委外类型', outsource_type, '来源单号', source_no, '对应模号', mold_no),
             ('委外供应商', supplier_text, '价格是否含税', '', '税率', ''),
-            ('本单备注', batch_info.get('remark') if batch_info and batch_info.get('remark') else rows[0].get('remark') or '', '', '', '', ''),
+            ('本单备注', remark_text, '', '', '', ''),
             ('整套委外核算金额', float(total_amount), '核算加工费', float(accounting_processing_fee), '核算热处理费', float(accounting_heat_fee)),
         ]
         current_row = 2

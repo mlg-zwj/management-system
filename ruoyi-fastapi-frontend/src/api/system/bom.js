@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { download } from '@/utils/request'
 
 // 查询物料清单列表
 export function listBom(query) {
@@ -72,5 +73,19 @@ export function getBomPendingPurchaseReport(query) {
     url: '/system/bom/report/pending-purchase',
     method: 'get',
     params: query
+  })
+}
+
+export function exportBomByMold(data, filename) {
+  return download('/system/bom/exportByMold', data, filename)
+}
+
+export function importBomByMold(data) {
+  return request({
+    url: '/system/bom/importByMold',
+    method: 'post',
+    data,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000
   })
 }

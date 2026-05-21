@@ -76,13 +76,22 @@
       <el-table-column label="创建时间" align="center" prop="createdAt" width="160">
         <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="170" class-name="small-padding fixed-width" fixed="right">
+      <el-table-column label="操作" align="center" width="230" class-name="small-padding fixed-width" fixed="right">
         <template #default="scope">
           <el-tooltip content="明细维护" placement="top">
             <el-button link type="primary" icon="Tickets" @click="handleItems(scope.row)" v-hasPermi="['system:outsourceBatch:query']"></el-button>
           </el-tooltip>
           <el-tooltip content="导出" placement="top">
             <el-button link type="primary" icon="Download" @click="handleExport(scope.row)" v-hasPermi="['system:outsourceBatch:export']"></el-button>
+          </el-tooltip>
+          <el-tooltip v-if="canSendBatch(scope.row)" content="发外" placement="top">
+            <el-button link type="primary" icon="Position" @click="handleSend(scope.row)" v-hasPermi="['system:outsourceBatch:edit']"></el-button>
+          </el-tooltip>
+          <el-tooltip v-if="canCompleteBatch(scope.row)" content="完成" placement="top">
+            <el-button link type="primary" icon="CircleCheck" @click="handleComplete(scope.row)" v-hasPermi="['system:outsourceBatch:edit']"></el-button>
+          </el-tooltip>
+          <el-tooltip v-if="canCancelBatch(scope.row)" content="作废" placement="top">
+            <el-button link type="primary" icon="CircleClose" @click="handleCancelBatch(scope.row)" v-hasPermi="['system:outsourceBatch:edit']"></el-button>
           </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:outsourceBatch:edit']"></el-button>
@@ -264,12 +273,15 @@
 import {
   addOutsourceBatch,
   addOutsourceBatchItems,
+  cancelOutsourceBatch,
+  completeOutsourceBatch,
   delOutsourceBatch,
   delOutsourceBatchItems,
   exportOutsourceBatch,
   getOutsourceBatch,
   listOutsourceBatch,
   listOutsourceBatchItems,
+  sendOutsourceBatch,
   updateOutsourceBatch
 } from "@/api/production/outsourceBatch";
 import { listOutsourceOrder } from "@/api/production/outsourceOrder";
@@ -498,6 +510,64 @@ function handleDelete(row) {
   }).then(() => {
     ElMessage.success("删除成功");
     getList();
+  }).catch(() => {});
+}
+
+function canSendBatch(row = {}) {
+  return Number(row.status ?? 0) === 1;
+}
+
+function canCompleteBatch(row = {}) {
+  return Number(row.status ?? 0) === 2;
+}
+
+function canCancelBatch(row = {}) {
+  return ![3, 4].includes(Number(row.status ?? 0));
+}
+
+function refreshAfterStatusChange(batchId) {
+  getList();
+  if (currentBatch.value?.id === batchId) {
+    refreshCurrentBatch();
+  }
+}
+
+function handleSend(row) {
+  ElMessageBox.confirm(`是否确认将委外批次"${row.batchNo}"标记为已发外？`, "提示", {
+    confirmButtonText: "确定",
+    cancelButtonText: "取消",
+    type: "warning"
+  }).then(() => {
+    return sendOutsourceBatch(row.id);
+  }).then(() => {
+    ElMessage.success("发外成功");
+    refreshAfterStatusChange(row.id);
+  }).catch(() => {});
+}
+
+function handleComplete(row) {
+  ElMessageBox.confirm(`是否确认将委外批次"${row.batchNo}"标记为已完成？`, "提示", {
+    confirmButtonText: "确定",
+    cancelButtonText: "取消",
+    type: "warning"
+  }).then(() => {
+    return completeOutsourceBatch(row.id);
+  }).then(() => {
+    ElMessage.success("完成成功");
+    refreshAfterStatusChange(row.id);
+  }).catch(() => {});
+}
+
+function handleCancelBatch(row) {
+  ElMessageBox.confirm(`是否确认作废委外批次"${row.batchNo}"？`, "警告", {
+    confirmButtonText: "确定",
+    cancelButtonText: "取消",
+    type: "warning"
+  }).then(() => {
+    return cancelOutsourceBatch(row.id);
+  }).then(() => {
+    ElMessage.success("作废成功");
+    refreshAfterStatusChange(row.id);
   }).catch(() => {});
 }
 

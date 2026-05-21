@@ -852,8 +852,17 @@ class WorkOrderService:
             )
             process_operations = ProgramSheetCheckService.enrich_operations(part_context or work_order_detail, process_operations)
 
+        reservations = list(work_order_detail.get('materialReservations') or [])
+        material_actions = await cls._list_work_order_material_actions(db, work_order_id)
+        material_action_summary = cls._build_work_order_material_action_summary(reservations, material_actions)
         operation_rows = cls._build_electronic_order_operation_rows(process_operations)
-        material_rows = await cls._build_electronic_order_material_rows(db, work_order_id, work_order_detail)
+        material_rows = await cls._build_electronic_order_material_rows(
+            db,
+            work_order_id,
+            work_order_detail,
+            material_actions=material_actions,
+            action_summary=material_action_summary,
+        )
         schedule_info = await cls._build_electronic_order_schedule_info(db, work_order, work_order_detail)
         site_record = await cls._build_electronic_order_site_record(db, work_order_id, work_order_detail)
         qr_code_url = cls._build_work_order_qr_code_url(work_order_id, base_url=base_url)
@@ -868,6 +877,8 @@ class WorkOrderService:
             'workOrder': work_order_header,
             'operationRows': operation_rows,
             'materialRows': material_rows,
+            'materialActions': material_actions,
+            'materialActionSummary': material_action_summary,
             'scheduleRecordRows': schedule_record_rows,
             'scheduleInfo': schedule_info,
             'siteRecord': site_record,
@@ -936,12 +947,16 @@ class WorkOrderService:
 
         operation_rows = list(electronic_order.get('operationRows') or [])
         material_rows = list(electronic_order.get('materialRows') or [])
+        material_actions = list(electronic_order.get('materialActions') or [])
+        material_action_summary = electronic_order.get('materialActionSummary') or {}
         schedule_rows = await cls._build_scan_schedule_record_rows(db, work_order)
 
         return {
             'workOrder': work_order,
             'operationRows': operation_rows,
             'materialRows': material_rows,
+            'materialActions': material_actions,
+            'materialActionSummary': material_action_summary,
             'scheduleInfo': electronic_order.get('scheduleInfo') or {},
             'siteRecord': electronic_order.get('siteRecord') or {},
             'scheduleRecordRows': schedule_rows,
@@ -1119,6 +1134,7 @@ class WorkOrderService:
             'id': work_order.get('id'),
             'orderNo': work_order.get('order_no') or work_order.get('orderNo'),
             'projectNo': work_order.get('project_no') or work_order.get('projectNo'),
+            'moldId': work_order.get('mold_id') or work_order.get('moldId'),
             'partId': work_order.get('part_id') or work_order.get('partId'),
             'moldNo': work_order.get('mold_no') or work_order.get('moldNo'),
             'moldName': work_order.get('mold_name') or work_order.get('moldName'),
@@ -1143,6 +1159,9 @@ class WorkOrderService:
             'scheduleNo': work_order.get('schedule_no') or work_order.get('scheduleNo'),
             'status': work_order.get('status'),
             'scheduleStatus': work_order.get('schedule_status') or work_order.get('scheduleStatus'),
+            'abnormalStatus': work_order.get('abnormal_status') or work_order.get('abnormalStatus'),
+            'repairOrderId': work_order.get('repair_order_id') or work_order.get('repairOrderId'),
+            'repairOrderNo': work_order.get('repair_order_no') or work_order.get('repairOrderNo'),
             'statusLabel': cls._work_order_status_label(work_order.get('status')),
             'scheduleStatusLabel': cls._schedule_status_label(work_order.get('schedule_status') or work_order.get('scheduleStatus')),
         }
@@ -1351,11 +1370,16 @@ class WorkOrderService:
 
     @classmethod
     async def _build_electronic_order_material_rows(
-        cls, db: AsyncSession, work_order_id: int, work_order_detail: dict[str, Any]
+        cls,
+        db: AsyncSession,
+        work_order_id: int,
+        work_order_detail: dict[str, Any],
+        material_actions: list[dict[str, Any]] | None = None,
+        action_summary: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         reservations = list(work_order_detail.get('materialReservations') or [])
-        material_actions = await cls._list_work_order_material_actions(db, work_order_id)
-        action_summary = cls._build_work_order_material_action_summary(reservations, material_actions)
+        material_actions = material_actions if material_actions is not None else await cls._list_work_order_material_actions(db, work_order_id)
+        action_summary = action_summary or cls._build_work_order_material_action_summary(reservations, material_actions)
         balance_map = {
             int(item.get('reservationId')): item
             for item in action_summary.get('reservationBalances', [])
@@ -1374,12 +1398,18 @@ class WorkOrderService:
             rows.append(
                 {
                     'index': index,
+                    'reservationId': reservation_id,
                     'materialNo': reservation.get('materialNo'),
                     'materialName': reservation.get('materialName') or reservation.get('targetDisplayName'),
                     'specification': reservation.get('targetDisplayName'),
                     'requiredQuantity': reserved_quantity,
                     'reservedQuantity': round(active_reserved_quantity, 3),
                     'issuedQuantity': round(issue_quantity, 3),
+                    'issueCapacity': round(cls._number_or_zero(balance.get('issueCapacity')), 3),
+                    'issuedBalance': round(cls._number_or_zero(balance.get('issuedBalance')), 3),
+                    'returnQuantity': round(cls._number_or_zero(balance.get('returnQuantity')), 3),
+                    'supplementQuantity': round(cls._number_or_zero(balance.get('supplementQuantity')), 3),
+                    'lossQuantity': round(cls._number_or_zero(balance.get('lossQuantity')), 3),
                     'batchNo': reservation.get('batchNo'),
                     'warehouse': cls._resolve_material_action_warehouse(material_actions, reservation_id),
                     'status': cls._material_usage_status(reservation, balance),
@@ -5833,18 +5863,26 @@ class WorkOrderService:
         if not work_order or work_order.is_deleted == 1:
             raise ServiceException(message='工单不存在')
 
-        mold = await MoldDao.get_mold_by_id(db, work_order.mold_id) if work_order.mold_id else None
-        if not mold or not mold.project_id:
+        work_order_id = int(work_order.id)
+        work_order_no = work_order.order_no
+        work_order_mold_id = work_order.mold_id
+        work_order_part_id = work_order.part_id
+        work_order_process_id = work_order.process_id
+        work_order_operation_id = work_order.operation_id
+
+        mold = await MoldDao.get_mold_by_id(db, work_order_mold_id) if work_order_mold_id else None
+        project_id = getattr(mold, 'project_id', None) if mold else None
+        if not mold or not project_id:
             raise ServiceException(message='工单未关联有效项目/模具，不能发起整修单')
 
         repair_order = RepairOrderModel(
-            project_id=mold.project_id,
-            mold_id=work_order.mold_id,
-            part_id=work_order.part_id,
-            process_id=str(work_order.process_id) if work_order.process_id is not None else None,
-            operation_id=work_order.operation_id,
+            project_id=project_id,
+            mold_id=work_order_mold_id,
+            part_id=work_order_part_id,
+            process_id=str(work_order_process_id) if work_order_process_id is not None else None,
+            operation_id=work_order_operation_id,
             source_type='work_order',
-            source_id=work_order.id,
+            source_id=work_order_id,
             abnormal_stage=submit_model.abnormal_stage,
             abnormal_type=submit_model.abnormal_type,
             abnormal_desc=submit_model.abnormal_desc,
@@ -5856,22 +5894,24 @@ class WorkOrderService:
         )
 
         db_order = await RepairOrderService.add_repair_order_services(db, repair_order, operator)
+        repair_order_id = int(db_order.id)
+        repair_order_no = db_order.repair_no
         await WorkOrderDao.edit_work_order_dao(
             db,
             {
-                'id': work_order.id,
+                'id': work_order_id,
                 'status': 2,
                 'abnormal_status': 1,
-                'repair_order_id': db_order.id,
-                'repair_order_no': db_order.repair_no,
+                'repair_order_id': repair_order_id,
+                'repair_order_no': repair_order_no,
                 'updated_by': operator.get('user_id'),
             },
         )
         await cls._create_system_notice(
             db,
-            title=f'工单异常通知-{work_order.order_no}',
+            title=f'工单异常通知-{work_order_no}',
             content=(
-                f'工单 {work_order.order_no} 已发起整修单 {db_order.repair_no}。'
+                f'工单 {work_order_no} 已发起整修单 {repair_order_no}。'
                 f'异常类型：{submit_model.abnormal_type or "未填写"}；'
                 f'异常描述：{submit_model.abnormal_desc}。'
             ),
@@ -5879,7 +5919,7 @@ class WorkOrderService:
             remark=f'异常负责人通知，责任人ID：{submit_model.responsible_user_id or ""}',
         )
         await db.commit()
-        return {'repairOrderId': db_order.id, 'repairOrderNo': db_order.repair_no}
+        return {'repairOrderId': repair_order_id, 'repairOrderNo': repair_order_no}
 
     @classmethod
     async def analyze_design_change_impact_by_work_order_services(

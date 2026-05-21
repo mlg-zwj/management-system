@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from module_admin.entity.vo.repair_order_vo import RepairOrderModel
@@ -151,3 +151,11 @@ class RepairOrderCloseModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel)
 
     reason: str = Field(description='Close reason')
+
+    @field_validator('reason')
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        reason = str(value or '').strip()
+        if not reason:
+            raise ValueError('关闭原因为必填项')
+        return reason
