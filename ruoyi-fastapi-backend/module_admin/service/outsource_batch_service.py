@@ -18,6 +18,8 @@ from module_admin.entity.vo.outsource_batch_vo import (
     OutsourceBatchModel,
     OutsourceBatchPageQueryModel,
 )
+from module_admin.service.outsource_order_service import OutsourceOrderService
+from utils.common_util import CamelCaseUtil
 
 
 class OutsourceBatchService:
@@ -169,6 +171,12 @@ class OutsourceBatchService:
             part_id=order.part_id,
             part_no=order.part_no,
             part_name=order.part_name,
+            material=order.material,
+            length=order.length,
+            width=order.width,
+            height=order.height,
+            theoretical_weight=order.theoretical_weight,
+            heat_treatment=order.heat_treatment,
             process_id=order.process_id,
             process_name=order.process_name,
             operation_id=order.operation_id,
@@ -183,10 +191,28 @@ class OutsourceBatchService:
             accounting_process=order.accounting_process,
             accounting_processing_fee=order.accounting_processing_fee,
             total_amount=order.total_amount,
+            request_line_remark=order.request_line_remark,
+            required_ship_date=order.required_ship_date,
+            required_receive_date=order.required_receive_date,
             sort_no=sort_no,
             created_by=created_by,
             created_at=datetime.now(),
         )
+
+    @classmethod
+    async def export_outsource_batch_services(cls, db: AsyncSession, batch_id: int, updated_by: int) -> bytes:
+        batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
+        if not batch:
+            raise ServiceException(message='委外批次不存在')
+        export_rows = await OutsourceBatchItemDao.get_export_item_rows(db, batch_id)
+        if not export_rows:
+            raise ServiceException(message='当前委外批次暂无可导出的明细')
+        batch_info = CamelCaseUtil.transform_result(batch)
+        batch_info['outsourceScope'] = cls._normalize_scope(batch.outsource_scope)
+        export_result = await OutsourceOrderService.export_outsource_purchase_by_batch_services(batch_info, export_rows)
+        await OutsourceBatchDao.mark_batch_exported(db, batch_id, updated_by)
+        await db.commit()
+        return export_result
 
     @classmethod
     async def add_outsource_batch_items_services(

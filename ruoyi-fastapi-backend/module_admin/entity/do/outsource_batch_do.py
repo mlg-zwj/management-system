@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Column, Date, DateTime, Numeric, SmallInteger, String, Text
 
 from config.database import Base
 
@@ -56,6 +56,12 @@ class OutsourceBatchItem(Base):
     part_id = Column(BigInteger, nullable=True, comment='零件ID快照')
     part_no = Column(String(50), nullable=True, comment='零件编号快照')
     part_name = Column(String(200), nullable=True, comment='零件名称快照')
+    material = Column(String(100), nullable=True, comment='材质快照')
+    length = Column(Numeric(14, 2), nullable=True, comment='长快照')
+    width = Column(Numeric(14, 2), nullable=True, comment='宽快照')
+    height = Column(Numeric(14, 2), nullable=True, comment='高快照')
+    theoretical_weight = Column(Numeric(14, 3), nullable=True, comment='理论重量快照')
+    heat_treatment = Column(String(100), nullable=True, comment='热处理快照')
     process_id = Column(BigInteger, nullable=True, comment='工艺ID快照')
     process_name = Column(String(200), nullable=True, comment='工艺名称快照')
     operation_id = Column(BigInteger, nullable=True, comment='工序ID快照')
@@ -70,6 +76,9 @@ class OutsourceBatchItem(Base):
     accounting_process = Column(String(200), nullable=True, comment='核算加工工艺快照')
     accounting_processing_fee = Column(Numeric(14, 2), nullable=True, comment='核算加工费快照')
     total_amount = Column(Numeric(14, 2), nullable=True, comment='金额快照')
+    request_line_remark = Column(Text, nullable=True, comment='请购行备注快照')
+    required_ship_date = Column(Date, nullable=True, comment='需求发货日期快照')
+    required_receive_date = Column(Date, nullable=True, comment='需求收货日期快照')
     sort_no = Column(BigInteger, nullable=True, default=0, comment='排序号')
     remark = Column(Text, nullable=True, comment='备注')
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='创建时间')

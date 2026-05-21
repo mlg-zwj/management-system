@@ -83,15 +83,35 @@ class OutsourceOrderService:
 
     @classmethod
     async def export_outsource_purchase_by_mold_services(cls, order_list: list[dict[str, Any]]) -> bytes:
+        return await cls.export_outsource_purchase_workbook_services(order_list)
+
+    @classmethod
+    async def export_outsource_purchase_by_batch_services(
+        cls, batch_info: dict[str, Any], order_list: list[dict[str, Any]]
+    ) -> bytes:
+        return await cls.export_outsource_purchase_workbook_services(order_list, batch_info=batch_info)
+
+    @classmethod
+    async def export_outsource_purchase_workbook_services(
+        cls, order_list: list[dict[str, Any]], batch_info: dict[str, Any] | None = None
+    ) -> bytes:
         wb = Workbook()
         wb.remove(wb.active)
 
         if not order_list:
             ws = wb.create_sheet('委外采购单')
             ws['A1'] = '委外采购单'
-            ws['A3'] = '当前条件下暂无可导出的委外采购明细'
+            ws['A3'] = (
+                f"委外批次[{batch_info.get('batchNo')}]暂无可导出的委外采购明细"
+                if batch_info and batch_info.get('batchNo')
+                else '当前条件下暂无可导出的委外采购明细'
+            )
             ws['A1'].font = Font(name='Microsoft YaHei', size=18, bold=True)
             ws['A3'].font = Font(name='Microsoft YaHei', size=11)
+        elif batch_info:
+            sheet_name = cls._unique_sheet_name(batch_info.get('batchNo') or batch_info.get('moldNo') or '委外采购单', set())
+            ws = wb.create_sheet(sheet_name)
+            cls._write_mold_purchase_sheet(ws, batch_info.get('moldNo') or '未填写模具号', order_list, batch_info=batch_info)
         else:
             grouped_orders: dict[str, list[dict[str, Any]]] = defaultdict(list)
             for item in order_list:
@@ -173,7 +193,9 @@ class OutsourceOrderService:
         return f'{base}_{index}'[:31]
 
     @classmethod
-    def _write_mold_purchase_sheet(cls, ws, mold_no: str, rows: list[dict[str, Any]]) -> None:
+    def _write_mold_purchase_sheet(
+        cls, ws, mold_no: str, rows: list[dict[str, Any]], batch_info: dict[str, Any] | None = None
+    ) -> None:
         total_cols = 20
         thin = Side(style='thin', color='B7CDE3')
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -218,16 +240,21 @@ class OutsourceOrderService:
         total_amount = cls._sum_amount(rows, 'totalAmount')
         accounting_processing_fee = cls._sum_amount(rows, 'accountingProcessingFee')
         accounting_heat_fee = cls._sum_amount(rows, 'accountingHeatTreatmentFee')
-        order_no = rows[0].get('orderNo') or ''
-        source_no = rows[0].get('sourceNo') or ''
-        outsource_type = cls._outsource_type_label(rows[0].get('outsourceScope'))
+        batch_no = batch_info.get('batchNo') if batch_info else ''
+        order_no = batch_no or rows[0].get('orderNo') or ''
+        source_no_set = [str(row.get('sourceNo')) for row in rows if row.get('sourceNo')]
+        source_no = '、'.join(dict.fromkeys(source_no_set))
+        outsource_type = cls._outsource_type_label(
+            batch_info.get('outsourceScope') if batch_info else rows[0].get('outsourceScope')
+        )
         supplier_names = sorted({str(row.get('supplierName')) for row in rows if row.get('supplierName')})
-        supplier_text = '、'.join(supplier_names)
+        supplier_text = batch_info.get('supplierName') if batch_info and batch_info.get('supplierName') else '、'.join(supplier_names)
         created_times = [row.get('createdAt') for row in rows if row.get('createdAt')]
         submit_date = cls._date_text(min(created_times)) if created_times else datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        title_suffix = f"{batch_no} - {mold_no}" if batch_no else mold_no
 
         merge_value(1, 1, 4, 'RUILIJIE Metal', font=Font(name='Arial', size=16, bold=True))
-        merge_value(1, 5, 16, f'委外采购单 - {mold_no}', font=title_font)
+        merge_value(1, 5, 16, f'委外采购单 - {title_suffix}', font=title_font)
         merge_value(1, 17, 20, f'单号：{order_no}', font=small_font)
 
         summary_rows = [
@@ -235,7 +262,7 @@ class OutsourceOrderService:
             ('U9核算组织', '', 'U9核算币种', '人民币元', 'U9成品大类', ''),
             ('委外类型', outsource_type, '来源单号', source_no, '对应模号', mold_no),
             ('委外供应商', supplier_text, '价格是否含税', '', '税率', ''),
-            ('本单备注', rows[0].get('remark') or '', '', '', '', ''),
+            ('本单备注', batch_info.get('remark') if batch_info and batch_info.get('remark') else rows[0].get('remark') or '', '', '', '', ''),
             ('整套委外核算金额', float(total_amount), '核算加工费', float(accounting_processing_fee), '核算热处理费', float(accounting_heat_fee)),
         ]
         current_row = 2
@@ -248,7 +275,12 @@ class OutsourceOrderService:
             merge_value(current_row, 15, 20, labels[5])
             current_row += 1
 
-        merge_value(current_row, 1, 20, f'明细表    来源单号：{source_no}    对应模号：{mold_no}', fill=PatternFill('solid', fgColor='B7F7B7'), font=header_font)
+        detail_title = (
+            f'明细表    批次号：{batch_no}    来源单号：{source_no}    对应模号：{mold_no}'
+            if batch_no
+            else f'明细表    来源单号：{source_no}    对应模号：{mold_no}'
+        )
+        merge_value(current_row, 1, 20, detail_title, fill=PatternFill('solid', fgColor='B7F7B7'), font=header_font)
         current_row += 1
 
         headers = [

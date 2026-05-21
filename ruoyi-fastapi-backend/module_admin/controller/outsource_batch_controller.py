@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import Path, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -22,6 +23,7 @@ from module_admin.entity.vo.outsource_batch_vo import (
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.outsource_batch_service import OutsourceBatchService
+from utils.common_util import bytes2file_response
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -129,6 +131,26 @@ async def delete_system_outsource_batch(
     )
     logger.info('删除委外批次成功')
     return ResponseUtil.success(msg='删除成功')
+
+
+@outsource_batch_controller.post(
+    '/{batch_id}/export',
+    summary='按委外批次导出委外采购单接口',
+    response_class=StreamingResponse,
+    dependencies=[UserInterfaceAuthDependency('system:outsourceBatch:export')],
+)
+@Log(title='委外批次采购单', business_type=BusinessType.EXPORT)
+async def export_outsource_batch_purchase(
+    request: Request,
+    batch_id: Annotated[int, Path(description='委外批次ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    export_result = await OutsourceBatchService.export_outsource_batch_services(
+        query_db, batch_id, current_user.user.user_id
+    )
+    logger.info('按委外批次导出委外采购单成功')
+    return ResponseUtil.streaming(data=bytes2file_response(export_result))
 
 
 @outsource_batch_controller.get(
