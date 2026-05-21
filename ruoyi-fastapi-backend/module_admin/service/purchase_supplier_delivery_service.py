@@ -235,8 +235,10 @@ class PurchaseSupplierDeliveryService:
                 select(
                     PurchaseSupplierDeliveryDetail.delivery_id.label('owner_id'),
                     PurchaseSupplierDeliveryDetail.mold_no.label('detail_mold_no'),
+                    PurchaseSupplierDeliveryDetail.material_no.label('detail_material_no'),
                     PurchaseSupplierDeliveryDetail.part_no.label('detail_part_no'),
                     PurchaseOrderDetail.mold_no.label('order_mold_no'),
+                    PurchaseOrderDetail.material_no.label('order_material_no'),
                     PurchaseOrderDetail.part_id.label('part_id'),
                 )
                 .select_from(PurchaseSupplierDeliveryDetail)
@@ -261,8 +263,12 @@ class PurchaseSupplierDeliveryService:
             owner_id = row.get('owner_id')
             if owner_id is None:
                 continue
-            delivery_display = display_by_delivery_id.setdefault(int(owner_id), {'mold_values': [], 'part_values': []})
+            delivery_display = display_by_delivery_id.setdefault(
+                int(owner_id),
+                {'mold_values': [], 'material_values': [], 'part_values': []},
+            )
             delivery_display['mold_values'].append(row.get('detail_mold_no') or row.get('order_mold_no'))
+            delivery_display['material_values'].append(row.get('detail_material_no') or row.get('order_material_no'))
             delivery_display['part_values'].append(
                 row.get('detail_part_no')
                 or (part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None)
@@ -270,6 +276,7 @@ class PurchaseSupplierDeliveryService:
         return {
             delivery_id: {
                 'mold_no': cls._merge_display_values(display.get('mold_values', [])),
+                'material_no': cls._merge_display_values(display.get('material_values', [])),
                 'part_no': cls._merge_display_values(display.get('part_values', [])),
             }
             for delivery_id, display in display_by_delivery_id.items()
@@ -856,6 +863,8 @@ class PurchaseSupplierDeliveryService:
             display = delivery_display_map.get(int(delivery_id), {})
             if display.get('mold_no'):
                 row['moldNo'] = display.get('mold_no')
+            if display.get('material_no'):
+                row['materialNo'] = display.get('material_no')
             if display.get('part_no'):
                 row['partNo'] = display.get('part_no')
         return result
@@ -875,6 +884,7 @@ class PurchaseSupplierDeliveryService:
             delivery_display_map = await cls._get_delivery_display_map(db, [delivery_id])
             display = delivery_display_map.get(int(delivery_id), {})
             delivery.mold_no = display.get('mold_no')
+            delivery.material_no = display.get('material_no')
             delivery.part_no = display.get('part_no')
         return delivery
 

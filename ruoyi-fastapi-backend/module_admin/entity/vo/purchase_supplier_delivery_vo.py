@@ -73,6 +73,7 @@ class PurchaseSupplierDeliveryModel(BaseModel):
     partner_id: int | None = Field(default=None, description='Supplier partner ID')
     partner_name: str | None = Field(default=None, description='Supplier partner name')
     mold_no: str | None = Field(default=None, description='Mold no')
+    material_no: str | None = Field(default=None, description='Material no')
     part_no: str | None = Field(default=None, description='Part no')
     delivery_qty: float | None = Field(default=None, description='Delivery quantity')
     arrival_confirmed_qty: float | None = Field(default=None, description='Arrival confirmed quantity')

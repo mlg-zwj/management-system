@@ -137,7 +137,7 @@
           <el-table :data="form.confirmDetails" border class="detail-table" max-height="520">
             <el-table-column prop="purchaseOrderNo" label="采购单号" min-width="170" show-overflow-tooltip />
             <el-table-column prop="moldNo" label="模具号" min-width="120" show-overflow-tooltip />
-            <el-table-column prop="partNo" label="零件号" min-width="120" show-overflow-tooltip />
+            <el-table-column prop="materialNo" label="零件号" min-width="120" show-overflow-tooltip />
             <el-table-column prop="materialName" label="物料" min-width="160" show-overflow-tooltip />
             <el-table-column prop="deliveryQty" label="发货数量" width="100" />
             <el-table-column prop="arrivalConfirmedQty" label="累计到货" width="100" />

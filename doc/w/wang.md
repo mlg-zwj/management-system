@@ -900,3 +900,19 @@
    - 新增或增强 `test_purchase_reject_transfer_service.py`、`test_purchase_order_dao.py`、`test_receive_site_controller.py`、`test_receive_site_menu_sql.py`、`test_purchase_decision_service.py`、`test_purchase_workbench_service.py` 等后端测试。
    - 前端补充 `purchase-order-action-visibility.test.mjs`、`supplier-order-page.test.mjs` 以及采购决策页相关测试，重点把按钮可见性、状态边界和拒单后的页面行为回归住。
 
+# 2026-05-20 工作日志
+1. 重做采购订单详情弹窗和订单页操作边界，把采购单详情、接单、拒单、拒单转移这几件事梳顺。
+   - 调整 `purchase_order_service`、`purchase_order_dao`、`purchase_order_vo`、`purchase_order_controller`，把采购订单详情弹窗拆成更清晰的展示与操作口径，顺手把部分旧入口收口。
+   - 调整 `purchase_reject_transfer_service`，把拒单转移与采购订单详情联动的修复补上，避免拒单后转移、重新建单和页面状态之间出现错位。
+   - 新增 `2026-05-20-purchase-order-detail-dialog-design.md` 和 `2026-05-20-purchase-order-detail-dialog-implementation-plan.md`，先把采购订单详情弹窗的设计和实现步骤定下来。
+2. 落地供应商分类拆单配置，把不同品类下的供应商优先级和可参与拆单范围正式配置化。
+   - 新增 `supplier_split_category_config_controller`、`supplier_split_category_config_service`、`supplier_split_category_config_dao`、`supplier_split_category_config_vo`、`supplier_split_category_config_do` 和 `2026-05-20_supplier_split_category_config.sql`，把供应商分组配置正式做成主数据。
+   - 调整 `purchase_decision_service`、`purchase_request_supplier_match_service`、`procure_price_service` 相关逻辑，让供应商分类配置能真正参与采购决策和候选排序，不再只是页面上能维护。
+   - 前端新增 `src/views/master/supplierSplitCategoryConfig/index.vue` 和 `src/api/master/supplierSplitCategoryConfig.js`，并把路由挂进 `src/router/index.js`，让这套配置能直接维护和访问。
+3. 同步收紧采购决策、拆单规则和收货点配置页面，避免旧页面继续展示已经下线的字段。
+   - 调整 `src/views/master/splitRule/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/receiveSite/index.vue`、`src/views/purchase/receiveSitePriority/index.vue`、`src/views/purchase/splitWorkbench/index.vue`、`src/views/supplier/order/index.vue`，统一收口供应商、收货点和分组配置的展示与操作边界。
+   - 前端补了 `check-receive-site-config.mjs`、`check-split-workbench-receive-site.mjs` 之外的配置校验和页面测试，保证供应商分组配置和采购决策的联动不会再悄悄退回旧口径。
+4. 配套把测试和方案文档一起补齐，先把这轮采购订单和供应商分组优化固化下来。
+   - 新增 `test_purchase_order_controller.py`、`test_purchase_order_service.py`、`test_purchase_order_dao.py`、`test_supplier_split_category_config_service.py`、`test_supplier_split_category_config_sql.py`、`test_supplier_split_category_config_controller.py` 等后端测试。
+   - 前端补充 `purchase-order-page.test.mjs`、`purchase-order-action-visibility.test.mjs`、`purchase-reject-transfer-page.test.mjs`、`supplier-split-category-config-page.test.mjs`，把订单页按钮权限、拒单转移入口和供应商分类配置页都回归住。
+
