@@ -158,6 +158,10 @@ class OutsourceOrderService:
         return '工序委外' if str(value or '').strip().lower() == 'operation' else '零件委外'
 
     @staticmethod
+    def _outsource_type_label(value: Any) -> str:
+        return '工序外发加工' if str(value or '').strip().lower() == 'operation' else '零件外发加工'
+
+    @staticmethod
     def _unique_sheet_name(value: str, used_names: set[str]) -> str:
         name = re.sub(r'[:\\/?*\[\]]', '_', str(value or '委外采购单')).strip()[:31] or '委外采购单'
         if name not in used_names:
@@ -216,6 +220,7 @@ class OutsourceOrderService:
         accounting_heat_fee = cls._sum_amount(rows, 'accountingHeatTreatmentFee')
         order_no = rows[0].get('orderNo') or ''
         source_no = rows[0].get('sourceNo') or ''
+        outsource_type = cls._outsource_type_label(rows[0].get('outsourceScope'))
         supplier_names = sorted({str(row.get('supplierName')) for row in rows if row.get('supplierName')})
         supplier_text = '、'.join(supplier_names)
         created_times = [row.get('createdAt') for row in rows if row.get('createdAt')]
@@ -228,7 +233,7 @@ class OutsourceOrderService:
         summary_rows = [
             ('提交人', '', '提交部门', '模具采购', '提交日期', submit_date),
             ('U9核算组织', '', 'U9核算币种', '人民币元', 'U9成品大类', ''),
-            ('委外类型', '零件外发加工', '来源单号', source_no, '对应模号', mold_no),
+            ('委外类型', outsource_type, '来源单号', source_no, '对应模号', mold_no),
             ('委外供应商', supplier_text, '价格是否含税', '', '税率', ''),
             ('本单备注', rows[0].get('remark') or '', '', '', '', ''),
             ('整套委外核算金额', float(total_amount), '核算加工费', float(accounting_processing_fee), '核算热处理费', float(accounting_heat_fee)),

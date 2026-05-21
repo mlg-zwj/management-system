@@ -260,7 +260,6 @@
         highlight-current-row
         height="360"
         @current-change="handleMoldExportCurrentChange"
-        @row-dblclick="confirmMoldExport"
       >
         <el-table-column label="项目编号" align="center" prop="projectNo" min-width="140" show-overflow-tooltip />
         <el-table-column label="模具编号" align="center" prop="moldNo" min-width="150" show-overflow-tooltip />
@@ -277,9 +276,17 @@
         </el-table-column>
       </el-table>
       <pagination v-show="moldExportTotal > 0" :total="moldExportTotal" v-model:page="moldExportQuery.pageNum" v-model:limit="moldExportQuery.pageSize" @pagination="getMoldExportList" />
+      <el-form :inline="true" class="mold-export-scope-form">
+        <el-form-item label="委外范围" required>
+          <el-radio-group v-model="selectedExportScope" :disabled="!selectedExportMold">
+            <el-radio-button label="part">零件委外</el-radio-button>
+            <el-radio-button label="operation">工序委外</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" :disabled="!selectedExportMold" @click="confirmMoldExport">导出</el-button>
+          <el-button type="primary" :disabled="!selectedExportMold || !selectedExportScope" @click="confirmMoldExport">导出</el-button>
           <el-button @click="moldExportOpen = false">取消</el-button>
         </div>
       </template>
@@ -313,6 +320,7 @@ const moldExportLoading = ref(false);
 const moldExportList = ref([]);
 const moldExportTotal = ref(0);
 const selectedExportMold = ref(null);
+const selectedExportScope = ref(undefined);
 const moldExportTableRef = ref(null);
 
 const detailFields = [
@@ -448,6 +456,7 @@ function buildExportFilename(mold) {
 function openMoldExportDialog() {
   moldExportOpen.value = true;
   selectedExportMold.value = null;
+  selectedExportScope.value = undefined;
   if (queryParams.value.moldNo && !moldExportQuery.value.moldNo) {
     moldExportQuery.value.moldNo = queryParams.value.moldNo;
   }
@@ -460,6 +469,7 @@ function getMoldExportList() {
     moldExportList.value = response.rows || [];
     moldExportTotal.value = response.total || 0;
     selectedExportMold.value = null;
+    selectedExportScope.value = undefined;
     moldExportLoading.value = false;
   }).catch(() => {
     moldExportLoading.value = false;
@@ -478,6 +488,7 @@ function resetMoldExportQuery() {
 
 function handleMoldExportCurrentChange(row) {
   selectedExportMold.value = row || null;
+  selectedExportScope.value = undefined;
 }
 
 async function confirmMoldExport(row) {
@@ -486,13 +497,18 @@ async function confirmMoldExport(row) {
     ElMessage.warning('请先选择要导出的模具');
     return;
   }
+  if (!selectedExportScope.value) {
+    ElMessage.warning('请选择委外范围');
+    return;
+  }
   const params = {
     pageNum: 1,
     pageSize: 10,
     exportScope: 'all',
     moldId: mold.id,
     moldNo: mold.moldNo || mold.mold_no,
-    exactMoldNo: true
+    exactMoldNo: true,
+    outsourceScope: selectedExportScope.value
   };
   await exportOutsourcePurchaseByMold(params, buildExportFilename(mold));
   moldExportOpen.value = false;
@@ -657,6 +673,10 @@ watch(
 
 .outsource-order-page :deep(.mold-export-table .el-table__body tr.current-row > td.el-table__cell) {
   background-color: #d9ecff;
+}
+
+.mold-export-scope-form {
+  margin-top: 14px;
 }
 
 .outsource-order-page :deep(.outsource-scope-tag) {

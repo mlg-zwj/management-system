@@ -14,7 +14,6 @@ from module_admin.entity.vo.outsource_order_vo import (
     OutsourceOrderPageQueryModel,
     OutsourceTrackingModel,
 )
-from utils.page_util import PageUtil
 
 
 class OutsourceOrderDao:
@@ -52,6 +51,17 @@ class OutsourceOrderDao:
                 conditions.append(OutsourceOrder.mold_no.like(f'%{query_object.mold_no}%'))
         if query_object.part_no:
             conditions.append(OutsourceOrder.part_no.like(f'%{query_object.part_no}%'))
+        outsource_scope = str(query_object.outsource_scope or '').strip().lower()
+        if outsource_scope == 'operation':
+            conditions.append(OutsourceOrder.outsource_scope == outsource_scope)
+        elif outsource_scope == 'part':
+            conditions.append(
+                or_(
+                    OutsourceOrder.outsource_scope == outsource_scope,
+                    OutsourceOrder.outsource_scope.is_(None),
+                    func.trim(OutsourceOrder.outsource_scope) == '',
+                )
+            )
         if query_object.supplier_id is not None:
             conditions.append(OutsourceOrder.supplier_id == query_object.supplier_id)
         if query_object.status is not None:
@@ -72,7 +82,7 @@ class OutsourceOrderDao:
         order_by = (
             (OutsourceOrder.mold_no.asc().nullslast(), OutsourceOrder.created_at.asc(), OutsourceOrder.id.asc())
             if isinstance(query_object, OutsourceOrderExportModel)
-            else (OutsourceOrder.created_at.asc(),)
+            else (OutsourceOrder.created_at.asc(), OutsourceOrder.id.asc())
         )
         query = (
             select(OutsourceOrder)
@@ -82,10 +92,12 @@ class OutsourceOrderDao:
         if is_page:
             count_query = select(func.count()).select_from(OutsourceOrder).where(*conditions)
             total = (await db.execute(count_query)).scalar()
-            page_result = await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size)
+            page_result = await db.execute(
+                query.offset((query_object.page_num - 1) * query_object.page_size).limit(query_object.page_size)
+            )
             has_next = (total + query_object.page_size - 1) // query_object.page_size > query_object.page_num
             return PageModel(
-                rows=page_result,
+                rows=list(page_result.scalars().all()),
                 total=total,
                 pageNum=query_object.page_num,
                 pageSize=query_object.page_size,
@@ -189,7 +201,10 @@ class OutsourceOrderDao:
     @classmethod
     async def delete_outsource_order_dao(cls, db: AsyncSession, outsource_order_ids: list[int]) -> None:
         await db.execute(
-            update(OutsourceOrder).where(OutsourceOrder.id.in_(outsource_order_ids)).values(is_deleted=1)
+            delete(OutsourceTracking).where(OutsourceTracking.outsource_order_id.in_(outsource_order_ids))
+        )
+        await db.execute(
+            delete(OutsourceOrder).where(OutsourceOrder.id.in_(outsource_order_ids))
         )
 
     @classmethod
