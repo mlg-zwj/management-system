@@ -9,10 +9,12 @@
         </div>
         <div class="scan-actions">
           <el-tag effect="dark" :type="statusTag">{{ workOrder.statusLabel || '--' }}</el-tag>
-          <el-button-group>
-            <el-button size="small" type="primary" :disabled="!canReportWorkOrder" @click="openWorkReportDialog()">工单报工</el-button>
-            <el-button size="small" @click="openProcedureWorkReport">工序报工</el-button>
-          </el-button-group>
+          <div class="scan-action-row">
+            <el-button size="small" class="scan-action-btn scan-action-btn--blue" @click="openWorkOrderActionDialog">工单报工</el-button>
+            <el-button size="small" class="scan-action-btn scan-action-btn--blue" @click="openProcedureWorkReport">工序报工</el-button>
+            <el-button size="small" class="scan-action-btn scan-action-btn--blue" :disabled="!canMaterialAction" @click="openMaterialActionDialog()">物料处理</el-button>
+            <el-button size="small" class="scan-action-btn scan-action-btn--warning" @click="openAbnormalActionDialog">异常处理</el-button>
+          </div>
         </div>
       </section>
 
@@ -29,6 +31,12 @@
           <el-descriptions-item label="计划工时">{{ formatNumber(workOrder.planHours) }}</el-descriptions-item>
           <el-descriptions-item label="预留工时">{{ formatNumber(workOrder.reserveHours) }}</el-descriptions-item>
           <el-descriptions-item label="要求完成">{{ formatDateTime(workOrder.requiredEndTime) }}</el-descriptions-item>
+          <el-descriptions-item label="关联整修">
+            <el-button v-if="hasLinkedRepairOrder" link type="primary" @click="openRepairFlowDrawer">
+              {{ linkedRepairOrderNo }}
+            </el-button>
+            <span v-else>--</span>
+          </el-descriptions-item>
           <el-descriptions-item label="更新时间">{{ formatDateTime(scanData.refreshedAt) }}</el-descriptions-item>
         </el-descriptions>
       </section>
@@ -75,7 +83,9 @@
       </section>
 
       <section class="scan-section">
-        <div class="section-title">用料区</div>
+        <div class="section-head">
+          <div class="section-title">用料区</div>
+        </div>
         <div class="table-scroll">
           <el-table :data="materialRows" size="small" border>
             <el-table-column label="物料编号" prop="materialNo" min-width="110" align="center" />
@@ -96,6 +106,36 @@
             <el-table-column label="状态/备注" min-width="140" align="center">
               <template #default="scope">{{ [scope.row.status, scope.row.remark].filter(Boolean).join(' ') || '--' }}</template>
             </el-table-column>
+            <el-table-column label="可操作" min-width="160" align="center">
+              <template #default="scope">
+                <span>可领 {{ formatNumber(scope.row.issueCapacity) }}</span>
+                <span class="material-balance-gap">可退 {{ formatNumber(scope.row.issuedBalance) }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div v-if="materialActions.length" class="material-action-records">
+          <div class="material-action-records__title">领退补损记录</div>
+          <el-table :data="materialActions" size="small" border>
+            <el-table-column label="时间" min-width="132" align="center">
+              <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
+            </el-table-column>
+            <el-table-column label="类型" width="82" align="center">
+              <template #default="scope">
+                <el-tag size="small" :type="materialActionTag(scope.row.actionType)">{{ scope.row.actionLabel || materialActionLabel(scope.row.actionType) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="物料" min-width="180" show-overflow-tooltip>
+              <template #default="scope">{{ [scope.row.materialNo, scope.row.materialName].filter(Boolean).join(' / ') || '--' }}</template>
+            </el-table-column>
+            <el-table-column label="批次/仓库" min-width="140" align="center">
+              <template #default="scope">{{ [scope.row.batchNo, scope.row.warehouse].filter(Boolean).join(' / ') || '--' }}</template>
+            </el-table-column>
+            <el-table-column label="数量" width="90" align="center">
+              <template #default="scope">{{ formatNumber(scope.row.quantity) }}</template>
+            </el-table-column>
+            <el-table-column label="操作人" prop="createdByName" min-width="100" align="center" />
+            <el-table-column label="备注" prop="remark" min-width="140" align="center" show-overflow-tooltip />
           </el-table>
         </div>
       </section>
@@ -169,6 +209,7 @@
             <el-radio :label="3" :disabled="isReportTypeDisabled(3)">完工</el-radio>
             <el-radio :label="4" :disabled="isReportTypeDisabled(4)">关闭</el-radio>
             <el-radio :label="5" :disabled="isReportTypeDisabled(5)">质检</el-radio>
+            <el-radio :label="9" :disabled="isReportTypeDisabled(9)">归档</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="完工数量" prop="reportQuantity" v-if="reportForm.reportType === 3">
@@ -317,6 +358,80 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="materialActionOpen" :title="materialActionDialogTitle" width="920px" append-to-body>
+      <el-form ref="materialActionRef" :model="materialActionForm" label-width="90px">
+        <el-form-item label="工单号">
+          <el-input :model-value="workOrder.orderNo || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="处理类型">
+          <el-radio-group v-model="currentMaterialActionType" @change="refreshMaterialActionLines">
+            <el-radio-button
+              v-for="item in materialActionOptions"
+              :key="item.value"
+              :label="item.value"
+            >
+              {{ item.label }}
+            </el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="统一备注">
+          <el-input v-model="materialActionForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <el-empty v-if="!materialActionLines.length" :description="`当前没有可${materialActionLabel(currentMaterialActionType)}的物料记录`" :image-size="72" />
+      <el-table v-else :data="materialActionLines" size="small" border>
+        <el-table-column label="物料编号" prop="materialNo" min-width="120" align="center" />
+        <el-table-column label="物料名称" prop="materialName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="规格/用途" prop="specification" min-width="140" show-overflow-tooltip />
+        <el-table-column label="批次/仓库" min-width="140" align="center">
+          <template #default="scope">{{ [scope.row.batchNo, scope.row.warehouse].filter(Boolean).join(' / ') || '--' }}</template>
+        </el-table-column>
+        <el-table-column label="可操作数量" width="110" align="center">
+          <template #default="scope">{{ formatNumber(scope.row.availableQuantity) }}</template>
+        </el-table-column>
+        <el-table-column label="本次数量" width="160" align="center">
+          <template #default="scope">
+            <el-input-number
+              v-model="scope.row.actionQuantity"
+              :min="0"
+              :max="Number(scope.row.availableQuantity || 0)"
+              :precision="3"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="行备注" min-width="160">
+          <template #default="scope">
+            <el-input v-model="scope.row.remark" />
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" :loading="materialActionSubmitting" @click="submitMaterialAction">确定</el-button>
+        <el-button @click="materialActionOpen = false">取消</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="abnormalActionOpen" title="异常处理" width="520px" append-to-body>
+      <el-form label-width="96px">
+        <el-form-item label="工单号">
+          <el-input :model-value="workOrder.orderNo || '--'" disabled />
+        </el-form-item>
+        <el-form-item label="处理类型">
+          <el-radio-group v-model="abnormalActionType" class="action-radio-grid">
+            <el-radio-button label="reschedule" :disabled="!canReschedule">申请重排</el-radio-button>
+            <el-radio-button label="repair" :disabled="!canRepair">发起整修</el-radio-button>
+            <el-radio-button label="repairProgress" :disabled="!hasLinkedRepairOrder">整修进度</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button type="primary" @click="submitAbnormalAction">确定</el-button>
+        <el-button @click="abnormalActionOpen = false">取消</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="previewOpen" :title="previewTitle" width="92vw" class="scan-preview-dialog" append-to-body>
       <div v-loading="previewLoading" class="excel-preview">
         <vue-office-excel
@@ -347,17 +462,113 @@
         <el-empty v-else-if="!previewLoading" description="暂无可预览文件" />
       </div>
     </el-dialog>
+
+    <el-drawer
+      v-model="repairDrawerOpen"
+      title="整修单进度"
+      size="540px"
+      append-to-body
+      class="repair-flow-drawer"
+    >
+      <div class="repair-flow-drawer__body" v-loading="repairFlowLoading">
+        <el-empty v-if="!repairOrder.id && !repairFlowLoading" description="暂无整修单流程数据" :image-size="72" />
+        <template v-else>
+          <div class="repair-summary">
+            <div>
+              <div class="repair-summary__no">{{ repairOrder.repairNo || linkedRepairOrderNo }}</div>
+              <div class="repair-summary__meta">
+                {{ repairOrder.projectDisplay || workOrder.projectNo || '--' }} / {{ repairOrder.moldDisplay || workOrder.moldNo || '--' }} / {{ repairOrder.partDisplay || workOrder.partName || '--' }}
+              </div>
+            </div>
+            <el-tag :type="repairStatusTag(repairOrder.status)" effect="dark">
+              {{ repairStatusLabel(repairOrder.status) }}
+            </el-tag>
+          </div>
+
+          <el-descriptions :column="1" border size="small" class="repair-detail-descriptions">
+            <el-descriptions-item label="当前节点">{{ repairCurrentNodeLabel(repairOrder.currentNode) }}</el-descriptions-item>
+            <el-descriptions-item label="异常环节">{{ repairAbnormalStageLabel(repairOrder.abnormalStage) }}</el-descriptions-item>
+            <el-descriptions-item label="责任部门">{{ repairOrder.responsibleDeptName || '--' }}</el-descriptions-item>
+            <el-descriptions-item label="责任人">{{ repairOrder.responsibleUserName || '--' }}</el-descriptions-item>
+            <el-descriptions-item label="计划完成">{{ formatDateTime(repairOrder.planDeadline) }}</el-descriptions-item>
+          </el-descriptions>
+
+          <div class="repair-drawer-title">流程进度</div>
+          <div class="repair-step-list">
+            <div
+              v-for="(step, index) in repairFlowSteps"
+              :key="step.key"
+              class="repair-step"
+              :class="`is-${step.state}`"
+            >
+              <div class="repair-step__rail">
+                <span class="repair-step__dot">{{ index + 1 }}</span>
+                <span v-if="index < repairFlowSteps.length - 1" class="repair-step__line" />
+              </div>
+              <div class="repair-step__content">
+                <div class="repair-step__head">
+                  <span>{{ step.label }}</span>
+                  <el-tag v-if="step.state === 'current'" size="small" type="primary">当前</el-tag>
+                  <el-tag v-else-if="step.state === 'done'" size="small" type="success">已到达</el-tag>
+                  <el-tag v-else size="small" type="info">待处理</el-tag>
+                </div>
+                <div class="repair-step__note">{{ step.eventNote || step.note }}</div>
+                <el-tag v-if="step.eventLabel" size="small" :type="step.eventType || 'warning'" class="repair-step__event">
+                  {{ step.eventLabel }}
+                </el-tag>
+              </div>
+            </div>
+          </div>
+
+          <div class="repair-drawer-title">最近进展</div>
+          <div v-if="latestRepairProgress" class="repair-progress-card">
+            <div class="repair-progress-card__head">
+              <span>{{ latestRepairProgress.progressStage || repairCurrentNodeLabel(repairOrder.currentNode) }}</span>
+              <el-tag size="small" type="success">{{ formatProgressPercent(latestRepairProgress.progressPercent) }}</el-tag>
+            </div>
+            <div class="repair-progress-card__body">{{ latestRepairProgress.actionDesc || '--' }}</div>
+            <div class="repair-progress-card__meta">
+              {{ latestRepairProgress.reportUserName || '--' }} · {{ formatDateTime(latestRepairProgress.reportTime) }}
+            </div>
+          </div>
+          <el-empty v-else description="暂无进展上报" :image-size="56" />
+
+          <div class="repair-drawer-title">流转记录</div>
+          <el-timeline v-if="repairActionRows.length" class="repair-action-timeline">
+            <el-timeline-item
+              v-for="item in repairActionRows"
+              :key="item.id || `${item.actionCode}-${item.createdAt}`"
+              :timestamp="formatDateTime(item.createdAt)"
+              placement="top"
+            >
+              <div class="repair-action-title">{{ item.actionName || item.actionCode || '流程动作' }}</div>
+              <div class="repair-action-content">{{ item.actionContent || '--' }}</div>
+              <div class="repair-action-operator">{{ item.operatorName || '--' }}</div>
+            </el-timeline-item>
+          </el-timeline>
+          <el-empty v-else description="暂无流转记录" :image-size="56" />
+        </template>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import VueOfficeExcel from '@vue-office/excel'
 import '@vue-office/excel/lib/index.css'
 import { parseTime } from '@/utils/ruoyi'
-import { getScanWorkOrderDetail, previewScanWorkOrderNcAttachment } from '@/api/production/workOrder'
+import {
+  archiveWorkOrder,
+  createRepairFromWorkOrder,
+  getScanWorkOrderRepairFlow,
+  getScanWorkOrderDetail,
+  previewScanWorkOrderNcAttachment,
+  submitRescheduleRequest,
+  submitWorkOrderMaterialAction
+} from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
 import {
   listDashboardOrders,
@@ -378,6 +589,13 @@ const procedureSubmitting = ref(false)
 const procedureRef = ref(null)
 const procedureRows = ref([])
 const procedureRowsWorkOrderNo = ref('')
+const materialActionOpen = ref(false)
+const materialActionSubmitting = ref(false)
+const materialActionRef = ref(null)
+const materialActionLines = ref([])
+const currentMaterialActionType = ref('issue')
+const abnormalActionOpen = ref(false)
+const abnormalActionType = ref('reschedule')
 const previewOpen = ref(false)
 const previewTitle = ref('')
 const previewSrc = ref('')
@@ -386,7 +604,46 @@ const previewFallbackVisible = ref(false)
 const previewSheets = ref([])
 const previewActiveSheet = ref('')
 const previewCurrentAttachment = ref(null)
+const repairDrawerOpen = ref(false)
+const repairFlowLoading = ref(false)
+const repairFlowDetail = ref(newRepairFlowDetail())
 let previewObjectUrl = ''
+
+const repairStatusOptions = [
+  { label: '草稿', value: 1 },
+  { label: '待审批', value: 2 },
+  { label: '整改中', value: 3 },
+  { label: '待验收', value: 4 },
+  { label: '已完成', value: 5 },
+  { label: '已关闭', value: 6 },
+]
+
+const repairCurrentNodeOptions = [
+  { label: '草稿', value: 'draft' },
+  { label: '审批', value: 'approve' },
+  { label: '方案提报', value: 'plan_submit' },
+  { label: '方案评审', value: 'plan_review' },
+  { label: '设计整改', value: 'process_design' },
+  { label: '采购整改', value: 'process_purchase' },
+  { label: '加工整改-简单', value: 'process_machining_simple' },
+  { label: '加工整改-复杂', value: 'process_machining_complex' },
+  { label: '装配整改', value: 'process_assembly' },
+  { label: '试模整改', value: 'process_trial' },
+  { label: '工艺改善整改', value: 'process_process_improvement' },
+  { label: '验收', value: 'acceptance' },
+  { label: '闭环确认', value: 'schedule_confirm' },
+  { label: '归档', value: 'archive' },
+  { label: '关闭', value: 'closed' },
+]
+
+const repairAbnormalStageOptions = [
+  { label: '设计异常', value: 1 },
+  { label: '采购异常', value: 2 },
+  { label: '加工异常', value: 3 },
+  { label: '装配异常', value: 4 },
+  { label: '试模异常', value: 5 },
+  { label: '工艺改善', value: 6 },
+]
 
 const reportForm = reactive({
   orderId: undefined,
@@ -458,12 +715,45 @@ const procedureActionLabelMap = procedureActionOptions.reduce((result, item) => 
   return result
 }, {})
 
+const materialActionOptions = [
+  { label: '领料', value: 'issue' },
+  { label: '退料', value: 'return' },
+  { label: '补料', value: 'supplement' },
+  { label: '损耗', value: 'loss' },
+]
+
+const materialActionLabelMap = materialActionOptions.reduce((result, item) => {
+  result[item.value] = item.label
+  return result
+}, {})
+
+const materialActionForm = reactive({
+  remark: '',
+})
+
 const workOrder = computed(() => scanData.value.workOrder || {})
 const operationRows = computed(() => Array.isArray(scanData.value.operationRows) ? scanData.value.operationRows : [])
 const materialRows = computed(() => Array.isArray(scanData.value.materialRows) ? scanData.value.materialRows : [])
+const materialActions = computed(() => Array.isArray(scanData.value.materialActions) ? scanData.value.materialActions : [])
 const ncAttachments = computed(() => Array.isArray(scanData.value.ncAttachments) ? scanData.value.ncAttachments : [])
 const scheduleInfo = computed(() => scanData.value.scheduleInfo || {})
 const scheduleRecordRows = computed(() => Array.isArray(scanData.value.scheduleRecordRows) ? scanData.value.scheduleRecordRows : [])
+const linkedRepairOrderId = computed(() => toNumberOrUndefined(workOrder.value.repairOrderId ?? workOrder.value.repair_order_id))
+const linkedRepairOrderNo = computed(() => workOrder.value.repairOrderNo || workOrder.value.repair_order_no || '--')
+const hasLinkedRepairOrder = computed(() => Boolean(linkedRepairOrderId.value))
+const repairOrder = computed(() => repairFlowDetail.value.repairOrder || {})
+const repairFlowSteps = computed(() => buildRepairFlowSteps(repairOrder.value, repairFlowDetail.value))
+const repairActionRows = computed(() => {
+  return [...(repairFlowDetail.value.actions || [])].sort((a, b) => {
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  })
+})
+const latestRepairProgress = computed(() => {
+  const rows = [...(repairFlowDetail.value.progressList || [])].sort((a, b) => {
+    return String(b.reportTime || '').localeCompare(String(a.reportTime || ''))
+  })
+  return rows[0] || null
+})
 const routeOperationNames = computed(() => {
   return distinctProcedureOptions(
     operationRows.value
@@ -517,10 +807,14 @@ const statusTag = computed(() => {
   return 'primary'
 })
 
-const canReportWorkOrder = computed(() => {
+const canArchive = computed(() => Number(workOrder.value.status) === 3 && !workOrder.value.archivedAt)
+const canReschedule = computed(() => !workOrder.value.archivedAt && ![3, 4].includes(Number(workOrder.value.status)))
+const canRepair = computed(() => {
   const status = Number(workOrder.value.status)
-  return [0, 1, 5].includes(status)
+  return !workOrder.value.archivedAt && status !== 2 && Boolean(workOrder.value.moldId) && Boolean(workOrder.value.partId)
 })
+const canMaterialAction = computed(() => !workOrder.value.archivedAt && Number(workOrder.value.status) !== 4)
+const materialActionDialogTitle = computed(() => '物料处理')
 
 onMounted(loadScanDetail)
 onBeforeUnmount(revokePreviewUrl)
@@ -541,9 +835,59 @@ async function loadScanDetail() {
   }
 }
 
+async function openRepairFlowDrawer() {
+  const workOrderId = Number(route.params.workOrderId || workOrder.value.id || 0)
+  const repairOrderId = Number(linkedRepairOrderId.value || 0)
+  if (!workOrderId || !repairOrderId) {
+    ElMessage.warning('当前工单暂未关联整修单')
+    return
+  }
+  repairFlowDetail.value = newRepairFlowDetail()
+  repairDrawerOpen.value = true
+  repairFlowLoading.value = true
+  try {
+    const response = await getScanWorkOrderRepairFlow(workOrderId, repairOrderId)
+    repairFlowDetail.value = normalizeRepairFlow(dataOf(response))
+  } catch (error) {
+    repairFlowDetail.value = newRepairFlowDetail()
+    ElMessage.error(error?.message || '读取整修单流程失败')
+  } finally {
+    repairFlowLoading.value = false
+  }
+}
+
+function canReportType(reportType) {
+  const status = Number(workOrder.value.status)
+  const archived = Boolean(workOrder.value.archivedAt)
+  const planQuantity = Number(workOrder.value.planQuantity || 0)
+  const completedQuantity = Number(workOrder.value.completedQuantity || 0)
+  const qualifiedQuantity = Number(workOrder.value.qualifiedQuantity || 0)
+  const unqualifiedQuantity = Number(workOrder.value.unqualifiedQuantity || 0)
+  const remainingQuantity = Math.max(planQuantity - completedQuantity, 0)
+  const pendingInspectionQuantity = Math.max(completedQuantity - qualifiedQuantity - unqualifiedQuantity, 0)
+  if (archived) return false
+  if (reportType === 1) return status === 0
+  if (reportType === 3) return status === 1 && remainingQuantity > 0
+  if (reportType === 5) return status === 5 && pendingInspectionQuantity > 0
+  if (reportType === 9) return canArchive.value
+  return false
+}
+
+function openWorkOrderActionDialog() {
+  fillReportForm()
+  reportForm.reportType = firstEnabledReportType()
+  applyReportQuantityDefaults()
+  reportRef.value?.clearValidate?.()
+  reportOpen.value = true
+}
+
+function firstEnabledReportType() {
+  return [1, 3, 4, 5, 9].find((type) => !isReportTypeDisabled(type)) || defaultReportTypeByStatus(Number(workOrder.value.status))
+}
+
 function openWorkReportDialog(reportType) {
   const status = Number(workOrder.value.status)
-  if (![0, 1, 5].includes(status)) {
+  if (![0, 1, 3, 5].includes(status)) {
     ElMessage.warning('只有待开工、进行中或待质检的工单可以执行')
     return
   }
@@ -572,6 +916,25 @@ async function submitWorkReport() {
   }
   const valid = await reportRef.value?.validate?.().catch(() => false)
   if (!valid) {
+    return
+  }
+  if (Number(reportForm.reportType) === 9) {
+    if (!canArchive.value) {
+      ElMessage.warning('当前工单不允许归档')
+      return
+    }
+    reportSubmitting.value = true
+    try {
+      await archiveWorkOrder({
+        orderId: workOrder.value.id,
+        archiveReason: reportForm.remark || undefined,
+      })
+      ElMessage.success('工单已归档')
+      reportOpen.value = false
+      await loadScanDetail()
+    } finally {
+      reportSubmitting.value = false
+    }
     return
   }
   reportSubmitting.value = true
@@ -651,6 +1014,9 @@ function isReportTypeDisabled(reportType) {
   if (reportType === 5) {
     return currentStatus !== 5 || Number(reportForm.pendingInspectionQuantity || 0) <= 0
   }
+  if (reportType === 9) {
+    return !canArchive.value
+  }
   return true
 }
 
@@ -659,7 +1025,91 @@ function disabledReportTypeMessage(reportType) {
   if (reportType === 3) return '只有进行中且存在待完工数量的工单可以完工'
   if (reportType === 4) return '只有进行中工单可以关闭'
   if (reportType === 5) return '只有待质检且存在待质检数量的工单可以质检'
+  if (reportType === 9) return '只有已完成且未归档的工单可以归档'
   return '当前执行类型不可用'
+}
+
+async function openArchiveDialog() {
+  if (!canArchive.value) {
+    ElMessage.warning('当前工单不允许归档')
+    return
+  }
+  try {
+    const { value } = await ElMessageBox.prompt('请填写归档说明', '归档工单', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      inputType: 'textarea',
+      inputPlaceholder: '请输入归档说明',
+      inputValidator: (input) => (String(input || '').trim() ? true : '请填写归档说明'),
+    })
+    await archiveWorkOrder({
+      orderId: workOrder.value.id,
+      archiveReason: String(value || '').trim() || undefined,
+    })
+    ElMessage.success('工单已归档')
+    await loadScanDetail()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.message || '归档失败')
+    }
+  }
+}
+
+async function openRescheduleDialog() {
+  if (!canReschedule.value) {
+    ElMessage.warning('当前工单不允许申请重排')
+    return
+  }
+  try {
+    const { value } = await ElMessageBox.prompt('请填写重排原因', '申请重排', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      inputType: 'textarea',
+      inputPlaceholder: '请输入重排原因',
+      inputValidator: (input) => (String(input || '').trim() ? true : '请填写重排原因'),
+    })
+    await submitRescheduleRequest({
+      orderId: workOrder.value.id,
+      requestReason: String(value || '').trim() || undefined,
+    })
+    ElMessage.success('重排申请已提交')
+    await loadScanDetail()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.message || '提交失败')
+    }
+  }
+}
+
+async function openRepairDialog() {
+  if (!canRepair.value) {
+    ElMessage.warning('当前工单不允许发起整修')
+    return
+  }
+  const moldId = Number(workOrder.value.moldId || 0)
+  const partId = Number(workOrder.value.partId || 0)
+  if (!moldId || !partId) {
+    ElMessage.warning('当前工单缺少模具或零件信息，无法发起整修')
+    return
+  }
+  try {
+    await createRepairFromWorkOrder({
+      orderId: workOrder.value.id,
+      abnormalStage: 3,
+      abnormalType: '扫码整修',
+      abnormalDesc: workOrder.value.orderNo ? `由工单 ${workOrder.value.orderNo} 发起的零件级整修单` : '由工单扫码页发起的零件级整修单',
+      priority: 1,
+      repairLevel: 1,
+      remark: '二维码工作台发起整修',
+    })
+    ElMessage.success('整修单已发起')
+    await loadScanDetail()
+    if (hasLinkedRepairOrder.value) {
+      await openRepairFlowDrawer()
+    }
+  } catch (error) {
+    ElMessage.error(error?.message || '发起整修失败')
+  }
 }
 
 function validateReportQuantity(rule, value, callback) {
@@ -708,6 +1158,121 @@ function validateQualityQuantity(rule, value, callback) {
     return
   }
   callback()
+}
+
+function materialActionLabel(actionType) {
+  return materialActionLabelMap[actionType] || actionType || '物料动作'
+}
+
+function materialActionTag(actionType) {
+  return {
+    issue: 'success',
+    return: 'info',
+    supplement: 'primary',
+    loss: 'danger',
+  }[actionType] || 'info'
+}
+
+function materialActionAvailableQuantity(row = {}, actionType = currentMaterialActionType.value) {
+  if (['issue', 'supplement'].includes(actionType)) {
+    return Number(row.issueCapacity ?? 0)
+  }
+  return Number(row.issuedBalance ?? 0)
+}
+
+function openMaterialActionDialog(actionType) {
+  if (!workOrder.value.id) {
+    ElMessage.warning('未获取到工单ID')
+    return
+  }
+  currentMaterialActionType.value = String(actionType || 'issue')
+  materialActionForm.remark = ''
+  refreshMaterialActionLines()
+  materialActionRef.value?.clearValidate?.()
+  materialActionOpen.value = true
+}
+
+function refreshMaterialActionLines() {
+  materialActionLines.value = materialRows.value
+    .map((item) => {
+      const availableQuantity = materialActionAvailableQuantity(item, currentMaterialActionType.value)
+      return {
+        reservationId: Number(item.reservationId || item.id || 0),
+        materialNo: item.materialNo,
+        materialName: item.materialName,
+        specification: item.specification,
+        batchNo: item.batchNo,
+        warehouse: item.warehouse,
+        availableQuantity,
+        actionQuantity: availableQuantity > 0 ? Number(availableQuantity.toFixed(3)) : 0,
+        remark: '',
+      }
+    })
+    .filter((item) => item.reservationId && item.availableQuantity > 0)
+}
+
+async function submitMaterialAction() {
+  if (!workOrder.value.id) {
+    ElMessage.warning('未获取到工单ID')
+    return
+  }
+  const items = materialActionLines.value
+    .filter((item) => Number(item.actionQuantity || 0) > 0)
+    .map((item) => ({
+      reservationId: item.reservationId,
+      quantity: Number(Number(item.actionQuantity || 0).toFixed(3)),
+      remark: item.remark || undefined,
+    }))
+  if (!items.length) {
+    ElMessage.warning('请至少填写一条物料动作数量')
+    return
+  }
+  materialActionSubmitting.value = true
+  try {
+    await submitWorkOrderMaterialAction({
+      orderId: workOrder.value.id,
+      actionType: currentMaterialActionType.value,
+      remark: materialActionForm.remark || undefined,
+      items,
+    })
+    ElMessage.success(`${materialActionLabel(currentMaterialActionType.value)}登记成功`)
+    materialActionOpen.value = false
+    await loadScanDetail()
+  } finally {
+    materialActionSubmitting.value = false
+  }
+}
+
+function openAbnormalActionDialog() {
+  abnormalActionType.value = firstEnabledAbnormalActionType()
+  abnormalActionOpen.value = true
+}
+
+function firstEnabledAbnormalActionType() {
+  if (canReschedule.value) return 'reschedule'
+  if (canRepair.value) return 'repair'
+  if (hasLinkedRepairOrder.value) return 'repairProgress'
+  return ''
+}
+
+async function submitAbnormalAction() {
+  const actionType = abnormalActionType.value
+  if (!actionType) {
+    ElMessage.warning('当前没有可执行的异常处理动作')
+    return
+  }
+  abnormalActionOpen.value = false
+  if (actionType === 'reschedule') {
+    await openRescheduleDialog()
+    return
+  }
+  if (actionType === 'repair') {
+    await openRepairDialog()
+    return
+  }
+  if (actionType === 'repairProgress') {
+    await openRepairFlowDrawer()
+  }
 }
 
 async function openProcedureWorkReport() {
@@ -1147,6 +1712,229 @@ function downloadAttachment(item = {}) {
   window.open(attachmentDownloadUrl(item), '_blank')
 }
 
+function newRepairFlowDetail() {
+  return {
+    repairOrder: {},
+    plans: [],
+    reviews: [],
+    progressList: [],
+    acceptances: [],
+    actions: [],
+    availableActions: [],
+  }
+}
+
+function dataOf(response) {
+  return response?.data ?? response ?? {}
+}
+
+function toNumberOrUndefined(value) {
+  if (value === undefined || value === null || value === '') {
+    return undefined
+  }
+  const next = Number(value)
+  return Number.isNaN(next) ? undefined : next
+}
+
+function normalizeRepairOrder(source = {}) {
+  return {
+    id: toNumberOrUndefined(source.id),
+    repairNo: source.repairNo ?? source.repair_no,
+    sourceType: source.sourceType ?? source.source_type,
+    sourceId: toNumberOrUndefined(source.sourceId ?? source.source_id),
+    projectDisplay: source.projectDisplay ?? source.project_display,
+    moldDisplay: source.moldDisplay ?? source.mold_display,
+    partDisplay: source.partDisplay ?? source.part_display,
+    abnormalStage: toNumberOrUndefined(source.abnormalStage ?? source.abnormal_stage),
+    repairLevel: toNumberOrUndefined(source.repairLevel ?? source.repair_level),
+    status: toNumberOrUndefined(source.status),
+    flowType: source.flowType ?? source.flow_type,
+    currentNode: source.currentNode ?? source.current_node,
+    responsibleDeptName: source.responsibleDeptName ?? source.responsible_dept_name,
+    responsibleUserName: source.responsibleUserName ?? source.responsible_user_name,
+    planDeadline: source.planDeadline ?? source.plan_deadline,
+    abnormalDesc: source.abnormalDesc ?? source.abnormal_desc,
+  }
+}
+
+function normalizeRepairFlow(source = {}) {
+  return {
+    repairOrder: normalizeRepairOrder(source.repairOrder ?? source.repair_order ?? {}),
+    plans: source.plans ?? [],
+    reviews: (source.reviews ?? []).map((item) => ({
+      ...item,
+      reviewType: toNumberOrUndefined(item?.reviewType ?? item?.review_type),
+      reviewNode: item?.reviewNode ?? item?.review_node,
+      reviewResult: toNumberOrUndefined(item?.reviewResult ?? item?.review_result),
+      reviewComment: item?.reviewComment ?? item?.review_comment,
+      reviewedAt: item?.reviewedAt ?? item?.reviewed_at,
+    })),
+    progressList: (source.progressList ?? source.progress_list ?? []).map((item) => ({
+      ...item,
+      progressStage: item?.progressStage ?? item?.progress_stage,
+      progressPercent: toNumberOrUndefined(item?.progressPercent ?? item?.progress_percent),
+      actionDesc: item?.actionDesc ?? item?.action_desc,
+      reportUserName: item?.reportUserName ?? item?.report_user_name,
+      reportTime: item?.reportTime ?? item?.report_time,
+    })),
+    acceptances: (source.acceptances ?? []).map((item) => ({
+      ...item,
+      acceptanceType: toNumberOrUndefined(item?.acceptanceType ?? item?.acceptance_type),
+      acceptanceResult: toNumberOrUndefined(item?.acceptanceResult ?? item?.acceptance_result),
+      acceptanceComment: item?.acceptanceComment ?? item?.acceptance_comment,
+      acceptedAt: item?.acceptedAt ?? item?.accepted_at,
+    })),
+    actions: (source.actions ?? []).map((item) => ({
+      ...item,
+      actionCode: item?.actionCode ?? item?.action_code,
+      actionName: item?.actionName ?? item?.action_name,
+      fromStatus: toNumberOrUndefined(item?.fromStatus ?? item?.from_status),
+      toStatus: toNumberOrUndefined(item?.toStatus ?? item?.to_status),
+      actionContent: item?.actionContent ?? item?.action_content,
+      operatorName: item?.operatorName ?? item?.operator_name,
+      createdAt: item?.createdAt ?? item?.created_at,
+    })),
+    availableActions: source.availableActions ?? source.available_actions ?? [],
+  }
+}
+
+function deriveRepairFlowType(order = {}) {
+  if (order.flowType) {
+    return order.flowType
+  }
+  const abnormalStage = Number(order.abnormalStage)
+  const repairLevel = Number(order.repairLevel || 1)
+  const mapping = {
+    1: 'design',
+    2: 'purchase',
+    3: repairLevel === 1 ? 'machining_simple' : 'machining_complex',
+    4: 'assembly',
+    5: 'trial',
+    6: 'process_improvement',
+  }
+  return mapping[abnormalStage] || 'generic'
+}
+
+function repairProcessStepLabel(order = {}) {
+  const flowType = deriveRepairFlowType(order)
+  return ({
+    design: '设计整改',
+    purchase: '采购整改',
+    machining_simple: '加工整改-简单',
+    machining_complex: '加工整改-复杂',
+    assembly: '装配整改',
+    trial: '试模整改',
+    process_improvement: '工艺改善整改',
+    generic: '整改处理',
+  })[flowType] || '整改处理'
+}
+
+function repairReachedStatusSet(actions = [], currentStatus) {
+  const reached = new Set(
+    (actions || [])
+      .map((item) => Number(item?.toStatus))
+      .filter((status) => !Number.isNaN(status) && status > 0)
+  )
+  const normalizedCurrentStatus = Number(currentStatus)
+  if (!Number.isNaN(normalizedCurrentStatus) && normalizedCurrentStatus > 0) {
+    reached.add(normalizedCurrentStatus)
+  }
+  return reached
+}
+
+function repairFlowStepState(status, currentStatus, actions = []) {
+  const normalizedStatus = Number(status)
+  const normalizedCurrentStatus = Number(currentStatus)
+  const reached = repairReachedStatusSet(actions, currentStatus)
+  if (normalizedCurrentStatus === normalizedStatus) {
+    return 'current'
+  }
+  if (reached.has(normalizedStatus)) {
+    return 'done'
+  }
+  return 'pending'
+}
+
+function repairFlowEventForStep(stepKey, flowDetail = {}) {
+  const reviews = flowDetail?.reviews ?? []
+  const acceptances = flowDetail?.acceptances ?? []
+  const actions = flowDetail?.actions ?? []
+  const approvalReview = reviews.find((item) => item.reviewNode === 'approve' || item.reviewType === 1)
+  const acceptanceReview = acceptances.find((item) => item.acceptanceType === 1 || item.acceptanceType === 2)
+  const approvalAction = actions.find((item) => item.actionCode === 'approve')
+  const acceptanceAction = actions.find((item) => item.actionCode === 'acceptance')
+
+  if (stepKey === 'approve' && (approvalReview?.reviewResult === 3 || approvalAction?.toStatus === 1)) {
+    return {
+      eventType: 'danger',
+      eventLabel: '已驳回',
+      eventNote: approvalReview?.reviewComment || approvalAction?.actionContent || '提交审批已驳回，已退回草稿修改',
+    }
+  }
+  if (stepKey === 'acceptance' && (acceptanceReview?.acceptanceResult === 2 || acceptanceAction?.toStatus === 3)) {
+    return {
+      eventType: 'danger',
+      eventLabel: '已驳回',
+      eventNote: acceptanceReview?.acceptanceComment || acceptanceAction?.actionContent || '验收已驳回，请补充整改后再次提交',
+    }
+  }
+  return {}
+}
+
+function buildRepairFlowSteps(order = {}, flowDetail = {}) {
+  const currentStatus = Number(order.status)
+  const actions = flowDetail?.actions ?? []
+  return [
+    { key: 'draft', status: 1, label: '草稿', note: '填写异常信息并发起审批' },
+    { key: 'approve', status: 2, label: '待审批', note: '审批通过后进入整改处理' },
+    { key: 'process', status: 3, label: repairProcessStepLabel(order), note: '责任人整改并上报进展' },
+    { key: 'acceptance', status: 4, label: '待验收', note: '整改完成后提交验收' },
+    { key: 'completed', status: 5, label: '已完成', note: '验收通过后完成闭环' },
+  ].map((step) => {
+    const eventMeta = repairFlowEventForStep(step.key, flowDetail)
+    let state = repairFlowStepState(step.status, currentStatus, actions)
+    if (step.key === 'acceptance' && eventMeta.eventLabel && order.currentNode !== 'acceptance' && currentStatus !== 5) {
+      state = 'pending'
+    }
+    if (step.key === 'completed' && currentStatus === 5) {
+      state = 'done'
+    }
+    return {
+      ...step,
+      state,
+      ...eventMeta,
+    }
+  })
+}
+
+function repairStatusLabel(value) {
+  return repairStatusOptions.find((item) => item.value === Number(value))?.label || '--'
+}
+
+function repairStatusTag(value) {
+  return ({
+    1: 'info',
+    2: 'warning',
+    3: 'primary',
+    4: 'warning',
+    5: 'success',
+    6: 'danger',
+  })[Number(value)] || 'info'
+}
+
+function repairCurrentNodeLabel(value) {
+  return repairCurrentNodeOptions.find((item) => item.value === value)?.label || value || '--'
+}
+
+function repairAbnormalStageLabel(value) {
+  return repairAbnormalStageOptions.find((item) => item.value === Number(value))?.label || '--'
+}
+
+function formatProgressPercent(value) {
+  const next = Number(value)
+  return Number.isNaN(next) ? '--' : `${next}%`
+}
+
 function revokePreviewUrl() {
   if (previewObjectUrl) {
     URL.revokeObjectURL(previewObjectUrl)
@@ -1245,8 +2033,8 @@ function formatNumber(value) {
   justify-content: space-between;
   gap: 12px;
   align-items: flex-start;
-  padding: 14px;
-  margin-bottom: 12px;
+  padding: 10px 14px 8px;
+  margin-bottom: 8px;
 }
 
 .scan-kicker {
@@ -1255,7 +2043,7 @@ function formatNumber(value) {
 }
 
 .scan-header h1 {
-  margin: 4px 0;
+  margin: 2px 0;
   color: #111827;
   font-size: 24px;
   line-height: 1.2;
@@ -1271,6 +2059,16 @@ function formatNumber(value) {
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+  padding-top: 2px;
+}
+
+.scan-action-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  justify-content: flex-end;
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 .scan-section {
@@ -1294,6 +2092,82 @@ function formatNumber(value) {
 
 .section-head .section-title {
   margin-bottom: 0;
+}
+
+.material-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+:deep(.scan-action-btn.el-button) {
+  min-width: 56px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border-color: #cfe0ff;
+  color: #2d6cdf;
+  background: #f7fbff;
+}
+
+:deep(.scan-action-btn.el-button:hover),
+:deep(.scan-action-btn.el-button:focus) {
+  border-color: #a9c7fb;
+  color: #1f5dbe;
+  background: #edf5ff;
+}
+
+:deep(.scan-action-btn--warning.el-button) {
+  border-color: #f6dfb8;
+  color: #e6a23c;
+  background: #fffaf0;
+}
+
+:deep(.scan-action-btn--warning.el-button:hover),
+:deep(.scan-action-btn--warning.el-button:focus) {
+  border-color: #f1cd89;
+  color: #d48a10;
+  background: #fff5e2;
+}
+
+:deep(.scan-action-btn--danger.el-button) {
+  border-color: #f1c2c2;
+  color: #f56c6c;
+  background: #fff7f7;
+}
+
+:deep(.scan-action-btn--danger.el-button:hover),
+:deep(.scan-action-btn--danger.el-button:focus) {
+  border-color: #ec9f9f;
+  color: #e74f4f;
+  background: #fff0f0;
+}
+
+.material-balance-gap {
+  margin-left: 10px;
+}
+
+.material-action-records {
+  margin-top: 12px;
+}
+
+.material-action-records__title {
+  margin-bottom: 8px;
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.action-radio-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.action-radio-grid :deep(.el-radio-button__inner) {
+  border-left: 1px solid var(--el-border-color);
+  border-radius: 4px;
 }
 
 .table-scroll {
@@ -1355,6 +2229,180 @@ function formatNumber(value) {
   z-index: 1;
 }
 
+.repair-flow-drawer__body {
+  min-height: 240px;
+}
+
+.repair-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid #d8dee6;
+  background: #f8fafc;
+}
+
+.repair-summary__no {
+  color: #111827;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.repair-summary__meta {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.repair-detail-descriptions {
+  margin-bottom: 14px;
+}
+
+.repair-detail-descriptions :deep(.el-descriptions__label) {
+  width: 92px;
+}
+
+.repair-drawer-title {
+  margin: 14px 0 10px;
+  color: #111827;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.repair-step-list {
+  border: 1px solid #e5e7eb;
+  background: #fff;
+}
+
+.repair-step {
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  min-height: 72px;
+}
+
+.repair-step__rail {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding-top: 16px;
+}
+
+.repair-step__dot {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid #cbd5e1;
+  color: #64748b;
+  background: #fff;
+  font-size: 12px;
+}
+
+.repair-step__line {
+  position: absolute;
+  top: 38px;
+  bottom: 0;
+  width: 1px;
+  background: #e5e7eb;
+}
+
+.repair-step__content {
+  padding: 12px 12px 12px 0;
+  border-bottom: 1px solid #edf2f7;
+}
+
+.repair-step:last-child .repair-step__content {
+  border-bottom: 0;
+}
+
+.repair-step__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  color: #111827;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.repair-step__note {
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.repair-step__event {
+  margin-top: 8px;
+}
+
+.repair-step.is-done .repair-step__dot {
+  border-color: #67c23a;
+  color: #fff;
+  background: #67c23a;
+}
+
+.repair-step.is-current {
+  background: #f5f9ff;
+}
+
+.repair-step.is-current .repair-step__dot {
+  border-color: #409eff;
+  color: #fff;
+  background: #409eff;
+}
+
+.repair-progress-card {
+  padding: 12px;
+  border: 1px solid #d8dee6;
+  background: #fff;
+}
+
+.repair-progress-card__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  color: #111827;
+  font-weight: 700;
+}
+
+.repair-progress-card__body {
+  margin-top: 8px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.repair-progress-card__meta,
+.repair-action-operator {
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.repair-action-timeline {
+  padding-left: 2px;
+}
+
+.repair-action-title {
+  color: #111827;
+  font-weight: 700;
+}
+
+.repair-action-content {
+  margin-top: 4px;
+  color: #334155;
+  line-height: 1.5;
+}
+
 @media (max-width: 768px) {
   .scan-header {
     flex-direction: column;
@@ -1365,13 +2413,30 @@ function formatNumber(value) {
     width: 100%;
   }
 
-  .scan-actions :deep(.el-button-group) {
+  .scan-action-row {
     display: flex;
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .scan-action-row :deep(.el-button-group) {
+    display: flex;
+    flex: 1;
+  }
+
+  .scan-action-row :deep(.el-button) {
+    flex: 1;
+  }
+
+  .material-action-buttons {
+    justify-content: flex-start;
     width: 100%;
   }
 
-  .scan-actions :deep(.el-button) {
-    flex: 1;
+  :deep(.repair-flow-drawer.el-drawer) {
+    width: 92vw !important;
   }
 }
 </style>

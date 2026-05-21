@@ -65,3 +65,24 @@ export function delOutsourceBatchItems(itemIds) {
 export function exportOutsourceBatch(batchId, filename) {
   return download('/system/outsourceBatch/' + batchId + '/export', {}, filename)
 }
+
+export function sendOutsourceBatch(batchId) {
+  return request({
+    url: '/system/outsourceBatch/send/' + batchId,
+    method: 'post'
+  })
+}
+
+export function completeOutsourceBatch(batchId) {
+  return request({
+    url: '/system/outsourceBatch/complete/' + batchId,
+    method: 'post'
+  })
+}
+
+export function cancelOutsourceBatch(batchId) {
+  return request({
+    url: '/system/outsourceBatch/cancel/' + batchId,
+    method: 'post'
+  })
+}

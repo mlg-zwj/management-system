@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -42,24 +42,41 @@ class OutsourceOrderDao:
             conditions.append(OutsourceOrder.source_no.like(f'%{query_object.source_no}%'))
         if query_object.project_id is not None:
             conditions.append(OutsourceOrder.project_id == query_object.project_id)
-        if query_object.mold_id is not None:
+        export_by_exact_mold_no = (
+            isinstance(query_object, OutsourceOrderExportModel)
+            and query_object.exact_mold_no
+            and query_object.mold_no
+        )
+        if query_object.mold_id is not None and not export_by_exact_mold_no:
             conditions.append(OutsourceOrder.mold_id == query_object.mold_id)
         if query_object.mold_no:
-            if isinstance(query_object, OutsourceOrderExportModel) and query_object.exact_mold_no:
+            if export_by_exact_mold_no:
                 conditions.append(OutsourceOrder.mold_no == query_object.mold_no)
             else:
                 conditions.append(OutsourceOrder.mold_no.like(f'%{query_object.mold_no}%'))
         if query_object.part_no:
             conditions.append(OutsourceOrder.part_no.like(f'%{query_object.part_no}%'))
         outsource_scope = str(query_object.outsource_scope or '').strip().lower()
+        scope_is_empty = or_(
+            OutsourceOrder.outsource_scope.is_(None),
+            func.trim(OutsourceOrder.outsource_scope) == '',
+        )
+        has_operation = or_(
+            OutsourceOrder.operation_id.is_not(None),
+            and_(OutsourceOrder.operation_name.is_not(None), func.trim(OutsourceOrder.operation_name) != ''),
+        )
         if outsource_scope == 'operation':
-            conditions.append(OutsourceOrder.outsource_scope == outsource_scope)
+            conditions.append(
+                or_(
+                    OutsourceOrder.outsource_scope == outsource_scope,
+                    and_(scope_is_empty, has_operation),
+                )
+            )
         elif outsource_scope == 'part':
             conditions.append(
                 or_(
                     OutsourceOrder.outsource_scope == outsource_scope,
-                    OutsourceOrder.outsource_scope.is_(None),
-                    func.trim(OutsourceOrder.outsource_scope) == '',
+                    and_(scope_is_empty, ~has_operation),
                 )
             )
         if query_object.supplier_id is not None:
@@ -133,6 +150,22 @@ class OutsourceOrderDao:
         mold_id_expr = func.coalesce(OutsourceOrder.mold_id, Mold.id)
         project_id_expr = func.coalesce(OutsourceOrder.project_id, Mold.project_id)
         project_no_expr = func.coalesce(OutsourceOrder.project_no, Mold.project_no)
+        scope_is_empty = or_(
+            OutsourceOrder.outsource_scope.is_(None),
+            func.trim(OutsourceOrder.outsource_scope) == '',
+        )
+        has_operation = or_(
+            OutsourceOrder.operation_id.is_not(None),
+            and_(OutsourceOrder.operation_name.is_not(None), func.trim(OutsourceOrder.operation_name) != ''),
+        )
+        operation_scope_condition = or_(
+            OutsourceOrder.outsource_scope == 'operation',
+            and_(scope_is_empty, has_operation),
+        )
+        part_scope_condition = or_(
+            OutsourceOrder.outsource_scope == 'part',
+            and_(scope_is_empty, ~has_operation),
+        )
         query = (
             select(
                 mold_id_expr.label('id'),
@@ -144,6 +177,8 @@ class OutsourceOrderDao:
                 Mold.status,
                 Mold.planned_end_time,
                 func.count(OutsourceOrder.id).label('order_count'),
+                func.sum(case((part_scope_condition, 1), else_=0)).label('part_count'),
+                func.sum(case((operation_scope_condition, 1), else_=0)).label('operation_count'),
             )
             .select_from(OutsourceOrder)
             .outerjoin(

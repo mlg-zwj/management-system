@@ -103,6 +103,8 @@ class OutsourceOrderMoldModel(BaseModel):
     status: str | None = Field(default=None, description='模具状态')
     planned_end_time: datetime | None = Field(default=None, description='计划完成时间')
     order_count: int = Field(default=0, description='委外明细数量')
+    part_count: int = Field(default=0, description='零件委外明细数量')
+    operation_count: int = Field(default=0, description='工序委外明细数量')
 
 
 class OutsourceOrderMoldPageQueryModel(BaseModel):

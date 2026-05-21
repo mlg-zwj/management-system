@@ -215,6 +215,36 @@ class OutsourceBatchService:
         return export_result
 
     @classmethod
+    async def send_outsource_batch_services(cls, db: AsyncSession, batch_id: int, updated_by: int) -> None:
+        batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
+        if not batch:
+            raise ServiceException(message='委外批次不存在')
+        if int(batch.status or 0) != 1:
+            raise ServiceException(message='只有已导出的委外批次允许发外')
+        await OutsourceBatchDao.update_batch_status(db, batch_id, 2, updated_by)
+        await db.commit()
+
+    @classmethod
+    async def complete_outsource_batch_services(cls, db: AsyncSession, batch_id: int, updated_by: int) -> None:
+        batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
+        if not batch:
+            raise ServiceException(message='委外批次不存在')
+        if int(batch.status or 0) != 2:
+            raise ServiceException(message='只有已发外的委外批次允许完成')
+        await OutsourceBatchDao.update_batch_status(db, batch_id, 3, updated_by)
+        await db.commit()
+
+    @classmethod
+    async def cancel_outsource_batch_services(cls, db: AsyncSession, batch_id: int, updated_by: int) -> None:
+        batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
+        if not batch:
+            raise ServiceException(message='委外批次不存在')
+        if int(batch.status or 0) in {3, 4}:
+            raise ServiceException(message='已完成或已作废的委外批次不允许作废')
+        await OutsourceBatchDao.update_batch_status(db, batch_id, 4, updated_by)
+        await db.commit()
+
+    @classmethod
     async def add_outsource_batch_items_services(
         cls, db: AsyncSession, batch_id: int, add_items: OutsourceBatchAddItemsModel, created_by: int
     ) -> None:

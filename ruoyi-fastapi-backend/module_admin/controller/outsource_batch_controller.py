@@ -153,6 +153,60 @@ async def export_outsource_batch_purchase(
     return ResponseUtil.streaming(data=bytes2file_response(export_result))
 
 
+@outsource_batch_controller.post(
+    '/send/{batch_id}',
+    summary='委外批次发外接口',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('system:outsourceBatch:edit')],
+)
+@Log(title='委外批次', business_type=BusinessType.UPDATE)
+async def send_outsource_batch(
+    request: Request,
+    batch_id: Annotated[int, Path(description='委外批次ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await OutsourceBatchService.send_outsource_batch_services(query_db, batch_id, current_user.user.user_id)
+    logger.info('委外批次发外成功')
+    return ResponseUtil.success(msg='发外成功')
+
+
+@outsource_batch_controller.post(
+    '/complete/{batch_id}',
+    summary='委外批次完成接口',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('system:outsourceBatch:edit')],
+)
+@Log(title='委外批次', business_type=BusinessType.UPDATE)
+async def complete_outsource_batch(
+    request: Request,
+    batch_id: Annotated[int, Path(description='委外批次ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await OutsourceBatchService.complete_outsource_batch_services(query_db, batch_id, current_user.user.user_id)
+    logger.info('委外批次完成成功')
+    return ResponseUtil.success(msg='完成成功')
+
+
+@outsource_batch_controller.post(
+    '/cancel/{batch_id}',
+    summary='委外批次作废接口',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('system:outsourceBatch:edit')],
+)
+@Log(title='委外批次', business_type=BusinessType.UPDATE)
+async def cancel_outsource_batch(
+    request: Request,
+    batch_id: Annotated[int, Path(description='委外批次ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await OutsourceBatchService.cancel_outsource_batch_services(query_db, batch_id, current_user.user.user_id)
+    logger.info('委外批次作废成功')
+    return ResponseUtil.success(msg='作废成功')
+
+
 @outsource_batch_controller.get(
     '/{batch_id}/items',
     summary='获取委外批次明细分页列表接口',

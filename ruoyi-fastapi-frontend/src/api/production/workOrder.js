@@ -61,6 +61,14 @@ export function previewScanWorkOrderNcAttachment(id, fileName) {
   })
 }
 
+export function getScanWorkOrderRepairFlow(workOrderId, repairOrderId) {
+  return request({
+    url: '/scan/work-order/' + workOrderId + '/repair/' + repairOrderId + '/flow',
+    method: 'get',
+    headers: { isToken: false }
+  })
+}
+
 export function submitWorkOrderMaterialAction(data) {
   return request({
     url: '/production/workOrder/material-action',

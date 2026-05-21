@@ -529,7 +529,7 @@
 </template>
 
 <script setup name="Repair">
-import { getCurrentInstance, onMounted, ref, watch, computed } from "vue";
+import { getCurrentInstance, onMounted, ref, watch, computed, h } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import FileUpload from "@/components/FileUpload";
@@ -1770,13 +1770,30 @@ function canDo(action) {
 }
 
 async function askInput(titleText, inputLabel, inputValue = "") {
+  const inputRequired = ["关闭整修单", "关闭原因", "请输入关闭原因"].includes(titleText)
+    || ["关闭整修单", "关闭原因", "请输入关闭原因"].includes(inputLabel);
+  const promptOptions = {};
+  if (inputRequired) {
+    promptOptions.inputPattern = /\S+/;
+    promptOptions.inputErrorMessage = "关闭原因为必填项";
+  }
+  const promptMessage = inputRequired
+    ? h("span", [
+      h("span", { style: { color: "var(--el-color-danger)", marginRight: "4px" } }, "*"),
+      h("span", "关闭原因"),
+    ])
+    : inputLabel;
   try {
-    const { value } = await ElMessageBox.prompt(inputLabel, titleText, {
+    const { value } = await ElMessageBox.prompt(promptMessage, titleText, {
       confirmButtonText: "确定",
       cancelButtonText: "取消",
       inputType: "textarea",
       inputValue,
+      ...promptOptions,
     });
+    if (inputRequired) {
+      return String(value || "").trim();
+    }
     return value;
   } catch {
     return undefined;
