@@ -37,6 +37,9 @@
       <el-col :span="1.5">
         <el-button type="info" plain icon="Tickets" :disabled="single" @click="handleItems" v-hasPermi="['system:outsourceBatch:query']">明细维护</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="Download" :disabled="single" @click="handleExport" v-hasPermi="['system:outsourceBatch:export']">导出</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
 
@@ -66,6 +69,7 @@
           <el-tag :type="statusTagType(scope.row.status)">{{ statusLabel(scope.row.status) }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="导出次数" align="center" prop="exportCount" width="100" />
       <el-table-column label="最后导出" align="center" prop="lastExportTime" width="160">
         <template #default="scope">{{ formatDateTime(scope.row.lastExportTime) }}</template>
       </el-table-column>
@@ -76,6 +80,9 @@
         <template #default="scope">
           <el-tooltip content="明细维护" placement="top">
             <el-button link type="primary" icon="Tickets" @click="handleItems(scope.row)" v-hasPermi="['system:outsourceBatch:query']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="导出" placement="top">
+            <el-button link type="primary" icon="Download" @click="handleExport(scope.row)" v-hasPermi="['system:outsourceBatch:export']"></el-button>
           </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:outsourceBatch:edit']"></el-button>
@@ -259,6 +266,7 @@ import {
   addOutsourceBatchItems,
   delOutsourceBatch,
   delOutsourceBatchItems,
+  exportOutsourceBatch,
   getOutsourceBatch,
   listOutsourceBatch,
   listOutsourceBatchItems,
@@ -363,6 +371,7 @@ function normalizeBatch(row = {}) {
     itemCount: firstDefined(row.itemCount, row.item_count, 0),
     totalQuantity: firstDefined(row.totalQuantity, row.total_quantity, 0),
     totalAmount: firstDefined(row.totalAmount, row.total_amount, 0),
+    exportCount: firstDefined(row.exportCount, row.export_count, 0),
     lastExportTime: firstDefined(row.lastExportTime, row.last_export_time),
     createdAt: firstDefined(row.createdAt, row.created_at),
     updatedAt: firstDefined(row.updatedAt, row.updated_at)
@@ -490,6 +499,28 @@ function handleDelete(row) {
     ElMessage.success("删除成功");
     getList();
   }).catch(() => {});
+}
+
+function buildExportFilename(batch = {}) {
+  const batchNo = batch.batchNo || batch.batch_no || batch.moldNo || batch.mold_no || "未选批次";
+  return `委外采购单_${batchNo}_${parseTime(new Date(), "{y}{m}{d}{h}{i}")}.xlsx`;
+}
+
+async function handleExport(row) {
+  const batch = row?.id ? row : batchList.value.find(item => item.id === ids.value[0]);
+  if (!batch?.id) {
+    ElMessage.warning("请选择需要导出的委外批次");
+    return;
+  }
+  if (!Number(batch.itemCount || 0)) {
+    ElMessage.warning("当前委外批次暂无可导出的明细");
+    return;
+  }
+  await exportOutsourceBatch(batch.id, buildExportFilename(batch));
+  getList();
+  if (currentBatch.value?.id === batch.id) {
+    refreshCurrentBatch();
+  }
 }
 
 function handleItems(row) {

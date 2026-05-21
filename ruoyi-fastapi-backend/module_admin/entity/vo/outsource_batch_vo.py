@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -70,6 +70,12 @@ class OutsourceBatchItemModel(BaseModel):
     part_id: int | None = Field(default=None, description='零件ID快照')
     part_no: str | None = Field(default=None, description='零件编号快照')
     part_name: str | None = Field(default=None, description='零件名称快照')
+    material: str | None = Field(default=None, description='材质快照')
+    length: float | None = Field(default=None, description='长快照')
+    width: float | None = Field(default=None, description='宽快照')
+    height: float | None = Field(default=None, description='高快照')
+    theoretical_weight: float | None = Field(default=None, description='理论重量快照')
+    heat_treatment: str | None = Field(default=None, description='热处理快照')
     process_id: int | None = Field(default=None, description='工艺ID快照')
     process_name: str | None = Field(default=None, description='工艺名称快照')
     operation_id: int | None = Field(default=None, description='工序ID快照')
@@ -84,6 +90,9 @@ class OutsourceBatchItemModel(BaseModel):
     accounting_process: str | None = Field(default=None, description='核算加工工艺快照')
     accounting_processing_fee: float | None = Field(default=None, description='核算加工费快照')
     total_amount: float | None = Field(default=None, description='金额快照')
+    request_line_remark: str | None = Field(default=None, description='请购行备注快照')
+    required_ship_date: date | None = Field(default=None, description='需求发货日期快照')
+    required_receive_date: date | None = Field(default=None, description='需求收货日期快照')
     sort_no: int | None = Field(default=0, description='排序号')
     remark: str | None = Field(default=None, description='备注')
     created_at: datetime | None = Field(default=None, description='创建时间')

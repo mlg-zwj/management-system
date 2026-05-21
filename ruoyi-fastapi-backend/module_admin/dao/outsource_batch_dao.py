@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import case, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -67,6 +68,12 @@ class OutsourceBatchDao:
                 part_id BIGINT,
                 part_no VARCHAR(50),
                 part_name VARCHAR(200),
+                material VARCHAR(100),
+                length NUMERIC(14, 2),
+                width NUMERIC(14, 2),
+                height NUMERIC(14, 2),
+                theoretical_weight NUMERIC(14, 3),
+                heat_treatment VARCHAR(100),
                 process_id BIGINT,
                 process_name VARCHAR(200),
                 operation_id BIGINT,
@@ -81,6 +88,9 @@ class OutsourceBatchDao:
                 accounting_process VARCHAR(200),
                 accounting_processing_fee NUMERIC(14, 2),
                 total_amount NUMERIC(14, 2),
+                request_line_remark TEXT,
+                required_ship_date DATE,
+                required_receive_date DATE,
                 sort_no BIGINT DEFAULT 0,
                 remark TEXT,
                 created_at TIMESTAMP DEFAULT now(),
@@ -100,7 +110,20 @@ class OutsourceBatchDao:
             WHERE COALESCE(is_deleted, 0) = 0
             """,
         ]
+        alter_statements = [
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS material VARCHAR(100)",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS length NUMERIC(14, 2)",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS width NUMERIC(14, 2)",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS height NUMERIC(14, 2)",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS theoretical_weight NUMERIC(14, 3)",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS heat_treatment VARCHAR(100)",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS request_line_remark TEXT",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS required_ship_date DATE",
+            "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS required_receive_date DATE",
+        ]
         for statement in statements:
+            await db.execute(text(statement))
+        for statement in alter_statements:
             await db.execute(text(statement))
         cls._schema_ready = True
 
@@ -196,6 +219,22 @@ class OutsourceBatchDao:
             )
         )
 
+    @classmethod
+    async def mark_batch_exported(cls, db: AsyncSession, batch_id: int, updated_by: int | None = None) -> None:
+        await cls.ensure_schema(db)
+        export_time = datetime.now()
+        await db.execute(
+            update(OutsourceBatch)
+            .where(OutsourceBatch.id == batch_id, OutsourceBatch.is_deleted == 0)
+            .values(
+                export_count=func.coalesce(OutsourceBatch.export_count, 0) + 1,
+                last_export_time=export_time,
+                status=case((OutsourceBatch.status == 0, 1), else_=OutsourceBatch.status),
+                updated_by=updated_by,
+                updated_at=export_time,
+            )
+        )
+
 
 class OutsourceBatchItemDao:
     """
@@ -226,6 +265,79 @@ class OutsourceBatchItemDao:
             .order_by(OutsourceBatchItem.sort_no.asc().nullslast(), OutsourceBatchItem.id.asc())
         )
         return await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size, is_page)
+
+    @classmethod
+    async def get_export_item_rows(cls, db: AsyncSession, batch_id: int) -> list[dict[str, Any]]:
+        await OutsourceBatchDao.ensure_schema(db)
+        result = await db.execute(
+            select(OutsourceBatchItem, OutsourceOrder)
+            .outerjoin(OutsourceOrder, OutsourceOrder.id == OutsourceBatchItem.outsource_order_id)
+            .where(OutsourceBatchItem.batch_id == batch_id, OutsourceBatchItem.is_deleted == 0)
+            .order_by(OutsourceBatchItem.sort_no.asc().nullslast(), OutsourceBatchItem.id.asc())
+        )
+
+        def first_present(*values):
+            return next((item for item in values if item not in (None, '')), None)
+
+        rows: list[dict[str, Any]] = []
+        for item, order in result.all():
+            rows.append(
+                {
+                    'id': item.id,
+                    'batchId': item.batch_id,
+                    'batchNo': item.batch_no,
+                    'outsourceOrderId': item.outsource_order_id,
+                    'orderNo': first_present(item.order_no, getattr(order, 'order_no', None)),
+                    'sourceNo': first_present(item.source_no, getattr(order, 'source_no', None)),
+                    'projectId': first_present(item.project_id, getattr(order, 'project_id', None)),
+                    'projectNo': first_present(item.project_no, getattr(order, 'project_no', None)),
+                    'moldId': first_present(item.mold_id, getattr(order, 'mold_id', None)),
+                    'moldNo': first_present(item.mold_no, getattr(order, 'mold_no', None)),
+                    'partId': first_present(item.part_id, getattr(order, 'part_id', None)),
+                    'partNo': first_present(item.part_no, getattr(order, 'part_no', None)),
+                    'partName': first_present(item.part_name, getattr(order, 'part_name', None)),
+                    'material': first_present(item.material, getattr(order, 'material', None)),
+                    'length': first_present(item.length, getattr(order, 'length', None)),
+                    'width': first_present(item.width, getattr(order, 'width', None)),
+                    'height': first_present(item.height, getattr(order, 'height', None)),
+                    'theoreticalWeight': first_present(
+                        item.theoretical_weight, getattr(order, 'theoretical_weight', None)
+                    ),
+                    'heatTreatment': first_present(item.heat_treatment, getattr(order, 'heat_treatment', None)),
+                    'processId': first_present(item.process_id, getattr(order, 'process_id', None)),
+                    'processName': first_present(item.process_name, getattr(order, 'process_name', None)),
+                    'operationId': first_present(item.operation_id, getattr(order, 'operation_id', None)),
+                    'operationName': first_present(item.operation_name, getattr(order, 'operation_name', None)),
+                    'outsourceScope': first_present(item.outsource_scope, getattr(order, 'outsource_scope', None)),
+                    'supplierId': first_present(item.supplier_id, getattr(order, 'supplier_id', None)),
+                    'supplierName': first_present(item.supplier_name, getattr(order, 'supplier_name', None)),
+                    'quantity': first_present(item.quantity, getattr(order, 'quantity', None)),
+                    'unitPrice': first_present(item.unit_price, getattr(order, 'unit_price', None)),
+                    'accountingUnitPrice': first_present(
+                        item.accounting_unit_price, getattr(order, 'accounting_unit_price', None)
+                    ),
+                    'accountingHeatTreatmentFee': first_present(
+                        item.accounting_heat_treatment_fee, getattr(order, 'accounting_heat_treatment_fee', None)
+                    ),
+                    'accountingProcess': first_present(
+                        item.accounting_process, getattr(order, 'accounting_process', None)
+                    ),
+                    'accountingProcessingFee': first_present(
+                        item.accounting_processing_fee, getattr(order, 'accounting_processing_fee', None)
+                    ),
+                    'totalAmount': first_present(item.total_amount, getattr(order, 'total_amount', None)),
+                    'requestLineRemark': first_present(
+                        item.request_line_remark, getattr(order, 'request_line_remark', None)
+                    ),
+                    'requiredShipDate': first_present(item.required_ship_date, getattr(order, 'required_ship_date', None)),
+                    'requiredReceiveDate': first_present(
+                        item.required_receive_date, getattr(order, 'required_receive_date', None)
+                    ),
+                    'remark': first_present(item.remark, getattr(order, 'remark', None)),
+                    'createdAt': first_present(item.created_at, getattr(order, 'created_at', None)),
+                }
+            )
+        return rows
 
     @classmethod
     async def get_existing_order_ids(cls, db: AsyncSession, batch_id: int, outsource_order_ids: list[int]) -> set[int]:

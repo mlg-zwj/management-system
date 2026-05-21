@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { download } from '@/utils/request'
 
 export function listOutsourceBatch(query) {
   return request({
@@ -59,4 +60,8 @@ export function delOutsourceBatchItems(itemIds) {
     url: '/system/outsourceBatch/items/' + itemIds,
     method: 'delete'
   })
+}
+
+export function exportOutsourceBatch(batchId, filename) {
+  return download('/system/outsourceBatch/' + batchId + '/export', {}, filename)
 }
