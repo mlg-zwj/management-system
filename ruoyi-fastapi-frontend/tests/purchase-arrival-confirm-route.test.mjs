@@ -56,3 +56,21 @@ test("arrival confirm detail inbound action keeps delivery id", () => {
     "openInbound should route by delivery id when called from a detail row",
   );
 });
+
+test("arrival confirm detail table keeps 零件号 label but binds it to materialNo", () => {
+  const source = readFileSync(
+    resolve("ruoyi-fastapi-frontend/src/views/purchase/arrivalConfirm/index.vue"),
+    "utf8",
+  );
+
+  assert.match(
+    source,
+    /<el-table-column prop="materialNo" label="零件号"/,
+    "arrival confirm detail table should use materialNo for the 零件号 column",
+  );
+  assert.doesNotMatch(
+    source,
+    /<el-table-column prop="partNo" label="零件号"/,
+    "arrival confirm detail table should stop binding the 零件号 column to partNo",
+  );
+});

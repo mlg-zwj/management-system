@@ -25,9 +25,8 @@
 
     <el-table v-loading="loading" :data="deliveryList">
       <el-table-column label="发货单号" align="center" prop="deliveryNo" width="170" />
-      <el-table-column label="采购来源" align="center" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
       <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
-      <el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip />
+      <el-table-column label="物料号" align="center" prop="materialNo" min-width="180" show-overflow-tooltip />
       <el-table-column label="发货数量" align="center" prop="deliveryQty" width="100" />
       <el-table-column label="已入库" align="center" prop="receivedQty" width="100" />
       <el-table-column label="已退回" align="center" prop="returnQty" width="100" />
@@ -78,13 +77,11 @@
     />
 
     <el-dialog title="发货详情" v-model="detailOpen" width="980px" append-to-body>
-      <el-descriptions :column="3" border>
+      <el-descriptions :column="2" border>
         <el-descriptions-item label="发货单号">{{ detailForm.deliveryNo }}</el-descriptions-item>
-        <el-descriptions-item label="采购来源">{{ detailForm.purchaseOrderNo }}</el-descriptions-item>
         <el-descriptions-item label="物流单号">{{ detailForm.logisticsNo }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="historyDetailList" border style="margin-top: 16px">
-        <el-table-column label="采购单号" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
         <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
         <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
         <el-table-column label="发货数量" prop="deliveryQty" width="100" />
@@ -94,7 +91,6 @@
       </el-table>
       <div v-if="historyExceptionList.length" class="detail-section-title">退回/异常记录</div>
       <el-table v-if="historyExceptionList.length" :data="historyExceptionList" border style="margin-top: 12px">
-        <el-table-column label="采购单号" prop="purchaseOrderNo" width="170" show-overflow-tooltip />
         <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
         <el-table-column label="退回数量" prop="exceptionQty" width="100" />
         <el-table-column label="异常类型" prop="exceptionType" width="140" />
@@ -124,7 +120,7 @@
               <div class="delivery-query-bar">
                 <el-input
                   v-model="availableQuery.q"
-                  placeholder="搜索采购单号 / 物料 / 模具 / 零件"
+                  placeholder="搜索物料号 / 物料 / 模具"
                   clearable
                   @keyup.enter="loadAvailableDetails"
                 />
@@ -138,9 +134,8 @@
           </el-col>
         </el-row>
         <el-table :data="detailList" border max-height="480">
-          <el-table-column label="采购单号" prop="orderNo" width="170" show-overflow-tooltip />
           <el-table-column label="模具号" prop="moldNo" width="140" show-overflow-tooltip />
-          <el-table-column label="零件号" prop="partNo" min-width="180" show-overflow-tooltip />
+          <el-table-column label="物料号" prop="materialNo" min-width="180" show-overflow-tooltip />
           <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
           <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
           <el-table-column label="订单数量" prop="quantity" width="100" />
@@ -215,7 +210,7 @@ function normalizeAvailableDetail(item, currentDetail = undefined) {
     orderId: item.orderId ?? item.order_id,
     orderNo: item.orderNo ?? item.order_no,
     moldNo: item.moldNo ?? item.mold_no,
-    partNo: item.partNo ?? item.part_no,
+    materialNo: item.materialNo ?? item.material_no ?? item.partNo ?? item.part_no,
     materialName: item.materialName ?? item.material_name,
     specification: item.specification,
     quantity: Number(item.quantity || 0),

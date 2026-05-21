@@ -83,6 +83,36 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 is_page=True,
             )
 
+    async def test_get_delivery_list_services_sets_material_no_from_display_map(self):
+        result = types.SimpleNamespace(rows=[{'id': 1}])
+
+        with (
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_list',
+                AsyncMock(return_value=result),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.sync_delivery_tracking',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._get_delivery_tracking_map',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._get_delivery_display_map',
+                AsyncMock(return_value={1: {'mold_no': 'M-01', 'material_no': 'MAT-01'}}),
+            ),
+        ):
+            await PurchaseSupplierDeliveryService.get_delivery_list_services(
+                db=object(),
+                query_object=types.SimpleNamespace(),
+                is_page=True,
+            )
+
+        self.assertEqual(result.rows[0]['materialNo'], 'MAT-01')
+        self.assertNotIn('partNo', result.rows[0])
+
     async def test_process_delivery_services_requires_arrival_confirm_flow(self):
         with self.assertRaisesRegex(ValueError, '发货处理入口已停用'):
             await PurchaseSupplierDeliveryService.process_delivery_services(
