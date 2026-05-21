@@ -19,6 +19,7 @@ from module_admin.entity.vo.purchase_arrival_confirm_vo import (
     PurchaseArrivalConfirmSubmitResultModel,
 )
 from module_admin.entity.vo.purchase_supplier_delivery_vo import PurchaseSupplierDeliveryExceptionModel
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 from utils.page_util import PageUtil
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
@@ -54,13 +55,9 @@ class PurchaseArrivalConfirmService:
 
     @classmethod
     def _build_arrival_status_label(cls, arrival_status: str | None) -> str:
-        mapping = {
-            cls.ARRIVAL_PENDING: '待到货确认',
-            cls.ARRIVAL_PARTIAL: '部分到货确认',
-            cls.ARRIVAL_CONFIRMED: '到货确认完成',
-            cls.ARRIVAL_CANCELLED: '已取消',
-        }
-        return mapping.get(cls._clean_text(arrival_status), '待到货确认')
+        normalized = cls._clean_text(arrival_status)
+        label = PurchaseStatusRegistry.label_arrival_status(normalized)
+        return label if label != normalized else '待到货确认'
 
     @classmethod
     def _build_delivery_snapshot(cls, delivery) -> dict[str, float | str]:
@@ -94,12 +91,16 @@ class PurchaseArrivalConfirmService:
         query_object: PurchaseArrivalConfirmPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[PurchaseArrivalConfirmRowModel]:
-        await PurchaseSupplierArrivalConfirmDao.ensure_schema(db)
-        await PurchaseSupplierDeliveryService._ensure_third_version_schema(db)
         query = (
             select(PurchaseSupplierDelivery)
             .where(
                 PurchaseSupplierDelivery.delivery_no.like(f'%{query_object.delivery_no}%') if query_object.delivery_no else True,
+                PurchaseSupplierDelivery.purchase_order_id == query_object.purchase_order_id
+                if query_object.purchase_order_id is not None
+                else True,
+                PurchaseSupplierDelivery.purchase_order_no.like(f'%{query_object.purchase_order_no}%')
+                if query_object.purchase_order_no
+                else True,
                 PurchaseSupplierDelivery.partner_id == query_object.partner_id if query_object.partner_id is not None else True,
                 PurchaseSupplierDelivery.arrival_status == query_object.arrival_status if query_object.arrival_status else True,
                 PurchaseSupplierDelivery.is_deleted == 0,
@@ -132,7 +133,6 @@ class PurchaseArrivalConfirmService:
 
     @classmethod
     async def get_arrival_delivery_detail_services(cls, db: AsyncSession, delivery_id: int) -> PurchaseArrivalConfirmDetailModel:
-        await PurchaseSupplierArrivalConfirmDao.ensure_schema(db)
         delivery = await PurchaseSupplierDeliveryService.get_delivery_detail_services(db, delivery_id)
         if not delivery:
             raise ValueError('供应商发货单不存在')
@@ -186,7 +186,6 @@ class PurchaseArrivalConfirmService:
         operator_id: int,
         operator_name: str | None = None,
     ) -> PurchaseArrivalConfirmSubmitResultModel:
-        await PurchaseSupplierArrivalConfirmDao.ensure_schema(db)
         delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
         if not delivery:
             raise ValueError('供应商发货单不存在')

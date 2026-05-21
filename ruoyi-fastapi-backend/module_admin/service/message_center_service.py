@@ -380,6 +380,14 @@ class MessageCenterService:
         business_type = metadata.get('bizType') or None
         business_id = cls._safe_int(metadata.get('bizId'))
         business_no = metadata.get('bizNo') or cls._extract_repair_no(title, content, raw_remark)
+        if business_type == 'purchase_request':
+            route_path = '/purchase/approval'
+            route_query = {'from': 'approvalManage'}
+            if business_id is not None:
+                route_query['requestId'] = str(business_id)
+            if business_no:
+                route_query['requestNo'] = str(business_no)
+            action_label = '查看审批'
         module_name = metadata.get('module') or cls._infer_module_name(message_type, business_type)
         operation_type = metadata.get('op') or 'notify'
         operation_type_label = metadata.get('opLabel') or cls._infer_notice_operation_type_label(message_type)
@@ -424,6 +432,14 @@ class MessageCenterService:
         message_source = cls._map_todo_source(todo)
         route_path, route_query, action_label = cls._map_todo_route(todo)
         content = cls._build_todo_content(todo)
+        if getattr(todo, 'business_type', None) == 'purchase_request':
+            route_path = '/purchase/approval'
+            route_query = {'from': 'approvalManage'}
+            if getattr(todo, 'business_id', None) is not None:
+                route_query['requestId'] = str(getattr(todo, 'business_id'))
+            if getattr(todo, 'business_no', None):
+                route_query['requestNo'] = str(getattr(todo, 'business_no'))
+            action_label = '进入采购审批'
 
         return MessageCenterItemModel(
             message_source=message_source,
@@ -571,6 +587,7 @@ class MessageCenterService:
     def _map_todo_route(cls, todo: TodoTask) -> tuple[str, dict | None, str]:
         business_type = getattr(todo, 'business_type', None)
         business_no = getattr(todo, 'business_no', None)
+        business_id = getattr(todo, 'business_id', None)
         if business_type == 'purchase_request':
             return '/purchase/request', {'from': 'approvalManage'}, '进入采购申请'
         if business_type == 'delivery_change':

@@ -21,6 +21,7 @@ from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_reject_transfer_do import PurchaseRejectTransferTask
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
@@ -38,10 +39,97 @@ from module_admin.entity.vo.purchase_order_vo import (
 )
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class PurchaseOrderService:
     """Purchase order service."""
+
+    OPEN_REJECT_TRANSFER_STATUSES = {'pending_transfer', 'manual_required'}
+
+    @staticmethod
+    def _row_value(row: dict, *keys: str, default=None):
+        for key in keys:
+            if key in row and row.get(key) is not None:
+                return row.get(key)
+        return default
+
+    @staticmethod
+    def _to_float(value) -> float:
+        try:
+            return round(float(value or 0), 3)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @classmethod
+    def _build_order_execution_fields(cls, row: dict, metrics: dict) -> dict:
+        ordered_quantity = cls._to_float(metrics.get('ordered_quantity'))
+        delivery_quantity = cls._to_float(metrics.get('delivery_quantity'))
+        arrival_confirmed_quantity = cls._to_float(metrics.get('arrival_confirmed_quantity'))
+        inbound_quantity = cls._to_float(metrics.get('inbound_quantity'))
+
+        order_status = int(cls._row_value(row, 'status', default=0) or 0)
+        supplier_confirm_status = int(cls._row_value(row, 'supplier_confirm_status', 'supplierConfirmStatus', default=0) or 0)
+        if order_status == 4:
+            current_stage_code = 'cancelled'
+            current_stage_label = '已取消'
+        elif order_status == 3 or (ordered_quantity > 0 and inbound_quantity >= ordered_quantity):
+            current_stage_code = 'finish_inbound'
+            current_stage_label = UnifiedProcurementFlowService.stage_label(current_stage_code)
+        elif arrival_confirmed_quantity > 0 or inbound_quantity > 0:
+            current_stage_code = 'receiving_inspection'
+            current_stage_label = UnifiedProcurementFlowService.stage_label(current_stage_code)
+        elif delivery_quantity > 0:
+            current_stage_code = 'shipping_logistics'
+            current_stage_label = UnifiedProcurementFlowService.stage_label(current_stage_code)
+        elif supplier_confirm_status == 1 and order_status >= 1:
+            current_stage_code = 'follow_up'
+            current_stage_label = UnifiedProcurementFlowService.stage_label(current_stage_code)
+        else:
+            current_stage_code = 'place_order'
+            current_stage_label = UnifiedProcurementFlowService.stage_label(current_stage_code)
+
+        pending_delivery_quantity = cls._to_float(max(ordered_quantity - delivery_quantity, 0))
+        pending_arrival_quantity = cls._to_float(max(delivery_quantity - arrival_confirmed_quantity, 0))
+        pending_inbound_quantity = cls._to_float(max(arrival_confirmed_quantity - inbound_quantity, 0))
+        execution_progress_percent = 0
+        if ordered_quantity > 0:
+            execution_progress_percent = int(round(min(inbound_quantity / ordered_quantity, 1) * 100))
+
+        return {
+            'currentStageCode': current_stage_code,
+            'currentStageLabel': current_stage_label,
+            'orderedQuantity': ordered_quantity,
+            'deliveryQuantity': delivery_quantity,
+            'arrivalConfirmedQuantity': arrival_confirmed_quantity,
+            'inboundQuantity': inbound_quantity,
+            'pendingDeliveryQuantity': pending_delivery_quantity,
+            'pendingArrivalQuantity': pending_arrival_quantity,
+            'pendingInboundQuantity': pending_inbound_quantity,
+            'executionProgressPercent': execution_progress_percent,
+        }
+
+    @classmethod
+    def _build_reject_transfer_fields(cls, row: dict, task: dict | None) -> dict:
+        supplier_confirm_status = int(cls._row_value(row, 'supplier_confirm_status', 'supplierConfirmStatus', default=0) or 0)
+        if supplier_confirm_status != 2 or not task:
+            return {
+                'rejectTransferTaskId': None,
+                'rejectTransferStatus': None,
+                'rejectTransferTargetOrderId': None,
+                'rejectTransferTargetOrderNo': None,
+                'hasOpenRejectTransferTask': False,
+            }
+
+        task_status = task.get('status')
+        target_order_id = task.get('target_order_id')
+        return {
+            'rejectTransferTaskId': task.get('task_id'),
+            'rejectTransferStatus': task_status,
+            'rejectTransferTargetOrderId': target_order_id,
+            'rejectTransferTargetOrderNo': task.get('target_order_no'),
+            'hasOpenRejectTransferTask': task_status in cls.OPEN_REJECT_TRANSFER_STATUSES and target_order_id is None,
+        }
 
     @staticmethod
     async def _get_request_detail_board_part_code_map(
@@ -350,6 +438,158 @@ class PurchaseOrderService:
 
         return enriched_detail_list
 
+    @classmethod
+    async def _load_order_execution_snapshot_map(cls, db: AsyncSession, order_ids: list[int]) -> dict[int, dict[str, float]]:
+        normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
+        if not normalized_order_ids:
+            return {}
+
+        snapshot_map: dict[int, dict[str, float]] = {
+            order_id: {
+                'ordered_quantity': 0,
+                'delivery_quantity': 0,
+                'arrival_confirmed_quantity': 0,
+                'inbound_quantity': 0,
+            }
+            for order_id in normalized_order_ids
+        }
+
+        order_detail_rows = (
+            await db.execute(
+                select(
+                    PurchaseOrderDetail.order_id.label('order_id'),
+                    func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('ordered_quantity'),
+                )
+                .where(PurchaseOrderDetail.order_id.in_(normalized_order_ids))
+                .group_by(PurchaseOrderDetail.order_id)
+            )
+        ).mappings().all()
+        for row in order_detail_rows:
+            order_id = int(row.get('order_id') or 0)
+            if order_id in snapshot_map:
+                snapshot_map[order_id]['ordered_quantity'] = cls._to_float(row.get('ordered_quantity'))
+
+        supplier_delivery_rows = (
+            await db.execute(
+                select(
+                    PurchaseSupplierDelivery.purchase_order_id.label('order_id'),
+                    func.coalesce(func.sum(PurchaseSupplierDelivery.delivery_qty), 0).label('delivery_quantity'),
+                    func.coalesce(func.sum(PurchaseSupplierDelivery.arrival_confirmed_qty), 0).label(
+                        'arrival_confirmed_quantity'
+                    ),
+                )
+                .where(
+                    PurchaseSupplierDelivery.purchase_order_id.in_(normalized_order_ids),
+                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
+                    PurchaseSupplierDelivery.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierDelivery.purchase_order_id)
+            )
+        ).mappings().all()
+        for row in supplier_delivery_rows:
+            order_id = int(row.get('order_id') or 0)
+            if order_id in snapshot_map:
+                snapshot_map[order_id]['delivery_quantity'] += cls._to_float(row.get('delivery_quantity'))
+                snapshot_map[order_id]['arrival_confirmed_quantity'] += cls._to_float(
+                    row.get('arrival_confirmed_quantity')
+                )
+
+        direct_delivery_rows = (
+            await db.execute(
+                select(
+                    PurchaseDirectDelivery.purchase_order_id.label('order_id'),
+                    func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0).label('delivery_quantity'),
+                    func.coalesce(func.sum(PurchaseDirectDelivery.processor_confirmed_qty), 0).label(
+                        'arrival_confirmed_quantity'
+                    ),
+                    func.coalesce(func.sum(PurchaseDirectDelivery.company_confirmed_qty), 0).label(
+                        'direct_inbound_quantity'
+                    ),
+                )
+                .where(
+                    PurchaseDirectDelivery.purchase_order_id.in_(normalized_order_ids),
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    PurchaseDirectDelivery.status != 'cancelled',
+                )
+                .group_by(PurchaseDirectDelivery.purchase_order_id)
+            )
+        ).mappings().all()
+        for row in direct_delivery_rows:
+            order_id = int(row.get('order_id') or 0)
+            if order_id in snapshot_map:
+                snapshot_map[order_id]['delivery_quantity'] += cls._to_float(row.get('delivery_quantity'))
+                snapshot_map[order_id]['arrival_confirmed_quantity'] += cls._to_float(
+                    row.get('arrival_confirmed_quantity')
+                )
+                snapshot_map[order_id]['inbound_quantity'] += cls._to_float(row.get('direct_inbound_quantity'))
+
+        inbound_rows = (
+            await db.execute(
+                select(
+                    MaterialInboundDetail.order_id.label('order_id'),
+                    func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0).label('inbound_quantity'),
+                )
+                .select_from(MaterialInboundDetail)
+                .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .where(
+                    MaterialInboundDetail.order_id.in_(normalized_order_ids),
+                    func.coalesce(MaterialInbound.status, 0) == 1,
+                    func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                )
+                .group_by(MaterialInboundDetail.order_id)
+            )
+        ).mappings().all()
+        for row in inbound_rows:
+            order_id = int(row.get('order_id') or 0)
+            if order_id in snapshot_map:
+                snapshot_map[order_id]['inbound_quantity'] += cls._to_float(row.get('inbound_quantity'))
+
+        return snapshot_map
+
+    @classmethod
+    async def _enrich_order_execution_rows(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
+        order_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
+        snapshot_map = await cls._load_order_execution_snapshot_map(db, order_ids)
+        reject_transfer_task_map = await cls._load_reject_transfer_task_map(db, order_ids)
+        enriched_rows: list[dict] = []
+        for row in rows:
+            order_id = int(row.get('id') or 0)
+            execution_fields = cls._build_order_execution_fields(row, snapshot_map.get(order_id, {}))
+            reject_transfer_fields = cls._build_reject_transfer_fields(row, reject_transfer_task_map.get(order_id))
+            enriched_rows.append({**row, **execution_fields, **reject_transfer_fields})
+        return enriched_rows
+
+    @classmethod
+    async def _load_reject_transfer_task_map(cls, db: AsyncSession, order_ids: list[int]) -> dict[int, dict]:
+        normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
+        if not normalized_order_ids:
+            return {}
+
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseRejectTransferTask.source_order_id.label('source_order_id'),
+                    PurchaseRejectTransferTask.id.label('task_id'),
+                    PurchaseRejectTransferTask.status.label('status'),
+                    PurchaseRejectTransferTask.target_order_id.label('target_order_id'),
+                    PurchaseRejectTransferTask.target_order_no.label('target_order_no'),
+                    PurchaseRejectTransferTask.handled_at.label('handled_at'),
+                )
+                .where(
+                    PurchaseRejectTransferTask.source_order_id.in_(normalized_order_ids),
+                    PurchaseRejectTransferTask.is_deleted == 0,
+                )
+                .order_by(PurchaseRejectTransferTask.id.desc())
+            )
+        ).mappings().all()
+
+        task_map: dict[int, dict] = {}
+        for row in rows:
+            source_order_id = int(row.get('source_order_id') or 0)
+            if source_order_id and source_order_id not in task_map:
+                task_map[source_order_id] = dict(row)
+        return task_map
+
     @staticmethod
     def _apply_material_snapshot(detail, material) -> None:
         if not material:
@@ -547,6 +787,7 @@ class PurchaseOrderService:
         request_ids: set[int] = set()
         payload_request_quantities: dict[int, float] = {}
         request_detail_supplier_ids: set[int] = set()
+        excluded_order_ids = {int(order_id) for order_id in (getattr(purchase_order, 'exclude_order_ids', None) or []) if order_id is not None}
 
         for detail in purchase_order.detail_list or []:
             if detail.request_detail_id:
@@ -594,6 +835,7 @@ class PurchaseOrderService:
                         select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0)).where(
                             PurchaseOrderDetail.request_detail_id == request_detail_id,
                             PurchaseOrderDetail.order_id != purchase_order.id if purchase_order.id is not None else True,
+                            PurchaseOrderDetail.order_id.not_in(excluded_order_ids) if excluded_order_ids else True,
                         )
                     )
                     or 0
@@ -1029,6 +1271,8 @@ class PurchaseOrderService:
         operator_id: int | None = None,
         operator_name: str | None = None,
         remark: str | None = None,
+        exclude_order_ids: list[int] | None = None,
+        commit: bool = True,
     ) -> PurchaseOrderBatchCreateResultModel:
         created_orders: list[PurchaseOrderBatchCreateItemModel] = []
         now = datetime.now()
@@ -1064,6 +1308,7 @@ class PurchaseOrderService:
                     remark=remark,
                     created_by=operator_id,
                     created_at=now,
+                    exclude_order_ids=list(exclude_order_ids or []),
                     detail_list=detail_list,
                 )
                 db_purchase_order = await cls._create_purchase_order_core(db, purchase_order)
@@ -1086,9 +1331,11 @@ class PurchaseOrderService:
                         total_amount=float(group.get('total_amount') or 0),
                     )
                 )
-            await db.commit()
+            if commit:
+                await db.commit()
         except Exception:
-            await db.rollback()
+            if commit:
+                await db.rollback()
             raise
 
         return PurchaseOrderBatchCreateResultModel(
@@ -1122,7 +1369,14 @@ class PurchaseOrderService:
     async def get_purchase_order_list_services(
         cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PurchaseOrderModel]:
-        return await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
+        purchase_order_list_result = await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
+        if isinstance(purchase_order_list_result, PageModel):
+            purchase_order_list_result.rows = await cls._enrich_order_execution_rows(
+                db, list(purchase_order_list_result.rows or [])
+            )
+        elif isinstance(purchase_order_list_result, list):
+            purchase_order_list_result = await cls._enrich_order_execution_rows(db, purchase_order_list_result)
+        return purchase_order_list_result
 
     @classmethod
     async def add_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
@@ -1187,41 +1441,6 @@ class PurchaseOrderService:
 
         await PurchaseRequestDetailService.sync_tracking_for_request_details(db, synced_request_detail_ids)
         await cls._sync_bom_purchase_state(db, synced_bom_ids)
-        await db.commit()
-
-    @classmethod
-    async def confirm_purchase_order_services(
-        cls, db: AsyncSession, purchase_order_id: int, updated_by: int | None = None
-    ) -> None:
-        purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, purchase_order_id)
-        if not purchase_order:
-            raise ValueError('采购订单不存在')
-        current_status = int(purchase_order.get('status') or 0)
-        if current_status != 0:
-            raise ValueError('只有待确认状态的采购订单才能确认')
-
-        detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order_id)
-        for detail in detail_list:
-            if detail.material_id is None:
-                continue
-            if detail.material_no and detail.material_name and detail.specification and detail.unit:
-                continue
-            material = await MaterialDao.get_by_id(db, int(detail.material_id))
-            cls._apply_material_snapshot(detail, material)
-            detail.updated_at = datetime.now()
-
-        update_dict = {
-            'id': purchase_order_id,
-            'status': 1,
-            'supplier_confirm_status': 0,
-            'updated_at': datetime.now(),
-        }
-        if purchase_order.get('order_date') is None:
-            update_dict['order_date'] = datetime.now()
-        if updated_by is not None:
-            update_dict['updated_by'] = updated_by
-
-        await PurchaseOrderDao.edit_purchase_order_dao(db, update_dict)
         await db.commit()
 
     @classmethod

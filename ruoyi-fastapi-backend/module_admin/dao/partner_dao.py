@@ -20,6 +20,19 @@ class PartnerDao:
         return partner_info
 
     @classmethod
+    async def list_partners_by_ids(cls, db: AsyncSession, partner_ids: list[int] | set[int]) -> list[Partner]:
+        normalized_ids = [int(item) for item in partner_ids if item is not None]
+        if not normalized_ids:
+            return []
+        rows = await db.execute(
+            select(Partner).where(
+                Partner.id.in_(normalized_ids),
+                Partner.is_deleted == 0,
+            )
+        )
+        return list(rows.scalars().all())
+
+    @classmethod
     async def get_partner_list(
         cls, db: AsyncSession, query_object: PartnerPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
@@ -29,6 +42,12 @@ class PartnerDao:
                 Partner.partner_code.like(f'%{query_object.partner_code}%') if query_object.partner_code else True,
                 Partner.partner_name.like(f'%{query_object.partner_name}%') if query_object.partner_name else True,
                 Partner.partner_type == query_object.partner_type if query_object.partner_type is not None else True,
+                Partner.category_name.like(f'%{query_object.category_name}%')
+                if getattr(query_object, 'category_name', None)
+                else True,
+                Partner.region_name.like(f'%{query_object.region_name}%')
+                if getattr(query_object, 'region_name', None)
+                else True,
                 Partner.status == query_object.status if query_object.status else True,
                 Partner.contact_name.like(f'%{query_object.contact_name}%') if query_object.contact_name else True,
                 Partner.contact_phone.like(f'%{query_object.contact_phone}%') if query_object.contact_phone else True,

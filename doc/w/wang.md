@@ -671,29 +671,248 @@
     - 后端补了一层兼容逻辑：按 `appCode + platform` 查不到发布记录时，回退到按 `platform` 查询最新已发布版本，先保证现场能返回版本信息继续联调。
     - 实际验证后，当前更新接口已经能返回 `versionName: 1.0.2` 和 `versionCode: 10101`；由于和 App 本地版本码一致，所以 `hasUpdate` 继续保持 `false`，这个结果和现有数据库状态一致。
 
-`2026-04-30` 工作日志
-1. 完成 App 自动更新链路的联调与修复。
-   修复了 `/app/version/check` 被静态资源挂载拦截导致的 404 问题，将公开安装包目录从整段 `/app` 收敛为 `/app/android`、`/app/ios`，既保留了版本检查接口，也继续支持 APK/IPA 的公开访问与下载。
-2. 优化版本检查接口返回逻辑。
-   后端新增按 `platform` 查询最新已发布版本的兜底逻辑，在 `appCode + platform` 未命中时仍可返回版本信息；同时将返回字段统一调整为 `versionName`、`versionCode`，更贴近移动端实际接入需求。
-3. UniApp 端“首页 / 我的”模块的页面补充与导航联动开发
-    1. 新增自定义底部导航组件，统一提供“首页”“我的”和中间主按钮入口，实现页面高亮与页面切换逻辑。
-    2. 改造首页页面结构，接入底部导航，并补充底部留白与安全区适配，避免页面内容被底部导航遮挡。
-    3. 新增“我的”页面，展示当前登录账号的昵称、部门、版本信息，并复用现有登录校验与退出登录能力。
-    4. 在 `pages.json` 中完成“我的”页面路由注册，打通首页与个人中心之间的跳转。
-    5. 新增底部导航校验脚本，对路由注册、组件接入、页面字段展示等关键点进行自动检查。
-    6. 补充本次改动的设计说明与实施计划文档，便于后续维护和迭代。
+# 2026-04-30 工作日志
+1. 把 App 自动更新链路从“有接口”继续推进到“可联调、可下载、可核对版本”的状态。
+   - 排查并修复了 `/app/version/check` 被静态资源挂载拦截导致的 404 问题，把公开安装包目录从整段 `/app` 收敛到 `/app/android`、`/app/ios`，既保留了更新检查接口，也继续支持 APK/IPA 公开访问与下载。
+   - 调整版本检查接口返回口径，统一输出 `versionName`、`versionCode`，并补了一层按 `platform` 查询最新已发布版本的兜底逻辑，避免 `appCode + platform` 未命中时现场无法继续联调。
+   - 直接核对现场发布数据和移动端本地版本码，确认当前接口返回的版本信息与数据库状态一致，先把自动更新这条链路收口到稳定可验证状态。
+2. 结合采购第 6 版推进，把当前采购链路现状、问题和后续方案系统性梳理了一轮，不只是改代码，也把设计口径补齐了。
+   - 输出了《当前采购整体流程梳理（现状 + 问题 + 后续优化）》，把采购申请、拆单分组、采购决策、采购订单、发货、到货确认、入库、分配、直送委外这几段现状重新串了一遍，明确当前系统到底已经做到哪、哪里还并行、哪里口径还没完全统一。
+   - 同步补了物料类别扩展设计、物料类别落地方案、到货确认承接与旧菜单清理、直送委外并入子订单状态、菜单与页面文案统一、采购申请到采购订单后端收口、申请到订单全链路收口、状态字典统一等多份方案文档，把后续迭代边界先写清楚，避免边做边改方向。
+   - 这一天不只是“写日志”或“补文档”，而是先把采购第 6 版接下来要收口的主线、分支、旧入口兼容策略和验收口径都整理成明确文档，方便后续继续推进。
+3. 扩展物料/采购类别体系，并把这套分类从后端规则、前端展示到采购申请页录入口径一次性打通。
+   - 新增并统一支持 `模具`、`试模料`、`固定资产`、`办公用品`、`服务`、`杂项`、`包装物料` 等分类，补齐 `material_service`、采购申请相关服务里的分类归一和默认口径。
+   - 前端同步改造 `materialMeta`、`procurementMeta` 以及采购申请页内部分类识别逻辑，把原来偏散的“项目定制 / 五金 / 钢料 / 辅料 / 委外供料”扩成更贴近实际业务录入的分类体系。
+   - 这一轮不是只加几个枚举值，而是把分类映射、标签展示、页面识别、后端兼容判断和测试一起补齐，减少后面请购、下单、展示时再出现分类口径不一致的问题。
+4. 顺手整理采购相关页面的路由和页面文案，提升执行链路跳转时的稳定性和可理解性。
+   - 给 `/purchase/split-workbench`、`/purchase/decision`、`/purchase/arrival-confirm`、`/purchase/overview` 等父级路由补了 `redirect`，避免直接打开父路径时出现空白页或异常。
+   - 新增前端路由检查脚本，自动校验这些采购父路由是否都配置了跳转，避免后续改动再把导航链路弄断。
+   - 同时清理采购决策页部分冗余说明，让页面更聚焦在“确认供应商、交期、价格后再推进下单”这件事上。
+5. 继续收口普通采购主链路口径，把页面认知统一到“采购申请 -> 拆单分组 -> 采购决策 -> 采购订单 -> 发货执行 -> 到货确认 -> 入库确认 / 异常处理”。
+   - 把采购工作台中的 `delivery` 节点统一改名为“发货执行”，并同步调整采购执行视图、工作台指标文案、供应商侧发货状态展示，把“待处理 / 部分处理 / 全部处理”统一成“已发货 / 部分收货 / 收货完成”。
+   - 采购总览页里的“在途发货单”入口不再跳旧发货处理页，而是直接引导到到货确认页，进一步把普通采购执行链路从“发货页直推后续环节”收拢成“先确认到货、再入库”。
+   - 这一轮的重点不是单纯改词，而是把页面主线、节点命名和跳转方向都统一到新的执行口径上，减少用户在“发货处理 / 到货确认 / 入库确认”之间的认知混乱。
+6. 强化到货确认页对发货事实的承接能力，让它真正能替代旧发货处理页承担主执行入口。
+   - 后端在到货确认详情模型里补齐 `logistics_no`、`delivery_time`、`expected_arrival_time`、`received_qty`、`return_qty`、`pending_inbound_qty`、`exception_count` 等字段，前端同步增加物流单号、发货时间、预计到货、已入库、已退回、待入库、异常记录数等摘要展示。
+   - 明细表里也同步补出已入库、已退回、待入库列，方便采购和仓储现场直接在到货确认页判断一张发货单当前卡在哪个执行阶段。
+   - 这样处理后，发货事实查看、到货数量确认、异常数量判断以及后续是否该进入入库页面，基本都能在同一页内完成，不需要再反复切旧入口查信息。
+7. 下线旧“发货处理”执行入口，明确禁止从供应商发货页直接推进入库，并把旧菜单和旧操作暴露一并收掉。
+   - 前端原 `purchase/supplierDelivery/index` 大页改成兼容跳转壳页，进入后直接提示“发货处理入口已停用”，并自动跳往到货确认页，同时保留旧收藏、旧菜单、旧工作台跳转链路的兼容性。
+   - 后端 `purchase_supplier_delivery_service` 里原本“发货处理生成入库”和“发货单直接入库”的逻辑改成明确报错，强制先做到货确认，再进入入库环节，避免普通采购重新走回老流程。
+   - 配套新增移除旧菜单的 SQL，删除 `supplierDelivery` 页面菜单、按钮权限和角色菜单关联，只保留异常处理入口和旧路由兼容页，把“采购订单 -> 发货处理 -> 直接入库”这条旧认知从菜单层也一并收口。
+8. 收紧采购申请到采购订单之间的推进边界，并顺手补强拆单分组和采购决策阶段的数据一致性。
+   - 采购申请页把“转采购订单”改成“进入拆单分组”，并新增“下一步推进”动作：未完成供应商决策的先去决策，已确认决策的再进入拆单分组，减少用户绕开中间环节直接下单的情况。
+   - 采购订单页移除了从采购申请页直接预览拆单并生成订单的前端逻辑，保留明确提示：标准采购订单应由拆单分组和采购决策结果生成。
+   - 后端补了拆单组快照构建逻辑、删除采购申请时同步清理拆单组及明细、决策确认后稳定回传 `group_no`、建单前校验关联采购申请是否仍有效等处理，把第五版/第六版过渡阶段容易留下的悬空组、脏数据和过期引用一并收了。
+9. 配套补了一轮测试和校验，保证这次工作不是只改显示层。
+   - 新增并调整了 App 版本发布、公共静态下载、物料类别服务、到货确认服务、供应商发货服务、采购申请删除清理拆单组、采购决策确认/建单边界、拆单分组快照、采购工作台节点命名与跳转等测试。
+   - 用测试把“到货确认页承接发货事实”“旧发货入口必须提示去到货确认”“采购申请删除要同步清理拆单阶段数据”“工作台节点文案与跳转已按新口径收口”等关键行为固定下来，避免后续继续联调时又回退到旧逻辑。
+   - 整体上，这一天既做了 App 自动更新联调，也做了采购第 6 版流程收口、分类体系扩展、旧入口下线、文档方案补齐和测试加固，工作面其实是比较满的一整天推进。
 
+# 2026-05-06 工作日志
+1. 新增“设计管理 -> 设计上传”入口，把设计部门上传采购清单并进入采购闭环的第一步正式迁入主系统。
+   - 新增设计上传菜单、权限和前后端路由，页面按“上传区 + 结果卡片区”的方式重写，不再只是通用附件上传，而是面向设计部门的业务入口。
+   - 前端补齐 `UploadDropZone`、`UploadResultCard`、`UploadPreviewTable`、`ChangeReasonPanel` 等组件，支持拖拽/点击上传、钢料/五金类型切换、逐卡片处理和状态反馈。
+   - 这一轮重点是保留原来设计上传页面“上传后立即识别、预览、修正、导入/变更提交”的核心交互，同时把实现统一到 `management-system` 现有技术栈里。
+2. 完成钢料/五金清单解析能力落地，把“文件上传”真正打通到“可识别的采购明细预览”。
+   - 后端新增 `design_upload_controller`、`design_upload_parse_service`、`design_upload_validation_service` 和上传会话模型，形成解析、校验、确认导入、变更提交四个接口。
+   - 解析服务支持 `.xlsx`、`.xls`、`.csv`，兼容钢料表头识别、老版钢料布局、五金列名映射、模号提取、明细清洗、重量/材质等字段整理。
+   - 上传后每个文件都会生成独立结果卡片，保留告警、错误、模号识别状态和预览明细，方便设计侧先看结果再决定是否导入。
+3. 把设计上传结果正式接入请购数据主链路，区分“新导入请购”和“设计变更请购”两条路径。
+   - 新增 `design_upload_import_service` 和 `design_change_submit_service`，导入时直接创建 `purchase_request`、`purchase_request_detail`，把钢料/五金明细落到主系统采购请购表。
+   - 为请购主表补齐 `source_system`、`source_type`、`change_reason_type`、`change_reason_sub_type`、`change_reason_text`、`urgency_level`、`source_file_name` 等设计上传所需字段。
+   - 变更提交路径补充变更类型、子类型、原因、紧急程度等信息，和普通确认导入区分开，方便后面按设计变更场景继续往采购链路推进。
+4. 配套补齐设计说明、实施计划、SQL 和测试，把这次改动从页面到数据口径一并收住。
+   - 新增设计上传整合设计文档、实施计划文档，以及外部供应商发货 API 的配套设计/计划文档，先把边界、交互和数据落点写清楚。
+   - 补充 `2026-05-06_design_upload_menu.sql` 和 `2026-05-06_design_upload_detail_fields.sql`，把菜单权限和请购字段扩展同步落地。
+   - 新增并调整了解析、导入、变更提交和前端页面路由相关测试，重点验证模号识别、钢料旧格式兼容、上传会话保存、导入建单和页面入口可用性。
 
+# 2026-05-07 工作日志
+1. 推进 ProcureCrab 向主系统采购域迁移的第一阶段收口，先把映射关系、阶段边界和基线方案梳理清楚。
+   - 输出了字段映射、迁移总方案、任务拆分以及 phase1 到 phase5 的实施计划文档，把 ProcureCrab 与 `management-system` 之间的字段落点、模块承接关系和分阶段推进节奏先整理成文档。
+   - 补充 `2026-05-07_procurecrab_phase1_purchase_baseline.sql`，把设计上传、供应商发货/到货、异常记录、到货确认、上传会话等前面运行时兜底补的结构收敛成正式基线 SQL，为后续迁移和联调提供稳定 schema。
+   - 这一阶段重点不是直接铺更多页面，而是先把采购域迁移的地基打稳，减少后续一边迁移一边补字段、补表结构带来的不确定性。
+2. 统一采购域状态口径，并把散落在不同服务里的状态映射和运行时补结构逻辑往正式实现上收。
+   - 新增 `purchase_status_registry`，统一请购、拆单分组、采购订单、供应商接单、发货、到货确认、入库等状态标签，让工作台、到货确认和相关服务统一走同一套状态口径。
+   - 调整 `purchase_workbench_service`、`purchase_arrival_confirm_service`、`purchase_supplier_delivery_service` 等服务，去掉一批运行时 `ensure schema` 和本地硬编码状态映射，减少联调时前后展示不一致的问题。
+   - 配套补齐物料供应商、请购明细、拆单分组、候选供应商、供应商决策、到货异常、发货跟踪、工作台等 DAO/Service 测试，把这一轮采购迁移第一阶段的关键行为先固定下来。
+3. 推进设计上传迁移第二阶段，让“设计上传”从辅助入口变成主系统采购链里的正式入口。
+   - 导入和变更提交流程明确拆分成 `new_request`、`append_request`、`change_submit` 三类路径；已有采购上下文时不再允许继续走普通导入，而是收敛到变更提交链路，明确新增请购和设计变更请购的边界。
+   - 后端增强 `design_upload_parse_service` 和 `design_upload_validation_service`，补上钢料技术要求提取、技术要求结构化挂载、已有请购上下文识别、历史请购进度提示，以及模号、类型、数量、钢料关键字段、五金供应商匹配等校验规则。
+   - `design_upload_import_service` 和 `design_change_submit_service` 同步补齐技术要求、来源类型、备注口径和建单返回信息，让设计上传生成的请购数据能够更规范地进入主系统采购主链路。
+4. 前端同步把设计上传结果页往“可判断、可导入、可变更提交”的正式业务入口方向收口。
+   - `UploadResultCard` 增加风险项标签、已有订单提示、技术要求展示、公差表展示和更明确的状态标签，不再只是简单显示“可导入/待校验”。
+   - `index.vue` 收敛交互逻辑，取消旧的独立 AI 校验按钮，把确认导入、已有上下文提醒、变更提交等动作统一到新的业务判断上，减少用户走错入口的机会。
+   - 配套补充设计上传解析、校验、导入、变更提交和页面测试，重点验证技术要求快照、已有采购上下文判断、导入模式边界以及前端结果卡展示，保证设计上传接入采购链后还能继续稳定联调。
 
+# 2026-05-08 工作日志
+1. 把采购审批主链路正式补起来，先把“请购单进入审批、审批通过后再往后走”的流程框架在主系统里落地。
+   - 新增采购审批相关 Controller、Service、VO 和审批钩子服务，补齐请购审批列表、详情、提交审批、审批通过/驳回后的状态联动能力。
+   - 在 `purchase_request` 相关 DAO、Service、VO 和 Controller 里补充审批字段、状态判断和查询返回，避免请购数据还停留在“只有单据、没有审批流状态”的阶段。
+   - 同步把 `workflow_service`、`workflow_seed_service` 和服务启动注册接上，支持采购审批流程种子初始化、流程接入和后续统一管理。
+2. 新增设计订单模块，并把设计上传、设计订单、采购请购之间的前置关系进一步理顺。
+   - 后端新增 `design_order_controller`、`design_order_service`、`design_order_vo`，补齐设计订单列表、详情和状态展示接口，让设计上传后的单据不再只停留在解析结果里。
+   - 调整 `design_upload_parse_service`、`design_upload_import_service` 和 `purchase_request_service`，把设计上传导入后的请购创建、上下文识别和状态承接继续收口。
+   - 同步补了设计订单菜单 SQL、采购审批菜单 SQL、采购经理角色 SQL 和请购审批字段脚本，把页面入口、角色权限和数据库结构一次性补齐。
+3. 前端把设计订单页和采购审批页一并落地，并顺手统一了设计上传和请购页的部分展示口径。
+   - 新增 `src/views/design/order/index.vue`、`src/api/design/order.js`，提供设计订单查询、详情查看和状态展示入口。
+   - 新增 `src/views/purchase/approval/index.vue`、`src/api/purchase/approval.js`，把采购审批待办、审批操作和结果展示接到前端页面。
+   - 调整设计上传结果组件和采购申请页，补充审批相关展示、入口衔接和部分状态文案，减少设计上传、设计订单、采购请购之间页面口径不一致的问题。
+4. 配套把兼容脚本、历史数据处理和测试一起补上，避免这轮改动只停在页面和接口层。
+   - 新增采购审批流程回填脚本 `backfill_purchase_request_approval_workflow.py`，用于给历史请购单补齐审批流程实例。
+   - 补充采购审批、审批钩子、设计订单、设计上传解析/导入、采购请购和流程种子相关后端测试，以及设计订单页、采购审批页、采购申请页相关前端测试
+   。
+   - 同时输出了采购统一流程、审批前后端设计、遗留数据兼容和设计订单状态统一等多份方案文档，先把这一轮流程确定下来的边界、实现口径和后续兼容策略写清楚。
 
-3. 扩展物料/采购类别体系并同步前后端口径。
-   新增并打通 `模具`、`试模料`、`固定资产`、`办公用品`、`服务`、`杂项`、`包装物料` 等分类，补齐后端分类归一、编号前缀、采购申请展示，以及前端 `materialMeta`、`procurementMeta`、采购申请页中的分类识别与展示逻辑。
+# 2026-05-09 工作日志
+1. 先把采购统一流转内核正式落到当前系统里。
+   - 新增 `unified_procurement_flow_service` 和配套 SQL，把请购、拆单分组、采购决策、审批钩子之间的核心承接关系沉淀成正式实现，不再只停留在分支或临时方案里。
+   - 调整 `purchase_request`、`purchase_request_split_group`、`purchase_decision`、`design_order_service` 等相关 DAO/DO/VO/Service，把统一采购流里的关键字段、聚合查询和流程承接逻辑补齐。
+   - 配套补了统一流转、审批钩子、采购决策、拆单分组、设计订单等后端测试，先把这轮主线合并后的核心行为固定下来。
+2. 做 ProcureCrab 迁移第一阶段的基线清理，把前面铺开的采购基础能力先收敛稳。
+   - 清理 `inbound_allocation`、`material_batch`、`material_inbound_detail`、`purchase_request_split_group`、`purchase_request_supplier_candidate`、`purchase_request_supplier_decision`、`purchase_supplier_arrival_confirm` 等 DAO 里一批冗余或不再适用的兜底逻辑，减少后续迁移时继续带着旧包袱往前走。
+   - 新增 `purchase_status_registry`、`2026-05-09_procurement_inbound_baseline.sql` 和前端 `purchaseFlow.js`，把采购状态口径、入库基线结构和前端流程识别先统一起来。
+   - 同步补齐入库基线、状态注册表、采购决策页、采购申请页等相关测试，保证 phase1 的清理不是只改结构不验行为。
+3. 打通“入口到执行前半段”链路，把请购之后到下单前这段流程往可联调状态收口。
+   - 调整 `message_center_service`、`purchase_request_service`、`purchase_workbench_service` 和 `purchase_order_dao`，补齐消息中心、工作台、请购、审批、决策、采购订单之间的前半段推进能力。
+   - 前端联动改造消息中心、采购审批、采购申请、采购决策、拆单工作台、采购订单等页面，让用户从提醒、待办到分组、决策、下单前准备这一段能顺着主链路往下走。
+   - 配套补了阶段路线图、phase2 验收清单，以及消息中心、采购订单、拆单工作台等前后端测试，把“入口到执行前半段”这条链路先验一轮。
 
-4. 完善采购相关页面路由与跳转体验。
-   为采购工作台相关父级路由补充 `redirect`，避免直接访问父路径时出现空白或异常；同步清理采购决策页部分冗余说明，保证页面行为和导航更稳定。
+# 2026-05-11 工作日志
+1. 打通采购执行后半段闭环，把采购订单之后到到货确认这段执行链路继续补完整。
+   - 重点调整 `purchase_order_service`、`purchase_arrival_confirm_service` 以及相关 VO，补齐采购订单执行侧所需的展示与流转字段，让后半段不再只停在建单完成。
+   - 前端同步联动 `purchase/order`、`purchase/arrivalConfirm`、`purchase/directDelivery` 页面，把采购订单、直送处理、到货确认之间的页面衔接补齐。
+   - 配套新增阶段 3 验收清单，以及采购订单服务、到货确认服务、执行闭环和页面路由相关测试，先把“执行后半段闭环”固定下来。
+2. 继续做异常与流程增强，把审批、工作台、设计变更等外围链路补强到能支撑后续联动。
+   - 调整 `purchase_approval_service`、`purchase_workbench_service`、`workflow_service`、`design_change_submit_service` 等服务，补审批联动、工作台增强和流程承接细节。
+   - 前端同步改造采购审批页、采购工作台、采购申请页、设计变更申请页、交期变更页，补齐阶段 4 所需的入口、跳转和状态展示增强。
+   - 新增 `test_user_admin_resolution.py`、阶段 4 deeplink 测试和采购工作台 phase4 测试，把异常承接、深链跳转和增强后的工作台行为一并验住。
+3. 推进拆单分组数据库迁移，把阶段内运行逻辑往正式结构收口。
+   - 调整 `purchase_request_split_group`、`purchase_request_supplier_candidate` 相关 DAO/DO/VO，以及 `purchase_workbench_service`、`purchase_decision_service`，补齐拆单分组迁移后所需的字段和查询承接。
+   - 新增 `2026-05-11_procurecrab_split_group_database_migration.sql`，并同步调整供应商规则导入脚本，把拆单分组、候选供应商和工作台展示的数据基础往正式数据库结构上落。
+   - 配套新增拆单分组迁移 SQL、采购决策服务、拆单分组 DAO、候选供应商 DAO、采购工作台等测试，保证这次迁移不是只改表不改行为。
+4. 落地拆单规则和钢料/五金价格主数据页，把采购主数据维护能力补齐到前后台可用。
+   - 后端新增 `procure_price_controller`、`procure_price_service`、`procure_price_dao`、`procure_price_do`、`procure_price_vo`，把钢料价格、五金价格和相关主数据维护能力正式建起来。
+   - 脚本侧补了 `import_procurecrab_hardware_prices.py`、`import_procurecrab_suppliers.py`，并继续调整 `import_procurecrab_supplier_rules.py`，把 ProcureCrab 里的价格、供应商和拆单规则数据往主系统导入。
+   - 前端新增钢料价格页、五金价格页、供应商页、拆单规则页，以及价格审批、价格对比、价格异常等采购页面接口和视图；同时配套 `2026-05-11_procurecrab_master_price_pages.sql` 和主数据页面测试，把这轮页面和数据一起落地。
 
+# 2026-05-12 工作日志
+1. 继续梳理拆单分组逻辑，把 V7 版统一采购执行方案和阶段推进计划先定清楚。
+   - 新增 `2026-05-12-procurecrab-v7-unified-procurement-plan.md` 和 `2026-05-12-procurecrab-v7-staged-execution-plan.md`，并同步修订迁移任务拆分、字段映射、迁移计划、统一采购流程设计、phase2 验收清单、主数据页设计和拆单分组迁移设计等文档。
+   - 这一轮重点不是直接继续铺页面，而是先把拆单分组在统一采购主链路里的职责、运行边界和阶段节奏重新梳理清楚，避免后续实现边做边改口径。
+2. 收敛拆单分组与工作台运行逻辑，把运行时承接关系往正式实现上再推进一步。
+   - 调整 `purchase_request_split_group_dao`、`purchase_workbench_service`、`purchase_decision_service`，补强拆单分组查询、分组承接和工作台侧流程聚合逻辑。
+   - 同步调整 `design_upload_import_service`，把设计上传导入后的请购数据和拆单分组主链路衔接得更顺，减少前置数据进入采购域后的断层。
+   - 配套补充拆单分组 DAO、采购决策服务、采购工作台、设计上传导入等测试，把这轮逻辑梳理对应的关键行为先验住。
+3. 把采购运行时兜底结构继续往正式 SQL 收口，减少服务层动态补结构带来的不确定性。
+   - 新增 `2026-05-12_purchase_runtime_cleanup.sql`，把一批采购运行过程中依赖的结构清理、补齐和收敛成正式脚本。
+   - 配套增加 `test_purchase_runtime_cleanup_sql.py`，确保这次运行时清理脚本本身可校验，不只是写了 SQL 没有回归约束。
+4. 补齐钢料价格导入脚本，为后续价格主数据维护和 ProcureCrab 数据迁移继续打底。
+   - 新增 `import_procurecrab_steel_prices.py`，把钢料价格导入能力补上，和前一天已落地的五金价格、供应商、拆单规则导入能力形成配套。
+   - 同步补了 `test_import_procurecrab_steel_prices.py`，先把钢料价格导入脚本的关键解析和导入行为固定下来。
 
+# 2026-05-13 工作日志
+1. 把“材质密度”正式提升为钢料解析、拆单分组和采购决策里的统一权威口径。
+   - 新增 `2026-05-13-material-density-authority-switch.md` 方案文档，并同步修订 V7 统一采购方案和阶段执行计划，明确材质密度不再只是附属字段，而是后续重量、价格和分组判断的基础数据来源。
+   - 配套新增 `2026-05-13_material_density.sql` 和 `material_density_do.py`，把材质密度主数据结构正式落到系统里，避免后面继续靠临时映射和分散逻辑兜底。
+2. 重构钢料解析与价格导入逻辑，把材质密度口径真正接入数据入口。
+   - 调整 `design_upload_parse_service`，补强钢料解析时对材质、密度、重量等关键信息的识别和承接，让设计上传进来的钢料数据从源头就带着统一密度口径往下走。
+   - 同步调整 `import_procurecrab_steel_prices.py`，让钢料价格导入也和新的材质密度主数据保持一致，减少价格维护和设计解析之间口径分叉。
+   - 配套补充 `test_design_upload_parse_service.py` 和 `test_import_procurecrab_steel_prices.py`，把解析与导入这两条入口的关键行为先固化下来。
+3. 继续收敛拆单分组、候选供应商匹配和采购决策逻辑，把密度数据真正用到执行判断里。
+   - 调整 `purchase_request_split_group_dao`、`purchase_request_supplier_candidate_dao`、`purchase_request_supplier_match_service`、`purchase_decision_service`，补强拆单分组、候选供应商匹配和采购决策阶段对材质密度、重量和钢料信息的使用逻辑。
+   - `purchase_workbench_service` 与相关 VO 也同步补强，让工作台、拆单和决策侧能看到并承接这轮新增的数据口径，而不是后端算完前端看不到。
+   - 配套新增和增强采购决策、供应商匹配、拆单分组、工作台相关后端测试，重点把这轮“材质密度切权”后的核心判断行为回归住。
+4. 前端同步把钢料价格页、拆单工作台和采购决策页展示口径调顺，避免前后台数据升级后页面还是旧认知。
+   - 调整 `src/views/master/price/steel/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue`，补齐材质密度相关展示和交互承接。
+   - 同步补了 `master-steel-price-page.test.mjs`、采购决策页测试和拆单工作台测试，确保这轮改动不是只有后端切了口径，前端页面也能稳定承接。
 
+# 2026-05-14 工作日志
+1. 推进设计上传 V2 方案落地，把“材质密度”从主数据补齐到可维护、可校验、可导入的正式链路里。
+   - 新增 `design_density_controller`、`design_density_service`、`design_density_dao`、`design_density_vo` 和 `2026-05-14_design_upload_v2.sql`，补齐材质密度维护接口、菜单权限和数据库脚本。
+   - 前端新增 `src/views/design/density/index.vue` 和 `src/api/design/density.js`，让设计管理侧可以直接维护材质密度，不再继续依赖临时映射或代码硬编码兜底。
+2. 重构设计上传解析与导入逻辑，先把钢料上传入口的数据质量和业务字段收紧。
+   - 调整 `design_upload_parse_service`，补强双行表头识别，新增铣面、研磨、倒角C、度数、深冷等钢料工艺字段解析，并增加总数量、默认交期、重复上传指纹校验和缺失密度拦截。
+   - 调整 `design_upload_import_service`，导入时强制校验重复上传和材质密度完整性，并把业务类型、加急状态、默认交期及新增钢料工艺字段一并落到请购单和明细里。
+3. 同步把设计上传后的审批、拆单和采购决策口径往下游打通，避免上游补了字段下游承接不到。
+   - 调整 `purchase_approval_service`、`purchase_workbench_service`、`purchase_request_supplier_match_service`、`purchase_decision_service`，补上业务类型、加急状态、总数量、材质牌号、重量和单价等承接字段，并限制未审批通过的请购单提前进入拆单分组。
+   - 前端同步调整 `design/upload`、`purchase/approval`、`purchase/decision`、`purchase/splitWorkbench` 页面，补齐业务类型/加急状态展示、钢料重量计价承接，并把设计上传结果卡片收口到新的导入交互上。
+4. 配套把方案文档和前后端测试一并补上，先把这轮设计上传优化的规则固化下来。
+   - 新增 `2026-05-14-design-upload-v2-requirements-plan.md`、`2026-05-14-design-upload-v2-phased-execution-plan.md` 和 `2026-05-14-supplier-reject-transfer-execution-plan.md`，把设计上传 V2 和供应商驳回流转方案先写清楚。
+   - 补充 `test_design_density_service.py`、`test_design_upload_parse_service.py`、`test_design_upload_import_service.py`、采购审批/决策/拆单工作台相关后端测试，以及 `design-density-page.test.mjs`、`design-upload-page.test.mjs` 等前端测试，先把关键行为回归住。
 
+# 2026-05-15 工作日志
+1. 把设计订单明细“材质、规格可修改”这条能力正式落到主链路里，先把入口、规则和返回口径补齐。
+   - 调整 `design_order_controller`、`design_order_vo`、`design_order_service`，新增设计订单明细修改接口和明细更新模型，补齐 `editable`、`editBlockedReason`、`modifyReason`、`requestStageCode` 等字段返回。
+   - 后端补上阶段化编辑规则：上传导入、审批确认、拆单分组、供应商决策阶段允许直接修改；跟单阶段改为提示先联系供应商；发货后禁止修改，避免前端能改、流程实际不能落的错位。
+2. 完善设计订单详情页交互，让每一项物料都能在页面内直接编辑并说明原因。
+   - 前端调整 `src/views/design/order/index.vue` 和 `src/api/design/order.js`，在设计订单详情弹窗里增加材质、规格、修改原因的行内编辑、保存/取消和状态提示，并新增 `updateDesignOrderItem` 接口调用。
+   - 对被流程限制的明细，页面不再假装可改，而是根据阶段展示禁改文案或供应商沟通提示，把“能不能改”这件事直接解释清楚。
+3. 顺手把设计上传预览侧的钢料字段承接再补一遍，避免设计订单可改了、上游预览却还是半成品。
+   - 调整 `UploadPreviewTable.vue`，在钢料预览表里补上品牌、时效处理的可选下拉，并继续承接铣面、研磨、倒角C、度数、深冷等字段展示。
+   - 同步微调 `design_upload_import_service`、`design_upload_parse_service` 及对应测试，保持设计上传预览、导入和设计订单详情之间的字段口径一致。
+4. 配套把数据库、测试和方案文档一起补上，先把这轮“设计订单明细可编辑”能力固化下来。
+   - 新增 `2026-05-15_design_order_item_edit.sql`，补充设计订单明细修改原因、修改时间、修改人字段，为后续追溯和审计留出口径。
+   - 补充 `test_design_order_service.py`、`design-order-page.test.mjs`、`design-upload-page.test.mjs`，并新增 `2026-05-15-design-order-item-edit-design.md`、`2026-05-15-ai-collaboration-architecture-note.md`、`2026-05-15-procurement-automation-roadmap.md`，把实现规则和后续演进方向一起落成文档。
+
+# 2026-05-16 工作日志
+1. 落地钢料“长条费”能力，把价格维护从基础费率扩展到更细的钢料计价口径。
+   - 新增 `procure_price_controller`、`procure_price_service`、`procure_price_dao`、`procure_price_vo` 和 `2026-05-16_steel_long_fee.sql`，把长条费主数据、维护接口和页面落到主系统里。
+   - 前端新增 `src/views/master/price/steelLongFee/index.vue` 和 `src/api/master/price/steelLongFee.js`，让钢料价格页可以直接维护长条费数据，不再靠脚本或手工口头同步。
+2. 把长条费接入采购审批、工作台和拆单分组计算链路，避免价格页和实际采购口径脱节。
+   - 调整 `purchase_approval_service`、`purchase_workbench_service`、`purchase_request_split_group_dao`、`purchase_approval_vo`，把长条费相关展示和计算字段同步到审批页、工作台和分组结果里。
+   - 同步补强 `procure_price_dao`、`procure_price_service`、`purchase_workbench_service` 的查询与组装逻辑，让长条费能参与采购判断和页面展示。
+3. 同步落地拒单转移链路，把供应商拒单后的后续处理正式收口。
+   - 新增 `purchase_reject_transfer_controller`、`purchase_reject_transfer_service`、`purchase_reject_transfer_dao`、`purchase_reject_transfer_vo` 和 `2026-05-14_purchase_supplier_reject_transfer.sql`，把拒单转移流程、状态注册和数据结构补齐。
+   - 调整 `purchase_supplier_delivery_service`、`purchase_status_registry`、`purchase_request_split_group_dao`，让拒单后的状态流转、分组承接和后续页面入口能继续往下走。
+4. 配套把方案文档、测试和前端页面一起补齐，先把这轮采购计价和拒单流转规则固化下来。
+   - 新增 `2026-05-16-long-strip-fee-design.md` 和相关设计文档，明确长条费的业务口径和页面交互。
+   - 补充 `test_steel_long_fee_service.py`、`test_procurecrab_master_price_pages.py`、`test_purchase_reject_transfer_service.py`、`test_purchase_reject_transfer_controller.py` 等后端测试，以及 `purchase-approval-page.test.mjs`、`purchase-reject-transfer-page.test.mjs` 等前端测试，确保长条费和拒单转移都能回归住。
+
+# 2026-05-17 工作日志
+1. 继续收紧采购分组边界，把“哪些单能进拆单、哪些单只能停在工作台”这条线彻底理顺。
+   - 调整 `purchase_decision_service`、`purchase_workbench_service`、`purchase_decision_vo`，补齐采购分组决策边界相关字段和页面口径，让分组结果、决策结果和工作台展示保持一致。
+   - 新增 `2026-05-17-split-group-decision-boundary-plan.md`，把拆单分组与采购决策之间的职责边界、流转条件和异常处理先写清楚，避免后续一边补页面一边改规则。
+   - 同步补充 `test_purchase_decision_service.py`、`test_purchase_workbench_service.py` 和前端 `purchase/decision`、`purchase/splitWorkbench` 页面的测试，先把这条边界收住。
+2. 落地收货点和供应商优先级链路，把采购决策从“能分组”进一步推进到“按收货点和优先级出结果”。
+   - 新增 `receive_site_controller`、`receive_site_service`、`receive_site_dao`、`receive_site_vo`、`supplier_receive_site_priority_controller`、`supplier_receive_site_priority_service`、`supplier_receive_site_priority_dao`，把收货点维护和供应商收货点优先级维护正式接入系统。
+   - 配套新增 `2026-05-17_receive_site_backfill_seed.sql`、`2026-05-17_receive_site_supplier_priority.sql` 和 `2026-05-17_purchase_group_supplier_candidate_priority.sql`，把收货点回填、供应商优先级和拆单候选优先级的数据基础补齐。
+   - 前端新增 `src/views/purchase/receiveSite/index.vue`、`src/views/purchase/receiveSitePriority/index.vue`，并新增 `src/api/purchase/receiveSite.js`、`src/api/purchase/receiveSitePriority.js`，让收货点和优先级可以直接维护。
+3. 把采购工作台、拆单工作台和采购决策页一起接到新的收货点优先级逻辑上，避免数据算出来但页面和路由还停在旧模型。
+   - 调整 `purchase_decision_service`、`purchase_workbench_service`、`purchase_request_split_group_dao`、`purchase_request_supplier_candidate_dao`，让收货点、候选优先级和分组结果能在工作台与决策页里正确排序和展示。
+   - 前端同步调整 `src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue` 和路由配置，把收货点、优先级和发货模式的展示口径统一起来。
+4. 配套把方案文档和测试一并补上，先把这轮分组边界和收货点优先级规则固化下来。
+   - 新增 `2026-05-17-receive-site-supplier-priority-staged-execution-plan.md`，把收货点与供应商优先级的阶段执行方案先写清楚。
+   - 补充 `test_receive_site_service.py`、`test_receive_site_models.py`、`test_receive_site_backfill_sql.py`、`test_receive_site_supplier_priority_sql.py`、`test_purchase_group_supplier_candidate_priority_sql.py`，以及相关前后端页面测试，确保这轮优化不是只改排序而已。
+
+# 2026-05-19 工作日志
+1. 继续补强供应商拒单后的转移链路，把“拒单后重新分组、重新落供应商、重新建单”这段正式收口。
+   - 调整 `purchase_reject_transfer_service`、`purchase_decision_service`、`purchase_order_service`、`purchase_workbench_service`，补齐拒单转移后拆单组明细供应商快照、采购申请明细最终供应商确认和重新建单时排除原拒单订单等逻辑。
+   - 同步调整 `purchase_order_dao`、`purchase_order_vo`、`purchase_reject_transfer_vo` 等口径，避免拒单转单后出现重复统计、错误继承或页面状态不一致的问题。
+2. 把收货点和收货供应商从“能维护”推进到“菜单、增改、执行方案都齐”。
+   - 调整 `receive_site_controller`、`supplier_receive_site_priority_controller`、`receive_site_service`、`supplier_receive_site_priority_dao`，补上收货点和收货供应商优先级的编辑能力与时间字段处理。
+   - 新增 `2026-05-19_receive_site_menu.sql`，把收货点和收货供应商菜单正式补进采购菜单树，避免功能落了但页面入口不完整。
+   - 新增 `2026-05-19-receive-site-menu-and-execution-plan.md`，把收货点菜单和后续执行方案一并写清楚，方便继续往下收口。
+3. 同步收紧采购订单页、供应商订单页和采购决策页的操作边界，避免拒单状态下还能走错动作。
+   - 调整 `src/views/purchase/order/index.vue`、`src/views/supplier/order/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue`，按订单状态和供应商确认状态重新约束确认、修改、删除、拒单转移、接单等入口。
+   - 前端顺手优化了收货点页与收货供应商页的查询、编辑和页面结构，并补了 `check-receive-site-config.mjs`、`check-split-workbench-receive-site.mjs` 这类脚本校验。
+4. 配套把后端控制器、DAO 和前端页面测试一起补齐，先把这轮拒单与收货点菜单优化固化下来。
+   - 新增或增强 `test_purchase_reject_transfer_service.py`、`test_purchase_order_dao.py`、`test_receive_site_controller.py`、`test_receive_site_menu_sql.py`、`test_purchase_decision_service.py`、`test_purchase_workbench_service.py` 等后端测试。
+   - 前端补充 `purchase-order-action-visibility.test.mjs`、`supplier-order-page.test.mjs` 以及采购决策页相关测试，重点把按钮可见性、状态边界和拒单后的页面行为回归住。
+
+# 2026-05-20 工作日志
+1. 重做采购订单详情弹窗和订单页操作边界，把采购单详情、接单、拒单、拒单转移这几件事梳顺。
+   - 调整 `purchase_order_service`、`purchase_order_dao`、`purchase_order_vo`、`purchase_order_controller`，把采购订单详情弹窗拆成更清晰的展示与操作口径，顺手把部分旧入口收口。
+   - 调整 `purchase_reject_transfer_service`，把拒单转移与采购订单详情联动的修复补上，避免拒单后转移、重新建单和页面状态之间出现错位。
+   - 新增 `2026-05-20-purchase-order-detail-dialog-design.md` 和 `2026-05-20-purchase-order-detail-dialog-implementation-plan.md`，先把采购订单详情弹窗的设计和实现步骤定下来。
+2. 落地供应商分类拆单配置，把不同品类下的供应商优先级和可参与拆单范围正式配置化。
+   - 新增 `supplier_split_category_config_controller`、`supplier_split_category_config_service`、`supplier_split_category_config_dao`、`supplier_split_category_config_vo`、`supplier_split_category_config_do` 和 `2026-05-20_supplier_split_category_config.sql`，把供应商分组配置正式做成主数据。
+   - 调整 `purchase_decision_service`、`purchase_request_supplier_match_service`、`procure_price_service` 相关逻辑，让供应商分类配置能真正参与采购决策和候选排序，不再只是页面上能维护。
+   - 前端新增 `src/views/master/supplierSplitCategoryConfig/index.vue` 和 `src/api/master/supplierSplitCategoryConfig.js`，并把路由挂进 `src/router/index.js`，让这套配置能直接维护和访问。
+3. 同步收紧采购决策、拆单规则和收货点配置页面，避免旧页面继续展示已经下线的字段。
+   - 调整 `src/views/master/splitRule/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/receiveSite/index.vue`、`src/views/purchase/receiveSitePriority/index.vue`、`src/views/purchase/splitWorkbench/index.vue`、`src/views/supplier/order/index.vue`，统一收口供应商、收货点和分组配置的展示与操作边界。
+   - 前端补了 `check-receive-site-config.mjs`、`check-split-workbench-receive-site.mjs` 之外的配置校验和页面测试，保证供应商分组配置和采购决策的联动不会再悄悄退回旧口径。
+4. 配套把测试和方案文档一起补齐，先把这轮采购订单和供应商分组优化固化下来。
+   - 新增 `test_purchase_order_controller.py`、`test_purchase_order_service.py`、`test_purchase_order_dao.py`、`test_supplier_split_category_config_service.py`、`test_supplier_split_category_config_sql.py`、`test_supplier_split_category_config_controller.py` 等后端测试。
+   - 前端补充 `purchase-order-page.test.mjs`、`purchase-order-action-visibility.test.mjs`、`purchase-reject-transfer-page.test.mjs`、`supplier-split-category-config-page.test.mjs`，把订单页按钮权限、拒单转移入口和供应商分类配置页都回归住。
 

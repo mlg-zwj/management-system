@@ -90,6 +90,21 @@ export const constantRoutes = [
         meta: { title: '个人中心', icon: 'user' }
       }
     ]
+  },
+  {
+    path: '/design/upload',
+    redirect: '/design/upload/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['design:upload:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/design/upload/index.vue'),
+        name: 'DesignUpload',
+        meta: { title: '设计上传', activeMenu: '/design/upload' }
+      }
+    ]
   }
 ]
 
@@ -337,6 +352,36 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/purchase/receive-site',
+    redirect: '/purchase/receive-site/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:receiveSite:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/receiveSite/index.vue'),
+        name: 'PurchaseReceiveSite',
+        meta: { title: '收货点', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
+    path: '/purchase/receive-site-priority',
+    redirect: '/purchase/receive-site-priority/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['purchase:receiveSitePriority:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/purchase/receiveSitePriority/index.vue'),
+        name: 'PurchaseReceiveSitePriority',
+        meta: { title: '收货供应商', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
     path: '/purchase/arrival-confirm',
     redirect: '/purchase/arrival-confirm/index',
     component: Layout,
@@ -363,6 +408,21 @@ export const dynamicRoutes = [
         component: () => import('@/views/purchase/overview/index.vue'),
         name: 'PurchaseOverview',
         meta: { title: '采购视图', activeMenu: '/purchase/workbench' }
+      }
+    ]
+  },
+  {
+    path: '/master/supplierSplitCategoryConfig',
+    redirect: '/master/supplierSplitCategoryConfig/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['master:supplierSplitCategoryConfig:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/master/supplierSplitCategoryConfig/index.vue'),
+        name: 'MasterSupplierSplitCategoryConfig',
+        meta: { title: '供应商分组配置', activeMenu: '/master/supplier' }
       }
     ]
   }
