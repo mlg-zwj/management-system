@@ -38,6 +38,7 @@ class OutsourceBatchQueryModel(OutsourceBatchModel):
     """
     委外批次查询模型
     """
+    status: int | None = Field(default=None, description='状态：0-草稿 1-已导出 2-已发外 3-已完成 4-已作废')
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
 
