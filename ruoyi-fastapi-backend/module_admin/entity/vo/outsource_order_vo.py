@@ -85,6 +85,7 @@ class OutsourceOrderExportModel(OutsourceOrderPageQueryModel):
     export_scope: str = Field(default='all', description='导出范围：page/selected/all')
     ids: str | None = Field(default=None, description='选中导出的委外工单ID列表')
     exact_mold_no: bool = Field(default=False, description='是否按模具号精确匹配')
+    outsource_scope: str | None = Field(default=None, description='委外范围：part-零件委外 operation-工序委外')
 
 
 class OutsourceOrderMoldModel(BaseModel):
