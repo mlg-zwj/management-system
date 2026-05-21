@@ -22,9 +22,11 @@
         <el-table-column prop="requestNo" label="来源申请单号" min-width="160" />
         <el-table-column prop="moldNo" label="模具号" min-width="120" />
         <el-table-column prop="supplierName" label="最终供应商" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="deliveryRegion" label="交付区域" min-width="120" />
         <el-table-column label="交付时间" min-width="160">
           <template #default="{ row }">{{ parseTime(row.deliveryDate, "{y}-{m}-{d} {h}:{i}") || "-" }}</template>
+        </el-table-column>
+        <el-table-column prop="totalAmount" label="测算金额" min-width="120">
+          <template #default="{ row }">{{ formatMoney(row.totalAmount) }}</template>
         </el-table-column>
         <el-table-column prop="finalConfirmedPrice" label="最终价格" min-width="120">
           <template #default="{ row }">{{ formatMoney(row.finalConfirmedPrice) }}</template>
@@ -36,8 +38,8 @@
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="240">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDecisionDrawer(row)">决策处理</el-button>
-            <el-button link type="primary" :disabled="row.groupStatus !== 'decision_confirmed'" @click="createOrder(row)">
+            <el-button link type="primary" @click="openDecisionDrawer(row)">{{ decisionActionText(row) }}</el-button>
+            <el-button link type="primary" :disabled="!canCreateOrder(row)" @click="createOrder(row)">
               生成采购订单
             </el-button>
           </template>
@@ -78,11 +80,14 @@
 
           <section class="drawer-section">
             <div class="drawer-section__title">组内摘要</div>
-            <div class="summary-list">
+<div class="summary-list">
               <div class="summary-list__row"><span>模具号</span><strong>{{ detail.moldNo || "-" }}</strong></div>
               <div class="summary-list__row"><span>收货方式</span><strong>{{ receiveModeLabel(detail.receiveMode) }}</strong></div>
+              <div class="summary-list__row"><span>收货点</span><strong>{{ detail.receiveSiteName || "-" }}</strong></div>
+              <div class="summary-list__row"><span>点类型</span><strong>{{ receiveSiteTypeLabel(detail.receiveSiteType) }}</strong></div>
               <div class="summary-list__row"><span>明细数</span><strong>{{ detail.detailCount }}</strong></div>
               <div class="summary-list__row"><span>总数量</span><strong>{{ detail.totalQuantity }}</strong></div>
+              <div class="summary-list__row"><span>测算金额</span><strong>{{ formatMoney(detail.totalAmount) }}</strong></div>
               <div class="summary-list__row"><span>当前订单</span><strong>{{ detail.orderNo || "-" }}</strong></div>
             </div>
           </section>
@@ -91,10 +96,14 @@
             <div class="drawer-section__title">采购决策</div>
             <el-form :model="form" label-width="100px" class="decision-form">
               <el-form-item label="供应商确认">
-                <el-alert type="info" :closable="false" show-icon title="首版沿用拆单组供应商，不在这里跨组改选。" />
-              </el-form-item>
-              <el-form-item label="交付区域">
-                <el-input v-model="form.deliveryRegion" placeholder="请输入交付区域" />
+                <el-select v-model="form.supplierId" placeholder="请选择候选供应商" style="width: 100%;">
+                  <el-option
+                    v-for="candidate in detail.candidates"
+                    :key="candidate.partnerId"
+                    :label="candidate.partnerName"
+                    :value="candidate.partnerId"
+                  />
+                </el-select>
               </el-form-item>
               <el-form-item label="交付时间">
                 <el-date-picker
@@ -113,7 +122,7 @@
                 </el-select>
               </el-form-item>
               <el-form-item label="建议价">
-                <el-input-number v-model="form.suggestedPrice" :min="0" :precision="2" :step="100" style="width: 100%;" />
+                <el-input-number v-model="form.suggestedPrice" :min="0" :precision="2" :step="100" disabled style="width: 100%;" />
               </el-form-item>
               <el-form-item label="最终价格">
                 <el-input-number v-model="form.finalConfirmedPrice" :min="0" :precision="2" :step="100" style="width: 100%;" />
@@ -125,20 +134,42 @@
           </section>
 
           <section class="drawer-section">
+            <div class="drawer-section__title">候选供应商</div>
+<el-table :data="detail.candidates" border size="small">
+              <el-table-column prop="rankNo" label="排序" width="80" />
+              <el-table-column prop="partnerName" label="供应商" min-width="160" show-overflow-tooltip />
+              <el-table-column prop="sitePriorityLevel" label="点优先" width="90" />
+              <el-table-column label="排序原因" width="130">
+                <template #default="{ row }">{{ rankingReasonLabel(row.rankingReason) }}</template>
+              </el-table-column>
+              <el-table-column prop="totalScore" label="总分" width="100">
+                <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="120">
+                <template #default="{ row }">{{ candidateStatusLabel(row.status) }}</template>
+              </el-table-column>
+              <el-table-column prop="matchReason" label="匹配原因" min-width="220" show-overflow-tooltip />
+            </el-table>
+            <el-empty v-if="!detail.candidates.length" description="暂无组级候选供应商" :image-size="72" />
+          </section>
+
+          <section class="drawer-section">
             <div class="drawer-section__title">组内明细</div>
             <div class="detail-list">
               <div v-for="item in detail.details" :key="item.requestDetailId" class="detail-card">
                 <div class="detail-card__title">{{ item.materialName || "-" }}</div>
                 <div class="detail-card__meta">{{ item.materialNo || "-" }} / {{ item.specification || "-" }}</div>
                 <div class="detail-card__meta">零件：{{ item.partName || "-" }}</div>
+                <div class="detail-card__meta">材质：{{ item.materialMark || "-" }} / 重量：{{ formatNumber(item.weight) }}</div>
                 <div class="detail-card__meta">分组数量：{{ item.groupQuantity }}</div>
+                <div class="detail-card__meta">单价：{{ formatMoney(item.unitPrice) }} / 金额：{{ formatMoney(item.totalPrice) }}</div>
               </div>
             </div>
           </section>
 
           <section class="drawer-actions">
-            <el-button type="primary" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
-            <el-button :disabled="detail.groupStatus !== 'decision_confirmed'" :loading="creatingOrder" @click="createOrder(detail)">
+            <el-button type="primary" :disabled="isDecisionConfirmed(detail.groupStatus)" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
+            <el-button :disabled="!canCreateOrder(detail)" :loading="creatingOrder" @click="createOrder(detail)">
               生成采购订单
             </el-button>
           </section>
@@ -152,6 +183,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import { PURCHASE_GROUP_STATUS, decisionGroupTagType, isDecisionConfirmed } from "@/utils/purchaseFlow";
 import { parseTime } from "@/utils/ruoyi";
 import {
   createPurchaseDecisionOrder,
@@ -175,7 +207,7 @@ const form = ref(createEmptyForm());
 
 function createEmptyForm() {
   return {
-    deliveryRegion: "",
+    supplierId: undefined,
     deliveryDate: "",
     pricingMode: "",
     suggestedPrice: undefined,
@@ -190,17 +222,20 @@ function normalizeRow(item = {}) {
     groupNo: item.groupNo ?? item.group_no ?? "",
     requestId: Number(item.requestId ?? item.request_id ?? 0),
     requestNo: item.requestNo ?? item.request_no ?? "",
+    bizType: item.bizType ?? item.biz_type ?? "",
     moldNo: item.moldNo ?? item.mold_no ?? "",
-    receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
+    receiveMode: item.receiveMode ?? item.receive_mode ?? "",
+    receiveSiteId: item.receiveSiteId ?? item.receive_site_id,
+    receiveSiteName: item.receiveSiteName ?? item.receive_site_name ?? "",
+    receiveSiteType: item.receiveSiteType ?? item.receive_site_type ?? "",
     supplierName: item.supplierName ?? item.supplier_name ?? "",
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
     totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0),
-    deliveryRegion: item.deliveryRegion ?? item.delivery_region ?? "",
     deliveryDate: item.deliveryDate ?? item.delivery_date ?? "",
     pricingMode: item.pricingMode ?? item.pricing_mode ?? "",
     finalConfirmedPrice: item.finalConfirmedPrice ?? item.final_confirmed_price,
-    groupStatus: item.groupStatus ?? item.group_status ?? "pending_supplier_confirm",
+    groupStatus: item.groupStatus ?? item.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: item.decisionStatusLabel ?? item.decision_status_label ?? "待决策",
   };
 }
@@ -211,29 +246,49 @@ function normalizeDetail(source = {}) {
     groupNo: source.groupNo ?? source.group_no ?? "",
     requestId: Number(source.requestId ?? source.request_id ?? 0),
     requestNo: source.requestNo ?? source.request_no ?? "",
+    bizType: source.bizType ?? source.biz_type ?? "",
     supplierId: source.supplierId ?? source.supplier_id,
     supplierName: source.supplierName ?? source.supplier_name ?? "",
     moldNo: source.moldNo ?? source.mold_no ?? "",
-    receiveMode: source.receiveMode ?? source.receive_mode ?? "company_warehouse",
+    receiveMode: source.receiveMode ?? source.receive_mode ?? "",
+    receiveSiteId: source.receiveSiteId ?? source.receive_site_id,
+    receiveSiteName: source.receiveSiteName ?? source.receive_site_name ?? "",
+    receiveSiteType: source.receiveSiteType ?? source.receive_site_type ?? "",
+    receiveAddressSnapshot: source.receiveAddressSnapshot ?? source.receive_address_snapshot ?? "",
     detailCount: Number(source.detailCount ?? source.detail_count ?? 0),
     totalQuantity: Number(source.totalQuantity ?? source.total_quantity ?? 0),
     totalAmount: Number(source.totalAmount ?? source.total_amount ?? 0),
-    deliveryRegion: source.deliveryRegion ?? source.delivery_region ?? "",
     deliveryDate: source.deliveryDate ?? source.delivery_date ?? "",
     pricingMode: source.pricingMode ?? source.pricing_mode ?? "",
     suggestedPrice: source.suggestedPrice ?? source.suggested_price,
     finalConfirmedPrice: source.finalConfirmedPrice ?? source.final_confirmed_price,
     pricingRemark: source.pricingRemark ?? source.pricing_remark ?? "",
-    groupStatus: source.groupStatus ?? source.group_status ?? "pending_supplier_confirm",
+    groupStatus: source.groupStatus ?? source.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: source.decisionStatusLabel ?? source.decision_status_label ?? "待决策",
     orderNo: source.orderNo ?? source.order_no ?? "",
+    candidates: (source.candidates || source.candidateList || source.candidate_list || []).map(item => ({
+      id: Number(item.id || 0),
+      partnerId: item.partnerId ?? item.partner_id,
+      partnerName: item.partnerName ?? item.partner_name ?? "",
+      rankNo: item.rankNo ?? item.rank_no,
+      sitePriorityLevel: item.sitePriorityLevel ?? item.site_priority_level,
+      sitePriorityType: item.sitePriorityType ?? item.site_priority_type ?? "",
+      rankingReason: item.rankingReason ?? item.ranking_reason ?? "",
+      totalScore: item.totalScore ?? item.total_score,
+      status: item.status ?? "",
+      matchReason: item.matchReason ?? item.match_reason ?? "",
+    })),
     details: (source.details || []).map(item => ({
       requestDetailId: Number(item.requestDetailId ?? item.request_detail_id ?? 0),
       materialNo: item.materialNo ?? item.material_no ?? "",
       materialName: item.materialName ?? item.material_name ?? "",
       specification: item.specification ?? "",
+      materialMark: item.materialMark ?? item.material_mark ?? "",
       partName: item.partName ?? item.part_name ?? "",
       groupQuantity: Number(item.groupQuantity ?? item.group_quantity ?? 0),
+      weight: item.weight ?? null,
+      unitPrice: item.unitPrice ?? item.unit_price,
+      totalPrice: Number(item.totalPrice ?? item.total_price ?? 0),
     })),
   };
 }
@@ -241,18 +296,67 @@ function normalizeDetail(source = {}) {
 const drawerTitle = computed(() => activeRow.value?.groupNo ? `采购决策 · ${activeRow.value.groupNo}` : "采购决策");
 
 function decisionTagType(status) {
-  const map = {
-    pending_supplier_confirm: "warning",
-    pending_delivery_confirm: "warning",
-    pending_pricing_confirm: "warning",
-    decision_confirmed: "success",
-    ordered: "info",
-  };
-  return map[status] || "info";
+  return decisionGroupTagType(status);
+}
+
+function canCreateOrder(row = {}) {
+  return isDecisionConfirmed(row.groupStatus) && !row.orderNo;
+}
+
+function decisionActionText(row = {}) {
+  return isDecisionConfirmed(row.groupStatus) ? "查看决策" : "决策处理";
 }
 
 function receiveModeLabel(receiveMode) {
-  return receiveMode === "direct_to_outsource" ? "直送委外" : "本公司仓库";
+  if (receiveMode === "direct_to_outsource") {
+    return "直送委外";
+  }
+  if (receiveMode === "company_warehouse") {
+    return "本公司仓库";
+  }
+  return "决策阶段选择";
+}
+
+function receiveSiteTypeLabel(receiveSiteType) {
+  if (receiveSiteType === "factory") {
+    return "本厂";
+  }
+  if (receiveSiteType === "outsource") {
+    return "委外点";
+  }
+  return receiveSiteType || "-";
+}
+
+function rankingReasonLabel(rankingReason) {
+  if (rankingReason === "receive_site_priority") {
+    return "收货点优先级";
+  }
+  if (rankingReason === "same_city") {
+    return "同城";
+  }
+  if (rankingReason === "same_province") {
+    return "同省";
+  }
+  if (rankingReason === "cross_province") {
+    return "跨省";
+  }
+  if (rankingReason === "existing_rank") {
+    return "沿用原始排序";
+  }
+  return rankingReason || "-";
+}
+
+function candidateStatusLabel(status) {
+  if (status === "pending") {
+    return "待确认";
+  }
+  if (status === "selected") {
+    return "已选中";
+  }
+  if (status === "rejected") {
+    return "已淘汰";
+  }
+  return status || "-";
 }
 
 function formatMoney(value) {
@@ -260,6 +364,37 @@ function formatMoney(value) {
     return "-";
   }
   return Number(value).toFixed(2);
+}
+
+function formatScore(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  return Number(value).toFixed(2);
+}
+
+function formatNumber(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  const number = Number(value || 0);
+  return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
+}
+
+function isSteelPricingGroup(row = {}) {
+  return ["steel", "steel_plate"].includes(String(row.bizType || row.biz_type || "").trim());
+}
+
+function createDecisionFormDefaults(detail = {}) {
+  const defaultDecisionPrice = isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
+  return {
+    supplierId: detail.supplierId ?? detail.candidates?.[0]?.partnerId,
+    deliveryDate: detail.deliveryDate || "",
+    pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : ""),
+    suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
+    finalConfirmedPrice: detail.finalConfirmedPrice ?? defaultDecisionPrice,
+    pricingRemark: detail.pricingRemark || "",
+  };
 }
 
 async function loadRows() {
@@ -291,14 +426,7 @@ async function openDecisionDrawer(row) {
   try {
     const response = await getPurchaseDecisionDetail(row.groupId);
     detail.value = normalizeDetail(response.data || response || {});
-    form.value = {
-      deliveryRegion: detail.value.deliveryRegion || "",
-      deliveryDate: detail.value.deliveryDate || "",
-      pricingMode: detail.value.pricingMode || "",
-      suggestedPrice: detail.value.suggestedPrice,
-      finalConfirmedPrice: detail.value.finalConfirmedPrice,
-      pricingRemark: detail.value.pricingRemark || "",
-    };
+    form.value = createDecisionFormDefaults(detail.value);
   } catch (error) {
     drawerOpen.value = false;
     ElMessage.error(error?.message || "加载采购决策详情失败");
@@ -311,8 +439,8 @@ async function submitDecision() {
   if (!detail.value) {
     return;
   }
-  if (!form.value.deliveryRegion || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
-    ElMessage.warning("请先补齐交付区域、交付时间、定价方式和最终价格");
+  if (!form.value.supplierId || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
+    ElMessage.warning("请先补齐供应商、交付时间、定价方式和最终价格");
     return;
   }
   confirming.value = true;
@@ -362,6 +490,12 @@ onMounted(async () => {
   if (matched) {
     await openDecisionDrawer(matched);
   }
+  const nextQuery = { ...route.query };
+  delete nextQuery.groupId;
+  await router.replace({
+    path: route.path,
+    query: nextQuery,
+  });
 });
 </script>
 

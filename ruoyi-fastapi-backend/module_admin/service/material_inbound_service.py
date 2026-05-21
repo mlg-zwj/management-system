@@ -818,10 +818,6 @@ class MaterialInboundService:
         from module_admin.dao.inbound_allocation_dao import InboundAllocationDao
         from module_admin.dao.material_batch_dao import MaterialBatchDao
 
-        await MaterialInboundDetailDao.ensure_schema(db)
-        await MaterialBatchDao.ensure_schema(db)
-        await InboundAllocationDao.ensure_schema(db)
-
         detail_rows = (
             await db.execute(select(MaterialInboundDetail).where(MaterialInboundDetail.id.in_(normalized_ids)))
         ).scalars().all()

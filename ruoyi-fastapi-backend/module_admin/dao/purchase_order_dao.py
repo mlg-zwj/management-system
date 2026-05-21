@@ -12,6 +12,29 @@ from utils.page_util import PageUtil
 
 
 class PurchaseOrderDao:
+    NON_PERSISTENT_FIELDS = {
+        'part_no',
+        'buyer_phone',
+        'exclude_order_ids',
+        'detail_list',
+        'latest_expected_date',
+        'delay_flag',
+        'current_stage_code',
+        'current_stage_label',
+        'ordered_quantity',
+        'delivery_quantity',
+        'arrival_confirmed_quantity',
+        'inbound_quantity',
+        'pending_delivery_quantity',
+        'pending_arrival_quantity',
+        'pending_inbound_quantity',
+        'execution_progress_percent',
+        'reject_transfer_task_id',
+        'reject_transfer_status',
+        'reject_transfer_target_order_id',
+        'reject_transfer_target_order_no',
+        'has_open_reject_transfer_task',
+    }
     """
     采购订单数据库操作层
     """
@@ -146,6 +169,7 @@ class PurchaseOrderDao:
                 PurchaseOrder.supplier_confirm_status == query_object.supplier_confirm_status
                 if query_object.supplier_confirm_status is not None
                 else True,
+                PurchaseOrder.request_id == query_object.request_id if query_object.request_id is not None else True,
                 PurchaseOrder.status == query_object.status if query_object.status is not None else True,
                 PurchaseOrder.buyer_id == query_object.buyer_id if query_object.buyer_id is not None else True,
                 PurchaseOrder.is_deleted == 0,
@@ -161,7 +185,10 @@ class PurchaseOrderDao:
     @classmethod
     async def add_purchase_order_dao(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
         db_purchase_order = PurchaseOrder(
-            **purchase_order.model_dump(exclude={'id', 'created_at', 'updated_at', 'buyer_phone', 'detail_list'}, exclude_none=True)
+            **purchase_order.model_dump(
+                exclude={'id', 'created_at', 'updated_at', *cls.NON_PERSISTENT_FIELDS},
+                exclude_none=True,
+            )
         )
         db.add(db_purchase_order)
         await db.flush()
@@ -169,10 +196,8 @@ class PurchaseOrderDao:
 
     @classmethod
     async def edit_purchase_order_dao(cls, db: AsyncSession, purchase_order: dict) -> None:
-        if 'buyer_phone' in purchase_order:
-            del purchase_order['buyer_phone']
-        if 'detail_list' in purchase_order:
-            del purchase_order['detail_list']
+        for field_name in cls.NON_PERSISTENT_FIELDS:
+            purchase_order.pop(field_name, None)
         await db.execute(
             update(PurchaseOrder).where(PurchaseOrder.id == purchase_order.get('id')).values(**purchase_order)
         )

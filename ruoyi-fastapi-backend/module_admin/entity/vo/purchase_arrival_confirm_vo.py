@@ -98,5 +98,7 @@ class PurchaseArrivalConfirmPageQueryModel(BaseModel):
     page_num: int = Field(default=1, description='Page number')
     page_size: int = Field(default=10, description='Page size')
     delivery_no: str | None = Field(default=None, description='Delivery no')
+    purchase_order_id: int | None = Field(default=None, description='Purchase order ID')
+    purchase_order_no: str | None = Field(default=None, description='Purchase order no')
     partner_id: int | None = Field(default=None, description='Partner ID')
     arrival_status: str | None = Field(default=None, description='Arrival status')

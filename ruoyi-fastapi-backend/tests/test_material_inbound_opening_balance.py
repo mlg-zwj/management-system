@@ -58,6 +58,9 @@ schedule_event_stub.ScheduleTriggerEventService = types.SimpleNamespace(create_e
 sys.modules["module_admin.service.schedule_trigger_event_service"] = schedule_event_stub
 
 from module_admin.service.material_inbound_service import MaterialInboundService
+from module_admin.dao.inbound_allocation_dao import InboundAllocationDao
+from module_admin.dao.material_batch_dao import MaterialBatchDao
+from module_admin.dao.material_inbound_detail_dao import MaterialInboundDetailDao
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
 from module_admin.entity.vo.material_inbound_vo import MaterialInboundModel
 
@@ -76,6 +79,14 @@ class _ScalarResult:
         return types.SimpleNamespace(first=lambda: self._value)
 
 
+class _ScalarRowsResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def scalars(self):
+        return types.SimpleNamespace(all=lambda: self._rows)
+
+
 class _FakeDb:
     def __init__(self, execute_results):
         self._execute_results = list(execute_results)
@@ -92,6 +103,11 @@ class _FakeDb:
 
 
 class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_procurement_inbound_daos_no_longer_expose_runtime_schema_patch(self):
+        self.assertFalse(hasattr(MaterialInboundDetailDao, "ensure_schema"))
+        self.assertFalse(hasattr(MaterialBatchDao, "ensure_schema"))
+        self.assertFalse(hasattr(InboundAllocationDao, "ensure_schema"))
+
     async def test_ensure_opening_balance_batch_creates_initial_batch_for_legacy_stock(self):
         fake_db = _FakeDb(
             [
@@ -187,7 +203,6 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch("module_admin.dao.material_batch_dao.MaterialBatch", _StrictMaterialBatch),
-            patch("module_admin.dao.material_batch_dao.MaterialBatchDao.ensure_schema", AsyncMock()),
             patch(
                 "module_admin.dao.material_batch_dao.MaterialBatchDao._batch_column_names",
                 return_value={
@@ -238,6 +253,29 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
             await MaterialInboundService._sync_material_batch_and_stock(fake_db, material_inbound)
 
         self.assertEqual(len(fake_db.added), 1)
+
+    async def test_sync_inbound_detail_assignment_states_does_not_depend_on_runtime_schema_patch(self):
+        detail = types.SimpleNamespace(
+            id=101,
+            inbound_quantity=Decimal("5"),
+            qualified_quantity=None,
+            ownership_mode_snapshot="allocate_after_inbound",
+        )
+        fake_db = types.SimpleNamespace(
+            execute=AsyncMock(side_effect=[_ScalarRowsResult([detail]), None]),
+        )
+
+        with (
+            patch(
+                "module_admin.dao.inbound_allocation_dao.InboundAllocationDao.get_allocations_by_inbound_detail_ids",
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                "module_admin.dao.material_inbound_detail_dao.MaterialInboundDetailDao.edit_material_inbound_detail_dao",
+                AsyncMock(),
+            ),
+        ):
+            await MaterialInboundService.sync_inbound_detail_assignment_states(fake_db, [101])
 
 
 if __name__ == "__main__":

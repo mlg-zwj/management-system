@@ -37,7 +37,7 @@
       <el-table-column label="操作" align="center" width="260" fixed="right">
         <template #default="scope">
           <el-button link type="primary" @click="openDetail(scope.row)">详情/进度</el-button>
-          <el-button v-if="scope.row.supplierConfirmStatus !== 1" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
+          <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
           <el-button v-if="scope.row.supplierConfirmStatus !== 2" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
         </template>
       </el-table-column>
@@ -184,8 +184,11 @@ async function handleAccept(row) {
 }
 
 async function handleReject(row) {
-  const { value } = await ElMessageBox.prompt(`请输入拒绝 "${row.orderNo}" 的原因`, "拒绝接单", { inputType: "textarea" });
-  await rejectSupplierPurchaseOrder(row.id, { remark: value });
+  const { value } = await ElMessageBox.prompt(`请输入拒绝 "${row.orderNo}" 的原因`, "拒绝接单", {
+    inputType: "textarea",
+    inputValidator: (text) => Boolean(String(text || "").trim()) || "请填写拒单原因",
+  });
+  await rejectSupplierPurchaseOrder(row.id, { remark: String(value || "").trim() });
   ElMessage.success("已拒绝");
   getList();
 }

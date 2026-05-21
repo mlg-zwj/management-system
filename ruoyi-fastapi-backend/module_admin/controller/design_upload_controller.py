@@ -1,0 +1,120 @@
+from typing import Annotated
+
+from fastapi import File, Form, Request, Response, UploadFile
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from common.aspect.db_seesion import DBSessionDependency
+from common.aspect.interface_auth import UserInterfaceAuthDependency
+from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
+from common.router import APIRouterPro
+from common.vo import DynamicResponseModel
+from module_admin.entity.vo.design_upload_vo import (
+    DesignUploadChangeSubmitRequestModel,
+    DesignUploadConfirmImportRequestModel,
+    DesignUploadParseResultModel,
+    DesignUploadValidateRequestModel,
+)
+from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.service.design_change_submit_service import DesignChangeSubmitService
+from module_admin.service.design_upload_import_service import DesignUploadImportService
+from module_admin.service.design_upload_parse_service import DesignUploadParseService
+from module_admin.service.design_upload_validation_service import DesignUploadValidationService
+from utils.log_util import logger
+from utils.response_util import ResponseUtil
+
+design_upload_controller = APIRouterPro(
+    prefix="/design/upload",
+    order_num=21,
+    tags=["设计管理-设计上传"],
+    dependencies=[PreAuthDependency()],
+)
+
+
+@design_upload_controller.post(
+    "/parse",
+    summary="解析设计上传文件",
+    response_model=DynamicResponseModel[DesignUploadParseResultModel],
+    dependencies=[UserInterfaceAuthDependency("design:upload:parse")],
+)
+async def parse_design_upload_file(
+    request: Request,
+    file: Annotated[UploadFile, File(...)],
+    sheet_type: Annotated[str, Form(alias="sheetType")],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignUploadParseService.parse_upload_services(
+        query_db, file, sheet_type, current_user.user.user_id
+    )
+    logger.info("解析设计上传文件成功")
+    return ResponseUtil.success(data=result)
+
+
+@design_upload_controller.post(
+    "/ai-check",
+    summary="校验设计上传明细",
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency("design:upload:parse")],
+)
+async def validate_design_upload_card(request: Request, body: DesignUploadValidateRequestModel) -> Response:
+    result = DesignUploadValidationService.validate_preview_rows(body.preview_rows, body.mold_code, body.sheet_type)
+    logger.info("设计上传明细校验完成")
+    return ResponseUtil.success(data=result)
+
+
+@design_upload_controller.post(
+    "/confirm-import",
+    summary="确认导入设计上传结果",
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency("design:upload:import")],
+)
+async def confirm_design_upload_import(
+    request: Request,
+    body: DesignUploadConfirmImportRequestModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignUploadImportService.confirm_import_services(
+        query_db,
+        body.session_id,
+        body.mold_code,
+        body.sheet_type,
+        body.preview_rows,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+        body.design_order_type,
+        body.urgency_level,
+        body.import_mode,
+        body.has_existing_purchase_context,
+    )
+    logger.info("设计上传确认导入成功")
+    return ResponseUtil.success(data=result)
+
+
+@design_upload_controller.post(
+    "/change-submit",
+    summary="提交设计变更请购",
+    response_model=DynamicResponseModel,
+    dependencies=[UserInterfaceAuthDependency("design:upload:change")],
+)
+async def submit_design_upload_change(
+    request: Request,
+    body: DesignUploadChangeSubmitRequestModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignChangeSubmitService.submit_change_services(
+        query_db,
+        body.session_id,
+        body.mold_code,
+        body.sheet_type,
+        body.change_type,
+        body.change_sub_type,
+        body.reason,
+        body.urgency,
+        body.preview_rows,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info("设计上传变更提交成功")
+    return ResponseUtil.success(data=result)

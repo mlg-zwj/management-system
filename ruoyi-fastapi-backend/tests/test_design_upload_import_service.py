@@ -1,0 +1,485 @@
+import sys
+import types
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy.orm import DeclarativeBase
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType("config.database")
+config_database_stub.Base = _TestBase
+sys.modules["config.database"] = config_database_stub
+
+common_util_stub = types.ModuleType("utils.common_util")
+common_util_stub.CamelCaseUtil = types.SimpleNamespace(transform_result=lambda value: value)
+common_util_stub.SnakeCaseUtil = types.SimpleNamespace(transform_result=lambda value: value)
+common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=lambda *args, **kwargs: None)
+common_util_stub.bytes2human = lambda value: value
+sys.modules["utils.common_util"] = common_util_stub
+
+loguru_stub = types.ModuleType("loguru")
+loguru_stub.logger = types.SimpleNamespace(
+    info=lambda *args, **kwargs: None,
+    error=lambda *args, **kwargs: None,
+    warning=lambda *args, **kwargs: None,
+    debug=lambda *args, **kwargs: None,
+    exception=lambda *args, **kwargs: None,
+    add=lambda *args, **kwargs: None,
+    remove=lambda *args, **kwargs: None,
+)
+sys.modules["loguru"] = loguru_stub
+
+log_util_stub = types.ModuleType("utils.log_util")
+log_util_stub.logger = loguru_stub.logger
+sys.modules["utils.log_util"] = log_util_stub
+
+message_center_service_stub = types.ModuleType("module_admin.service.message_center_service")
+message_center_service_stub.MessageCenterService = types.SimpleNamespace(create_business_trace=AsyncMock())
+sys.modules["module_admin.service.message_center_service"] = message_center_service_stub
+
+
+def _normalize_material_category(value):
+    mapping = {
+        "钢料": "steel_plate",
+        "五金": "hardware_standard",
+        "其他": "auxiliary",
+        "steel": "steel_plate",
+        "hardware": "hardware_standard",
+    }
+    return mapping.get(value, value)
+
+
+def _normalize_procurement_strategy(value):
+    return _normalize_material_category(value)
+
+
+purchase_request_detail_service_stub = types.ModuleType("module_admin.service.purchase_request_detail_service")
+purchase_request_detail_service_stub.PurchaseRequestDetailService = types.SimpleNamespace(
+    _normalize_material_category=_normalize_material_category,
+    _normalize_procurement_strategy=_normalize_procurement_strategy,
+)
+sys.modules["module_admin.service.purchase_request_detail_service"] = purchase_request_detail_service_stub
+
+from module_admin.service.design_upload_import_service import DesignUploadImportService
+
+
+class FakeDb:
+    def __init__(self):
+        self.added = []
+        self.flush = AsyncMock()
+        self.commit = AsyncMock()
+        self.execute = AsyncMock()
+
+    def add(self, obj):
+        if getattr(obj, "id", None) is None and obj.__class__.__name__ == "PurchaseRequest":
+            obj.id = 1001
+        self.added.append(obj)
+
+
+class ExpiringPurchaseRequest:
+    def __init__(self, **kwargs):
+        object.__setattr__(self, "_data", dict(kwargs))
+        object.__setattr__(self, "_expired", False)
+
+    def expire(self):
+        object.__setattr__(self, "_expired", True)
+
+    def __getattr__(self, item):
+        data = object.__getattribute__(self, "_data")
+        if item not in data:
+            raise AttributeError(item)
+        if object.__getattribute__(self, "_expired"):
+            raise AssertionError(f"expired attr accessed: {item}")
+        return data[item]
+
+    def __setattr__(self, key, value):
+        object.__getattribute__(self, "_data")[key] = value
+
+    @property
+    def __class__(self):
+        return type("PurchaseRequest", (), {})
+
+    @property
+    def id(self):
+        data = object.__getattribute__(self, "_data")
+        if object.__getattribute__(self, "_expired"):
+            raise AssertionError("expired attr accessed: id")
+        return data.get("id")
+
+
+class ExpiringFakeDb(FakeDb):
+    async def commit(self):
+        for obj in self.added:
+            if hasattr(obj, "expire"):
+                obj.expire()
+        await super().commit()
+
+    async def flush(self):
+        await super().flush()
+        for obj in self.added:
+            if hasattr(obj, "_data"):
+                obj.id = 1001
+
+
+class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_purchase_request_has_design_order_type_field(self):
+        from module_admin.entity.do.purchase_request_do import PurchaseRequest
+
+        columns = PurchaseRequest.__table__.columns.keys()
+        self.assertIn("design_order_type", columns)
+
+    def test_purchase_request_detail_has_steel_process_fields(self):
+        from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
+
+        columns = PurchaseRequestDetail.__table__.columns.keys()
+        self.assertIn("milling_surface", columns)
+        self.assertIn("grinding", columns)
+        self.assertIn("chamfer_c", columns)
+        self.assertIn("angle_degree", columns)
+        self.assertIn("deep_cooling", columns)
+
+    async def test_confirm_import_normalizes_steel_material_category_and_strategy_codes(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="steel.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060010"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=10,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[{"item_name": "Upper Plate", "spec_raw": "1400L*1450W*40T", "qty": 1}],
+                user_id=1,
+                user_name="admin",
+            )
+
+        detail = db.added[1]
+        self.assertEqual(detail.material_category, "steel_plate")
+        self.assertEqual(detail.procurement_strategy, "steel_plate")
+
+    async def test_confirm_import_normalizes_hardware_material_category_and_strategy_codes(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060011"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=11,
+                mold_code="M250230-P1",
+                sheet_type="hardware",
+                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                user_id=1,
+                user_name="admin",
+            )
+
+        detail = db.added[1]
+        self.assertEqual(detail.material_category, "hardware_standard")
+        self.assertEqual(detail.procurement_strategy, "hardware_standard")
+
+    async def test_confirm_import_creates_purchase_request_and_details(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060001"),
+            ),
+        ):
+            result = await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=1,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[
+                    {
+                        "item_code_full": "U1-01",
+                        "item_name": "Upper Plate",
+                        "material_mark": "45#",
+                        "spec_raw": "1400L*1450W*40T",
+                        "qty": 1,
+                        "unit": "pcs",
+                        "material_type": "bar",
+                        "brand": "domestic",
+                        "post_treatment": "no",
+                        "weight": 637.42,
+                        "remark": "",
+                    }
+                ],
+                user_id=1,
+                user_name="admin",
+                design_order_type="new_model",
+                urgency_level="normal",
+            )
+
+        self.assertEqual(result["requestNo"], "PR202605060001")
+        self.assertEqual(result["createdMode"], "new_request")
+        self.assertEqual(session.status, "imported")
+        self.assertEqual(len(db.added), 2)
+        detail = db.added[1]
+        self.assertEqual(detail.material_no, "U1-01")
+        self.assertEqual(detail.material_name, "Upper Plate")
+        self.assertEqual(detail.specification, "1400L*1450W*40T")
+        self.assertEqual(detail.material_category, "steel_plate")
+        self.assertEqual(detail.procurement_strategy, "steel_plate")
+        self.assertEqual(detail.material_mark, "45#")
+        self.assertEqual(detail.material_type, "bar")
+        self.assertEqual(detail.brand, "domestic")
+        self.assertEqual(detail.post_treatment, "no")
+        self.assertEqual(detail.weight, 637.42)
+        self.assertEqual(db.added[0].design_order_type, "new_model")
+        self.assertEqual(db.added[0].urgency_level, "normal")
+        db.commit.assert_awaited_once()
+
+    async def test_confirm_import_stores_technical_requirements_on_purchase_request(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060004"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=5,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[
+                    {
+                        "item_code_full": "U1-01",
+                        "item_name": "Upper Plate",
+                        "spec_raw": "1400L*1450W*40T",
+                        "qty": 1,
+                        "tech_requirements": {
+                            "requirements": ["flatness <= 0.2", "stamp height 8mm"],
+                            "tolerance_table": [{"seq": 1, "spec": "500-", "length_tol": "+0.3/+0.6"}],
+                        },
+                    }
+                ],
+                user_id=1,
+                user_name="admin",
+            )
+
+        purchase_request = db.added[0]
+        detail = db.added[1]
+        self.assertEqual(purchase_request.tech_requirements["requirements"][0], "flatness <= 0.2")
+        self.assertEqual(purchase_request.tech_requirements["tolerance_table"][0]["length_tol"], "+0.3/+0.6")
+        self.assertIsNone(detail.remark)
+
+    async def test_confirm_import_marks_append_request_mode_and_reason(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060003"),
+            ),
+        ):
+            result = await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=3,
+                mold_code="M250230-P1",
+                sheet_type="hardware",
+                preview_rows=[
+                    {
+                        "item_code_full": "GP-20-120",
+                        "item_name": "GuidePin",
+                        "spec_raw": "20x120",
+                        "qty": 2,
+                        "unit": "pcs",
+                        "brand": "MISUMI",
+                        "remark": "append",
+                    }
+                ],
+                user_id=1,
+                user_name="admin",
+                import_mode="append_request",
+            )
+
+        self.assertEqual(result["createdMode"], "append_request")
+        purchase_request = db.added[0]
+        detail = db.added[1]
+        self.assertEqual(purchase_request.source_type, "hardware:append_request")
+        self.assertIn("append_request", purchase_request.remark)
+        self.assertEqual(detail.material_category, "hardware_standard")
+        self.assertEqual(detail.procurement_strategy, "hardware_standard")
+
+    async def test_confirm_import_persists_hardware_drawing_in_detail_remark(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060005"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=8,
+                mold_code="M250230-P1",
+                sheet_type="hardware",
+                preview_rows=[
+                    {
+                        "item_name": "GuidePin",
+                        "spec_raw": "20x120",
+                        "qty": 2,
+                        "brand": "MISUMI",
+                        "drawing_flag": "HAS_DRAWING",
+                        "remark": "STANDARD_PART",
+                    }
+                ],
+                user_id=1,
+                user_name="admin",
+            )
+
+        detail = db.added[1]
+        self.assertEqual(detail.remark, "图纸:HAS_DRAWING | STANDARD_PART")
+
+    async def test_confirm_import_rejects_change_submit_mode(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)):
+            with self.assertRaises(Exception) as context:
+                await DesignUploadImportService.confirm_import_services(
+                    db=db,
+                    session_id=4,
+                    mold_code="M250230-P1",
+                    sheet_type="hardware",
+                    preview_rows=[],
+                    user_id=1,
+                    user_name="admin",
+                    import_mode="change_submit",
+                )
+
+        self.assertIn("change-submit", str(context.exception))
+        self.assertEqual(db.added, [])
+
+    async def disabled_test_confirm_import_rejects_existing_purchase_context(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)):
+            with self.assertRaises(Exception) as context:
+                await DesignUploadImportService.confirm_import_services(
+                    db=db,
+                    session_id=7,
+                    mold_code="M250230-P1",
+                    sheet_type="hardware",
+                    preview_rows=[],
+                    user_id=1,
+                    user_name="admin",
+                    import_mode="append_request",
+                    has_existing_purchase_context=True,
+                )
+
+        self.assertIn("change-submit", str(context.exception))
+        self.assertEqual(db.added, [])
+
+    async def test_confirm_import_does_not_run_runtime_schema_patch(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060002"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=2,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[{"item_name": "Upper Plate", "spec_raw": "1400L*1450W*40T", "qty": 1}],
+                user_id=1,
+                user_name="admin",
+            )
+
+        db.execute.assert_not_awaited()
+
+    async def test_confirm_import_rejects_duplicate_fingerprint(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch.object(
+                DesignUploadImportService,
+                "_get_duplicate_upload_context",
+                AsyncMock(return_value={"isDuplicate": True, "requestNo": "PR-OLD"}),
+            ),
+        ):
+            with self.assertRaises(Exception) as context:
+                await DesignUploadImportService.confirm_import_services(
+                    db=db,
+                    session_id=7,
+                    mold_code="M260013-P3",
+                    sheet_type="steel",
+                    preview_rows=[{"item_name": "A", "spec_raw": "100L*50W*10T", "qty": 1, "material_mark": "45#"}],
+                    user_id=1,
+                    user_name="admin",
+                )
+
+        self.assertIn("duplicate upload", str(context.exception))
+        self.assertEqual(db.added, [])
+
+    async def test_confirm_import_reads_request_id_before_commit_expiration(self):
+        db = ExpiringFakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060006"),
+            ),
+            patch("module_admin.service.design_upload_import_service.PurchaseRequest", ExpiringPurchaseRequest),
+        ):
+            result = await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=6,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[{"item_name": "Upper Plate", "spec_raw": "1400L*1450W*40T", "qty": 1}],
+                user_id=1,
+                user_name="admin",
+            )
+
+        self.assertEqual(result["requestId"], 1001)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,6 +14,9 @@
         <el-form-item label="发货单号" prop="deliveryNo">
           <el-input v-model="queryParams.deliveryNo" placeholder="请输入发货单号" clearable style="width: 220px" @keyup.enter="handleQuery" />
         </el-form-item>
+        <el-form-item label="采购订单" prop="purchaseOrderNo">
+          <el-input v-model="queryParams.purchaseOrderNo" placeholder="请输入采购订单号" clearable style="width: 220px" @keyup.enter="handleQuery" />
+        </el-form-item>
         <el-form-item label="供应商" prop="partnerId">
           <el-select v-model="queryParams.partnerId" placeholder="请选择供应商" clearable filterable style="width: 220px">
             <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
@@ -134,7 +137,7 @@
           <el-table :data="form.confirmDetails" border class="detail-table" max-height="520">
             <el-table-column prop="purchaseOrderNo" label="采购单号" min-width="170" show-overflow-tooltip />
             <el-table-column prop="moldNo" label="模具号" min-width="120" show-overflow-tooltip />
-            <el-table-column prop="partNo" label="零件号" min-width="120" show-overflow-tooltip />
+            <el-table-column prop="materialNo" label="零件号" min-width="120" show-overflow-tooltip />
             <el-table-column prop="materialName" label="物料" min-width="160" show-overflow-tooltip />
             <el-table-column prop="deliveryQty" label="发货数量" width="100" />
             <el-table-column prop="arrivalConfirmedQty" label="累计到货" width="100" />
@@ -205,6 +208,8 @@ const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
   deliveryNo: undefined,
+  purchaseOrderId: undefined,
+  purchaseOrderNo: undefined,
   partnerId: undefined,
   arrivalStatus: undefined,
 });
@@ -256,6 +261,7 @@ function normalizeDetail(source = {}) {
     arrivalStatusLabel: source.arrivalStatusLabel ?? source.arrival_status_label ?? "待到货确认",
     exceptionCount: Number(source.exceptionCount ?? source.exception_count ?? 0),
     details: (source.details || []).map(item => ({
+      deliveryId: Number(source.id || 0),
       deliveryDetailId: Number(item.id || 0),
       purchaseOrderNo: item.purchaseOrderNo ?? item.purchase_order_no ?? "",
       moldNo: item.moldNo ?? item.mold_no ?? "",
@@ -313,6 +319,8 @@ function handleQuery() {
 
 function resetQuery() {
   proxy.resetForm("queryRef");
+  queryParams.value.purchaseOrderId = undefined;
+  queryParams.value.purchaseOrderNo = undefined;
   handleQuery();
 }
 
@@ -374,12 +382,17 @@ async function submitArrival() {
   }
 }
 
-function openInbound(row) {
+function openInbound(row = {}) {
+  const deliveryId = row.deliveryId ?? row.id ?? activeRow.value?.id;
+  if (!deliveryId) {
+    ElMessage.warning("缺少发货单ID，无法进入入库");
+    return;
+  }
   router.push({
-    path: "/warehouse/inbound/index",
+    path: "/warehouse/inbound",
     query: {
       supplierEntry: "1",
-      deliveryId: String(row.id),
+      deliveryId: String(deliveryId),
       t: String(Date.now()),
     },
   });
@@ -399,8 +412,18 @@ function applyWorkbenchFocus() {
   ElMessage.info("当前从采购工作台进入，请优先确认在途发货单的到货情况。");
 }
 
+function applyOrderFocus() {
+  if (route.query.orderId && !queryParams.value.purchaseOrderId) {
+    queryParams.value.purchaseOrderId = Number(route.query.orderId);
+  }
+  if (route.query.orderNo && !queryParams.value.purchaseOrderNo) {
+    queryParams.value.purchaseOrderNo = String(route.query.orderNo);
+  }
+}
+
 onMounted(async () => {
   await getPartnerOptions();
+  applyOrderFocus();
   applyWorkbenchFocus();
   await getList();
   const deliveryId = Number(route.query.deliveryId);

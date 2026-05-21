@@ -10,6 +10,7 @@ from module_admin.entity.vo.workflow_vo import (
     ApprovalRecordModel, TodoTaskModel, TodoTaskPageQueryModel, StartProcessModel, ApproveModel
 )
 from module_admin.dao.workflow_dao import WorkflowDao
+from module_admin.service.purchase_approval_hook_service import PurchaseApprovalHookService
 from utils.common_util import CamelCaseUtil
 
 
@@ -120,7 +121,8 @@ class WorkflowService:
         db: AsyncSession,
         start_data: StartProcessModel,
         user_id: int,
-        user_name: str
+        user_name: str,
+        is_admin: bool = False
     ) -> ProcessInstance:
         existing = await WorkflowDao.get_process_instance_by_business(
             db, start_data.business_type, start_data.business_id
@@ -184,7 +186,7 @@ class WorkflowService:
                 assignee_ids.extend([u.user_id for u in users])
         for assignee_id in set(assignee_ids):
             from module_admin.dao.user_dao import UserDao
-            user = await UserDao.get_user_by_id(db, assignee_id)
+            user = await UserDao.get_user_basic_by_id(db, assignee_id)
             if user:
                 task = TodoTask(
                     instance_id=instance.id,
@@ -206,14 +208,15 @@ class WorkflowService:
         db: AsyncSession,
         approve_data: ApproveModel,
         user_id: int,
-        user_name: str
+        user_name: str,
+        is_admin: bool = False
     ):
         task = await WorkflowDao.get_todo_task_by_id(db, approve_data.task_id)
         if not task:
             raise ValueError('待办任务不存在')
         if task.status != 'pending':
             raise ValueError('该任务已处理')
-        if task.assignee_id != user_id:
+        if task.assignee_id != user_id and not is_admin:
             raise ValueError('无权处理该任务')
         instance = await WorkflowDao.get_process_instance_by_id(db, task.instance_id)
         if not instance or instance.status != 'pending':
@@ -260,6 +263,16 @@ class WorkflowService:
                 instance.current_node_name = next_node.node_name
                 await WorkflowDao.update_process_instance(db, instance)
                 await WorkflowDao.cancel_todo_tasks_by_instance(db, instance.id)
+                if instance.business_type == 'purchase_request':
+                    records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
+                    last_record = records[-1] if records else None
+                    await PurchaseApprovalHookService.on_approved(
+                        db,
+                        instance.business_id,
+                        last_record.comment if last_record else None,
+                        task.assignee_id,
+                        task.assignee_name,
+                    )
             else:
                 instance.current_node_id = next_node.id
                 instance.current_node_name = next_node.node_name
@@ -269,6 +282,16 @@ class WorkflowService:
             instance.status = 'approved'
             instance.end_time = datetime.now()
             await WorkflowDao.update_process_instance(db, instance)
+            if instance.business_type == 'purchase_request':
+                records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
+                last_record = records[-1] if records else None
+                await PurchaseApprovalHookService.on_approved(
+                    db,
+                    instance.business_id,
+                    last_record.comment if last_record else None,
+                    task.assignee_id,
+                    task.assignee_name,
+                )
 
     @classmethod
     async def _handle_reject(cls, db: AsyncSession, instance: ProcessInstance):
@@ -276,6 +299,16 @@ class WorkflowService:
         instance.end_time = datetime.now()
         await WorkflowDao.update_process_instance(db, instance)
         await WorkflowDao.cancel_todo_tasks_by_instance(db, instance.id)
+        if instance.business_type == 'purchase_request':
+            records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
+            last_record = records[-1] if records else None
+            await PurchaseApprovalHookService.on_rejected(
+                db,
+                instance.business_id,
+                last_record.comment if last_record else None,
+                last_record.approver_id if last_record else 0,
+                last_record.approver_name if last_record else '',
+            )
 
     @classmethod
     async def _handle_transfer(
@@ -287,7 +320,7 @@ class WorkflowService:
         user_id: int
     ):
         from module_admin.dao.user_dao import UserDao
-        user = await UserDao.get_user_by_id(db, transfer_to)
+        user = await UserDao.get_user_basic_by_id(db, transfer_to)
         if not user:
             raise ValueError('目标用户不存在')
         new_task = TodoTask(

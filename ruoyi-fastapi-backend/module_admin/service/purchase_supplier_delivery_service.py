@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -9,6 +9,7 @@ from module_admin.dao.part_dao import PartDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.service.purchase_reject_transfer_service import PurchaseRejectTransferService
 from module_admin.dao.purchase_supplier_arrival_confirm_dao import PurchaseSupplierArrivalConfirmDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
     PurchaseSupplierDeliveryDao,
@@ -94,112 +95,6 @@ class PurchaseSupplierDeliveryService:
         if len(normalized_order_nos) == 1:
             return normalized_order_nos[0]
         return f'{normalized_order_nos[0]} 等{len(normalized_order_nos)}单'
-
-    @classmethod
-    async def _ensure_third_version_schema(cls, db: AsyncSession) -> None:
-        await PurchaseSupplierArrivalConfirmDao.ensure_schema(db)
-        await db.execute(
-            text(
-                """
-                ALTER TABLE purchase_supplier_delivery
-                ADD COLUMN IF NOT EXISTS return_qty NUMERIC(10, 3) DEFAULT 0
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                UPDATE purchase_supplier_delivery
-                SET return_qty = 0
-                WHERE return_qty IS NULL
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                ALTER TABLE purchase_supplier_delivery_detail
-                ADD COLUMN IF NOT EXISTS return_qty NUMERIC(10, 3) DEFAULT 0
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                UPDATE purchase_supplier_delivery_detail
-                SET return_qty = 0
-                WHERE return_qty IS NULL
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS purchase_supplier_delivery_exception (
-                    id BIGSERIAL PRIMARY KEY,
-                    delivery_id BIGINT NOT NULL,
-                    delivery_detail_id BIGINT NOT NULL,
-                    purchase_order_id BIGINT,
-                    purchase_order_no VARCHAR(50),
-                    purchase_order_detail_id BIGINT,
-                    partner_id BIGINT,
-                    partner_name VARCHAR(200),
-                    material_id BIGINT,
-                    material_no VARCHAR(50),
-                    material_name VARCHAR(200),
-                    exception_qty NUMERIC(10, 3) DEFAULT 0,
-                    exception_type VARCHAR(50),
-                    remark VARCHAR(500),
-                    process_status VARCHAR(30) DEFAULT 'created',
-                    process_remark VARCHAR(500),
-                    created_by BIGINT,
-                    created_at TIMESTAMP DEFAULT now(),
-                    updated_by BIGINT,
-                    updated_at TIMESTAMP
-                )
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                ALTER TABLE purchase_supplier_delivery_exception
-                ADD COLUMN IF NOT EXISTS process_remark VARCHAR(500)
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                ALTER TABLE purchase_supplier_delivery_exception
-                ADD COLUMN IF NOT EXISTS updated_by BIGINT
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                ALTER TABLE purchase_supplier_delivery_exception
-                ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE INDEX IF NOT EXISTS idx_purchase_supplier_delivery_exception_delivery_id
-                ON purchase_supplier_delivery_exception (delivery_id)
-                """
-            )
-        )
-        await db.execute(
-            text(
-                """
-                CREATE INDEX IF NOT EXISTS idx_purchase_supplier_delivery_exception_detail_id
-                ON purchase_supplier_delivery_exception (delivery_detail_id)
-                """
-            )
-        )
 
     @classmethod
     async def _get_delivery_tracking_map(
@@ -340,8 +235,10 @@ class PurchaseSupplierDeliveryService:
                 select(
                     PurchaseSupplierDeliveryDetail.delivery_id.label('owner_id'),
                     PurchaseSupplierDeliveryDetail.mold_no.label('detail_mold_no'),
+                    PurchaseSupplierDeliveryDetail.material_no.label('detail_material_no'),
                     PurchaseSupplierDeliveryDetail.part_no.label('detail_part_no'),
                     PurchaseOrderDetail.mold_no.label('order_mold_no'),
+                    PurchaseOrderDetail.material_no.label('order_material_no'),
                     PurchaseOrderDetail.part_id.label('part_id'),
                 )
                 .select_from(PurchaseSupplierDeliveryDetail)
@@ -366,8 +263,12 @@ class PurchaseSupplierDeliveryService:
             owner_id = row.get('owner_id')
             if owner_id is None:
                 continue
-            delivery_display = display_by_delivery_id.setdefault(int(owner_id), {'mold_values': [], 'part_values': []})
+            delivery_display = display_by_delivery_id.setdefault(
+                int(owner_id),
+                {'mold_values': [], 'material_values': [], 'part_values': []},
+            )
             delivery_display['mold_values'].append(row.get('detail_mold_no') or row.get('order_mold_no'))
+            delivery_display['material_values'].append(row.get('detail_material_no') or row.get('order_material_no'))
             delivery_display['part_values'].append(
                 row.get('detail_part_no')
                 or (part_no_map.get(int(row.get('part_id'))) if row.get('part_id') is not None else None)
@@ -375,6 +276,7 @@ class PurchaseSupplierDeliveryService:
         return {
             delivery_id: {
                 'mold_no': cls._merge_display_values(display.get('mold_values', [])),
+                'material_no': cls._merge_display_values(display.get('material_values', [])),
                 'part_no': cls._merge_display_values(display.get('part_values', [])),
             }
             for delivery_id, display in display_by_delivery_id.items()
@@ -548,7 +450,6 @@ class PurchaseSupplierDeliveryService:
         db: AsyncSession,
         order_detail_ids: set[int] | list[int],
     ) -> dict[int, dict[str, float]]:
-        await cls._ensure_third_version_schema(db)
         normalized_order_detail_ids = sorted({int(item) for item in order_detail_ids if item is not None})
         if not normalized_order_detail_ids:
             return {}
@@ -624,7 +525,6 @@ class PurchaseSupplierDeliveryService:
         partner_id: int,
         query: SupplierDeliveryAvailableDetailQueryModel,
     ) -> list[dict]:
-        await cls._ensure_third_version_schema(db)
         from module_admin.service.purchase_order_service import PurchaseOrderService
 
         limit = cls._normalize_limit(query.limit, 500, 2000)
@@ -737,6 +637,9 @@ class PurchaseSupplierDeliveryService:
         user_name: str | None,
     ) -> None:
         await cls._get_order_for_partner(db, order_id, partner_id)
+        reject_reason = cls._clean_text(confirm_info.remark)
+        if not reject_reason:
+            raise ValueError('拒单必须填写原因')
         await PurchaseOrderDao.edit_purchase_order_dao(
             db,
             {
@@ -745,10 +648,17 @@ class PurchaseSupplierDeliveryService:
                 'supplier_confirm_time': datetime.now(),
                 'supplier_confirm_user_id': user_id,
                 'supplier_confirm_user_name': user_name,
-                'supplier_confirm_remark': confirm_info.remark,
+                'supplier_confirm_remark': reject_reason,
                 'updated_at': datetime.now(),
                 'updated_by': user_id,
             },
+        )
+        await PurchaseRejectTransferService.create_task_from_rejected_order(
+            db,
+            order_id=order_id,
+            reject_reason=reject_reason,
+            operator_id=user_id,
+            operator_name=user_name,
         )
         await db.commit()
 
@@ -861,7 +771,6 @@ class PurchaseSupplierDeliveryService:
         partner_id: int,
         user_id: int | None,
     ) -> PurchaseSupplierDelivery:
-        await cls._ensure_third_version_schema(db)
         detail_list = delivery.detail_list or []
         if not detail_list:
             raise ValueError('发货单至少需要一条明细')
@@ -930,7 +839,6 @@ class PurchaseSupplierDeliveryService:
         query_object: PurchaseSupplierDeliveryPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[PurchaseSupplierDeliveryModel]:
-        await cls._ensure_third_version_schema(db)
         result = await PurchaseSupplierDeliveryDao.get_list(db, query_object, is_page)
         rows = result.rows if is_page else result
         delivery_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
@@ -955,13 +863,14 @@ class PurchaseSupplierDeliveryService:
             display = delivery_display_map.get(int(delivery_id), {})
             if display.get('mold_no'):
                 row['moldNo'] = display.get('mold_no')
+            if display.get('material_no'):
+                row['materialNo'] = display.get('material_no')
             if display.get('part_no'):
                 row['partNo'] = display.get('part_no')
         return result
 
     @classmethod
     async def get_delivery_detail_services(cls, db: AsyncSession, delivery_id: int) -> PurchaseSupplierDelivery | None:
-        await cls._ensure_third_version_schema(db)
         await cls.sync_delivery_tracking(db, {delivery_id})
         delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
         if delivery:
@@ -975,6 +884,7 @@ class PurchaseSupplierDeliveryService:
             delivery_display_map = await cls._get_delivery_display_map(db, [delivery_id])
             display = delivery_display_map.get(int(delivery_id), {})
             delivery.mold_no = display.get('mold_no')
+            delivery.material_no = display.get('material_no')
             delivery.part_no = display.get('part_no')
         return delivery
 
@@ -985,7 +895,6 @@ class PurchaseSupplierDeliveryService:
         query_object: PurchaseSupplierDeliveryExceptionPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[dict]:
-        await cls._ensure_third_version_schema(db)
         return await PurchaseSupplierDeliveryExceptionDao.get_list(db, query_object, is_page)
 
     @classmethod
@@ -996,7 +905,6 @@ class PurchaseSupplierDeliveryService:
         payload: PurchaseSupplierDeliveryExceptionActionModel,
         user_id: int | None,
     ) -> None:
-        await cls._ensure_third_version_schema(db)
         exception_row = await PurchaseSupplierDeliveryExceptionDao.get_by_id(db, exception_id)
         if not exception_row:
             raise ValueError('发货异常记录不存在')
@@ -1026,7 +934,6 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def cancel_delivery_services(cls, db: AsyncSession, delivery_id: int, partner_id: int | None, user_id: int | None) -> None:
-        await cls._ensure_third_version_schema(db)
         await cls.sync_delivery_tracking(db, {delivery_id})
         delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
         if not delivery:
@@ -1048,7 +955,6 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def delete_delivery_services(cls, db: AsyncSession, delete_delivery: DeletePurchaseSupplierDeliveryModel) -> None:
-        await cls._ensure_third_version_schema(db)
         delivery_ids = [int(item) for item in delete_delivery.ids.split(',') if item]
         if delivery_ids:
             await cls.sync_delivery_tracking(db, set(delivery_ids))
@@ -1069,7 +975,6 @@ class PurchaseSupplierDeliveryService:
         delivery_id: int,
         partner_id: int,
     ) -> None:
-        await cls._ensure_third_version_schema(db)
         await cls.sync_delivery_tracking(db, {delivery_id})
         delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
         if not delivery:
@@ -1107,7 +1012,6 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def sync_delivery_tracking(cls, db: AsyncSession, delivery_ids: set[int]) -> None:
-        await cls._ensure_third_version_schema(db)
         for delivery_id in {int(item) for item in delivery_ids if item is not None}:
             delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
             if not delivery:

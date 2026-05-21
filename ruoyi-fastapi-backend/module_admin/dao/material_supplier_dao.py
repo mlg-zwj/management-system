@@ -20,7 +20,6 @@ class MaterialSupplierDao:
 
     @classmethod
     async def get_by_id(cls, db: AsyncSession, material_supplier_id: int) -> MaterialSupplier | None:
-        await cls.ensure_schema(db)
         result = (
             await db.execute(
                 select(MaterialSupplier).where(
@@ -33,7 +32,6 @@ class MaterialSupplierDao:
 
     @classmethod
     async def get_active_by_material_id(cls, db: AsyncSession, material_id: int) -> list[MaterialSupplier]:
-        await cls.ensure_schema(db)
         result = await db.execute(
             select(MaterialSupplier)
             .where(
@@ -48,7 +46,6 @@ class MaterialSupplierDao:
 
     @classmethod
     async def get_active_by_requirement_id(cls, db: AsyncSession, requirement_id: int) -> list[MaterialSupplier]:
-        await cls.ensure_schema(db)
         result = await db.execute(
             select(MaterialSupplier)
             .where(
@@ -62,7 +59,6 @@ class MaterialSupplierDao:
 
     @classmethod
     async def get_active_by_material_ids(cls, db: AsyncSession, material_ids: list[int]) -> list[MaterialSupplier]:
-        await cls.ensure_schema(db)
         if not material_ids:
             return []
         result = await db.execute(
@@ -92,7 +88,6 @@ class MaterialSupplierDao:
         material_requirement_id: int | None = None,
         exclude_id: int | None = None
     ) -> MaterialSupplier | None:
-        await cls.ensure_schema(db)
         query = select(MaterialSupplier).where(MaterialSupplier.supplier_id == supplier_id, func.coalesce(MaterialSupplier.is_deleted, 0) == 0)
         if material_requirement_id is not None:
             query = query.where(MaterialSupplier.material_requirement_id == material_requirement_id)
@@ -109,7 +104,6 @@ class MaterialSupplierDao:
     async def get_list(
         cls, db: AsyncSession, query_object: MaterialSupplierPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
-        await cls.ensure_schema(db)
         query = (
             select(MaterialSupplier)
             .where(
@@ -129,7 +123,6 @@ class MaterialSupplierDao:
 
     @classmethod
     async def add(cls, db: AsyncSession, model: MaterialSupplierModel) -> MaterialSupplier:
-        await cls.ensure_schema(db)
         db_obj = MaterialSupplier(
             **model.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
         )
@@ -139,17 +132,14 @@ class MaterialSupplierDao:
 
     @classmethod
     async def edit(cls, db: AsyncSession, data: dict) -> None:
-        await cls.ensure_schema(db)
         await db.execute(update(MaterialSupplier).where(MaterialSupplier.id == data.get('id')).values(**data))
 
     @classmethod
     async def delete(cls, db: AsyncSession, ids: list[int]) -> None:
-        await cls.ensure_schema(db)
         await db.execute(update(MaterialSupplier).where(MaterialSupplier.id.in_(ids)).values(is_deleted=1))
 
     @classmethod
     async def hard_delete_by_material_ids(cls, db: AsyncSession, material_ids: list[int]) -> None:
-        await cls.ensure_schema(db)
         if not material_ids:
             return
         await db.execute(delete(MaterialSupplier).where(MaterialSupplier.material_id.in_(material_ids)))
@@ -158,7 +148,6 @@ class MaterialSupplierDao:
     async def clear_default_by_material_id(
         cls, db: AsyncSession, material_id: int, exclude_id: int | None = None
     ) -> None:
-        await cls.ensure_schema(db)
         query = update(MaterialSupplier).where(
             MaterialSupplier.material_id == material_id,
             func.coalesce(MaterialSupplier.material_requirement_id, 0) == 0,
@@ -172,7 +161,6 @@ class MaterialSupplierDao:
     async def clear_default_by_requirement_id(
         cls, db: AsyncSession, requirement_id: int, exclude_id: int | None = None
     ) -> None:
-        await cls.ensure_schema(db)
         query = update(MaterialSupplier).where(
             MaterialSupplier.material_requirement_id == requirement_id,
             func.coalesce(MaterialSupplier.is_deleted, 0) == 0,

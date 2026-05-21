@@ -73,6 +73,35 @@ class UserDao:
         return query_user_info
 
     @classmethod
+    async def get_user_list_by_role_id(cls, db: AsyncSession, role_id: int) -> Sequence[SysUser]:
+        """
+        鏍规嵁瑙掕壊ID鑾峰彇鍚敤涓殑鐢ㄦ埛鍒楄〃
+
+        :param db: orm瀵硅薄
+        :param role_id: 瑙掕壊ID
+        :return: 鐢ㄦ埛鍒楄〃
+        """
+        query_user_info = (
+            (
+                await db.execute(
+                    select(SysUser)
+                    .join(SysUserRole, SysUserRole.user_id == SysUser.user_id)
+                    .where(
+                        SysUserRole.role_id == role_id,
+                        SysUser.status == '0',
+                        SysUser.del_flag == '0',
+                    )
+                    .order_by(SysUser.user_id)
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        return query_user_info
+
+    @classmethod
     async def get_user_by_dept_and_display_name(
         cls, db: AsyncSession, dept_id: int, display_name: str
     ) -> SysUser | None:

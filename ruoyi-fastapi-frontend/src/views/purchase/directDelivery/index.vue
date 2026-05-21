@@ -117,6 +117,7 @@
 <script setup name="PurchaseDirectDelivery">
 import { getCurrentInstance, onMounted, reactive, ref, toRefs } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useRoute } from "vue-router";
 import { parseTime } from "@/utils/ruoyi";
 import { getPurchaseOrderDetailList, listPurchaseOrder } from "@/api/purchase/order";
 import {
@@ -129,6 +130,7 @@ import {
 } from "@/api/purchase/directDelivery";
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 
 const deliveryList = ref([]);
 const orderOptions = ref([]);
@@ -144,7 +146,7 @@ const currentConfirmType = ref("");
 const currentDelivery = ref(null);
 
 const data = reactive({
-  queryParams: { pageNum: 1, pageSize: 10, deliveryNo: undefined, status: undefined },
+  queryParams: { pageNum: 1, pageSize: 10, deliveryNo: undefined, purchaseOrderId: undefined, status: undefined },
   form: {},
   confirmForm: {},
   rules: {
@@ -299,11 +301,19 @@ function handleQuery() {
 
 function resetQuery() {
   proxy.resetForm("queryRef");
+  queryParams.value.purchaseOrderId = undefined;
   handleQuery();
+}
+
+function applyOrderFocus() {
+  if (route.query.orderId && !queryParams.value.purchaseOrderId) {
+    queryParams.value.purchaseOrderId = Number(route.query.orderId);
+  }
 }
 
 onMounted(async () => {
   await getOrderOptions();
+  applyOrderFocus();
   getList();
 });
 </script>

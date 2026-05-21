@@ -1,10 +1,10 @@
 ﻿<template>
   <div class="app-container">
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch">
-      <el-form-item label="申请单号" prop="requestNo">
+      <el-form-item label="主单编号" prop="requestNo">
         <el-input
           v-model="queryParams.requestNo"
-          placeholder="请输入申请单号"
+          placeholder="请输入主单编号"
           clearable
           style="width: 200px"
           @keyup.enter="handleQuery"
@@ -14,7 +14,7 @@
         <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 150px">
           <el-option label="待审批" :value="0" />
           <el-option label="已审批" :value="1" />
-          <el-option label="已下单" :value="2" />
+          <el-option label="采购中" :value="2" />
           <el-option label="已完成" :value="3" />
           <el-option label="已取消" :value="4" />
         </el-select>
@@ -27,7 +27,7 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:request:add']">新增</el-button>
+        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:request:add']">新增主单</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['purchase:request:edit']">修改</el-button>
@@ -36,7 +36,7 @@
         <el-button type="danger" plain icon="Delete" :disabled="deleteDisabled" @click="handleDelete()" v-hasPermi="['purchase:request:remove']">删除</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="success" plain icon="Check" :disabled="single" @click="handleApprove()" v-hasPermi="['purchase:request:approve']">审批</el-button>
+        <el-button type="success" plain icon="Check" :disabled="single" @click="handleApprove()" v-hasPermi="['purchase:request:approve']">去采购审批</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="info" plain icon="Close" :disabled="single" @click="handleCancel()" v-hasPermi="['purchase:request:cancel']">取消</el-button>
@@ -52,8 +52,8 @@
 
     <el-table v-loading="loading" :data="requestList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="申请单号" align="center" prop="requestNo" width="160" />
-      <el-table-column label="申请标题" align="center" prop="title" min-width="180" :show-overflow-tooltip="true" />
+      <el-table-column label="主单编号" align="center" prop="requestNo" width="160" />
+      <el-table-column label="主单标题" align="center" prop="title" min-width="180" :show-overflow-tooltip="true" />
       <el-table-column label="关联模具" align="center" prop="moldNo" width="130" />
       <el-table-column label="物料种类" align="center" prop="materialCategorySummary" width="100">
         <template #default="scope">
@@ -75,13 +75,11 @@
           <span>{{ parseTime(scope.row.expectedDate, '{y}-{m}-{d}') }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" align="center" prop="status" width="90">
+      <el-table-column label="状态" align="center" prop="currentStatusLabel" width="110">
         <template #default="scope">
-          <el-tag v-if="scope.row.status === 0" type="warning">待审批</el-tag>
-          <el-tag v-else-if="scope.row.status === 1" type="primary">已审批</el-tag>
-          <el-tag v-else-if="scope.row.status === 2" type="info">已下单</el-tag>
-          <el-tag v-else-if="scope.row.status === 3" type="success">已完成</el-tag>
-          <el-tag v-else type="danger">已取消</el-tag>
+          <el-tag :type="requestStatusTagType(scope.row)">
+            {{ scope.row.currentStatusLabel || scope.row.currentStageLabel || "-" }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="创建时间" align="center" prop="createdAt" width="180">
@@ -91,22 +89,22 @@
       </el-table-column>
       <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
         <template #default="scope">
-          <el-tooltip content="修改" placement="top" v-if="scope.row.status === 0">
+          <el-tooltip content="修改" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING">
             <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
           <el-tooltip content="删除" placement="top" v-if="canDeleteRequest(scope.row)">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:request:remove']"></el-button>
           </el-tooltip>
-          <el-tooltip content="审批" placement="top" v-if="scope.row.status === 0">
+          <el-tooltip content="去采购审批" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING">
             <el-button link type="success" icon="Check" @click="handleApprove(scope.row)" v-hasPermi="['purchase:request:approve']"></el-button>
           </el-tooltip>
-          <el-tooltip content="取消" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1">
+          <el-tooltip content="取消" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING || scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED">
             <el-button link type="info" icon="Close" @click="handleCancel(scope.row)" v-hasPermi="['purchase:request:cancel']"></el-button>
           </el-tooltip>
-          <el-tooltip content="进入拆单分组" placement="top" v-if="scope.row.status === 1 || scope.row.status === 2">
+          <el-tooltip content="进入拆单分组" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED || scope.row.status === PURCHASE_REQUEST_STATUS.PURCHASING">
             <el-button link type="warning" icon="Connection" @click="handleOpenSplitWorkbench(scope.row)" v-hasPermi="['purchase:workbench:list']"></el-button>
           </el-tooltip>
-          <el-tooltip :content="getRequestNextActionLabel(scope.row)" placement="top" v-if="scope.row.status === 0 || scope.row.status === 1 || scope.row.status === 2">
+          <el-tooltip :content="getRequestNextActionLabel(scope.row)" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING || scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED || scope.row.status === PURCHASE_REQUEST_STATUS.PURCHASING">
             <el-button link type="info" icon="Connection" @click="handleAdvanceRequest(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
         </template>
@@ -544,7 +542,6 @@ import {
   delPurchaseRequestDetail,
   listMoldForPurchase,
   getMoldBomShortage,
-  approvePurchaseRequest,
   cancelPurchaseRequest,
   matchPurchaseRequestSuppliers,
   matchPurchaseRequestDetailSuppliers,
@@ -556,6 +553,7 @@ import { getMold } from "@/api/system/mold";
 import { listPart } from "@/api/system/part";
 import { listMaterialSupplierOptions } from "@/api/master/material";
 import { listMaterialRequirementByMold } from "@/api/system/materialRequirement";
+import { PURCHASE_REQUEST_STATUS, requestStageTagType } from "@/utils/purchaseFlow";
 import { parseTime } from "@/utils/ruoyi";
 import { mergeMaterialDemandRows } from "@/utils/materialDemand";
 import { ref, reactive, toRefs, computed, getCurrentInstance, nextTick, onMounted } from 'vue';
@@ -686,12 +684,25 @@ const canNextStep = computed(() => {
 function getList() {
   loading.value = true;
   listPurchaseRequest(queryParams.value).then(response => {
-    requestList.value = response.rows;
+    requestList.value = (response.rows || []).map(item => normalizeRequestRow(item));
     total.value = response.total;
     loading.value = false;
   }).catch(() => {
     loading.value = false;
   });
+}
+
+function normalizeRequestRow(row = {}) {
+  return {
+    ...row,
+    currentStageCode: row.currentStageCode ?? row.current_stage_code ?? "",
+    currentStageLabel: row.currentStageLabel ?? row.current_stage_label ?? "",
+    currentStatusLabel: row.currentStatusLabel ?? row.current_status_label ?? "",
+  };
+}
+
+function requestStatusTagType(row = {}) {
+  return requestStageTagType(row);
 }
 
 function getRequestTypeLabel(requestType) {
@@ -1404,7 +1415,7 @@ async function handleAdvanceRequest(row) {
     ElMessage.warning("当前状态不支持继续推进");
     return;
   }
-  if (String(currentRow?.decisionStatus || "").trim() === "confirmed") {
+  if (canAdvanceRequestToSplit(currentRow)) {
     await handleOpenSplitWorkbench(currentRow);
     return;
   }
@@ -1759,7 +1770,11 @@ async function handleUpdate(row) {
 }
 
 async function handleRouteAutoOpen() {
-  if (route.query.autoOpen !== '1' && route.query.autoOpenDecision !== '1') {
+  const focus = String(route.query.focus || '').trim();
+  const autoOpen = route.query.autoOpen === '1';
+  const autoOpenDecision = route.query.autoOpenDecision === '1';
+  const supplementFocus = focus === 'supplement';
+  if (!autoOpen && !autoOpenDecision && !supplementFocus) {
     return
   }
   const requestId = Number(route.query.requestId)
@@ -1771,6 +1786,7 @@ async function handleRouteAutoOpen() {
     delete nextQuery.moldId
     delete nextQuery.sourceMode
     delete nextQuery.sourceType
+    delete nextQuery.focus
     delete nextQuery.autoOpen
     delete nextQuery.autoOpenDecision
     await router.replace({
@@ -1795,7 +1811,7 @@ async function handleRouteAutoOpen() {
       decisionStatusLabel: detail?.decisionStatusLabel ?? detail?.decision_status_label,
       finalSupplierSummary: detail?.finalSupplierSummary ?? detail?.final_supplier_summary,
     }
-    if (route.query.autoOpenDecision === '1') {
+    if (autoOpenDecision) {
       await openDecisionDialog(requestRow)
     } else {
       const mode = Number(detail?.status ?? -1) === 0 ? "edit" : "view"
@@ -1809,6 +1825,7 @@ async function handleRouteAutoOpen() {
   delete nextQuery.moldId
   delete nextQuery.sourceMode
   delete nextQuery.sourceType
+  delete nextQuery.focus
   delete nextQuery.autoOpen
   delete nextQuery.autoOpenDecision
   await router.replace({
@@ -2044,16 +2061,13 @@ async function handleApprove(row) {
     ElMessage.warning("只有待审批状态的物料采购才能审批");
     return;
   }
-  try {
-    await ElMessageBox.confirm('是否确认审批通过该物料采购？', '提示', {
-      type: 'warning'
-    });
-    await approvePurchaseRequest(requestId);
-    ElMessage.success("审批成功");
-    getList();
-  } catch {
-    // 用户取消
-  }
+  router.push({
+    path: '/purchase/approval',
+    query: {
+      requestId: String(requestId),
+      requestNo: selectedRow.requestNo || '',
+    }
+  });
 }
 
 async function handleCancel(row) {
@@ -2113,11 +2127,16 @@ async function handleOpenSplitWorkbench(row) {
 }
 
 function getRequestNextActionLabel(row = {}) {
-  const decisionStatus = String(row?.decisionStatus || "").trim();
-  if (decisionStatus === "confirmed") {
+  if (canAdvanceRequestToSplit(row)) {
     return "进入拆单分组";
   }
   return "供应商决策";
+}
+
+function canAdvanceRequestToSplit(row = {}) {
+  const detailCount = Number(row?.detailCount || 0);
+  const assignedDetailCount = Number(row?.assignedDetailCount || 0);
+  return detailCount > 0 && assignedDetailCount >= detailCount;
 }
 
 function cancel() {
@@ -2128,6 +2147,11 @@ function cancel() {
 function applyWorkbenchFocus() {
   const focus = String(route.query.focus || '').trim();
   if (!focus) {
+    return;
+  }
+  if (focus === 'supplement') {
+    queryParams.value.requestTypeList = '2';
+    ElMessage.info('当前从采购工作台进入，请跟进旁路补采申请。');
     return;
   }
   if (queryParams.value.status === undefined) {

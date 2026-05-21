@@ -1,0 +1,76 @@
+import sys
+import types
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+
+def _stub_module(name: str, **attrs):
+    module = types.ModuleType(name)
+    for key, value in attrs.items():
+        setattr(module, key, value)
+    sys.modules[name] = module
+
+
+_stub_module('module_admin.dao.message_read_dao', MessageReadDao=type('MessageReadDao', (), {}))
+_stub_module('module_admin.dao.material_inbound_dao', MaterialInboundDao=type('MaterialInboundDao', (), {}))
+_stub_module('module_admin.dao.notice_dao', NoticeDao=type('NoticeDao', (), {}))
+_stub_module('module_admin.dao.notice_read_dao', NoticeReadDao=type('NoticeReadDao', (), {}))
+_stub_module('module_admin.dao.purchase_request_dao', PurchaseRequestDao=type('PurchaseRequestDao', (), {}))
+_stub_module('module_admin.entity.do.notice_do', SysNotice=type('SysNotice', (), {}))
+_stub_module('module_admin.entity.do.workflow_do', TodoTask=type('TodoTask', (), {}))
+_stub_module('module_admin.entity.vo.notice_vo', NoticeModel=type('NoticeModel', (), {}))
+_stub_module('module_admin.entity.vo.user_vo', CurrentUserModel=type('CurrentUserModel', (), {}))
+
+from module_admin.service.message_center_service import MessageCenterService
+
+
+class MessageCenterServiceTestCase(unittest.TestCase):
+    def test_build_todo_item_sends_purchase_request_to_purchase_approval(self):
+        todo = SimpleNamespace(
+            id=101,
+            business_type='purchase_request',
+            business_id=18,
+            business_no='PR18',
+            title='采购申请审批',
+            assignee_name='采购经理',
+            created_at=None,
+            status='pending',
+            node_name='审批确认',
+        )
+
+        item = MessageCenterService._build_todo_item(todo)
+
+        self.assertEqual(item.route_path, '/purchase/approval')
+        self.assertEqual(item.route_query['requestId'], '18')
+        self.assertEqual(item.route_query['requestNo'], 'PR18')
+        self.assertEqual(item.route_query['from'], 'approvalManage')
+        self.assertEqual(item.action_label, '进入采购审批')
+
+    def test_build_notice_item_sends_purchase_request_notice_to_purchase_approval(self):
+        notice = SimpleNamespace(
+            notice_id=201,
+            notice_title='采购申请发起-PR21',
+            notice_content='采购申请 PR21'.encode('utf-8'),
+            notice_type='1',
+            create_by='系统',
+            create_time=None,
+            status='0',
+            remark='[MSG_META]{"bt":"purchase_request","bi":21,"bn":"PR21","mt":"approval"}',
+        )
+        item = MessageCenterService._build_notice_item(notice, None)
+
+        self.assertEqual(item.route_path, '/purchase/approval')
+        self.assertEqual(item.route_query['requestId'], '21')
+        self.assertEqual(item.route_query['requestNo'], 'PR21')
+        self.assertEqual(item.route_query['from'], 'approvalManage')
+        self.assertEqual(item.action_label, '查看审批')
+
+
+if __name__ == '__main__':
+    unittest.main()

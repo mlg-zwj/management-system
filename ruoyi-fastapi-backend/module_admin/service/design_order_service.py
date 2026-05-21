@@ -1,0 +1,965 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from common.vo import PageModel
+from exceptions.exception import ServiceException
+from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
+from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
+from module_admin.entity.do.purchase_supplier_arrival_confirm_do import (
+    PurchaseSupplierArrivalConfirm,
+    PurchaseSupplierArrivalConfirmDetail,
+)
+from module_admin.entity.do.purchase_supplier_delivery_do import (
+    PurchaseSupplierDelivery,
+    PurchaseSupplierDeliveryDetail,
+    PurchaseSupplierDeliveryException,
+)
+from module_admin.entity.vo.design_order_vo import (
+    DesignOrderDetailModel,
+    DesignOrderItemDetailModel,
+    DesignOrderItemUpdateModel,
+    DesignOrderModel,
+    DesignOrderPageQueryModel,
+    DesignOrderStageNodeModel,
+    DesignOrderSummaryModel,
+)
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
+
+
+class DesignOrderService:
+    CATEGORY_LABELS = {
+        "steel": "钢料",
+        "hardware": "五金",
+    }
+
+    CHANGE_SUBTYPE_LABELS = {
+        "design": "设计异常",
+        "machining": "加工异常",
+        "outsource": "外协异常",
+        "assembly": "组立异常",
+        "trial": "试模异常",
+        "other": "其他异常",
+    }
+
+    UNIFIED_STAGE_DEFINITIONS = [
+        ("upload_import", "上传导入"),
+        ("approval_confirm", "审批确认"),
+        ("split_group", "拆单分组"),
+        ("supplier_decision", "供应商决策"),
+        ("place_order", "下单"),
+        ("follow_up", "跟单催货"),
+        ("shipping_logistics", "发货物流"),
+        ("receiving_inspection", "收货验收"),
+        ("finish_inbound", "完工入库"),
+    ]
+
+    DIRECT_EDITABLE_STAGES = {"upload_import", "approval_confirm", "split_group", "supplier_decision"}
+    SUPPLIER_COMMUNICATION_STAGES = {"place_order", "follow_up"}
+    SHIPPING_LOCKED_STAGES = {"shipping_logistics", "receiving_inspection", "finish_inbound", "cancelled"}
+
+    @staticmethod
+    def _to_number(value) -> float:
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @classmethod
+    def _clean_text(cls, value) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    @classmethod
+    def _extract_sheet_type(cls, source_type: str | None) -> str:
+        raw = str(source_type or "").strip().lower()
+        return raw.split(":", 1)[0] if raw else ""
+
+    @classmethod
+    def _build_type_label(cls, source_type: str | None) -> str:
+        return cls.CATEGORY_LABELS.get(cls._extract_sheet_type(source_type), "-")
+
+    @classmethod
+    def _build_source_label(
+        cls,
+        source_type: str | None,
+        change_reason_type: str | None,
+        change_reason_sub_type: str | None,
+    ) -> str:
+        raw_source_type = str(source_type or "").strip().lower()
+        change_type = str(change_reason_type or "").strip().upper()
+        change_sub_type = str(change_reason_sub_type or "").strip().lower()
+
+        if raw_source_type.endswith(":change_submit"):
+            if change_type == "CUSTOMER_ECN":
+                return "客户设变"
+            if change_type == "PROCESS_ABNORMAL":
+                return cls.CHANGE_SUBTYPE_LABELS.get(change_sub_type, "过程异常")
+            if change_type == "PROCESS_IMPROVE":
+                return "制程改善"
+            return "变更"
+        if raw_source_type.endswith(":append_request"):
+            return "追加"
+        return "首批"
+
+    @classmethod
+    def _build_amount_display(cls, total_amount: Decimal | float | int | None) -> str:
+        if total_amount is None:
+            return "-"
+        amount = float(total_amount)
+        return "-" if abs(amount) < 0.000001 else f"{amount:.2f}"
+
+    @classmethod
+    def _build_stage_progress_payload(
+        cls,
+        *,
+        request_status: int | None,
+        split_group_count: int | None,
+        supplier_decision_done: bool,
+        purchase_order_count: int | None,
+        accepted_order_count: int | None,
+        delivery_count: int | None,
+        arrival_count: int | None,
+        inbound_count: int | None,
+    ) -> dict:
+        purchase_order_count = int(purchase_order_count or 0)
+        delivery_count = int(delivery_count or 0)
+        arrival_count = int(arrival_count or 0)
+        inbound_count = int(inbound_count or 0)
+        completion_flags = {
+            "upload_import": True,
+            "approval_confirm": int(request_status or 0) >= 1,
+            "split_group": int(split_group_count or 0) > 0,
+            "supplier_decision": supplier_decision_done or purchase_order_count > 0,
+            "place_order": purchase_order_count > 0,
+            "follow_up": delivery_count > 0 or arrival_count > 0 or inbound_count > 0,
+            "shipping_logistics": arrival_count > 0 or inbound_count > 0,
+            "receiving_inspection": inbound_count > 0,
+            "finish_inbound": inbound_count > 0,
+        }
+
+        current_stage_code = None
+        current_stage_label = None
+        nodes: list[dict] = []
+        current_found = False
+        for index, (code, label) in enumerate(cls.UNIFIED_STAGE_DEFINITIONS, start=1):
+            completed = completion_flags.get(code, False)
+            if completed:
+                status = "completed"
+            elif not current_found:
+                status = "current"
+                current_found = True
+                current_stage_code = code
+                current_stage_label = label
+            else:
+                status = "pending"
+            nodes.append(
+                DesignOrderStageNodeModel(
+                    code=code,
+                    label=label,
+                    step=index,
+                    status=status,
+                ).model_dump(by_alias=True)
+            )
+
+        if current_stage_code is None:
+            current_stage_code = "finish_inbound"
+            current_stage_label = "完工入库"
+
+        return {
+            "currentStageCode": current_stage_code,
+            "currentStageLabel": current_stage_label,
+            "nodes": nodes,
+        }
+
+    @classmethod
+    def _progress_from_persisted_snapshot(cls, row: dict) -> dict | None:
+        stage_snapshot = row.get("stage_snapshot")
+        current_stage_code = row.get("current_stage_code")
+        if not stage_snapshot or not current_stage_code or not isinstance(stage_snapshot, dict):
+            return None
+
+        raw_nodes = list(stage_snapshot.get("nodes", []))
+        node_map = {
+            str(node.get("code") or "").strip(): node
+            for node in raw_nodes
+            if str(node.get("code") or "").strip()
+        }
+
+        nodes: list[dict] = []
+        for index, (code, label) in enumerate(cls.UNIFIED_STAGE_DEFINITIONS, start=1):
+            raw_node = node_map.get(code, {})
+            status = str(raw_node.get("status") or "").strip()
+            completed = bool(raw_node.get("completed"))
+            if not status:
+                if completed:
+                    status = "completed"
+                elif code == current_stage_code:
+                    status = "current"
+                else:
+                    status = "pending"
+            nodes.append(
+                DesignOrderStageNodeModel(
+                    code=code,
+                    label=str(raw_node.get("label") or label),
+                    step=index,
+                    status=status,
+                ).model_dump(by_alias=True)
+            )
+
+        current_stage_label = next(
+            (
+                str(node.get("label"))
+                for node in nodes
+                if str(node.get("code") or "").strip() == str(current_stage_code).strip()
+            ),
+            UnifiedProcurementFlowService.stage_label(str(current_stage_code)) or str(current_stage_code),
+        )
+        return {
+            "currentStageCode": current_stage_code,
+            "currentStageLabel": current_stage_label,
+            "nodes": nodes,
+        }
+
+    @classmethod
+    def _build_order_status_label(
+        cls,
+        *,
+        request_status: int | None,
+        purchase_order_count: int | None,
+        accepted_order_count: int | None,
+        delivery_count: int | None,
+        arrival_count: int | None,
+        inbound_count: int | None,
+    ) -> str:
+        if int(request_status or 0) == 4:
+            return "已取消"
+        if int(inbound_count or 0) > 0:
+            return "完工入库"
+        if int(arrival_count or 0) > 0:
+            return "收货验收"
+        if int(delivery_count or 0) > 0:
+            return "发货物流"
+        if int(accepted_order_count or 0) > 0:
+            return "跟单中"
+        if int(purchase_order_count or 0) > 0:
+            return "已下单"
+        return "待下单"
+
+    @classmethod
+    def _build_item_status_label(
+        cls,
+        *,
+        ordered_quantity: float | int | Decimal | None,
+        inbound_quantity: float | int | Decimal | None,
+        arrival_confirmed_quantity: float | int | Decimal | None,
+        has_supplier_exception: bool,
+    ) -> str:
+        if has_supplier_exception:
+            return "异常中"
+        if cls._to_number(inbound_quantity) > 0:
+            return "已入库"
+        if cls._to_number(arrival_confirmed_quantity) > 0:
+            return "已收货"
+        if cls._to_number(ordered_quantity) > 0:
+            return "跟单中"
+        return "待下单"
+
+    @classmethod
+    def _build_detail_summary(cls, item_rows: list[dict]) -> dict:
+        completed_count = 0
+        tracking_count = 0
+        arrived_count = 0
+        pending_order_count = 0
+
+        for item in item_rows:
+            status_label = str(item.get("statusLabel") or "").strip()
+            if status_label == "已入库":
+                completed_count += 1
+            elif status_label in {"跟单中", "异常中"}:
+                tracking_count += 1
+            elif status_label in {"已收货", "已发货"}:
+                arrived_count += 1
+            elif status_label == "待下单":
+                pending_order_count += 1
+
+        return DesignOrderSummaryModel(
+            completed_count=completed_count,
+            tracking_count=tracking_count,
+            arrived_count=arrived_count,
+            pending_order_count=pending_order_count,
+            total_count=len(item_rows),
+        ).model_dump(by_alias=True)
+
+    @classmethod
+    def _resolve_item_editability(cls, current_stage_code: str | None) -> dict:
+        stage_code = str(current_stage_code or "").strip()
+        if stage_code in cls.DIRECT_EDITABLE_STAGES:
+            return {"editable": True, "editBlockedReason": None}
+        if stage_code in cls.SUPPLIER_COMMUNICATION_STAGES:
+            return {"editable": False, "editBlockedReason": "当前阶段请先联系供应商沟通修改"}
+        if stage_code in cls.SHIPPING_LOCKED_STAGES:
+            return {"editable": False, "editBlockedReason": "发货后禁止修改"}
+        return {"editable": False, "editBlockedReason": "当前阶段不允许修改"}
+
+    @classmethod
+    def _effective_item_stage_code(cls, request_stage_code: str | None, row: dict) -> str | None:
+        if cls._to_number(row.get("ordered_quantity")) <= 0:
+            return "supplier_decision"
+        return request_stage_code
+
+    @classmethod
+    def _serialize_item_detail(
+        cls,
+        row: dict,
+        *,
+        seq: int,
+        request_stage_code: str | None,
+    ) -> dict:
+        effective_stage_code = cls._effective_item_stage_code(request_stage_code, row)
+        editability = cls._resolve_item_editability(effective_stage_code)
+        return DesignOrderItemDetailModel(
+            id=row.get("id"),
+            seq=seq,
+            material_no=row.get("material_no"),
+            material_name=row.get("material_name"),
+            material_mark=row.get("material_mark"),
+            specification=row.get("specification"),
+            quantity=cls._to_number(row.get("quantity")),
+            status_label=row.get("status_label")
+            or cls._build_item_status_label(
+                ordered_quantity=row.get("ordered_quantity"),
+                inbound_quantity=row.get("inbound_quantity"),
+                arrival_confirmed_quantity=row.get("arrival_confirmed_quantity"),
+                has_supplier_exception=bool(row.get("has_supplier_exception")),
+            ),
+            supplier_name=row.get("supplier_name"),
+            editable=editability["editable"],
+            edit_blocked_reason=editability["editBlockedReason"],
+            modify_reason=row.get("design_change_impact_note"),
+            request_stage_code=effective_stage_code,
+        ).model_dump(by_alias=True)
+
+    @classmethod
+    def _serialize_design_order_row(cls, row: dict) -> dict:
+        request_id = row.get("id")
+        request_no = row.get("request_no")
+        source_type = row.get("source_type")
+        progress_payload = cls._progress_from_persisted_snapshot(row) or cls._build_stage_progress_payload(
+            request_status=row.get("status"),
+            split_group_count=row.get("split_group_count"),
+            supplier_decision_done=bool(row.get("supplier_decision_done")),
+            purchase_order_count=row.get("purchase_order_count"),
+            accepted_order_count=row.get("accepted_order_count"),
+            delivery_count=row.get("delivery_count"),
+            arrival_count=row.get("arrival_count"),
+            inbound_count=row.get("inbound_count"),
+        )
+        total_amount = row.get("total_amount")
+        source_label = cls._build_source_label(
+            source_type,
+            row.get("change_reason_type"),
+            row.get("change_reason_sub_type"),
+        )
+
+        return DesignOrderModel(
+            id=request_id,
+            request_id=request_id,
+            order_no=request_no,
+            request_no=request_no,
+            mold_no=row.get("mold_no") or "-",
+            type_label=cls._build_type_label(source_type),
+            item_count=int(row.get("detail_count") or 0),
+            source_type=source_label,
+            source_label=source_label,
+            status_label=cls._build_order_status_label(
+                request_status=row.get("status"),
+                purchase_order_count=row.get("purchase_order_count"),
+                accepted_order_count=row.get("accepted_order_count"),
+                delivery_count=row.get("delivery_count"),
+                arrival_count=row.get("arrival_count"),
+                inbound_count=row.get("inbound_count"),
+            ),
+            purchase_order_count=int(row.get("purchase_order_count") or 0),
+            total_amount=float(total_amount) if total_amount is not None else None,
+            amount_display=cls._build_amount_display(total_amount),
+            created_at=row.get("created_at"),
+        ).model_dump(by_alias=True)
+
+    @classmethod
+    async def _query_design_order_rows(
+        cls,
+        db: AsyncSession,
+        query_object: DesignOrderPageQueryModel,
+        is_page: bool,
+    ) -> PageModel | list[dict]:
+        detail_subquery = (
+            select(
+                PurchaseRequestDetail.request_id.label("request_id"),
+                func.count(PurchaseRequestDetail.id).label("detail_count"),
+                func.max(PurchaseRequestDetail.mold_no).label("mold_no"),
+            )
+            .group_by(PurchaseRequestDetail.request_id)
+            .subquery()
+        )
+        order_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(PurchaseOrder.id).label("purchase_order_count"),
+                func.sum(case((PurchaseOrder.supplier_confirm_status == 1, 1), else_=0)).label("accepted_order_count"),
+            )
+            .where(or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0))
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+        split_subquery = (
+            select(
+                PurchaseRequestSplitGroup.request_id.label("request_id"),
+                func.count(PurchaseRequestSplitGroup.id).label("split_group_count"),
+                func.sum(
+                    case(
+                        (
+                            or_(
+                                PurchaseRequestSplitGroup.decision_confirmed_at.is_not(None),
+                                PurchaseRequestSplitGroup.supplier_id.is_not(None),
+                                PurchaseRequestSplitGroup.final_confirmed_price.is_not(None),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("supplier_decision_done_count"),
+            )
+            .where(or_(PurchaseRequestSplitGroup.is_deleted.is_(None), PurchaseRequestSplitGroup.is_deleted == 0))
+            .group_by(PurchaseRequestSplitGroup.request_id)
+            .subquery()
+        )
+        delivery_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(func.distinct(PurchaseSupplierDelivery.id)).label("delivery_count"),
+            )
+            .select_from(PurchaseSupplierDelivery)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseSupplierDelivery.purchase_order_id)
+            .where(
+                or_(PurchaseSupplierDelivery.is_deleted.is_(None), PurchaseSupplierDelivery.is_deleted == 0),
+                or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+            )
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+        arrival_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(func.distinct(PurchaseSupplierArrivalConfirm.id)).label("arrival_count"),
+            )
+            .select_from(PurchaseSupplierArrivalConfirm)
+            .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierArrivalConfirm.delivery_id)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseSupplierDelivery.purchase_order_id)
+            .where(
+                or_(PurchaseSupplierArrivalConfirm.is_deleted.is_(None), PurchaseSupplierArrivalConfirm.is_deleted == 0),
+                or_(PurchaseSupplierDelivery.is_deleted.is_(None), PurchaseSupplierDelivery.is_deleted == 0),
+                or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+            )
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+        inbound_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(func.distinct(MaterialInbound.id)).label("inbound_count"),
+            )
+            .select_from(MaterialInbound)
+            .join(PurchaseOrder, PurchaseOrder.id == MaterialInbound.order_id)
+            .where(
+                or_(MaterialInbound.is_deleted.is_(None), MaterialInbound.is_deleted == 0),
+                or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+            )
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+
+        base_query = (
+            select(
+                PurchaseRequest.id,
+                PurchaseRequest.request_no,
+                PurchaseRequest.status,
+                PurchaseRequest.source_type,
+                PurchaseRequest.change_reason_type,
+                PurchaseRequest.change_reason_sub_type,
+                PurchaseRequest.total_amount,
+                PurchaseRequest.created_at,
+                PurchaseRequest.current_stage_code,
+                PurchaseRequest.stage_snapshot,
+                PurchaseRequest.abnormal_flag,
+                PurchaseRequest.abnormal_reason,
+                func.coalesce(detail_subquery.c.detail_count, 0).label("detail_count"),
+                detail_subquery.c.mold_no.label("mold_no"),
+                func.coalesce(order_subquery.c.purchase_order_count, 0).label("purchase_order_count"),
+                func.coalesce(order_subquery.c.accepted_order_count, 0).label("accepted_order_count"),
+                func.coalesce(split_subquery.c.split_group_count, 0).label("split_group_count"),
+                (func.coalesce(split_subquery.c.supplier_decision_done_count, 0) > 0).label("supplier_decision_done"),
+                func.coalesce(delivery_subquery.c.delivery_count, 0).label("delivery_count"),
+                func.coalesce(arrival_subquery.c.arrival_count, 0).label("arrival_count"),
+                func.coalesce(inbound_subquery.c.inbound_count, 0).label("inbound_count"),
+            )
+            .outerjoin(detail_subquery, detail_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(order_subquery, order_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(split_subquery, split_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(delivery_subquery, delivery_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(arrival_subquery, arrival_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(inbound_subquery, inbound_subquery.c.request_id == PurchaseRequest.id)
+            .where(
+                and_(
+                    PurchaseRequest.source_system == "design_upload",
+                    or_(PurchaseRequest.is_deleted.is_(None), PurchaseRequest.is_deleted == 0),
+                )
+            )
+        )
+
+        keyword = str(query_object.keyword or "").strip()
+        if keyword:
+            like_value = f"%{keyword}%"
+            base_query = base_query.where(
+                or_(
+                    PurchaseRequest.request_no.ilike(like_value),
+                    func.coalesce(detail_subquery.c.mold_no, "").ilike(like_value),
+                )
+            )
+
+        status = str(query_object.status or "").strip()
+        if status:
+            status_cases = {
+                "待下单": and_(
+                    func.coalesce(order_subquery.c.purchase_order_count, 0) == 0,
+                    PurchaseRequest.status != 4,
+                ),
+                "跟单催货": func.coalesce(order_subquery.c.accepted_order_count, 0) > 0,
+                "跟单中": func.coalesce(order_subquery.c.accepted_order_count, 0) > 0,
+                "已下单": and_(
+                    func.coalesce(order_subquery.c.purchase_order_count, 0) > 0,
+                    func.coalesce(order_subquery.c.accepted_order_count, 0) == 0,
+                ),
+                "发货物流": and_(
+                    func.coalesce(delivery_subquery.c.delivery_count, 0) > 0,
+                    func.coalesce(arrival_subquery.c.arrival_count, 0) == 0,
+                    func.coalesce(inbound_subquery.c.inbound_count, 0) == 0,
+                ),
+                "收货验收": and_(
+                    func.coalesce(arrival_subquery.c.arrival_count, 0) > 0,
+                    func.coalesce(inbound_subquery.c.inbound_count, 0) == 0,
+                ),
+                "完工入库": func.coalesce(inbound_subquery.c.inbound_count, 0) > 0,
+                "已取消": PurchaseRequest.status == 4,
+            }
+            condition = status_cases.get(status)
+            if condition is not None:
+                base_query = base_query.where(condition)
+
+        base_query = base_query.order_by(PurchaseRequest.created_at.desc(), PurchaseRequest.id.desc())
+
+        if not is_page:
+            result = await db.execute(base_query)
+            return [dict(row._mapping) for row in result.all()]
+
+        count_subquery = base_query.subquery()
+        total_result = await db.execute(select(func.count()).select_from(count_subquery))
+        total = int(total_result.scalar() or 0)
+
+        paged_query = base_query.offset((query_object.page_num - 1) * query_object.page_size).limit(query_object.page_size)
+        row_result = await db.execute(paged_query)
+        rows = [dict(row._mapping) for row in row_result.all()]
+        return PageModel(
+            rows=rows,
+            pageNum=query_object.page_num,
+            pageSize=query_object.page_size,
+            total=total,
+            hasNext=query_object.page_num * query_object.page_size < total,
+        )
+
+    @classmethod
+    async def _query_design_order_detail_header(cls, db: AsyncSession, request_id: int) -> dict | None:
+        detail_subquery = (
+            select(
+                PurchaseRequestDetail.request_id.label("request_id"),
+                func.count(PurchaseRequestDetail.id).label("detail_count"),
+                func.max(PurchaseRequestDetail.mold_no).label("mold_no"),
+            )
+            .group_by(PurchaseRequestDetail.request_id)
+            .subquery()
+        )
+        split_subquery = (
+            select(
+                PurchaseRequestSplitGroup.request_id.label("request_id"),
+                func.count(PurchaseRequestSplitGroup.id).label("split_group_count"),
+                func.sum(
+                    case(
+                        (
+                            or_(
+                                PurchaseRequestSplitGroup.decision_confirmed_at.is_not(None),
+                                PurchaseRequestSplitGroup.supplier_id.is_not(None),
+                                PurchaseRequestSplitGroup.final_confirmed_price.is_not(None),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("supplier_decision_done_count"),
+            )
+            .where(or_(PurchaseRequestSplitGroup.is_deleted.is_(None), PurchaseRequestSplitGroup.is_deleted == 0))
+            .group_by(PurchaseRequestSplitGroup.request_id)
+            .subquery()
+        )
+        order_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(PurchaseOrder.id).label("purchase_order_count"),
+                func.sum(case((PurchaseOrder.supplier_confirm_status == 1, 1), else_=0)).label("accepted_order_count"),
+            )
+            .where(or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0))
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+        delivery_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(func.distinct(PurchaseSupplierDelivery.id)).label("delivery_count"),
+            )
+            .select_from(PurchaseSupplierDelivery)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseSupplierDelivery.purchase_order_id)
+            .where(
+                or_(PurchaseSupplierDelivery.is_deleted.is_(None), PurchaseSupplierDelivery.is_deleted == 0),
+                or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+            )
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+        arrival_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(func.distinct(PurchaseSupplierArrivalConfirm.id)).label("arrival_count"),
+            )
+            .select_from(PurchaseSupplierArrivalConfirm)
+            .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierArrivalConfirm.delivery_id)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseSupplierDelivery.purchase_order_id)
+            .where(
+                or_(PurchaseSupplierArrivalConfirm.is_deleted.is_(None), PurchaseSupplierArrivalConfirm.is_deleted == 0),
+                or_(PurchaseSupplierDelivery.is_deleted.is_(None), PurchaseSupplierDelivery.is_deleted == 0),
+                or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+            )
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+        inbound_subquery = (
+            select(
+                PurchaseOrder.request_id.label("request_id"),
+                func.count(func.distinct(MaterialInbound.id)).label("inbound_count"),
+            )
+            .select_from(MaterialInbound)
+            .join(PurchaseOrder, PurchaseOrder.id == MaterialInbound.order_id)
+            .where(
+                or_(MaterialInbound.is_deleted.is_(None), MaterialInbound.is_deleted == 0),
+                or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+            )
+            .group_by(PurchaseOrder.request_id)
+            .subquery()
+        )
+
+        result = await db.execute(
+            select(
+                PurchaseRequest.id,
+                PurchaseRequest.request_no,
+                PurchaseRequest.status,
+                PurchaseRequest.source_type,
+                PurchaseRequest.change_reason_type,
+                PurchaseRequest.change_reason_sub_type,
+                PurchaseRequest.total_amount,
+                PurchaseRequest.created_at,
+                PurchaseRequest.current_stage_code,
+                PurchaseRequest.stage_snapshot,
+                PurchaseRequest.abnormal_flag,
+                PurchaseRequest.abnormal_reason,
+                func.coalesce(detail_subquery.c.detail_count, 0).label("detail_count"),
+                detail_subquery.c.mold_no.label("mold_no"),
+                func.coalesce(split_subquery.c.split_group_count, 0).label("split_group_count"),
+                (func.coalesce(split_subquery.c.supplier_decision_done_count, 0) > 0).label("supplier_decision_done"),
+                func.coalesce(order_subquery.c.purchase_order_count, 0).label("purchase_order_count"),
+                func.coalesce(order_subquery.c.accepted_order_count, 0).label("accepted_order_count"),
+                func.coalesce(delivery_subquery.c.delivery_count, 0).label("delivery_count"),
+                func.coalesce(arrival_subquery.c.arrival_count, 0).label("arrival_count"),
+                func.coalesce(inbound_subquery.c.inbound_count, 0).label("inbound_count"),
+            )
+            .outerjoin(detail_subquery, detail_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(split_subquery, split_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(order_subquery, order_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(delivery_subquery, delivery_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(arrival_subquery, arrival_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(inbound_subquery, inbound_subquery.c.request_id == PurchaseRequest.id)
+            .where(
+                PurchaseRequest.id == request_id,
+                PurchaseRequest.source_system == "design_upload",
+                or_(PurchaseRequest.is_deleted.is_(None), PurchaseRequest.is_deleted == 0),
+            )
+        )
+        row = result.mappings().first()
+        return dict(row) if row else None
+
+    @classmethod
+    async def _query_design_order_detail_rows(cls, db: AsyncSession, request_id: int) -> list[dict]:
+        order_detail_subquery = (
+            select(
+                PurchaseOrderDetail.request_detail_id.label("request_detail_id"),
+                func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label("ordered_quantity"),
+            )
+            .select_from(PurchaseOrderDetail)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+            .where(or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0))
+            .group_by(PurchaseOrderDetail.request_detail_id)
+            .subquery()
+        )
+        arrival_detail_subquery = (
+            select(
+                PurchaseOrderDetail.request_detail_id.label("request_detail_id"),
+                func.coalesce(func.sum(PurchaseSupplierArrivalConfirmDetail.confirmed_arrival_qty), 0).label(
+                    "arrival_confirmed_quantity"
+                ),
+            )
+            .select_from(PurchaseSupplierArrivalConfirmDetail)
+            .join(
+                PurchaseSupplierDeliveryDetail,
+                PurchaseSupplierDeliveryDetail.id == PurchaseSupplierArrivalConfirmDetail.delivery_detail_id,
+            )
+            .join(PurchaseOrderDetail, PurchaseOrderDetail.id == PurchaseSupplierDeliveryDetail.purchase_order_detail_id)
+            .group_by(PurchaseOrderDetail.request_detail_id)
+            .subquery()
+        )
+        inbound_detail_subquery = (
+            select(
+                PurchaseOrderDetail.request_detail_id.label("request_detail_id"),
+                func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0).label("inbound_quantity"),
+            )
+            .select_from(MaterialInboundDetail)
+            .join(PurchaseOrderDetail, PurchaseOrderDetail.id == MaterialInboundDetail.order_detail_id)
+            .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+            .where(
+                or_(MaterialInbound.is_deleted.is_(None), MaterialInbound.is_deleted == 0),
+                MaterialInbound.status == 1,
+            )
+            .group_by(PurchaseOrderDetail.request_detail_id)
+            .subquery()
+        )
+        exception_subquery = (
+            select(
+                PurchaseOrderDetail.request_detail_id.label("request_detail_id"),
+                func.count(PurchaseSupplierDeliveryException.id).label("exception_count"),
+            )
+            .select_from(PurchaseSupplierDeliveryException)
+            .join(PurchaseOrderDetail, PurchaseOrderDetail.id == PurchaseSupplierDeliveryException.purchase_order_detail_id)
+            .group_by(PurchaseOrderDetail.request_detail_id)
+            .subquery()
+        )
+
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseRequestDetail.id,
+                    PurchaseRequestDetail.material_no,
+                    PurchaseRequestDetail.material_name,
+                    PurchaseRequestDetail.material_mark,
+                    PurchaseRequestDetail.specification,
+                    PurchaseRequestDetail.design_change_impact_note,
+                    PurchaseRequestDetail.quantity,
+                    PurchaseRequestDetail.supplier_name,
+                    func.coalesce(order_detail_subquery.c.ordered_quantity, 0).label("ordered_quantity"),
+                    func.coalesce(arrival_detail_subquery.c.arrival_confirmed_quantity, 0).label(
+                        "arrival_confirmed_quantity"
+                    ),
+                    func.coalesce(inbound_detail_subquery.c.inbound_quantity, 0).label("inbound_quantity"),
+                    (func.coalesce(exception_subquery.c.exception_count, 0) > 0).label("has_supplier_exception"),
+                )
+                .select_from(PurchaseRequestDetail)
+                .outerjoin(order_detail_subquery, order_detail_subquery.c.request_detail_id == PurchaseRequestDetail.id)
+                .outerjoin(arrival_detail_subquery, arrival_detail_subquery.c.request_detail_id == PurchaseRequestDetail.id)
+                .outerjoin(inbound_detail_subquery, inbound_detail_subquery.c.request_detail_id == PurchaseRequestDetail.id)
+                .outerjoin(exception_subquery, exception_subquery.c.request_detail_id == PurchaseRequestDetail.id)
+                .where(PurchaseRequestDetail.request_id == request_id)
+                .order_by(PurchaseRequestDetail.id.asc())
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def _query_design_order_item_for_update(cls, db: AsyncSession, detail_id: int) -> dict | None:
+        if hasattr(db, "get") and not hasattr(db, "execute"):
+            detail = await db.get(PurchaseRequestDetail, detail_id)
+            if not detail:
+                return None
+            request = getattr(detail, "request", None)
+            return {
+                "detail": detail,
+                "request_stage_code": getattr(request, "current_stage_code", None),
+                "source_system": getattr(request, "source_system", None),
+            }
+
+        result = await db.execute(
+            select(
+                PurchaseRequestDetail,
+                PurchaseRequest.current_stage_code.label("request_stage_code"),
+                PurchaseRequest.source_system.label("source_system"),
+            )
+            .join(PurchaseRequest, PurchaseRequest.id == PurchaseRequestDetail.request_id)
+            .where(PurchaseRequestDetail.id == detail_id)
+        )
+        row = result.first()
+        if not row:
+            return None
+        return {
+            "detail": row[0],
+            "request_stage_code": row.request_stage_code,
+            "source_system": row.source_system,
+        }
+
+    @classmethod
+    async def get_design_order_list_services(
+        cls,
+        db: AsyncSession,
+        query_object: DesignOrderPageQueryModel,
+        is_page: bool = False,
+    ) -> PageModel | list[dict]:
+        raw_result = await cls._query_design_order_rows(db, query_object, is_page)
+        if isinstance(raw_result, PageModel):
+            raw_result.rows = [cls._serialize_design_order_row(row) for row in list(raw_result.rows or [])]
+            return raw_result
+        return [cls._serialize_design_order_row(row) for row in raw_result]
+
+    @classmethod
+    async def get_design_order_detail_services(cls, db: AsyncSession, request_id: int) -> dict:
+        header = await cls._query_design_order_detail_header(db, request_id)
+        if not header:
+            raise ServiceException(message="设计订单不存在")
+
+        detail_rows = await cls._query_design_order_detail_rows(db, request_id)
+        progress_payload = cls._progress_from_persisted_snapshot(header) or cls._build_stage_progress_payload(
+            request_status=header.get("status"),
+            split_group_count=header.get("split_group_count"),
+            supplier_decision_done=bool(header.get("supplier_decision_done")),
+            purchase_order_count=header.get("purchase_order_count"),
+            accepted_order_count=header.get("accepted_order_count"),
+            delivery_count=header.get("delivery_count"),
+            arrival_count=header.get("arrival_count"),
+            inbound_count=header.get("inbound_count"),
+        )
+
+        serialized_items = [
+            cls._serialize_item_detail(row, seq=index, request_stage_code=header.get("current_stage_code"))
+            for index, row in enumerate(detail_rows, start=1)
+        ]
+
+        detail_model = DesignOrderDetailModel(
+            request_id=int(header.get("id")),
+            order_no=header.get("request_no"),
+            mold_no=header.get("mold_no") or "-",
+            type_label=cls._build_type_label(header.get("source_type")),
+            source_label=cls._build_source_label(
+                header.get("source_type"),
+                header.get("change_reason_type"),
+                header.get("change_reason_sub_type"),
+            ),
+            current_status_label=cls._build_order_status_label(
+                request_status=header.get("status"),
+                purchase_order_count=header.get("purchase_order_count"),
+                accepted_order_count=header.get("accepted_order_count"),
+                delivery_count=header.get("delivery_count"),
+                arrival_count=header.get("arrival_count"),
+                inbound_count=header.get("inbound_count"),
+            ),
+            current_stage_code=progress_payload.get("currentStageCode"),
+            current_stage_label=progress_payload.get("currentStageLabel"),
+            abnormal_flag=bool(header.get("abnormal_flag")),
+            abnormal_reason=header.get("abnormal_reason"),
+            created_at=header.get("created_at"),
+            nodes=[DesignOrderStageNodeModel.model_validate(node) for node in progress_payload.get("nodes", [])],
+            summary=DesignOrderSummaryModel.model_validate(cls._build_detail_summary(serialized_items)),
+            items=[DesignOrderItemDetailModel.model_validate(item) for item in serialized_items],
+        )
+        return detail_model.model_dump(by_alias=True)
+
+    @classmethod
+    async def update_design_order_item_services(
+        cls,
+        db: AsyncSession,
+        detail_id: int,
+        update_model: DesignOrderItemUpdateModel,
+        current_user_id: int | None,
+    ) -> dict:
+        modify_reason = cls._clean_text(getattr(update_model, "modify_reason", None))
+        if not modify_reason:
+            raise ServiceException(message="修改原因不能为空")
+
+        context = await cls._query_design_order_item_for_update(db, detail_id)
+        if not context:
+            raise ServiceException(message="设计订单明细不存在")
+
+        detail = context["detail"]
+        request_stage_code = context["request_stage_code"]
+        source_system = context["source_system"]
+        if source_system != "design_upload":
+            raise ServiceException(message="设计订单明细不存在")
+
+        effective_stage_code = cls._effective_item_stage_code(
+            request_stage_code,
+            {
+                "ordered_quantity": getattr(detail, "ordered_quantity", None),
+                "inbound_quantity": getattr(detail, "inbound_quantity", None),
+            },
+        )
+        editability = cls._resolve_item_editability(effective_stage_code)
+        if not editability["editable"]:
+            raise ServiceException(message=editability["editBlockedReason"])
+
+        material_mark = cls._clean_text(getattr(update_model, "material_mark", None))
+        specification = cls._clean_text(getattr(update_model, "specification", None))
+        current_material_mark = cls._clean_text(getattr(detail, "material_mark", None))
+        current_specification = cls._clean_text(getattr(detail, "specification", None))
+        if material_mark == current_material_mark and specification == current_specification:
+            raise ServiceException(message="未检测到变更")
+
+        detail.material_mark = material_mark
+        detail.specification = specification
+        detail.design_change_impact_note = modify_reason
+        detail.updated_by = current_user_id
+        detail.updated_at = datetime.now()
+
+        await db.commit()
+        await db.refresh(detail)
+
+        row_payload = {
+            "id": detail.id,
+            "material_no": getattr(detail, "material_no", None),
+            "material_name": getattr(detail, "material_name", None),
+            "material_mark": getattr(detail, "material_mark", None),
+            "specification": getattr(detail, "specification", None),
+            "design_change_impact_note": getattr(detail, "design_change_impact_note", None),
+            "quantity": getattr(detail, "quantity", None),
+            "supplier_name": getattr(detail, "supplier_name", None),
+            "ordered_quantity": getattr(detail, "ordered_quantity", None),
+            "arrival_confirmed_quantity": 0,
+            "inbound_quantity": getattr(detail, "inbound_quantity", None),
+            "has_supplier_exception": False,
+            "status_label": cls._build_item_status_label(
+                ordered_quantity=getattr(detail, "ordered_quantity", None),
+                inbound_quantity=getattr(detail, "inbound_quantity", None),
+                arrival_confirmed_quantity=0,
+                has_supplier_exception=False,
+            ),
+        }
+        return cls._serialize_item_detail(row_payload, seq=0, request_stage_code=request_stage_code)

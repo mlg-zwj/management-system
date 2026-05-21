@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const pageSource = readFileSync(
+  resolve("src/views/purchase/order/index.vue"),
+  "utf8",
+);
+
+assert.match(pageSource, /route\.query\.requestId/, "purchase order page should read requestId from route query");
+assert.match(pageSource, /queryParams\.value\.requestId\s*=\s*Number\(route\.query\.requestId\)/, "purchase order page should seed requestId filter from route query");
+assert.match(pageSource, /listPurchaseOrder\(queryParams\.value\)/, "purchase order page should send queryParams to order list API");
+assert.match(pageSource, /path:\s*"\/purchase\/arrival-confirm\/index"/, "purchase order page should route warehouse orders to arrival confirm");
+assert.match(pageSource, /path:\s*"\/purchase\/directDelivery\/index"/, "purchase order page should route direct orders to direct delivery");
+assert.match(pageSource, /const detailOpen = ref\(false\)/, "purchase order page should manage a dedicated detail dialog");
+assert.match(pageSource, /title="采购订单详情"|title="閲囪喘璁㈠崟璇︽儏"/, "purchase order page should render a dedicated purchase order detail dialog");
+assert.match(pageSource, /await getPurchaseOrder\(row\.id\)/, "purchase order page should load order head data from the purchase order detail API");
+assert.match(pageSource, /getPurchaseOrderDetailList\(/, "purchase order page should be able to load order detail rows");
+assert.match(pageSource, /currentStageLabel/, "purchase order page should show current stage label");
+assert.match(pageSource, /deliveryQuantity/, "purchase order page should show delivery quantity");
+assert.match(pageSource, /arrivalConfirmedQuantity/, "purchase order page should show arrival quantity");
+assert.match(pageSource, /inboundQuantity/, "purchase order page should show inbound quantity");
+assert.doesNotMatch(pageSource, /updatePurchaseOrder/, "purchase order page should not keep update API usage");
+assert.doesNotMatch(pageSource, /delPurchaseOrder/, "purchase order page should not keep delete API usage");
+assert.doesNotMatch(pageSource, /submitForm\(/, "purchase order page should not keep legacy edit submit logic");

@@ -2,20 +2,45 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
+from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
+from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.receive_site_dao import ReceiveSiteDao
+from module_admin.dao.supplier_split_category_config_dao import SupplierSplitCategoryConfigDao
+from module_admin.dao.supplier_receive_site_priority_dao import SupplierReceiveSitePriorityDao
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
     PurchaseDecisionDetailItemModel,
     PurchaseDecisionDetailModel,
+    PurchaseDecisionGroupCandidateModel,
     PurchaseDecisionRowModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
+from module_admin.service.purchase_request_supplier_match_service import PurchaseRequestSupplierMatchService
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
+from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class PurchaseDecisionService:
+    DEFAULT_FACTORY_RECEIVE_SITE = {
+        'receive_site_id': None,
+        'receive_site_name': '本厂默认仓',
+        'receive_site_type': 'factory',
+        'receive_address_snapshot': None,
+    }
+
+    DEFAULT_OUTSOURCE_RECEIVE_SITE = {
+        'receive_site_id': None,
+        'receive_site_name': '委外默认点',
+        'receive_site_type': 'outsource',
+        'receive_address_snapshot': None,
+    }
+
     @staticmethod
     def _clean_text(value) -> str | None:
         text = str(value or '').strip()
@@ -28,56 +53,586 @@ class PurchaseDecisionService:
         except (TypeError, ValueError):
             return 0.0
 
+    @staticmethod
+    def _get_detail_value(detail, field_name: str, default=None):
+        if isinstance(detail, dict):
+            return detail.get(field_name, default)
+        return getattr(detail, field_name, default)
+
+    @staticmethod
+    def _get_group_value(group, field_name: str, default=None):
+        if isinstance(group, dict):
+            return group.get(field_name, default)
+        return getattr(group, field_name, default)
+
+    @staticmethod
+    def _sort_supplier_category_configs(rows: list) -> list:
+        enabled_rows = [row for row in rows if int(getattr(row, 'enabled', 0) or 0) == 1]
+        return sorted(
+            enabled_rows,
+            key=lambda item: (
+                getattr(item, 'priority_no', None) is None,
+                int(getattr(item, 'priority_no', 0) or 0) if getattr(item, 'priority_no', None) is not None else 999999,
+                int(getattr(item, 'supplier_id', 0) or 0),
+            ),
+        )
+
+    @classmethod
+    async def _apply_supplier_category_config_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
+        material_category = cls._clean_text(cls._get_group_value(group, 'biz_type', None))
+        category_name = cls._clean_text(cls._get_group_value(group, 'category_name', None))
+        if not payloads or not material_category or not category_name or not hasattr(db, 'execute'):
+            return payloads
+
+        config_rows = await SupplierSplitCategoryConfigDao.list_by_category(
+            db,
+            material_category=material_category,
+            category_name=category_name,
+        )
+        if not config_rows:
+            return payloads
+
+        sorted_configs = cls._sort_supplier_category_configs(config_rows)
+        allowed_supplier_ids = {int(getattr(item, 'supplier_id')) for item in sorted_configs if getattr(item, 'supplier_id', None) is not None}
+        if not allowed_supplier_ids:
+            return []
+
+        config_order_map = {
+            int(getattr(item, 'supplier_id')): index
+            for index, item in enumerate(sorted_configs, start=1)
+            if getattr(item, 'supplier_id', None) is not None
+        }
+        config_priority_map = {
+            int(getattr(item, 'supplier_id')): getattr(item, 'priority_no', None)
+            for item in sorted_configs
+            if getattr(item, 'supplier_id', None) is not None
+        }
+
+        filtered_payloads = []
+        for item in payloads:
+            partner_id = item.get('partner_id')
+            if partner_id is None:
+                continue
+            normalized_partner_id = int(partner_id)
+            if normalized_partner_id not in allowed_supplier_ids:
+                continue
+            item['config_priority_no'] = config_priority_map.get(normalized_partner_id)
+            item['config_rank_order'] = config_order_map.get(normalized_partner_id, 999999)
+            item['ranking_reason'] = item.get('ranking_reason') or 'supplier_category_config'
+            filtered_payloads.append(item)
+
+        filtered_payloads = sorted(
+            filtered_payloads,
+            key=lambda item: (
+                int(item.get('config_rank_order') or 999999),
+                int(item.get('site_priority_level') or 999999),
+                int(item.get('rank_no') or 999999),
+                -float(item.get('total_score') or 0),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(filtered_payloads, start=1):
+            payload['rank_no'] = index
+            payload.pop('config_rank_order', None)
+        return filtered_payloads
+
+    @classmethod
+    async def _sync_group_request_detail_supplier_confirmation(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        supplier_id: int,
+        supplier_name: str | None,
+        operator_id: int,
+    ) -> None:
+        now = datetime.now()
+        group_details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        for item in group_details:
+            request_detail_id = cls._get_detail_value(item, 'request_detail_id')
+            if request_detail_id is None:
+                continue
+            await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(
+                db,
+                {
+                    'id': int(request_detail_id),
+                    'supplier_id': int(supplier_id),
+                    'supplier_name': supplier_name,
+                    'supplier_confirmed_flag': 1,
+                    'updated_by': operator_id,
+                    'updated_at': now,
+                },
+            )
+
+    @classmethod
+    async def _resolve_group_delivery_date(cls, db: AsyncSession, group_snapshot: dict) -> object:
+        delivery_date = group_snapshot.get('delivery_date')
+        if delivery_date is not None:
+            return delivery_date
+        request_id = group_snapshot.get('request_id')
+        if request_id is None:
+            return delivery_date
+        try:
+            purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(request_id))
+        except Exception:
+            return delivery_date
+        return getattr(purchase_request, 'expected_date', None) if purchase_request else None
+
+    @classmethod
+    def _snapshot_group(cls, group) -> dict:
+        snapshot_fields = (
+            'id',
+            'group_no',
+            'request_id',
+            'request_no',
+            'supplier_id',
+            'supplier_name',
+            'group_uid',
+            'biz_type',
+            'category_name',
+            'mold_id',
+            'mold_no',
+            'receive_mode',
+            'receive_site_id',
+            'receive_site_name',
+            'receive_site_type',
+            'receive_address_snapshot',
+            'detail_count',
+            'total_quantity',
+            'total_amount',
+            'delivery_date',
+            'pricing_mode',
+            'suggested_price',
+            'final_confirmed_price',
+            'pricing_remark',
+            'group_status',
+            'current_stage_code',
+            'abnormal_flag',
+            'abnormal_reason',
+            'abnormal_note',
+            'frozen_flag',
+            'order_no',
+        )
+        snapshot = {field: cls._get_group_value(group, field, None) for field in snapshot_fields}
+        if snapshot.get('receive_site_id') is None:
+            receive_mode = cls._clean_text(snapshot.get('receive_mode'))
+            fallback = cls.DEFAULT_OUTSOURCE_RECEIVE_SITE if receive_mode == 'direct_to_outsource' else cls.DEFAULT_FACTORY_RECEIVE_SITE
+            for key, value in fallback.items():
+                if snapshot.get(key) is None:
+                    snapshot[key] = value
+        return snapshot
+
+    @classmethod
+    def _snapshot_group_details(cls, details: list) -> list[dict]:
+        snapshot_fields = (
+            'request_detail_id',
+            'material_no',
+            'material_name',
+            'specification',
+            'material_mark',
+            'part_name',
+            'group_quantity',
+            'weight',
+            'length',
+            'quantity',
+            'unit_price',
+            'total_price',
+            'steel_base_unit_price',
+            'steel_long_fee_rule_id',
+            'steel_long_fee_price',
+        )
+        snapshots: list[dict] = []
+        for detail in details:
+            snapshots.append({field: cls._get_detail_value(detail, field, None) for field in snapshot_fields})
+        return snapshots
+
+    @classmethod
+    async def _load_group_detail_source_map(cls, db: AsyncSession, details: list) -> dict[int, object]:
+        detail_ids = [
+            int(cls._get_detail_value(item, 'request_detail_id', 0) or 0)
+            for item in details
+            if cls._get_detail_value(item, 'request_detail_id', None) is not None
+        ]
+        if not detail_ids:
+            return {}
+        if not hasattr(db, 'execute'):
+            return {}
+        source_details = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, detail_ids)
+        return {
+            int(item.id): item
+            for item in source_details
+            if getattr(item, 'id', None) is not None
+        }
+
+    @classmethod
+    async def _resolve_group_pricing(cls, db: AsyncSession, group, details: list) -> dict:
+        details = cls._snapshot_group_details(details)
+        source_detail_map = await cls._load_group_detail_source_map(db, details)
+        normalized_details: list[dict] = []
+        steel_price_cache: dict[str, list] = {}
+        total_amount = 0.0
+        biz_type = cls._get_group_value(group, 'biz_type', None)
+
+        for detail in details:
+            request_detail_id = int(cls._get_detail_value(detail, 'request_detail_id', 0) or 0)
+            group_quantity = cls._to_number(cls._get_detail_value(detail, 'group_quantity', 0))
+            source_detail = source_detail_map.get(request_detail_id)
+            material_mark = (
+                cls._clean_text(cls._get_detail_value(source_detail, 'material_mark', None))
+                or cls._clean_text(cls._get_detail_value(detail, 'material_mark', None))
+            )
+            specification = cls._get_detail_value(source_detail, 'specification', cls._get_detail_value(detail, 'specification', None))
+            weight = cls._to_number(cls._get_detail_value(source_detail, 'weight', cls._get_detail_value(detail, 'weight', 0)))
+            length = cls._get_detail_value(source_detail, 'length', cls._get_detail_value(detail, 'length', None))
+            unit_price = cls._get_detail_value(detail, 'unit_price', None)
+            steel_base_unit_price = cls._get_detail_value(detail, 'steel_base_unit_price', None)
+            steel_long_fee_rule_id = cls._get_detail_value(detail, 'steel_long_fee_rule_id', None)
+            steel_long_fee_price = cls._get_detail_value(detail, 'steel_long_fee_price', None)
+
+            if unit_price is None and PurchaseWorkbenchService._is_steel_biz_type(biz_type) and material_mark:
+                if material_mark not in steel_price_cache:
+                    steel_price_cache[material_mark] = await PurchaseWorkbenchService._load_active_steel_price_rows(
+                        db,
+                        material_mark=material_mark,
+                    )
+                matched_price = PurchaseWorkbenchService._pick_lowest_steel_price_row(
+                    steel_price_cache.get(material_mark, []),
+                    specification=specification,
+                )
+                if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
+                    steel_base_unit_price = float(matched_price.unit_price)
+                    matched_fee_rules = await PurchaseWorkbenchService._load_active_steel_long_fee_rules(
+                        db,
+                        supplier_id=getattr(matched_price, 'supplier_id', None),
+                        material_mark=material_mark,
+                    )
+                    selected_fee_rule = PurchaseWorkbenchService._pick_matching_steel_long_fee_rule(
+                        matched_fee_rules,
+                        length=cls._to_number(length) if length is not None else None,
+                    )
+                    steel_long_fee_rule_id = (
+                        int(getattr(selected_fee_rule, 'id')) if selected_fee_rule is not None else None
+                    )
+                    steel_long_fee_price = (
+                        float(getattr(selected_fee_rule, 'fee_price', 0) or 0) if selected_fee_rule is not None else None
+                    )
+                    unit_price = round(steel_base_unit_price + float(steel_long_fee_price or 0), 4)
+
+            total_price = PurchaseWorkbenchService._calculate_split_total_price(
+                {
+                    'weight': weight,
+                    'quantity': cls._to_number(cls._get_detail_value(source_detail, 'quantity', group_quantity)),
+                    'remaining_quantity': group_quantity,
+                },
+                unit_price=unit_price,
+                biz_type=biz_type,
+            )
+            total_amount += total_price
+            normalized_details.append(
+                {
+                    'request_detail_id': request_detail_id,
+                    'material_no': cls._get_detail_value(detail, 'material_no', None),
+                    'material_name': cls._get_detail_value(detail, 'material_name', None),
+                    'specification': specification,
+                    'material_mark': material_mark,
+                    'part_name': cls._get_detail_value(detail, 'part_name', None),
+                    'group_quantity': group_quantity,
+                    'weight': weight or None,
+                    'unit_price': unit_price,
+                    'total_price': total_price,
+                    'steel_base_unit_price': steel_base_unit_price,
+                    'steel_long_fee_rule_id': steel_long_fee_rule_id,
+                    'steel_long_fee_price': steel_long_fee_price,
+                }
+            )
+
+        return {
+            'detail_rows': normalized_details,
+            'group_total_amount': round(total_amount, 2) if details else None,
+        }
+
+    @staticmethod
+    def _normalize_region_tuple(obj) -> tuple[str | None, str | None, str | None]:
+        if obj is None:
+            return None, None, None
+        province = getattr(obj, 'province_code', None) if not isinstance(obj, dict) else obj.get('province_code')
+        city = getattr(obj, 'city_code', None) if not isinstance(obj, dict) else obj.get('city_code')
+        district = getattr(obj, 'district_code', None) if not isinstance(obj, dict) else obj.get('district_code')
+        return province, city, district
+
+    @classmethod
+    def _calculate_geo_rank_score(cls, receive_site, partner) -> tuple[int, str]:
+        site_province, site_city, _site_district = cls._normalize_region_tuple(receive_site)
+        partner_province, partner_city, _partner_district = cls._normalize_region_tuple(partner)
+        if site_city and partner_city and site_city == partner_city:
+            return 1, 'same_city'
+        if site_province and partner_province and site_province == partner_province:
+            return 2, 'same_province'
+        return 3, 'cross_province'
+
+    @classmethod
+    async def _apply_receive_site_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
+        receive_site_id = cls._get_group_value(group, 'receive_site_id', None)
+        if not payloads:
+            return payloads
+        if receive_site_id is None:
+            for item in payloads:
+                item['ranking_reason'] = item.get('ranking_reason') or 'existing_rank'
+            return payloads
+
+        supplier_ids = [int(item.get('partner_id')) for item in payloads if item.get('partner_id') is not None]
+        site_priorities = await SupplierReceiveSitePriorityDao.list_by_receive_site_and_suppliers(
+            db, int(receive_site_id), supplier_ids
+        )
+        priority_map = {
+            int(item.supplier_id): item
+            for item in site_priorities
+            if getattr(item, 'supplier_id', None) is not None
+        }
+        receive_site = await ReceiveSiteDao.get_by_id(db, int(receive_site_id))
+        partner_rows = await PartnerDao.list_partners_by_ids(db, supplier_ids)
+        partner_map = {int(item.id): item for item in partner_rows if getattr(item, 'id', None) is not None}
+
+        for item in payloads:
+            partner_id = int(item.get('partner_id'))
+            priority = priority_map.get(partner_id)
+            if priority is not None:
+                item['site_priority_level'] = int(getattr(priority, 'priority_level', 9) or 9)
+                item['site_priority_type'] = getattr(priority, 'priority_type', None)
+                item['ranking_reason'] = 'receive_site_priority'
+                continue
+
+            item['site_priority_level'] = None
+            item['site_priority_type'] = None
+            partner = partner_map.get(partner_id)
+            if receive_site is not None and partner is not None:
+                geo_rank, geo_reason = cls._calculate_geo_rank_score(receive_site, partner)
+                item['geo_rank'] = geo_rank
+                item['ranking_reason'] = geo_reason
+            else:
+                item['geo_rank'] = 99
+                item['ranking_reason'] = 'existing_rank'
+
+        payloads = sorted(
+            payloads,
+            key=lambda item: (
+                int(item.get('site_priority_level') or 999999),
+                int(item.get('geo_rank') or 999999),
+                int(item.get('rank_no') or 999999),
+                -float(item.get('total_score') or 0),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(payloads, start=1):
+            payload['rank_no'] = index
+            payload.pop('geo_rank', None)
+        return payloads
+
+    @classmethod
+    def _build_group_candidate_payloads(
+        cls,
+        *,
+        group_id: int,
+        group,
+        details: list,
+        detail_candidate_map: dict[int, list],
+    ) -> list[dict]:
+        aggregated: dict[int, dict] = {}
+        group = cls._snapshot_group(group)
+        request_id = int(cls._get_group_value(group, 'request_id'))
+        for detail in details:
+            detail_id = int(cls._get_detail_value(detail, 'request_detail_id'))
+            for candidate in detail_candidate_map.get(detail_id, []):
+                partner_id = getattr(candidate, 'partner_id', None)
+                if partner_id is None:
+                    continue
+                key = int(partner_id)
+                current = aggregated.get(key)
+                if not current:
+                    current = {
+                        'request_id': request_id,
+                        'split_group_id': int(group_id),
+                        'group_uid': cls._get_group_value(group, 'group_uid', None),
+                        'biz_type': cls._get_group_value(group, 'biz_type', None),
+                        'category_name': cls._get_group_value(group, 'category_name', None),
+                        'partner_id': key,
+                        'partner_name': getattr(candidate, 'partner_name', None),
+                        'rank_no': getattr(candidate, 'rank_no', None),
+                        'match_score': float(getattr(candidate, 'match_score', 0) or 0),
+                        'price_score': float(getattr(candidate, 'price_score', 0) or 0),
+                        'delivery_score': float(getattr(candidate, 'delivery_score', 0) or 0),
+                        'quality_score': float(getattr(candidate, 'quality_score', 0) or 0),
+                        'cooperation_score': float(getattr(candidate, 'cooperation_score', 0) or 0),
+                        'total_score': float(getattr(candidate, 'total_score', 0) or 0),
+                        'price': None,
+                        'status': 'pending',
+                        'source_type': getattr(candidate, 'source_type', None),
+                        'match_rule_id': None,
+                        'match_reason': getattr(candidate, 'match_reason', None),
+                        'metadata': {'detailIds': [detail_id]},
+                        'created_by': None,
+                        'updated_by': None,
+                    }
+                    aggregated[key] = current
+                    continue
+                current['match_score'] += float(getattr(candidate, 'match_score', 0) or 0)
+                current['price_score'] += float(getattr(candidate, 'price_score', 0) or 0)
+                current['delivery_score'] += float(getattr(candidate, 'delivery_score', 0) or 0)
+                current['quality_score'] += float(getattr(candidate, 'quality_score', 0) or 0)
+                current['cooperation_score'] += float(getattr(candidate, 'cooperation_score', 0) or 0)
+                current['total_score'] += float(getattr(candidate, 'total_score', 0) or 0)
+                current_rank = current.get('rank_no')
+                candidate_rank = getattr(candidate, 'rank_no', None)
+                if candidate_rank is not None:
+                    current['rank_no'] = candidate_rank if current_rank is None else min(int(current_rank), int(candidate_rank))
+                detail_ids = current.setdefault('metadata', {}).setdefault('detailIds', [])
+                if detail_id not in detail_ids:
+                    detail_ids.append(detail_id)
+                if not current.get('match_reason') and getattr(candidate, 'match_reason', None):
+                    current['match_reason'] = getattr(candidate, 'match_reason', None)
+
+        payloads = sorted(
+            aggregated.values(),
+            key=lambda item: (
+                int(item.get('rank_no') or 999999),
+                -float(item.get('total_score') or 0),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(payloads, start=1):
+            payload['rank_no'] = index
+        return payloads
+
+    @classmethod
+    async def _get_or_rebuild_group_candidates(cls, db: AsyncSession, group_id: int, group, details: list | None = None) -> list:
+        candidates = await PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id(db, group_id)
+        if candidates:
+            return candidates
+
+        details = cls._snapshot_group_details(
+            details if details is not None else await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        )
+        detail_candidate_map: dict[int, list] = {}
+        for detail in details:
+            detail_id = int(cls._get_detail_value(detail, 'request_detail_id'))
+            detail_candidate_map[detail_id] = await PurchaseRequestSupplierMatchService.list_candidates_by_detail_services(
+                db, detail_id
+            )
+
+        payloads = cls._build_group_candidate_payloads(
+            group_id=group_id,
+            group=group,
+            details=details,
+            detail_candidate_map=detail_candidate_map,
+        )
+        payloads = await cls._apply_receive_site_priority(db, group, payloads)
+        payloads = await cls._apply_supplier_category_config_priority(db, group, payloads)
+        if not payloads:
+            return []
+
+        await PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id(db, group_id)
+        rebuilt_candidates = []
+        for payload in payloads:
+            rebuilt_candidates.append(await PurchaseRequestSupplierCandidateDao.add_group_candidate(db, payload))
+        return rebuilt_candidates
+
+    @classmethod
+    def _build_group_candidate_models(cls, candidates: list, group) -> list[PurchaseDecisionGroupCandidateModel]:
+        category_code = cls._get_group_value(group, 'biz_type', None)
+        result: list[PurchaseDecisionGroupCandidateModel] = []
+        for item in candidates:
+            payload = PurchaseDecisionGroupCandidateModel.model_validate(item).model_dump()
+            payload['match_reason'] = PurchaseRequestSupplierMatchService._normalize_match_rule_reason_text(
+                payload.get('match_reason'),
+                category_code,
+            )
+            result.append(PurchaseDecisionGroupCandidateModel.model_validate(payload))
+        return result
+
     @classmethod
     def _build_status_label(cls, group) -> str:
-        status = cls._clean_text(getattr(group, 'group_status', None)) or 'pending_supplier_confirm'
-        mapping = {
-            'pending_supplier_confirm': '待确认供应商',
-            'pending_delivery_confirm': '待确认区域/交期',
-            'pending_pricing_confirm': '待确认定价',
-            'decision_confirmed': '决策已完成',
-            'ordered': '已生成采购订单',
-        }
-        return mapping.get(status, '待决策')
+        status = (
+            cls._clean_text(cls._get_group_value(group, 'group_status', None))
+            or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+        )
+        label = PurchaseStatusRegistry.label_split_group_status(status)
+        return label if label != status else '待决策'
 
     @classmethod
     def _normalize_group_status(cls, group) -> str:
-        status = cls._clean_text(getattr(group, 'group_status', None)) or 'pending_supplier_confirm'
-        if status == 'ordered':
+        status = (
+            cls._clean_text(cls._get_group_value(group, 'group_status', None))
+            or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+        )
+        if status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED:
             return status
-        if getattr(group, 'final_confirmed_price', None) is not None and getattr(group, 'delivery_date', None):
-            return 'decision_confirmed'
-        if getattr(group, 'delivery_date', None):
-            return 'pending_pricing_confirm'
-        if getattr(group, 'supplier_id', None):
-            return 'pending_delivery_confirm'
+        if cls._get_group_value(group, 'final_confirmed_price', None) is not None and cls._get_group_value(group, 'delivery_date', None):
+            return PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
+        if cls._get_group_value(group, 'delivery_date', None):
+            return PurchaseStatusRegistry.GROUP_STATUS_PENDING_PRICING_CONFIRM
+        if cls._get_group_value(group, 'supplier_id', None):
+            return PurchaseStatusRegistry.GROUP_STATUS_PENDING_DELIVERY_CONFIRM
         return status
+
+    @classmethod
+    async def _resolve_confirmed_supplier(cls, db: AsyncSession, group_id: int, group, payload: PurchaseDecisionConfirmModel) -> tuple[int, str | None]:
+        payload_supplier_id = int(payload.supplier_id) if payload.supplier_id is not None else None
+        current_supplier_id = int(cls._get_group_value(group, 'supplier_id')) if cls._get_group_value(group, 'supplier_id') is not None else None
+        current_supplier_name = cls._get_group_value(group, 'supplier_name', None)
+        if payload_supplier_id is None:
+            if current_supplier_id is None:
+                raise ValueError('请先选择候选供应商，再确认采购决策')
+            return current_supplier_id, current_supplier_name
+        if current_supplier_id is not None and payload_supplier_id == current_supplier_id:
+            return current_supplier_id, current_supplier_name
+
+        candidates = await cls._get_or_rebuild_group_candidates(db, group_id, group)
+        matched_candidate = next(
+            (
+                candidate
+                for candidate in candidates
+                if getattr(candidate, 'partner_id', None) is not None
+                and int(getattr(candidate, 'partner_id')) == payload_supplier_id
+            ),
+            None,
+        )
+        if matched_candidate is None:
+            raise ValueError('确认供应商必须来自当前拆单组候选供应商')
+        return payload_supplier_id, getattr(matched_candidate, 'partner_name', None)
 
     @classmethod
     async def list_group_rows_services(cls, db: AsyncSession) -> list[PurchaseDecisionRowModel]:
         rows = await PurchaseRequestSplitGroupDao.list_group_rows(db)
         result: list[PurchaseDecisionRowModel] = []
         for group in rows:
+            group_snapshot = cls._snapshot_group(group)
+            details = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, int(group_snapshot['id'])))
+            pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, details)
             result.append(
                 PurchaseDecisionRowModel(
-                    group_id=int(group.id),
-                    group_no=str(group.group_no),
-                    request_id=int(group.request_id),
-                    request_no=getattr(group, 'request_no', None),
-                    mold_no=getattr(group, 'mold_no', None),
-                    receive_mode=getattr(group, 'receive_mode', None),
-                    supplier_name=getattr(group, 'supplier_name', None),
-                    detail_count=int(getattr(group, 'detail_count', 0) or 0),
-                    total_quantity=cls._to_number(getattr(group, 'total_quantity', 0)),
-                    total_amount=round(float(getattr(group, 'total_amount', 0) or 0), 2),
-                    delivery_region=getattr(group, 'delivery_region', None),
-                    delivery_date=getattr(group, 'delivery_date', None),
-                    pricing_mode=getattr(group, 'pricing_mode', None),
-                    final_confirmed_price=float(getattr(group, 'final_confirmed_price', 0))
-                    if getattr(group, 'final_confirmed_price', None) is not None
+                    group_id=int(group_snapshot['id']),
+                    group_no=str(group_snapshot['group_no']),
+                    request_id=int(group_snapshot['request_id']),
+                    request_no=group_snapshot.get('request_no'),
+                    biz_type=group_snapshot.get('biz_type'),
+                    mold_no=group_snapshot.get('mold_no'),
+                    receive_mode=group_snapshot.get('receive_mode'),
+                    receive_site_id=int(group_snapshot['receive_site_id']) if group_snapshot.get('receive_site_id') is not None else None,
+                    receive_site_name=group_snapshot.get('receive_site_name'),
+                    receive_site_type=group_snapshot.get('receive_site_type'),
+                    supplier_name=group_snapshot.get('supplier_name'),
+                    detail_count=int(group_snapshot.get('detail_count') or 0),
+                    total_quantity=cls._to_number(group_snapshot.get('total_quantity', 0)),
+                    total_amount=pricing_payload.get('group_total_amount')
+                    if pricing_payload.get('group_total_amount') is not None
+                    else round(float(group_snapshot.get('total_amount') or 0), 2),
+                    delivery_date=await cls._resolve_group_delivery_date(db, group_snapshot),
+                    pricing_mode=group_snapshot.get('pricing_mode'),
+                    final_confirmed_price=float(group_snapshot.get('final_confirmed_price', 0))
+                    if group_snapshot.get('final_confirmed_price') is not None
                     else None,
-                    group_status=cls._normalize_group_status(group),
-                    decision_status_label=cls._build_status_label(group),
+                    group_status=cls._normalize_group_status(group_snapshot),
+                    decision_status_label=cls._build_status_label(group_snapshot),
                 )
             )
         return result
@@ -87,43 +642,47 @@ class PurchaseDecisionService:
         group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
-        details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        group_snapshot = cls._snapshot_group(group)
+        details = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
+        pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, details)
+        candidates = await cls._get_or_rebuild_group_candidates(db, group_id, group_snapshot, details)
         return PurchaseDecisionDetailModel(
-            group_id=int(group.id),
-            group_no=str(group.group_no),
-            request_id=int(group.request_id),
-            request_no=getattr(group, 'request_no', None),
-            supplier_id=int(group.supplier_id) if getattr(group, 'supplier_id', None) is not None else None,
-            supplier_name=getattr(group, 'supplier_name', None),
-            mold_no=getattr(group, 'mold_no', None),
-            receive_mode=getattr(group, 'receive_mode', None),
-            detail_count=int(getattr(group, 'detail_count', 0) or 0),
-            total_quantity=cls._to_number(getattr(group, 'total_quantity', 0)),
-            total_amount=round(float(getattr(group, 'total_amount', 0) or 0), 2),
-            delivery_region=getattr(group, 'delivery_region', None),
-            delivery_date=getattr(group, 'delivery_date', None),
-            pricing_mode=getattr(group, 'pricing_mode', None),
-            suggested_price=float(getattr(group, 'suggested_price', 0))
-            if getattr(group, 'suggested_price', None) is not None
+            group_id=int(group_snapshot['id']),
+            group_no=str(group_snapshot['group_no']),
+            request_id=int(group_snapshot['request_id']),
+            request_no=group_snapshot.get('request_no'),
+            biz_type=group_snapshot.get('biz_type'),
+            supplier_id=int(group_snapshot['supplier_id']) if group_snapshot.get('supplier_id') is not None else None,
+            supplier_name=group_snapshot.get('supplier_name'),
+            mold_no=group_snapshot.get('mold_no'),
+            receive_mode=group_snapshot.get('receive_mode'),
+            receive_site_id=int(group_snapshot['receive_site_id']) if group_snapshot.get('receive_site_id') is not None else None,
+            receive_site_name=group_snapshot.get('receive_site_name'),
+            receive_site_type=group_snapshot.get('receive_site_type'),
+            receive_address_snapshot=group_snapshot.get('receive_address_snapshot'),
+            detail_count=int(group_snapshot.get('detail_count') or 0),
+            total_quantity=cls._to_number(group_snapshot.get('total_quantity', 0)),
+            total_amount=pricing_payload.get('group_total_amount')
+            if pricing_payload.get('group_total_amount') is not None
+            else round(float(group_snapshot.get('total_amount') or 0), 2),
+            delivery_date=await cls._resolve_group_delivery_date(db, group_snapshot),
+            pricing_mode=group_snapshot.get('pricing_mode'),
+            suggested_price=float(group_snapshot.get('suggested_price', 0))
+            if group_snapshot.get('suggested_price') is not None
+            else pricing_payload.get('group_total_amount'),
+            final_confirmed_price=float(group_snapshot.get('final_confirmed_price', 0))
+            if group_snapshot.get('final_confirmed_price') is not None
             else None,
-            final_confirmed_price=float(getattr(group, 'final_confirmed_price', 0))
-            if getattr(group, 'final_confirmed_price', None) is not None
-            else None,
-            pricing_remark=getattr(group, 'pricing_remark', None),
-            group_status=cls._normalize_group_status(group),
-            decision_status_label=cls._build_status_label(group),
-            order_no=getattr(group, 'order_no', None),
-            details=[
-                PurchaseDecisionDetailItemModel(
-                    request_detail_id=int(item.request_detail_id),
-                    material_no=getattr(item, 'material_no', None),
-                    material_name=getattr(item, 'material_name', None),
-                    specification=getattr(item, 'specification', None),
-                    part_name=getattr(item, 'part_name', None),
-                    group_quantity=cls._to_number(getattr(item, 'group_quantity', 0)),
-                )
-                for item in details
-            ],
+            pricing_remark=group_snapshot.get('pricing_remark'),
+            group_status=cls._normalize_group_status(group_snapshot),
+            decision_status_label=cls._build_status_label(group_snapshot),
+            current_stage_code=group_snapshot.get('current_stage_code'),
+            abnormal_flag=bool(group_snapshot.get('abnormal_flag', False)),
+            abnormal_reason=group_snapshot.get('abnormal_reason'),
+            frozen_flag=bool(group_snapshot.get('frozen_flag', False)),
+            order_no=group_snapshot.get('order_no'),
+            details=[PurchaseDecisionDetailItemModel.model_validate(item) for item in pricing_payload.get('detail_rows', [])],
+            candidates=cls._build_group_candidate_models(candidates, group_snapshot),
         )
 
     @classmethod
@@ -139,19 +698,40 @@ class PurchaseDecisionService:
         group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
-        if cls._clean_text(getattr(group, 'group_status', None)) == 'ordered':
+        group_snapshot = cls._snapshot_group(group)
+        if cls._clean_text(group_snapshot.get('group_status')) == PurchaseStatusRegistry.GROUP_STATUS_ORDERED:
             raise ValueError('已生成采购订单的分组不支持再次确认决策')
-        if getattr(group, 'supplier_id', None) is None:
-            raise ValueError('当前拆单组缺少供应商，不能确认决策')
+        if cls._clean_text(group_snapshot.get('group_status')) == PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
+            raise ValueError('采购决策已完成，不支持再次确认')
+        supplier_id, supplier_name = await cls._resolve_confirmed_supplier(db, group_id, group_snapshot, payload)
 
-        group_no = str(group.group_no)
+        group_no = str(group_snapshot['group_no'])
         now = datetime.now()
+        resolved_price_exception = (
+            cls._clean_text(group_snapshot.get('abnormal_reason')) == 'steel_price_missing'
+            and payload.final_confirmed_price is not None
+        )
+        abnormal_flag = False if resolved_price_exception else bool(group_snapshot.get('abnormal_flag', False))
+        abnormal_reason = None if resolved_price_exception else group_snapshot.get('abnormal_reason')
+        abnormal_note = None if resolved_price_exception else group_snapshot.get('abnormal_note')
+        flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
+            group_status=PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
+            has_order=False,
+            has_delivery=False,
+            has_arrival=False,
+            has_inbound=False,
+            abnormal_flag=abnormal_flag,
+            abnormal_reason=abnormal_reason,
+            abnormal_note=abnormal_note,
+            frozen_flag=False,
+        )
         await PurchaseRequestSplitGroupDao.update_group(
             db,
             group_id,
             {
-                'group_status': 'decision_confirmed',
-                'delivery_region': payload.delivery_region,
+                'group_status': PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
+                'supplier_id': supplier_id,
+                'supplier_name': supplier_name,
                 'delivery_date': payload.delivery_date,
                 'pricing_mode': payload.pricing_mode,
                 'suggested_price': payload.suggested_price,
@@ -159,15 +739,35 @@ class PurchaseDecisionService:
                 'pricing_remark': cls._clean_text(payload.pricing_remark),
                 'decision_confirmed_by': operator_id,
                 'decision_confirmed_at': now,
+                'current_stage_code': flow_fields['current_stage_code'],
+                'stage_snapshot': flow_fields['stage_snapshot'],
+                'abnormal_flag': flow_fields['abnormal_flag'],
+                'abnormal_reason': flow_fields['abnormal_reason'],
+                'abnormal_note': flow_fields['abnormal_note'],
+                'frozen_flag': flow_fields['frozen_flag'],
                 'updated_by': operator_id,
                 'updated_at': now,
             },
         )
+        await PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot(
+            db,
+            group_id=group_id,
+            supplier_id=supplier_id,
+            supplier_name=supplier_name,
+        )
+        await cls._sync_group_request_detail_supplier_confirmation(
+            db,
+            group_id=group_id,
+            supplier_id=supplier_id,
+            supplier_name=supplier_name,
+            operator_id=operator_id,
+        )
+        await PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, group_id, supplier_id)
         await db.commit()
         return PurchaseDecisionConfirmResultModel(
             group_id=int(group_id),
             group_no=group_no,
-            group_status='decision_confirmed',
+            group_status=PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
             decision_confirmed_at=now,
         )
 
@@ -183,50 +783,74 @@ class PurchaseDecisionService:
         group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
-        normalized_status = cls._normalize_group_status(group)
-        if normalized_status != 'decision_confirmed':
+        group_snapshot = cls._snapshot_group(group)
+        normalized_status = cls._normalize_group_status(group_snapshot)
+        if normalized_status != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
             raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')
 
-        purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(group.request_id))
-        if not purchase_request:
-            raise ValueError(f'当前拆单组关联的采购申请已失效，请重新拆单: {int(group.request_id)}')
+        if bool(group_snapshot.get('abnormal_flag', False)):
+            raise ValueError('异常分组未处理完成，不能生成采购订单')
+        if group_snapshot.get('supplier_id') is None:
+            raise ValueError('当前拆单组未确认供应商，不能生成采购订单')
+        if group_snapshot.get('delivery_date') is None:
+            raise ValueError('当前拆单组未确认交期，不能生成采购订单')
+        if group_snapshot.get('final_confirmed_price') is None:
+            raise ValueError('当前拆单组未确认最终价格，不能生成采购订单')
 
-        details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(group_snapshot['request_id']))
+        if not purchase_request:
+            raise ValueError(f'当前拆单组关联的采购申请已失效，请重新拆单: {int(group_snapshot["request_id"])}')
+
+        details = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
+        pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, details)
+        pricing_detail_map = {
+            int(item.get('request_detail_id')): item
+            for item in pricing_payload.get('detail_rows', [])
+            if item.get('request_detail_id') is not None
+        }
+        group_mold_id = int(group_snapshot['mold_id']) if group_snapshot.get('mold_id') is not None else None
         group_payload = {
-            'supplier_id': int(group.supplier_id),
-            'supplier_name': getattr(group, 'supplier_name', None),
-            'mold_id': int(group.mold_id),
-            'mold_no': getattr(group, 'mold_no', None),
-            'receive_mode': getattr(group, 'receive_mode', None) or 'company_warehouse',
+            'supplier_id': int(group_snapshot['supplier_id']),
+            'supplier_name': group_snapshot.get('supplier_name'),
+            'mold_id': group_mold_id,
+            'mold_no': group_snapshot.get('mold_no'),
+            'receive_mode': group_snapshot.get('receive_mode') or 'company_warehouse',
             'receive_party_type': 'company',
             'receive_party_id': None,
             'receive_party_name': None,
-            'request_ids': [int(group.request_id)],
-            'request_nos': [group.request_no] if getattr(group, 'request_no', None) else [],
-            'request_expected_dates': [group.delivery_date] if getattr(group, 'delivery_date', None) else [],
+            'request_ids': [int(group_snapshot['request_id'])],
+            'request_nos': [group_snapshot['request_no']] if group_snapshot.get('request_no') else [],
+            'request_expected_dates': [group_snapshot['delivery_date']] if group_snapshot.get('delivery_date') else [],
             'detail_count': len(details),
-            'total_quantity': cls._to_number(getattr(group, 'total_quantity', 0)),
-            'total_amount': float(getattr(group, 'final_confirmed_price', None) or getattr(group, 'total_amount', 0) or 0),
+            'total_quantity': cls._to_number(group_snapshot.get('total_quantity', 0)),
+            'total_amount': float(group_snapshot.get('final_confirmed_price') or group_snapshot.get('total_amount') or 0),
             'details': [
                 {
-                    'request_detail_id': int(item.request_detail_id),
-                    'request_id': int(group.request_id),
-                    'request_no': getattr(group, 'request_no', None),
-                    'supplier_id': int(group.supplier_id),
-                    'supplier_name': getattr(group, 'supplier_name', None),
-                    'mold_id': int(group.mold_id),
-                    'mold_no': getattr(group, 'mold_no', None),
-                    'receive_mode': getattr(group, 'receive_mode', None) or 'company_warehouse',
+                    'request_detail_id': int(item['request_detail_id']),
+                    'request_id': int(group_snapshot['request_id']),
+                    'request_no': group_snapshot.get('request_no'),
+                    'supplier_id': int(group_snapshot['supplier_id']),
+                    'supplier_name': group_snapshot.get('supplier_name'),
+                    'mold_id': group_mold_id,
+                    'mold_no': group_snapshot.get('mold_no'),
+                    'receive_mode': group_snapshot.get('receive_mode') or 'company_warehouse',
                     'receive_party_type': 'company',
                     'receive_party_id': None,
                     'receive_party_name': None,
-                    'material_no': getattr(item, 'material_no', None),
-                    'material_name': getattr(item, 'material_name', None),
-                    'specification': getattr(item, 'specification', None),
-                    'part_name': getattr(item, 'part_name', None),
-                    'remaining_quantity': cls._to_number(getattr(item, 'group_quantity', 0)),
-                    'unit_price': float(getattr(item, 'unit_price', None)) if getattr(item, 'unit_price', None) is not None else None,
-                    'total_price': float(getattr(item, 'total_price', 0) or 0),
+                    'material_no': item.get('material_no'),
+                    'material_name': item.get('material_name'),
+                    'specification': pricing_detail_map.get(int(item['request_detail_id']), {}).get('specification')
+                    or item.get('specification'),
+                    'part_name': item.get('part_name'),
+                    'remaining_quantity': cls._to_number(item.get('group_quantity', 0)),
+                    'unit_price': pricing_detail_map.get(int(item['request_detail_id']), {}).get('unit_price')
+                    if pricing_detail_map.get(int(item['request_detail_id']), {}).get('unit_price') is not None
+                    else (
+                        float(item.get('unit_price')) if item.get('unit_price') is not None else None
+                    ),
+                    'total_price': pricing_detail_map.get(int(item['request_detail_id']), {}).get('total_price')
+                    if pricing_detail_map.get(int(item['request_detail_id']), {}).get('total_price') is not None
+                    else float(item.get('total_price') or 0),
                 }
                 for item in details
             ],
@@ -234,10 +858,10 @@ class PurchaseDecisionService:
         result = await PurchaseOrderService.create_purchase_orders_from_workbench_groups_services(
             db,
             [group_payload],
-            expected_date=getattr(group, 'delivery_date', None),
+            expected_date=group_snapshot.get('delivery_date'),
             operator_id=operator_id,
             operator_name=operator_name,
-            remark=getattr(group, 'pricing_remark', None),
+            remark=group_snapshot.get('pricing_remark'),
         )
         first_order = result.orders[0] if result.orders else None
         await PurchaseRequestSplitGroupDao.mark_group_ordered(

@@ -30,6 +30,7 @@ class PurchaseWorkbenchSummaryModel(BaseModel):
     pricingItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Pending pricing items')
     arrivalItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Pending arrival items')
     exceptionItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Open exception items')
+    enhancementItems: list[PurchaseWorkbenchTodoItemModel] = Field(default_factory=list, description='Open phase4 enhancement items')
 
 
 class PurchaseWorkbenchSplitDetailItemModel(BaseModel):
@@ -41,22 +42,32 @@ class PurchaseWorkbenchSplitDetailItemModel(BaseModel):
     specification: str | None = Field(default=None, description='Specification')
     supplierId: int | None = Field(default=None, description='Final supplier id')
     supplierName: str | None = Field(default=None, description='Final supplier name')
+    candidateSupplierSummary: str | None = Field(default=None, description='Candidate supplier summary')
     moldId: int | None = Field(default=None, description='Mold id')
     moldNo: str | None = Field(default=None, description='Mold no')
     receiveMode: str = Field(default='company_warehouse', description='Receive mode')
     quantity: float = Field(default=0, description='Requested quantity')
     orderedQuantity: float = Field(default=0, description='Ordered quantity')
     remainingQuantity: float = Field(default=0, description='Remaining quantity')
+    weight: float = Field(default=0, description='Weight')
+    unitPrice: float | None = Field(default=None, description='Unit price')
     totalAmount: float = Field(default=0, description='Total amount')
 
 
 class PurchaseWorkbenchSplitGroupModel(BaseModel):
     groupKey: str = Field(description='Existing group key')
-    supplierId: int = Field(description='Supplier id')
+    supplierId: int | None = Field(default=None, description='Supplier id')
     supplierName: str | None = Field(default=None, description='Supplier name')
-    moldId: int = Field(description='Mold id')
+    candidateSupplierSummary: str | None = Field(default=None, description='Candidate supplier summary')
+    moldId: int | None = Field(default=None, description='Mold id')
     moldNo: str | None = Field(default=None, description='Mold no')
+    bizType: str | None = Field(default=None, description='Business type')
+    categoryName: str | None = Field(default=None, description='Rule category name')
     receiveMode: str = Field(default='company_warehouse', description='Receive mode')
+    receiveSiteId: int | None = Field(default=None, description='Receive site id')
+    receiveSiteName: str | None = Field(default=None, description='Receive site name')
+    receiveSiteType: str | None = Field(default=None, description='Receive site type')
+    receiveAddressSnapshot: str | None = Field(default=None, description='Receive address snapshot')
     detailCount: int = Field(default=0, description='Detail count')
     totalQuantity: float = Field(default=0, description='Total quantity')
     totalAmount: float = Field(default=0, description='Total amount')
@@ -73,6 +84,10 @@ class PurchaseWorkbenchSplitDetailModel(BaseModel):
 class PurchaseWorkbenchGroupAssignmentModel(BaseModel):
     requestDetailId: int = Field(description='Moved purchase request detail id')
     targetGroupKey: str = Field(description='Existing target group key')
+    receiveSiteId: int | None = Field(default=None, description='Receive site id')
+    receiveSiteName: str | None = Field(default=None, description='Receive site name')
+    receiveSiteType: str | None = Field(default=None, description='Receive site type')
+    receiveAddressSnapshot: str | None = Field(default=None, description='Receive address snapshot')
 
 
 class PurchaseWorkbenchSplitConfirmModel(BaseModel):

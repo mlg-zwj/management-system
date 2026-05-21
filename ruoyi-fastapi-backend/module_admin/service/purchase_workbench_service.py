@@ -1,11 +1,15 @@
 from datetime import datetime
+import inspect
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.entity.do.delivery_change_do import DeliveryChange
+from module_admin.entity.do.design_change_do import DesignChange
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.mold_do import Mold
+from module_admin.entity.do.procure_price_do import ProcureSteelLongFeeRule, ProcureSteelPrice
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -16,6 +20,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
 )
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionSplitSubmitResultModel, PurchaseDecisionSubmitGroupModel
 from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchGroupAssignmentModel,
@@ -32,6 +37,8 @@ from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchTodoItemModel,
 )
 from module_admin.service.purchase_order_service import PurchaseOrderService
+from module_admin.service.purchase_request_supplier_match_service import PurchaseRequestSupplierMatchService
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
@@ -39,6 +46,10 @@ class PurchaseWorkbenchService:
     """Purchase workbench summary service."""
 
     ACTIVE_REQUEST_STATUSES = (1, 2)
+    OPEN_DESIGN_CHANGE_STATUSES = (1, 2, 3, 4)
+    OPEN_DELIVERY_CHANGE_STATUSES = ('draft', 'pending', 'approved', 'processing')
+    SUPPLEMENT_REQUEST_TYPES = (2,)
+    SUPPLEMENT_REQUEST_STATUSES = (0, 1, 2)
     OVERVIEW_NODE_TITLES = {
         'request': '采购申请',
         'split': '拆单分组',
@@ -64,6 +75,31 @@ class PurchaseWorkbenchService:
         return text or None
 
     @classmethod
+    def _has_split_supplier(cls, row: dict) -> bool:
+        supplier_id = row.get('supplier_id')
+        try:
+            return supplier_id is not None and int(supplier_id) > 0
+        except (TypeError, ValueError):
+            return False
+
+    @classmethod
+    def _is_split_candidate(cls, row: dict) -> bool:
+        return cls._to_number(row.get('remaining_quantity')) > 0
+
+    @classmethod
+    def _is_request_split_allowed(cls, row: dict) -> bool:
+        if 'request_status' not in row:
+            return True
+        try:
+            return int(row.get('request_status') or -1) in cls.ACTIVE_REQUEST_STATUSES
+        except (TypeError, ValueError):
+            return False
+
+    @classmethod
+    def _filter_split_allowed_rows(cls, rows: list[dict]) -> list[dict]:
+        return [row for row in rows if cls._is_request_split_allowed(row)]
+
+    @classmethod
     async def _load_request_detail_rows(cls, db: AsyncSession, *, include_all_statuses: bool = False) -> list[dict]:
         conditions = [PurchaseRequest.is_deleted == 0]
         if not include_all_statuses:
@@ -81,7 +117,12 @@ class PurchaseWorkbenchService:
                     PurchaseRequestDetail.material_no.label('material_no'),
                     PurchaseRequestDetail.material_name.label('material_name'),
                     PurchaseRequestDetail.specification.label('specification'),
+                    PurchaseRequestDetail.material_mark.label('material_mark'),
+                    PurchaseRequestDetail.length.label('length'),
                     PurchaseRequestDetail.quantity.label('quantity'),
+                    PurchaseRequestDetail.weight.label('weight'),
+                    PurchaseRequestDetail.unit_price.label('unit_price'),
+                    PurchaseRequestDetail.total_price.label('total_price'),
                     PurchaseRequestDetail.supplier_id.label('supplier_id'),
                     PurchaseRequestDetail.supplier_name.label('supplier_name'),
                     PurchaseRequestDetail.supplier_confirmed_flag.label('supplier_confirmed_flag'),
@@ -253,32 +294,457 @@ class PurchaseWorkbenchService:
         return decorated_rows
 
     @staticmethod
-    def _build_group_key(*, supplier_id: int, mold_id: int, receive_mode: str) -> str:
-        return f'{int(supplier_id)}:{int(mold_id)}:{receive_mode}'
+    def _optional_int(value) -> int | None:
+        if value is None or value == '':
+            return None
+        return int(value)
+
+    @classmethod
+    def _derive_biz_type(cls, row: dict) -> str:
+        return cls._clean_text(row.get('biz_type')) or cls._clean_text(row.get('material_category')) or 'general'
+
+    @classmethod
+    def _derive_category_name(cls, row: dict) -> str:
+        return (
+            cls._clean_text(row.get('category_name'))
+            or cls._clean_text(row.get('legacy_category_name'))
+            or cls._clean_text(row.get('material_category'))
+            or 'unmatched'
+        )
+
+    @classmethod
+    def _is_steel_biz_type(cls, biz_type: str | None) -> bool:
+        normalized = (cls._clean_text(biz_type) or '').lower()
+        return normalized in {'steel', 'steel_plate'}
+
+    @classmethod
+    def _calculate_remaining_weight(cls, row: dict) -> float:
+        total_weight = cls._to_number(row.get('weight'))
+        if total_weight <= 0:
+            return 0.0
+        total_quantity = cls._to_number(row.get('quantity'))
+        remaining_quantity = cls._to_number(row.get('remaining_quantity'))
+        if total_quantity <= 0:
+            return total_weight
+        return round(total_weight * remaining_quantity / total_quantity, 3)
+
+    @classmethod
+    def _calculate_split_total_price(cls, row: dict, *, unit_price: float | None, biz_type: str | None) -> float:
+        normalized_unit_price = float(unit_price or 0)
+        if cls._is_steel_biz_type(biz_type):
+            return round(cls._calculate_remaining_weight(row) * normalized_unit_price, 2)
+        return round(cls._to_number(row.get('remaining_quantity')) * normalized_unit_price, 2)
+
+    @classmethod
+    def _resolve_split_exception(cls, row: dict, *, biz_type: str | None, has_supplier_candidates: bool, unit_price: float | None) -> tuple[str, bool, str | None, str | None]:
+        if not has_supplier_candidates:
+            return (
+                'pending_supplier_decision',
+                True,
+                'supplier_candidate_missing',
+                'No supplier candidates available',
+            )
+        if cls._is_steel_biz_type(biz_type) and unit_price is None:
+            return (
+                'pending_pricing_confirm',
+                True,
+                'steel_price_missing',
+                'No approved steel weight price matched',
+            )
+        return 'grouped', False, None, None
+
+    @classmethod
+    async def _load_active_steel_price_rows(
+        cls,
+        db: AsyncSession,
+        *,
+        material_mark: str | None,
+    ) -> list[ProcureSteelPrice]:
+        normalized_mark = cls._clean_text(material_mark)
+        if not normalized_mark or not hasattr(db, 'execute'):
+            return []
+        result = await db.execute(
+            select(ProcureSteelPrice)
+            .where(
+                ProcureSteelPrice.material_mark == normalized_mark,
+                ProcureSteelPrice.effective_status == 'active',
+                ProcureSteelPrice.approval_status == 'approved',
+                ProcureSteelPrice.is_deleted == 0,
+            )
+            .order_by(ProcureSteelPrice.unit_price.asc(), ProcureSteelPrice.id.asc())
+        )
+        scalars_result = result.scalars()
+        if inspect.isawaitable(scalars_result):
+            scalars_result = await scalars_result
+        if not hasattr(scalars_result, 'all'):
+            return []
+        rows = scalars_result.all()
+        if inspect.isawaitable(rows):
+            rows = await rows
+        return list(rows)
+
+    @classmethod
+    async def _load_active_steel_long_fee_rules(
+        cls,
+        db: AsyncSession,
+        *,
+        supplier_id: int | None,
+        material_mark: str | None,
+    ) -> list[ProcureSteelLongFeeRule]:
+        normalized_mark = cls._clean_text(material_mark)
+        if supplier_id is None or not normalized_mark or not hasattr(db, 'execute'):
+            return []
+        result = await db.execute(
+            select(ProcureSteelLongFeeRule)
+            .where(
+                ProcureSteelLongFeeRule.supplier_id == int(supplier_id),
+                ProcureSteelLongFeeRule.material_mark == normalized_mark,
+                ProcureSteelLongFeeRule.effective_status == 'active',
+                ProcureSteelLongFeeRule.approval_status == 'approved',
+                ProcureSteelLongFeeRule.is_deleted == 0,
+            )
+            .order_by(ProcureSteelLongFeeRule.length_start.asc(), ProcureSteelLongFeeRule.id.asc())
+        )
+        scalars_result = result.scalars()
+        if inspect.isawaitable(scalars_result):
+            scalars_result = await scalars_result
+        if not hasattr(scalars_result, 'all'):
+            return []
+        rows = scalars_result.all()
+        if inspect.isawaitable(rows):
+            rows = await rows
+        return list(rows)
+
+    @classmethod
+    def _pick_lowest_steel_price_row(cls, price_rows: list[ProcureSteelPrice], *, specification: str | None):
+        del specification
+        if not price_rows:
+            return None
+        return min(
+            price_rows,
+            key=lambda row: (
+                float(getattr(row, 'unit_price', 0) or 0),
+                int(getattr(row, 'id', 0) or 0),
+            ),
+        )
+
+    @classmethod
+    def _pick_matching_steel_long_fee_rule(
+        cls,
+        fee_rules: list[ProcureSteelLongFeeRule],
+        *,
+        length: float | None,
+    ):
+        if length is None:
+            return None
+        for rule in fee_rules:
+            try:
+                start = float(getattr(rule, 'length_start', 0) or 0)
+                end = float(getattr(rule, 'length_end', 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if start <= float(length) < end:
+                return rule
+        return None
+
+    @classmethod
+    async def _enrich_rows_with_split_pricing(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return []
+        steel_price_cache: dict[str, list[ProcureSteelPrice]] = {}
+        enriched_rows: list[dict] = []
+        for row in rows:
+            enriched_row = dict(row)
+            biz_type = cls._derive_biz_type(enriched_row)
+            unit_price = float(enriched_row.get('unit_price')) if enriched_row.get('unit_price') is not None else None
+            final_price_source = cls._clean_text(enriched_row.get('final_price_source')) or None
+            if unit_price is None and cls._is_steel_biz_type(biz_type):
+                material_mark = cls._clean_text(enriched_row.get('material_mark'))
+                if material_mark:
+                    if material_mark not in steel_price_cache:
+                        steel_price_cache[material_mark] = await cls._load_active_steel_price_rows(
+                            db,
+                            material_mark=material_mark,
+                        )
+                    matched_price = cls._pick_lowest_steel_price_row(
+                        steel_price_cache.get(material_mark, []),
+                        specification=enriched_row.get('specification'),
+                    )
+                    if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
+                        base_unit_price = float(matched_price.unit_price)
+                        matched_fee_rule = await cls._load_active_steel_long_fee_rules(
+                            db,
+                            supplier_id=getattr(matched_price, 'supplier_id', None),
+                            material_mark=material_mark,
+                        )
+                        selected_fee_rule = cls._pick_matching_steel_long_fee_rule(
+                            matched_fee_rule,
+                            length=cls._to_number(enriched_row.get('length')) if enriched_row.get('length') is not None else None,
+                        )
+                        long_fee_price = (
+                            float(getattr(selected_fee_rule, 'fee_price', 0) or 0) if selected_fee_rule is not None else 0.0
+                        )
+                        unit_price = round(base_unit_price + long_fee_price, 4)
+                        final_price_source = (
+                            final_price_source or ('steel_weight_price+steel_long_fee' if long_fee_price else 'steel_weight_price')
+                        )
+                        enriched_row['steel_base_unit_price'] = base_unit_price
+                        enriched_row['steel_long_fee_rule_id'] = (
+                            int(getattr(selected_fee_rule, 'id')) if selected_fee_rule is not None else None
+                        )
+                        enriched_row['steel_long_fee_price'] = long_fee_price if long_fee_price else None
+            enriched_row['unit_price'] = unit_price
+            enriched_row['final_price_source'] = final_price_source
+            enriched_row['total_price'] = cls._calculate_split_total_price(
+                enriched_row,
+                unit_price=unit_price,
+                biz_type=biz_type,
+            )
+            enriched_rows.append(enriched_row)
+        return enriched_rows
+
+    @classmethod
+    def _split_rule_keywords(cls, value: str | None) -> list[str]:
+        text = cls._clean_text(value)
+        if not text:
+            return []
+        normalized = (
+            text.replace('，', ',')
+            .replace('、', ',')
+            .replace(';', ',')
+            .replace('\n', ',')
+            .replace('\r', ',')
+            .replace('\t', ',')
+        )
+        result: list[str] = []
+        for item in normalized.split(','):
+            keyword = cls._clean_text(item)
+            if keyword and keyword not in result:
+                result.append(keyword)
+        return result
+
+    @classmethod
+    def _is_fallback_keyword_rule(cls, rule) -> bool:
+        keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+        fallback_keywords = {'剩余其它', '剩余其他', '其它', '其他'}
+        return any(
+            keyword in fallback_keywords or any(marker in keyword for marker in fallback_keywords)
+            for keyword in keywords
+        )
+
+    @classmethod
+    def _match_rule_keywords(cls, row: dict, rule) -> list[str]:
+        keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+        if not keywords:
+            return []
+        fields = [
+            row.get('material_no'),
+            row.get('material_name'),
+            row.get('specification'),
+            row.get('material_mark'),
+            row.get('part_name'),
+            row.get('mold_no'),
+        ]
+        detail_fields = [field for field in (cls._clean_text(item) for item in fields) if field]
+        if not detail_fields:
+            return []
+        detail_text = ' | '.join(detail_fields).lower()
+        is_exact = int(getattr(rule, 'is_exact', 0) or 0) == 1
+        matched: list[str] = []
+        for keyword in keywords:
+            keyword_text = keyword.lower()
+            if is_exact:
+                if any(field.lower() == keyword_text for field in detail_fields):
+                    matched.append(keyword)
+            elif keyword_text in detail_text:
+                matched.append(keyword)
+        if not matched and cls._is_fallback_keyword_rule(rule):
+            matched.append('fallback')
+        return matched
+
+    @classmethod
+    def _select_row_match_rules(cls, row: dict, rules: list) -> tuple[object | None, list[str], list]:
+        specific_matches: list[tuple[object, list[str]]] = []
+        fallback_matches: list[tuple[object, list[str]]] = []
+
+        for rule in rules:
+            matched_keywords = cls._match_rule_keywords(row, rule)
+            rule_keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
+            if rule_keywords and not matched_keywords:
+                continue
+            if matched_keywords == ['fallback']:
+                fallback_matches.append((rule, matched_keywords))
+            else:
+                specific_matches.append((rule, matched_keywords))
+
+        selected_matches = specific_matches if specific_matches else fallback_matches
+        if not selected_matches:
+            return None, [], []
+
+        matched_rule, matched_keywords = selected_matches[-1]
+        matched_rules = [rule for rule, _ in selected_matches]
+        return matched_rule, matched_keywords, matched_rules
+
+    @classmethod
+    def _build_rule_candidate_supplier_snapshot(cls, rules: list) -> tuple[list[dict], str | None]:
+        candidates: list[dict] = []
+        seen_supplier_ids: set[int] = set()
+        for rule in rules:
+            supplier_id = cls._optional_int(getattr(rule, 'supplier_id', None))
+            if supplier_id is None or supplier_id in seen_supplier_ids:
+                continue
+            seen_supplier_ids.add(supplier_id)
+            supplier_name = cls._clean_text(getattr(rule, 'supplier_name', None)) or f'Supplier#{supplier_id}'
+            candidates.append(
+                {
+                    'supplier_id': supplier_id,
+                    'supplier_name': supplier_name,
+                    'match_rule_id': int(rule.id) if getattr(rule, 'id', None) is not None else None,
+                    'priority': int(getattr(rule, 'priority', 100) or 100),
+                }
+            )
+        candidates.sort(key=lambda item: (int(item.get('priority') or 100), item.get('supplier_name') or ''))
+        summary = ', '.join(item['supplier_name'] for item in candidates[:3]) if candidates else None
+        return candidates, summary
+
+    @classmethod
+    async def _decorate_rule_match_snapshots(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return []
+        if not hasattr(db, 'execute'):
+            return [
+                {
+                    **row,
+                    'category_name': cls._derive_category_name(row),
+                    'match_rule_ids': row.get('match_rule_ids') or [],
+                    'candidate_suppliers': row.get('candidate_suppliers') or [],
+                    'candidate_supplier_summary': row.get('candidate_supplier_summary'),
+                    'match_reason': cls._clean_text(row.get('match_reason'))
+                    or ('待人工分组' if row.get('supplier_id') is None else None),
+                }
+                for row in rows
+            ]
+        rule_cache: dict[tuple[str | None, int | None], list] = {}
+        decorated_rows: list[dict] = []
+        for row in rows:
+            material_category = cls._clean_text(row.get('material_category')) or None
+            material_id = cls._optional_int(row.get('material_id'))
+            cache_key = (material_category, material_id)
+            if cache_key not in rule_cache:
+                rule_cache[cache_key] = await PurchaseRequestSupplierCandidateDao.list_rules(
+                    db,
+                    material_category,
+                    material_id,
+                )
+            matched_rule, matched_keywords, matched_rules = cls._select_row_match_rules(row, rule_cache[cache_key])
+            if matched_rule:
+                candidate_suppliers, candidate_supplier_summary = cls._build_rule_candidate_supplier_snapshot(
+                    matched_rules
+                )
+                category_name = (
+                    cls._clean_text(getattr(matched_rule, 'category_name', None))
+                    or cls._clean_text(getattr(matched_rule, 'legacy_category_name', None))
+                    or material_category
+                    or 'matched'
+                )
+                match_keyword = '、'.join(matched_keywords) if matched_keywords else None
+                match_reason = f'命中规则#{int(matched_rule.id)}'
+                if match_keyword:
+                    match_reason = f'{match_reason}: {match_keyword}'
+                decorated_rows.append(
+                    {
+                        **row,
+                        'category_name': category_name,
+                        'match_keyword': match_keyword,
+                        'match_rule_id': int(matched_rule.id),
+                        'match_rule_ids': [
+                            int(rule.id) for rule in matched_rules if getattr(rule, 'id', None) is not None
+                        ],
+                        'match_reason': match_reason,
+                        'candidate_suppliers': candidate_suppliers,
+                        'candidate_supplier_summary': candidate_supplier_summary,
+                    }
+                )
+            else:
+                decorated_rows.append(
+                    {
+                        **row,
+                        'category_name': cls._derive_category_name(row),
+                        'match_keyword': None,
+                        'match_rule_id': None,
+                        'match_rule_ids': [],
+                        'match_reason': cls._clean_text(row.get('match_reason'))
+                        or ('待人工分组' if row.get('supplier_id') is None else None),
+                        'candidate_suppliers': [],
+                        'candidate_supplier_summary': None,
+                    }
+                )
+        return decorated_rows
+
+    @classmethod
+    def _build_group_key(
+        cls,
+        *,
+        supplier_id: int | None,
+        mold_id: int | None,
+        receive_mode: str,
+        biz_type: str | None = None,
+        category_name: str | None = None,
+        mold_no: str | None = None,
+    ) -> str:
+        normalized_biz_type = cls._clean_text(biz_type) or 'general'
+        normalized_category = cls._clean_text(category_name) or 'unmatched'
+        normalized_mold = str(mold_id) if mold_id is not None else (cls._clean_text(mold_no) or 'no_mold')
+        return f'pc:{normalized_biz_type}:{normalized_category}:{normalized_mold}:{receive_mode}'
 
     @classmethod
     def _build_split_candidates_from_workbench_rows(cls, ready_rows: list[dict]) -> list[dict]:
         candidates: list[dict] = []
         for row in ready_rows:
-            supplier_id = row.get('supplier_id')
             mold_id = row.get('mold_id')
-            if supplier_id is None or mold_id is None:
-                continue
             remaining_quantity = cls._to_number(row.get('remaining_quantity'))
             if remaining_quantity <= 0:
                 continue
-            unit_price = float(row.get('unit_price')) if row.get('unit_price') is not None else None
             receive_mode = cls._clean_text(row.get('receive_mode')) or 'company_warehouse'
+            normalized_mold_id = cls._optional_int(mold_id)
+            biz_type = cls._derive_biz_type(row)
+            category_name = cls._derive_category_name(row)
+            unit_price = float(row.get('unit_price')) if row.get('unit_price') is not None else None
+            total_price = cls._calculate_split_total_price(row, unit_price=unit_price, biz_type=biz_type)
+            split_status, abnormal_flag, abnormal_reason, abnormal_note = cls._resolve_split_exception(
+                row,
+                biz_type=biz_type,
+                has_supplier_candidates=bool(row.get('candidate_suppliers')),
+                unit_price=unit_price,
+            )
+            group_key = cls._build_group_key(
+                supplier_id=None,
+                mold_id=normalized_mold_id,
+                receive_mode=receive_mode,
+                biz_type=biz_type,
+                category_name=category_name,
+                mold_no=row.get('mold_no'),
+            )
             candidates.append(
                 {
                     'request_detail_id': int(row.get('detail_id')),
                     'request_id': int(row.get('request_id')),
                     'request_no': row.get('request_no'),
                     'request_expected_date': row.get('expected_date') or row.get('request_expected_date'),
-                    'supplier_id': int(supplier_id),
-                    'supplier_name': row.get('supplier_name'),
-                    'mold_id': int(mold_id),
+                    'supplier_id': None,
+                    'supplier_name': None,
+                    'mold_id': normalized_mold_id,
                     'mold_no': row.get('mold_no'),
+                    'group_key': group_key,
+                    'biz_type': biz_type,
+                    'category_name': category_name,
+                    'match_rule_ids': row.get('match_rule_ids') or [],
+                    'candidate_suppliers': row.get('candidate_suppliers') or [],
+                    'candidate_supplier_summary': row.get('candidate_supplier_summary'),
+                    'split_status': split_status,
+                    'abnormal_flag': abnormal_flag,
+                    'abnormal_reason': abnormal_reason,
+                    'abnormal_note': abnormal_note,
                     'receive_mode': receive_mode,
                     'receive_party_type': 'company',
                     'receive_party_id': None,
@@ -287,35 +753,275 @@ class PurchaseWorkbenchService:
                     'material_no': row.get('material_no'),
                     'material_name': row.get('material_name'),
                     'specification': row.get('specification'),
+                    'material_mark': row.get('material_mark'),
+                    'match_keyword': row.get('match_keyword'),
+                    'match_rule_id': row.get('match_rule_id'),
+                    'match_reason': row.get('match_reason') or '待人工分组',
                     'unit': row.get('unit'),
                     'part_id': row.get('part_id'),
                     'part_name': row.get('part_name'),
+                    'weight': cls._to_number(row.get('weight')),
                     'quantity': cls._to_number(row.get('quantity')),
                     'ordered_quantity': cls._to_number(row.get('ordered_quantity')),
                     'remaining_quantity': remaining_quantity,
                     'unit_price': unit_price,
-                    'total_price': round(remaining_quantity * (unit_price or 0), 2),
+                    'total_price': total_price,
                 }
             )
         return candidates
 
     @classmethod
+    def _build_workbench_split_groups(cls, candidates: list[dict]) -> list[dict]:
+        grouped: dict[str, dict] = {}
+        for item in candidates:
+            group_key = item.get('group_key') or cls._build_group_key(
+                supplier_id=item.get('supplier_id'),
+                mold_id=item.get('mold_id'),
+                receive_mode=str(item.get('receive_mode') or 'company_warehouse'),
+                biz_type=item.get('biz_type'),
+                category_name=item.get('category_name'),
+                mold_no=item.get('mold_no'),
+            )
+            group = grouped.get(group_key)
+            if not group:
+                group = {
+                    'group_key': group_key,
+                    'group_name': item.get('category_name') or item.get('material_name') or group_key,
+                    'supplier_id': item.get('supplier_id'),
+                    'supplier_name': item.get('supplier_name'),
+                    'mold_id': item.get('mold_id'),
+                    'mold_no': item.get('mold_no'),
+                    'biz_type': item.get('biz_type'),
+                    'category_name': item.get('category_name'),
+                    'match_rule_ids': [],
+                    'candidate_suppliers': [],
+                    'candidate_supplier_names': set(),
+                    'split_status': item.get('split_status') or 'grouped',
+                    'abnormal_flag': bool(item.get('abnormal_flag', False)),
+                    'abnormal_reason': item.get('abnormal_reason'),
+                    'abnormal_note': item.get('abnormal_note'),
+                    'receive_mode': item.get('receive_mode') or 'company_warehouse',
+                    'receive_party_type': item.get('receive_party_type'),
+                    'receive_party_id': item.get('receive_party_id'),
+                    'receive_party_name': item.get('receive_party_name'),
+                    'request_ids': set(),
+                    'request_nos': set(),
+                    'request_expected_dates': set(),
+                    'detail_count': 0,
+                    'total_quantity': 0.0,
+                    'total_amount': 0.0,
+                    'details': [],
+                }
+                grouped[group_key] = group
+
+            request_id = item.get('request_id')
+            request_no = item.get('request_no')
+            request_expected_date = item.get('request_expected_date')
+            if request_id is not None:
+                group['request_ids'].add(int(request_id))
+            if request_no:
+                group['request_nos'].add(str(request_no))
+            if request_expected_date is not None:
+                group['request_expected_dates'].add(request_expected_date)
+            if item.get('match_rule_id') is not None and item.get('match_rule_id') not in group['match_rule_ids']:
+                group['match_rule_ids'].append(item.get('match_rule_id'))
+            for supplier in item.get('candidate_suppliers') or []:
+                supplier_id = cls._optional_int(supplier.get('supplier_id'))
+                supplier_name = cls._clean_text(supplier.get('supplier_name'))
+                if supplier_id is not None and all(
+                    cls._optional_int(existing.get('supplier_id')) != supplier_id
+                    for existing in group['candidate_suppliers']
+                ):
+                    group['candidate_suppliers'].append(supplier)
+                if supplier_name:
+                    group['candidate_supplier_names'].add(supplier_name)
+            if item.get('split_status') == 'pending_pricing_confirm':
+                group['split_status'] = 'pending_pricing_confirm'
+            elif group.get('split_status') != 'pending_pricing_confirm' and item.get('split_status') == 'pending_supplier_decision':
+                group['split_status'] = 'pending_supplier_decision'
+            if item.get('abnormal_flag'):
+                group['abnormal_flag'] = True
+                group['abnormal_reason'] = item.get('abnormal_reason') or group.get('abnormal_reason')
+                group['abnormal_note'] = item.get('abnormal_note') or group.get('abnormal_note')
+
+            group['detail_count'] += 1
+            group['total_quantity'] += float(item.get('remaining_quantity') or 0)
+            group['total_amount'] += float(item.get('total_price') or 0)
+            group['details'].append(item)
+
+        result: list[dict] = []
+        for group in grouped.values():
+            group['request_ids'] = sorted(group['request_ids'])
+            group['request_nos'] = sorted(group['request_nos'])
+            group['request_expected_dates'] = sorted(group['request_expected_dates'])
+            group['match_rule_ids'] = sorted(int(item) for item in group['match_rule_ids'] if item is not None)
+            group['candidate_supplier_names'] = sorted(group['candidate_supplier_names'])
+            group['candidate_supplier_summary'] = (
+                ', '.join(group['candidate_supplier_names'][:3]) if group['candidate_supplier_names'] else None
+            )
+            group['total_quantity'] = round(group['total_quantity'], 3)
+            group['total_amount'] = round(group['total_amount'], 2)
+            group['details'] = sorted(
+                group['details'],
+                key=lambda item: (item.get('request_no') or '', int(item.get('request_detail_id') or 0)),
+            )
+            result.append(group)
+
+        result.sort(
+            key=lambda item: (
+                item.get('supplier_name') or '',
+                item.get('biz_type') or '',
+                item.get('category_name') or '',
+                item.get('mold_no') or '',
+                item.get('receive_mode') or '',
+                int(item.get('supplier_id') or 0),
+                int(item.get('mold_id') or 0),
+            )
+        )
+        return result
+
+    @classmethod
+    async def _load_detail_candidate_map(cls, db: AsyncSession, detail_ids: list[int]) -> dict[int, list]:
+        candidate_map: dict[int, list] = {}
+        if not hasattr(db, 'execute'):
+            return candidate_map
+        for detail_id in sorted({int(item) for item in detail_ids if item is not None}):
+            candidate_map[detail_id] = await PurchaseRequestSupplierMatchService.list_candidates_by_detail_services(db, detail_id)
+        return candidate_map
+
+    @classmethod
+    def _build_group_candidate_payloads(
+        cls,
+        *,
+        group_id: int,
+        group: dict,
+        detail_candidate_map: dict[int, list],
+        operator_id: int | None,
+    ) -> list[dict]:
+        aggregated: dict[int, dict] = {}
+        request_ids = group.get('request_ids') or []
+        request_id = int(request_ids[0]) if request_ids else 0
+        for detail in group.get('details', []):
+            detail_id = int(detail.get('request_detail_id') or 0)
+            for candidate in detail_candidate_map.get(detail_id, []):
+                partner_id = getattr(candidate, 'partner_id', None)
+                if partner_id is None:
+                    continue
+                key = int(partner_id)
+                current = aggregated.get(key)
+                if not current:
+                    current = {
+                        'request_id': request_id,
+                        'split_group_id': int(group_id),
+                        'group_uid': group.get('group_uid'),
+                        'biz_type': group.get('biz_type'),
+                        'category_name': group.get('category_name'),
+                        'partner_id': key,
+                        'partner_name': getattr(candidate, 'partner_name', None),
+                        'rank_no': getattr(candidate, 'rank_no', None),
+                        'match_score': float(getattr(candidate, 'match_score', 0) or 0),
+                        'price_score': float(getattr(candidate, 'price_score', 0) or 0),
+                        'delivery_score': float(getattr(candidate, 'delivery_score', 0) or 0),
+                        'quality_score': float(getattr(candidate, 'quality_score', 0) or 0),
+                        'cooperation_score': float(getattr(candidate, 'cooperation_score', 0) or 0),
+                        'total_score': float(getattr(candidate, 'total_score', 0) or 0),
+                        'price': None,
+                        'status': 'pending',
+                        'source_type': getattr(candidate, 'source_type', None),
+                        'match_rule_id': None,
+                        'match_reason': getattr(candidate, 'match_reason', None),
+                        'metadata': {'detailIds': [detail_id]},
+                        'created_by': operator_id,
+                        'updated_by': operator_id,
+                    }
+                    aggregated[key] = current
+                    continue
+                current['match_score'] += float(getattr(candidate, 'match_score', 0) or 0)
+                current['price_score'] += float(getattr(candidate, 'price_score', 0) or 0)
+                current['delivery_score'] += float(getattr(candidate, 'delivery_score', 0) or 0)
+                current['quality_score'] += float(getattr(candidate, 'quality_score', 0) or 0)
+                current['cooperation_score'] += float(getattr(candidate, 'cooperation_score', 0) or 0)
+                current['total_score'] += float(getattr(candidate, 'total_score', 0) or 0)
+                current_rank = current.get('rank_no')
+                candidate_rank = getattr(candidate, 'rank_no', None)
+                if candidate_rank is not None:
+                    current['rank_no'] = candidate_rank if current_rank is None else min(int(current_rank), int(candidate_rank))
+                detail_id_list = current.setdefault('metadata', {}).setdefault('detailIds', [])
+                if detail_id not in detail_id_list:
+                    detail_id_list.append(detail_id)
+                if not current.get('match_reason') and getattr(candidate, 'match_reason', None):
+                    current['match_reason'] = getattr(candidate, 'match_reason', None)
+
+        payloads = sorted(
+            aggregated.values(),
+            key=lambda item: (
+                int(item.get('rank_no') or 999999),
+                -float(item.get('total_score') or 0),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(payloads, start=1):
+            payload['rank_no'] = index
+        return payloads
+
+    @classmethod
+    async def _persist_group_supplier_candidates(
+        cls,
+        db: AsyncSession,
+        *,
+        groups: list[dict],
+        persisted_groups: list,
+        operator_id: int | None,
+    ) -> None:
+        if not groups or not persisted_groups:
+            return
+        if not hasattr(db, 'execute'):
+            return
+        detail_ids = [
+            int(detail.get('request_detail_id'))
+            for group in groups
+            for detail in group.get('details', [])
+            if detail.get('request_detail_id') is not None
+        ]
+        detail_candidate_map = await cls._load_detail_candidate_map(db, detail_ids)
+        for group, persisted_group in zip(groups, persisted_groups):
+            group_id = int(persisted_group['id']) if isinstance(persisted_group, dict) else int(persisted_group.id)
+            await PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id(db, group_id)
+            for payload in cls._build_group_candidate_payloads(
+                group_id=group_id,
+                group=group,
+                detail_candidate_map=detail_candidate_map,
+                operator_id=operator_id,
+            ):
+                await PurchaseRequestSupplierCandidateDao.add_group_candidate(db, payload)
+
+    @classmethod
     def _build_workbench_group_model(cls, group: dict) -> PurchaseWorkbenchSplitGroupModel:
         group_key = cls._build_group_key(
-            supplier_id=int(group['supplier_id']),
-            mold_id=int(group['mold_id']),
+            supplier_id=None,
+            mold_id=cls._optional_int(group.get('mold_id')),
             receive_mode=str(group.get('receive_mode') or 'company_warehouse'),
+            biz_type=group.get('biz_type'),
+            category_name=group.get('category_name'),
+            mold_no=group.get('mold_no'),
         )
         return PurchaseWorkbenchSplitGroupModel(
-            groupKey=group_key,
-            supplierId=int(group['supplier_id']),
-            supplierName=group.get('supplier_name'),
-            moldId=int(group['mold_id']),
+            groupKey=group.get('group_key') or group_key,
+            supplierId=None,
+            supplierName=None,
+            candidateSupplierSummary=None,
+            moldId=cls._optional_int(group.get('mold_id')),
             moldNo=group.get('mold_no'),
+            bizType=group.get('biz_type'),
+            categoryName=group.get('category_name'),
             receiveMode=group.get('receive_mode') or 'company_warehouse',
+            receiveSiteId=cls._optional_int(group.get('receive_site_id')),
+            receiveSiteName=group.get('receive_site_name'),
+            receiveSiteType=group.get('receive_site_type'),
+            receiveAddressSnapshot=group.get('receive_address_snapshot'),
             detailCount=int(group.get('detail_count') or 0),
             totalQuantity=cls._to_number(group.get('total_quantity')),
-            totalAmount=round(float(group.get('total_amount') or 0), 2),
+            totalAmount=0,
             detailIds=[int(item.get('request_detail_id')) for item in group.get('details', []) if item.get('request_detail_id') is not None],
         )
 
@@ -328,15 +1034,18 @@ class PurchaseWorkbenchService:
             materialNo=row.get('material_no'),
             materialName=row.get('material_name'),
             specification=row.get('specification'),
-            supplierId=int(row.get('supplier_id')) if row.get('supplier_id') is not None else None,
-            supplierName=row.get('supplier_name'),
+            supplierId=None,
+            supplierName=None,
+            candidateSupplierSummary=None,
             moldId=int(row.get('mold_id')) if row.get('mold_id') is not None else None,
             moldNo=row.get('mold_no'),
             receiveMode=cls._clean_text(row.get('receive_mode')) or 'company_warehouse',
             quantity=cls._to_number(row.get('quantity')),
             orderedQuantity=cls._to_number(row.get('ordered_quantity')),
             remainingQuantity=cls._to_number(row.get('remaining_quantity')),
-            totalAmount=round(float(row.get('total_price') or 0), 2),
+            weight=cls._to_number(row.get('weight')),
+            unitPrice=None,
+            totalAmount=0,
         )
 
     @classmethod
@@ -344,7 +1053,12 @@ class PurchaseWorkbenchService:
         request_no = cls._clean_text(rows[0].get('request_no')) if rows else None
         mold_nos = sorted({cls._clean_text(row.get('mold_no')) for row in rows if cls._clean_text(row.get('mold_no'))})
         supplier_names = sorted(
-            {cls._clean_text(row.get('supplier_name')) for row in rows if cls._clean_text(row.get('supplier_name'))}
+            {
+                cls._clean_text(supplier.get('supplier_name'))
+                for row in rows
+                for supplier in (row.get('candidate_suppliers') or [])
+                if cls._clean_text(supplier.get('supplier_name'))
+            }
         )
         expected_dates = [row.get('expected_date') or row.get('request_expected_date') for row in rows]
         normalized_expected_dates = [item for item in expected_dates if item is not None]
@@ -371,44 +1085,52 @@ class PurchaseWorkbenchService:
 
     @staticmethod
     def _request_status_label(status: int | None) -> tuple[str, str]:
+        normalized = int(status or 0)
+        label = PurchaseStatusRegistry.label_request_status(normalized)
         mapping = {
-            0: ('待审批', 'warning'),
-            1: ('已审批', 'primary'),
-            2: ('采购中', 'primary'),
-            3: ('已完成', 'success'),
-            4: ('已关闭', 'info'),
+            PurchaseStatusRegistry.REQUEST_STATUS_PENDING: 'warning',
+            PurchaseStatusRegistry.REQUEST_STATUS_APPROVED: 'primary',
+            PurchaseStatusRegistry.REQUEST_STATUS_PURCHASING: 'primary',
+            PurchaseStatusRegistry.REQUEST_STATUS_FINISHED: 'success',
+            PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED: 'info',
         }
-        return mapping.get(int(status or 0), ('未开始', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @staticmethod
     def _order_status_label(status: int | None) -> tuple[str, str]:
+        normalized = int(status or 0)
+        label = PurchaseStatusRegistry.label_order_status(normalized)
         mapping = {
-            0: ('待确认', 'warning'),
-            1: ('已生成', 'primary'),
-            2: ('部分执行', 'primary'),
-            3: ('已完成', 'success'),
-            4: ('已取消', 'info'),
+            PurchaseStatusRegistry.ORDER_STATUS_PENDING: 'warning',
+            PurchaseStatusRegistry.ORDER_STATUS_CONFIRMED: 'primary',
+            PurchaseStatusRegistry.ORDER_STATUS_PARTIAL_INBOUND: 'primary',
+            PurchaseStatusRegistry.ORDER_STATUS_FINISHED: 'success',
+            PurchaseStatusRegistry.ORDER_STATUS_CANCELLED: 'info',
         }
-        return mapping.get(int(status or 0), ('未生成', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @staticmethod
     def _delivery_status_label(status: str | None) -> tuple[str, str]:
+        normalized = str(status or '').strip()
+        label = PurchaseStatusRegistry.label_delivery_status(normalized)
         mapping = {
-            'shipping': ('已发货', 'warning'),
-            'partial_received': ('部分收货', 'primary'),
-            'received': ('收货完成', 'success'),
-            'cancelled': ('已取消', 'info'),
+            PurchaseStatusRegistry.DELIVERY_STATUS_SHIPPING: 'warning',
+            PurchaseStatusRegistry.DELIVERY_STATUS_PARTIAL_RECEIVED: 'primary',
+            PurchaseStatusRegistry.DELIVERY_STATUS_RECEIVED: 'success',
+            PurchaseStatusRegistry.DELIVERY_STATUS_CANCELLED: 'info',
         }
-        return mapping.get(str(status or '').strip(), ('未开始', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @staticmethod
     def _inbound_status_label(status: int | None) -> tuple[str, str]:
+        normalized = int(status or 0)
+        label = PurchaseStatusRegistry.label_inbound_status(normalized)
         mapping = {
-            0: ('待入库', 'warning'),
-            1: ('已入库', 'success'),
-            2: ('已取消', 'info'),
+            PurchaseStatusRegistry.INBOUND_STATUS_PENDING: 'warning',
+            PurchaseStatusRegistry.INBOUND_STATUS_FINISHED: 'success',
+            PurchaseStatusRegistry.INBOUND_STATUS_CANCELLED: 'info',
         }
-        return mapping.get(int(status or 0), ('未开始', 'info'))
+        return label, mapping.get(normalized, 'info')
 
     @classmethod
     def _build_request_node(cls, rows: list[dict]) -> PurchaseWorkbenchOverviewNodeModel:
@@ -416,16 +1138,19 @@ class PurchaseWorkbenchService:
         if not request_rows:
             return cls._build_overview_node('request', '未开始', 'info', 0)
         statuses = [int(row.get('request_status') or 0) for row in request_rows.values()]
-        if 0 in statuses:
+        if PurchaseStatusRegistry.REQUEST_STATUS_PENDING in statuses:
             label, type_ = ('待审批', 'warning')
-        elif 2 in statuses:
+        elif PurchaseStatusRegistry.REQUEST_STATUS_PURCHASING in statuses:
             label, type_ = ('采购中', 'primary')
-        elif 1 in statuses:
+        elif PurchaseStatusRegistry.REQUEST_STATUS_APPROVED in statuses:
             label, type_ = ('已审批', 'primary')
-        elif all(status == 3 for status in statuses):
+        elif all(status == PurchaseStatusRegistry.REQUEST_STATUS_FINISHED for status in statuses):
             label, type_ = ('已完成', 'success')
         else:
-            label, type_ = ('已关闭', 'info')
+            label, type_ = (
+                PurchaseStatusRegistry.label_request_status(PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED),
+                'info',
+            )
         return cls._build_overview_node('request', label, type_, len(request_rows))
 
     @classmethod
@@ -434,7 +1159,7 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if cls._is_split_candidate(row)
         ]
         ready_request_count = len({int(row['request_id']) for row in ready_rows if row.get('request_id') is not None})
         order_count = len({int(row['order_id']) for row in order_rows if row.get('order_id') is not None})
@@ -453,7 +1178,13 @@ class PurchaseWorkbenchService:
         if not request_rows:
             return cls._build_overview_node('decision', '未开始', 'info', 0)
         total = len(request_rows)
-        confirmed = len([row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) == 1])
+        confirmed = len(
+            [
+                row
+                for row in request_rows
+                if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+            ]
+        )
         if confirmed == 0:
             return cls._build_overview_node('decision', '待决策', 'warning', total)
         if confirmed < total:
@@ -462,7 +1193,11 @@ class PurchaseWorkbenchService:
 
     @classmethod
     def _build_pricing_node(cls, request_rows: list[dict]) -> PurchaseWorkbenchOverviewNodeModel:
-        confirmed_rows = [row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) == 1]
+        confirmed_rows = [
+            row
+            for row in request_rows
+            if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+        ]
         if not confirmed_rows:
             return cls._build_overview_node('pricing', '未开始', 'info', 0)
         priced = len([row for row in confirmed_rows if cls._clean_text(row.get('final_price_source'))])
@@ -477,11 +1212,11 @@ class PurchaseWorkbenchService:
         if not order_rows:
             return cls._build_overview_node('order', '未生成', 'info', 0)
         statuses = {int(row.get('status') or 0) for row in order_rows}
-        if statuses == {3}:
+        if statuses == {PurchaseStatusRegistry.ORDER_STATUS_FINISHED}:
             return cls._build_overview_node('order', '已完成', 'success', len(order_rows))
-        if statuses == {4}:
+        if statuses == {PurchaseStatusRegistry.ORDER_STATUS_CANCELLED}:
             return cls._build_overview_node('order', '已取消', 'info', len(order_rows))
-        if 2 in statuses:
+        if PurchaseStatusRegistry.ORDER_STATUS_PARTIAL_INBOUND in statuses:
             return cls._build_overview_node('order', '部分执行', 'primary', len(order_rows))
         return cls._build_overview_node('order', '已生成', 'primary', len(order_rows))
 
@@ -502,9 +1237,9 @@ class PurchaseWorkbenchService:
         if not delivery_rows:
             return cls._build_overview_node('arrival', '未开始', 'info', 0)
         statuses = {str(row.get('status') or '') for row in delivery_rows}
-        if statuses == {'received'}:
+        if statuses == {PurchaseStatusRegistry.DELIVERY_STATUS_RECEIVED}:
             return cls._build_overview_node('arrival', '已到货', 'success', len(delivery_rows))
-        if 'partial_received' in statuses:
+        if PurchaseStatusRegistry.DELIVERY_STATUS_PARTIAL_RECEIVED in statuses:
             return cls._build_overview_node('arrival', '部分到货', 'primary', len(delivery_rows))
         return cls._build_overview_node('arrival', '待到货', 'warning', len(delivery_rows))
 
@@ -516,7 +1251,7 @@ class PurchaseWorkbenchService:
                 return cls._build_overview_node('inbound', '未入库', 'warning', 0)
             return cls._build_overview_node('inbound', '未开始', 'info', 0)
         statuses = {int(row.get('status') or 0) for row in inbound_rows}
-        if statuses == {1}:
+        if statuses == {PurchaseStatusRegistry.INBOUND_STATUS_FINISHED}:
             return cls._build_overview_node('inbound', '已入库', 'success', inbound_count)
         if 0 in statuses:
             return cls._build_overview_node('inbound', '待入库', 'warning', inbound_count)
@@ -556,10 +1291,13 @@ class PurchaseWorkbenchService:
     @classmethod
     def _find_group_by_key(cls, groups: list[dict], target_group_key: str) -> dict | None:
         for group in groups:
-            group_key = cls._build_group_key(
-                supplier_id=int(group['supplier_id']),
-                mold_id=int(group['mold_id']),
+            group_key = group.get('group_key') or cls._build_group_key(
+                supplier_id=None,
+                mold_id=cls._optional_int(group.get('mold_id')),
                 receive_mode=str(group.get('receive_mode') or 'company_warehouse'),
+                biz_type=group.get('biz_type'),
+                category_name=group.get('category_name'),
+                mold_no=group.get('mold_no'),
             )
             if group_key == target_group_key:
                 return group
@@ -570,7 +1308,17 @@ class PurchaseWorkbenchService:
         cls, groups: list[dict], assignments: list[PurchaseWorkbenchGroupAssignmentModel] | list[dict]
     ) -> list[dict]:
         if not assignments:
-            return groups
+            return [
+                {
+                    **group,
+                    'delivery_date': (
+                        sorted(item for item in (group.get('request_expected_dates') or []) if item is not None)[0]
+                        if any(item is not None for item in (group.get('request_expected_dates') or []))
+                        else group.get('delivery_date')
+                    ),
+                }
+                for group in groups
+            ]
         normalized_groups = [
             {
                 **group,
@@ -600,6 +1348,11 @@ class PurchaseWorkbenchService:
                 raise ValueError(f'目标分组不存在: {assignment.targetGroupKey}')
             source_group, detail = current_group_detail
             if source_group is target_group:
+                if assignment.receiveSiteId is not None:
+                    target_group['receive_site_id'] = int(assignment.receiveSiteId)
+                    target_group['receive_site_name'] = assignment.receiveSiteName
+                    target_group['receive_site_type'] = assignment.receiveSiteType
+                    target_group['receive_address_snapshot'] = assignment.receiveAddressSnapshot
                 continue
             source_group['details'] = [item for item in source_group.get('details', []) if int(item.get('request_detail_id') or 0) != request_detail_id]
             target_group.setdefault('details', []).append(detail)
@@ -608,6 +1361,11 @@ class PurchaseWorkbenchService:
             detail['mold_id'] = target_group['mold_id']
             detail['mold_no'] = target_group.get('mold_no')
             detail['receive_mode'] = target_group.get('receive_mode') or 'company_warehouse'
+            if assignment.receiveSiteId is not None:
+                target_group['receive_site_id'] = int(assignment.receiveSiteId)
+                target_group['receive_site_name'] = assignment.receiveSiteName
+                target_group['receive_site_type'] = assignment.receiveSiteType
+                target_group['receive_address_snapshot'] = assignment.receiveAddressSnapshot
             detail_lookup[request_detail_id] = (target_group, detail)
 
         recalculated_groups: list[dict] = []
@@ -630,6 +1388,7 @@ class PurchaseWorkbenchService:
                     'request_ids': request_ids,
                     'request_nos': request_nos,
                     'request_expected_dates': request_expected_dates,
+                    'delivery_date': request_expected_dates[0] if request_expected_dates else group.get('delivery_date'),
                     'detail_count': len(details),
                     'total_quantity': round(sum(float(item.get('remaining_quantity') or 0) for item in details), 3),
                     'total_amount': round(sum(float(item.get('total_price') or 0) for item in details), 2),
@@ -689,6 +1448,9 @@ class PurchaseWorkbenchService:
     async def get_split_workbench_detail_services(cls, db: AsyncSession, request_id: int) -> PurchaseWorkbenchSplitDetailModel:
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
         scoped_rows = [row for row in detail_rows if int(row.get('request_id') or 0) == int(request_id)]
+        if scoped_rows and not any(cls._is_request_split_allowed(row) for row in scoped_rows):
+            raise ValueError('采购申请审批通过后才能进入拆单分组')
+        scoped_rows = cls._filter_split_allowed_rows(scoped_rows)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
             [int(row.get('detail_id')) for row in scoped_rows if row.get('detail_id') is not None],
@@ -697,12 +1459,13 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if cls._is_split_candidate(row)
         ]
+        ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
         candidates = cls._build_split_candidates_from_workbench_rows(ready_rows)
-        groups = PurchaseOrderService._build_split_groups(candidates)
+        groups = cls._build_workbench_split_groups(candidates)
         return PurchaseWorkbenchSplitDetailModel(
             requestId=int(request_id),
             requestNo=ready_rows[0].get('request_no'),
@@ -713,6 +1476,7 @@ class PurchaseWorkbenchService:
     @classmethod
     async def list_split_workbench_rows_services(cls, db: AsyncSession) -> list[PurchaseWorkbenchSplitRowModel]:
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
+        detail_rows = cls._filter_split_allowed_rows(detail_rows)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
             [int(row.get('detail_id')) for row in detail_rows if row.get('detail_id') is not None],
@@ -721,11 +1485,22 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if cls._is_split_candidate(row)
         ]
+        ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
+        persisted_group_rows = await PurchaseRequestSplitGroupDao.list_group_rows(db)
+        split_confirmed_request_ids: set[int] = set()
+        for group in persisted_group_rows:
+            request_id = getattr(group, 'request_id', None)
+            if request_id is None:
+                continue
+            split_confirmed_request_ids.add(int(request_id))
         grouped_rows: dict[int, list[dict]] = {}
         for row in ready_rows:
-            grouped_rows.setdefault(int(row.get('request_id')), []).append(row)
+            request_id = int(row.get('request_id'))
+            if request_id in split_confirmed_request_ids:
+                continue
+            grouped_rows.setdefault(request_id, []).append(row)
         result = [
             cls._build_split_workbench_row(request_id, rows)
             for request_id, rows in sorted(grouped_rows.items(), key=lambda item: item[0])
@@ -740,6 +1515,7 @@ class PurchaseWorkbenchService:
             [int(row.get('detail_id')) for row in detail_rows if row.get('detail_id') is not None],
         )
         request_rows = cls._decorate_request_rows(detail_rows, ordered_quantity_map)
+        request_rows = await cls._enrich_rows_with_split_pricing(db, request_rows)
         order_rows = await cls._load_order_overview_rows(db)
         delivery_rows = await cls._load_delivery_overview_rows(db)
         inbound_rows = await cls._load_inbound_overview_rows(db)
@@ -871,7 +1647,7 @@ class PurchaseWorkbenchService:
             order_rows = [row for row in await cls._load_order_overview_rows(db) if int(row.get('mold_id') or 0) == mold_id]
             request_map = {}
             for row in request_rows:
-                if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0:
+                if cls._is_split_candidate(row):
                     request_map.setdefault(int(row['request_id']), []).append(row)
             items = []
             for request_id, rows in request_map.items():
@@ -892,7 +1668,10 @@ class PurchaseWorkbenchService:
                 cls._build_overview_history_item(
                     item_id=f"decision-{row.get('detail_id')}",
                     record_no=row.get('request_no') or f"明细#{row.get('detail_id')}",
-                    status_label='已确认' if int(row.get('supplier_confirmed_flag') or 0) == 1 else '待决策',
+                    status_label=
+                    '已确认'
+                    if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
+                    else '待决策',
                     event_time=row.get('approval_time') or row.get('expected_date'),
                     summary=row.get('material_name') or row.get('material_no'),
                     path='/purchase/request',
@@ -913,7 +1692,7 @@ class PurchaseWorkbenchService:
                     query={'focus': 'pricing', 'requestId': str(row.get('request_id') or '')},
                 )
                 for row in request_rows
-                if int(row.get('supplier_confirmed_flag') or 0) == 1
+                if int(row.get('supplier_confirmed_flag') or 0) == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED
             ]
             node = cls._build_pricing_node(request_rows)
         elif node_code == 'delivery':
@@ -1006,9 +1785,11 @@ class PurchaseWorkbenchService:
         operator_id: int | None = None,
         operator_name: str | None = None,
     ) -> PurchaseDecisionSplitSubmitResultModel:
-        await PurchaseRequestSplitGroupDao.ensure_schema(db)
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
         scoped_rows = [row for row in detail_rows if int(row.get('request_id') or 0) == int(request_id)]
+        if scoped_rows and not any(cls._is_request_split_allowed(row) for row in scoped_rows):
+            raise ValueError('采购申请审批通过后才能进入拆单分组')
+        scoped_rows = cls._filter_split_allowed_rows(scoped_rows)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
             [int(row.get('detail_id')) for row in scoped_rows if row.get('detail_id') is not None],
@@ -1017,12 +1798,13 @@ class PurchaseWorkbenchService:
         ready_rows = [
             row
             for row in request_rows
-            if int(row.get('supplier_confirmed_flag') or 0) == 1 and float(row.get('remaining_quantity') or 0) > 0
+            if cls._is_split_candidate(row)
         ]
+        ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
         candidates = cls._build_split_candidates_from_workbench_rows(ready_rows)
-        groups = PurchaseOrderService._build_split_groups(candidates)
+        groups = cls._build_workbench_split_groups(candidates)
         final_groups = cls._apply_group_assignments(groups, assignments or [])
         persisted_groups = await PurchaseRequestSplitGroupDao.replace_request_groups(
             db,
@@ -1059,7 +1841,12 @@ class PurchaseWorkbenchService:
                 )
                 .where(
                     PurchaseSupplierDelivery.is_deleted == 0,
-                    PurchaseSupplierDelivery.status.in_(('shipping', 'partial_received')),
+                    PurchaseSupplierDelivery.status.in_(
+                        (
+                            PurchaseStatusRegistry.DELIVERY_STATUS_SHIPPING,
+                            PurchaseStatusRegistry.DELIVERY_STATUS_PARTIAL_RECEIVED,
+                        )
+                    ),
                 )
                 .order_by(
                     PurchaseSupplierDelivery.expected_arrival_time.asc().nullslast(),
@@ -1120,6 +1907,91 @@ class PurchaseWorkbenchService:
         return [dict(row) for row in rows]
 
     @classmethod
+    async def _load_design_change_rows(cls, db: AsyncSession) -> list[dict]:
+        rows = (
+            await db.execute(
+                select(
+                    DesignChange.id.label('change_id'),
+                    DesignChange.change_no.label('change_no'),
+                    DesignChange.change_name.label('change_name'),
+                    DesignChange.status.label('status'),
+                    DesignChange.mold_id.label('mold_id'),
+                    DesignChange.mold_no.label('mold_no'),
+                    DesignChange.created_at.label('created_at'),
+                )
+                .where(
+                    DesignChange.is_deleted == 0,
+                    DesignChange.status.in_(cls.OPEN_DESIGN_CHANGE_STATUSES),
+                )
+                .order_by(DesignChange.created_at.desc().nullslast(), DesignChange.id.desc())
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def _load_delivery_change_rows(cls, db: AsyncSession) -> list[dict]:
+        rows = (
+            await db.execute(
+                select(
+                    DeliveryChange.id.label('change_id'),
+                    DeliveryChange.change_no.label('change_no'),
+                    DeliveryChange.change_type.label('change_type'),
+                    DeliveryChange.status.label('status'),
+                    DeliveryChange.target_type.label('target_type'),
+                    DeliveryChange.target_no.label('target_no'),
+                    DeliveryChange.target_name.label('target_name'),
+                    DeliveryChange.created_at.label('created_at'),
+                )
+                .where(
+                    DeliveryChange.is_deleted == 0,
+                    DeliveryChange.status.in_(cls.OPEN_DELIVERY_CHANGE_STATUSES),
+                )
+                .order_by(DeliveryChange.created_at.desc().nullslast(), DeliveryChange.id.desc())
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def _load_supplement_request_rows(cls, db: AsyncSession) -> list[dict]:
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseRequest.id.label('request_id'),
+                    PurchaseRequest.request_no.label('request_no'),
+                    PurchaseRequest.request_type.label('request_type'),
+                    PurchaseRequest.source_type.label('source_type'),
+                    PurchaseRequest.change_reason_type.label('change_reason_type'),
+                    PurchaseRequest.change_reason_text.label('change_reason_text'),
+                    PurchaseRequest.abnormal_flag.label('abnormal_flag'),
+                    PurchaseRequest.abnormal_reason.label('abnormal_reason'),
+                    PurchaseRequest.created_at.label('created_at'),
+                    func.max(PurchaseRequestDetail.mold_id).label('mold_id'),
+                    func.max(PurchaseRequestDetail.mold_no).label('mold_no'),
+                )
+                .select_from(PurchaseRequest)
+                .join(PurchaseRequestDetail, PurchaseRequestDetail.request_id == PurchaseRequest.id, isouter=True)
+                .where(
+                    PurchaseRequest.is_deleted == 0,
+                    PurchaseRequest.request_type.in_(cls.SUPPLEMENT_REQUEST_TYPES),
+                    PurchaseRequest.status.in_(cls.SUPPLEMENT_REQUEST_STATUSES),
+                )
+                .group_by(
+                    PurchaseRequest.id,
+                    PurchaseRequest.request_no,
+                    PurchaseRequest.request_type,
+                    PurchaseRequest.source_type,
+                    PurchaseRequest.change_reason_type,
+                    PurchaseRequest.change_reason_text,
+                    PurchaseRequest.abnormal_flag,
+                    PurchaseRequest.abnormal_reason,
+                    PurchaseRequest.created_at,
+                )
+                .order_by(PurchaseRequest.created_at.desc().nullslast(), PurchaseRequest.id.desc())
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
     def _build_exception_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
         subtitle_pieces: list[str] = []
         purchase_order_no = cls._clean_text(row.get('purchase_order_no'))
@@ -1142,22 +2014,111 @@ class PurchaseWorkbenchService:
             action_label='去处理',
         )
 
+    @staticmethod
+    def _design_change_status_label(status: int | None) -> str:
+        mapping = {
+            1: '草稿',
+            2: '待评审',
+            3: '待确认',
+            4: '执行中',
+            5: '已完成',
+            6: '已取消',
+        }
+        try:
+            normalized = int(status or 0)
+        except (TypeError, ValueError):
+            normalized = 0
+        return mapping.get(normalized, str(status or '-'))
+
+    @staticmethod
+    def _delivery_change_status_label(status: str | None) -> str:
+        mapping = {
+            'draft': '草稿',
+            'pending': '待审批',
+            'approved': '已通过',
+            'rejected': '已拒绝',
+            'processing': '处理中',
+            'closed': '已关闭',
+            'cancelled': '已取消',
+        }
+        normalized = str(status or '').strip()
+        return mapping.get(normalized, normalized or '-')
+
+    @classmethod
+    def _build_design_change_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
+        mold_no = cls._clean_text(row.get('mold_no'))
+        subtitle = f'模具:{mold_no}' if mold_no else None
+        return PurchaseWorkbenchTodoItemModel(
+            id=f"design-change-{row.get('change_id')}",
+            title=cls._clean_text(row.get('change_name')) or cls._clean_text(row.get('change_no')) or f"设变#{row.get('change_id')}",
+            subtitle=subtitle,
+            badge=cls._design_change_status_label(row.get('status')),
+            path='/designChange/apply',
+            query={
+                'focus': 'design-change',
+                'changeNo': cls._clean_text(row.get('change_no')) or '',
+            },
+            action_label='去复核',
+        )
+
+    @classmethod
+    def _build_delivery_change_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
+        target_text = cls._clean_text(row.get('target_no')) or cls._clean_text(row.get('target_name'))
+        return PurchaseWorkbenchTodoItemModel(
+            id=f"delivery-change-{row.get('change_id')}",
+            title=cls._clean_text(row.get('change_no')) or f"交期变更#{row.get('change_id')}",
+            subtitle=target_text,
+            badge=cls._delivery_change_status_label(row.get('status')),
+            path='/system/deliveryChange',
+            query={
+                'focus': 'delivery-change',
+                'changeNo': cls._clean_text(row.get('change_no')) or '',
+            },
+            action_label='去处理',
+        )
+
+    @classmethod
+    def _build_supplement_request_item(cls, row: dict) -> PurchaseWorkbenchTodoItemModel:
+        subtitle_pieces: list[str] = []
+        mold_no = cls._clean_text(row.get('mold_no'))
+        reason = cls._clean_text(row.get('change_reason_text')) or cls._clean_text(row.get('abnormal_reason'))
+        if mold_no:
+            subtitle_pieces.append(f'模具:{mold_no}')
+        if reason:
+            subtitle_pieces.append(reason)
+        return PurchaseWorkbenchTodoItemModel(
+            id=f"supplement-request-{row.get('request_id')}",
+            title=cls._clean_text(row.get('request_no')) or f"补采申请#{row.get('request_id')}",
+            subtitle=' | '.join(subtitle_pieces) if subtitle_pieces else None,
+            badge='旁路补采',
+            path='/purchase/request',
+            query={
+                'focus': 'supplement',
+                'requestId': str(row.get('request_id') or ''),
+                'autoOpen': '1',
+            },
+            action_label='去跟进',
+        )
+
     @classmethod
     async def get_summary_services(cls, db: AsyncSession) -> PurchaseWorkbenchSummaryModel:
-        await PurchaseRequestDetailDao._ensure_stage4_schema(db)
-        await PurchaseSupplierDeliveryService._ensure_third_version_schema(db)
         detail_rows = await cls._load_request_detail_rows(db)
         ordered_quantity_map = await cls._load_ordered_quantity_map(
             db,
             [int(row.get('detail_id')) for row in detail_rows if row.get('detail_id') is not None],
         )
         request_rows = cls._decorate_request_rows(detail_rows, ordered_quantity_map)
+        request_rows = await cls._enrich_rows_with_split_pricing(db, request_rows)
 
         pending_decision_rows = [
-            row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) != 1 and row.get('remaining_quantity', 0) > 0
+            row
+            for row in request_rows
+            if not cls._has_split_supplier(row) and row.get('remaining_quantity', 0) > 0
         ]
         ready_split_rows = [
-            row for row in request_rows if int(row.get('supplier_confirmed_flag') or 0) == 1 and row.get('remaining_quantity', 0) > 0
+            row
+            for row in request_rows
+            if cls._is_split_candidate(row)
         ]
         pending_pricing_rows = [
             row
@@ -1167,6 +2128,15 @@ class PurchaseWorkbenchService:
 
         arrival_rows = await cls._load_arrival_rows(db)
         exception_rows = await cls._load_exception_rows(db)
+        design_change_rows = await cls._load_design_change_rows(db)
+        delivery_change_rows = await cls._load_delivery_change_rows(db)
+        supplement_request_rows = await cls._load_supplement_request_rows(db)
+        enhancement_items = [
+            *[cls._build_design_change_item(row) for row in design_change_rows],
+            *[cls._build_delivery_change_item(row) for row in delivery_change_rows],
+            *[cls._build_supplement_request_item(row) for row in supplement_request_rows],
+            *[cls._build_exception_item(row) for row in exception_rows],
+        ]
 
         metrics = [
             PurchaseWorkbenchMetricModel(
@@ -1209,6 +2179,14 @@ class PurchaseWorkbenchService:
                 path='/purchase/supplierDeliveryException',
                 query={'focus': 'exception'},
             ),
+            PurchaseWorkbenchMetricModel(
+                code='open_enhancement',
+                title='流程增强待办',
+                count=len(enhancement_items),
+                description='异常旁路、设计变更、追加采购、交期变更等事项，挂回既有采购主链处理',
+                path='/purchase/workbench',
+                query={'focus': 'enhancement'},
+            ),
         ]
 
         return PurchaseWorkbenchSummaryModel(
@@ -1228,4 +2206,5 @@ class PurchaseWorkbenchService:
             ],
             arrivalItems=[cls._build_arrival_item(row) for row in arrival_rows[:8]],
             exceptionItems=[cls._build_exception_item(row) for row in exception_rows[:8]],
+            enhancementItems=enhancement_items[:8],
         )

@@ -1,0 +1,302 @@
+BEGIN;
+
+-- 2026-05-12_purchase_runtime_cleanup.sql
+-- Goal:
+-- 1. Clear procurement runtime data from the current PostgreSQL database.
+-- 2. Preserve procurement base data such as supplier match rules and price masters.
+-- 3. Clean scoped workflow / notice / inbound residue that is created by procurement runtime records.
+
+-- Snapshot runtime identifiers first so preview counts and scoped cleanup use the same target set.
+CREATE TEMP TABLE tmp_purchase_request_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_request;
+
+CREATE TEMP TABLE tmp_purchase_request_detail_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_request_detail;
+
+CREATE TEMP TABLE tmp_purchase_split_group_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_request_split_group;
+
+CREATE TEMP TABLE tmp_purchase_order_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_order;
+
+CREATE TEMP TABLE tmp_purchase_order_detail_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_order_detail;
+
+CREATE TEMP TABLE tmp_purchase_delivery_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_delivery;
+
+CREATE TEMP TABLE tmp_purchase_delivery_detail_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_delivery_detail;
+
+CREATE TEMP TABLE tmp_purchase_arrival_confirm_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_arrival_confirm;
+
+CREATE TEMP TABLE tmp_purchase_direct_delivery_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_direct_delivery;
+
+CREATE TEMP TABLE tmp_purchase_request_workflow_instance_ids ON COMMIT DROP AS
+SELECT id
+FROM public.wf_process_instance
+WHERE business_type = 'purchase_request';
+
+CREATE TEMP TABLE tmp_purchase_request_notice_ids ON COMMIT DROP AS
+SELECT notice_id
+FROM public.sys_notice
+WHERE remark LIKE '%"bt":"purchase_request"%';
+
+CREATE TEMP TABLE tmp_material_inbound_detail_ids ON COMMIT DROP AS
+SELECT DISTINCT d.id, d.inbound_id
+FROM public.material_inbound_detail d
+WHERE EXISTS (
+        SELECT 1
+        FROM tmp_purchase_order_detail_ids pod
+        WHERE pod.id = d.order_detail_id
+    )
+   OR EXISTS (
+        SELECT 1
+        FROM tmp_purchase_order_ids po
+        WHERE po.id = d.order_id
+    )
+   OR EXISTS (
+        SELECT 1
+        FROM tmp_purchase_delivery_detail_ids pdd
+        WHERE pdd.id = d.supplier_delivery_detail_id
+    )
+   OR EXISTS (
+        SELECT 1
+        FROM tmp_purchase_delivery_ids pd
+        WHERE pd.id = d.supplier_delivery_id
+    );
+
+CREATE TEMP TABLE tmp_material_inbound_ids_candidate ON COMMIT DROP AS
+SELECT DISTINCT inbound_id AS id
+FROM tmp_material_inbound_detail_ids
+WHERE inbound_id IS NOT NULL;
+
+-- Delete inbound heads only when they become empty after procurement-linked inbound details are removed.
+CREATE TEMP TABLE tmp_material_inbound_ids_to_delete ON COMMIT DROP AS
+SELECT c.id
+FROM tmp_material_inbound_ids_candidate c
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM public.material_inbound_detail d
+    WHERE d.inbound_id = c.id
+      AND NOT EXISTS (
+          SELECT 1
+          FROM tmp_material_inbound_detail_ids td
+          WHERE td.id = d.id
+      )
+);
+
+CREATE TEMP TABLE tmp_material_inbound_workflow_instance_ids ON COMMIT DROP AS
+SELECT id
+FROM public.wf_process_instance
+WHERE business_type = 'material_inbound'
+  AND business_id IN (SELECT id FROM tmp_material_inbound_ids_to_delete);
+
+CREATE TEMP TABLE tmp_material_inbound_notice_ids ON COMMIT DROP AS
+SELECT n.notice_id
+FROM public.sys_notice n
+WHERE n.remark LIKE '%"bt":"material_inbound"%'
+  AND EXISTS (
+      SELECT 1
+      FROM tmp_material_inbound_ids_to_delete i
+      WHERE n.remark LIKE '%"bi":' || i.id || '%'
+  );
+
+-- Preview counts before deletion.
+SELECT 'purchase_request' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_request_ids
+UNION ALL
+SELECT 'purchase_request_detail' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_request_detail_ids
+UNION ALL
+SELECT 'purchase_request_split_group' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_split_group_ids
+UNION ALL
+SELECT 'purchase_request_split_group_detail' AS table_name, COUNT(*) AS delete_count
+FROM public.purchase_request_split_group_detail
+UNION ALL
+SELECT 'purchase_request_group_supplier_candidate' AS table_name, COUNT(*) AS delete_count
+FROM public.purchase_request_group_supplier_candidate
+UNION ALL
+SELECT 'purchase_request_supplier_candidate' AS table_name, COUNT(*) AS delete_count
+FROM public.purchase_request_supplier_candidate
+UNION ALL
+SELECT 'purchase_request_supplier_decision' AS table_name, COUNT(*) AS delete_count
+FROM public.purchase_request_supplier_decision
+UNION ALL
+SELECT 'purchase_order' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_order_ids
+UNION ALL
+SELECT 'purchase_order_detail' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_order_detail_ids
+UNION ALL
+SELECT 'purchase_supplier_delivery' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_delivery_ids
+UNION ALL
+SELECT 'purchase_supplier_delivery_detail' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_delivery_detail_ids
+UNION ALL
+SELECT 'purchase_supplier_delivery_exception' AS table_name, COUNT(*) AS delete_count
+FROM public.purchase_supplier_delivery_exception
+UNION ALL
+SELECT 'purchase_supplier_arrival_confirm' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_arrival_confirm_ids
+UNION ALL
+SELECT 'purchase_supplier_arrival_confirm_detail' AS table_name, COUNT(*) AS delete_count
+FROM public.purchase_supplier_arrival_confirm_detail
+UNION ALL
+SELECT 'purchase_direct_delivery' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_direct_delivery_ids
+UNION ALL
+SELECT 'purchase_direct_delivery_confirm' AS table_name, COUNT(*) AS delete_count
+FROM public.purchase_direct_delivery_confirm
+UNION ALL
+SELECT 'wf_process_instance[purchase_request]' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_request_workflow_instance_ids
+UNION ALL
+SELECT 'wf_todo_task[purchase_request]' AS table_name, COUNT(*) AS delete_count
+FROM public.wf_todo_task
+WHERE business_type = 'purchase_request'
+UNION ALL
+SELECT 'wf_approval_record[purchase_request]' AS table_name, COUNT(*) AS delete_count
+FROM public.wf_approval_record
+WHERE instance_id IN (SELECT id FROM tmp_purchase_request_workflow_instance_ids)
+UNION ALL
+SELECT 'sys_notice[purchase_request]' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_request_notice_ids
+UNION ALL
+SELECT 'material_inbound_detail[purchase-linked]' AS table_name, COUNT(*) AS delete_count
+FROM tmp_material_inbound_detail_ids
+UNION ALL
+SELECT 'material_inbound[empty-after-cleanup]' AS table_name, COUNT(*) AS delete_count
+FROM tmp_material_inbound_ids_to_delete
+UNION ALL
+SELECT 'wf_process_instance[material_inbound-empty]' AS table_name, COUNT(*) AS delete_count
+FROM tmp_material_inbound_workflow_instance_ids
+UNION ALL
+SELECT 'wf_todo_task[material_inbound-empty]' AS table_name, COUNT(*) AS delete_count
+FROM public.wf_todo_task
+WHERE business_type = 'material_inbound'
+  AND business_id IN (SELECT id FROM tmp_material_inbound_ids_to_delete)
+UNION ALL
+SELECT 'wf_approval_record[material_inbound-empty]' AS table_name, COUNT(*) AS delete_count
+FROM public.wf_approval_record
+WHERE instance_id IN (SELECT id FROM tmp_material_inbound_workflow_instance_ids)
+UNION ALL
+SELECT 'sys_notice[material_inbound-empty]' AS table_name, COUNT(*) AS delete_count
+FROM tmp_material_inbound_notice_ids
+ORDER BY table_name;
+
+-- Cleanup workflow and notice residue for purchase requests.
+DELETE FROM public.sys_notice_read
+WHERE notice_id IN (SELECT notice_id FROM tmp_purchase_request_notice_ids);
+
+DELETE FROM public.sys_notice
+WHERE notice_id IN (SELECT notice_id FROM tmp_purchase_request_notice_ids);
+
+DELETE FROM public.wf_todo_task
+WHERE business_type = 'purchase_request';
+
+DELETE FROM public.wf_approval_record
+WHERE instance_id IN (SELECT id FROM tmp_purchase_request_workflow_instance_ids);
+
+DELETE FROM public.wf_process_instance
+WHERE business_type = 'purchase_request';
+
+-- Cleanup workflow and notice residue for inbound headers that become empty after procurement cleanup.
+DELETE FROM public.sys_notice_read
+WHERE notice_id IN (SELECT notice_id FROM tmp_material_inbound_notice_ids);
+
+DELETE FROM public.sys_notice
+WHERE notice_id IN (SELECT notice_id FROM tmp_material_inbound_notice_ids);
+
+DELETE FROM public.wf_todo_task
+WHERE business_type = 'material_inbound'
+  AND business_id IN (SELECT id FROM tmp_material_inbound_ids_to_delete);
+
+DELETE FROM public.wf_approval_record
+WHERE instance_id IN (SELECT id FROM tmp_material_inbound_workflow_instance_ids);
+
+DELETE FROM public.wf_process_instance
+WHERE business_type = 'material_inbound'
+  AND business_id IN (SELECT id FROM tmp_material_inbound_ids_to_delete);
+
+-- Cleanup runtime procurement facts from leaves to heads.
+DELETE FROM public.purchase_supplier_arrival_confirm_detail
+WHERE arrival_confirm_id IN (SELECT id FROM tmp_purchase_arrival_confirm_ids);
+
+DELETE FROM public.purchase_supplier_arrival_confirm
+WHERE id IN (SELECT id FROM tmp_purchase_arrival_confirm_ids);
+
+DELETE FROM public.purchase_supplier_delivery_exception
+WHERE delivery_id IN (SELECT id FROM tmp_purchase_delivery_ids)
+   OR delivery_detail_id IN (SELECT id FROM tmp_purchase_delivery_detail_ids)
+   OR purchase_order_id IN (SELECT id FROM tmp_purchase_order_ids)
+   OR purchase_order_detail_id IN (SELECT id FROM tmp_purchase_order_detail_ids);
+
+DELETE FROM public.purchase_supplier_delivery_detail
+WHERE id IN (SELECT id FROM tmp_purchase_delivery_detail_ids);
+
+DELETE FROM public.purchase_supplier_delivery
+WHERE id IN (SELECT id FROM tmp_purchase_delivery_ids);
+
+DELETE FROM public.purchase_direct_delivery_confirm
+WHERE direct_delivery_id IN (SELECT id FROM tmp_purchase_direct_delivery_ids);
+
+DELETE FROM public.purchase_direct_delivery
+WHERE id IN (SELECT id FROM tmp_purchase_direct_delivery_ids);
+
+DELETE FROM public.material_inbound_detail
+WHERE id IN (SELECT id FROM tmp_material_inbound_detail_ids);
+
+DELETE FROM public.material_inbound i
+WHERE i.id IN (SELECT id FROM tmp_material_inbound_ids_to_delete)
+  AND NOT EXISTS (
+      SELECT 1
+      FROM public.material_inbound_detail d
+      WHERE d.inbound_id = i.id
+  );
+
+DELETE FROM public.purchase_order_detail
+WHERE id IN (SELECT id FROM tmp_purchase_order_detail_ids);
+
+DELETE FROM public.purchase_order
+WHERE id IN (SELECT id FROM tmp_purchase_order_ids);
+
+DELETE FROM public.purchase_request_group_supplier_candidate
+WHERE split_group_id IN (SELECT id FROM tmp_purchase_split_group_ids)
+   OR request_id IN (SELECT id FROM tmp_purchase_request_ids);
+
+DELETE FROM public.purchase_request_split_group_detail
+WHERE group_id IN (SELECT id FROM tmp_purchase_split_group_ids)
+   OR request_detail_id IN (SELECT id FROM tmp_purchase_request_detail_ids);
+
+DELETE FROM public.purchase_request_split_group
+WHERE id IN (SELECT id FROM tmp_purchase_split_group_ids);
+
+DELETE FROM public.purchase_request_supplier_candidate
+WHERE request_id IN (SELECT id FROM tmp_purchase_request_ids)
+   OR request_detail_id IN (SELECT id FROM tmp_purchase_request_detail_ids);
+
+DELETE FROM public.purchase_request_supplier_decision
+WHERE request_id IN (SELECT id FROM tmp_purchase_request_ids)
+   OR request_detail_id IN (SELECT id FROM tmp_purchase_request_detail_ids);
+
+DELETE FROM public.purchase_request_detail
+WHERE id IN (SELECT id FROM tmp_purchase_request_detail_ids);
+
+DELETE FROM public.purchase_request
+WHERE id IN (SELECT id FROM tmp_purchase_request_ids);
+
+COMMIT;

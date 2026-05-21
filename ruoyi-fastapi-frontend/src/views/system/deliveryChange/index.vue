@@ -371,7 +371,7 @@
 
 <script setup name="ChangeManagement">
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   listDeliveryChange,
@@ -388,6 +388,7 @@ import { listPart } from "@/api/system/part";
 import { listDept } from "@/api/system/dept";
 
 const route = useRoute();
+const router = useRouter();
 
 const queryRef = ref();
 const formRef = ref();
@@ -1075,6 +1076,23 @@ async function openLaunchFromRoute() {
   lastLaunchKey.value = launchKey;
 }
 
+async function applyPhase4WorkbenchFocus() {
+  const focus = String(route.query.focus || "").trim();
+  if (focus !== "delivery-change" || !route.query.changeNo) {
+    return;
+  }
+  queryParams.value.changeNo = String(route.query.changeNo);
+  queryParams.value.pageNum = 1;
+  await getList();
+  const nextQuery = { ...route.query };
+  delete nextQuery.focus;
+  delete nextQuery.changeNo;
+  await router.replace({
+    path: route.path,
+    query: nextQuery,
+  });
+}
+
 watch(
   () => [form.value.originalDate, form.value.newDate],
   ([originalDate, newDate]) => {
@@ -1110,7 +1128,8 @@ watch(
 
 watch(
   () => route.fullPath,
-  () => {
+  async () => {
+    await applyPhase4WorkbenchFocus();
     applyRouteQuery();
     getList();
     openLaunchFromRoute();
@@ -1120,6 +1139,7 @@ watch(
 onMounted(async () => {
   applyRouteQuery();
   await Promise.all([loadReferenceData(), getList()]);
+  await applyPhase4WorkbenchFocus();
   openLaunchFromRoute();
 });
 </script>
