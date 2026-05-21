@@ -79,6 +79,15 @@ class ProcureCrabMasterPricePagesSqlTestCase(unittest.TestCase):
         self.assertIn("'master/price/steelLongFee/index'", content)
         self.assertIn('master:steelLongFee:list', content)
 
+    def test_steel_price_migration_creates_binding_table_and_unique_index(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-21_procure_steel_price_multi_supplier.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        self.assertIn('CREATE TABLE IF NOT EXISTS public.procure_steel_price_supplier', content)
+        self.assertIn('CREATE UNIQUE INDEX IF NOT EXISTS uk_procure_steel_price_active_material_price', content)
+        self.assertIn('material_mark, unit_price', content)
+        self.assertIn('ROW_NUMBER() OVER', content)
+
 
 class ProcureCrabSupplierImportTestCase(unittest.TestCase):
     def test_supplier_import_maps_procurecrab_fields_to_partner(self):

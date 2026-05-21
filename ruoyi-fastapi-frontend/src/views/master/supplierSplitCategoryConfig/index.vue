@@ -30,11 +30,13 @@
     </el-form>
 
     <el-table v-loading="loading" :data="rows" border>
-      <el-table-column prop="supplierName" label="供应商" min-width="180" />
-      <el-table-column prop="materialCategory" label="物料品类" width="140" />
+      <el-table-column prop="materialCategory" label="物料品类" width="140">
+        <template #default="{ row }">{{ materialCategoryLabel(row.materialCategory) }}</template>
+      </el-table-column>
       <el-table-column prop="categoryName" label="分组名" min-width="160" />
-      <el-table-column prop="enabledLabel" label="启用" width="100" />
       <el-table-column prop="priorityNo" label="优先级" width="100" />
+      <el-table-column prop="supplierName" label="供应商" min-width="180" />
+      <el-table-column prop="enabledLabel" label="启用" width="100" />
       <el-table-column prop="remark" label="备注" min-width="220" show-overflow-tooltip />
       <el-table-column label="操作" width="120" fixed="right">
         <template #default="{ row }">
@@ -45,12 +47,6 @@
 
     <el-dialog v-model="dialogOpen" :title="dialogTitle" width="620px" append-to-body>
       <el-form :model="form" label-width="100px">
-        <el-form-item label="供应商">
-          <el-input v-model="form.supplierName" placeholder="请输入供应商名称" />
-        </el-form-item>
-        <el-form-item label="供应商ID">
-          <el-input-number v-model="form.supplierId" :min="1" style="width: 100%" />
-        </el-form-item>
         <el-form-item label="物料品类">
           <el-select v-model="form.materialCategory" placeholder="请选择物料品类" style="width: 100%">
             <el-option label="钢料" value="steel_plate" />
@@ -60,14 +56,20 @@
         <el-form-item label="分组名">
           <el-input v-model="form.categoryName" placeholder="请输入分组名" />
         </el-form-item>
+        <el-form-item label="优先级">
+          <el-input-number v-model="form.priorityNo" :min="1" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="供应商">
+          <el-input v-model="form.supplierName" placeholder="请输入该分组下的供应商名称" />
+        </el-form-item>
+        <el-form-item label="供应商ID">
+          <el-input-number v-model="form.supplierId" :min="1" style="width: 100%" />
+        </el-form-item>
         <el-form-item label="启用状态">
           <el-select v-model="form.enabled" style="width: 100%">
             <el-option label="启用" :value="1" />
             <el-option label="停用" :value="0" />
           </el-select>
-        </el-form-item>
-        <el-form-item label="优先级">
-          <el-input-number v-model="form.priorityNo" :min="1" style="width: 100%" />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入备注" />
@@ -132,6 +134,13 @@ function normalizeRow(item = {}) {
   }
 }
 
+function materialCategoryLabel(value) {
+  return {
+    steel_plate: '钢料',
+    hardware_standard: '五金'
+  }[value] || value || ''
+}
+
 async function loadRows() {
   loading.value = true
   try {
@@ -168,7 +177,7 @@ function handleEdit(row) {
 
 async function submitForm() {
   if (!form.value.supplierId || !form.value.materialCategory || !form.value.categoryName) {
-    ElMessage.warning('请先填写供应商、物料品类和分组名')
+    ElMessage.warning('请先填写物料品类、分组名和该分组下的供应商')
     return
   }
   submitting.value = true

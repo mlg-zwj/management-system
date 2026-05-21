@@ -27,25 +27,13 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['purchase:request:add']">新增主单</el-button>
-      </el-col>
-      <el-col :span="1.5">
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['purchase:request:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="danger" plain icon="Delete" :disabled="deleteDisabled" @click="handleDelete()" v-hasPermi="['purchase:request:remove']">删除</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="success" plain icon="Check" :disabled="single" @click="handleApprove()" v-hasPermi="['purchase:request:approve']">去采购审批</el-button>
-      </el-col>
-      <el-col :span="1.5">
         <el-button type="info" plain icon="Close" :disabled="single" @click="handleCancel()" v-hasPermi="['purchase:request:cancel']">取消</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="warning" plain icon="Connection" :disabled="single" @click="handleOpenSplitWorkbench()" v-hasPermi="['purchase:workbench:list']">进入拆单分组</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button type="info" plain icon="Connection" :disabled="single" @click="handleAdvanceRequest()" v-hasPermi="['purchase:request:edit']">下一步推进</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
@@ -95,17 +83,8 @@
           <el-tooltip content="删除" placement="top" v-if="canDeleteRequest(scope.row)">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:request:remove']"></el-button>
           </el-tooltip>
-          <el-tooltip content="去采购审批" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING">
-            <el-button link type="success" icon="Check" @click="handleApprove(scope.row)" v-hasPermi="['purchase:request:approve']"></el-button>
-          </el-tooltip>
           <el-tooltip content="取消" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING || scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED">
             <el-button link type="info" icon="Close" @click="handleCancel(scope.row)" v-hasPermi="['purchase:request:cancel']"></el-button>
-          </el-tooltip>
-          <el-tooltip content="进入拆单分组" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED || scope.row.status === PURCHASE_REQUEST_STATUS.PURCHASING">
-            <el-button link type="warning" icon="Connection" @click="handleOpenSplitWorkbench(scope.row)" v-hasPermi="['purchase:workbench:list']"></el-button>
-          </el-tooltip>
-          <el-tooltip :content="getRequestNextActionLabel(scope.row)" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING || scope.row.status === PURCHASE_REQUEST_STATUS.APPROVED || scope.row.status === PURCHASE_REQUEST_STATUS.PURCHASING">
-            <el-button link type="info" icon="Connection" @click="handleAdvanceRequest(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
           </el-tooltip>
         </template>
       </el-table-column>

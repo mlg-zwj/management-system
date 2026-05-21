@@ -120,7 +120,7 @@ class PurchaseRequestSplitGroupDao:
                 receive_address_snapshot=group.get('receive_address_snapshot'),
                 detail_count=int(group.get('detail_count') or 0),
                 total_quantity=float(group.get('total_quantity') or 0),
-                total_amount=float(group.get('total_amount') or 0),
+                total_amount=0,
                 created_by=operator_id,
                 created_at=now,
                 updated_by=operator_id,
@@ -143,8 +143,8 @@ class PurchaseRequestSplitGroupDao:
                         request_detail_id=int(detail['request_detail_id']),
                         group_quantity=float(detail.get('remaining_quantity') or 0),
                         sorted_no=index,
-                        snapshot_supplier_id=int(detail['supplier_id']) if detail.get('supplier_id') is not None else None,
-                        snapshot_supplier_name=detail.get('supplier_name'),
+                        snapshot_supplier_id=None,
+                        snapshot_supplier_name=None,
                         snapshot_receive_mode=detail.get('receive_mode') or 'company_warehouse',
                         material_no=detail.get('material_no'),
                         material_name=detail.get('material_name'),
@@ -154,15 +154,11 @@ class PurchaseRequestSplitGroupDao:
                         match_rule_id=cls._optional_int(detail.get('match_rule_id')),
                         match_reason=detail.get('match_reason'),
                         part_name=detail.get('part_name'),
-                        unit_price=float(detail.get('unit_price')) if detail.get('unit_price') is not None else None,
-                        total_price=float(detail.get('total_price') or 0),
-                        steel_base_unit_price=float(detail.get('steel_base_unit_price'))
-                        if detail.get('steel_base_unit_price') is not None
-                        else None,
-                        steel_long_fee_rule_id=cls._optional_int(detail.get('steel_long_fee_rule_id')),
-                        steel_long_fee_price=float(detail.get('steel_long_fee_price'))
-                        if detail.get('steel_long_fee_price') is not None
-                        else None,
+                        unit_price=None,
+                        total_price=0,
+                        steel_base_unit_price=None,
+                        steel_long_fee_rule_id=None,
+                        steel_long_fee_price=None,
                         created_at=now,
                     )
                 )

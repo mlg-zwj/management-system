@@ -15,7 +15,7 @@ class TestSupplierSplitCategoryConfigSql(unittest.TestCase):
         content = SQL_PATH.read_text(encoding='utf-8')
         self.assertIn('CREATE TABLE IF NOT EXISTS public.supplier_split_category_config', content)
         self.assertIn('UNIQUE INDEX IF NOT EXISTS ux_supplier_split_category_config_key', content)
-        self.assertIn('(supplier_id, material_category, category_name)', content)
+        self.assertIn('(material_category, category_name, supplier_id)', content)
 
     def test_sql_bootstraps_menu_and_permissions(self):
         content = SQL_PATH.read_text(encoding='utf-8')

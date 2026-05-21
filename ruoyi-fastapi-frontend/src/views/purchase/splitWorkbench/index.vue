@@ -9,14 +9,6 @@
       </div>
     </section>
 
-    <section class="metric-strip">
-      <article v-for="metric in summary.metrics" :key="metric.code" class="metric-tile">
-        <div class="metric-tile__title">{{ metric.title }}</div>
-        <div class="metric-tile__count">{{ metric.count }}</div>
-        <div class="metric-tile__desc">{{ metric.description || "-" }}</div>
-      </article>
-    </section>
-
     <section class="list-card">
       <div class="list-card__header">
         <div>
@@ -150,7 +142,7 @@
               <div class="pane__header">
                 <div>
                   <div class="pane__title">子订单预览</div>
-                  <div class="pane__desc">拆单阶段仅确认分组；推荐供应商、收货区域和金额在采购决策环节计算。</div>
+                  <div class="pane__desc">拆单阶段确认分组和收货点；推荐供应商和金额在采购决策环节计算。</div>
                 </div>
               </div>
 
@@ -218,7 +210,6 @@ import { listReceiveSite } from "@/api/purchase/receiveSite";
 import {
   confirmPurchaseWorkbenchSplit,
   getPurchaseWorkbenchSplitDetail,
-  getPurchaseWorkbenchSummary,
   listPurchaseWorkbenchSplitRows,
 } from "@/api/purchase/workbench";
 
@@ -234,9 +225,6 @@ const detailKeyword = ref("");
 const detailTableRef = ref();
 const receiveSiteOptions = ref([]);
 
-const summary = ref({
-  metrics: [],
-});
 const splitRows = ref([]);
 const drawerData = ref(null);
 const activeRow = ref(null);
@@ -244,21 +232,6 @@ const activeGroupKey = ref("");
 const selectedDetailIds = ref([]);
 const stagedAssignments = ref({});
 const initialGroupMap = ref({});
-
-function normalizeMetric(item = {}) {
-  return {
-    code: item.code,
-    title: item.title,
-    count: Number(item.count || 0),
-    description: item.description,
-  };
-}
-
-function normalizeSummary(source = {}) {
-  return {
-    metrics: (source.metrics || []).map(item => normalizeMetric(item)),
-  };
-}
 
 function normalizeSplitRow(item = {}) {
   return {
@@ -485,11 +458,6 @@ function moveSelectedDetailsToActiveGroup() {
   detailTableRef.value?.clearSelection();
 }
 
-async function loadSummary() {
-  const response = await getPurchaseWorkbenchSummary();
-  summary.value = normalizeSummary(response.data || response || {});
-}
-
 async function loadSplitRows() {
   rowsLoading.value = true;
   try {
@@ -509,7 +477,7 @@ async function loadReceiveSites() {
 async function loadPage() {
   loading.value = true;
   try {
-    await Promise.all([loadSummary(), loadSplitRows(), loadReceiveSites()]);
+    await Promise.all([loadSplitRows(), loadReceiveSites()]);
   } catch (error) {
     ElMessage.error(error?.message || "加载采购工作台失败");
   } finally {
@@ -650,39 +618,6 @@ onMounted(async () => {
   max-width: 840px;
   color: #4b5563;
   line-height: 1.7;
-}
-
-.metric-strip {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 18px;
-}
-
-.metric-tile {
-  padding: 18px 16px;
-  border-radius: 16px;
-  border: 1px solid #e4e8f1;
-  background: #fff;
-}
-
-.metric-tile__title {
-  font-size: 13px;
-  color: #6b7280;
-}
-
-.metric-tile__count {
-  margin-top: 10px;
-  font-size: 28px;
-  font-weight: 700;
-  color: #2563eb;
-}
-
-.metric-tile__desc {
-  margin-top: 8px;
-  color: #6b7280;
-  line-height: 1.5;
-  min-height: 42px;
 }
 
 .list-card {
@@ -903,10 +838,6 @@ onMounted(async () => {
 }
 
 @media (max-width: 1400px) {
-  .metric-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .split-layout {
     grid-template-columns: 1fr;
   }
@@ -923,8 +854,7 @@ onMounted(async () => {
     padding: 16px;
   }
 
-  .split-drawer__summary,
-  .metric-strip {
+  .split-drawer__summary {
     grid-template-columns: 1fr;
   }
 

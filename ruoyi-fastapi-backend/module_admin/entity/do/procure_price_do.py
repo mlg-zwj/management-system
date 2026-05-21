@@ -30,6 +30,23 @@ class ProcureSteelPrice(Base):
     is_deleted = Column(SmallInteger, nullable=True, default=0, comment='is deleted')
 
 
+class ProcureSteelPriceSupplier(Base):
+    __tablename__ = 'procure_steel_price_supplier'
+    __table_args__ = {'comment': 'procurement steel price supplier binding'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='id')
+    steel_price_id = Column(BigInteger, nullable=False, comment='steel price id')
+    supplier_id = Column(BigInteger, nullable=False, comment='supplier id')
+    supplier_code = Column(String(50), nullable=True, comment='supplier code')
+    supplier_name = Column(String(200), nullable=True, comment='supplier name')
+    is_primary = Column(SmallInteger, nullable=True, default=0, comment='primary supplier flag')
+    created_by = Column(BigInteger, nullable=True, comment='created by')
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
+    updated_by = Column(BigInteger, nullable=True, comment='updated by')
+    updated_at = Column(DateTime, nullable=True, default=datetime.now, onupdate=datetime.now, comment='updated at')
+    is_deleted = Column(SmallInteger, nullable=True, default=0, comment='is deleted')
+
+
 class ProcureSteelLongFeeRule(Base):
     __tablename__ = 'procure_steel_long_fee_rule'
     __table_args__ = {'comment': 'procurement steel long fee rule'}

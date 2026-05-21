@@ -34,7 +34,7 @@ from module_admin.service.supplier_split_category_config_service import Supplier
 
 
 class SupplierSplitCategoryConfigServiceTestCase(unittest.IsolatedAsyncioTestCase):
-    async def test_add_config_rejects_duplicate_supplier_category_key(self):
+    async def test_add_config_rejects_duplicate_supplier_inside_category_group(self):
         db = AsyncMock()
         model = SupplierSplitCategoryConfigModel(
             supplier_id=9,

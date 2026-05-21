@@ -3,16 +3,18 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from exceptions.exception import ServiceException
 from module_admin.entity.do.partner_do import Partner
 from module_admin.entity.do.procure_price_do import (
     ProcureHardwarePrice,
     ProcurePriceApproval,
     ProcureSteelLongFeeRule,
     ProcureSteelPrice,
+    ProcureSteelPriceSupplier,
 )
 from module_admin.entity.do.purchase_request_supplier_candidate_do import PurchaseRequestSupplierMatchRule
 from module_admin.entity.vo.procure_price_vo import (
@@ -25,6 +27,7 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcurePriceExceptionRowModel,
     ProcureSteelLongFeeRuleModel,
     ProcureSteelPriceModel,
+    ProcureSteelPriceSupplierModel,
     ProcureSplitRuleModel,
     ProcureSplitRuleQueryModel,
     ProcureSupplierModel,
@@ -142,41 +145,203 @@ class ProcurePriceDao:
         await db.execute(update(PurchaseRequestSupplierMatchRule).where(PurchaseRequestSupplierMatchRule.id == rule_id).values(status=status))
 
     @classmethod
+    async def find_active_steel_price_by_material_and_price(
+        cls,
+        db: AsyncSession,
+        *,
+        material_mark: str,
+        unit_price,
+        exclude_id: int | None = None,
+    ) -> list[ProcureSteelPrice]:
+        query = select(ProcureSteelPrice).where(
+            ProcureSteelPrice.is_deleted == 0,
+            ProcureSteelPrice.material_mark == material_mark,
+            ProcureSteelPrice.unit_price == unit_price,
+        )
+        if exclude_id is not None:
+            query = query.where(ProcureSteelPrice.id != int(exclude_id))
+        rows = await db.execute(query.order_by(ProcureSteelPrice.updated_at.desc().nullslast(), ProcureSteelPrice.id.desc()))
+        return list(rows.scalars().all())
+
+    @classmethod
+    async def _load_steel_price_supplier_rows(cls, db: AsyncSession, price_ids: list[int]) -> list[ProcureSteelPriceSupplier]:
+        normalized_ids = [int(item) for item in price_ids if item is not None]
+        if not normalized_ids:
+            return []
+        rows = await db.execute(
+            select(ProcureSteelPriceSupplier)
+            .where(
+                ProcureSteelPriceSupplier.is_deleted == 0,
+                ProcureSteelPriceSupplier.steel_price_id.in_(normalized_ids),
+            )
+            .order_by(
+                ProcureSteelPriceSupplier.steel_price_id.asc(),
+                ProcureSteelPriceSupplier.is_primary.desc(),
+                ProcureSteelPriceSupplier.id.asc(),
+            )
+        )
+        return list(rows.scalars().all())
+
+    @classmethod
+    def _steel_price_supplier_payload(cls, supplier_row: ProcureSteelPriceSupplier) -> dict[str, Any]:
+        return ProcureSteelPriceSupplierModel.model_validate(supplier_row).model_dump(by_alias=True)
+
+    @classmethod
+    async def _attach_steel_price_suppliers_to_rows(
+        cls, db: AsyncSession, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        if not rows:
+            return rows
+        price_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
+        supplier_rows = await cls._load_steel_price_supplier_rows(db, price_ids)
+        supplier_map: dict[int, list[dict[str, Any]]] = {}
+        for supplier_row in supplier_rows:
+            payload = cls._steel_price_supplier_payload(supplier_row)
+            price_id = int(payload.get('steelPriceId') or payload.get('steel_price_id') or 0)
+            supplier_map.setdefault(price_id, []).append(payload)
+
+        for row in rows:
+            price_id = int(row.get('id') or 0)
+            supplier_list = supplier_map.get(price_id, [])
+            row['supplierList'] = supplier_list
+            row['supplierIds'] = [item.get('supplierId') for item in supplier_list if item.get('supplierId') is not None]
+            if supplier_list:
+                primary = next((item for item in supplier_list if int(item.get('isPrimary') or 0) == 1), supplier_list[0])
+                row['supplierId'] = primary.get('supplierId')
+                row['supplierCode'] = primary.get('supplierCode')
+                row['supplierName'] = primary.get('supplierName')
+        return rows
+
+    @classmethod
+    async def _attach_steel_price_suppliers_to_row(
+        cls, db: AsyncSession, row: ProcureSteelPrice | None
+    ) -> ProcureSteelPrice | None:
+        if row is None:
+            return None
+        supplier_rows = await cls._load_steel_price_supplier_rows(db, [int(row.id)])
+        supplier_list = [cls._steel_price_supplier_payload(item) for item in supplier_rows]
+        setattr(row, 'supplier_ids', [item.get('supplierId') for item in supplier_list if item.get('supplierId') is not None])
+        setattr(row, 'supplier_list', supplier_list)
+        if supplier_list:
+            primary = next((item for item in supplier_list if int(item.get('isPrimary') or 0) == 1), supplier_list[0])
+            row.supplier_id = primary.get('supplierId')
+            row.supplier_code = primary.get('supplierCode')
+            row.supplier_name = primary.get('supplierName')
+        return row
+
+    @classmethod
+    async def replace_steel_price_suppliers(
+        cls,
+        db: AsyncSession,
+        *,
+        price_id: int,
+        supplier_ids: list[int],
+        primary_supplier_id: int | None = None,
+        user_id: int | None = None,
+    ) -> None:
+        normalized_ids: list[int] = []
+        seen_ids: set[int] = set()
+        for item in supplier_ids:
+            if item is None:
+                continue
+            supplier_id = int(item)
+            if supplier_id in seen_ids:
+                continue
+            seen_ids.add(supplier_id)
+            normalized_ids.append(supplier_id)
+
+        await db.execute(
+            update(ProcureSteelPriceSupplier)
+            .where(
+                ProcureSteelPriceSupplier.steel_price_id == int(price_id),
+                ProcureSteelPriceSupplier.is_deleted == 0,
+            )
+            .values(is_deleted=1, updated_by=user_id, updated_at=func.now())
+        )
+
+        for index, supplier_id in enumerate(normalized_ids):
+            supplier = await cls.get_supplier_by_id(db, supplier_id)
+            if not supplier:
+                raise ServiceException(message='supplier not found')
+            db.add(
+                ProcureSteelPriceSupplier(
+                    steel_price_id=int(price_id),
+                    supplier_id=int(supplier_id),
+                    supplier_code=supplier.partner_code,
+                    supplier_name=supplier.partner_name,
+                    is_primary=1
+                    if (
+                        primary_supplier_id is not None
+                        and int(primary_supplier_id) == int(supplier_id)
+                    )
+                    or (primary_supplier_id is None and index == 0)
+                    else 0,
+                    created_by=user_id,
+                    updated_by=user_id,
+                )
+            )
+        await db.flush()
+
+    @classmethod
     async def list_steel_prices(cls, db: AsyncSession, query_object: ProcurePriceQueryModel, is_page: bool = False):
         query = (
             select(ProcureSteelPrice)
             .where(
                 ProcureSteelPrice.material_mark.like(f'%{query_object.material_mark}%') if query_object.material_mark else True,
                 ProcureSteelPrice.material_name.like(f'%{query_object.material_name}%') if query_object.material_name else True,
-                ProcureSteelPrice.supplier_name.like(f'%{query_object.supplier_name}%') if query_object.supplier_name else True,
+                (
+                    or_(
+                        ProcureSteelPrice.supplier_name.like(f'%{query_object.supplier_name}%'),
+                        exists(
+                            select(1).where(
+                                ProcureSteelPriceSupplier.steel_price_id == ProcureSteelPrice.id,
+                                ProcureSteelPriceSupplier.is_deleted == 0,
+                                ProcureSteelPriceSupplier.supplier_name.like(f'%{query_object.supplier_name}%'),
+                            )
+                        ),
+                    )
+                    if query_object.supplier_name
+                    else True
+                ),
                 ProcureSteelPrice.effective_status == query_object.effective_status if query_object.effective_status else True,
                 ProcureSteelPrice.approval_status == query_object.approval_status if query_object.approval_status else True,
                 ProcureSteelPrice.is_deleted == 0,
             )
             .order_by(ProcureSteelPrice.id.desc())
         )
-        return await cls._paginate(db, query, query_object, is_page)
+        result = await cls._paginate(db, query, query_object, is_page)
+        if is_page:
+            result.rows = await cls._attach_steel_price_suppliers_to_rows(db, result.rows)
+            return result
+        return await cls._attach_steel_price_suppliers_to_rows(db, result)
 
     @classmethod
     async def get_steel_price_by_id(cls, db: AsyncSession, price_id: int) -> ProcureSteelPrice | None:
-        return (
+        row = (
             await db.execute(select(ProcureSteelPrice).where(ProcureSteelPrice.id == price_id, ProcureSteelPrice.is_deleted == 0))
         ).scalars().first()
+        return await cls._attach_steel_price_suppliers_to_row(db, row)
 
     @classmethod
     async def add_steel_price(cls, db: AsyncSession, model: ProcureSteelPriceModel) -> ProcureSteelPrice:
-        db_obj = ProcureSteelPrice(**model.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True))
+        db_obj = ProcureSteelPrice(
+            **model.model_dump(exclude={'id', 'created_at', 'updated_at', 'supplier_ids', 'supplier_list'}, exclude_none=True)
+        )
         db.add(db_obj)
         await db.flush()
         return db_obj
 
     @classmethod
     async def edit_steel_price(cls, db: AsyncSession, data: dict[str, Any]) -> None:
-        await db.execute(update(ProcureSteelPrice).where(ProcureSteelPrice.id == data.get('id')).values(**data))
+        payload = {key: value for key, value in data.items() if key not in {'supplier_ids', 'supplier_list'}}
+        await db.execute(update(ProcureSteelPrice).where(ProcureSteelPrice.id == payload.get('id')).values(**payload))
 
     @classmethod
     async def delete_steel_price(cls, db: AsyncSession, ids: list[int]) -> None:
         await db.execute(update(ProcureSteelPrice).where(ProcureSteelPrice.id.in_(ids)).values(is_deleted=1))
+        await db.execute(
+            update(ProcureSteelPriceSupplier).where(ProcureSteelPriceSupplier.steel_price_id.in_(ids)).values(is_deleted=1)
+        )
 
     @classmethod
     async def list_steel_long_fee_rules(cls, db: AsyncSession, query_object: ProcurePriceQueryModel, is_page: bool = False):
