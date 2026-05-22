@@ -38,7 +38,7 @@
         <el-button type="info" plain icon="Tickets" :disabled="single" @click="handleItems" v-hasPermi="['system:outsourceBatch:query']">明细维护</el-button>
       </el-col>
       <el-col :span="1.5">
-        <el-button type="warning" plain icon="Download" :disabled="single" @click="handleExport" v-hasPermi="['system:outsourceBatch:export']">导出</el-button>
+        <el-button type="warning" plain icon="Download" @click="handleExport" v-hasPermi="['system:outsourceBatch:export']">导出</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
@@ -76,13 +76,10 @@
       <el-table-column label="创建时间" align="center" prop="createdAt" width="160">
         <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="230" class-name="small-padding fixed-width" fixed="right">
+      <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width" fixed="right">
         <template #default="scope">
           <el-tooltip content="明细维护" placement="top">
             <el-button link type="primary" icon="Tickets" @click="handleItems(scope.row)" v-hasPermi="['system:outsourceBatch:query']"></el-button>
-          </el-tooltip>
-          <el-tooltip content="导出" placement="top">
-            <el-button link type="primary" icon="Download" @click="handleExport(scope.row)" v-hasPermi="['system:outsourceBatch:export']"></el-button>
           </el-tooltip>
           <el-tooltip v-if="canSendBatch(scope.row)" content="发外" placement="top">
             <el-button link type="primary" icon="Position" @click="handleSend(scope.row)" v-hasPermi="['system:outsourceBatch:edit']"></el-button>
@@ -104,6 +101,55 @@
     </el-table>
 
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
+
+    <el-dialog title="导出委外采购单" v-model="exportOpen" width="960px" append-to-body>
+      <el-form :inline="true">
+        <el-form-item label="委外类型">
+          <el-radio-group v-model="exportScope" @change="handleExportScopeChange">
+            <el-radio-button label="part">零件委外</el-radio-button>
+            <el-radio-button label="operation">工序委外</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <el-table
+        v-loading="exportLoading"
+        :data="exportOptions"
+        border
+        fit
+        height="420"
+        highlight-current-row
+        @current-change="handleExportSelectionChange"
+        @row-click="handleExportRowClick"
+      >
+        <el-table-column width="52" align="center">
+          <template #default="scope">
+            <el-radio v-model="selectedExportKey" :label="scope.row.exportKey">
+              <span></span>
+            </el-radio>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="exportScope === 'part'" label="模具号" align="center" prop="moldNo" min-width="150" show-overflow-tooltip />
+        <el-table-column v-if="exportScope === 'part'" label="模具名称" align="center" prop="moldName" min-width="160" show-overflow-tooltip />
+        <el-table-column v-if="exportScope === 'operation'" label="批次号" align="center" prop="batchNo" min-width="170" show-overflow-tooltip />
+        <el-table-column v-if="exportScope === 'operation'" label="模具号" align="center" prop="moldNo" min-width="140" show-overflow-tooltip />
+        <el-table-column label="批次数" align="center" prop="batchCount" width="90" />
+        <el-table-column label="明细数" align="center" prop="itemCount" width="90" />
+        <el-table-column label="数量合计" align="center" prop="totalQuantity" width="110">
+          <template #default="scope">{{ formatNumber(scope.row.totalQuantity, 3) }}</template>
+        </el-table-column>
+        <el-table-column label="金额合计" align="center" prop="totalAmount" width="120">
+          <template #default="scope">{{ formatNumber(scope.row.totalAmount, 2) }}</template>
+        </el-table-column>
+        <el-table-column label="供应商" align="center" prop="supplierName" min-width="150" show-overflow-tooltip />
+        <el-table-column v-if="exportScope === 'part'" label="包含批次" align="center" prop="batchNos" min-width="220" show-overflow-tooltip />
+      </el-table>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :loading="exporting" :disabled="!selectedExportOption" @click="confirmExportSelection">导出</el-button>
+          <el-button @click="exportOpen = false">取消</el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <el-dialog :title="title" v-model="open" width="880px" append-to-body>
       <el-form ref="batchRef" :model="form" :rules="rules" label-width="110px">
@@ -221,7 +267,7 @@
     <el-dialog title="选择委外明细" v-model="orderSelectOpen" width="1180px" append-to-body>
       <el-alert type="info" :closable="false" show-icon class="select-alert">
         <template #title>
-          当前批次只可加入模具号为 {{ currentBatch.moldNo || '-' }}、委外范围为 {{ outsourceScopeLabel(currentBatch.outsourceScope) }} 的委外明细
+          {{ orderSelectHint }}
         </template>
       </el-alert>
       <el-form ref="orderQueryRef" :model="orderQuery" :inline="true">
@@ -315,6 +361,13 @@ const orderList = ref([]);
 const orderTotal = ref(0);
 const selectedOrderIds = ref([]);
 
+const exportOpen = ref(false);
+const exportLoading = ref(false);
+const exporting = ref(false);
+const exportScope = ref("part");
+const exportOptions = ref([]);
+const selectedExportKey = ref(undefined);
+
 const statusOptions = [
   { label: "草稿", value: 0, tagType: "info" },
   { label: "已导出", value: 1, tagType: "warning" },
@@ -351,7 +404,15 @@ const data = reactive({
 
 const { queryParams, form, rules, itemQuery, orderQuery } = toRefs(data);
 
-const canMaintainCurrentBatch = computed(() => Number(currentBatch.value?.status ?? 0) === 0);
+const canMaintainCurrentBatch = computed(() => [0, 1].includes(Number(currentBatch.value?.status ?? 0)));
+const selectedExportOption = computed(() => exportOptions.value.find(item => item.exportKey === selectedExportKey.value));
+const orderSelectHint = computed(() => {
+  const scopeLabel = outsourceScopeLabel(currentBatch.value?.outsourceScope);
+  if (normalizeScope(currentBatch.value?.outsourceScope) === "operation") {
+    return `当前批次可加入委外范围为 ${scopeLabel} 的不同模具、零件明细`;
+  }
+  return `当前批次只可加入模具号为 ${currentBatch.value?.moldNo || "-"}、委外范围为 ${scopeLabel} 的委外明细`;
+});
 
 function firstDefined(...values) {
   return values.find((item) => item !== undefined && item !== null);
@@ -392,10 +453,11 @@ function normalizeBatch(row = {}) {
 
 function normalizeOrder(row = {}) {
   const outsourceScope = normalizeScope(firstDefined(row.outsourceScope, row.outsource_scope), row);
+  const sourceNo = firstDefined(row.sourceNo, row.source_no);
   return {
     ...row,
     orderNo: firstDefined(row.orderNo, row.order_no),
-    sourceNo: firstDefined(row.sourceNo, row.source_no),
+    sourceNo: sourceNo === "manual" ? undefined : sourceNo,
     moldId: firstDefined(row.moldId, row.mold_id),
     moldNo: firstDefined(row.moldNo, row.mold_no),
     partNo: firstDefined(row.partNo, row.part_no),
@@ -572,24 +634,127 @@ function handleCancelBatch(row) {
 }
 
 function buildExportFilename(batch = {}) {
-  const batchNo = batch.batchNo || batch.batch_no || batch.moldNo || batch.mold_no || "未选批次";
-  return `委外采购单_${batchNo}_${parseTime(new Date(), "{y}{m}{d}{h}{i}")}.xlsx`;
+  const targetNo = batch.exportName || batch.batchNo || batch.batch_no || batch.moldNo || batch.mold_no || "未选批次";
+  return `委外采购单_${targetNo}_${parseTime(new Date(), "{y}{m}{d}{h}{i}")}.xlsx`;
 }
 
-async function handleExport(row) {
-  const batch = row?.id ? row : batchList.value.find(item => item.id === ids.value[0]);
-  if (!batch?.id) {
-    ElMessage.warning("请选择需要导出的委外批次");
+function buildExportQuery(scope) {
+  const query = {
+    ...queryParams.value,
+    pageNum: 1,
+    pageSize: 1000,
+    outsourceScope: scope
+  };
+  delete query.status;
+  if (scope === "part") {
+    delete query.batchNo;
+  }
+  return query;
+}
+
+function buildMoldExportOptions(rows = []) {
+  const groupMap = new Map();
+  rows.forEach(row => {
+    if (!Number(row.itemCount || 0)) {
+      return;
+    }
+    const moldKey = row.moldId ? `id:${row.moldId}` : `no:${row.moldNo || "未填写模具号"}`;
+    const current = groupMap.get(moldKey) || {
+      exportKey: moldKey,
+      id: row.id,
+      moldId: row.moldId,
+      moldNo: row.moldNo || "未填写模具号",
+      moldName: row.moldName,
+      supplierName: row.supplierName,
+      batchCount: 0,
+      itemCount: 0,
+      totalQuantity: 0,
+      totalAmount: 0,
+      batchNos: "",
+      batchNoList: []
+    };
+    current.id = current.id || row.id;
+    current.batchCount += 1;
+    current.itemCount += Number(row.itemCount || 0);
+    current.totalQuantity += Number(row.totalQuantity || 0);
+    current.totalAmount += Number(row.totalAmount || 0);
+    if (row.batchNo && !current.batchNoList.includes(row.batchNo)) {
+      current.batchNoList.push(row.batchNo);
+    }
+    if (!current.moldName && row.moldName) {
+      current.moldName = row.moldName;
+    }
+    if (!current.supplierName && row.supplierName) {
+      current.supplierName = row.supplierName;
+    }
+    groupMap.set(moldKey, current);
+  });
+  return Array.from(groupMap.values()).map(item => ({
+    ...item,
+    batchNos: item.batchNoList.join("、"),
+    exportName: item.moldNo
+  }));
+}
+
+function buildBatchExportOptions(rows = []) {
+  return rows
+    .filter(row => Number(row.itemCount || 0))
+    .map(row => ({
+      ...row,
+      exportKey: String(row.id),
+      batchCount: 1,
+      exportName: row.batchNo
+    }));
+}
+
+async function loadExportOptions() {
+  exportLoading.value = true;
+  selectedExportKey.value = undefined;
+  try {
+    const response = await listOutsourceBatch(buildExportQuery(exportScope.value));
+    const rows = (response.rows || []).map(item => normalizeBatch(item));
+    exportOptions.value = exportScope.value === "part" ? buildMoldExportOptions(rows) : buildBatchExportOptions(rows);
+  } finally {
+    exportLoading.value = false;
+  }
+}
+
+function handleExport() {
+  exportScope.value = queryParams.value.outsourceScope || "part";
+  exportOpen.value = true;
+  loadExportOptions();
+}
+
+function handleExportScopeChange() {
+  loadExportOptions();
+}
+
+function handleExportSelectionChange(row) {
+  if (row?.exportKey) {
+    selectedExportKey.value = row.exportKey;
+  }
+}
+
+function handleExportRowClick(row) {
+  handleExportSelectionChange(row);
+}
+
+async function confirmExportSelection() {
+  const option = selectedExportOption.value;
+  if (!option?.id) {
+    ElMessage.warning(exportScope.value === "part" ? "请选择需要导出的模具" : "请选择需要导出的批次");
     return;
   }
-  if (!Number(batch.itemCount || 0)) {
-    ElMessage.warning("当前委外批次暂无可导出的明细");
-    return;
-  }
-  await exportOutsourceBatch(batch.id, buildExportFilename(batch));
-  getList();
-  if (currentBatch.value?.id === batch.id) {
-    refreshCurrentBatch();
+  exporting.value = true;
+  try {
+    await exportOutsourceBatch(option.id, buildExportFilename(option));
+    exportOpen.value = false;
+    getList();
+    if (currentBatch.value?.id === option.id) {
+      refreshCurrentBatch();
+    }
+  } finally {
+    exporting.value = false;
   }
 }
 
@@ -658,7 +823,7 @@ function openOrderSelect() {
     return;
   }
   if (!canMaintainCurrentBatch.value) {
-    ElMessage.warning("只有草稿状态的委外批次允许维护明细");
+    ElMessage.warning("只有草稿或已导出状态的委外批次允许维护明细");
     return;
   }
   selectedOrderIds.value = [];
@@ -673,12 +838,15 @@ function openOrderSelect() {
 }
 
 function buildOrderQuery() {
-  return {
+  const query = {
     ...orderQuery.value,
-    moldId: currentBatch.value.moldId,
-    moldNo: currentBatch.value.moldNo,
     outsourceScope: currentBatch.value.outsourceScope
   };
+  if (normalizeScope(currentBatch.value.outsourceScope) === "part") {
+    query.moldId = currentBatch.value.moldId;
+    query.moldNo = currentBatch.value.moldNo;
+  }
+  return query;
 }
 
 function getOrderList() {

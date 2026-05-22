@@ -42,6 +42,10 @@ class OutsourceBatchService:
         return 'part'
 
     @staticmethod
+    def _can_maintain_batch_items(batch: OutsourceBatch) -> bool:
+        return int(getattr(batch, 'status', 0) or 0) in {0, 1}
+
+    @staticmethod
     def _to_decimal(value) -> Decimal:
         if value in (None, ''):
             return Decimal('0')
@@ -144,10 +148,11 @@ class OutsourceBatchService:
         order_scope = cls._normalize_order_scope(order)
         if order_scope != batch_scope:
             raise ServiceException(message=f'委外单[{order.order_no}]委外范围与批次不一致')
-        if batch.mold_id is not None and order.mold_id is not None and int(batch.mold_id) != int(order.mold_id):
-            raise ServiceException(message=f'委外单[{order.order_no}]模具与批次不一致')
-        if str(batch.mold_no or '').strip() and str(order.mold_no or '').strip() and batch.mold_no != order.mold_no:
-            raise ServiceException(message=f'委外单[{order.order_no}]模具与批次不一致')
+        if batch_scope == 'part':
+            if batch.mold_id is not None and order.mold_id is not None and int(batch.mold_id) != int(order.mold_id):
+                raise ServiceException(message=f'委外单[{order.order_no}]模具与批次不一致')
+            if str(batch.mold_no or '').strip() and str(order.mold_no or '').strip() and batch.mold_no != order.mold_no:
+                raise ServiceException(message=f'委外单[{order.order_no}]模具与批次不一致')
 
     @classmethod
     def _build_item_model(
@@ -204,13 +209,24 @@ class OutsourceBatchService:
         batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
         if not batch:
             raise ServiceException(message='委外批次不存在')
-        export_rows = await OutsourceBatchItemDao.get_export_item_rows(db, batch_id)
+        outsource_scope = cls._normalize_scope(batch.outsource_scope)
+        if outsource_scope == 'part':
+            export_rows = await OutsourceBatchItemDao.get_export_part_mold_item_rows(db, batch)
+        else:
+            export_rows = await OutsourceBatchItemDao.get_export_item_rows(db, batch_id)
         if not export_rows:
             raise ServiceException(message='当前委外批次暂无可导出的明细')
         batch_info = CamelCaseUtil.transform_result(batch)
-        batch_info['outsourceScope'] = cls._normalize_scope(batch.outsource_scope)
+        batch_info['outsourceScope'] = outsource_scope
+        batch_numbers = [str(row.get('batchNo')) for row in export_rows if row.get('batchNo')]
+        mold_numbers = [str(row.get('moldNo')) for row in export_rows if row.get('moldNo')]
+        if batch_numbers:
+            batch_info['batchNo'] = '、'.join(dict.fromkeys(batch_numbers))
+        if mold_numbers:
+            batch_info['moldNo'] = '、'.join(dict.fromkeys(mold_numbers))
         export_result = await OutsourceOrderService.export_outsource_purchase_by_batch_services(batch_info, export_rows)
-        await OutsourceBatchDao.mark_batch_exported(db, batch_id, updated_by)
+        exported_batch_ids = sorted({int(row['batchId']) for row in export_rows if row.get('batchId')})
+        await OutsourceBatchDao.mark_batches_exported(db, exported_batch_ids or [batch_id], updated_by)
         await db.commit()
         return export_result
 
@@ -251,8 +267,8 @@ class OutsourceBatchService:
         batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
         if not batch:
             raise ServiceException(message='委外批次不存在')
-        if int(batch.status or 0) != 0:
-            raise ServiceException(message='只有草稿状态的委外批次允许维护明细')
+        if not cls._can_maintain_batch_items(batch):
+            raise ServiceException(message='只有草稿或已导出状态的委外批次允许维护明细')
         order_ids = [int(item) for item in add_items.outsource_order_ids if item]
         if not order_ids:
             raise ServiceException(message='请选择需要加入批次的委外明细')
@@ -281,6 +297,11 @@ class OutsourceBatchService:
         item_ids = [int(item) for item in delete_items.ids.split(',') if str(item).strip().isdigit()]
         if not item_ids:
             raise ServiceException(message='请选择需要移除的委外批次明细')
+        batch_ids = await OutsourceBatchItemDao.get_batch_ids_by_item_ids(db, item_ids)
+        for batch_id in batch_ids:
+            batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
+            if batch and not cls._can_maintain_batch_items(batch):
+                raise ServiceException(message='只有草稿或已导出状态的委外批次允许维护明细')
         affected_batch_ids = await OutsourceBatchItemDao.delete_outsource_batch_item_dao(db, item_ids, updated_by)
         for batch_id in affected_batch_ids:
             await OutsourceBatchDao.refresh_batch_summary(db, batch_id)

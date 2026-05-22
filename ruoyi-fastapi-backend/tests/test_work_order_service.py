@@ -79,6 +79,16 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         def first(self):
             return self._row
 
+    class _MockMappingRowsResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self._rows
+
     def test_evaluate_work_order_delete_policy_blocks_non_pending_status(self):
         work_order = SimpleNamespace(status=3)
 
@@ -130,6 +140,44 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(quality_node['code'], 'quality')
         self.assertEqual(archive_node['code'], 'archive')
+
+    async def test_requirement_source_pool_ignores_orphan_reservations(self):
+        captured_statements = []
+        db = SimpleNamespace()
+
+        async def execute(statement):
+            captured_statements.append(str(statement))
+            index = len(captured_statements)
+            if index == 1:
+                return self._MockMappingRowsResult([])
+            if index == 2:
+                return self._MockMappingRowsResult([
+                    {
+                        'material_id': 922111,
+                        'material_no': 'GL000125',
+                        'material_name': 'Cr12mov',
+                        'stock_quantity': Decimal('10'),
+                        'ownership_mode': 'direct_assign',
+                    }
+                ])
+            return self._MockMappingRowsResult([])
+
+        db.execute = execute
+        requirement = SimpleNamespace(
+            id=1484,
+            material_id=922111,
+            mold_id=921316,
+            part_id=923332,
+            board_part_name='下垫板',
+        )
+
+        result = await WorkOrderService._build_requirement_source_pool_map(db, [requirement])
+
+        self.assertEqual(result[1484][0]['available_quantity'], Decimal('10'))
+        reservation_queries = '\n'.join(captured_statements)
+        self.assertIn('JOIN work_order', reservation_queries)
+        self.assertIn('work_order.is_deleted =', reservation_queries)
+        self.assertIn('coalesce(work_order.status', reservation_queries)
 
     def test_resolve_execution_current_node_prefers_archived_snapshot(self):
         archived_order = SimpleNamespace(status=1, abnormal_status=0, reschedule_request_status=0)
