@@ -46,6 +46,9 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="委外发起时间" align="center" prop="outsourceStartTime" width="160">
+        <template #default="scope">{{ formatDateTime(scope.row.outsourceStartTime) }}</template>
+      </el-table-column>
       <el-table-column label="材质" align="center" prop="material" min-width="110" show-overflow-tooltip />
       <el-table-column label="长" align="center" prop="length" width="90" />
       <el-table-column label="宽" align="center" prop="width" width="90" />
@@ -329,6 +332,7 @@ const detailFields = [
   { label: '零件编号', prop: 'partNo' },
   { label: '零件名称', prop: 'partName' },
   { label: '委外范围', prop: 'outsourceScopeLabel' },
+  { label: '委外发起时间', prop: 'outsourceStartTime', formatter: formatDateTime },
   { label: '材质', prop: 'material' },
   { label: '长', prop: 'length' },
   { label: '宽', prop: 'width' },
@@ -398,7 +402,8 @@ function normalizeOutsourceOrder(order = {}) {
     totalAmount: firstDefined(order.totalAmount, order.total_amount),
     requestLineRemark: firstDefined(order.requestLineRemark, order.request_line_remark),
     requiredShipDate: firstDefined(order.requiredShipDate, order.required_ship_date),
-    requiredReceiveDate: firstDefined(order.requiredReceiveDate, order.required_receive_date)
+    requiredReceiveDate: firstDefined(order.requiredReceiveDate, order.required_receive_date),
+    outsourceStartTime: firstDefined(order.outsourceStartTime, order.outsource_start_time)
   };
 }
 
@@ -427,6 +432,10 @@ function formatAmount(value) {
 
 function formatDate(value) {
   return parseTime(value, '{y}-{m}-{d}') || '-';
+}
+
+function formatDateTime(value) {
+  return parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') || '-';
 }
 
 function formatOutsourceScopeLabel(label, scope) {

@@ -226,7 +226,15 @@
           <div class="electronic-order-header-actions">
             <el-button icon="Link" :disabled="!electronicOrderForm.qrCode.url" @click="openElectronicOrderScanPage">跳转页面</el-button>
             <el-button icon="FolderOpened" @click="openElectronicOrderNcAttachmentDialog">NC程序单附件</el-button>
-            <el-button type="primary" icon="Download" @click="exportElectronicOrderExcel">导出 Excel</el-button>
+            <el-dropdown trigger="click" @command="handleElectronicOrderExportCommand">
+              <el-button type="primary" icon="Download">导出 Excel</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="production_traveler">生产流转版</el-dropdown-item>
+                  <el-dropdown-item command="system_archive">电子工单系统档案（开发中）</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
             <el-button icon="Document" @click="exportElectronicOrderPdf">导出 PDF</el-button>
           </div>
         </div>
@@ -243,7 +251,7 @@
                   <div class="electronic-order-info-label">项目号</div>
                   <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.projectNo) }}</div>
                   <div class="electronic-order-info-label">派工日期</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.templateInfo.generatedAt) }}</div>
+                  <div class="electronic-order-info-value">{{ formatDateTime(electronicOrderForm.templateInfo.generatedAt) }}</div>
                   <div class="electronic-order-info-label">模具号</div>
                   <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.moldNo) }}</div>
                   <div class="electronic-order-info-label">模具名称</div>
@@ -259,15 +267,15 @@
                   <div class="electronic-order-info-label">工艺路线</div>
                   <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.processName) }}</div>
                   <div class="electronic-order-info-label">计划工时</div>
-                  <div class="electronic-order-info-value">{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planHours) || '--' }}</div>
+                  <div class="electronic-order-info-value">{{ formatElectronicOrderHours(electronicOrderForm.workOrder.planHours) }}</div>
                   <div class="electronic-order-info-label">预留工时</div>
-                  <div class="electronic-order-info-value">{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.reserveHours) || '--' }}</div>
+                  <div class="electronic-order-info-value">{{ formatElectronicOrderHours(electronicOrderForm.workOrder.reserveHours) }}</div>
                   <div class="electronic-order-info-label">执行状态</div>
                   <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.statusLabel) }}</div>
                   <div class="electronic-order-info-label">排产状态</div>
                   <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.scheduleStatusLabel) }}</div>
                   <div class="electronic-order-info-label">要求完成</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.requiredEndTime) }}</div>
+                  <div class="electronic-order-info-value">{{ formatDateTime(electronicOrderForm.workOrder.requiredEndTime) }}</div>
                 </div>
               </div>
               <div class="electronic-order-qr">
@@ -285,10 +293,10 @@
                 <el-table-column label="工序编号" prop="operationNo" min-width="110" />
                 <el-table-column label="工序名称" prop="operationName" min-width="120" />
                 <el-table-column label="面名称" prop="faceName" width="100" />
-                <el-table-column label="计划工时" width="112">
+                <el-table-column label="计划工时(小时)" width="126">
                   <template #default="scope">{{ formatElectronicOrderNumber(scope.row.planHours) }}</template>
                 </el-table-column>
-                <el-table-column label="预留工时" width="112">
+                <el-table-column label="预留工时(小时)" width="126">
                   <template #default="scope">{{ formatElectronicOrderNumber(scope.row.reserveHours) }}</template>
                 </el-table-column>
                 <el-table-column label="是否委外" prop="isOutsourced" width="96" />
@@ -1805,7 +1813,15 @@ function openElectronicOrderDialog(row) {
   })
 }
 
-function exportElectronicOrderExcel() {
+function handleElectronicOrderExportCommand(command) {
+  if (command === 'system_archive') {
+    ElMessage.warning('电子工单系统档案导出还在开发中，请先使用生产流转版。')
+    return
+  }
+  exportElectronicOrderExcel('production_traveler')
+}
+
+function exportElectronicOrderExcel(templateType = 'production_traveler') {
   const workOrderId = electronicOrderWorkOrderId.value
   if (!workOrderId) {
     ElMessage.warning('未获取到工单 ID')
@@ -1814,10 +1830,16 @@ function exportElectronicOrderExcel() {
   const workOrder = electronicOrderForm.value.workOrder || {}
   const orderNo = workOrder.orderNo || workOrderId
   const partNo = workOrder.partNo || 'part'
+  const exportPayload = {
+    ...electronicOrderForm.value,
+    templateType,
+    qrCodeImageDataUrl: electronicOrderQrDataUrl.value
+  }
+  const filenamePrefix = templateType === 'production_traveler' ? '生产流转单' : '生产派工单'
   proxy.download(
     `production/workOrder/${workOrderId}/electronic-order/export`,
-    electronicOrderForm.value,
-    `生产派工单_${orderNo}_${partNo}_${parseTime(new Date(), '{y}{m}{d}{h}{i}')}.xlsx`,
+    exportPayload,
+    `${filenamePrefix}_${orderNo}_${partNo}_${parseTime(new Date(), '{y}{m}{d}{h}{i}')}.xlsx`,
     {
       headers: { 'Content-Type': 'application/json;charset=utf-8' },
       transformRequest: [(data) => JSON.stringify(data)]
@@ -1847,6 +1869,11 @@ function formatElectronicOrderNumber(value) {
     return value
   }
   return Number(numericValue.toFixed(3)).toString()
+}
+
+function formatElectronicOrderHours(value) {
+  const formattedValue = formatElectronicOrderNumber(value)
+  return formattedValue === '' ? '--' : `${formattedValue} 小时`
 }
 
 function handleElectronicOrderClosed() {
@@ -2503,7 +2530,9 @@ function formatDateTime(value) {
     return '--'
   }
   const parsedValue = parseDateTimeValue(value)
-  return parsedValue ? parseTime(parsedValue) : (parseTime(value) || String(value).replace('T', ' ').replace(/\.\d+.*$/, ''))
+  return parsedValue
+    ? parseTime(parsedValue, '{y}-{m}-{d} {h}:{i}:{s}')
+    : (parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') || String(value).replace('T', ' ').replace(/\.\d+.*$/, ''))
 }
 
 function formatDate(value) {

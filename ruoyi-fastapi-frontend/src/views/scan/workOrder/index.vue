@@ -442,19 +442,28 @@
           @error="handlePreviewError"
         />
         <div v-else-if="previewFallbackVisible" class="scan-preview-fallback">
-          <el-tabs v-model="previewActiveSheet">
+          <el-tabs v-model="previewActiveSheet" class="scan-preview-fallback__tabs">
             <el-tab-pane v-for="sheet in previewSheets" :key="sheet.name" :name="sheet.name" :label="sheet.name">
-              <div class="fallback-table-wrap">
-                <table class="fallback-table">
-                  <tbody>
-                    <tr v-for="rowIndex in sheet.maxRow" :key="rowIndex">
-                      <th>{{ rowIndex }}</th>
-                      <td v-for="colIndex in sheet.maxColumn" :key="colIndex">
-                        {{ fallbackCellValue(sheet, rowIndex, colIndex) }}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+              <div class="scan-preview-sheet">
+                <div class="scan-preview-sheet__meta">
+                  <span>{{ sheet.maxRow }} 行</span>
+                  <span>{{ sheet.maxColumn }} 列</span>
+                </div>
+                <div class="scan-preview-grid-wrap">
+                  <div class="scan-preview-grid" :style="getPreviewGridStyle(sheet)">
+                    <div
+                      v-for="cell in getPreviewRenderedCells(sheet)"
+                      :key="cell.key"
+                      class="scan-preview-grid__cell"
+                      :class="cell.className"
+                      :style="cell.style"
+                    >
+                      <template v-if="cell.type === 'index'">{{ cell.label }}</template>
+                      <template v-else-if="cell.type === 'text'">{{ cell.text }}</template>
+                      <img v-else-if="cell.type === 'image'" :src="cell.src" :alt="cell.alt" class="scan-preview-grid__image" />
+                    </div>
+                  </div>
+                </div>
               </div>
             </el-tab-pane>
           </el-tabs>
@@ -483,6 +492,81 @@
             <el-tag :type="repairStatusTag(repairOrder.status)" effect="dark">
               {{ repairStatusLabel(repairOrder.status) }}
             </el-tag>
+          </div>
+
+          <div v-if="repairAvailableActionCount > 0" class="repair-action-bar">
+            <el-button
+              v-if="canDoRepairAction('submit')"
+              type="primary"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleSubmitRepairAction"
+            >
+              提交审批
+            </el-button>
+            <el-button
+              v-if="canDoRepairAction('approve')"
+              type="success"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleApproveRepairAction(true)"
+            >
+              审批通过
+            </el-button>
+            <el-button
+              v-if="canDoRepairAction('approve')"
+              type="warning"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleApproveRepairAction(false)"
+            >
+              审批驳回
+            </el-button>
+            <el-button
+              v-if="canDoRepairAction('progress')"
+              type="primary"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleAddRepairProgress"
+            >
+              上报进展
+            </el-button>
+            <el-button
+              v-if="canDoRepairAction('submitAcceptance')"
+              type="primary"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleSubmitRepairAcceptanceAction"
+            >
+              提交验收
+            </el-button>
+            <el-button
+              v-if="canDoRepairAction('acceptanceReview')"
+              type="success"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleReviewRepairAcceptanceAction(true)"
+            >
+              验收通过
+            </el-button>
+            <el-button
+              v-if="canDoRepairAction('acceptanceReview')"
+              type="warning"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleReviewRepairAcceptanceAction(false)"
+            >
+              验收退回
+            </el-button>
+            <el-button
+              v-if="canDoRepairAction('close')"
+              type="danger"
+              size="small"
+              :loading="repairActionSubmitting"
+              @click="handleCloseRepairAction"
+            >
+              关闭整修单
+            </el-button>
           </div>
 
           <el-descriptions :column="1" border size="small" class="repair-detail-descriptions">
@@ -520,19 +604,6 @@
             </div>
           </div>
 
-          <div class="repair-drawer-title">最近进展</div>
-          <div v-if="latestRepairProgress" class="repair-progress-card">
-            <div class="repair-progress-card__head">
-              <span>{{ latestRepairProgress.progressStage || repairCurrentNodeLabel(repairOrder.currentNode) }}</span>
-              <el-tag size="small" type="success">{{ formatProgressPercent(latestRepairProgress.progressPercent) }}</el-tag>
-            </div>
-            <div class="repair-progress-card__body">{{ latestRepairProgress.actionDesc || '--' }}</div>
-            <div class="repair-progress-card__meta">
-              {{ latestRepairProgress.reportUserName || '--' }} · {{ formatDateTime(latestRepairProgress.reportTime) }}
-            </div>
-          </div>
-          <el-empty v-else description="暂无进展上报" :image-size="56" />
-
           <div class="repair-drawer-title">流转记录</div>
           <el-timeline v-if="repairActionRows.length" class="repair-action-timeline">
             <el-timeline-item
@@ -542,7 +613,11 @@
               placement="top"
             >
               <div class="repair-action-title">{{ item.actionName || item.actionCode || '流程动作' }}</div>
-              <div class="repair-action-content">{{ item.actionContent || '--' }}</div>
+              <div class="repair-action-content">{{ item.displayContent || '--' }}</div>
+              <div v-if="item.attachments && item.attachments.length" class="repair-action-attachments">
+                <span>附件：</span>
+                <el-button type="primary" link @click="viewRepairAttachments(item.attachments)">查看</el-button>
+              </div>
               <div class="repair-action-operator">{{ item.operatorName || '--' }}</div>
             </el-timeline-item>
           </el-timeline>
@@ -550,11 +625,104 @@
         </template>
       </div>
     </el-drawer>
+
+    <el-dialog v-model="repairProgressDialogOpen" title="上报整修进展" width="520px" append-to-body>
+      <el-form :model="repairProgressForm" label-width="92px">
+        <el-form-item label="进展描述" required>
+          <el-input
+            v-model="repairProgressForm.actionDesc"
+            type="textarea"
+            :rows="4"
+            placeholder="请输入本次整改处理情况"
+          />
+        </el-form-item>
+        <el-form-item label="完成进度">
+          <el-input-number v-model="repairProgressForm.progressPercent" :min="0" :max="100" :step="5" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="repairProgressDialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="repairActionSubmitting" @click="submitRepairProgress">确定</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="repairAttachmentListOpen" title="附件列表" width="600px" append-to-body>
+      <el-table :data="repairAttachmentList" border size="small">
+        <el-table-column label="序号" type="index" width="60" align="center" />
+        <el-table-column label="文件名" prop="name" min-width="220" show-overflow-tooltip />
+        <el-table-column label="操作" width="160" align="center">
+          <template #default="{ row }">
+            <el-button type="primary" size="small" link @click="previewRepairActionAttachment(row)">预览</el-button>
+            <el-button type="success" size="small" link @click="downloadRepairActionAttachment(row)">下载</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
+    <el-dialog
+      v-model="repairAttachmentPreviewOpen"
+      :title="repairAttachmentPreviewTitle"
+      width="80%"
+      append-to-body
+      @closed="resetRepairAttachmentPreview"
+    >
+      <div v-loading="repairAttachmentPreviewLoading" class="repair-attachment-preview">
+        <template v-if="repairAttachmentPreviewType === 'excel'">
+          <el-tabs v-model="repairAttachmentPreviewActiveSheet">
+            <el-tab-pane
+              v-for="(sheet, sheetName) in repairAttachmentPreviewSheets"
+              :key="sheetName"
+              :label="`${sheetName} (${sheet.total || 0})`"
+              :name="sheetName"
+            >
+              <el-alert
+                v-if="sheet.truncated"
+                title="当前仅预览前 200 行数据"
+                type="info"
+                :closable="false"
+                class="mb12"
+              />
+              <el-table :data="sheet.data || []" border max-height="460">
+                <el-table-column
+                  v-for="column in sheet.columns || []"
+                  :key="column"
+                  :prop="column"
+                  :label="column"
+                  min-width="160"
+                  show-overflow-tooltip
+                />
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
+        </template>
+        <template v-else-if="repairAttachmentPreviewType === 'text'">
+          <el-alert
+            v-if="repairAttachmentPreviewTruncated"
+            title="当前仅预览前 20000 个字符"
+            type="info"
+            :closable="false"
+            class="mb12"
+          />
+          <el-input v-model="repairAttachmentPreviewText" type="textarea" :rows="22" readonly />
+        </template>
+        <template v-else-if="repairAttachmentPreviewType === 'image'">
+          <div class="repair-attachment-preview__image">
+            <img :src="repairAttachmentPreviewUrl" :alt="repairAttachmentPreviewTitle" />
+          </div>
+        </template>
+        <template v-else-if="repairAttachmentPreviewType === 'pdf'">
+          <iframe :src="repairAttachmentPreviewUrl" class="repair-attachment-preview__pdf"></iframe>
+        </template>
+        <template v-else>
+          <el-empty description="当前附件类型暂不支持站内预览" />
+        </template>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import VueOfficeExcel from '@vue-office/excel'
@@ -575,6 +743,15 @@ import {
   outsourceDashboardOrder,
   runDashboardOrderAction
 } from '@/api/production/procedureWorkReport'
+import {
+  addRepairProgress,
+  approveRepair,
+  closeRepair,
+  previewRepairAttachment,
+  submitRepair,
+  submitRepairAcceptance,
+  reviewRepairAcceptance
+} from '@/api/system/repair'
 
 const route = useRoute()
 const loading = ref(false)
@@ -607,6 +784,23 @@ const previewCurrentAttachment = ref(null)
 const repairDrawerOpen = ref(false)
 const repairFlowLoading = ref(false)
 const repairFlowDetail = ref(newRepairFlowDetail())
+const repairActionSubmitting = ref(false)
+const repairProgressDialogOpen = ref(false)
+const repairProgressForm = reactive({
+  actionDesc: '',
+  progressPercent: 50,
+})
+const repairAttachmentListOpen = ref(false)
+const repairAttachmentList = ref([])
+const repairAttachmentPreviewOpen = ref(false)
+const repairAttachmentPreviewLoading = ref(false)
+const repairAttachmentPreviewTitle = ref('附件预览')
+const repairAttachmentPreviewType = ref('')
+const repairAttachmentPreviewSheets = ref({})
+const repairAttachmentPreviewActiveSheet = ref('')
+const repairAttachmentPreviewText = ref('')
+const repairAttachmentPreviewUrl = ref('')
+const repairAttachmentPreviewTruncated = ref(false)
 let previewObjectUrl = ''
 
 const repairStatusOptions = [
@@ -744,7 +938,21 @@ const hasLinkedRepairOrder = computed(() => Boolean(linkedRepairOrderId.value))
 const repairOrder = computed(() => repairFlowDetail.value.repairOrder || {})
 const repairFlowSteps = computed(() => buildRepairFlowSteps(repairOrder.value, repairFlowDetail.value))
 const repairActionRows = computed(() => {
-  return [...(repairFlowDetail.value.actions || [])].sort((a, b) => {
+  const repairOrderAttachments = parseRepairAttachmentList(repairOrder.value?.evidenceFiles)
+  return [...(repairFlowDetail.value.actions || [])].map((item) => {
+    const parsedAction = extractRepairAttachmentsFromContent(item.actionContent || '', repairOrderAttachments)
+    let attachments = parsedAction.attachments.length
+      ? parsedAction.attachments
+      : parseRepairAttachmentList(item.attachments)
+    if (!attachments.length && ['create', 'edit_base'].includes(item.actionCode)) {
+      attachments = repairOrderAttachments
+    }
+    return {
+      ...item,
+      displayContent: parsedAction.content,
+      attachments,
+    }
+  }).sort((a, b) => {
     return String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
   })
 })
@@ -753,6 +961,16 @@ const latestRepairProgress = computed(() => {
     return String(b.reportTime || '').localeCompare(String(a.reportTime || ''))
   })
   return rows[0] || null
+})
+const repairAvailableActionCount = computed(() => {
+  return [
+    'submit',
+    'approve',
+    'progress',
+    'submitAcceptance',
+    'acceptanceReview',
+    'close',
+  ].filter((action) => canDoRepairAction(action)).length
 })
 const routeOperationNames = computed(() => {
   return distinctProcedureOptions(
@@ -854,6 +1072,173 @@ async function openRepairFlowDrawer() {
   } finally {
     repairFlowLoading.value = false
   }
+}
+
+async function refreshRepairFlowDetail() {
+  const workOrderId = Number(route.params.workOrderId || workOrder.value.id || 0)
+  const repairOrderId = Number(repairOrder.value.id || linkedRepairOrderId.value || 0)
+  if (!workOrderId || !repairOrderId) {
+    return
+  }
+  const response = await getScanWorkOrderRepairFlow(workOrderId, repairOrderId)
+  repairFlowDetail.value = normalizeRepairFlow(dataOf(response))
+}
+
+function canDoRepairAction(action) {
+  const status = normalizeRepairStatus(repairOrder.value?.status)
+  const availableActions = repairFlowDetail.value.availableActions || []
+  const actionAliases = {
+    submit: ['submit'],
+    approve: ['approve'],
+    progress: ['progress'],
+    submitAcceptance: ['submitAcceptance', 'submit_acceptance'],
+    acceptanceReview: ['acceptanceReview', 'acceptance'],
+    close: ['close'],
+  }
+  const aliases = actionAliases[action] || [action]
+  if (availableActions.length) {
+    return Boolean(repairOrder.value?.id) && aliases.some((item) => availableActions.includes(item))
+  }
+  switch (action) {
+    case 'submit':
+      return status === 1
+    case 'approve':
+      return status === 2
+    case 'progress':
+      return status === 3
+    case 'submitAcceptance':
+      return status === 3
+    case 'acceptanceReview':
+      return status === 4
+    case 'close':
+      return Boolean(repairOrder.value?.id) && ![5, 6].includes(status || 0)
+    default:
+      return false
+  }
+}
+
+async function askRepairInput(titleText, inputLabel, inputValue = '') {
+  const inputRequired = ['关闭整修单', '关闭原因', '请输入关闭原因'].includes(titleText)
+    || ['关闭整修单', '关闭原因', '请输入关闭原因'].includes(inputLabel)
+  const promptMessage = inputRequired
+    ? h('span', [
+        h('span', { style: { color: 'var(--el-color-danger)', marginRight: '4px' } }, '*'),
+        h('span', '关闭原因'),
+      ])
+    : inputLabel
+  const promptOptions = inputRequired
+    ? {
+        inputPattern: /\S+/,
+        inputErrorMessage: '关闭原因为必填项',
+      }
+    : {}
+  try {
+    const { value } = await ElMessageBox.prompt(promptMessage, titleText, {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      inputType: 'textarea',
+      inputValue,
+      ...promptOptions,
+    })
+    return inputRequired ? String(value || '').trim() : value
+  } catch {
+    return undefined
+  }
+}
+
+async function runRepairAction(action) {
+  if (!repairOrder.value?.id || repairActionSubmitting.value) {
+    return
+  }
+  repairActionSubmitting.value = true
+  try {
+    await action(repairOrder.value.id)
+    await refreshRepairFlowDetail()
+    await loadScanDetail()
+  } finally {
+    repairActionSubmitting.value = false
+  }
+}
+
+async function handleSubmitRepairAction() {
+  const comment = await askRepairInput('提交审批', '请输入提交说明')
+  if (comment === undefined) {
+    return
+  }
+  await runRepairAction(async (repairOrderId) => {
+    await submitRepair(repairOrderId, { comment })
+    ElMessage.success('已提交审批')
+  })
+}
+
+async function handleApproveRepairAction(passed) {
+  const comment = await askRepairInput(passed ? '审批通过' : '审批驳回', '请输入审批意见')
+  if (comment === undefined) {
+    return
+  }
+  await runRepairAction(async (repairOrderId) => {
+    await approveRepair(repairOrderId, { passed, comment })
+    ElMessage.success('审批处理成功')
+  })
+}
+
+function handleAddRepairProgress() {
+  repairProgressForm.actionDesc = ''
+  repairProgressForm.progressPercent = Number(latestRepairProgress.value?.progressPercent || 50)
+  repairProgressDialogOpen.value = true
+}
+
+async function submitRepairProgress() {
+  if (!repairProgressForm.actionDesc) {
+    ElMessage.warning('请输入进展描述')
+    return
+  }
+  await runRepairAction(async (repairOrderId) => {
+    await addRepairProgress(repairOrderId, {
+      actionDesc: repairProgressForm.actionDesc,
+      progressStage: repairOrder.value.currentNode,
+      progressPercent: repairProgressForm.progressPercent,
+    })
+    ElMessage.success('进展上报成功')
+    repairProgressDialogOpen.value = false
+  })
+}
+
+async function handleSubmitRepairAcceptanceAction() {
+  const comment = await askRepairInput('提交验收', '请输入验收申请说明')
+  if (comment === undefined) {
+    return
+  }
+  await runRepairAction(async (repairOrderId) => {
+    await submitRepairAcceptance(repairOrderId, { comment })
+    ElMessage.success('已提交验收')
+  })
+}
+
+async function handleReviewRepairAcceptanceAction(passed) {
+  const comment = await askRepairInput(passed ? '验收通过' : '验收退回', '请输入验收意见')
+  if (comment === undefined) {
+    return
+  }
+  await runRepairAction(async (repairOrderId) => {
+    await reviewRepairAcceptance(repairOrderId, {
+      acceptanceType: 1,
+      passed,
+      comment,
+    })
+    ElMessage.success('验收处理成功')
+  })
+}
+
+async function handleCloseRepairAction() {
+  const reason = await askRepairInput('关闭整修单', '请输入关闭原因')
+  if (!reason) {
+    return
+  }
+  await runRepairAction(async (repairOrderId) => {
+    await closeRepair(repairOrderId, { reason })
+    ElMessage.success('整修单已关闭')
+  })
 }
 
 function canReportType(reportType) {
@@ -1697,6 +2082,11 @@ async function openAttachmentPreview(item = {}) {
   previewCurrentAttachment.value = item
   previewOpen.value = true
   previewLoading.value = true
+  const fallbackLoaded = await loadAttachmentPreviewFallback(item, { showError: false })
+  if (fallbackLoaded) {
+    return
+  }
+  previewLoading.value = true
   try {
     const response = await fetch(attachmentDownloadUrl(item))
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -1704,12 +2094,187 @@ async function openAttachmentPreview(item = {}) {
     previewObjectUrl = URL.createObjectURL(blob)
     previewSrc.value = previewObjectUrl
   } catch (error) {
-    await loadAttachmentPreviewFallback(item)
+    previewLoading.value = false
+    ElMessage.error('NC程序单附件预览失败')
   }
 }
 
 function downloadAttachment(item = {}) {
   window.open(attachmentDownloadUrl(item), '_blank')
+}
+
+function parseRepairAttachmentList(value) {
+  if (!value) {
+    return []
+  }
+  const items = Array.isArray(value) ? value : String(value).split(',')
+  return items
+    .map((item) => {
+      if (!item) {
+        return null
+      }
+      if (typeof item === 'object') {
+        const url = item.url || item.fileUrl || item.file_url || ''
+        const name = item.name || item.fileName || item.file_name || extractRepairFileName(url)
+        return url || name ? { name: name || extractRepairFileName(url), url } : null
+      }
+      const url = String(item).trim()
+      return url ? { name: extractRepairFileName(url), url } : null
+    })
+    .filter(Boolean)
+}
+
+function extractRepairFileName(value) {
+  if (!value) {
+    return ''
+  }
+  const normalized = String(value).split('?')[0].replace(/\\/g, '/')
+  return decodeURIComponent(normalized.substring(normalized.lastIndexOf('/') + 1))
+}
+
+function buildRepairAttachmentFromName(name, candidates = []) {
+  const trimmedName = String(name || '').trim()
+  if (!trimmedName) {
+    return null
+  }
+  return candidates.find((item) => extractRepairFileName(item?.url || item?.name) === trimmedName) || null
+}
+
+function extractRepairAttachmentsFromContent(content = '', attachmentCandidates = []) {
+  const attachmentMatch = content.match(/附件[:：]([^，。]+)/)
+  if (!attachmentMatch?.[1]) {
+    return {
+      content,
+      attachments: [],
+    }
+  }
+  const attachments = attachmentMatch[1]
+    .split('、')
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .map((name) => buildRepairAttachmentFromName(name, attachmentCandidates))
+    .filter(Boolean)
+  return {
+    content: content.replace(/，?附件[:：][^，。]+/g, '').trim(),
+    attachments,
+  }
+}
+
+function resolveRepairAttachmentUrl(url) {
+  if (!url) {
+    return ''
+  }
+  if (/^https?:\/\//i.test(url)) {
+    return url
+  }
+  const baseUrl = String(import.meta.env.VITE_APP_BASE_API || '').replace(/\/$/, '')
+  if (!baseUrl) {
+    return url
+  }
+  return url.startsWith('/') ? `${baseUrl}${url}` : `${baseUrl}/${url}`
+}
+
+function getRepairAttachmentExtension(attachment) {
+  const fileName = extractRepairFileName(attachment?.name || attachment?.url || '')
+  const dotIndex = fileName.lastIndexOf('.')
+  return dotIndex >= 0 ? fileName.substring(dotIndex + 1).toLowerCase() : ''
+}
+
+function isRepairImageAttachment(attachment) {
+  return ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'].includes(getRepairAttachmentExtension(attachment))
+}
+
+function isRepairPdfAttachment(attachment) {
+  return getRepairAttachmentExtension(attachment) === 'pdf'
+}
+
+function resetRepairAttachmentPreview() {
+  repairAttachmentPreviewType.value = ''
+  repairAttachmentPreviewTitle.value = '附件预览'
+  repairAttachmentPreviewSheets.value = {}
+  repairAttachmentPreviewActiveSheet.value = ''
+  repairAttachmentPreviewText.value = ''
+  repairAttachmentPreviewUrl.value = ''
+  repairAttachmentPreviewTruncated.value = false
+}
+
+function viewRepairAttachments(attachments) {
+  const attachmentList = parseRepairAttachmentList(attachments)
+  if (!attachmentList.length) {
+    ElMessage.warning('暂无可查看附件')
+    return
+  }
+  repairAttachmentList.value = attachmentList
+  repairAttachmentListOpen.value = true
+}
+
+function openRepairActionAttachment(attachment) {
+  const targetUrl = resolveRepairAttachmentUrl(attachment?.url)
+  if (!targetUrl) {
+    return false
+  }
+  window.open(targetUrl, '_blank')
+  return true
+}
+
+async function previewRepairActionAttachment(attachment) {
+  const resource = attachment?.url
+  if (!resource) {
+    ElMessage.warning('暂无可预览附件')
+    return
+  }
+  if (isRepairImageAttachment(attachment) || isRepairPdfAttachment(attachment)) {
+    resetRepairAttachmentPreview()
+    repairAttachmentPreviewTitle.value = attachment?.name || extractRepairFileName(resource) || '文件预览'
+    repairAttachmentPreviewType.value = isRepairImageAttachment(attachment) ? 'image' : 'pdf'
+    repairAttachmentPreviewUrl.value = resolveRepairAttachmentUrl(resource)
+    repairAttachmentPreviewOpen.value = Boolean(repairAttachmentPreviewUrl.value)
+    if (!repairAttachmentPreviewOpen.value) {
+      openRepairActionAttachment(attachment)
+    }
+    return
+  }
+  repairAttachmentPreviewLoading.value = true
+  resetRepairAttachmentPreview()
+  try {
+    const previewResult = dataOf(await previewRepairAttachment(resource))
+    if (!previewResult?.type || previewResult.type === 'direct') {
+      openRepairActionAttachment({
+        ...attachment,
+        url: previewResult?.url || resource,
+      })
+      return
+    }
+    repairAttachmentPreviewTitle.value = previewResult.name || extractRepairFileName(resource) || '附件预览'
+    repairAttachmentPreviewType.value = previewResult.type
+    if (previewResult.type === 'excel') {
+      repairAttachmentPreviewSheets.value = previewResult.sheets || {}
+      repairAttachmentPreviewActiveSheet.value = Object.keys(repairAttachmentPreviewSheets.value)[0] || ''
+    } else if (previewResult.type === 'text') {
+      repairAttachmentPreviewText.value = previewResult.content || ''
+      repairAttachmentPreviewTruncated.value = Boolean(previewResult.truncated)
+    }
+    repairAttachmentPreviewOpen.value = true
+  } catch (error) {
+    ElMessage.warning(error?.message || '附件预览失败，已为你切换到直接打开')
+    openRepairActionAttachment(attachment)
+  } finally {
+    repairAttachmentPreviewLoading.value = false
+  }
+}
+
+function downloadRepairActionAttachment(attachment) {
+  const url = resolveRepairAttachmentUrl(attachment?.url)
+  if (!url) {
+    ElMessage.warning('附件链接无效')
+    return
+  }
+  const link = document.createElement('a')
+  link.href = url
+  link.download = attachment.name || 'attachment'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
 }
 
 function newRepairFlowDetail() {
@@ -1736,6 +2301,29 @@ function toNumberOrUndefined(value) {
   return Number.isNaN(next) ? undefined : next
 }
 
+function normalizeRepairStatus(value) {
+  const numericStatus = toNumberOrUndefined(value)
+  if (numericStatus !== undefined) {
+    return numericStatus
+  }
+  const statusText = String(value || '').trim()
+  return ({
+    draft: 1,
+    pending_approval: 2,
+    pendingApproval: 2,
+    approval: 2,
+    approved: 3,
+    in_progress: 3,
+    inProgress: 3,
+    processing: 3,
+    pending_acceptance: 4,
+    pendingAcceptance: 4,
+    acceptance: 4,
+    completed: 5,
+    closed: 6,
+  })[statusText]
+}
+
 function normalizeRepairOrder(source = {}) {
   return {
     id: toNumberOrUndefined(source.id),
@@ -1747,13 +2335,14 @@ function normalizeRepairOrder(source = {}) {
     partDisplay: source.partDisplay ?? source.part_display,
     abnormalStage: toNumberOrUndefined(source.abnormalStage ?? source.abnormal_stage),
     repairLevel: toNumberOrUndefined(source.repairLevel ?? source.repair_level),
-    status: toNumberOrUndefined(source.status),
+    status: normalizeRepairStatus(source.status),
     flowType: source.flowType ?? source.flow_type,
     currentNode: source.currentNode ?? source.current_node,
     responsibleDeptName: source.responsibleDeptName ?? source.responsible_dept_name,
     responsibleUserName: source.responsibleUserName ?? source.responsible_user_name,
     planDeadline: source.planDeadline ?? source.plan_deadline,
     abnormalDesc: source.abnormalDesc ?? source.abnormal_desc,
+    evidenceFiles: source.evidenceFiles ?? source.evidence_files,
   }
 }
 
@@ -1791,11 +2380,18 @@ function normalizeRepairFlow(source = {}) {
       fromStatus: toNumberOrUndefined(item?.fromStatus ?? item?.from_status),
       toStatus: toNumberOrUndefined(item?.toStatus ?? item?.to_status),
       actionContent: item?.actionContent ?? item?.action_content,
+      attachments: item?.attachments,
       operatorName: item?.operatorName ?? item?.operator_name,
       createdAt: item?.createdAt ?? item?.created_at,
     })),
-    availableActions: source.availableActions ?? source.available_actions ?? [],
+    availableActions: normalizeRepairAvailableActions(source.availableActions ?? source.available_actions ?? []),
   }
+}
+
+function normalizeRepairAvailableActions(actions = []) {
+  return (Array.isArray(actions) ? actions : [])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean)
 }
 
 function deriveRepairFlowType(order = {}) {
@@ -1930,11 +2526,6 @@ function repairAbnormalStageLabel(value) {
   return repairAbnormalStageOptions.find((item) => item.value === Number(value))?.label || '--'
 }
 
-function formatProgressPercent(value) {
-  const next = Number(value)
-  return Number.isNaN(next) ? '--' : `${next}%`
-}
-
 function revokePreviewUrl() {
   if (previewObjectUrl) {
     URL.revokeObjectURL(previewObjectUrl)
@@ -1948,11 +2539,14 @@ function handlePreviewError() {
   loadAttachmentPreviewFallback(previewCurrentAttachment.value)
 }
 
-async function loadAttachmentPreviewFallback(item = {}) {
+async function loadAttachmentPreviewFallback(item = {}, options = {}) {
+  const showError = options.showError !== false
   if (!item) {
     previewLoading.value = false
-    ElMessage.error('NC程序单附件预览失败')
-    return
+    if (showError) {
+      ElMessage.error('NC程序单附件预览失败')
+    }
+    return false
   }
   try {
     const workOrderId = Number(route.params.workOrderId || 0)
@@ -1963,18 +2557,153 @@ async function loadAttachmentPreviewFallback(item = {}) {
     previewActiveSheet.value = previewSheets.value[0]?.name || ''
     previewFallbackVisible.value = previewSheets.value.length > 0
     if (!previewFallbackVisible.value) {
+      if (showError) {
+        ElMessage.error('NC程序单附件预览失败')
+      }
+      return false
+    }
+    revokePreviewUrl()
+    return true
+  } catch (error) {
+    if (showError) {
       ElMessage.error('NC程序单附件预览失败')
     }
-  } catch (error) {
-    ElMessage.error('NC程序单附件预览失败')
+    return false
   } finally {
     previewLoading.value = false
   }
 }
 
-function fallbackCellValue(sheet, rowIndex, colIndex) {
-  const cell = (sheet?.cells || []).find((item) => item.row === rowIndex && item.col === colIndex)
-  return cell?.value || ''
+function getPreviewGridStyle(sheet) {
+  const columns = ['48px']
+  for (let i = 1; i <= (sheet?.maxColumn || 0); i += 1) {
+    columns.push(`${getPreviewColumnWidth(sheet, i)}px`)
+  }
+  const rows = []
+  for (let i = 1; i <= (sheet?.maxRow || 0); i += 1) {
+    const height = Number(sheet?.rowHeights?.[i] || 15)
+    rows.push(`${Math.max(24, height * 1.35)}px`)
+  }
+  return {
+    gridTemplateColumns: columns.join(' '),
+    gridTemplateRows: rows.join(' '),
+  }
+}
+
+function getPreviewColumnWidth(sheet, colIndex) {
+  const baseWidth = Math.max(48, Number(sheet?.columnWidths?.[colIndex] || 8) * 7)
+  let contentWidth = 0
+  for (const cell of sheet?.cells || []) {
+    if (cell.col !== colIndex) {
+      continue
+    }
+    const text = String(cell.value || '')
+    if (!text) {
+      continue
+    }
+    contentWidth = Math.max(contentWidth, getPreviewTextWidth(text))
+  }
+  return Math.min(360, Math.max(baseWidth, contentWidth))
+}
+
+function getPreviewTextWidth(text) {
+  if (!text) {
+    return 0
+  }
+  if (/^[序号刀号刀具转速时间进给备注客户路径日期型号]+$/.test(text)) {
+    return Math.max(56, text.length * 18 + 20)
+  }
+  if (text.includes('\\') || text.includes('/')) {
+    return Math.min(360, text.length * 6 + 28)
+  }
+  if (text.includes('-') && text.length >= 14) {
+    return Math.min(240, text.length * 7 + 24)
+  }
+  if (/[\u4e00-\u9fa5]/.test(text)) {
+    return Math.min(180, text.length * 16 + 20)
+  }
+  return Math.min(160, text.length * 8 + 20)
+}
+
+function getPreviewRenderedCells(sheet) {
+  const cells = []
+  const mergeMap = new Map()
+  for (const merge of sheet?.merges || []) {
+    for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
+      for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
+        mergeMap.set(`${row}:${col}`, merge)
+      }
+    }
+  }
+  const cellMap = new Map((sheet?.cells || []).map((cell) => [`${cell.row}:${cell.col}`, cell]))
+  const used = new Set()
+  for (let rowIndex = 1; rowIndex <= (sheet?.maxRow || 0); rowIndex += 1) {
+    cells.push({
+      key: `index-${rowIndex}`,
+      type: 'index',
+      label: rowIndex,
+      className: 'scan-preview-grid__index',
+      style: { gridRow: rowIndex, gridColumn: 1 },
+    })
+    for (let colIndex = 1; colIndex <= (sheet?.maxColumn || 0); colIndex += 1) {
+      const key = `${rowIndex}:${colIndex}`
+      if (used.has(key)) {
+        continue
+      }
+      const merge = mergeMap.get(key)
+      const cell = cellMap.get(key)
+      if (merge && (merge.minRow !== rowIndex || merge.minCol !== colIndex)) {
+        continue
+      }
+      const rowspan = getPreviewSpanSize(merge, rowIndex, colIndex, 'rowspan')
+      const colspan = getPreviewSpanSize(merge, rowIndex, colIndex, 'colspan')
+      if (merge) {
+        for (let row = merge.minRow; row <= merge.maxRow; row += 1) {
+          for (let col = merge.minCol; col <= merge.maxCol; col += 1) {
+            used.add(`${row}:${col}`)
+          }
+        }
+      } else {
+        used.add(key)
+      }
+      const image = (sheet?.images || []).find((item) => item.fromRow === rowIndex && item.fromCol === colIndex)
+      if (image) {
+        cells.push({
+          key: `img-${rowIndex}-${colIndex}`,
+          type: 'image',
+          src: image.src,
+          alt: image.name,
+          className: 'scan-preview-grid__image-cell',
+          style: {
+            gridRow: `${rowIndex} / span ${rowspan}`,
+            gridColumn: `${colIndex + 1} / span ${colspan}`,
+          },
+        })
+        continue
+      }
+      cells.push({
+        key,
+        type: 'text',
+        text: cell?.value || '',
+        className: cell?.value ? 'has-value' : '',
+        style: {
+          gridRow: `${rowIndex} / span ${rowspan}`,
+          gridColumn: `${colIndex + 1} / span ${colspan}`,
+        },
+      })
+    }
+  }
+  return cells
+}
+
+function getPreviewSpanSize(merge, rowIndex, colIndex, type) {
+  if (!merge) {
+    return 1
+  }
+  if (type === 'rowspan') {
+    return Math.max(1, merge.maxRow - rowIndex + 1)
+  }
+  return Math.max(1, merge.maxCol - colIndex + 1)
 }
 
 function formatDateTime(value) {
@@ -2201,32 +2930,82 @@ function formatNumber(value) {
   overflow: hidden;
 }
 
-.fallback-table-wrap {
-  width: 100%;
-  overflow: auto;
+.scan-preview-fallback__tabs {
+  height: 100%;
 }
 
-.fallback-table {
-  width: max-content;
-  min-width: 100%;
-  border-collapse: collapse;
+.scan-preview-fallback__tabs :deep(.el-tabs__content) {
+  height: calc(100% - 48px);
+}
+
+.scan-preview-fallback__tabs :deep(.el-tab-pane) {
+  height: 100%;
+}
+
+.scan-preview-sheet {
+  height: 100%;
+  overflow: hidden;
+  background: #fff;
+}
+
+.scan-preview-sheet__meta {
+  display: flex;
+  gap: 12px;
+  padding: 6px 8px;
+  color: var(--el-text-color-secondary);
   font-size: 12px;
 }
 
-.fallback-table th,
-.fallback-table td {
-  min-width: 72px;
-  padding: 4px 6px;
-  border: 1px solid #e5e7eb;
-  white-space: nowrap;
-  text-align: center;
+.scan-preview-grid-wrap {
+  height: calc(100% - 28px);
+  overflow: auto;
 }
 
-.fallback-table th {
+.scan-preview-grid {
+  position: relative;
+  display: grid;
+  min-width: 100%;
+  background: #fff;
+  font-size: 12px;
+}
+
+.scan-preview-grid__cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  overflow: hidden;
+  white-space: nowrap;
+  word-break: keep-all;
+  text-overflow: clip;
+}
+
+.scan-preview-grid__index {
   position: sticky;
   left: 0;
-  background: #f8fafc;
-  z-index: 1;
+  z-index: 2;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  text-align: center;
+  font-weight: 400;
+}
+
+.scan-preview-grid__image-cell {
+  padding: 0;
+  overflow: hidden;
+}
+
+.scan-preview-grid__image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 
 .repair-flow-drawer__body {
@@ -2256,6 +3035,17 @@ function formatNumber(value) {
   color: #64748b;
   font-size: 13px;
   line-height: 1.4;
+}
+
+.repair-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.repair-action-bar:empty {
+  display: none;
 }
 
 .repair-detail-descriptions {
@@ -2360,28 +3150,6 @@ function formatNumber(value) {
   background: #409eff;
 }
 
-.repair-progress-card {
-  padding: 12px;
-  border: 1px solid #d8dee6;
-  background: #fff;
-}
-
-.repair-progress-card__head {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-  color: #111827;
-  font-weight: 700;
-}
-
-.repair-progress-card__body {
-  margin-top: 8px;
-  color: #334155;
-  line-height: 1.5;
-}
-
-.repair-progress-card__meta,
 .repair-action-operator {
   margin-top: 6px;
   color: #64748b;
@@ -2401,6 +3169,37 @@ function formatNumber(value) {
   margin-top: 4px;
   color: #334155;
   line-height: 1.5;
+}
+
+.repair-action-attachments {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.repair-attachment-preview {
+  min-height: 240px;
+}
+
+.repair-attachment-preview__image {
+  display: flex;
+  justify-content: center;
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.repair-attachment-preview__image img {
+  max-width: 100%;
+  height: auto;
+}
+
+.repair-attachment-preview__pdf {
+  width: 100%;
+  height: 70vh;
+  border: 0;
 }
 
 @media (max-width: 768px) {

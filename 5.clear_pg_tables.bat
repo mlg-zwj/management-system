@@ -28,6 +28,9 @@ if not exist "%PSQL_BIN%" (
 )
 
 echo WARNING: This will permanently delete data from the following tables:
+echo   %DB_SCHEMA%.outsource_batch_item
+echo   %DB_SCHEMA%.outsource_batch
+echo   %DB_SCHEMA%.outsource_order
 echo   %DB_SCHEMA%.work_report
 echo   %DB_SCHEMA%.work_order
 echo   %DB_SCHEMA%.operationplanresource
@@ -55,6 +58,9 @@ set "SQL_FILE=%TEMP%\clear_pg_tables_%RANDOM%%RANDOM%.sql"
 
 > "%SQL_FILE%" (
     echo SET CONSTRAINTS ALL DEFERRED;
+    echo DELETE FROM %DB_SCHEMA%.outsource_batch_item;
+    echo DELETE FROM %DB_SCHEMA%.outsource_batch;
+    echo DELETE FROM %DB_SCHEMA%.outsource_order;
     echo DELETE FROM %DB_SCHEMA%.work_report;
     echo DELETE FROM %DB_SCHEMA%.work_order;
     echo DELETE FROM %DB_SCHEMA%.operationplanresource;
