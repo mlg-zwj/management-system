@@ -1,3 +1,4 @@
+import inspect
 from datetime import datetime
 
 from sqlalchemy import delete, func, select, update
@@ -344,6 +345,29 @@ class PurchaseRequestSplitGroupDao:
             .order_by(PurchaseRequestSplitGroupDetail.sorted_no.asc(), PurchaseRequestSplitGroupDetail.id.asc())
         )
         return list(rows.scalars().all())
+
+    @classmethod
+    async def list_grouped_request_detail_ids(cls, db: AsyncSession) -> set[int]:
+        if not hasattr(db, 'execute'):
+            return set()
+        rows = await db.execute(
+            select(PurchaseRequestSplitGroupDetail.request_detail_id)
+            .select_from(PurchaseRequestSplitGroupDetail)
+            .join(PurchaseRequestSplitGroup, PurchaseRequestSplitGroup.id == PurchaseRequestSplitGroupDetail.group_id)
+            .where(PurchaseRequestSplitGroup.is_deleted == 0)
+        )
+        scalars_result = rows.scalars()
+        if inspect.isawaitable(scalars_result):
+            scalars_result = await scalars_result
+        if not hasattr(scalars_result, 'all'):
+            return set()
+        values = scalars_result.all()
+        if inspect.isawaitable(values):
+            values = await values
+        try:
+            return {int(item) for item in values if item is not None}
+        except TypeError:
+            return set()
 
     @classmethod
     async def delete_groups_by_request_ids(

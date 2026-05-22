@@ -139,6 +139,9 @@
               <el-table-column prop="rankNo" label="排序" width="80" />
               <el-table-column prop="partnerName" label="供应商" min-width="160" show-overflow-tooltip />
               <el-table-column prop="sitePriorityLevel" label="点优先" width="90" />
+              <el-table-column prop="price" label="参考价" width="110" align="right">
+                <template #default="{ row }">{{ formatMoney(row.price) }}</template>
+              </el-table-column>
               <el-table-column label="排序原因" width="130">
                 <template #default="{ row }">{{ rankingReasonLabel(row.rankingReason) }}</template>
               </el-table-column>
@@ -162,6 +165,9 @@
                 <div class="detail-card__meta">零件：{{ item.partName || "-" }}</div>
                 <div class="detail-card__meta">材质：{{ item.materialMark || "-" }} / 重量：{{ formatNumber(item.weight) }}</div>
                 <div class="detail-card__meta">分组数量：{{ item.groupQuantity }}</div>
+                <div v-if="hasSteelPriceBreakdown(item)" class="detail-card__meta">
+                  基础价：{{ formatMoney(item.steelBaseUnitPrice) }} / 长条费：{{ formatMoney(item.steelLongFeePrice) }}
+                </div>
                 <div class="detail-card__meta">单价：{{ formatMoney(item.unitPrice) }} / 金额：{{ formatMoney(item.totalPrice) }}</div>
               </div>
             </div>
@@ -274,6 +280,7 @@ function normalizeDetail(source = {}) {
       sitePriorityLevel: item.sitePriorityLevel ?? item.site_priority_level,
       sitePriorityType: item.sitePriorityType ?? item.site_priority_type ?? "",
       rankingReason: item.rankingReason ?? item.ranking_reason ?? "",
+      price: item.price ?? null,
       totalScore: item.totalScore ?? item.total_score,
       status: item.status ?? "",
       matchReason: item.matchReason ?? item.match_reason ?? "",
@@ -289,6 +296,9 @@ function normalizeDetail(source = {}) {
       weight: item.weight ?? null,
       unitPrice: item.unitPrice ?? item.unit_price,
       totalPrice: Number(item.totalPrice ?? item.total_price ?? 0),
+      steelBaseUnitPrice: item.steelBaseUnitPrice ?? item.steel_base_unit_price,
+      steelLongFeeRuleId: item.steelLongFeeRuleId ?? item.steel_long_fee_rule_id,
+      steelLongFeePrice: item.steelLongFeePrice ?? item.steel_long_fee_price,
     })),
   };
 }
@@ -379,6 +389,12 @@ function formatNumber(value) {
   }
   const number = Number(value || 0);
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
+}
+
+function hasSteelPriceBreakdown(item = {}) {
+  return item.steelBaseUnitPrice !== undefined
+    || item.steelLongFeePrice !== undefined
+    || item.steelLongFeeRuleId !== undefined;
 }
 
 function isSteelPricingGroup(row = {}) {

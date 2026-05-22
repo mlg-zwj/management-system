@@ -88,6 +88,14 @@ class ProcureCrabMasterPricePagesSqlTestCase(unittest.TestCase):
         self.assertIn('material_mark, unit_price', content)
         self.assertIn('ROW_NUMBER() OVER', content)
 
+    def test_split_rule_supplier_cleanup_migration_drops_unused_supplier_columns(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-22_split_rule_grouping_only.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        self.assertIn('DROP COLUMN IF EXISTS supplier_id', content)
+        self.assertIn('DROP COLUMN IF EXISTS supplier_name', content)
+        self.assertIn('DROP COLUMN IF EXISTS supplier_code', content)
+
 
 class ProcureCrabSupplierImportTestCase(unittest.TestCase):
     def test_supplier_import_maps_procurecrab_fields_to_partner(self):
@@ -178,7 +186,7 @@ class ProcureCrabHardwarePricePageTestCase(unittest.TestCase):
 
 
 class ProcureCrabSplitRuleImportTestCase(unittest.TestCase):
-    def test_rule_import_preserves_procurecrab_supplier_code(self):
+    def test_rule_import_maps_grouping_only_without_supplier_binding(self):
         payload = map_rule(
             {
                 'id': 91,
@@ -197,9 +205,9 @@ class ProcureCrabSplitRuleImportTestCase(unittest.TestCase):
             {'id': 920213, 'partner_code': 'S04.0416', 'partner_name': 'supplier-name'},
         )
 
-        self.assertEqual(payload['supplier_code'], 'S04.0416')
-        self.assertEqual(payload['supplier_id'], 920213)
-        self.assertEqual(payload['supplier_name'], 'supplier-name')
+        self.assertNotIn('supplier_code', payload)
+        self.assertNotIn('supplier_id', payload)
+        self.assertNotIn('supplier_name', payload)
         self.assertEqual(payload['material_category'], 'steel_plate')
         self.assertEqual(payload['category_name'], '闆朵欢')
         self.assertEqual(payload['keyword_text'], '绗斿潡,鎶樺集鍧?')

@@ -113,6 +113,60 @@ class PurchaseRequestSupplierMatchServiceTestCase(unittest.IsolatedAsyncioTestCa
 
         self.assertEqual(reason, '分类=钢料，关键词=托板')
 
+    async def test_build_candidate_map_does_not_use_split_rule_supplier_fields(self):
+        detail = SimpleNamespace(
+            id=11,
+            request_id=1001,
+            material_id=None,
+            material_category='steel_plate',
+            supplier_id=None,
+            material_no='GL-01',
+            material_name='moldbase plate',
+            specification='100*100*20',
+            part_name='A-part',
+            remark=None,
+            mold_no='M-01',
+        )
+        grouping_rule = SimpleNamespace(
+            id=31,
+            material_category='steel_plate',
+            material_id=None,
+            supplier_id=42,
+            supplier_name='Rule Supplier',
+            keyword_text='moldbase',
+            is_exact=0,
+            force_split=0,
+            priority=1,
+            start_date=None,
+            end_date=None,
+        )
+        fallback_supplier = SimpleNamespace(id=7, partner_name='Fallback Supplier')
+
+        with (
+            patch(
+                'module_admin.service.purchase_request_supplier_match_service.MaterialSupplierDao.get_active_by_material_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_request_supplier_match_service.PurchaseRequestSupplierCandidateDao.list_rules',
+                AsyncMock(return_value=[grouping_rule]),
+            ),
+            patch.object(
+                PurchaseRequestSupplierMatchService,
+                '_get_active_supplier',
+                AsyncMock(side_effect=AssertionError('split rule supplier fields should not be read')),
+            ),
+            patch.object(
+                PurchaseRequestSupplierMatchService,
+                '_list_active_suppliers',
+                AsyncMock(return_value=[fallback_supplier]),
+            ),
+        ):
+            candidate_map = await PurchaseRequestSupplierMatchService._build_candidate_map(SimpleNamespace(), detail)
+
+        self.assertEqual(set(candidate_map), {7})
+        self.assertEqual(candidate_map[7]['source_type_list'], ['supplier_master'])
+
     async def test_match_request_services_does_not_trigger_service_level_schema_patch(self):
         db = SimpleNamespace()
         detail = SimpleNamespace(id=11)

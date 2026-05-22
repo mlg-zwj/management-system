@@ -887,32 +887,48 @@
 
 # 2026-05-19 工作日志
 1. 继续补强供应商拒单后的转移链路，把“拒单后重新分组、重新落供应商、重新建单”这段正式收口。
-   - 调整 `purchase_reject_transfer_service`、`purchase_decision_service`、`purchase_order_service`、`purchase_workbench_service`，补齐拒单转移后拆单组明细供应商快照、采购申请明细最终供应商确认和重新建单时排除原拒单订单等逻辑。
-   - 同步调整 `purchase_order_dao`、`purchase_order_vo`、`purchase_reject_transfer_vo` 等口径，避免拒单转单后出现重复统计、错误继承或页面状态不一致的问题。
+   - 补齐拒单转移后拆单组明细供应商快照、采购申请明细最终供应商确认，以及重新建单时排除原拒单订单等逻辑，避免转单后又把原订单数量重复算进去。
+   - 同步收口订单、转单任务和分组结果的返回口径，减少拒单转单后页面状态、统计字段和实际业务状态不一致的问题。
 2. 把收货点和收货供应商从“能维护”推进到“菜单、增改、执行方案都齐”。
-   - 调整 `receive_site_controller`、`supplier_receive_site_priority_controller`、`receive_site_service`、`supplier_receive_site_priority_dao`，补上收货点和收货供应商优先级的编辑能力与时间字段处理。
-   - 新增 `2026-05-19_receive_site_menu.sql`，把收货点和收货供应商菜单正式补进采购菜单树，避免功能落了但页面入口不完整。
-   - 新增 `2026-05-19-receive-site-menu-and-execution-plan.md`，把收货点菜单和后续执行方案一并写清楚，方便继续往下收口。
+   - 补上收货点和收货供应商优先级的编辑能力与时间字段处理，让这套基础资料不再只是一次性导入，而是可以持续维护。
+   - 把收货点和收货供应商菜单正式补进采购菜单树，避免功能已经落地但系统里找不到正式入口。
+   - 同时把菜单补齐和后续执行步骤整理成方案，方便继续往下收口。
 3. 同步收紧采购订单页、供应商订单页和采购决策页的操作边界，避免拒单状态下还能走错动作。
-   - 调整 `src/views/purchase/order/index.vue`、`src/views/supplier/order/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/splitWorkbench/index.vue`，按订单状态和供应商确认状态重新约束确认、修改、删除、拒单转移、接单等入口。
-   - 前端顺手优化了收货点页与收货供应商页的查询、编辑和页面结构，并补了 `check-receive-site-config.mjs`、`check-split-workbench-receive-site.mjs` 这类脚本校验。
+   - 按订单状态和供应商确认状态重新约束确认、修改、删除、拒单转移、接单等入口，避免页面上还能点但流程实际上已经不允许继续走。
+   - 顺手把收货点页与收货供应商页的查询、编辑和页面结构也整理了一轮，并补了配置校验，避免基础资料页和业务页继续各走各的。
 4. 配套把后端控制器、DAO 和前端页面测试一起补齐，先把这轮拒单与收货点菜单优化固化下来。
-   - 新增或增强 `test_purchase_reject_transfer_service.py`、`test_purchase_order_dao.py`、`test_receive_site_controller.py`、`test_receive_site_menu_sql.py`、`test_purchase_decision_service.py`、`test_purchase_workbench_service.py` 等后端测试。
-   - 前端补充 `purchase-order-action-visibility.test.mjs`、`supplier-order-page.test.mjs` 以及采购决策页相关测试，重点把按钮可见性、状态边界和拒单后的页面行为回归住。
+   - 后端把拒单转移、订单数据、收货点菜单、采购决策和拆单工作台相关测试一起补上，先把核心链路行为回归住。
+   - 前端重点补了按钮可见性、状态边界和拒单后的页面行为测试，避免这类入口问题以后又悄悄回退。
 
 # 2026-05-20 工作日志
 1. 重做采购订单详情弹窗和订单页操作边界，把采购单详情、接单、拒单、拒单转移这几件事梳顺。
-   - 调整 `purchase_order_service`、`purchase_order_dao`、`purchase_order_vo`、`purchase_order_controller`，把采购订单详情弹窗拆成更清晰的展示与操作口径，顺手把部分旧入口收口。
-   - 调整 `purchase_reject_transfer_service`，把拒单转移与采购订单详情联动的修复补上，避免拒单后转移、重新建单和页面状态之间出现错位。
-   - 新增 `2026-05-20-purchase-order-detail-dialog-design.md` 和 `2026-05-20-purchase-order-detail-dialog-implementation-plan.md`，先把采购订单详情弹窗的设计和实现步骤定下来。
+   - 把采购订单详情弹窗拆成更清晰的展示与操作口径，顺手把部分旧入口收口，让详情、接单、拒单和转单的页面逻辑更顺。
+   - 把拒单转移与采购订单详情之间的联动修复补上，避免拒单后转移、重新建单和页面状态之间出现错位。
+   - 同时把采购订单详情弹窗的设计和实现步骤整理成文档，方便后续继续迭代。
 2. 落地供应商分类拆单配置，把不同品类下的供应商优先级和可参与拆单范围正式配置化。
-   - 新增 `supplier_split_category_config_controller`、`supplier_split_category_config_service`、`supplier_split_category_config_dao`、`supplier_split_category_config_vo`、`supplier_split_category_config_do` 和 `2026-05-20_supplier_split_category_config.sql`，把供应商分组配置正式做成主数据。
-   - 调整 `purchase_decision_service`、`purchase_request_supplier_match_service`、`procure_price_service` 相关逻辑，让供应商分类配置能真正参与采购决策和候选排序，不再只是页面上能维护。
-   - 前端新增 `src/views/master/supplierSplitCategoryConfig/index.vue` 和 `src/api/master/supplierSplitCategoryConfig.js`，并把路由挂进 `src/router/index.js`，让这套配置能直接维护和访问。
+   - 把供应商分组配置正式做成主数据，让不同品类、不同分组下哪些供应商能参与、谁优先不再靠隐含规则兜底。
+   - 让这套配置真正参与采购决策和候选排序，而不是停留在“页面上能维护，但业务里没真正使用”的状态。
+   - 同步补齐前端维护入口，让这套配置可以直接查询、编辑和访问。
 3. 同步收紧采购决策、拆单规则和收货点配置页面，避免旧页面继续展示已经下线的字段。
-   - 调整 `src/views/master/splitRule/index.vue`、`src/views/purchase/decision/index.vue`、`src/views/purchase/receiveSite/index.vue`、`src/views/purchase/receiveSitePriority/index.vue`、`src/views/purchase/splitWorkbench/index.vue`、`src/views/supplier/order/index.vue`，统一收口供应商、收货点和分组配置的展示与操作边界。
-   - 前端补了 `check-receive-site-config.mjs`、`check-split-workbench-receive-site.mjs` 之外的配置校验和页面测试，保证供应商分组配置和采购决策的联动不会再悄悄退回旧口径。
+   - 统一收口供应商、收货点和分组配置的展示与操作边界，避免旧页面继续保留已经不再使用的字段和交互。
+   - 另外补了配置校验和页面测试，保证供应商分组配置和采购决策的联动不会再悄悄退回旧口径。
 4. 配套把测试和方案文档一起补齐，先把这轮采购订单和供应商分组优化固化下来。
-   - 新增 `test_purchase_order_controller.py`、`test_purchase_order_service.py`、`test_purchase_order_dao.py`、`test_supplier_split_category_config_service.py`、`test_supplier_split_category_config_sql.py`、`test_supplier_split_category_config_controller.py` 等后端测试。
-   - 前端补充 `purchase-order-page.test.mjs`、`purchase-order-action-visibility.test.mjs`、`purchase-reject-transfer-page.test.mjs`、`supplier-split-category-config-page.test.mjs`，把订单页按钮权限、拒单转移入口和供应商分类配置页都回归住。
+   - 后端把采购订单、拒单转移和供应商分组配置相关测试一起补齐，先把新增规则和接口行为回归住。
+   - 前端重点把订单页按钮权限、拒单转移入口和供应商分类配置页都补了测试，避免后面再因为页面改动把边界冲掉。
+
+# 2026-05-21 工作日志
+1. 补强钢料发货、到货确认和入库链路里的物料编码口径，避免供应商送货后系统里还是“看编号靠猜”。
+   - 把钢料发货和到货确认里的物料编码展示与承接字段补齐，让供应商发货、采购收货和后续入库看到的是同一套识别口径。
+   - 页面上也同步收口成直接看物料编码，不再主要依赖名称或规格去猜是哪一项，减少收货确认时的误判。
+   - 同时把这条字段链路的设计说明和测试补上，先把发货到收货这一段基础信息稳定住。
+2. 优化钢料价格模型，把“一个品类/分组只挂一个供应商价格”扩展成“支持多供应商钢料价格”。
+   - 把钢料价格表结构和查询逻辑扩成多供应商模型，让同一材质和规格不再被迫压成单供应商价格。
+   - 页面侧也同步改成可维护多供应商价格，避免后台规则已经变了，但主数据页还是旧模型。
+3. 继续把采购拆单边界和工作台口径往正式实现上收口，避免钢料价格和拆单规则各走各的。
+   - 把钢料价格优化后的拆单数量、金额和统计口径继续往工作台侧打通，避免价格规则改了，拆单统计还停在旧逻辑。
+   - 让供应商分类配置和钢料多供应商价格一起参与候选规则与拆单边界判断，减少一边按价格算、一边按旧规则分的口径分叉。
+   - 同时把拆单边界收口和钢料多供应商价格方案整理成文档，方便后续继续推进。
+4. 配套把前后端测试和页面收口一起补上，先把这轮钢料价格优化的关键行为回归住。
+   - 后端把钢料价格、多供应商绑定、拆单工作台和供应商分类配置相关测试一起补齐，先把核心行为回归住。
+   - 前端重点把钢料价格页、拆单工作台、采购申请页和供应商配置页都补了测试，避免页面在后续调整时又退回旧口径。
 

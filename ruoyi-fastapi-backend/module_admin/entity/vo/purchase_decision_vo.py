@@ -78,6 +78,7 @@ class PurchaseDecisionGroupCandidateModel(BaseModel):
     quality_score: float | None = Field(default=None, description='Quality score')
     cooperation_score: float | None = Field(default=None, description='Cooperation score')
     total_score: float | None = Field(default=None, description='Total score')
+    price: float | None = Field(default=None, description='Candidate reference price')
     status: str | None = Field(default=None, description='Candidate status')
     source_type: str | None = Field(default=None, description='Source type')
     match_reason: str | None = Field(default=None, description='Match reason')

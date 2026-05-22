@@ -124,8 +124,10 @@ class PurchaseDecisionService:
         filtered_payloads = sorted(
             filtered_payloads,
             key=lambda item: (
-                int(item.get('config_rank_order') or 999999),
                 int(item.get('site_priority_level') or 999999),
+                int(item.get('config_rank_order') or 999999),
+                item.get('price') is None,
+                float(item.get('price') or 0),
                 int(item.get('rank_no') or 999999),
                 -float(item.get('total_score') or 0),
                 str(item.get('partner_name') or ''),
@@ -272,6 +274,7 @@ class PurchaseDecisionService:
         steel_price_cache: dict[str, list] = {}
         total_amount = 0.0
         biz_type = cls._get_group_value(group, 'biz_type', None)
+        supplier_id = cls._get_group_value(group, 'supplier_id', None)
 
         for detail in details:
             request_detail_id = int(cls._get_detail_value(detail, 'request_detail_id', 0) or 0)
@@ -298,6 +301,7 @@ class PurchaseDecisionService:
                 matched_price = PurchaseWorkbenchService._pick_lowest_steel_price_row(
                     steel_price_cache.get(material_mark, []),
                     specification=specification,
+                    supplier_id=int(supplier_id) if supplier_id is not None else None,
                 )
                 if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
                     steel_base_unit_price = float(matched_price.unit_price)
@@ -350,6 +354,120 @@ class PurchaseDecisionService:
             'detail_rows': normalized_details,
             'group_total_amount': round(total_amount, 2) if details else None,
         }
+
+    @classmethod
+    async def _calculate_supplier_group_reference_price(
+        cls,
+        db: AsyncSession,
+        *,
+        group,
+        details: list[dict],
+        source_detail_map: dict[int, object],
+        supplier_id: int,
+    ) -> float | None:
+        if not PurchaseWorkbenchService._is_steel_biz_type(cls._get_group_value(group, 'biz_type', None)):
+            return None
+
+        steel_price_cache: dict[str, list] = {}
+        long_fee_cache: dict[tuple[int, str], list] = {}
+        total_amount = 0.0
+        has_priced_detail = False
+
+        for detail in details:
+            request_detail_id = int(cls._get_detail_value(detail, 'request_detail_id', 0) or 0)
+            source_detail = source_detail_map.get(request_detail_id)
+            material_mark = (
+                cls._clean_text(cls._get_detail_value(source_detail, 'material_mark', None))
+                or cls._clean_text(cls._get_detail_value(detail, 'material_mark', None))
+            )
+            if not material_mark:
+                return None
+
+            if material_mark not in steel_price_cache:
+                steel_price_cache[material_mark] = await PurchaseWorkbenchService._load_active_steel_price_rows(
+                    db,
+                    material_mark=material_mark,
+                )
+            matched_price = PurchaseWorkbenchService._pick_lowest_steel_price_row(
+                steel_price_cache.get(material_mark, []),
+                specification=cls._get_detail_value(source_detail, 'specification', cls._get_detail_value(detail, 'specification', None)),
+                supplier_id=supplier_id,
+                require_supplier_match=True,
+            )
+            if matched_price is None or getattr(matched_price, 'unit_price', None) is None:
+                return None
+
+            fee_cache_key = (int(supplier_id), material_mark)
+            if fee_cache_key not in long_fee_cache:
+                long_fee_cache[fee_cache_key] = await PurchaseWorkbenchService._load_active_steel_long_fee_rules(
+                    db,
+                    supplier_id=supplier_id,
+                    material_mark=material_mark,
+                )
+            length = cls._get_detail_value(source_detail, 'length', cls._get_detail_value(detail, 'length', None))
+            selected_fee_rule = PurchaseWorkbenchService._pick_matching_steel_long_fee_rule(
+                long_fee_cache.get(fee_cache_key, []),
+                length=cls._to_number(length) if length is not None else None,
+            )
+            long_fee_price = float(getattr(selected_fee_rule, 'fee_price', 0) or 0) if selected_fee_rule is not None else 0.0
+            unit_price = round(float(matched_price.unit_price) + long_fee_price, 4)
+            group_quantity = cls._to_number(cls._get_detail_value(detail, 'group_quantity', 0))
+            weight = cls._to_number(cls._get_detail_value(source_detail, 'weight', cls._get_detail_value(detail, 'weight', 0)))
+            detail_total = PurchaseWorkbenchService._calculate_split_total_price(
+                {
+                    'weight': weight,
+                    'quantity': cls._to_number(cls._get_detail_value(source_detail, 'quantity', group_quantity)),
+                    'remaining_quantity': group_quantity,
+                },
+                unit_price=unit_price,
+                biz_type=cls._get_group_value(group, 'biz_type', None),
+            )
+            total_amount += detail_total
+            has_priced_detail = True
+
+        return round(total_amount, 2) if has_priced_detail else None
+
+    @classmethod
+    async def _apply_supplier_price_priority(
+        cls,
+        db: AsyncSession,
+        group,
+        details: list[dict],
+        payloads: list[dict],
+    ) -> list[dict]:
+        if not payloads or not PurchaseWorkbenchService._is_steel_biz_type(cls._get_group_value(group, 'biz_type', None)):
+            return payloads
+        source_detail_map = await cls._load_group_detail_source_map(db, details)
+        for payload in payloads:
+            partner_id = payload.get('partner_id')
+            if partner_id is None:
+                continue
+            reference_price = await cls._calculate_supplier_group_reference_price(
+                db,
+                group=group,
+                details=details,
+                source_detail_map=source_detail_map,
+                supplier_id=int(partner_id),
+            )
+            if reference_price is not None:
+                payload['price'] = reference_price
+
+        payloads = sorted(
+            payloads,
+            key=lambda item: (
+                int(item.get('site_priority_level') or 999999),
+                item.get('price') is None,
+                float(item.get('price') or 0),
+                int(item.get('rank_no') or 999999),
+                -float(item.get('total_score') or 0),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(payloads, start=1):
+            payload['rank_no'] = index
+            if payload.get('price') is not None:
+                payload['ranking_reason'] = payload.get('ranking_reason') or 'supplier_price'
+        return payloads
 
     @staticmethod
     def _normalize_region_tuple(obj) -> tuple[str | None, str | None, str | None]:
@@ -526,6 +644,7 @@ class PurchaseDecisionService:
             detail_candidate_map=detail_candidate_map,
         )
         payloads = await cls._apply_receive_site_priority(db, group, payloads)
+        payloads = await cls._apply_supplier_price_priority(db, group, details, payloads)
         payloads = await cls._apply_supplier_category_config_priority(db, group, payloads)
         if not payloads:
             return []
@@ -533,8 +652,21 @@ class PurchaseDecisionService:
         await PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id(db, group_id)
         rebuilt_candidates = []
         for payload in payloads:
-            rebuilt_candidates.append(await PurchaseRequestSupplierCandidateDao.add_group_candidate(db, payload))
+            rebuilt_candidates.append(
+                await PurchaseRequestSupplierCandidateDao.add_group_candidate(
+                    db,
+                    cls._sanitize_group_candidate_payload(payload),
+                )
+            )
         return rebuilt_candidates
+
+    @classmethod
+    def _sanitize_group_candidate_payload(cls, payload: dict) -> dict:
+        cleaned = dict(payload)
+        cleaned.pop('config_priority_no', None)
+        cleaned.pop('config_rank_order', None)
+        cleaned.pop('geo_rank', None)
+        return cleaned
 
     @classmethod
     def _build_group_candidate_models(cls, candidates: list, group) -> list[PurchaseDecisionGroupCandidateModel]:

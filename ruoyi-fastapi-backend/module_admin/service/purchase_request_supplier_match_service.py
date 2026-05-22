@@ -374,7 +374,7 @@ class PurchaseRequestSupplierMatchService:
                     getattr(supplier, 'partner_name', None),
                     source_type='existing_detail',
                     score=120,
-                    reason='采购明细当前已带出供应商',
+                    reason='采购明细当前已带供应商',
                     existing_detail_flag=True,
                     best_priority=1,
                 )
@@ -399,52 +399,11 @@ class PurchaseRequestSupplierMatchService:
                     getattr(supplier, 'partner_name', None),
                     source_type='material_supplier',
                     score=score,
-                    reason='；'.join(reason_list),
+                    reason='，'.join(reason_list),
                     best_priority=priority,
                     material_supplier_flag=True,
                     default_relation_flag=is_default,
                 )
-
-        rules = await PurchaseRequestSupplierCandidateDao.list_rules(db, material_category, material_id)
-        for rule in rules:
-            if not cls._rule_is_active_on_date(rule):
-                continue
-            supplier_id = int(rule.supplier_id)
-            supplier = await cls._get_active_supplier(db, supplier_id)
-            if not supplier:
-                continue
-            matched_keywords = cls._match_rule_keywords(detail, rule)
-            rule_keywords = cls._split_rule_keywords(getattr(rule, 'keyword_text', None))
-            if rule_keywords and not matched_keywords:
-                continue
-            score = 60.0
-            reason_list = ['命中供应商匹配规则']
-            if material_category and cls._clean_text(getattr(rule, 'material_category', None)).lower() == material_category:
-                score += 10
-                reason_list.append('物料分类匹配')
-            if material_id is not None and getattr(rule, 'material_id', None) is not None and int(rule.material_id) == material_id:
-                score += 20
-                reason_list.append('物料精确匹配')
-            if matched_keywords:
-                score += min(20, 8 + len(matched_keywords) * 4)
-                keyword_preview = '、'.join(matched_keywords[:3])
-                if len(matched_keywords) > 3:
-                    keyword_preview = f'{keyword_preview}等{len(matched_keywords)}项'
-                reason_list.append(f'关键词命中:{keyword_preview}')
-            if int(getattr(rule, 'force_split', 0) or 0) == 1:
-                score += 3
-                reason_list.append('规则要求独立拆分')
-            priority = int(getattr(rule, 'priority', 100) or 100)
-            score += max(0, 10 - min(priority, 100) / 10)
-            append_candidate(
-                supplier_id,
-                getattr(supplier, 'partner_name', None),
-                source_type='match_rule',
-                score=score,
-                reason='；'.join(reason_list),
-                best_priority=priority,
-                rule_hit_flag=True,
-            )
 
         cls._apply_rank_scores(candidate_map)
         if candidate_map:
@@ -530,7 +489,7 @@ class PurchaseRequestSupplierMatchService:
                     'manual_adjust_score': candidate.get('manual_adjust_score'),
                     'rank_score': candidate.get('rank_score'),
                     'total_score': candidate.get('total_score'),
-                    'match_reason': '；'.join(candidate.get('match_reason_list') or []),
+                    'match_reason': '，'.join(candidate.get('match_reason_list') or []),
                     'source_type': ','.join(candidate.get('source_type_list') or []),
                     'rank_no': index,
                     'is_final': is_final,
@@ -721,7 +680,7 @@ class PurchaseRequestSupplierMatchService:
             remark_text = f'，说明：{decision_remark}' if decision_remark else ''
             await MessageCenterService.create_business_trace(
                 db,
-                title=f'采购申请供应商确认-{getattr(purchase_request, "request_no", "")}',
+                title=f'采购申请供应商确认 {getattr(purchase_request, "request_no", "")}',
                 content=f'{trace_operator_name} 已为采购申请明细 {material_name} 确认最终供应商为 {supplier_name}{remark_text}。',
                 module_name='采购申请',
                 business_type='purchase_request',

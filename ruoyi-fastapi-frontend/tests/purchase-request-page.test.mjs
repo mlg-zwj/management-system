@@ -25,3 +25,5 @@ assert.doesNotMatch(templateSource, />进入拆单分组</, "purchase request pa
 assert.doesNotMatch(templateSource, />下一步推进</, "purchase request page should hide the next step toolbar button");
 assert.doesNotMatch(templateSource, /content="进入拆单分组"/, "purchase request page should hide split group row actions");
 assert.doesNotMatch(templateSource, /getRequestNextActionLabel\(scope\.row\)/, "purchase request page should hide next action row actions");
+assert.doesNotMatch(templateSource, /handleUpdate\(\)/, "purchase request page should hide toolbar edit actions");
+assert.doesNotMatch(templateSource, /handleUpdate\(scope\.row\)/, "purchase request page should hide row edit actions");
