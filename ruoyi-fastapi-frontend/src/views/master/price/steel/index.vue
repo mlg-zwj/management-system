@@ -79,7 +79,24 @@
     <el-dialog :title="title" v-model="open" width="760px" append-to-body>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-row :gutter="16">
-          <el-col :span="12"><el-form-item label="材质" prop="materialMark"><el-input v-model="form.materialMark" /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item label="材质" prop="materialMark">
+              <el-select
+                v-model="form.materialMark"
+                filterable
+                clearable
+                placeholder="请选择"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="item in materialMarkOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
           <el-col :span="12"><el-form-item label="名称" prop="materialName"><el-input v-model="form.materialName" /></el-form-item></el-col>
         </el-row>
         <el-form-item label="规格" prop="specification"><el-input v-model="form.specification" /></el-form-item>
@@ -132,6 +149,7 @@
 <script setup name="MasterSteelPrice">
 import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { listDesignDensity } from "@/api/design/density";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { addSteelPrice, delSteelPrice, getSteelPrice, listSteelPrice, updateSteelPrice } from "@/api/master/price/steel";
 
@@ -146,6 +164,7 @@ const total = ref(0);
 const ids = ref([]);
 const single = ref(true);
 const multiple = ref(true);
+const materialMarkOptions = ref([]);
 const supplierOptions = ref([]);
 const queryParams = ref(newQuery());
 const form = ref(newForm());
@@ -205,6 +224,10 @@ function normalizeSupplier(item) {
     partnerName: item?.partnerName ?? item?.partner_name,
   };
 }
+function normalizeMaterialMark(item) {
+  const value = String(item?.materialMark ?? item?.material_mark ?? "").trim();
+  return value ? { label: value, value } : undefined;
+}
 function normalizeSupplierList(value) {
   return (Array.isArray(value) ? value : []).map((item) => ({
     supplierId: item?.supplierId ?? item?.supplier_id ?? item?.supplierID ?? item?.id,
@@ -260,6 +283,25 @@ async function loadSupplierOptions() {
   return supplierOptions.value;
 }
 
+async function loadMaterialMarkOptions() {
+  if (materialMarkOptions.value.length) {
+    return materialMarkOptions.value;
+  }
+  const response = await listDesignDensity({ pageNum: 1, pageSize: 1000 });
+  const rows = response?.rows || response?.data?.rows || response?.data || [];
+  const seen = new Set();
+  materialMarkOptions.value = rows
+    .map((item) => normalizeMaterialMark(item))
+    .filter((item) => {
+      if (!item || seen.has(item.value)) {
+        return false;
+      }
+      seen.add(item.value);
+      return true;
+    });
+  return materialMarkOptions.value;
+}
+
 function applySupplierSelection() {
   const supplierIds = normalizeSupplierIds(form.value);
   form.value.supplierIds = supplierIds;
@@ -289,7 +331,7 @@ function resetForm() { formRef.value?.resetFields(); form.value = newForm(); }
 
 async function handleAdd() {
   resetForm();
-  await loadSupplierOptions();
+  await Promise.all([loadMaterialMarkOptions(), loadSupplierOptions()]);
   title.value = "新增钢料价格";
   open.value = true;
 }
@@ -298,7 +340,7 @@ async function handleUpdate(row) {
   resetForm();
   const id = row?.id || ids.value[0];
   if (!id) return ElMessage.warning("请选择一条价格数据");
-  await loadSupplierOptions();
+  await Promise.all([loadMaterialMarkOptions(), loadSupplierOptions()]);
   const payload = { ...newForm(), ...dataOf(await getSteelPrice(id)) };
   payload.supplierList = normalizeSupplierList(payload.supplierList);
   payload.supplierIds = normalizeSupplierIds(payload);
@@ -333,7 +375,7 @@ function handleDelete(row) {
 
 function cancel() { open.value = false; resetForm(); }
 onMounted(async () => {
-  await loadSupplierOptions();
+  await Promise.all([loadMaterialMarkOptions(), loadSupplierOptions()]);
   getList();
 });
 </script>

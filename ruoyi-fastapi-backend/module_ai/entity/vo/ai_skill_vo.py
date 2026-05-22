@@ -77,7 +77,7 @@ class AiSkillToolModel(BaseModel):
     status: Literal['0', '1'] = Field(default='0', description='状态（0启用 1停用）')
     enabled: bool = Field(default=True, description='是否启用')
     builtin_flag: Literal['Y', 'N'] = Field(default='Y', description='是否内置工具')
-    schema: dict[str, Any] | None = Field(default=None, description='工具参数Schema')
+    tool_schema: dict[str, Any] | None = Field(default=None, alias='schema', description='工具参数Schema')
 
 
 class AiSkillToolStatusModel(BaseModel):

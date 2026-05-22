@@ -27,9 +27,6 @@
 
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
-        <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()" v-hasPermi="['purchase:request:edit']">修改</el-button>
-      </el-col>
-      <el-col :span="1.5">
         <el-button type="danger" plain icon="Delete" :disabled="deleteDisabled" @click="handleDelete()" v-hasPermi="['purchase:request:remove']">删除</el-button>
       </el-col>
       <el-col :span="1.5">
@@ -77,9 +74,6 @@
       </el-table-column>
       <el-table-column label="操作" align="center" width="220" class-name="small-padding fixed-width">
         <template #default="scope">
-          <el-tooltip content="修改" placement="top" v-if="scope.row.status === PURCHASE_REQUEST_STATUS.PENDING">
-            <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['purchase:request:edit']"></el-button>
-          </el-tooltip>
           <el-tooltip content="删除" placement="top" v-if="canDeleteRequest(scope.row)">
             <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['purchase:request:remove']"></el-button>
           </el-tooltip>

@@ -39,8 +39,6 @@ class PurchaseRequestSupplierMatchRuleModel(BaseModel):
     id: int | None = Field(default=None, description='Primary key')
     material_category: str | None = Field(default=None, description='Material category')
     material_id: int | None = Field(default=None, description='Material ID')
-    supplier_id: int | None = Field(default=None, description='Supplier ID')
-    supplier_name: str | None = Field(default=None, description='Supplier name')
     priority: int | None = Field(default=None, description='Priority')
     keyword_text: str | None = Field(default=None, description='Keyword text')
     is_exact: int | None = Field(default=None, description='Is exact keyword match')

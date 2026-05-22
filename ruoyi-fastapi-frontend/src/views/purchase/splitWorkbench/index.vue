@@ -385,6 +385,10 @@ function formatGroupTypeLabel(group = {}) {
   return group.categoryName || labelProcurementCategory(group.bizType) || "未分类";
 }
 
+function findFirstGroupMissingReceiveSite(groups = []) {
+  return groups.find(group => group.detailIds.length > 0 && !group.receiveSiteId) || null;
+}
+
 function getGroupLabelForDetail(requestDetailId) {
   const group = derivedGroups.value.find(item => item.detailIds.includes(requestDetailId));
   if (!group) {
@@ -521,6 +525,13 @@ async function confirmSplitAndCreateOrders() {
   if (!drawerData.value) {
     return;
   }
+  const missingGroup = findFirstGroupMissingReceiveSite(derivedGroups.value);
+  if (missingGroup) {
+    activeGroupKey.value = missingGroup.groupKey;
+    ElMessage.warning("请先为所有拆单分组选择收货点");
+    return;
+  }
+  const groupsForDecision = derivedGroups.value.filter(group => group.detailIds.length > 0);
   try {
     await ElMessageBox.confirm(
       `确认后会先为 ${drawerData.value.requestNo || "当前申请"} 保存拆单组，并进入采购决策页，是否继续？`,
@@ -535,7 +546,7 @@ async function confirmSplitAndCreateOrders() {
   try {
     const payload = {
       requestId: drawerData.value.requestId,
-      assignments: derivedGroups.value.flatMap(group =>
+      assignments: groupsForDecision.flatMap(group =>
         group.detailIds.map(requestDetailId => ({
           requestDetailId: Number(requestDetailId),
           targetGroupKey: group.groupKey,
@@ -547,14 +558,9 @@ async function confirmSplitAndCreateOrders() {
       ),
     };
     const response = await confirmPurchaseWorkbenchSplit(payload);
-    const firstGroupId = Number(response?.data?.groups?.[0]?.groupId ?? response?.data?.groups?.[0]?.group_id ?? 0);
-    ElMessage.success(response?.msg || "拆单已提交，进入采购决策");
+    ElMessage.success(response?.msg || "拆单已提交");
     splitDrawerOpen.value = false;
     await loadPage();
-    await router.push({
-      path: "/purchase/decision/index",
-      query: firstGroupId ? { groupId: String(firstGroupId) } : {},
-    });
   } catch (error) {
     ElMessage.error(error?.message || "提交拆单结果失败");
   } finally {

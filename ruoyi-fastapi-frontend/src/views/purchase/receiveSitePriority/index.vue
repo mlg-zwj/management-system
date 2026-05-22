@@ -28,7 +28,7 @@
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-button @click="loadRows">查询</el-button>
+        <el-button @click="handleSearch">查询</el-button>
       </el-form-item>
     </el-form>
 
@@ -44,6 +44,20 @@
         </template>
       </el-table-column>
     </el-table>
+
+    <div class="pagination-wrap">
+      <el-pagination
+        v-show="total > 0"
+        :current-page="pageNum"
+        :page-size="pageSize"
+        :page-sizes="[10, 20, 50, 100]"
+        :total="total"
+        background
+        layout="total, sizes, prev, pager, next, jumper"
+        @current-change="handleCurrentChange"
+        @size-change="handleSizeChange"
+      />
+    </div>
 
     <el-dialog v-model="dialogOpen" :title="dialogTitle" width="620px" append-to-body>
       <el-form :model="form" label-width="110px">
@@ -93,6 +107,9 @@ import {
 
 const loading = ref(false)
 const rows = ref([])
+const total = ref(0)
+const pageNum = ref(1)
+const pageSize = ref(10)
 const dialogOpen = ref(false)
 const submitting = ref(false)
 const editingId = ref(null)
@@ -101,7 +118,7 @@ const supplierOptions = ref([])
 const queryForm = ref({
   receiveSiteId: undefined,
   supplierId: undefined,
-  priorityType: ''
+  priorityType: undefined
 })
 const form = ref(createEmptyForm())
 
@@ -145,14 +162,32 @@ function priorityTypeLabel(value) {
 async function loadRows() {
   loading.value = true
   try {
-    const response = await listReceiveSitePriority({ pageNum: 1, pageSize: 500, ...queryForm.value })
-    const source = response?.rows || response?.data?.rows || response?.data || response || []
+    const response = await listReceiveSitePriority({ pageNum: pageNum.value, pageSize: pageSize.value, ...queryForm.value })
+    const payload = response?.data ?? response ?? {}
+    const source = payload.rows || payload.data?.rows || payload.data || []
+    total.value = Number(payload.total ?? payload.data?.total ?? 0)
     rows.value = (source || []).map(item => normalizeRow(item))
   } catch (error) {
     ElMessage.error(error?.message || '加载收货供应商失败')
   } finally {
     loading.value = false
   }
+}
+
+async function handleSearch() {
+  pageNum.value = 1
+  await loadRows()
+}
+
+async function handleCurrentChange(value) {
+  pageNum.value = value
+  await loadRows()
+}
+
+async function handleSizeChange(value) {
+  pageSize.value = value
+  pageNum.value = 1
+  await loadRows()
 }
 
 async function loadOptions() {
@@ -262,5 +297,11 @@ onMounted(() => {
 
 .query-form {
   margin-bottom: 12px;
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

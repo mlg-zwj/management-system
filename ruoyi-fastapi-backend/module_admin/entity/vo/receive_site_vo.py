@@ -39,7 +39,7 @@ class SupplierReceiveSitePriorityModel(BaseModel):
     supplier_id: int | None = Field(default=None, description='supplier id')
     receive_site_id: int | None = Field(default=None, description='receive site id')
     priority_level: int = Field(default=9, description='priority level')
-    priority_type: str = Field(default='normal', description='priority type')
+    priority_type: str | None = Field(default=None, description='priority type')
     remark: str | None = Field(default=None, description='remark')
     created_at: datetime | None = Field(default=None, description='created at')
     updated_at: datetime | None = Field(default=None, description='updated at')

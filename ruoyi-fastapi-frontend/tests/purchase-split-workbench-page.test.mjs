@@ -20,6 +20,10 @@ assert.match(pageSource, /receiveSiteType/, "split workbench should submit recei
 assert.match(pageSource, /receiveAddressSnapshot/, "split workbench should submit receive address snapshot with split grouping");
 assert.match(pageSource, /listReceiveSite/, "split workbench should load receive site options");
 assert.match(pageSource, /applyReceiveSiteToActiveGroup/, "split workbench should maintain receive site on the selected group");
+assert.match(pageSource, /findFirstGroupMissingReceiveSite/, "split workbench should check every group with details before confirmation");
+assert.match(pageSource, /activeGroupKey\.value = missingGroup\.groupKey/, "split workbench should focus the first group missing receive site");
+assert.match(pageSource, /请先为所有拆单分组选择收货点/, "split workbench should block confirmation until every group has a receive site");
+assert.doesNotMatch(pageSource, /请至少选择一个收货点/, "split workbench should not allow partial groups to enter decision");
 
 assert.match(pageSource, /route\.query\.requestId/, "split workbench should read requestId from route query");
 assert.match(pageSource, /openSplitDrawer\(matched\)/, "split workbench should auto-open matched request from deep link");
@@ -27,8 +31,8 @@ assert.match(pageSource, /router\.replace/, "split workbench should clear deep-l
 assert.match(pageSource, /delete nextQuery\.requestId/, "split workbench should remove requestId after auto-open");
 
 assert.match(pageSource, /confirmPurchaseWorkbenchSplit/, "split workbench should persist split groups before decision");
-assert.match(pageSource, /\/purchase\/decision\/index/, "split workbench should route to purchase decision after confirmation");
-assert.match(pageSource, /groupId/, "split workbench should pass generated groupId to purchase decision");
+assert.doesNotMatch(pageSource, /\/purchase\/decision\/index/, "split workbench should no longer route to purchase decision after confirmation");
+assert.doesNotMatch(pageSource, /groupId/, "split workbench should no longer pass generated groupId to purchase decision");
 assert.match(pageSource, /\/purchase\/order/, "split workbench should allow viewing generated orders by requestId");
 
 assert.match(pageSource, /labelProcurementCategory/, "split workbench should map procurement category codes to labels");

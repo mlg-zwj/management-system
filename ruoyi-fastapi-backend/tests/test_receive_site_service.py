@@ -96,6 +96,11 @@ class ReceiveSiteServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('receive_site.site_name', query_text)
         self.assertIn('partner.partner_name', query_text)
 
+    def test_priority_list_query_defaults_to_all_when_priority_type_is_omitted(self):
+        query = SupplierReceiveSitePriorityPageQueryModel(pageNum=1, pageSize=10)
+
+        self.assertIsNone(query.priority_type)
+
 
 if __name__ == '__main__':
     unittest.main()

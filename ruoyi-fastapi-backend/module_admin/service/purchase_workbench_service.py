@@ -9,7 +9,7 @@ from module_admin.entity.do.design_change_do import DesignChange
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.mold_do import Mold
-from module_admin.entity.do.procure_price_do import ProcureSteelLongFeeRule, ProcureSteelPrice
+from module_admin.entity.do.procure_price_do import ProcureSteelLongFeeRule, ProcureSteelPrice, ProcureSteelPriceSupplier
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -293,6 +293,19 @@ class PurchaseWorkbenchService:
             )
         return decorated_rows
 
+    @classmethod
+    async def _filter_ungrouped_rows(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return []
+        grouped_detail_ids = await PurchaseRequestSplitGroupDao.list_grouped_request_detail_ids(db)
+        if not grouped_detail_ids:
+            return rows
+        return [
+            row
+            for row in rows
+            if int(row.get('detail_id') or 0) not in grouped_detail_ids
+        ]
+
     @staticmethod
     def _optional_int(value) -> int | None:
         if value is None or value == '':
@@ -381,7 +394,74 @@ class PurchaseWorkbenchService:
         rows = scalars_result.all()
         if inspect.isawaitable(rows):
             rows = await rows
-        return list(rows)
+        return await cls._attach_steel_price_supplier_ids(db, list(rows))
+
+    @classmethod
+    async def _attach_steel_price_supplier_ids(cls, db: AsyncSession, rows: list[ProcureSteelPrice]) -> list[ProcureSteelPrice]:
+        if not rows or not hasattr(db, 'execute'):
+            return rows
+        price_ids = [
+            int(getattr(item, 'id'))
+            for item in rows
+            if getattr(item, 'id', None) is not None
+        ]
+        if not price_ids:
+            return rows
+        result = await db.execute(
+            select(ProcureSteelPriceSupplier).where(
+                ProcureSteelPriceSupplier.steel_price_id.in_(price_ids),
+                ProcureSteelPriceSupplier.is_deleted == 0,
+            )
+        )
+        scalars_result = result.scalars()
+        if inspect.isawaitable(scalars_result):
+            scalars_result = await scalars_result
+        if not hasattr(scalars_result, 'all'):
+            return rows
+        supplier_rows = scalars_result.all()
+        if inspect.isawaitable(supplier_rows):
+            supplier_rows = await supplier_rows
+        supplier_map: dict[int, list[int]] = {}
+        for supplier_row in supplier_rows:
+            price_id = getattr(supplier_row, 'steel_price_id', None)
+            supplier_id = getattr(supplier_row, 'supplier_id', None)
+            if price_id is None or supplier_id is None:
+                continue
+            supplier_map.setdefault(int(price_id), []).append(int(supplier_id))
+        for row in rows:
+            price_id = getattr(row, 'id', None)
+            if price_id is None:
+                continue
+            bound_supplier_ids = supplier_map.get(int(price_id), [])
+            if bound_supplier_ids:
+                setattr(row, 'supplier_ids', bound_supplier_ids)
+        return rows
+
+    @classmethod
+    def _steel_price_supplier_ids(cls, row) -> set[int]:
+        supplier_ids: set[int] = set()
+        raw_supplier_ids = getattr(row, 'supplier_ids', None)
+        if isinstance(raw_supplier_ids, (list, tuple, set)):
+            for item in raw_supplier_ids:
+                if item is not None:
+                    supplier_ids.add(int(item))
+        supplier_list = getattr(row, 'supplier_list', None)
+        if isinstance(supplier_list, list):
+            for item in supplier_list:
+                supplier_id = item.get('supplierId') if isinstance(item, dict) else getattr(item, 'supplier_id', None)
+                if supplier_id is not None:
+                    supplier_ids.add(int(supplier_id))
+        supplier_id = getattr(row, 'supplier_id', None)
+        if supplier_id is not None:
+            supplier_ids.add(int(supplier_id))
+        return supplier_ids
+
+    @classmethod
+    def _steel_price_applies_to_supplier(cls, row, supplier_id: int | None) -> bool:
+        if supplier_id is None:
+            return True
+        supplier_ids = cls._steel_price_supplier_ids(row)
+        return int(supplier_id) in supplier_ids if supplier_ids else False
 
     @classmethod
     async def _load_active_steel_long_fee_rules(
@@ -416,12 +496,26 @@ class PurchaseWorkbenchService:
         return list(rows)
 
     @classmethod
-    def _pick_lowest_steel_price_row(cls, price_rows: list[ProcureSteelPrice], *, specification: str | None):
+    def _pick_lowest_steel_price_row(
+        cls,
+        price_rows: list[ProcureSteelPrice],
+        *,
+        specification: str | None,
+        supplier_id: int | None = None,
+        require_supplier_match: bool = False,
+    ):
         del specification
-        if not price_rows:
+        scoped_rows = [
+            row
+            for row in price_rows
+            if cls._steel_price_applies_to_supplier(row, supplier_id)
+        ]
+        if not scoped_rows and supplier_id is not None and not require_supplier_match:
+            scoped_rows = price_rows
+        if not scoped_rows:
             return None
         return min(
-            price_rows,
+            scoped_rows,
             key=lambda row: (
                 float(getattr(row, 'unit_price', 0) or 0),
                 int(getattr(row, 'id', 0) or 0),
@@ -469,6 +563,7 @@ class PurchaseWorkbenchService:
                     matched_price = cls._pick_lowest_steel_price_row(
                         steel_price_cache.get(material_mark, []),
                         specification=enriched_row.get('specification'),
+                        supplier_id=cls._optional_int(enriched_row.get('supplier_id')),
                     )
                     if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
                         base_unit_price = float(matched_price.unit_price)
@@ -1385,6 +1480,18 @@ class PurchaseWorkbenchService:
         return recalculated_groups
 
     @classmethod
+    def _validate_split_groups_have_receive_sites(cls, groups: list[dict]) -> None:
+        if not groups:
+            raise ValueError('请先为所有拆单分组选择收货点')
+        missing_groups = [
+            group
+            for group in groups
+            if group.get('details') and cls._optional_int(group.get('receive_site_id')) is None
+        ]
+        if missing_groups:
+            raise ValueError('请先为所有拆单分组选择收货点')
+
+    @classmethod
     def _build_detail_title(cls, row: dict) -> str:
         material_name = cls._clean_text(row.get('material_name'))
         material_no = cls._clean_text(row.get('material_no'))
@@ -1449,6 +1556,7 @@ class PurchaseWorkbenchService:
             for row in request_rows
             if cls._is_split_candidate(row)
         ]
+        ready_rows = await cls._filter_ungrouped_rows(db, ready_rows)
         ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
@@ -1475,19 +1583,11 @@ class PurchaseWorkbenchService:
             for row in request_rows
             if cls._is_split_candidate(row)
         ]
+        ready_rows = await cls._filter_ungrouped_rows(db, ready_rows)
         ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
-        persisted_group_rows = await PurchaseRequestSplitGroupDao.list_group_rows(db)
-        split_confirmed_request_ids: set[int] = set()
-        for group in persisted_group_rows:
-            request_id = getattr(group, 'request_id', None)
-            if request_id is None:
-                continue
-            split_confirmed_request_ids.add(int(request_id))
         grouped_rows: dict[int, list[dict]] = {}
         for row in ready_rows:
             request_id = int(row.get('request_id'))
-            if request_id in split_confirmed_request_ids:
-                continue
             grouped_rows.setdefault(request_id, []).append(row)
         result = [
             cls._build_split_workbench_row(request_id, rows)
@@ -1787,18 +1887,25 @@ class PurchaseWorkbenchService:
             for row in request_rows
             if cls._is_split_candidate(row)
         ]
+        ready_rows = await cls._filter_ungrouped_rows(db, ready_rows)
         ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
         candidates = cls._build_split_candidates_from_workbench_rows(ready_rows)
         groups = cls._build_workbench_split_groups(candidates)
         final_groups = cls._apply_group_assignments(groups, assignments or [])
-        persisted_groups = await PurchaseRequestSplitGroupDao.replace_request_groups(
-            db,
-            request_id=request_id,
-            groups=final_groups,
-            operator_id=operator_id,
-        )
+        cls._validate_split_groups_have_receive_sites(final_groups)
+        persisted_groups = []
+        for group in final_groups:
+            persisted_groups.append(
+                await PurchaseRequestSplitGroupDao.create_group(
+                    db,
+                    request_id=request_id,
+                    group=group,
+                    operator_id=operator_id,
+                )
+            )
+        await db.commit()
         return PurchaseDecisionSplitSubmitResultModel(
             request_id=int(request_id),
             group_count=len(persisted_groups),

@@ -27,5 +27,10 @@ assert.match(pageSource, /pricingMode: detail\.pricingMode \|\| \(isSteelPricing
 assert.match(pageSource, /<el-input-number v-model="form\.suggestedPrice"[^>]*disabled/, "purchase decision page should make suggested price read-only");
 assert.match(pageSource, /suggestedPrice: detail\.suggestedPrice \?\? defaultDecisionPrice/, "steel decision form should default suggested price from split total amount");
 assert.match(pageSource, /finalConfirmedPrice: detail\.finalConfirmedPrice \?\? defaultDecisionPrice/, "steel decision form should default final price from split total amount");
+assert.match(pageSource, /steelBaseUnitPrice/, "purchase decision page should map steel base unit price");
+assert.match(pageSource, /steelLongFeePrice/, "purchase decision page should map steel long fee price");
+assert.match(pageSource, /steelLongFeeRuleId/, "purchase decision page should map steel long fee rule id");
+assert.match(pageSource, /基础价/, "purchase decision page should display steel base unit price");
+assert.match(pageSource, /长条费/, "purchase decision page should display steel long fee price");
 assert.doesNotMatch(pageSource, /groupStatus !== 'decision_confirmed'/, "purchase decision page should not hardcode decision_confirmed checks");
 assert.doesNotMatch(pageSource, /沿用拆单组供应商/, "purchase decision page should not say supplier is inherited only");
