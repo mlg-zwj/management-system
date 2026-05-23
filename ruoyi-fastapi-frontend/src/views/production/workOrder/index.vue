@@ -231,7 +231,7 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="production_traveler">生产流转版</el-dropdown-item>
-                  <el-dropdown-item command="system_archive">电子工单系统档案（开发中）</el-dropdown-item>
+                  <el-dropdown-item command="system_archive">电子工单系统档案</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -250,7 +250,7 @@
                 <tbody>
                   <tr class="traveler-title-row">
                     <td colspan="4" class="traveler-brand">RUILIJIE Metal</td>
-                    <td colspan="16" class="traveler-title">生产流转单 - {{ travelerPreviewTitleSuffix }}</td>
+                    <td colspan="16" class="traveler-title">生产流转单-{{ travelerPreviewTitleSuffix }}</td>
                     <td colspan="3" rowspan="6" class="traveler-qr-cell">
                       <div class="traveler-qr-box">
                         <img v-if="electronicOrderQrDataUrl" :src="electronicOrderQrDataUrl" alt="工单二维码" />
@@ -430,7 +430,7 @@
 
                   <tr class="archive-section-row"><td colspan="8">二、工序档案</td></tr>
                   <tr class="archive-table-header">
-                    <td>序号</td><td>工序编号</td><td>工序名称</td><td>面/部位</td><td>计划工时</td><td>预留工时</td><td>机代码状态</td><td>程序/备注</td>
+                    <td>序号</td><td>工序编号</td><td>工序名称</td><td>面/部位</td><td>计划工时</td><td>预留工时</td><td>机代码状态</td><td>备注</td>
                   </tr>
                   <tr v-for="row in travelerOperationPreviewRows" :key="`archive-op-${row.__previewIndex}`">
                     <td>{{ row.index || row.__previewIndex }}</td>
@@ -440,7 +440,7 @@
                     <td>{{ formatElectronicOrderNumber(row.planHours) }}</td>
                     <td>{{ formatElectronicOrderNumber(row.reserveHours) }}</td>
                     <td>{{ formatDisplayValue(row.programStatus) }}</td>
-                    <td>{{ formatDisplayValue(row.programSheetName || row.fileName || row.remark) }}</td>
+                    <td></td>
                   </tr>
 
                   <tr class="archive-section-row"><td colspan="8">三、物料档案</td></tr>
@@ -458,22 +458,40 @@
                     <td>{{ travelerMaterialRemark(row) || '--' }}</td>
                   </tr>
 
-                  <tr class="archive-section-row"><td colspan="8">四、报工与质检记录</td></tr>
+                  <tr class="archive-section-row"><td colspan="8">四、工单与工序报工记录</td></tr>
                   <tr class="archive-table-header">
-                    <td>序号</td><td>加工工序</td><td>操作者</td><td>使用设备</td><td>开始时间</td><td>结束时间</td><td>完成/合格</td><td>备注</td>
+                    <td>报工时间</td><td>报工类型</td><td>工序名称</td><td>面别</td><td>使用设备</td><td>操作者</td><td>完成/合格</td><td>备注</td>
                   </tr>
-                  <tr v-for="row in electronicOrderForm.scheduleRecordRows" :key="`archive-record-${row.index}`">
-                    <td>{{ row.index }}</td>
+                  <tr v-for="row in electronicOrderForm.productionRecordRows" :key="`archive-record-${row.sourceType}-${row.sourceId}-${row.index}`">
+                    <td>{{ formatDateTime(row.reportTime || row.actualStartTime || row.actualEndTime) }}</td>
+                    <td>{{ formatDisplayValue(row.reportTypeLabel) }}</td>
                     <td>{{ formatScheduleOperationName(row) }}</td>
-                    <td>{{ formatDisplayValue(row.operatorName) }}</td>
+                    <td>{{ formatDisplayValue(row.faceDetail) }}</td>
                     <td>{{ formatDisplayValue(row.equipmentName) }}</td>
-                    <td>{{ formatDateTime(row.actualStartTime || row.reportTime) }}</td>
-                    <td>{{ formatDateTime(row.actualEndTime) }}</td>
+                    <td>{{ formatDisplayValue(row.operatorName) }}</td>
                     <td>{{ formatElectronicOrderNumber(row.actualQuantity) || '--' }} / {{ formatElectronicOrderNumber(row.qualifiedQuantity) || '--' }}</td>
                     <td>{{ formatDisplayValue(row.scheduleRemark) }}</td>
                   </tr>
 
-                  <tr class="archive-section-row"><td colspan="8">五、归档信息</td></tr>
+                  <tr class="archive-section-row"><td colspan="8">五、异常/重排/整修记录</td></tr>
+                  <tr class="archive-table-header">
+                    <td>发生时间</td><td>类型</td><td>单号/对象</td><td>状态</td><td>说明</td><td>处理时间</td><td>处理意见</td><td>备注</td>
+                  </tr>
+                  <tr v-for="row in electronicOrderForm.exceptionRecordRows" :key="`archive-exception-${row.sourceType}-${row.sourceId}-${row.index}`">
+                    <td>{{ formatDateTime(row.eventTime) }}</td>
+                    <td>{{ formatDisplayValue(row.eventTypeLabel) }}</td>
+                    <td>{{ formatDisplayValue(row.businessNo) }}</td>
+                    <td>{{ formatDisplayValue(row.statusLabel) }}</td>
+                    <td>{{ formatDisplayValue(row.description) }}</td>
+                    <td>{{ formatDateTime(row.handledAt) }}</td>
+                    <td>{{ formatDisplayValue(row.handledNote) }}</td>
+                    <td>{{ formatDisplayValue(row.remark) }}</td>
+                  </tr>
+                  <tr v-if="!electronicOrderForm.exceptionRecordRows.length">
+                    <td colspan="8">暂无异常/重排/整修记录</td>
+                  </tr>
+
+                  <tr class="archive-section-row"><td colspan="8">六、归档信息</td></tr>
                   <tr>
                     <td class="archive-label">归档状态</td><td>{{ electronicArchiveStatusText }}</td>
                     <td class="archive-label">归档人</td><td>{{ formatDisplayValue(electronicOrderForm.archiveSnapshot.archivedByName) }}</td>
@@ -1273,9 +1291,9 @@ const candidateSummaryText = computed(() => {
   return `对账口径：可生成零件数 = ${candidateSelectableCount.value}；预计生成工单数 = 可生成零件数 ${candidateExpectedWorkOrderCount.value}；当前相关工单数 = ${candidatePendingPoolTotal.value}。`
 })
 const travelerPreviewTitleSuffix = computed(() => firstTravelerValue(
-  electronicOrderForm.value?.workOrder?.moldNo,
+  electronicOrderForm.value?.workOrder?.orderNo,
   electronicOrderForm.value?.workOrder?.partNo,
-  electronicOrderForm.value?.workOrder?.orderNo
+  electronicOrderForm.value?.workOrder?.moldNo
 ))
 const travelerPrimaryMaterialRow = computed(() => electronicOrderForm.value?.materialRows?.[0] || {})
 const travelerPrimaryMaterialName = computed(() => firstTravelerValue(
@@ -1327,6 +1345,9 @@ const travelerOperationPreviewRows = computed(() => {
   const recordRows = Array.isArray(electronicOrderForm.value?.scheduleRecordRows) ? electronicOrderForm.value.scheduleRecordRows : []
   return recordRows.map((item, index) => ({ ...item, __previewIndex: index + 1 }))
 })
+const electronicArchiveStatusText = computed(() => {
+  return electronicOrderForm.value?.archiveSnapshot?.archivedAt ? '已归档' : '未归档'
+})
 
 function dataOf(res) {
   return res?.data ?? res?.result ?? res ?? {}
@@ -1337,11 +1358,14 @@ function createEmptyElectronicOrderForm() {
     workOrder: {},
     operationRows: [],
     scheduleRecordRows: [],
+    productionRecordRows: [],
+    exceptionRecordRows: [],
     materialRows: [],
     scheduleInfo: {},
     siteRecord: {},
     qrCode: {},
-    templateInfo: {}
+    templateInfo: {},
+    archiveSnapshot: {}
   }
 }
 
@@ -1390,15 +1414,24 @@ function normalizeElectronicOrder(source = {}) {
   const scheduleRecordRows = Array.isArray(source.scheduleRecordRows)
     ? source.scheduleRecordRows.map((item) => normalizeElectronicOrderOperationRow(item, workOrder, scheduleInfo, siteRecord))
     : []
+  const productionRecordRows = Array.isArray(source.productionRecordRows)
+    ? source.productionRecordRows.map((item) => normalizeElectronicOrderOperationRow(item, workOrder, scheduleInfo, siteRecord))
+    : []
+  const exceptionRecordRows = Array.isArray(source.exceptionRecordRows)
+    ? source.exceptionRecordRows.map((item) => ({ ...item }))
+    : []
   return {
     workOrder,
     operationRows,
     scheduleRecordRows,
+    productionRecordRows,
+    exceptionRecordRows,
     materialRows: Array.isArray(source.materialRows) ? source.materialRows.map((item) => ({ ...item })) : [],
     scheduleInfo,
     siteRecord,
     qrCode: { ...(source.qrCode || {}) },
-    templateInfo: { ...(source.templateInfo || {}) }
+    templateInfo: { ...(source.templateInfo || {}) },
+    archiveSnapshot: { ...(source.archiveSnapshot || {}) }
   }
 }
 
@@ -2037,10 +2070,6 @@ function openElectronicOrderDialog(row) {
 }
 
 function handleElectronicOrderExportCommand(command) {
-  if (command === 'system_archive') {
-    ElMessage.warning('电子工单系统档案导出还在开发中，请先使用生产流转版。')
-    return
-  }
   exportElectronicOrderExcel(command)
 }
 
@@ -2058,7 +2087,7 @@ function exportElectronicOrderExcel(templateType = 'production_traveler') {
     templateType,
     qrCodeImageDataUrl: electronicOrderQrDataUrl.value
   }
-  const filenamePrefix = templateType === 'production_traveler' ? '生产流转单' : '生产派工单'
+  const filenamePrefix = templateType === 'production_traveler' ? '生产流转单' : '电子工单系统档案'
   proxy.download(
     `production/workOrder/${workOrderId}/electronic-order/export`,
     exportPayload,
@@ -3462,6 +3491,82 @@ onActivated(() => {
 
 .traveler-status-pending {
   background: #fff2cc;
+}
+
+.archive-preview {
+  width: 100%;
+  background: #fff;
+}
+
+.archive-preview-title {
+  padding: 12px 0 14px;
+  color: #111827;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.archive-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.archive-summary-item {
+  min-height: 64px;
+  padding: 10px 12px;
+  border: 1px solid #d8e0ea;
+  background: #f8fafc;
+}
+
+.archive-summary-item span {
+  display: block;
+  margin-bottom: 6px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.archive-summary-item strong {
+  color: #111827;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.archive-preview-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: #111827;
+  font-size: 13px;
+}
+
+.archive-preview-table td {
+  height: 34px;
+  padding: 5px 8px;
+  border: 1px solid #aeb9c7;
+  text-align: center;
+  vertical-align: middle;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.archive-label {
+  background: #ddebf7;
+  font-weight: 700;
+}
+
+.archive-section-row td {
+  height: 30px;
+  color: #111827;
+  background: #e8f1f8;
+  font-weight: 700;
+}
+
+.archive-table-header td {
+  color: #111827;
+  background: #f6f8fa;
+  font-weight: 700;
 }
 
 .nc-excel-preview {

@@ -3,173 +3,255 @@
     <main v-if="loaded" class="scan-main">
       <section class="scan-header">
         <div>
-          <div class="scan-kicker">工单扫码详情</div>
-          <h1>{{ workOrder.orderNo || '生产派工单' }}</h1>
+          <div class="scan-kicker">生产流转工作台</div>
+          <h1>{{ workOrder.orderNo || '生产流转单' }}</h1>
           <p>{{ workOrder.moldNo || '--' }} / {{ workOrder.partNo || '--' }} / {{ workOrder.partName || '--' }}</p>
         </div>
         <div class="scan-actions">
           <el-tag effect="dark" :type="statusTag">{{ workOrder.statusLabel || '--' }}</el-tag>
           <div class="scan-action-row">
-            <el-button size="small" class="scan-action-btn scan-action-btn--blue" @click="openWorkOrderActionDialog">工单报工</el-button>
+            <el-button size="small" type="primary" @click="runPrimaryAction">{{ primaryActionLabel }}</el-button>
             <el-button size="small" class="scan-action-btn scan-action-btn--blue" @click="openProcedureWorkReport">工序报工</el-button>
-            <el-button size="small" class="scan-action-btn scan-action-btn--blue" :disabled="!canMaterialAction" @click="openMaterialActionDialog()">物料处理</el-button>
             <el-button size="small" class="scan-action-btn scan-action-btn--warning" @click="openAbnormalActionDialog">异常处理</el-button>
           </div>
         </div>
       </section>
 
-      <section class="scan-section">
-        <div class="section-title">工单信息</div>
-        <el-descriptions :column="3" border size="small" class="basic-descriptions">
-          <el-descriptions-item label="工单号">{{ workOrder.orderNo || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="项目号">{{ workOrder.projectNo || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="排产状态">{{ workOrder.scheduleStatusLabel || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="模具名称">{{ workOrder.moldName || workOrder.moldNo || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="零件名称">{{ workOrder.partName || workOrder.partNo || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="计划数量">{{ formatNumber(workOrder.planQuantity) }}</el-descriptions-item>
-          <el-descriptions-item label="工艺路线" :span="2">{{ workOrder.processName || '--' }}</el-descriptions-item>
-          <el-descriptions-item label="计划工时">{{ formatNumber(workOrder.planHours) }}</el-descriptions-item>
-          <el-descriptions-item label="预留工时">{{ formatNumber(workOrder.reserveHours) }}</el-descriptions-item>
-          <el-descriptions-item label="要求完成">{{ formatDateTime(workOrder.requiredEndTime) }}</el-descriptions-item>
-          <el-descriptions-item label="关联整修">
-            <el-button v-if="hasLinkedRepairOrder" link type="primary" @click="openRepairFlowDrawer">
-              {{ linkedRepairOrderNo }}
-            </el-button>
-            <span v-else>--</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="更新时间">{{ formatDateTime(scanData.refreshedAt) }}</el-descriptions-item>
-        </el-descriptions>
+      <section v-if="workOrderAlertText" class="scan-alert-section" :class="workOrderAlertClass">
+        <div>{{ workOrderAlertText }}</div>
+        <el-button v-if="hasLinkedRepairOrder" link type="primary" @click="openRepairFlowDrawer">查看整修进度</el-button>
       </section>
 
-      <section class="scan-section">
-        <div class="section-title">工序区</div>
-        <div class="table-scroll">
-          <el-table :data="operationRows" size="small" border>
-            <el-table-column label="序号" prop="index" width="64" align="center" />
-            <el-table-column label="工序编号" prop="operationNo" width="110" align="center" />
-            <el-table-column label="报工对象" prop="operationName" min-width="120" align="center" />
-            <el-table-column label="面名称" prop="faceName" min-width="96" align="center" />
-            <el-table-column label="加工时间" width="96" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.planHours) }}</template>
-            </el-table-column>
-            <el-table-column label="预留时间" width="96" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.reserveHours) }}</template>
-            </el-table-column>
-            <el-table-column label="机代码状态" prop="programStatus" width="110" align="center" />
-            <el-table-column label="工作内容/注意事项" prop="workContent" min-width="180" show-overflow-tooltip />
-          </el-table>
+      <section class="scan-overview">
+        <div class="overview-item">
+          <span>计划</span>
+          <strong>{{ formatNumber(workOrder.planQuantity) }}</strong>
+        </div>
+        <div class="overview-item">
+          <span>完成</span>
+          <strong>{{ formatNumber(workOrder.completedQuantity) }}</strong>
+        </div>
+        <div class="overview-item">
+          <span>合格</span>
+          <strong>{{ formatNumber(workOrder.qualifiedQuantity) }}</strong>
+        </div>
+        <div class="overview-item">
+          <span>待完成</span>
+          <strong>{{ formatNumber(remainingWorkOrderQuantity) }}</strong>
+        </div>
+        <div class="overview-item">
+          <span>要求完成</span>
+          <strong>{{ formatDateTime(workOrder.requiredEndTime) }}</strong>
         </div>
       </section>
 
-      <section class="scan-section">
-        <div class="section-head">
-          <div class="section-title">NC程序单附件</div>
-          <el-tag size="small" effect="plain">{{ ncAttachments.length }} 个</el-tag>
-        </div>
-        <el-empty v-if="!ncAttachments.length" description="当前工单暂无NC程序单附件" :image-size="72" />
-        <el-table v-else :data="ncAttachments" size="small" border>
-          <el-table-column label="附件名称" prop="fileName" min-width="220" show-overflow-tooltip />
-          <el-table-column label="覆盖面" min-width="120" align="center">
-            <template #default="scope">{{ formatFaceCodes(scope.row.faceCodes) }}</template>
-          </el-table-column>
-          <el-table-column label="程序数" prop="programCount" width="86" align="center" />
-          <el-table-column label="操作" width="130" align="center">
-            <template #default="scope">
-              <el-button link type="primary" @click="openAttachmentPreview(scope.row)">预览</el-button>
-              <el-button link type="primary" @click="downloadAttachment(scope.row)">下载</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </section>
+      <el-tabs v-model="scanActiveTab" class="scan-tabs">
+        <el-tab-pane label="现场执行" name="execute">
+          <section class="scan-section">
+            <div class="section-head">
+              <div class="section-title">工序流转</div>
+              <el-button size="small" type="primary" @click="openProcedureWorkReport">工序报工</el-button>
+            </div>
+            <div v-if="operationGroups.length" class="operation-route-flow">
+              <button
+                v-for="(group, index) in operationGroups"
+                :key="group.key"
+                type="button"
+                class="operation-route-node"
+                :class="{ active: activeOperationGroupKey === group.key }"
+                @click="activeOperationGroupKey = group.key"
+              >
+                <span class="operation-route-node__index">{{ index + 1 }}</span>
+                <span class="operation-route-node__name">{{ group.name }}</span>
+                <small>{{ group.rows.length }} 面</small>
+              </button>
+            </div>
+            <div v-if="activeOperationGroup" class="operation-group-summary">
+              <div>
+                <span>工序编号</span>
+                <strong>{{ activeOperationGroup.operationNo || '--' }}</strong>
+              </div>
+              <div>
+                <span>总计划工时</span>
+                <strong>{{ formatNumber(activeOperationGroup.planHours) }}</strong>
+              </div>
+              <div>
+                <span>已完成面别</span>
+                <strong>{{ activeOperationGroup.completedCount }} / {{ activeOperationGroup.rows.length }}</strong>
+              </div>
+              <div>
+                <span>机代码</span>
+                <strong>{{ activeOperationGroup.programStatus || '--' }}</strong>
+              </div>
+            </div>
+            <el-table v-if="activeOperationRows.length" :data="activeOperationRows" size="small" border class="operation-task-table">
+              <el-table-column label="面别" min-width="90" align="center">
+                <template #default="scope">{{ scope.row.faceName || scope.row.faceCode || '无面别' }}</template>
+              </el-table-column>
+              <el-table-column label="计划工时" width="100" align="center">
+                <template #default="scope">{{ formatNumber(scope.row.planHours) }}</template>
+              </el-table-column>
+              <el-table-column label="预留工时" width="100" align="center">
+                <template #default="scope">{{ formatNumber(scope.row.reserveHours) }}</template>
+              </el-table-column>
+              <el-table-column label="设备" min-width="120" align="center">
+                <template #default="scope">{{ scope.row.record?.equipmentName || '--' }}</template>
+              </el-table-column>
+              <el-table-column label="人员" min-width="110" align="center">
+                <template #default="scope">{{ scope.row.record?.operatorName || '--' }}</template>
+              </el-table-column>
+              <el-table-column label="完成" width="90" align="center">
+                <template #default="scope">{{ formatNumber(scope.row.record?.actualQuantity) }}</template>
+              </el-table-column>
+              <el-table-column label="合格" width="90" align="center">
+                <template #default="scope">{{ formatNumber(scope.row.record?.qualifiedQuantity) }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="96" align="center">
+                <template #default="scope">
+                  <el-tag size="small" :type="operationStatusTag(scope.row)">{{ operationStatusLabel(scope.row) }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="机代码" min-width="110" align="center">
+                <template #default="scope">{{ scope.row.programStatus || '--' }}</template>
+              </el-table-column>
+              <el-table-column label="备注" min-width="160" show-overflow-tooltip>
+                <template #default="scope">{{ scope.row.workContent || '--' }}</template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="当前工单暂无工序流转数据" :image-size="72" />
+          </section>
 
-      <section class="scan-section">
-        <div class="section-head">
-          <div class="section-title">用料区</div>
-        </div>
-        <div class="table-scroll">
-          <el-table :data="materialRows" size="small" border>
-            <el-table-column label="物料编号" prop="materialNo" min-width="110" align="center" />
-            <el-table-column label="物料名称" prop="materialName" min-width="130" align="center" />
-            <el-table-column label="规格/用途" prop="specification" min-width="130" align="center" />
-            <el-table-column label="需求" width="82" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.requiredQuantity) }}</template>
-            </el-table-column>
-            <el-table-column label="预占" width="82" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.reservedQuantity) }}</template>
-            </el-table-column>
-            <el-table-column label="已领" width="82" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.issuedQuantity) }}</template>
-            </el-table-column>
-            <el-table-column label="批次/库位" min-width="120" align="center">
-              <template #default="scope">{{ [scope.row.batchNo, scope.row.warehouse].filter(Boolean).join(' / ') || '--' }}</template>
-            </el-table-column>
-            <el-table-column label="状态/备注" min-width="140" align="center">
-              <template #default="scope">{{ [scope.row.status, scope.row.remark].filter(Boolean).join(' ') || '--' }}</template>
-            </el-table-column>
-            <el-table-column label="可操作" min-width="160" align="center">
-              <template #default="scope">
-                <span>可领 {{ formatNumber(scope.row.issueCapacity) }}</span>
-                <span class="material-balance-gap">可退 {{ formatNumber(scope.row.issuedBalance) }}</span>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-        <div v-if="materialActions.length" class="material-action-records">
-          <div class="material-action-records__title">领退补损记录</div>
-          <el-table :data="materialActions" size="small" border>
-            <el-table-column label="时间" min-width="132" align="center">
-              <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
-            </el-table-column>
-            <el-table-column label="类型" width="82" align="center">
-              <template #default="scope">
-                <el-tag size="small" :type="materialActionTag(scope.row.actionType)">{{ scope.row.actionLabel || materialActionLabel(scope.row.actionType) }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="物料" min-width="180" show-overflow-tooltip>
-              <template #default="scope">{{ [scope.row.materialNo, scope.row.materialName].filter(Boolean).join(' / ') || '--' }}</template>
-            </el-table-column>
-            <el-table-column label="批次/仓库" min-width="140" align="center">
-              <template #default="scope">{{ [scope.row.batchNo, scope.row.warehouse].filter(Boolean).join(' / ') || '--' }}</template>
-            </el-table-column>
-            <el-table-column label="数量" width="90" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.quantity) }}</template>
-            </el-table-column>
-            <el-table-column label="操作人" prop="createdByName" min-width="100" align="center" />
-            <el-table-column label="备注" prop="remark" min-width="140" align="center" show-overflow-tooltip />
-          </el-table>
-        </div>
-      </section>
+          <section class="scan-section">
+            <div class="section-title">工单确认</div>
+            <el-descriptions :column="3" border size="small" class="basic-descriptions">
+              <el-descriptions-item label="工单号">{{ workOrder.orderNo || '--' }}</el-descriptions-item>
+              <el-descriptions-item label="项目号">{{ workOrder.projectNo || '--' }}</el-descriptions-item>
+              <el-descriptions-item label="排产状态">{{ workOrder.scheduleStatusLabel || '--' }}</el-descriptions-item>
+              <el-descriptions-item label="模具名称">{{ workOrder.moldName || workOrder.moldNo || '--' }}</el-descriptions-item>
+              <el-descriptions-item label="零件名称">{{ workOrder.partName || workOrder.partNo || '--' }}</el-descriptions-item>
+              <el-descriptions-item label="工艺路线">{{ workOrder.processName || '--' }}</el-descriptions-item>
+              <el-descriptions-item label="计划工时">{{ formatNumber(workOrder.planHours) }}</el-descriptions-item>
+              <el-descriptions-item label="预留工时">{{ formatNumber(workOrder.reserveHours) }}</el-descriptions-item>
+              <el-descriptions-item label="更新时间">{{ formatDateTime(scanData.refreshedAt) }}</el-descriptions-item>
+            </el-descriptions>
+          </section>
+        </el-tab-pane>
 
-      <section class="scan-section">
-        <div class="section-title">生产记录</div>
-        <div v-if="scheduleRecordRows.length" class="schedule-record-table">
-          <el-table :data="scheduleRecordRows" size="small" border>
-            <el-table-column label="报工时间" min-width="132" align="center">
-              <template #default="scope">{{ formatDateTime(scope.row.reportTime) }}</template>
-            </el-table-column>
-            <el-table-column label="报工类型" min-width="86" align="center">
-              <template #default="scope">{{ scope.row.reportTypeLabel || scope.row.reportType || '--' }}</template>
-            </el-table-column>
-            <el-table-column label="工序名称" prop="operationName" min-width="120" align="center" />
-            <el-table-column label="面别" min-width="96" align="center">
-              <template #default="scope">{{ scope.row.faceDetail || '--' }}</template>
-            </el-table-column>
-            <el-table-column label="使用设备" prop="equipmentName" min-width="120" align="center" />
-            <el-table-column label="操作者" prop="operatorName" min-width="100" align="center" />
-            <el-table-column label="实际工时" width="96" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.actualHours) }}</template>
-            </el-table-column>
-            <el-table-column label="完成数量" width="96" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.actualQuantity) }}</template>
-            </el-table-column>
-            <el-table-column label="合格" width="82" align="center">
-              <template #default="scope">{{ formatNumber(scope.row.qualifiedQuantity) }}</template>
-            </el-table-column>
-            <el-table-column label="备注" prop="scheduleRemark" min-width="140" align="center" />
-          </el-table>
-        </div>
-        <el-empty v-else description="暂无现场报工记录" :image-size="72" />
-      </section>
+        <el-tab-pane label="物料确认" name="material">
+          <section class="scan-section">
+            <div class="section-head">
+              <div class="section-title">物料确认</div>
+              <div class="material-action-buttons">
+                <el-button size="small" :disabled="!canMaterialAction" @click="openMaterialActionDialog('issue')">领料</el-button>
+                <el-button size="small" :disabled="!canMaterialAction" @click="openMaterialActionDialog('return')">退料</el-button>
+                <el-button size="small" :disabled="!canMaterialAction" @click="openMaterialActionDialog('supplement')">补料</el-button>
+                <el-button size="small" :disabled="!canMaterialAction" @click="openMaterialActionDialog('loss')">损耗</el-button>
+              </div>
+            </div>
+            <div class="material-summary">
+              <div><span>需求</span><strong>{{ formatNumber(materialSummary.required) }}</strong></div>
+              <div><span>预占</span><strong>{{ formatNumber(materialSummary.reserved) }}</strong></div>
+              <div><span>已领</span><strong>{{ formatNumber(materialSummary.issued) }}</strong></div>
+              <div><span>可退</span><strong>{{ formatNumber(materialSummary.returnable) }}</strong></div>
+            </div>
+            <div class="table-scroll">
+              <el-table :data="materialRows" size="small" border>
+                <el-table-column label="物料编号" prop="materialNo" min-width="110" align="center" />
+                <el-table-column label="物料名称" prop="materialName" min-width="130" align="center" />
+                <el-table-column label="规格/用途" prop="specification" min-width="130" align="center" />
+                <el-table-column label="需求" width="82" align="center">
+                  <template #default="scope">{{ formatNumber(scope.row.requiredQuantity) }}</template>
+                </el-table-column>
+                <el-table-column label="预占" width="82" align="center">
+                  <template #default="scope">{{ formatNumber(scope.row.reservedQuantity) }}</template>
+                </el-table-column>
+                <el-table-column label="已领" width="82" align="center">
+                  <template #default="scope">{{ formatNumber(scope.row.issuedQuantity) }}</template>
+                </el-table-column>
+                <el-table-column label="批次/库位" min-width="120" align="center">
+                  <template #default="scope">{{ [scope.row.batchNo, scope.row.warehouse].filter(Boolean).join(' / ') || '--' }}</template>
+                </el-table-column>
+                <el-table-column label="领料时间" min-width="132" align="center">
+                  <template #default="scope">{{ formatDateTime(scope.row.issuedAt) }}</template>
+                </el-table-column>
+                <el-table-column label="可领/可退" min-width="120" align="center">
+                  <template #default="scope">{{ formatNumber(scope.row.issueCapacity) }} / {{ formatNumber(scope.row.issuedBalance) }}</template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </section>
+        </el-tab-pane>
+
+        <el-tab-pane label="工艺与NC" name="tech">
+          <section class="scan-section">
+            <div class="section-head">
+              <div class="section-title">NC程序单附件</div>
+              <el-tag size="small" effect="plain">{{ ncAttachments.length }} 个</el-tag>
+            </div>
+            <el-empty v-if="!ncAttachments.length" description="当前工单暂无NC程序单附件" :image-size="72" />
+            <el-table v-else :data="ncAttachments" size="small" border>
+              <el-table-column label="附件名称" prop="fileName" min-width="220" show-overflow-tooltip />
+              <el-table-column label="覆盖面" min-width="120" align="center">
+                <template #default="scope">{{ formatFaceCodes(scope.row.faceCodes) }}</template>
+              </el-table-column>
+              <el-table-column label="程序数" prop="programCount" width="86" align="center" />
+              <el-table-column label="操作" width="130" align="center">
+                <template #default="scope">
+                  <el-button link type="primary" @click="openAttachmentPreview(scope.row)">预览</el-button>
+                  <el-button link type="primary" @click="downloadAttachment(scope.row)">下载</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </section>
+        </el-tab-pane>
+
+        <el-tab-pane label="记录异常" name="record">
+          <section class="scan-section">
+            <div class="section-title">现场报工记录</div>
+            <div v-if="scheduleRecordRows.length" class="schedule-record-table">
+              <el-table :data="scheduleRecordRows" size="small" border>
+                <el-table-column label="报工时间" min-width="132" align="center">
+                  <template #default="scope">{{ formatDateTime(scope.row.reportTime) }}</template>
+                </el-table-column>
+                <el-table-column label="报工类型" min-width="86" align="center">
+                  <template #default="scope">{{ scope.row.reportTypeLabel || scope.row.reportType || '--' }}</template>
+                </el-table-column>
+                <el-table-column label="工序名称" prop="operationName" min-width="120" align="center" />
+                <el-table-column label="面别" min-width="96" align="center">
+                  <template #default="scope">{{ scope.row.faceDetail || '--' }}</template>
+                </el-table-column>
+                <el-table-column label="使用设备" prop="equipmentName" min-width="120" align="center" />
+                <el-table-column label="操作者" prop="operatorName" min-width="100" align="center" />
+                <el-table-column label="实际工时" width="96" align="center">
+                  <template #default="scope">{{ formatNumber(scope.row.actualHours) }}</template>
+                </el-table-column>
+                <el-table-column label="完成/合格" width="110" align="center">
+                  <template #default="scope">{{ formatNumber(scope.row.actualQuantity) }} / {{ formatNumber(scope.row.qualifiedQuantity) }}</template>
+                </el-table-column>
+                <el-table-column label="备注" prop="scheduleRemark" min-width="140" align="center" />
+              </el-table>
+            </div>
+            <el-empty v-else description="暂无现场报工记录" :image-size="72" />
+          </section>
+
+          <section class="scan-section">
+            <div class="section-title">异常/重排/整修记录</div>
+            <el-table v-if="exceptionRecordRows.length" :data="exceptionRecordRows" size="small" border>
+              <el-table-column label="发生时间" min-width="132" align="center">
+                <template #default="scope">{{ formatDateTime(scope.row.eventTime) }}</template>
+              </el-table-column>
+              <el-table-column label="类型" prop="eventTypeLabel" width="96" align="center" />
+              <el-table-column label="单号/对象" prop="businessNo" min-width="130" align="center" />
+              <el-table-column label="状态" prop="statusLabel" width="96" align="center" />
+              <el-table-column label="说明" prop="description" min-width="180" show-overflow-tooltip />
+              <el-table-column label="处理时间" min-width="132" align="center">
+                <template #default="scope">{{ formatDateTime(scope.row.handledAt) }}</template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="暂无异常/重排/整修记录" :image-size="72" />
+          </section>
+        </el-tab-pane>
+      </el-tabs>
     </main>
 
     <el-empty v-else-if="!loading" description="未找到工单扫码数据" />
@@ -722,7 +804,7 @@
 </template>
 
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import VueOfficeExcel from '@vue-office/excel'
@@ -757,6 +839,8 @@ const route = useRoute()
 const loading = ref(false)
 const loaded = ref(false)
 const scanData = ref({})
+const scanActiveTab = ref('execute')
+const activeOperationGroupKey = ref('')
 const reportOpen = ref(false)
 const reportSubmitting = ref(false)
 const reportRef = ref(null)
@@ -932,6 +1016,7 @@ const materialActions = computed(() => Array.isArray(scanData.value.materialActi
 const ncAttachments = computed(() => Array.isArray(scanData.value.ncAttachments) ? scanData.value.ncAttachments : [])
 const scheduleInfo = computed(() => scanData.value.scheduleInfo || {})
 const scheduleRecordRows = computed(() => Array.isArray(scanData.value.scheduleRecordRows) ? scanData.value.scheduleRecordRows : [])
+const exceptionRecordRows = computed(() => Array.isArray(scanData.value.exceptionRecordRows) ? scanData.value.exceptionRecordRows : [])
 const linkedRepairOrderId = computed(() => toNumberOrUndefined(workOrder.value.repairOrderId ?? workOrder.value.repair_order_id))
 const linkedRepairOrderNo = computed(() => workOrder.value.repairOrderNo || workOrder.value.repair_order_no || '--')
 const hasLinkedRepairOrder = computed(() => Boolean(linkedRepairOrderId.value))
@@ -1016,6 +1101,92 @@ const currentProcedureRow = computed(() => ({
   scheduledResource: procedureForm.resource,
   operator: procedureForm.operator,
 }))
+const remainingWorkOrderQuantity = computed(() => {
+  return Math.max(Number(workOrder.value.planQuantity || 0) - Number(workOrder.value.completedQuantity || 0), 0)
+})
+const primaryActionLabel = computed(() => {
+  const status = Number(workOrder.value.status)
+  if (status === 0) return '工单开工'
+  if (status === 1) return remainingWorkOrderQuantity.value > 0 ? '工单完工' : '工序报工'
+  if (status === 5) return '质检'
+  if (canArchive.value) return '归档'
+  if (hasLinkedRepairOrder.value) return '整修进度'
+  return '工单报工'
+})
+const materialSummary = computed(() => {
+  return materialRows.value.reduce((result, item) => {
+    result.required += Number(item.requiredQuantity || 0)
+    result.reserved += Number(item.reservedQuantity || 0)
+    result.issued += Number(item.issuedQuantity || 0)
+    result.returnable += Number(item.issuedBalance || 0)
+    return result
+  }, { required: 0, reserved: 0, issued: 0, returnable: 0 })
+})
+const workOrderAlertText = computed(() => {
+  const rescheduleStatus = Number(workOrder.value.rescheduleRequestStatus || 0)
+  if (rescheduleStatus === 1) return '当前工单已申请重排，等待排产处理。'
+  if (rescheduleStatus === 2) return '当前工单重排申请已处理，请以最新排产结果执行。'
+  if (hasLinkedRepairOrder.value) return `当前工单关联整修单：${linkedRepairOrderNo.value}`
+  if (Number(workOrder.value.abnormalStatus || 0) > 0) return '当前工单存在异常状态，请先确认处理要求。'
+  return ''
+})
+const workOrderAlertClass = computed(() => {
+  if (Number(workOrder.value.rescheduleRequestStatus || 0) === 1) return 'is-warning'
+  if (hasLinkedRepairOrder.value || Number(workOrder.value.abnormalStatus || 0) > 0) return 'is-danger'
+  return 'is-info'
+})
+const operationRecordMap = computed(() => {
+  const map = new Map()
+  scheduleRecordRows.value.forEach((item) => {
+    operationRecordKeys(item).forEach((key) => {
+      if (key) {
+        map.set(key, item)
+      }
+    })
+  })
+  return map
+})
+const operationExecutionRows = computed(() => {
+  return operationRows.value.map((item, index) => {
+    const record = operationRouteKeys(item).map((key) => operationRecordMap.value.get(key)).find(Boolean) || null
+    return {
+      ...item,
+      __key: item.index || `${item.operationNo || item.operationName || 'operation'}-${item.faceName || item.faceCode || index}`,
+      record,
+    }
+  })
+})
+const operationGroups = computed(() => {
+  const groupMap = new Map()
+  operationExecutionRows.value.forEach((row) => {
+    const key = String(row.operationNo || row.operationName || '未命名工序').trim()
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        key,
+        name: row.operationName || row.operationNo || '未命名工序',
+        operationNo: row.operationNo || '',
+        rows: [],
+        planHours: 0,
+        completedCount: 0,
+        programStatus: row.programStatus || '',
+      })
+    }
+    const group = groupMap.get(key)
+    group.rows.push(row)
+    group.planHours += Number(row.planHours || 0)
+    if (operationStatusLabel(row) === '已完成') {
+      group.completedCount += 1
+    }
+    if (!group.programStatus && row.programStatus) {
+      group.programStatus = row.programStatus
+    }
+  })
+  return Array.from(groupMap.values())
+})
+const activeOperationGroup = computed(() => {
+  return operationGroups.value.find((group) => group.key === activeOperationGroupKey.value) || operationGroups.value[0] || null
+})
+const activeOperationRows = computed(() => activeOperationGroup.value?.rows || [])
 
 const statusTag = computed(() => {
   const text = String(workOrder.value.statusLabel || '')
@@ -1036,6 +1207,15 @@ const materialActionDialogTitle = computed(() => '物料处理')
 
 onMounted(loadScanDetail)
 onBeforeUnmount(revokePreviewUrl)
+watch(operationGroups, (groups) => {
+  if (!groups.length) {
+    activeOperationGroupKey.value = ''
+    return
+  }
+  if (!groups.some((group) => group.key === activeOperationGroupKey.value)) {
+    activeOperationGroupKey.value = groups[0].key
+  }
+}, { immediate: true })
 
 async function loadScanDetail() {
   const workOrderId = Number(route.params.workOrderId || 0)
@@ -1072,6 +1252,72 @@ async function openRepairFlowDrawer() {
   } finally {
     repairFlowLoading.value = false
   }
+}
+
+function runPrimaryAction() {
+  if (hasLinkedRepairOrder.value && ![0, 1, 3, 5].includes(Number(workOrder.value.status))) {
+    openRepairFlowDrawer()
+    return
+  }
+  openWorkOrderActionDialog()
+}
+
+function operationKeyText(value) {
+  return String(value ?? '').trim()
+}
+
+function operationFaceText(row = {}) {
+  const text = operationKeyText(row.faceDetail || row.faceName || row.faceCode).replace(/\s+/g, '')
+  if (/^[A-Za-z]$/.test(text)) {
+    return `${text.toUpperCase()}面`
+  }
+  return text
+}
+
+function operationFaceKeys(row = {}) {
+  const face = operationFaceText(row)
+  if (!face) return []
+  return [
+    row.operationName,
+    row.operationNo,
+  ].map(operationKeyText)
+    .filter(Boolean)
+    .map((operation) => `${operation}-${face}`)
+}
+
+function operationFallbackKeys(row = {}) {
+  return [
+    row.operationDisplayName,
+    row.operationName,
+    row.operationNo,
+    row.index,
+  ].map(operationKeyText).filter(Boolean)
+}
+
+function operationRecordKeys(row = {}) {
+  const faceKeys = operationFaceKeys(row)
+  return faceKeys.length ? faceKeys : operationFallbackKeys(row)
+}
+
+function operationRouteKeys(row = {}) {
+  return [
+    ...operationFaceKeys(row),
+    ...operationFallbackKeys(row),
+  ].filter(Boolean)
+}
+
+function operationStatusLabel(row = {}) {
+  const reportType = String(row.record?.reportType || row.record?.reportTypeLabel || '').toLowerCase()
+  if (String(row.record?.reportTypeLabel || '').includes('完成') || reportType === 'complete') return '已完成'
+  if (row.record?.reportTime || row.record?.actualQuantity || row.record?.operatorName) return '进行中'
+  return '未开始'
+}
+
+function operationStatusTag(row = {}) {
+  const label = operationStatusLabel(row)
+  if (label === '已完成') return 'success'
+  if (label === '进行中') return 'warning'
+  return 'info'
 }
 
 async function refreshRepairFlowDetail() {
@@ -2752,7 +2998,9 @@ function formatNumber(value) {
 }
 
 .scan-header,
-.scan-section {
+.scan-section,
+.scan-overview,
+.scan-alert-section {
   border: 1px solid #d8dee6;
   background: #fff;
 }
@@ -2783,6 +3031,62 @@ function formatNumber(value) {
   color: #475569;
 }
 
+.scan-alert-section {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.scan-alert-section.is-warning {
+  border-color: #f3d19e;
+  color: #9a5b00;
+  background: #fdf6ec;
+}
+
+.scan-alert-section.is-danger {
+  border-color: #fab6b6;
+  color: #b42318;
+  background: #fef0f0;
+}
+
+.scan-alert-section.is-info {
+  border-color: #c6e2ff;
+  color: #1d4f91;
+  background: #ecf5ff;
+}
+
+.scan-overview {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-bottom: 8px;
+}
+
+.overview-item {
+  min-height: 66px;
+  padding: 10px 12px;
+  border-right: 1px solid #e5eaf0;
+}
+
+.overview-item:last-child {
+  border-right: 0;
+}
+
+.overview-item span {
+  display: block;
+  margin-bottom: 6px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.overview-item strong {
+  color: #111827;
+  font-size: 18px;
+}
+
 .scan-actions {
   display: flex;
   flex-direction: column;
@@ -2803,6 +3107,20 @@ function formatNumber(value) {
 .scan-section {
   padding: 12px;
   margin-bottom: 12px;
+}
+
+.scan-tabs :deep(.el-tabs__header) {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 0 8px;
+  padding: 0 12px;
+  border: 1px solid #d8dee6;
+  background: #fff;
+}
+
+.scan-tabs :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
 }
 
 .section-head {
@@ -2828,6 +3146,163 @@ function formatNumber(value) {
   flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
+}
+
+.operation-route-flow {
+  display: flex;
+  gap: 28px;
+  align-items: stretch;
+  overflow-x: auto;
+  padding: 10px;
+  margin-bottom: 10px;
+  border: 1px solid #d8dee6;
+  background: #f8fafc;
+}
+
+.operation-route-node {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  column-gap: 8px;
+  align-items: center;
+  min-width: 148px;
+  min-height: 54px;
+  padding: 8px 12px;
+  border: 1px solid #cfd8e3;
+  border-radius: 4px;
+  color: #1f2937;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.operation-route-node::after {
+  content: "";
+  position: absolute;
+  right: -23px;
+  top: 50%;
+  width: 18px;
+  height: 1px;
+  background: #9aa8ba;
+}
+
+.operation-route-node::before {
+  content: "";
+  position: absolute;
+  right: -24px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-top: 1px solid #9aa8ba;
+  border-right: 1px solid #9aa8ba;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.operation-route-node:last-child::after {
+  content: "";
+  display: none;
+}
+
+.operation-route-node:last-child::before {
+  display: none;
+}
+
+.operation-route-node.active {
+  border-color: #326fdc;
+  color: #fff;
+  background: #4f7fe8;
+}
+
+.operation-route-node__index {
+  display: inline-flex;
+  grid-row: span 2;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: #4f7fe8;
+  background: #eaf1ff;
+  font-weight: 700;
+}
+
+.operation-route-node.active .operation-route-node__index {
+  color: #4f7fe8;
+  background: #fff;
+}
+
+.operation-route-node__name {
+  display: block;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.operation-route-node small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.82;
+}
+
+.operation-group-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 10px;
+  border: 1px solid #d8dee6;
+}
+
+.operation-group-summary div {
+  min-height: 56px;
+  padding: 9px 12px;
+  border-right: 1px solid #e5eaf0;
+}
+
+.operation-group-summary div:last-child {
+  border-right: 0;
+}
+
+.operation-group-summary span {
+  display: block;
+  margin-bottom: 4px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.operation-group-summary strong {
+  color: #111827;
+  font-size: 15px;
+}
+
+.operation-task-table {
+  width: 100%;
+}
+
+.material-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 10px;
+  border: 1px solid #e5eaf0;
+}
+
+.material-summary div {
+  padding: 10px 12px;
+  border-right: 1px solid #e5eaf0;
+}
+
+.material-summary div:last-child {
+  border-right: 0;
+}
+
+.material-summary span {
+  display: block;
+  margin-bottom: 4px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.material-summary strong {
+  color: #111827;
+  font-size: 17px;
 }
 
 :deep(.scan-action-btn.el-button) {
@@ -3227,6 +3702,12 @@ function formatNumber(value) {
 
   .scan-action-row :deep(.el-button) {
     flex: 1;
+  }
+
+  .scan-overview,
+  .operation-group-summary,
+  .material-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .material-action-buttons {

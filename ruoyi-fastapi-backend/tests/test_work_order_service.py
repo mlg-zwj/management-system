@@ -177,6 +177,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(worksheet['A1'].font.sz, 18)
         self.assertEqual(worksheet['E1'].font.sz, 18)
+        self.assertEqual(worksheet['E1'].value, '生产流转单-WO202605230001')
         self.assertEqual(worksheet['Q2'].value, '零件名称')
         self.assertEqual(worksheet['R2'].value, '下垫脚')
         self.assertEqual(worksheet.column_dimensions['Q'].width, 15.0)
@@ -204,6 +205,39 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worksheet['C15'].font.sz, 12)
         self.assertEqual(worksheet['A15'].font.sz, 10)
         self.assertEqual(worksheet['R16'].value, '检验员：               日期：')
+
+    async def test_build_electronic_order_material_rows_includes_action_times(self):
+        issued_at = datetime(2026, 5, 23, 10, 15, 0)
+        supplemented_at = datetime(2026, 5, 23, 11, 20, 0)
+        returned_at = datetime(2026, 5, 23, 12, 30, 0)
+
+        rows = await WorkOrderService._build_electronic_order_material_rows(
+            None,
+            1,
+            {
+                'materialReservations': [
+                    {
+                        'id': 7,
+                        'materialNo': 'GL000115',
+                        'materialName': '45#',
+                        'targetDisplayName': '上垫板 (UB-04)',
+                        'reservedQuantity': Decimal('1'),
+                        'releasedQuantity': Decimal('0'),
+                        'batchNo': 'B001',
+                    }
+                ]
+            },
+            material_actions=[
+                {'reservationId': 7, 'actionType': 'issue', 'quantity': 1, 'createdAt': issued_at, 'warehouse': 'A-01'},
+                {'reservationId': 7, 'actionType': 'supplement', 'quantity': 1, 'createdAt': supplemented_at},
+                {'reservationId': 7, 'actionType': 'return', 'quantity': 1, 'createdAt': returned_at},
+            ],
+        )
+
+        self.assertEqual(rows[0]['issuedAt'], supplemented_at)
+        self.assertEqual(rows[0]['returnedAt'], returned_at)
+        self.assertEqual(rows[0]['lastActionAt'], returned_at)
+        self.assertEqual(rows[0]['warehouse'], 'A-01')
 
     def test_resolve_execution_current_node_prefers_quality_and_archive_states(self):
         quality_order = SimpleNamespace(status=5, abnormal_status=0, reschedule_request_status=0)
