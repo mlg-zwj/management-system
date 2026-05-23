@@ -23,7 +23,8 @@ config_database_stub.Base = _TestBase
 sys.modules['config.database'] = config_database_stub
 
 from exceptions.exception import ServiceException
-from module_admin.entity.vo.procure_price_vo import ProcureSteelPriceModel
+from module_admin.dao.procure_price_dao import ProcurePriceDao
+from module_admin.entity.vo.procure_price_vo import ProcurePriceQueryModel, ProcureSteelPriceModel
 from module_admin.service.procure_price_service import ProcurePriceService
 
 
@@ -32,6 +33,21 @@ def _supplier_value(payload, key):
 
 
 class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_list_steel_prices_defaults_to_material_mark_order(self):
+        db = SimpleNamespace()
+        query = ProcurePriceQueryModel(pageNum=1, pageSize=10)
+
+        with (
+            patch.object(ProcurePriceDao, '_paginate', AsyncMock(return_value=SimpleNamespace(rows=[], total=0))) as paginate,
+            patch.object(ProcurePriceDao, '_attach_steel_price_suppliers_to_rows', AsyncMock(return_value=[])),
+        ):
+            await ProcurePriceDao.list_steel_prices(db, query, is_page=True)
+
+        statement = paginate.await_args.args[1]
+        order_by = [str(item) for item in statement._order_by_clauses]
+        self.assertIn('procure_steel_price.material_mark ASC NULLS LAST', order_by[0])
+        self.assertIn('procure_steel_price.id DESC', order_by[1])
+
     async def test_add_steel_price_rejects_duplicate_material_and_price(self):
         db = SimpleNamespace(commit=AsyncMock())
         model = ProcureSteelPriceModel(
@@ -168,6 +184,70 @@ class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
         replace_bindings.assert_awaited_once()
         self.assertEqual(replace_bindings.await_args.kwargs['supplier_ids'], [])
         self.assertIsNone(replace_bindings.await_args.kwargs['primary_supplier_id'])
+
+    async def test_add_steel_price_stores_material_mark_uppercase(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        model = ProcureSteelPriceModel(
+            material_mark=' cr12mov ',
+            material_name='Cr12MoV',
+            unit_price=Decimal('12.0000'),
+            unit='kg',
+            supplier_ids=[],
+        )
+        created = SimpleNamespace(
+            id=88,
+            material_mark='CR12MOV',
+            material_name='Cr12MoV',
+            unit_price=Decimal('12.0000'),
+            supplier_id=None,
+            supplier_code=None,
+            supplier_name=None,
+        )
+
+        with (
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.find_active_steel_price_by_material_and_price',
+                AsyncMock(return_value=[]),
+                create=True,
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.add_steel_price',
+                AsyncMock(return_value=created),
+            ) as add_price,
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.replace_steel_price_suppliers',
+                AsyncMock(),
+                create=True,
+            ),
+            patch.object(ProcurePriceService, '_record_approval', AsyncMock()),
+        ):
+            await ProcurePriceService.add_steel_price(db, model, 1)
+
+        payload = add_price.await_args.args[1]
+        self.assertEqual(_supplier_value(payload, 'material_mark'), 'CR12MOV')
+
+    async def test_add_steel_price_rejects_material_missing_from_density_master(self):
+        db = SimpleNamespace(
+            rows=[SimpleNamespace(id=1, material_mark='P20')],
+            commit=AsyncMock(),
+        )
+        model = ProcureSteelPriceModel(
+            material_mark='CR12MOV',
+            material_name='Cr12MoV',
+            unit_price=Decimal('12.0000'),
+            unit='kg',
+            supplier_ids=[],
+        )
+
+        with patch(
+            'module_admin.service.procure_price_service.ProcurePriceDao.add_steel_price',
+            AsyncMock(),
+        ) as add_price:
+            with self.assertRaises(ServiceException) as context:
+                await ProcurePriceService.add_steel_price(db, model, 1)
+
+        self.assertEqual(context.exception.message, 'material mark is not maintained in density master')
+        add_price.assert_not_awaited()
 
     async def test_edit_steel_price_replaces_supplier_bindings(self):
         db = SimpleNamespace(commit=AsyncMock())

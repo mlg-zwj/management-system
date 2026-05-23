@@ -7,10 +7,11 @@ export function listPurchaseDecisionGroups() {
   })
 }
 
-export function getPurchaseDecisionDetail(groupId) {
+export function getPurchaseDecisionDetail(groupId, params) {
   return request({
     url: '/purchase/decision/' + groupId,
-    method: 'get'
+    method: 'get',
+    params
   })
 }
 

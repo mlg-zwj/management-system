@@ -1,4 +1,4 @@
-from datetime import datetime
+﻿from datetime import datetime
 from typing import Annotated
 
 from fastapi import Path, Query, Request, Response
@@ -10,8 +10,7 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
-from module_admin.entity.vo.purchase_request_supplier_candidate_vo import PurchaseRequestSupplierBatchMatchResultModel
+from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.purchase_request_vo import (
     DeletePurchaseRequestModel,
     PurchaseRequestModel,
@@ -19,7 +18,6 @@ from module_admin.entity.vo.purchase_request_vo import (
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_request_service import PurchaseRequestService
-from module_admin.service.purchase_request_supplier_match_service import PurchaseRequestSupplierMatchService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -90,7 +88,7 @@ async def edit_purchase_request(
     edit_purchase_request.updated_by = current_user.user.user_id
     await PurchaseRequestService.edit_purchase_request_services(query_db, edit_purchase_request)
     logger.info('Edit purchase request successfully')
-    return ResponseUtil.success(msg='淇敼鎴愬姛')
+    return ResponseUtil.success(msg='娣囶喗鏁奸幋鎰')
 
 
 @purchase_request_controller.delete(
@@ -109,7 +107,7 @@ async def delete_purchase_request(
     delete_purchase_request = DeletePurchaseRequestModel(ids=purchase_request_ids)
     await PurchaseRequestService.delete_purchase_request_services(query_db, delete_purchase_request)
     logger.info('Delete purchase request successfully')
-    return ResponseUtil.success(msg='鍒犻櫎鎴愬姛')
+    return ResponseUtil.success(msg='閸掔娀娅庨幋鎰')
 
 
 @purchase_request_controller.get(
@@ -145,7 +143,7 @@ async def approve_purchase_request(
         query_db, purchase_request_id, current_user.user.user_id, current_user.user.nick_name
     )
     logger.info('Approve purchase request successfully')
-    return ResponseUtil.success(msg='瀹℃壒鎴愬姛')
+    return ResponseUtil.success(msg='鐎光剝澹掗幋鎰')
 
 
 @purchase_request_controller.put(
@@ -167,7 +165,7 @@ async def cancel_purchase_request(
         current_user.user.nick_name or getattr(current_user.user, 'user_name', None) or str(current_user.user.user_id),
     )
     logger.info('Cancel purchase request successfully')
-    return ResponseUtil.success(msg='鍙栨秷鎴愬姛')
+    return ResponseUtil.success(msg='閸欐牗绉烽幋鎰')
 
 
 @purchase_request_controller.post(
@@ -184,26 +182,5 @@ async def resubmit_purchase_request_approval(
 ) -> Response:
     await PurchaseRequestService.resubmit_purchase_request_approval_services(query_db, purchase_request_id)
     logger.info('Resubmit purchase request approval successfully')
-    return ResponseUtil.success(msg='重新提交成功')
+    return ResponseUtil.success(msg='閲嶆柊鎻愪氦鎴愬姛')
 
-
-@purchase_request_controller.post(
-    '/{purchase_request_id}/supplier-match',
-    summary='Match supplier candidates for purchase request',
-    response_model=DataResponseModel[PurchaseRequestSupplierBatchMatchResultModel],
-    dependencies=[UserInterfaceAuthDependency('purchase:request:edit')],
-)
-@Log(title='Purchase Request Supplier Match', business_type=BusinessType.UPDATE)
-async def match_purchase_request_suppliers(
-    request: Request,
-    purchase_request_id: Annotated[int, Path(description='Purchase request ID')],
-    query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
-) -> Response:
-    result = await PurchaseRequestSupplierMatchService.match_request_services(
-        query_db,
-        purchase_request_id,
-        operator_id=current_user.user.user_id,
-    )
-    logger.info('Match purchase request suppliers successfully')
-    return ResponseUtil.success(msg='渚涘簲鍟嗗尮閰嶅畬鎴?', data=result)

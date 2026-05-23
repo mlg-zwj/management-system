@@ -1,5 +1,6 @@
 from datetime import datetime
 import inspect
+import re
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,7 +38,7 @@ from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchTodoItemModel,
 )
 from module_admin.service.purchase_order_service import PurchaseOrderService
-from module_admin.service.purchase_request_supplier_match_service import PurchaseRequestSupplierMatchService
+from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
@@ -73,6 +74,18 @@ class PurchaseWorkbenchService:
     def _clean_text(value) -> str | None:
         text = str(value or '').strip()
         return text or None
+
+    @classmethod
+    def _resolve_steel_length(cls, *, length, specification: str | None) -> float | None:
+        if length is not None and length != '':
+            return cls._to_number(length)
+        normalized_specification = cls._clean_text(specification)
+        if not normalized_specification:
+            return None
+        dimensions = re.findall(r'\d+(?:\.\d+)?', normalized_specification)
+        if not dimensions:
+            return None
+        return max(cls._to_number(item) for item in dimensions)
 
     @classmethod
     def _has_split_supplier(cls, row: dict) -> bool:
@@ -342,10 +355,19 @@ class PurchaseWorkbenchService:
         return round(total_weight * remaining_quantity / total_quantity, 3)
 
     @classmethod
-    def _calculate_split_total_price(cls, row: dict, *, unit_price: float | None, biz_type: str | None) -> float:
+    def _calculate_split_total_price(
+        cls,
+        row: dict,
+        *,
+        unit_price: float | None,
+        biz_type: str | None,
+        long_fee_price: float | None = None,
+    ) -> float:
         normalized_unit_price = float(unit_price or 0)
         if cls._is_steel_biz_type(biz_type):
-            return round(cls._calculate_remaining_weight(row) * normalized_unit_price, 2)
+            weight_amount = cls._calculate_remaining_weight(row) * normalized_unit_price
+            long_fee_amount = cls._to_number(row.get('remaining_quantity')) * float(long_fee_price or 0)
+            return round(weight_amount + long_fee_amount, 2)
         return round(cls._to_number(row.get('remaining_quantity')) * normalized_unit_price, 2)
 
     @classmethod
@@ -379,7 +401,7 @@ class PurchaseWorkbenchService:
         result = await db.execute(
             select(ProcureSteelPrice)
             .where(
-                ProcureSteelPrice.material_mark == normalized_mark,
+                func.upper(ProcureSteelPrice.material_mark) == func.upper(normalized_mark),
                 ProcureSteelPrice.effective_status == 'active',
                 ProcureSteelPrice.approval_status == 'approved',
                 ProcureSteelPrice.is_deleted == 0,
@@ -478,7 +500,7 @@ class PurchaseWorkbenchService:
             select(ProcureSteelLongFeeRule)
             .where(
                 ProcureSteelLongFeeRule.supplier_id == int(supplier_id),
-                ProcureSteelLongFeeRule.material_mark == normalized_mark,
+                func.upper(ProcureSteelLongFeeRule.material_mark) == func.upper(normalized_mark),
                 ProcureSteelLongFeeRule.effective_status == 'active',
                 ProcureSteelLongFeeRule.approval_status == 'approved',
                 ProcureSteelLongFeeRule.is_deleted == 0,
@@ -574,12 +596,15 @@ class PurchaseWorkbenchService:
                         )
                         selected_fee_rule = cls._pick_matching_steel_long_fee_rule(
                             matched_fee_rule,
-                            length=cls._to_number(enriched_row.get('length')) if enriched_row.get('length') is not None else None,
+                            length=cls._resolve_steel_length(
+                                length=enriched_row.get('length'),
+                                specification=enriched_row.get('specification'),
+                            ),
                         )
                         long_fee_price = (
                             float(getattr(selected_fee_rule, 'fee_price', 0) or 0) if selected_fee_rule is not None else 0.0
                         )
-                        unit_price = round(base_unit_price + long_fee_price, 4)
+                        unit_price = base_unit_price
                         final_price_source = (
                             final_price_source or ('steel_weight_price+steel_long_fee' if long_fee_price else 'steel_weight_price')
                         )
@@ -594,6 +619,7 @@ class PurchaseWorkbenchService:
                 enriched_row,
                 unit_price=unit_price,
                 biz_type=biz_type,
+                long_fee_price=enriched_row.get('steel_long_fee_price'),
             )
             enriched_rows.append(enriched_row)
         return enriched_rows
@@ -964,90 +990,6 @@ class PurchaseWorkbenchService:
         return result
 
     @classmethod
-    async def _load_detail_candidate_map(cls, db: AsyncSession, detail_ids: list[int]) -> dict[int, list]:
-        candidate_map: dict[int, list] = {}
-        if not hasattr(db, 'execute'):
-            return candidate_map
-        for detail_id in sorted({int(item) for item in detail_ids if item is not None}):
-            candidate_map[detail_id] = await PurchaseRequestSupplierMatchService.list_candidates_by_detail_services(db, detail_id)
-        return candidate_map
-
-    @classmethod
-    def _build_group_candidate_payloads(
-        cls,
-        *,
-        group_id: int,
-        group: dict,
-        detail_candidate_map: dict[int, list],
-        operator_id: int | None,
-    ) -> list[dict]:
-        aggregated: dict[int, dict] = {}
-        request_ids = group.get('request_ids') or []
-        request_id = int(request_ids[0]) if request_ids else 0
-        for detail in group.get('details', []):
-            detail_id = int(detail.get('request_detail_id') or 0)
-            for candidate in detail_candidate_map.get(detail_id, []):
-                partner_id = getattr(candidate, 'partner_id', None)
-                if partner_id is None:
-                    continue
-                key = int(partner_id)
-                current = aggregated.get(key)
-                if not current:
-                    current = {
-                        'request_id': request_id,
-                        'split_group_id': int(group_id),
-                        'group_uid': group.get('group_uid'),
-                        'biz_type': group.get('biz_type'),
-                        'category_name': group.get('category_name'),
-                        'partner_id': key,
-                        'partner_name': getattr(candidate, 'partner_name', None),
-                        'rank_no': getattr(candidate, 'rank_no', None),
-                        'match_score': float(getattr(candidate, 'match_score', 0) or 0),
-                        'price_score': float(getattr(candidate, 'price_score', 0) or 0),
-                        'delivery_score': float(getattr(candidate, 'delivery_score', 0) or 0),
-                        'quality_score': float(getattr(candidate, 'quality_score', 0) or 0),
-                        'cooperation_score': float(getattr(candidate, 'cooperation_score', 0) or 0),
-                        'total_score': float(getattr(candidate, 'total_score', 0) or 0),
-                        'price': None,
-                        'status': 'pending',
-                        'source_type': getattr(candidate, 'source_type', None),
-                        'match_rule_id': None,
-                        'match_reason': getattr(candidate, 'match_reason', None),
-                        'metadata': {'detailIds': [detail_id]},
-                        'created_by': operator_id,
-                        'updated_by': operator_id,
-                    }
-                    aggregated[key] = current
-                    continue
-                current['match_score'] += float(getattr(candidate, 'match_score', 0) or 0)
-                current['price_score'] += float(getattr(candidate, 'price_score', 0) or 0)
-                current['delivery_score'] += float(getattr(candidate, 'delivery_score', 0) or 0)
-                current['quality_score'] += float(getattr(candidate, 'quality_score', 0) or 0)
-                current['cooperation_score'] += float(getattr(candidate, 'cooperation_score', 0) or 0)
-                current['total_score'] += float(getattr(candidate, 'total_score', 0) or 0)
-                current_rank = current.get('rank_no')
-                candidate_rank = getattr(candidate, 'rank_no', None)
-                if candidate_rank is not None:
-                    current['rank_no'] = candidate_rank if current_rank is None else min(int(current_rank), int(candidate_rank))
-                detail_id_list = current.setdefault('metadata', {}).setdefault('detailIds', [])
-                if detail_id not in detail_id_list:
-                    detail_id_list.append(detail_id)
-                if not current.get('match_reason') and getattr(candidate, 'match_reason', None):
-                    current['match_reason'] = getattr(candidate, 'match_reason', None)
-
-        payloads = sorted(
-            aggregated.values(),
-            key=lambda item: (
-                int(item.get('rank_no') or 999999),
-                -float(item.get('total_score') or 0),
-                str(item.get('partner_name') or ''),
-            ),
-        )
-        for index, payload in enumerate(payloads, start=1):
-            payload['rank_no'] = index
-        return payloads
-
-    @classmethod
     async def _persist_group_supplier_candidates(
         cls,
         db: AsyncSession,
@@ -1060,22 +1002,17 @@ class PurchaseWorkbenchService:
             return
         if not hasattr(db, 'execute'):
             return
-        detail_ids = [
-            int(detail.get('request_detail_id'))
-            for group in groups
-            for detail in group.get('details', [])
-            if detail.get('request_detail_id') is not None
-        ]
-        detail_candidate_map = await cls._load_detail_candidate_map(db, detail_ids)
         for group, persisted_group in zip(groups, persisted_groups):
             group_id = int(persisted_group['id']) if isinstance(persisted_group, dict) else int(persisted_group.id)
+            group_for_builder = {**group, 'id': group_id}
             await PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id(db, group_id)
-            for payload in cls._build_group_candidate_payloads(
-                group_id=group_id,
-                group=group,
-                detail_candidate_map=detail_candidate_map,
+            payloads = await PurchaseGroupSupplierCandidateService.build_payloads(
+                db,
+                group=group_for_builder,
+                details=group.get('details', []),
                 operator_id=operator_id,
-            ):
+            )
+            for payload in payloads:
                 await PurchaseRequestSupplierCandidateDao.add_group_candidate(db, payload)
 
     @classmethod

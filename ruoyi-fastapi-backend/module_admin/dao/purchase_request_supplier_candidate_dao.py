@@ -3,79 +3,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.purchase_request_supplier_candidate_do import (
     PurchaseRequestGroupSupplierCandidate,
-    PurchaseRequestSupplierCandidate,
     PurchaseRequestSupplierMatchRule,
 )
 
 
 class PurchaseRequestSupplierCandidateDao:
-    @classmethod
-    async def list_candidates_by_detail_id(cls, db: AsyncSession, request_detail_id: int) -> list[PurchaseRequestSupplierCandidate]:
-        rows = await db.execute(
-            select(PurchaseRequestSupplierCandidate)
-            .where(PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id)
-            .order_by(
-                PurchaseRequestSupplierCandidate.rank_no.asc().nullslast(),
-                PurchaseRequestSupplierCandidate.total_score.desc(),
-                PurchaseRequestSupplierCandidate.id.asc(),
-            )
-        )
-        return list(rows.scalars().all())
-
-    @classmethod
-    async def delete_candidates_by_detail_id(cls, db: AsyncSession, request_detail_id: int) -> None:
-        await db.execute(
-            delete(PurchaseRequestSupplierCandidate).where(
-                PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id
-            )
-        )
-
-    @classmethod
-    async def delete_candidates_by_detail_ids(cls, db: AsyncSession, request_detail_ids: list[int] | set[int]) -> None:
-        normalized_ids = [int(item) for item in request_detail_ids if item is not None]
-        if not normalized_ids:
-            return
-        await db.execute(
-            delete(PurchaseRequestSupplierCandidate).where(
-                PurchaseRequestSupplierCandidate.request_detail_id.in_(normalized_ids)
-            )
-        )
-
-    @classmethod
-    async def add_candidate(cls, db: AsyncSession, payload: dict) -> PurchaseRequestSupplierCandidate:
-        db_obj = PurchaseRequestSupplierCandidate(**payload)
-        db.add(db_obj)
-        await db.flush()
-        return db_obj
-
-    @classmethod
-    async def get_candidate_by_detail_partner(
-        cls, db: AsyncSession, request_detail_id: int, partner_id: int
-    ) -> PurchaseRequestSupplierCandidate | None:
-        row = await db.execute(
-            select(PurchaseRequestSupplierCandidate).where(
-                PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id,
-                PurchaseRequestSupplierCandidate.partner_id == partner_id,
-            )
-        )
-        return row.scalars().first()
-
-    @classmethod
-    async def clear_final_flags_by_detail_id(cls, db: AsyncSession, request_detail_id: int) -> None:
-        await db.execute(
-            update(PurchaseRequestSupplierCandidate)
-            .where(PurchaseRequestSupplierCandidate.request_detail_id == request_detail_id)
-            .values(is_final=0)
-        )
-
-    @classmethod
-    async def update_candidate(cls, db: AsyncSession, candidate_id: int, payload: dict) -> None:
-        await db.execute(
-            update(PurchaseRequestSupplierCandidate)
-            .where(PurchaseRequestSupplierCandidate.id == candidate_id)
-            .values(**payload)
-        )
-
     @classmethod
     async def list_group_candidates_by_split_group_id(
         cls, db: AsyncSession, split_group_id: int

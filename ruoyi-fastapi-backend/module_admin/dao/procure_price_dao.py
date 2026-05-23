@@ -307,7 +307,7 @@ class ProcurePriceDao:
                 ProcureSteelPrice.approval_status == query_object.approval_status if query_object.approval_status else True,
                 ProcureSteelPrice.is_deleted == 0,
             )
-            .order_by(ProcureSteelPrice.id.desc())
+            .order_by(ProcureSteelPrice.material_mark.asc().nullslast(), ProcureSteelPrice.id.desc())
         )
         result = await cls._paginate(db, query, query_object, is_page)
         if is_page:

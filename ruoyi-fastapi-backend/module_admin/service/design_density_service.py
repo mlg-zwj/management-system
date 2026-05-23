@@ -62,7 +62,7 @@ class DesignDensityService:
     @classmethod
     async def add_services(cls, db: AsyncSession, model: DesignDensitySaveModel, user_id: int | None = None) -> MaterialDensity:
         del user_id
-        material_mark = DesignUploadParseService._normalize_text(model.material_mark)
+        material_mark = cls.normalize_material_mark(model.material_mark)
         if not material_mark:
             raise ServiceException("material mark is required")
         await cls._assert_unique_material_mark(db, material_mark)
@@ -84,7 +84,7 @@ class DesignDensityService:
         current = await DesignDensityDao.get_by_id(db, density_id)
         if not current:
             raise ServiceException("density record not found")
-        material_mark = DesignUploadParseService._normalize_text(model.material_mark)
+        material_mark = cls.normalize_material_mark(model.material_mark)
         if not material_mark:
             raise ServiceException("material mark is required")
         await cls._assert_unique_material_mark(db, material_mark, exclude_id=density_id)

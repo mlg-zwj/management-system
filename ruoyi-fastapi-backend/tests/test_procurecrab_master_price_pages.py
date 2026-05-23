@@ -27,6 +27,15 @@ from scripts.import_procurecrab_suppliers import map_supplier
 
 
 class ProcureCrabMasterPricePagesSqlTestCase(unittest.TestCase):
+    def test_detail_supplier_candidate_endpoints_are_removed(self):
+        controller_path = BACKEND_ROOT / 'module_admin' / 'controller' / 'purchase_request_detail_controller.py'
+        content = controller_path.read_text(encoding='utf-8')
+
+        self.assertNotIn('supplier-match', content)
+        self.assertNotIn('supplier-candidate/list', content)
+        self.assertNotIn('supplier-confirm', content)
+        self.assertNotIn('PurchaseRequestSupplierMatchService', content)
+
     def test_migration_creates_master_price_tables_and_menus(self):
         sql_path = BACKEND_ROOT / 'sql' / '2026-05-11_procurecrab_master_price_pages.sql'
         content = sql_path.read_text(encoding='utf-8')
@@ -183,6 +192,7 @@ class ProcureCrabHardwarePricePageTestCase(unittest.TestCase):
         self.assertIn('v-model="form.feePrice"', content)
         self.assertIn('listProcureSupplier', content)
         self.assertIn('listDesignDensity', content)
+        self.assertNotIn('allow-create', content)
 
 
 class ProcureCrabSplitRuleImportTestCase(unittest.TestCase):

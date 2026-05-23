@@ -70,6 +70,30 @@ class DesignDensityServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("material mark already exists", str(context.exception))
 
+    async def test_add_stores_material_mark_uppercase(self):
+        db = FakeDensityDb()
+
+        result = await DesignDensityService.add_services(
+            db,
+            DesignDensitySaveModel(material_mark=" cr12mov ", density=Decimal("7.85")),
+            user_id=1,
+        )
+
+        self.assertEqual(result.material_mark, "CR12MOV")
+        self.assertEqual(db.rows[0].material_mark, "CR12MOV")
+
+    async def test_edit_stores_material_mark_uppercase(self):
+        db = FakeDensityDb(existing=[("P20", 7.8)])
+
+        await DesignDensityService.edit_services(
+            db,
+            1,
+            DesignDensitySaveModel(material_mark=" skh-51 ", density=Decimal("8.25")),
+            user_id=1,
+        )
+
+        self.assertEqual(db.rows[0].material_mark, "SKH-51")
+
 
 if __name__ == "__main__":
     unittest.main()

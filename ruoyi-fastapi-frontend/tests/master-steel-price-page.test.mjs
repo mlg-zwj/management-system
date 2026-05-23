@@ -21,3 +21,6 @@ assert.doesNotMatch(pageSource, /prop="materialMark"><el-input v-model="form\.ma
 assert.doesNotMatch(pageSource, /<el-table-column label="名称" prop="materialName"/, "steel price list should not display material name");
 assert.doesNotMatch(pageSource, /supplierIds:\s*\[\{\s*required/, "steel price page should not require a supplier");
 assert.doesNotMatch(pageSource, /v-model="form\.supplierId"/, "steel price page should not be single-supplier only");
+assert.match(pageSource, /v-model="queryParams\.materialMark"[\s\S]*materialMarkOptions/, "steel price material query field should be a density-backed select");
+assert.doesNotMatch(pageSource, /<el-input v-model="queryParams\.materialMark"/, "steel price material query field should not be a free text input");
+assert.doesNotMatch(pageSource, /allow-create/, "steel price material select should not allow creating new material marks");

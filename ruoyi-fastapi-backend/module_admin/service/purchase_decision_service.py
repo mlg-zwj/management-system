@@ -20,7 +20,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
-from module_admin.service.purchase_request_supplier_match_service import PurchaseRequestSupplierMatchService
+from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
@@ -77,6 +77,38 @@ class PurchaseDecisionService:
             ),
         )
 
+    @staticmethod
+    def _candidate_priority_value(value, default: int = 999999) -> int:
+        if value is None or value == '':
+            return default
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @classmethod
+    def _apply_price_priority_numbers(cls, payloads: list[dict]) -> None:
+        priced_payloads = sorted(
+            [item for item in payloads if item.get('price') is not None],
+            key=lambda item: (
+                float(item.get('price') or 0),
+                cls._candidate_priority_value(item.get('rank_no')),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, item in enumerate(priced_payloads, start=1):
+            item['price_priority_no'] = index
+        for item in payloads:
+            item.setdefault('price_priority_no', None)
+
+    @classmethod
+    def _apply_candidate_total_scores(cls, payloads: list[dict]) -> None:
+        for item in payloads:
+            site_priority = cls._candidate_priority_value(item.get('site_priority_level'), 999)
+            supplier_priority = cls._candidate_priority_value(item.get('supplier_priority_no'), 999)
+            price_priority = cls._candidate_priority_value(item.get('price_priority_no'), 999)
+            item['total_score'] = round(max(0, 1000 - site_priority * 100 - supplier_priority * 10 - price_priority), 4)
+
     @classmethod
     async def _apply_supplier_category_config_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
         material_category = cls._clean_text(cls._get_group_value(group, 'biz_type', None))
@@ -116,11 +148,12 @@ class PurchaseDecisionService:
             normalized_partner_id = int(partner_id)
             if normalized_partner_id not in allowed_supplier_ids:
                 continue
-            item['config_priority_no'] = config_priority_map.get(normalized_partner_id)
+            item['supplier_priority_no'] = config_priority_map.get(normalized_partner_id)
             item['config_rank_order'] = config_order_map.get(normalized_partner_id, 999999)
             item['ranking_reason'] = item.get('ranking_reason') or 'supplier_category_config'
             filtered_payloads.append(item)
 
+        cls._apply_price_priority_numbers(filtered_payloads)
         filtered_payloads = sorted(
             filtered_payloads,
             key=lambda item: (
@@ -136,6 +169,7 @@ class PurchaseDecisionService:
         for index, payload in enumerate(filtered_payloads, start=1):
             payload['rank_no'] = index
             payload.pop('config_rank_order', None)
+        cls._apply_candidate_total_scores(filtered_payloads)
         return filtered_payloads
 
     @classmethod
@@ -267,14 +301,14 @@ class PurchaseDecisionService:
         }
 
     @classmethod
-    async def _resolve_group_pricing(cls, db: AsyncSession, group, details: list) -> dict:
+    async def _resolve_group_pricing(cls, db: AsyncSession, group, details: list, preview_supplier_id: int | None = None) -> dict:
         details = cls._snapshot_group_details(details)
         source_detail_map = await cls._load_group_detail_source_map(db, details)
         normalized_details: list[dict] = []
         steel_price_cache: dict[str, list] = {}
         total_amount = 0.0
         biz_type = cls._get_group_value(group, 'biz_type', None)
-        supplier_id = cls._get_group_value(group, 'supplier_id', None)
+        supplier_id = preview_supplier_id if preview_supplier_id is not None else cls._get_group_value(group, 'supplier_id', None)
 
         for detail in details:
             request_detail_id = int(cls._get_detail_value(detail, 'request_detail_id', 0) or 0)
@@ -292,7 +326,12 @@ class PurchaseDecisionService:
             steel_long_fee_rule_id = cls._get_detail_value(detail, 'steel_long_fee_rule_id', None)
             steel_long_fee_price = cls._get_detail_value(detail, 'steel_long_fee_price', None)
 
-            if unit_price is None and PurchaseWorkbenchService._is_steel_biz_type(biz_type) and material_mark:
+            should_lookup_steel_price = (
+                PurchaseWorkbenchService._is_steel_biz_type(biz_type)
+                and bool(material_mark)
+                and (unit_price is None or supplier_id is not None)
+            )
+            if should_lookup_steel_price:
                 if material_mark not in steel_price_cache:
                     steel_price_cache[material_mark] = await PurchaseWorkbenchService._load_active_steel_price_rows(
                         db,
@@ -305,14 +344,18 @@ class PurchaseDecisionService:
                 )
                 if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
                     steel_base_unit_price = float(matched_price.unit_price)
+                    fee_supplier_id = int(supplier_id) if supplier_id is not None else getattr(matched_price, 'supplier_id', None)
                     matched_fee_rules = await PurchaseWorkbenchService._load_active_steel_long_fee_rules(
                         db,
-                        supplier_id=getattr(matched_price, 'supplier_id', None),
+                        supplier_id=fee_supplier_id,
                         material_mark=material_mark,
                     )
                     selected_fee_rule = PurchaseWorkbenchService._pick_matching_steel_long_fee_rule(
                         matched_fee_rules,
-                        length=cls._to_number(length) if length is not None else None,
+                        length=PurchaseWorkbenchService._resolve_steel_length(
+                            length=length,
+                            specification=specification,
+                        ),
                     )
                     steel_long_fee_rule_id = (
                         int(getattr(selected_fee_rule, 'id')) if selected_fee_rule is not None else None
@@ -320,7 +363,7 @@ class PurchaseDecisionService:
                     steel_long_fee_price = (
                         float(getattr(selected_fee_rule, 'fee_price', 0) or 0) if selected_fee_rule is not None else None
                     )
-                    unit_price = round(steel_base_unit_price + float(steel_long_fee_price or 0), 4)
+                    unit_price = steel_base_unit_price
 
             total_price = PurchaseWorkbenchService._calculate_split_total_price(
                 {
@@ -330,6 +373,24 @@ class PurchaseDecisionService:
                 },
                 unit_price=unit_price,
                 biz_type=biz_type,
+                long_fee_price=steel_long_fee_price,
+            )
+            split_weight = PurchaseWorkbenchService._calculate_remaining_weight(
+                {
+                    'weight': weight,
+                    'quantity': cls._to_number(cls._get_detail_value(source_detail, 'quantity', group_quantity)),
+                    'remaining_quantity': group_quantity,
+                }
+            )
+            steel_base_amount = (
+                round(split_weight * float(steel_base_unit_price), 2)
+                if steel_base_unit_price is not None and PurchaseWorkbenchService._is_steel_biz_type(biz_type)
+                else None
+            )
+            steel_long_fee_amount = (
+                round(group_quantity * float(steel_long_fee_price), 2)
+                if steel_long_fee_price is not None and PurchaseWorkbenchService._is_steel_biz_type(biz_type)
+                else None
             )
             total_amount += total_price
             normalized_details.append(
@@ -342,11 +403,14 @@ class PurchaseDecisionService:
                     'part_name': cls._get_detail_value(detail, 'part_name', None),
                     'group_quantity': group_quantity,
                     'weight': weight or None,
+                    'split_weight': split_weight or None,
                     'unit_price': unit_price,
                     'total_price': total_price,
                     'steel_base_unit_price': steel_base_unit_price,
+                    'steel_base_amount': steel_base_amount,
                     'steel_long_fee_rule_id': steel_long_fee_rule_id,
                     'steel_long_fee_price': steel_long_fee_price,
+                    'steel_long_fee_amount': steel_long_fee_amount,
                 }
             )
 
@@ -407,10 +471,17 @@ class PurchaseDecisionService:
             length = cls._get_detail_value(source_detail, 'length', cls._get_detail_value(detail, 'length', None))
             selected_fee_rule = PurchaseWorkbenchService._pick_matching_steel_long_fee_rule(
                 long_fee_cache.get(fee_cache_key, []),
-                length=cls._to_number(length) if length is not None else None,
+                length=PurchaseWorkbenchService._resolve_steel_length(
+                    length=length,
+                    specification=cls._get_detail_value(
+                        source_detail,
+                        'specification',
+                        cls._get_detail_value(detail, 'specification', None),
+                    ),
+                ),
             )
             long_fee_price = float(getattr(selected_fee_rule, 'fee_price', 0) or 0) if selected_fee_rule is not None else 0.0
-            unit_price = round(float(matched_price.unit_price) + long_fee_price, 4)
+            unit_price = float(matched_price.unit_price)
             group_quantity = cls._to_number(cls._get_detail_value(detail, 'group_quantity', 0))
             weight = cls._to_number(cls._get_detail_value(source_detail, 'weight', cls._get_detail_value(detail, 'weight', 0)))
             detail_total = PurchaseWorkbenchService._calculate_split_total_price(
@@ -421,6 +492,7 @@ class PurchaseDecisionService:
                 },
                 unit_price=unit_price,
                 biz_type=cls._get_group_value(group, 'biz_type', None),
+                long_fee_price=long_fee_price,
             )
             total_amount += detail_total
             has_priced_detail = True
@@ -452,6 +524,7 @@ class PurchaseDecisionService:
             if reference_price is not None:
                 payload['price'] = reference_price
 
+        cls._apply_price_priority_numbers(payloads)
         payloads = sorted(
             payloads,
             key=lambda item: (
@@ -467,6 +540,7 @@ class PurchaseDecisionService:
             payload['rank_no'] = index
             if payload.get('price') is not None:
                 payload['ranking_reason'] = payload.get('ranking_reason') or 'supplier_price'
+        cls._apply_candidate_total_scores(payloads)
         return payloads
 
     @staticmethod
@@ -547,101 +621,30 @@ class PurchaseDecisionService:
         return payloads
 
     @classmethod
-    def _build_group_candidate_payloads(
-        cls,
-        *,
-        group_id: int,
-        group,
-        details: list,
-        detail_candidate_map: dict[int, list],
-    ) -> list[dict]:
-        aggregated: dict[int, dict] = {}
-        group = cls._snapshot_group(group)
-        request_id = int(cls._get_group_value(group, 'request_id'))
-        for detail in details:
-            detail_id = int(cls._get_detail_value(detail, 'request_detail_id'))
-            for candidate in detail_candidate_map.get(detail_id, []):
-                partner_id = getattr(candidate, 'partner_id', None)
-                if partner_id is None:
-                    continue
-                key = int(partner_id)
-                current = aggregated.get(key)
-                if not current:
-                    current = {
-                        'request_id': request_id,
-                        'split_group_id': int(group_id),
-                        'group_uid': cls._get_group_value(group, 'group_uid', None),
-                        'biz_type': cls._get_group_value(group, 'biz_type', None),
-                        'category_name': cls._get_group_value(group, 'category_name', None),
-                        'partner_id': key,
-                        'partner_name': getattr(candidate, 'partner_name', None),
-                        'rank_no': getattr(candidate, 'rank_no', None),
-                        'match_score': float(getattr(candidate, 'match_score', 0) or 0),
-                        'price_score': float(getattr(candidate, 'price_score', 0) or 0),
-                        'delivery_score': float(getattr(candidate, 'delivery_score', 0) or 0),
-                        'quality_score': float(getattr(candidate, 'quality_score', 0) or 0),
-                        'cooperation_score': float(getattr(candidate, 'cooperation_score', 0) or 0),
-                        'total_score': float(getattr(candidate, 'total_score', 0) or 0),
-                        'price': None,
-                        'status': 'pending',
-                        'source_type': getattr(candidate, 'source_type', None),
-                        'match_rule_id': None,
-                        'match_reason': getattr(candidate, 'match_reason', None),
-                        'metadata': {'detailIds': [detail_id]},
-                        'created_by': None,
-                        'updated_by': None,
-                    }
-                    aggregated[key] = current
-                    continue
-                current['match_score'] += float(getattr(candidate, 'match_score', 0) or 0)
-                current['price_score'] += float(getattr(candidate, 'price_score', 0) or 0)
-                current['delivery_score'] += float(getattr(candidate, 'delivery_score', 0) or 0)
-                current['quality_score'] += float(getattr(candidate, 'quality_score', 0) or 0)
-                current['cooperation_score'] += float(getattr(candidate, 'cooperation_score', 0) or 0)
-                current['total_score'] += float(getattr(candidate, 'total_score', 0) or 0)
-                current_rank = current.get('rank_no')
-                candidate_rank = getattr(candidate, 'rank_no', None)
-                if candidate_rank is not None:
-                    current['rank_no'] = candidate_rank if current_rank is None else min(int(current_rank), int(candidate_rank))
-                detail_ids = current.setdefault('metadata', {}).setdefault('detailIds', [])
-                if detail_id not in detail_ids:
-                    detail_ids.append(detail_id)
-                if not current.get('match_reason') and getattr(candidate, 'match_reason', None):
-                    current['match_reason'] = getattr(candidate, 'match_reason', None)
-
-        payloads = sorted(
-            aggregated.values(),
-            key=lambda item: (
-                int(item.get('rank_no') or 999999),
-                -float(item.get('total_score') or 0),
-                str(item.get('partner_name') or ''),
-            ),
-        )
-        for index, payload in enumerate(payloads, start=1):
-            payload['rank_no'] = index
-        return payloads
-
-    @classmethod
     async def _get_or_rebuild_group_candidates(cls, db: AsyncSession, group_id: int, group, details: list | None = None) -> list:
         candidates = await PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id(db, group_id)
         if candidates:
-            return candidates
+            details = cls._snapshot_group_details(
+                details
+                if details is not None
+                else await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+                if hasattr(db, 'execute')
+                else []
+            )
+            payloads = [cls._candidate_row_to_payload(item) for item in candidates]
+            payloads = await cls._apply_receive_site_priority(db, group, payloads)
+            payloads = await cls._apply_supplier_price_priority(db, group, details, payloads)
+            payloads = await cls._apply_supplier_category_config_priority(db, group, payloads)
+            return [cls._candidate_payload_to_object(item) for item in payloads]
 
         details = cls._snapshot_group_details(
             details if details is not None else await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
         )
-        detail_candidate_map: dict[int, list] = {}
-        for detail in details:
-            detail_id = int(cls._get_detail_value(detail, 'request_detail_id'))
-            detail_candidate_map[detail_id] = await PurchaseRequestSupplierMatchService.list_candidates_by_detail_services(
-                db, detail_id
-            )
-
-        payloads = cls._build_group_candidate_payloads(
-            group_id=group_id,
+        payloads = await PurchaseGroupSupplierCandidateService.build_payloads(
+            db,
             group=group,
             details=details,
-            detail_candidate_map=detail_candidate_map,
+            operator_id=None,
         )
         payloads = await cls._apply_receive_site_priority(db, group, payloads)
         payloads = await cls._apply_supplier_price_priority(db, group, details, payloads)
@@ -661,12 +664,98 @@ class PurchaseDecisionService:
         return rebuilt_candidates
 
     @classmethod
+    def _candidate_row_to_payload(cls, candidate) -> dict:
+        metadata = getattr(candidate, 'metadata_json', None) or {}
+        return {
+            'id': getattr(candidate, 'id', None),
+            'request_id': getattr(candidate, 'request_id', None),
+            'split_group_id': getattr(candidate, 'split_group_id', None),
+            'group_uid': getattr(candidate, 'group_uid', None),
+            'biz_type': getattr(candidate, 'biz_type', None),
+            'category_name': getattr(candidate, 'category_name', None),
+            'partner_id': getattr(candidate, 'partner_id', None),
+            'partner_name': getattr(candidate, 'partner_name', None),
+            'rank_no': getattr(candidate, 'rank_no', None),
+            'match_score': float(getattr(candidate, 'match_score', 0) or 0),
+            'price_score': float(getattr(candidate, 'price_score', 0) or 0),
+            'delivery_score': float(getattr(candidate, 'delivery_score', 0) or 0),
+            'quality_score': float(getattr(candidate, 'quality_score', 0) or 0),
+            'cooperation_score': float(getattr(candidate, 'cooperation_score', 0) or 0),
+            'total_score': float(getattr(candidate, 'total_score', 0) or 0),
+            'price': float(getattr(candidate, 'price')) if getattr(candidate, 'price', None) is not None else None,
+            'status': getattr(candidate, 'status', None),
+            'source_type': getattr(candidate, 'source_type', None),
+            'match_rule_id': getattr(candidate, 'match_rule_id', None),
+            'match_reason': getattr(candidate, 'match_reason', None),
+            'site_priority_level': getattr(candidate, 'site_priority_level', None),
+            'site_priority_type': getattr(candidate, 'site_priority_type', None),
+            'ranking_reason': getattr(candidate, 'ranking_reason', None),
+            'supplier_priority_no': metadata.get('supplierPriorityNo') or metadata.get('supplier_priority_no')
+            if isinstance(metadata, dict)
+            else None,
+            'price_priority_no': metadata.get('pricePriorityNo') or metadata.get('price_priority_no')
+            if isinstance(metadata, dict)
+            else None,
+            'metadata': metadata if isinstance(metadata, dict) else {},
+        }
+
+    @staticmethod
+    def _candidate_payload_to_object(payload: dict):
+        metadata = dict(payload.get('metadata') or {})
+        if payload.get('supplier_priority_no') is not None:
+            metadata['supplierPriorityNo'] = payload.get('supplier_priority_no')
+        if payload.get('price_priority_no') is not None:
+            metadata['pricePriorityNo'] = payload.get('price_priority_no')
+        return type('CandidateSnapshot', (), {
+            'metadata_json': metadata,
+            **payload,
+        })()
+
+    @classmethod
     def _sanitize_group_candidate_payload(cls, payload: dict) -> dict:
         cleaned = dict(payload)
-        cleaned.pop('config_priority_no', None)
         cleaned.pop('config_rank_order', None)
         cleaned.pop('geo_rank', None)
+        priority_metadata = dict(cleaned.get('metadata') or cleaned.get('metadata_json') or {})
+        if cleaned.get('supplier_priority_no') is not None:
+            priority_metadata['supplierPriorityNo'] = cleaned.get('supplier_priority_no')
+        if cleaned.get('price_priority_no') is not None:
+            priority_metadata['pricePriorityNo'] = cleaned.get('price_priority_no')
+        if priority_metadata:
+            cleaned['metadata_json'] = priority_metadata
+        cleaned.pop('metadata', None)
+        cleaned.pop('supplier_priority_no', None)
+        cleaned.pop('price_priority_no', None)
         return cleaned
+
+    @classmethod
+    def _label_material_category(cls, value: str | None) -> str | None:
+        return PurchaseGroupSupplierCandidateService._category_label(value)
+
+    @classmethod
+    def _normalize_match_rule_reason_text(cls, reason: str | None, material_category: str | None) -> str | None:
+        text = cls._clean_text(reason)
+        if not text:
+            return None
+        if '分类=' in text or '鍒嗙被=' in text:
+            return text
+
+        parts: list[str] = []
+        if '物料分类匹配' in text or '鐗╂枡鍒嗙被鍖归厤' in text:
+            category_label = cls._label_material_category(material_category)
+            if category_label:
+                parts.append(f'分类={category_label}')
+        if '物料精确匹配' in text or '鐗╂枡绮剧‘鍖归厤' in text:
+            parts.append('物料=精确匹配')
+
+        for marker in ('关键词命中:', '鍏抽敭璇嶅懡涓?'):
+            if marker not in text:
+                continue
+            keyword = cls._clean_text(text.split(marker, 1)[1].split('；', 1)[0].split(';', 1)[0])
+            if keyword:
+                parts.append(f'关键词={keyword}')
+                break
+        return '，'.join(parts) if parts else text
 
     @classmethod
     def _build_group_candidate_models(cls, candidates: list, group) -> list[PurchaseDecisionGroupCandidateModel]:
@@ -674,7 +763,15 @@ class PurchaseDecisionService:
         result: list[PurchaseDecisionGroupCandidateModel] = []
         for item in candidates:
             payload = PurchaseDecisionGroupCandidateModel.model_validate(item).model_dump()
-            payload['match_reason'] = PurchaseRequestSupplierMatchService._normalize_match_rule_reason_text(
+            metadata = getattr(item, 'metadata_json', None) or {}
+            if isinstance(metadata, dict):
+                supplier_priority_no = metadata.get('supplierPriorityNo') or metadata.get('supplier_priority_no')
+                price_priority_no = metadata.get('pricePriorityNo') or metadata.get('price_priority_no')
+                if supplier_priority_no is not None:
+                    payload['supplier_priority_no'] = supplier_priority_no
+                if price_priority_no is not None:
+                    payload['price_priority_no'] = price_priority_no
+            payload['match_reason'] = cls._normalize_match_rule_reason_text(
                 payload.get('match_reason'),
                 category_code,
             )
@@ -770,13 +867,16 @@ class PurchaseDecisionService:
         return result
 
     @classmethod
-    async def get_group_detail_services(cls, db: AsyncSession, group_id: int) -> PurchaseDecisionDetailModel:
+    async def get_group_detail_services(cls, db: AsyncSession, group_id: int, preview_supplier_id: int | None = None) -> PurchaseDecisionDetailModel:
         group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
         group_snapshot = cls._snapshot_group(group)
         details = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
-        pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, details)
+        if preview_supplier_id is None:
+            pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, details)
+        else:
+            pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, details, preview_supplier_id=preview_supplier_id)
         candidates = await cls._get_or_rebuild_group_candidates(db, group_id, group_snapshot, details)
         return PurchaseDecisionDetailModel(
             group_id=int(group_snapshot['id']),
@@ -784,7 +884,9 @@ class PurchaseDecisionService:
             request_id=int(group_snapshot['request_id']),
             request_no=group_snapshot.get('request_no'),
             biz_type=group_snapshot.get('biz_type'),
-            supplier_id=int(group_snapshot['supplier_id']) if group_snapshot.get('supplier_id') is not None else None,
+            supplier_id=int(preview_supplier_id)
+            if preview_supplier_id is not None
+            else int(group_snapshot['supplier_id']) if group_snapshot.get('supplier_id') is not None else None,
             supplier_name=group_snapshot.get('supplier_name'),
             mold_no=group_snapshot.get('mold_no'),
             receive_mode=group_snapshot.get('receive_mode'),

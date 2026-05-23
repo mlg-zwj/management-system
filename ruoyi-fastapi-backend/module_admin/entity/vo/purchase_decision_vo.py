@@ -58,11 +58,14 @@ class PurchaseDecisionDetailItemModel(BaseModel):
     part_name: str | None = Field(default=None, description='Part name')
     group_quantity: float = Field(default=0, description='Grouped quantity')
     weight: float | None = Field(default=None, description='Weight')
+    split_weight: float | None = Field(default=None, description='Grouped total weight')
     unit_price: float | None = Field(default=None, description='Decision-stage unit price')
     total_price: float = Field(default=0, description='Decision-stage total price')
     steel_base_unit_price: float | None = Field(default=None, description='Steel base unit price')
+    steel_base_amount: float | None = Field(default=None, description='Steel base amount')
     steel_long_fee_rule_id: int | None = Field(default=None, description='Steel long fee rule ID')
     steel_long_fee_price: float | None = Field(default=None, description='Steel long fee price')
+    steel_long_fee_amount: float | None = Field(default=None, description='Steel long fee amount')
 
 
 class PurchaseDecisionGroupCandidateModel(BaseModel):
@@ -79,6 +82,8 @@ class PurchaseDecisionGroupCandidateModel(BaseModel):
     cooperation_score: float | None = Field(default=None, description='Cooperation score')
     total_score: float | None = Field(default=None, description='Total score')
     price: float | None = Field(default=None, description='Candidate reference price')
+    supplier_priority_no: int | None = Field(default=None, description='Supplier category config priority')
+    price_priority_no: int | None = Field(default=None, description='Supplier price priority')
     status: str | None = Field(default=None, description='Candidate status')
     source_type: str | None = Field(default=None, description='Source type')
     match_reason: str | None = Field(default=None, description='Match reason')

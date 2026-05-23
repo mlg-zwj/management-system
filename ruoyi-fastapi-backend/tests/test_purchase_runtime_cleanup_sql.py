@@ -19,7 +19,7 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
         self.assertIn('DELETE FROM public.purchase_request_split_group_detail', content)
         self.assertIn('DELETE FROM public.purchase_request_split_group', content)
         self.assertIn('DELETE FROM public.purchase_request_group_supplier_candidate', content)
-        self.assertIn('DELETE FROM public.purchase_request_supplier_candidate', content)
+        self.assertNotIn('DELETE FROM public.purchase_request_supplier_candidate', content)
         self.assertIn('DELETE FROM public.purchase_request_supplier_decision', content)
         self.assertIn('DELETE FROM public.purchase_order_detail', content)
         self.assertIn('DELETE FROM public.purchase_order', content)
@@ -54,6 +54,16 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
         self.assertNotIn('DELETE FROM public.procure_hardware_price', content)
         self.assertNotIn('DELETE FROM public.procure_price_approval', content)
         self.assertNotIn('DELETE FROM public.partner', content)
+
+    def test_group_supplier_candidate_migration_drops_detail_candidate_table(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-23_group_supplier_candidates_only.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        self.assertIn('DROP TABLE IF EXISTS public.purchase_request_supplier_candidate', content)
+        self.assertNotIn(
+            'purchase_request_group_supplier_candidate',
+            content.split('DROP TABLE IF EXISTS public.purchase_request_supplier_candidate')[0],
+        )
 
 
 if __name__ == '__main__':
