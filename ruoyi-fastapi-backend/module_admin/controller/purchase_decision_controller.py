@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Path, Request, Response
+from fastapi import Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.aspect.db_seesion import DBSessionDependency
@@ -54,8 +54,9 @@ async def get_purchase_decision_detail(
     request: Request,
     group_id: Annotated[int, Path(description='Split group ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    supplier_id: Annotated[int | None, Query(alias='supplierId', description='Preview supplier ID')] = None,
 ) -> Response:
-    detail = await PurchaseDecisionService.get_group_detail_services(query_db, group_id)
+    detail = await PurchaseDecisionService.get_group_detail_services(query_db, group_id, preview_supplier_id=supplier_id)
     logger.info('Get purchase decision detail successfully')
     return ResponseUtil.success(data=detail)
 

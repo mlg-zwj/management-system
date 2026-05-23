@@ -129,9 +129,6 @@ UNION ALL
 SELECT 'purchase_request_group_supplier_candidate' AS table_name, COUNT(*) AS delete_count
 FROM public.purchase_request_group_supplier_candidate
 UNION ALL
-SELECT 'purchase_request_supplier_candidate' AS table_name, COUNT(*) AS delete_count
-FROM public.purchase_request_supplier_candidate
-UNION ALL
 SELECT 'purchase_request_supplier_decision' AS table_name, COUNT(*) AS delete_count
 FROM public.purchase_request_supplier_decision
 UNION ALL
@@ -284,10 +281,6 @@ WHERE group_id IN (SELECT id FROM tmp_purchase_split_group_ids)
 
 DELETE FROM public.purchase_request_split_group
 WHERE id IN (SELECT id FROM tmp_purchase_split_group_ids);
-
-DELETE FROM public.purchase_request_supplier_candidate
-WHERE request_id IN (SELECT id FROM tmp_purchase_request_ids)
-   OR request_detail_id IN (SELECT id FROM tmp_purchase_request_detail_ids);
 
 DELETE FROM public.purchase_request_supplier_decision
 WHERE request_id IN (SELECT id FROM tmp_purchase_request_ids)

@@ -33,6 +33,20 @@ class PartnerDao:
         return list(rows.scalars().all())
 
     @classmethod
+    async def list_procure_suppliers_by_category(cls, db: AsyncSession, category_name: str | None) -> list[Partner]:
+        rows = await db.execute(
+            select(Partner)
+            .where(
+                Partner.partner_type == 2,
+                Partner.status == 'active',
+                Partner.is_deleted == 0,
+                Partner.category_name.like(f'%{category_name}%') if category_name else True,
+            )
+            .order_by(Partner.priority.desc().nullslast(), Partner.partner_code.asc(), Partner.id.asc())
+        )
+        return list(rows.scalars().all())
+
+    @classmethod
     async def get_partner_list(
         cls, db: AsyncSession, query_object: PartnerPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

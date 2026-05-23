@@ -2,7 +2,21 @@
   <div class="app-container">
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
       <el-form-item label="材质" prop="materialMark">
-        <el-input v-model="queryParams.materialMark" placeholder="请输入材质" clearable style="width: 160px" @keyup.enter="handleQuery" />
+        <el-select
+          v-model="queryParams.materialMark"
+          filterable
+          clearable
+          placeholder="请选择材质"
+          style="width: 160px"
+          @change="handleQuery"
+        >
+          <el-option
+            v-for="item in materialMarkOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
       </el-form-item>
       <el-form-item label="供应商" prop="supplierName">
         <el-input v-model="queryParams.supplierName" placeholder="请输入供应商" clearable style="width: 200px" @keyup.enter="handleQuery" />
@@ -169,7 +183,7 @@ const supplierOptions = ref([]);
 const queryParams = ref(newQuery());
 const form = ref(newForm());
 const rules = {
-  materialMark: [{ required: true, message: "材质不能为空", trigger: "blur" }],
+  materialMark: [{ required: true, message: "材质不能为空", trigger: "change" }],
   unitPrice: [{ required: true, message: "价格不能为空", trigger: "blur" }],
 };
 

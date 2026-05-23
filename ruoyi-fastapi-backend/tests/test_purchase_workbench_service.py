@@ -86,7 +86,98 @@ class _CaptureExecuteDb:
         return _FakeMappingResult(self.rows)
 
 
+class _FakeScalarResult:
+    def __init__(self, rows=None):
+        self._rows = rows or []
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+class _CaptureScalarExecuteDb:
+    def __init__(self, rows=None):
+        self.rows = rows or []
+        self.statements = []
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        return _FakeScalarResult(self.rows)
+
+
 class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
+        result = PurchaseWorkbenchService._resolve_steel_length(
+            length=None,
+            specification='47L*1050W*81T',
+        )
+
+        self.assertEqual(result, 1050)
+
+    async def test_persist_group_supplier_candidates_uses_group_builder_without_detail_candidates(self):
+        groups = [
+            {
+                "request_ids": [78],
+                "group_uid": "MS-78-98",
+                "biz_type": "steel_plate",
+                "category_name": "mold-base",
+                "details": [{"request_detail_id": 1044}, {"request_detail_id": 1045}],
+            }
+        ]
+        persisted_groups = [{"id": 98}]
+        payloads = [
+            {
+                "request_id": 78,
+                "split_group_id": 98,
+                "group_uid": "MS-78-98",
+                "biz_type": "steel_plate",
+                "category_name": "mold-base",
+                "partner_id": 920208,
+                "partner_name": "Kebo",
+                "rank_no": 1,
+                "match_score": 0,
+                "price_score": 0,
+                "delivery_score": 0,
+                "quality_score": 0,
+                "cooperation_score": 0,
+                "total_score": 0,
+                "price": None,
+                "status": "pending",
+                "source_type": "category_config",
+                "match_rule_id": None,
+                "match_reason": "category_config",
+                "metadata": {"detailIds": [1044, 1045]},
+                "created_by": 1,
+                "updated_by": 1,
+            }
+        ]
+
+        with (
+            patch(
+                "module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads",
+                AsyncMock(return_value=payloads),
+            ) as build_payloads,
+            patch(
+                "module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id",
+                AsyncMock(),
+            ),
+            patch(
+                "module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.add_group_candidate",
+                AsyncMock(),
+            ) as add_group_candidate,
+        ):
+            await PurchaseWorkbenchService._persist_group_supplier_candidates(
+                SimpleNamespace(execute=True),
+                groups=groups,
+                persisted_groups=persisted_groups,
+                operator_id=1,
+            )
+
+        build_payloads.assert_awaited_once()
+        add_group_candidate.assert_awaited_once()
+
     async def test_load_request_detail_rows_selects_material_mark_for_steel_weight_pricing(self):
         db = _CaptureExecuteDb()
 
@@ -95,6 +186,28 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         selected_keys = {column.key for column in db.statement.selected_columns}
         self.assertIn('material_mark', selected_keys)
         self.assertIn('length', selected_keys)
+
+    async def test_load_active_steel_price_rows_matches_material_mark_case_insensitively(self):
+        db = _CaptureScalarExecuteDb()
+
+        await PurchaseWorkbenchService._load_active_steel_price_rows(db, material_mark='Cr12MoV')
+
+        compiled_sql = str(db.statements[0].compile(compile_kwargs={'literal_binds': True}))
+        self.assertIn('upper(procure_steel_price.material_mark) =', compiled_sql.lower())
+        self.assertIn("upper('Cr12MoV')".lower(), compiled_sql.lower())
+
+    async def test_load_active_steel_long_fee_rules_matches_material_mark_case_insensitively(self):
+        db = _CaptureScalarExecuteDb()
+
+        await PurchaseWorkbenchService._load_active_steel_long_fee_rules(
+            db,
+            supplier_id=920208,
+            material_mark='Cr12MoV',
+        )
+
+        compiled_sql = str(db.statements[0].compile(compile_kwargs={'literal_binds': True}))
+        self.assertIn('upper(procure_steel_long_fee_rule.material_mark) =', compiled_sql.lower())
+        self.assertIn("upper('Cr12MoV')".lower(), compiled_sql.lower())
 
     def test_build_workbench_pending_detail_excludes_decision_price_fields(self):
         detail = PurchaseWorkbenchService._build_workbench_pending_detail(
@@ -1021,8 +1134,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 1, 'group_no': 'PG20260511002'}),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             await PurchaseWorkbenchService.confirm_split_workbench_services(
@@ -1076,8 +1189,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             with self.assertRaises(ValueError):
@@ -1126,8 +1239,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             with self.assertRaisesRegex(ValueError, '请先为所有拆单分组选择收货点'):
@@ -1195,8 +1308,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 9, 'group_no': 'PG20260522009'}),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             with self.assertRaisesRegex(ValueError, '请先为所有拆单分组选择收货点'):
@@ -1258,10 +1371,6 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 5, 'group_no': 'PG20260512001'}),
             ),
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierMatchService.list_candidates_by_detail_services',
-                AsyncMock(),
-            ) as list_detail_candidates,
-            patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
                 AsyncMock(),
             ) as delete_group_candidates,
@@ -1282,7 +1391,6 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 operator_name='tester',
             )
 
-        list_detail_candidates.assert_not_awaited()
         delete_group_candidates.assert_not_awaited()
         add_group_candidate.assert_not_awaited()
         persist_group_candidates.assert_not_awaited()
@@ -1339,8 +1447,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=SimpleNamespace(id=1, group_no='PG20260429001')),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             result = await PurchaseWorkbenchService.confirm_split_workbench_services(
@@ -1396,8 +1504,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 1, 'group_no': 'PG20260430001'}),
             ),
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             result = await PurchaseWorkbenchService.confirm_split_workbench_services(
@@ -1447,8 +1555,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 1, 'group_no': 'PG20260511001'}),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             result = await PurchaseWorkbenchService.confirm_split_workbench_services(
@@ -1502,8 +1610,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 3, 'group_no': 'PG20260517003'}),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             await PurchaseWorkbenchService.confirm_split_workbench_services(
@@ -1668,8 +1776,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 4, 'group_no': 'PG20260517004'}),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             await PurchaseWorkbenchService.confirm_split_workbench_services(
@@ -1731,8 +1839,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 2, 'group_no': 'PG20260512002'}),
             ) as create_group,
             patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._load_detail_candidate_map',
-                AsyncMock(return_value={}),
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
             ),
         ):
             await PurchaseWorkbenchService.confirm_split_workbench_services(

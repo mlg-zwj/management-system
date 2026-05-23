@@ -87,8 +87,6 @@
               <div class="summary-list__row"><span>点类型</span><strong>{{ receiveSiteTypeLabel(detail.receiveSiteType) }}</strong></div>
               <div class="summary-list__row"><span>明细数</span><strong>{{ detail.detailCount }}</strong></div>
               <div class="summary-list__row"><span>总数量</span><strong>{{ detail.totalQuantity }}</strong></div>
-              <div class="summary-list__row"><span>测算金额</span><strong>{{ formatMoney(detail.totalAmount) }}</strong></div>
-              <div class="summary-list__row"><span>当前订单</span><strong>{{ detail.orderNo || "-" }}</strong></div>
             </div>
           </section>
 
@@ -96,7 +94,7 @@
             <div class="drawer-section__title">采购决策</div>
             <el-form :model="form" label-width="100px" class="decision-form">
               <el-form-item label="供应商确认">
-                <el-select v-model="form.supplierId" placeholder="请选择候选供应商" style="width: 100%;">
+                <el-select v-model="form.supplierId" placeholder="请选择候选供应商" style="width: 100%;" @change="handleSupplierChange">
                   <el-option
                     v-for="candidate in detail.candidates"
                     :key="candidate.partnerId"
@@ -138,20 +136,18 @@
 <el-table :data="detail.candidates" border size="small">
               <el-table-column prop="rankNo" label="排序" width="80" />
               <el-table-column prop="partnerName" label="供应商" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="sitePriorityLevel" label="点优先" width="90" />
-              <el-table-column prop="price" label="参考价" width="110" align="right">
-                <template #default="{ row }">{{ formatMoney(row.price) }}</template>
+              <el-table-column label="收货优先" width="100">
+                <template #default="{ row }">{{ priorityDisplay(row.sitePriorityLevel) }}</template>
               </el-table-column>
-              <el-table-column label="排序原因" width="130">
-                <template #default="{ row }">{{ rankingReasonLabel(row.rankingReason) }}</template>
+              <el-table-column label="供应商优先" width="120">
+                <template #default="{ row }">{{ priorityDisplay(row.supplierPriorityNo) }}</template>
+              </el-table-column>
+              <el-table-column label="价格优先" width="100">
+                <template #default="{ row }">{{ formatMoney(row.price) }}</template>
               </el-table-column>
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
-              <el-table-column label="状态" width="120">
-                <template #default="{ row }">{{ candidateStatusLabel(row.status) }}</template>
-              </el-table-column>
-              <el-table-column prop="matchReason" label="匹配原因" min-width="220" show-overflow-tooltip />
             </el-table>
             <el-empty v-if="!detail.candidates.length" description="暂无组级候选供应商" :image-size="72" />
           </section>
@@ -163,12 +159,14 @@
                 <div class="detail-card__title">{{ item.materialName || "-" }}</div>
                 <div class="detail-card__meta">{{ item.materialNo || "-" }} / {{ item.specification || "-" }}</div>
                 <div class="detail-card__meta">零件：{{ item.partName || "-" }}</div>
-                <div class="detail-card__meta">材质：{{ item.materialMark || "-" }} / 重量：{{ formatNumber(item.weight) }}</div>
+                <div class="detail-card__meta">材质：{{ item.materialMark || "-" }} / 分组总重：{{ formatNumber(item.splitWeight) }}</div>
                 <div class="detail-card__meta">分组数量：{{ item.groupQuantity }}</div>
-                <div v-if="hasSteelPriceBreakdown(item)" class="detail-card__meta">
-                  基础价：{{ formatMoney(item.steelBaseUnitPrice) }} / 长条费：{{ formatMoney(item.steelLongFeePrice) }}
+                <div class="detail-card__meta">
+                  单价：{{ formatMoney(item.unitPrice) }} /
+                  基础价：{{ formatMoney(item.steelBaseAmount) }} /
+                  长条费：{{ formatMoney(item.steelLongFeeAmount) }} /
+                  总价：{{ formatMoney(item.totalPrice) }}
                 </div>
-                <div class="detail-card__meta">单价：{{ formatMoney(item.unitPrice) }} / 金额：{{ formatMoney(item.totalPrice) }}</div>
               </div>
             </div>
           </section>
@@ -278,6 +276,8 @@ function normalizeDetail(source = {}) {
       partnerName: item.partnerName ?? item.partner_name ?? "",
       rankNo: item.rankNo ?? item.rank_no,
       sitePriorityLevel: item.sitePriorityLevel ?? item.site_priority_level,
+      supplierPriorityNo: item.supplierPriorityNo ?? item.supplier_priority_no,
+      pricePriorityNo: item.pricePriorityNo ?? item.price_priority_no,
       sitePriorityType: item.sitePriorityType ?? item.site_priority_type ?? "",
       rankingReason: item.rankingReason ?? item.ranking_reason ?? "",
       price: item.price ?? null,
@@ -294,11 +294,14 @@ function normalizeDetail(source = {}) {
       partName: item.partName ?? item.part_name ?? "",
       groupQuantity: Number(item.groupQuantity ?? item.group_quantity ?? 0),
       weight: item.weight ?? null,
+      splitWeight: item.splitWeight ?? item.split_weight ?? item.weight ?? null,
       unitPrice: item.unitPrice ?? item.unit_price,
       totalPrice: Number(item.totalPrice ?? item.total_price ?? 0),
       steelBaseUnitPrice: item.steelBaseUnitPrice ?? item.steel_base_unit_price,
+      steelBaseAmount: item.steelBaseAmount ?? item.steel_base_amount ?? null,
       steelLongFeeRuleId: item.steelLongFeeRuleId ?? item.steel_long_fee_rule_id,
       steelLongFeePrice: item.steelLongFeePrice ?? item.steel_long_fee_price,
+      steelLongFeeAmount: item.steelLongFeeAmount ?? item.steel_long_fee_amount ?? null,
     })),
   };
 }
@@ -369,6 +372,13 @@ function candidateStatusLabel(status) {
   return status || "-";
 }
 
+function priorityDisplay(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  return String(value);
+}
+
 function formatMoney(value) {
   if (value === undefined || value === null || value === "") {
     return "-";
@@ -391,12 +401,6 @@ function formatNumber(value) {
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
 }
 
-function hasSteelPriceBreakdown(item = {}) {
-  return item.steelBaseUnitPrice !== undefined
-    || item.steelLongFeePrice !== undefined
-    || item.steelLongFeeRuleId !== undefined;
-}
-
 function isSteelPricingGroup(row = {}) {
   return ["steel", "steel_plate"].includes(String(row.bizType || row.biz_type || "").trim());
 }
@@ -410,6 +414,16 @@ function createDecisionFormDefaults(detail = {}) {
     suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
     finalConfirmedPrice: detail.finalConfirmedPrice ?? defaultDecisionPrice,
     pricingRemark: detail.pricingRemark || "",
+  };
+}
+
+function preserveDecisionFormSelection(nextDetail, previousForm = form.value) {
+  const defaultDecisionPrice = isSteelPricingGroup(nextDetail) && nextDetail.totalAmount > 0 ? nextDetail.totalAmount : undefined;
+  return {
+    ...previousForm,
+    supplierId: nextDetail.supplierId ?? previousForm.supplierId,
+    suggestedPrice: nextDetail.suggestedPrice ?? defaultDecisionPrice,
+    finalConfirmedPrice: nextDetail.finalConfirmedPrice ?? defaultDecisionPrice,
   };
 }
 
@@ -441,11 +455,40 @@ async function openDecisionDrawer(row) {
   drawerLoading.value = true;
   try {
     const response = await getPurchaseDecisionDetail(row.groupId);
-    detail.value = normalizeDetail(response.data || response || {});
-    form.value = createDecisionFormDefaults(detail.value);
+    const initialDetail = normalizeDetail(response.data || response || {});
+    const defaultForm = createDecisionFormDefaults(initialDetail);
+    detail.value = initialDetail;
+    form.value = defaultForm;
+    if (defaultForm.supplierId) {
+      await refreshDecisionDetailPricing(defaultForm.supplierId, defaultForm);
+    }
   } catch (error) {
     drawerOpen.value = false;
     ElMessage.error(error?.message || "加载采购决策详情失败");
+  } finally {
+    drawerLoading.value = false;
+  }
+}
+
+async function refreshDecisionDetailPricing(supplierId, previousForm = form.value) {
+  if (!detail.value || !supplierId) {
+    return;
+  }
+  const response = await getPurchaseDecisionDetail(detail.value.groupId, { supplierId });
+  const nextDetail = normalizeDetail(response.data || response || {});
+  detail.value = nextDetail;
+  form.value = preserveDecisionFormSelection(nextDetail, { ...previousForm, supplierId });
+}
+
+async function handleSupplierChange(supplierId) {
+  if (!detail.value || !supplierId) {
+    return;
+  }
+  drawerLoading.value = true;
+  try {
+    await refreshDecisionDetailPricing(supplierId, form.value);
+  } catch (error) {
+    ElMessage.error(error?.message || "重新计算供应商价格失败");
   } finally {
     drawerLoading.value = false;
   }

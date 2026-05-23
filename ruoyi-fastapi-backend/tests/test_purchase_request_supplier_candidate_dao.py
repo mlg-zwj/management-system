@@ -53,27 +53,17 @@ class _FakeDb:
 
 
 class PurchaseRequestSupplierCandidateDaoTestCase(unittest.IsolatedAsyncioTestCase):
-    async def test_list_candidates_by_detail_id_reads_directly(self):
-        db = _FakeDb([])
+    def test_detail_candidate_dao_methods_are_removed(self):
+        dao_path = BACKEND_ROOT / 'module_admin' / 'dao' / 'purchase_request_supplier_candidate_dao.py'
+        content = dao_path.read_text(encoding='utf-8')
 
-        result = await PurchaseRequestSupplierCandidateDao.list_candidates_by_detail_id(db, 11)
-
-        self.assertEqual(result, [])
-
-    async def test_add_candidate_flushes_without_schema_side_effects(self):
-        db = _FakeDb()
-
-        await PurchaseRequestSupplierCandidateDao.add_candidate(
-            db,
-            {
-                'request_detail_id': 11,
-                'partner_id': 9,
-                'partner_name': '渚涘簲鍟咥',
-            },
-        )
-
-        self.assertEqual(len(db.added), 1)
-        db.flush.assert_awaited_once()
+        self.assertNotIn('PurchaseRequestSupplierCandidate,', content)
+        self.assertNotIn('select(PurchaseRequestSupplierCandidate)', content)
+        self.assertNotIn('list_candidates_by_detail_id', content)
+        self.assertNotIn('delete_candidates_by_detail_id', content)
+        self.assertNotIn('add_candidate', content)
+        self.assertIn('list_group_candidates_by_split_group_id', content)
+        self.assertIn('add_group_candidate', content)
 
     async def test_list_group_candidates_by_split_group_id_reads_group_level_pool(self):
         row = PurchaseRequestGroupSupplierCandidate(

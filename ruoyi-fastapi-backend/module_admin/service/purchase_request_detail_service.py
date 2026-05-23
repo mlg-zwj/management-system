@@ -5,7 +5,6 @@ from common.vo import PageModel
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
-from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
 from module_admin.dao.purchase_request_supplier_decision_dao import PurchaseRequestSupplierDecisionDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
@@ -252,7 +251,6 @@ class PurchaseRequestDetailService:
         normalized_ids = [int(item) for item in purchase_request_detail_ids if item is not None]
         if not normalized_ids:
             return
-        await PurchaseRequestSupplierCandidateDao.delete_candidates_by_detail_ids(db, normalized_ids)
         await PurchaseRequestSupplierDecisionDao.delete_by_detail_ids(db, normalized_ids)
 
     @classmethod

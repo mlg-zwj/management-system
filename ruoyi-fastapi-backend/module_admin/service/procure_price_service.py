@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from exceptions.exception import ServiceException
+from module_admin.dao.design_density_dao import DesignDensityDao
 from module_admin.dao.procure_price_dao import ProcurePriceDao, ProcurePriceQueryDao
 from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcureSteelLongFeeRule, ProcureSteelPrice
 from module_admin.entity.vo.procure_price_vo import (
@@ -27,6 +28,7 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcureSupplierModel,
     ProcureSupplierQueryModel,
 )
+from module_admin.service.design_density_service import DesignDensityService
 
 
 class ProcurePriceAnalysisService:
@@ -184,6 +186,17 @@ class ProcurePriceService:
         return supplier.partner_code, supplier.partner_name
 
     @classmethod
+    async def _assert_material_mark_in_density_master(cls, db: AsyncSession, material_mark: str) -> None:
+        if not hasattr(db, 'execute') and not hasattr(db, 'rows'):
+            return
+        normalized = DesignDensityService.normalize_material_mark(material_mark)
+        rows = await DesignDensityDao.get_all(db)
+        for row in rows:
+            if DesignDensityService.normalize_material_mark(getattr(row, 'material_mark', None)) == normalized:
+                return
+        raise ServiceException(message='material mark is not maintained in density master')
+
+    @classmethod
     async def _assert_unique_steel_price(cls, db: AsyncSession, model: ProcureSteelPriceModel, *, exclude_id: int | None = None) -> None:
         rows = await ProcurePriceDao.find_active_steel_price_by_material_and_price(
             db,
@@ -229,6 +242,10 @@ class ProcurePriceService:
 
     @classmethod
     async def _prepare_steel(cls, db: AsyncSession, model: ProcureSteelPriceModel) -> None:
+        if not str(model.material_mark or '').strip():
+            raise ServiceException(message='material mark is required')
+        model.material_mark = DesignDensityService.normalize_material_mark(model.material_mark)
+        await cls._assert_material_mark_in_density_master(db, model.material_mark)
         supplier_ids = cls._normalize_supplier_ids(model)
         if supplier_ids:
             model.supplier_ids = supplier_ids
@@ -255,7 +272,8 @@ class ProcurePriceService:
             supplier_code, supplier_name = await cls._supplier_snapshot(db, model.supplier_id)
             model.supplier_code = model.supplier_code or supplier_code
             model.supplier_name = model.supplier_name or supplier_name
-        model.material_mark = str(model.material_mark or '').strip()
+        model.material_mark = DesignDensityService.normalize_material_mark(model.material_mark)
+        await cls._assert_material_mark_in_density_master(db, model.material_mark)
         model.effective_status = model.effective_status or 'active'
         model.approval_status = model.approval_status or 'approved'
         model.unit = model.unit or 'piece'

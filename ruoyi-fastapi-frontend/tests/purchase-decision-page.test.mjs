@@ -15,7 +15,12 @@ assert.match(pageSource, /openDecisionDrawer\(matched\)/, "purchase decision pag
 assert.match(pageSource, /router\.replace/, "purchase decision page should clear deep-link query after auto-open");
 assert.match(pageSource, /delete nextQuery\.groupId/, "purchase decision page should remove groupId after auto-open");
 assert.match(pageSource, /v-model="form\.supplierId"/, "purchase decision page should allow confirming supplier");
+assert.match(pageSource, /@change="handleSupplierChange"/, "purchase decision page should reload pricing when supplier changes");
 assert.match(pageSource, /candidate\.partnerId/, "purchase decision page should use group candidate suppliers as options");
+assert.match(pageSource, /const defaultForm = createDecisionFormDefaults\(initialDetail\)/, "purchase decision page should derive the default supplier before pricing preview");
+assert.match(pageSource, /await refreshDecisionDetailPricing\(defaultForm\.supplierId,\s*defaultForm\)/, "purchase decision page should reprice initial detail with the default supplier");
+assert.match(pageSource, /getPurchaseDecisionDetail\(detail\.value\.groupId,\s*\{ supplierId \}\)/, "purchase decision page should reload detail pricing with the newly selected supplier");
+assert.match(pageSource, /preserveDecisionFormSelection/, "purchase decision page should preserve decision inputs while replacing repriced details");
 assert.match(pageSource, /请先补齐供应商/, "purchase decision page should require supplier before confirming");
 assert.match(pageSource, /decisionActionText/, "purchase decision page should use dynamic action text");
 assert.match(pageSource, /isDecisionConfirmed\(row\.groupStatus\) \?/, "confirmed decision rows should be view-only actions");
@@ -28,9 +33,38 @@ assert.match(pageSource, /<el-input-number v-model="form\.suggestedPrice"[^>]*di
 assert.match(pageSource, /suggestedPrice: detail\.suggestedPrice \?\? defaultDecisionPrice/, "steel decision form should default suggested price from split total amount");
 assert.match(pageSource, /finalConfirmedPrice: detail\.finalConfirmedPrice \?\? defaultDecisionPrice/, "steel decision form should default final price from split total amount");
 assert.match(pageSource, /steelBaseUnitPrice/, "purchase decision page should map steel base unit price");
+assert.match(pageSource, /steelBaseAmount/, "purchase decision page should map steel base amount");
 assert.match(pageSource, /steelLongFeePrice/, "purchase decision page should map steel long fee price");
+assert.match(pageSource, /steelLongFeeAmount/, "purchase decision page should map steel long fee amount");
 assert.match(pageSource, /steelLongFeeRuleId/, "purchase decision page should map steel long fee rule id");
+assert.match(pageSource, /supplierPriorityNo/, "candidate table should map supplier category priority");
+assert.match(pageSource, /pricePriorityNo/, "candidate table should map supplier price priority");
+assert.match(pageSource, /label="供应商优先"/, "candidate table should show supplier category priority");
+assert.match(pageSource, /label="价格优先"/, "candidate table should show supplier price priority");
+assert.doesNotMatch(pageSource, /label="参考价"/, "candidate table should not show raw reference price column");
+assert.doesNotMatch(pageSource, /label="排序原因"/, "candidate table should not show ranking reason column");
+assert.doesNotMatch(pageSource, /label="匹配原因"/, "candidate table should not show match reason column");
 assert.match(pageSource, /基础价/, "purchase decision page should display steel base unit price");
 assert.match(pageSource, /长条费/, "purchase decision page should display steel long fee price");
+assert.match(
+  pageSource,
+  /detail-card__meta[\s\S]*formatMoney\(item\.unitPrice\)[\s\S]*formatMoney\(item\.steelBaseAmount\)[\s\S]*formatMoney\(item\.steelLongFeeAmount\)[\s\S]*formatMoney\(item\.totalPrice\)/,
+  "purchase decision detail should display unit price, base price, long fee, and total price together",
+);
+assert.match(pageSource, /分组总重/, "purchase decision detail should label weight as grouped total weight");
+assert.match(
+  pageSource,
+  /formatMoney\(item\.steelBaseAmount\)[\s\S]*formatMoney\(item\.steelLongFeeAmount\)/,
+  "purchase decision detail should display base amount and long fee amount",
+);
+assert.doesNotMatch(
+  pageSource,
+  /金额：\{\{ formatMoney\(item\.totalPrice\) \}\}/,
+  "purchase decision detail should label total price as total price instead of amount",
+);
+assert.doesNotMatch(pageSource, /<span>测算金额<\/span><strong>\{\{ formatMoney\(detail\.totalAmount\) \}\}<\/strong>/, "purchase decision summary should not show measured amount");
+assert.doesNotMatch(pageSource, /<span>当前订单<\/span><strong>\{\{ detail\.orderNo \|\| "-" \}\}<\/strong>/, "purchase decision summary should not show current order");
 assert.doesNotMatch(pageSource, /groupStatus !== 'decision_confirmed'/, "purchase decision page should not hardcode decision_confirmed checks");
+assert.match(pageSource, /formatMoney\(row\.price\)/, "candidate price priority column should display candidate price");
+assert.doesNotMatch(pageSource, /priorityDisplay\(row\.pricePriorityNo\)/, "candidate price priority column should not display price rank numbers");
 assert.doesNotMatch(pageSource, /沿用拆单组供应商/, "purchase decision page should not say supplier is inherited only");

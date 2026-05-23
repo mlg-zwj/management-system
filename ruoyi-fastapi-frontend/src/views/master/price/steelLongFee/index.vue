@@ -57,7 +57,7 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="材质" prop="materialMark">
-              <el-select v-model="form.materialMark" placeholder="请选择材质" filterable allow-create default-first-option style="width: 100%">
+              <el-select v-model="form.materialMark" placeholder="请选择材质" filterable clearable style="width: 100%">
                 <el-option v-for="item in materialMarkOptions" :key="item" :label="item" :value="item" />
               </el-select>
             </el-form-item>

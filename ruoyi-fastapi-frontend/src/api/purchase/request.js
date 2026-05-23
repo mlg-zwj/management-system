@@ -91,38 +91,9 @@ export function cancelPurchaseRequest(id) {
   })
 }
 
-export function matchPurchaseRequestSuppliers(id) {
-  return request({
-    url: '/purchase/request/' + id + '/supplier-match',
-    method: 'post'
-  })
-}
-
-export function matchPurchaseRequestDetailSuppliers(id) {
-  return request({
-    url: '/purchase/request/detail/' + id + '/supplier-match',
-    method: 'post'
-  })
-}
-
-export function listPurchaseRequestDetailSupplierCandidates(id) {
-  return request({
-    url: '/purchase/request/detail/' + id + '/supplier-candidate/list',
-    method: 'get'
-  })
-}
-
 export function listPurchaseRequestDetailSupplierDecisions(id) {
   return request({
     url: '/purchase/request/detail/' + id + '/supplier-decision/list',
     method: 'get'
-  })
-}
-
-export function confirmPurchaseRequestDetailSupplier(id, data) {
-  return request({
-    url: '/purchase/request/detail/' + id + '/supplier-confirm',
-    method: 'post',
-    data
   })
 }
