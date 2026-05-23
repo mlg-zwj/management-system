@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from io import BytesIO
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -66,6 +67,7 @@ from module_admin.entity.vo.work_order_vo import GenerateWorkOrderModel, WorkOrd
 from exceptions.exception import ServiceException
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.service.work_order_service import WorkOrderService
+from openpyxl import load_workbook
 
 
 class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
@@ -122,6 +124,86 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result['allowed'])
         self.assertEqual(result['reason'], '已归档工单不允许删除')
+
+    def test_export_production_traveler_writes_part_dispatcher_and_priority(self):
+        file_bytes, _ = WorkOrderService._export_production_traveler_excel(
+            {
+                'workOrder': {
+                    'orderNo': 'WO202605230001',
+                    'projectNo': 'M250238',
+                    'moldNo': 'M250238-P4',
+                    'partNo': 'B2-04',
+                    'partName': '下垫脚',
+                    'planQuantity': 1,
+                    'processName': '下垫脚工艺路线',
+                    'priority': 5,
+                },
+                'operationRows': [
+                    {
+                        'index': 1,
+                        'operationNo': 'OP10',
+                        'operationName': '大水磨',
+                        'workContent': 'CNC开粗(侧壁0.8mm 底面0.5mm)',
+                        'planHours': 2,
+                    }
+                ],
+                'scheduleRecordRows': [
+                    {
+                        'operationNo': 'OP10',
+                        'actualQuantity': Decimal('1.0000000000'),
+                        'qualifiedQuantity': Decimal('1.0000000000'),
+                        'reworkQuantity': Decimal('0E-10'),
+                    }
+                ],
+                'materialRows': [
+                    {
+                        'index': 1,
+                        'materialNo': 'GL000069',
+                        'materialName': '45#',
+                        'specification': '下垫脚 (B2-04)',
+                        'requiredQuantity': 1,
+                        'issuedQuantity': 0,
+                        'status': '已预占',
+                    }
+                ],
+                'scheduleInfo': {'workerName': '陈琴'},
+                'templateInfo': {'generatedAt': datetime(2026, 5, 23, 8, 7, 38), 'generatedBy': '导出人'},
+                'qrCode': {},
+                'qrCodeImageDataUrl': 'data:image/png;base64,not-a-valid-image',
+            }
+        )
+
+        worksheet = load_workbook(BytesIO(file_bytes)).active
+
+        self.assertEqual(worksheet['A1'].font.sz, 18)
+        self.assertEqual(worksheet['E1'].font.sz, 18)
+        self.assertEqual(worksheet['Q2'].value, '零件名称')
+        self.assertEqual(worksheet['R2'].value, '下垫脚')
+        self.assertEqual(worksheet.column_dimensions['Q'].width, 15.0)
+        self.assertEqual(worksheet.column_dimensions['S'].width, 12.8)
+        self.assertEqual(worksheet.column_dimensions['T'].width, 15.0)
+        self.assertEqual(worksheet['Q3'].value, '派工人')
+        self.assertEqual(worksheet['R3'].value, '陈琴')
+        self.assertEqual(worksheet['M3'].value, '毛坯规格')
+        self.assertEqual(worksheet['O3'].value, '下垫脚 (B2-04)')
+        self.assertEqual(worksheet['M4'].value, '优先级')
+        self.assertEqual(worksheet['O4'].value, '5')
+        self.assertIsNone(worksheet['Q4'].value)
+        self.assertIn('CNC开粗(侧壁0.8mm 底面0.5mm)', worksheet['C6'].value)
+        self.assertEqual(worksheet['A9'].value, '1')
+        self.assertIsNone(worksheet['A10'].value)
+        self.assertEqual(worksheet['M12'].value, '计划数')
+        self.assertIn(worksheet['E13'].value, (None, ''))
+        self.assertEqual(worksheet['M13'].value, '1')
+        self.assertEqual(worksheet['N13'].value, '1')
+        self.assertEqual(worksheet['O13'].value, '1')
+        self.assertEqual(worksheet['P13'].value, '0')
+        self.assertIn(worksheet['S13'].value, (None, ''))
+        self.assertEqual(worksheet['A14'].value, '三、质量确认 / 异常处理')
+        self.assertIn('☐ 合格', worksheet['C15'].value)
+        self.assertEqual(worksheet['C15'].font.sz, 12)
+        self.assertEqual(worksheet['A15'].font.sz, 10)
+        self.assertEqual(worksheet['R16'].value, '检验员：               日期：')
 
     def test_resolve_execution_current_node_prefers_quality_and_archive_states(self):
         quality_order = SimpleNamespace(status=5, abnormal_status=0, reschedule_request_status=0)

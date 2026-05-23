@@ -102,7 +102,4 @@ CREATE INDEX IF NOT EXISTS idx_outsource_batch_mold_scope ON outsource_batch (mo
 CREATE INDEX IF NOT EXISTS idx_outsource_batch_status ON outsource_batch (status);
 CREATE INDEX IF NOT EXISTS idx_outsource_batch_item_batch ON outsource_batch_item (batch_id);
 CREATE INDEX IF NOT EXISTS idx_outsource_batch_item_order ON outsource_batch_item (outsource_order_id);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uk_outsource_batch_item_active_order
-ON outsource_batch_item (batch_id, outsource_order_id)
-WHERE COALESCE(is_deleted, 0) = 0;
+DROP INDEX IF EXISTS uk_outsource_batch_item_active_order;
