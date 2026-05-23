@@ -216,12 +216,12 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="electronicOrderOpen" width="76vw" append-to-body class="electronic-order-dialog" @closed="handleElectronicOrderClosed">
+    <el-dialog v-model="electronicOrderOpen" width="90vw" append-to-body class="electronic-order-dialog" @closed="handleElectronicOrderClosed">
       <template #header>
         <div class="electronic-order-header">
           <div>
-            <div class="electronic-order-title">电子工单预览</div>
-            <div class="electronic-order-subtitle">用于导出前确认工单信息，现场操作请通过二维码工作台处理。</div>
+            <div class="electronic-order-title">工单预览/导出</div>
+            <div class="electronic-order-subtitle">默认预览生产流转单，系统档案版后续接入。</div>
           </div>
           <div class="electronic-order-header-actions">
             <el-button icon="Link" :disabled="!electronicOrderForm.qrCode.url" @click="openElectronicOrderScanPage">跳转页面</el-button>
@@ -240,122 +240,251 @@
         </div>
       </template>
       <div v-loading="electronicOrderLoading" class="electronic-order-body">
-        <el-form :model="electronicOrderForm" label-width="92px" class="electronic-order-form">
-          <div class="electronic-order-sheet">
-            <div class="electronic-order-top">
-              <div class="electronic-order-section">
-                <div class="electronic-order-section-title">工单信息</div>
-                <div class="electronic-order-info-table">
-                  <div class="electronic-order-info-label">工单号</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.orderNo) }}</div>
-                  <div class="electronic-order-info-label">项目号</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.projectNo) }}</div>
-                  <div class="electronic-order-info-label">派工日期</div>
-                  <div class="electronic-order-info-value">{{ formatDateTime(electronicOrderForm.templateInfo.generatedAt) }}</div>
-                  <div class="electronic-order-info-label">模具号</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.moldNo) }}</div>
-                  <div class="electronic-order-info-label">模具名称</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.moldName) }}</div>
-                  <div class="electronic-order-info-label">排产单号</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.scheduleNo) }}</div>
-                  <div class="electronic-order-info-label">零件号</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.partNo) }}</div>
-                  <div class="electronic-order-info-label">零件名称</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.partName) }}</div>
-                  <div class="electronic-order-info-label">计划数量</div>
-                  <div class="electronic-order-info-value">{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planQuantity) || '--' }}</div>
-                  <div class="electronic-order-info-label">工艺路线</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.processName) }}</div>
-                  <div class="electronic-order-info-label">计划工时</div>
-                  <div class="electronic-order-info-value">{{ formatElectronicOrderHours(electronicOrderForm.workOrder.planHours) }}</div>
-                  <div class="electronic-order-info-label">预留工时</div>
-                  <div class="electronic-order-info-value">{{ formatElectronicOrderHours(electronicOrderForm.workOrder.reserveHours) }}</div>
-                  <div class="electronic-order-info-label">执行状态</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.statusLabel) }}</div>
-                  <div class="electronic-order-info-label">排产状态</div>
-                  <div class="electronic-order-info-value">{{ formatDisplayValue(electronicOrderForm.workOrder.scheduleStatusLabel) }}</div>
-                  <div class="electronic-order-info-label">要求完成</div>
-                  <div class="electronic-order-info-value">{{ formatDateTime(electronicOrderForm.workOrder.requiredEndTime) }}</div>
+        <el-tabs v-model="electronicOrderPreviewTab" class="electronic-order-preview-tabs">
+          <el-tab-pane label="生产流转单" name="traveler">
+            <div class="traveler-preview">
+              <table class="traveler-preview-table">
+                <colgroup>
+                  <col v-for="index in 23" :key="`traveler-col-${index}`" class="traveler-even-col" />
+                </colgroup>
+                <tbody>
+                  <tr class="traveler-title-row">
+                    <td colspan="4" class="traveler-brand">RUILIJIE Metal</td>
+                    <td colspan="16" class="traveler-title">生产流转单 - {{ travelerPreviewTitleSuffix }}</td>
+                    <td colspan="3" rowspan="6" class="traveler-qr-cell">
+                      <div class="traveler-qr-box">
+                        <img v-if="electronicOrderQrDataUrl" :src="electronicOrderQrDataUrl" alt="工单二维码" />
+                        <span v-else>二维码</span>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colspan="2" class="traveler-label">工单号</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.orderNo) }}</td>
+                    <td colspan="2" class="traveler-label">项目号</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.projectNo) }}</td>
+                    <td colspan="2" class="traveler-label">模具号</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.moldNo) }}</td>
+                    <td colspan="2" class="traveler-label">零件号</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.partNo) }}</td>
+                    <td colspan="2" class="traveler-label">零件名称</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.partName) }}</td>
+                  </tr>
+                  <tr>
+                    <td colspan="2" class="traveler-label">图纸版本</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.drawingVersion) }}</td>
+                    <td colspan="2" class="traveler-label">材料</td>
+                    <td colspan="2">{{ travelerPrimaryMaterialName }}</td>
+                    <td colspan="2" class="traveler-label">数量</td>
+                    <td colspan="2">{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planQuantity) || '--' }}</td>
+                    <td colspan="2" class="traveler-label">毛坯规格</td>
+                    <td colspan="2">{{ travelerPrimaryMaterialSpec }}</td>
+                    <td colspan="2" class="traveler-label">派工人</td>
+                    <td colspan="2">{{ travelerDispatcherName }}</td>
+                  </tr>
+                  <tr>
+                    <td colspan="2" class="traveler-label">派工日期</td>
+                    <td colspan="2">{{ formatDateTime(electronicOrderForm.templateInfo.generatedAt) }}</td>
+                    <td colspan="2" class="traveler-label">要求完成</td>
+                    <td colspan="2">{{ formatDateTime(electronicOrderForm.workOrder.requiredEndTime) }}</td>
+                    <td colspan="2" class="traveler-label">加工基准</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.processBenchmark) }}</td>
+                    <td colspan="2" class="traveler-label">优先级</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.priority) }}</td>
+                    <td colspan="4"></td>
+                  </tr>
+                  <tr>
+                    <td colspan="2" class="traveler-label">附件</td>
+                    <td colspan="18"></td>
+                  </tr>
+                  <tr>
+                    <td colspan="2" class="traveler-label">加工/质量要求</td>
+                    <td colspan="18">{{ travelerQualityRequirement }}</td>
+                  </tr>
+                  <tr class="traveler-section-row"><td colspan="23">一、物料确认</td></tr>
+                  <tr class="traveler-table-header">
+                    <td>序号</td><td colspan="2">物料编号</td><td>物料名称</td><td colspan="3">规格/用途</td><td>材质</td><td>需求</td><td>实领</td><td colspan="2">批次号</td><td colspan="2">仓库/库位</td><td>领料人</td><td>确认人</td><td colspan="3">领料日期</td><td colspan="4">备注</td>
+                  </tr>
+                  <tr v-for="row in travelerMaterialPreviewRows" :key="`mat-${row.__previewIndex}`">
+                    <td>{{ row.index || row.__previewIndex }}</td>
+                    <td colspan="2">{{ formatDisplayValue(row.materialNo) }}</td>
+                    <td>{{ formatDisplayValue(row.materialName) }}</td>
+                    <td colspan="3">{{ formatDisplayValue(row.specification) }}</td>
+                    <td>{{ formatDisplayValue(row.materialName) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.requiredQuantity) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.issuedQuantity) }}</td>
+                    <td colspan="2">{{ formatDisplayValue(row.batchNo) }}</td>
+                    <td colspan="2">{{ formatDisplayValue(row.warehouse) }}</td>
+                    <td>{{ formatDisplayValue(row.issuerName) }}</td>
+                    <td>{{ formatDisplayValue(row.confirmerName) }}</td>
+                    <td colspan="3">{{ formatDate(row.issuedAt) }}</td>
+                    <td colspan="4">{{ travelerMaterialRemark(row) }}</td>
+                  </tr>
+                  <tr class="traveler-section-row"><td colspan="23">二、工序流转与报工记录</td></tr>
+                  <tr class="traveler-table-header">
+                    <td>序号</td><td>工序编号</td><td>工序</td><td>面/部位</td><td colspan="2">工艺要求</td><td>计划h</td><td>实际设备</td><td>操作人</td><td colspan="2">开始时间</td><td colspan="2">结束时间</td><td>计划数</td><td>完成数</td><td>合格数</td><td>不良/返修</td><td>检验人</td><td>状态</td><td colspan="2">异常/备注</td><td colspan="2">签名</td>
+                  </tr>
+                  <tr v-for="row in travelerOperationPreviewRows" :key="`op-${row.__previewIndex}`">
+                    <td>{{ row.index || row.__previewIndex }}</td>
+                    <td>{{ formatDisplayValue(row.operationNo) }}</td>
+                    <td>{{ formatDisplayValue(row.operationName) }}</td>
+                    <td>{{ formatDisplayValue(row.faceName || row.faceCode) }}</td>
+                    <td colspan="2"></td>
+                    <td>{{ formatElectronicOrderNumber(row.planHours) }}</td>
+                    <td>{{ formatDisplayValue(travelerOperationRecord(row).equipmentName || row.equipmentName) }}</td>
+                    <td>{{ formatDisplayValue(travelerOperationRecord(row).operatorName) }}</td>
+                    <td colspan="2">{{ formatDateTimeOrBlank(travelerOperationRecord(row).actualStartTime || travelerOperationRecord(row).reportTime) }}</td>
+                    <td colspan="2">{{ formatDateTimeOrBlank(travelerOperationRecord(row).actualEndTime) }}</td>
+                    <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).plannedQuantity || electronicOrderForm.workOrder.planQuantity) }}</td>
+                    <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).actualQuantity) }}</td>
+                    <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).qualifiedQuantity) }}</td>
+                    <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).reworkQuantity || travelerOperationRecord(row).scrapQuantity) }}</td>
+                    <td>{{ formatDisplayValue(travelerOperationRecord(row).inspectorName) }}</td>
+                    <td :class="travelerOperationStatus(row) === '已完成' ? 'traveler-status-done' : 'traveler-status-pending'">{{ travelerOperationStatus(row) }}</td>
+                    <td colspan="2"></td>
+                    <td colspan="2"></td>
+                  </tr>
+                  <tr class="traveler-section-row"><td colspan="23">三、质量确认 / 异常处理</td></tr>
+                  <tr class="traveler-quality-row">
+                    <td colspan="2" class="traveler-label">首件确认</td>
+                    <td colspan="5" class="traveler-left"><span class="traveler-check-box"></span>合格&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>返修&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>报废</td>
+                    <td colspan="2" class="traveler-label">过程异常</td>
+                    <td colspan="8" class="traveler-left"><span class="traveler-check-box"></span>无异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>设备异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>图纸/程序异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>材料异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>尺寸异常</td>
+                    <td colspan="2" class="traveler-label">说明</td>
+                    <td colspan="4"></td>
+                  </tr>
+                  <tr class="traveler-quality-row">
+                    <td colspan="2" class="traveler-label">最终检验</td>
+                    <td colspan="5" class="traveler-left"><span class="traveler-check-box"></span>合格&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>不合格&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>返工返修&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>报废</td>
+                    <td colspan="2" class="traveler-label">处理意见</td>
+                    <td colspan="8"></td>
+                    <td colspan="2" class="traveler-label">检验员/日期</td>
+                    <td colspan="4" class="traveler-left">检验员：&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;日期：</td>
+                  </tr>
+                  <tr class="traveler-section-row"><td colspan="23">四、交接与归档</td></tr>
+                  <tr>
+                    <td colspan="2" class="traveler-label">交接人</td><td colspan="2"></td>
+                    <td colspan="2" class="traveler-label">接收人</td><td colspan="2"></td>
+                    <td colspan="2" class="traveler-label">交接时间</td><td colspan="2"></td>
+                    <td colspan="2" class="traveler-label">存放区域</td><td colspan="3"></td>
+                    <td colspan="2" class="traveler-label">完工入库/区域</td><td colspan="4"></td>
+                  </tr>
+                  <tr>
+                    <td colspan="2" class="traveler-label">归档人</td><td colspan="2"></td>
+                    <td colspan="2" class="traveler-label">归档日期</td><td colspan="17"></td>
+                  </tr>
+                  <tr>
+                    <td colspan="23" class="traveler-left">说明：本单随工件流转。扫码报工为准；纸面填写用于现场确认和异常补充，完工后随电子工单系统档案归档。</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </el-tab-pane>
+          <el-tab-pane label="电子工单系统档案" name="archive">
+            <div class="archive-preview">
+              <div class="archive-preview-title">电子工单系统档案 - {{ travelerPreviewTitleSuffix }}</div>
+              <div class="archive-summary-grid">
+                <div class="archive-summary-item">
+                  <span>工单状态</span>
+                  <strong>{{ formatDisplayValue(electronicOrderForm.workOrder.statusLabel) }}</strong>
+                </div>
+                <div class="archive-summary-item">
+                  <span>计划数量</span>
+                  <strong>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.planQuantity) || '--' }}</strong>
+                </div>
+                <div class="archive-summary-item">
+                  <span>完成数量</span>
+                  <strong>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.completedQuantity) || '--' }}</strong>
+                </div>
+                <div class="archive-summary-item">
+                  <span>合格数量</span>
+                  <strong>{{ formatElectronicOrderNumber(electronicOrderForm.workOrder.qualifiedQuantity) || '--' }}</strong>
+                </div>
+                <div class="archive-summary-item">
+                  <span>归档状态</span>
+                  <strong>{{ electronicArchiveStatusText }}</strong>
                 </div>
               </div>
-              <div class="electronic-order-qr">
-                <div class="qr-box">
-                  <img v-if="electronicOrderQrDataUrl" :src="electronicOrderQrDataUrl" alt="工单二维码" />
-                  <span v-else>二维码</span>
-                </div>
-              </div>
-            </div>
 
-            <div class="electronic-order-section">
-              <div class="electronic-order-section-title">工序区</div>
-              <el-table :data="electronicOrderForm.operationRows" size="small" border>
-                <el-table-column label="序号" prop="index" width="70" />
-                <el-table-column label="工序编号" prop="operationNo" min-width="110" />
-                <el-table-column label="工序名称" prop="operationName" min-width="120" />
-                <el-table-column label="面名称" prop="faceName" width="100" />
-                <el-table-column label="计划工时(小时)" width="126">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.planHours) }}</template>
-                </el-table-column>
-                <el-table-column label="预留工时(小时)" width="126">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.reserveHours) }}</template>
-                </el-table-column>
-                <el-table-column label="是否委外" prop="isOutsourced" width="96" />
-                <el-table-column label="机代码状态" prop="programStatus" width="110" />
-                <el-table-column label="工作内容/注意事项" prop="workContent" min-width="220" />
-              </el-table>
-            </div>
+              <table class="archive-preview-table">
+                <tbody>
+                  <tr class="archive-section-row"><td colspan="8">一、工单基础信息</td></tr>
+                  <tr>
+                    <td class="archive-label">工单号</td><td>{{ formatDisplayValue(electronicOrderForm.workOrder.orderNo) }}</td>
+                    <td class="archive-label">项目号</td><td>{{ formatDisplayValue(electronicOrderForm.workOrder.projectNo) }}</td>
+                    <td class="archive-label">模具号</td><td>{{ formatDisplayValue(electronicOrderForm.workOrder.moldNo) }}</td>
+                    <td class="archive-label">零件号</td><td>{{ formatDisplayValue(electronicOrderForm.workOrder.partNo) }}</td>
+                  </tr>
+                  <tr>
+                    <td class="archive-label">零件名称</td><td>{{ formatDisplayValue(electronicOrderForm.workOrder.partName) }}</td>
+                    <td class="archive-label">工艺路线</td><td>{{ formatDisplayValue(electronicOrderForm.workOrder.processName) }}</td>
+                    <td class="archive-label">计划工时</td><td>{{ formatElectronicOrderHours(electronicOrderForm.workOrder.planHours) }}</td>
+                    <td class="archive-label">要求完成</td><td>{{ formatDateTime(electronicOrderForm.workOrder.requiredEndTime) }}</td>
+                  </tr>
+                  <tr>
+                    <td class="archive-label">排产状态</td><td>{{ formatDisplayValue(electronicOrderForm.workOrder.scheduleStatusLabel) }}</td>
+                    <td class="archive-label">生成时间</td><td>{{ formatDateTime(electronicOrderForm.templateInfo.generatedAt) }}</td>
+                    <td class="archive-label">生成用户</td><td>{{ formatDisplayValue(electronicOrderForm.templateInfo.generatedBy) }}</td>
+                    <td class="archive-label">模板版本</td><td>{{ formatDisplayValue(electronicOrderForm.templateInfo.templateVersion) }}</td>
+                  </tr>
 
-            <div class="electronic-order-section">
-              <div class="electronic-order-section-title">用料区</div>
-              <el-table :data="electronicOrderForm.materialRows" size="small" border>
-                <el-table-column label="序号" prop="index" width="70" />
-                <el-table-column label="物料编号" prop="materialNo" min-width="120" />
-                <el-table-column label="物料名称" prop="materialName" min-width="140" />
-                <el-table-column label="规格/用途" prop="specification" min-width="130" />
-                <el-table-column label="需求数量" width="104">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.requiredQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="已预占数量" width="112">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.reservedQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="已领数量" width="104">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.issuedQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="批次号" prop="batchNo" min-width="120" />
-                <el-table-column label="库位/仓库" prop="warehouse" min-width="130" />
-                <el-table-column label="状态/备注" prop="status" min-width="140" />
-              </el-table>
-            </div>
+                  <tr class="archive-section-row"><td colspan="8">二、工序档案</td></tr>
+                  <tr class="archive-table-header">
+                    <td>序号</td><td>工序编号</td><td>工序名称</td><td>面/部位</td><td>计划工时</td><td>预留工时</td><td>机代码状态</td><td>程序/备注</td>
+                  </tr>
+                  <tr v-for="row in travelerOperationPreviewRows" :key="`archive-op-${row.__previewIndex}`">
+                    <td>{{ row.index || row.__previewIndex }}</td>
+                    <td>{{ formatDisplayValue(row.operationNo) }}</td>
+                    <td>{{ formatDisplayValue(row.operationName) }}</td>
+                    <td>{{ formatDisplayValue(row.faceName || row.faceCode) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.planHours) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.reserveHours) }}</td>
+                    <td>{{ formatDisplayValue(row.programStatus) }}</td>
+                    <td>{{ formatDisplayValue(row.programSheetName || row.fileName || row.remark) }}</td>
+                  </tr>
 
-            <div class="electronic-order-section">
-              <div class="electronic-order-section-title">生产记录</div>
-              <el-table :data="electronicOrderForm.scheduleRecordRows" size="small" border>
-                <el-table-column label="序号" prop="index" width="58" />
-                <el-table-column label="加工工序" min-width="132">
-                  <template #default="scope">{{ formatScheduleOperationName(scope.row) }}</template>
-                </el-table-column>
-                <el-table-column label="操作者" prop="operatorName" min-width="90" />
-                <el-table-column label="使用设备" prop="equipmentName" min-width="110" />
-                <el-table-column label="实际开始时间" min-width="132">
-                  <template #default="scope">{{ formatDateTime(scope.row.actualStartTime) }}</template>
-                </el-table-column>
-                <el-table-column label="实际结束时间" min-width="132">
-                  <template #default="scope">{{ formatDateTime(scope.row.actualEndTime) }}</template>
-                </el-table-column>
-                <el-table-column label="计划完成量" width="104">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.plannedQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="实际完成量" width="104">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.actualQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="合格数量" width="96">
-                  <template #default="scope">{{ formatElectronicOrderNumber(scope.row.qualifiedQuantity) }}</template>
-                </el-table-column>
-                <el-table-column label="备注" prop="scheduleRemark" min-width="140" />
-              </el-table>
+                  <tr class="archive-section-row"><td colspan="8">三、物料档案</td></tr>
+                  <tr class="archive-table-header">
+                    <td>序号</td><td>物料编号</td><td>物料名称</td><td>规格/用途</td><td>需求数量</td><td>预占数量</td><td>领用数量</td><td>状态/备注</td>
+                  </tr>
+                  <tr v-for="row in travelerMaterialPreviewRows" :key="`archive-mat-${row.__previewIndex}`">
+                    <td>{{ row.index || row.__previewIndex }}</td>
+                    <td>{{ formatDisplayValue(row.materialNo) }}</td>
+                    <td>{{ formatDisplayValue(row.materialName) }}</td>
+                    <td>{{ formatDisplayValue(row.specification) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.requiredQuantity) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.reservedQuantity) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.issuedQuantity) }}</td>
+                    <td>{{ travelerMaterialRemark(row) || '--' }}</td>
+                  </tr>
+
+                  <tr class="archive-section-row"><td colspan="8">四、报工与质检记录</td></tr>
+                  <tr class="archive-table-header">
+                    <td>序号</td><td>加工工序</td><td>操作者</td><td>使用设备</td><td>开始时间</td><td>结束时间</td><td>完成/合格</td><td>备注</td>
+                  </tr>
+                  <tr v-for="row in electronicOrderForm.scheduleRecordRows" :key="`archive-record-${row.index}`">
+                    <td>{{ row.index }}</td>
+                    <td>{{ formatScheduleOperationName(row) }}</td>
+                    <td>{{ formatDisplayValue(row.operatorName) }}</td>
+                    <td>{{ formatDisplayValue(row.equipmentName) }}</td>
+                    <td>{{ formatDateTime(row.actualStartTime || row.reportTime) }}</td>
+                    <td>{{ formatDateTime(row.actualEndTime) }}</td>
+                    <td>{{ formatElectronicOrderNumber(row.actualQuantity) || '--' }} / {{ formatElectronicOrderNumber(row.qualifiedQuantity) || '--' }}</td>
+                    <td>{{ formatDisplayValue(row.scheduleRemark) }}</td>
+                  </tr>
+
+                  <tr class="archive-section-row"><td colspan="8">五、归档信息</td></tr>
+                  <tr>
+                    <td class="archive-label">归档状态</td><td>{{ electronicArchiveStatusText }}</td>
+                    <td class="archive-label">归档人</td><td>{{ formatDisplayValue(electronicOrderForm.archiveSnapshot.archivedByName) }}</td>
+                    <td class="archive-label">归档时间</td><td>{{ formatDateTime(electronicOrderForm.archiveSnapshot.archivedAt) }}</td>
+                    <td class="archive-label">归档说明</td><td>{{ formatDisplayValue(electronicOrderForm.archiveSnapshot.archiveReason) }}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </div>
-        </el-form>
+          </el-tab-pane>
+        </el-tabs>
       </div>
       <template #footer>
         <div class="dialog-footer">
@@ -746,6 +875,7 @@ const electronicOrderOpen = ref(false)
 const electronicOrderLoading = ref(false)
 const electronicOrderWorkOrderId = ref(undefined)
 const electronicOrderQrDataUrl = ref('')
+const electronicOrderPreviewTab = ref('traveler')
 const electronicOrderNcAttachmentOpen = ref(false)
 const electronicOrderNcAttachmentLoading = ref(false)
 const electronicOrderNcAttachmentList = ref([])
@@ -1142,6 +1272,61 @@ const candidateSummaryText = computed(() => {
   }
   return `对账口径：可生成零件数 = ${candidateSelectableCount.value}；预计生成工单数 = 可生成零件数 ${candidateExpectedWorkOrderCount.value}；当前相关工单数 = ${candidatePendingPoolTotal.value}。`
 })
+const travelerPreviewTitleSuffix = computed(() => firstTravelerValue(
+  electronicOrderForm.value?.workOrder?.moldNo,
+  electronicOrderForm.value?.workOrder?.partNo,
+  electronicOrderForm.value?.workOrder?.orderNo
+))
+const travelerPrimaryMaterialRow = computed(() => electronicOrderForm.value?.materialRows?.[0] || {})
+const travelerPrimaryMaterialName = computed(() => firstTravelerValue(
+  travelerPrimaryMaterialRow.value.materialName,
+  travelerPrimaryMaterialRow.value.materialNo,
+  electronicOrderForm.value?.workOrder?.materialName
+))
+const travelerPrimaryMaterialSpec = computed(() => firstTravelerValue(
+  travelerPrimaryMaterialRow.value.specification,
+  travelerPrimaryMaterialRow.value.specificationModel,
+  travelerPrimaryMaterialRow.value.spec
+))
+const travelerDispatcherName = computed(() => firstTravelerValue(
+  electronicOrderForm.value?.scheduleInfo?.workerName,
+  electronicOrderForm.value?.workOrder?.workerName,
+  electronicOrderForm.value?.templateInfo?.generatedBy
+))
+const travelerQualityRequirement = computed(() => {
+  const workOrder = electronicOrderForm.value?.workOrder || {}
+  const values = [
+    workOrder.processRequirement,
+    workOrder.qualityRequirement,
+    workOrder.requirement,
+    workOrder.remark
+  ].map((item) => String(item || '').trim()).filter(Boolean)
+  return values.length ? values.join('；') : '按图纸/程序要求加工，关键尺寸与孔位完工自检。'
+})
+const travelerMaterialPreviewRows = computed(() => {
+  const rows = Array.isArray(electronicOrderForm.value?.materialRows) ? electronicOrderForm.value.materialRows : []
+  return rows.map((item, index) => ({ ...item, __previewIndex: index + 1 }))
+})
+const travelerOperationRecordMap = computed(() => {
+  const map = new Map()
+  const rows = Array.isArray(electronicOrderForm.value?.scheduleRecordRows) ? electronicOrderForm.value.scheduleRecordRows : []
+  rows.forEach((item) => {
+    travelerOperationKeys(item).forEach((key) => {
+      if (key && !map.has(key)) {
+        map.set(key, item)
+      }
+    })
+  })
+  return map
+})
+const travelerOperationPreviewRows = computed(() => {
+  const rows = Array.isArray(electronicOrderForm.value?.operationRows) ? electronicOrderForm.value.operationRows : []
+  if (rows.length) {
+    return rows.map((item, index) => ({ ...item, __previewIndex: index + 1 }))
+  }
+  const recordRows = Array.isArray(electronicOrderForm.value?.scheduleRecordRows) ? electronicOrderForm.value.scheduleRecordRows : []
+  return recordRows.map((item, index) => ({ ...item, __previewIndex: index + 1 }))
+})
 
 function dataOf(res) {
   return res?.data ?? res?.result ?? res ?? {}
@@ -1158,6 +1343,43 @@ function createEmptyElectronicOrderForm() {
     qrCode: {},
     templateInfo: {}
   }
+}
+
+function firstTravelerValue(...values) {
+  const value = values.find((item) => item !== undefined && item !== null && item !== '')
+  return value === undefined || value === null || value === '' ? '--' : value
+}
+
+function travelerOperationKeys(row = {}) {
+  return [
+    row.operationNo,
+    row.operationName,
+    row.operationDisplayName,
+    row.index
+  ].map((item) => String(item ?? '').trim()).filter(Boolean)
+}
+
+function travelerOperationRecord(row = {}) {
+  const keys = travelerOperationKeys(row)
+  return keys.map((key) => travelerOperationRecordMap.value.get(key)).find(Boolean) || {}
+}
+
+function travelerOperationRequirement(row = {}) {
+  return firstTravelerValue(row.processRequirement, row.requirement, row.operationContent, row.workContent, row.remark)
+}
+
+function travelerOperationStatus(row = {}) {
+  const record = travelerOperationRecord(row)
+  const doneValues = [record.actualEndTime, record.actualQuantity, record.qualifiedQuantity].filter((item) => item !== undefined && item !== null && item !== '')
+  if (doneValues.length) {
+    return '已完成'
+  }
+  const startValues = [record.actualStartTime, record.reportTime, record.operatorName].filter((item) => item !== undefined && item !== null && item !== '')
+  return startValues.length ? '进行中' : '未开始'
+}
+
+function travelerMaterialRemark(row = {}) {
+  return [row.statusLabel, row.statusName, row.remark].map((item) => String(item || '').trim()).filter(Boolean).join('；') || ''
 }
 
 function normalizeElectronicOrder(source = {}) {
@@ -1802,6 +2024,7 @@ function openElectronicOrderDialog(row) {
   electronicOrderWorkOrderId.value = workOrderId
   electronicOrderForm.value = createEmptyElectronicOrderForm()
   electronicOrderQrDataUrl.value = ''
+  electronicOrderPreviewTab.value = 'traveler'
   electronicOrderOpen.value = true
   electronicOrderLoading.value = true
   getWorkOrderElectronicOrder(workOrderId).then((response) => {
@@ -1818,7 +2041,7 @@ function handleElectronicOrderExportCommand(command) {
     ElMessage.warning('电子工单系统档案导出还在开发中，请先使用生产流转版。')
     return
   }
-  exportElectronicOrderExcel('production_traveler')
+  exportElectronicOrderExcel(command)
 }
 
 function exportElectronicOrderExcel(templateType = 'production_traveler') {
@@ -1895,8 +2118,8 @@ async function refreshElectronicOrderQrCode(url) {
   try {
     const dataUrl = await QRCode.toDataURL(qrUrl, {
       errorCorrectionLevel: 'M',
-      margin: 1,
-      width: 220
+      margin: 0,
+      width: 320
     })
     if (currentSeq === electronicOrderQrGenerateSeq) {
       electronicOrderQrDataUrl.value = dataUrl
@@ -2535,6 +2758,11 @@ function formatDateTime(value) {
     : (parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') || String(value).replace('T', ' ').replace(/\.\d+.*$/, ''))
 }
 
+function formatDateTimeOrBlank(value) {
+  const text = formatDateTime(value)
+  return text === '--' ? '' : text
+}
+
 function formatDate(value) {
   return value ? parseTime(value, '{y}-{m}-{d}') : '--'
 }
@@ -2975,7 +3203,16 @@ onActivated(() => {
 
 .electronic-order-header-actions {
   display: flex;
-  gap: 0px;
+  align-items: center;
+  gap: 8px;
+}
+
+.electronic-order-header-actions :deep(.el-dropdown) {
+  display: inline-flex;
+}
+
+.electronic-order-header-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .electronic-order-body {
@@ -3111,6 +3348,120 @@ onActivated(() => {
   width: 210px;
   height: 210px;
   display: block;
+}
+
+.electronic-order-preview-tabs :deep(.el-tabs__header) {
+  margin: 0 0 10px;
+}
+
+.traveler-preview {
+  width: 100%;
+  overflow-x: hidden;
+  background: #fff;
+}
+
+.traveler-preview-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: #111827;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.traveler-preview-table .traveler-even-col {
+  width: 5%;
+}
+
+.traveler-preview-table td {
+  height: 34px;
+  padding: 4px 6px;
+  border: 1px solid #aeb9c7;
+  text-align: center;
+  vertical-align: middle;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.traveler-title-row td {
+  height: 38px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.traveler-brand {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.traveler-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.traveler-label {
+  background: #ddebf7;
+  font-weight: 700;
+}
+
+.traveler-section-row td {
+  height: 28px;
+  background: #c6efce;
+  font-weight: 700;
+}
+
+.traveler-table-header td {
+  height: 30px;
+  color: #fff;
+  background: #2f75b5;
+  font-weight: 700;
+}
+
+.traveler-left {
+  text-align: left !important;
+}
+
+.traveler-quality-row td:not(.traveler-label) {
+  font-size: 14px;
+}
+
+.traveler-check-box {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin: 0 4px 0 2px;
+  border: 1.5px solid #111827;
+  box-sizing: border-box;
+  vertical-align: -2px;
+}
+
+.traveler-qr-cell {
+  position: relative;
+  padding: 0 !important;
+}
+
+.traveler-qr-box {
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.traveler-qr-box img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.traveler-status-done {
+  background: #c6efce;
+}
+
+.traveler-status-pending {
+  background: #fff2cc;
 }
 
 .nc-excel-preview {

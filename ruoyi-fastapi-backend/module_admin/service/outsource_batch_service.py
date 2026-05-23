@@ -269,12 +269,9 @@ class OutsourceBatchService:
             raise ServiceException(message='委外批次不存在')
         if not cls._can_maintain_batch_items(batch):
             raise ServiceException(message='只有草稿或已导出状态的委外批次允许维护明细')
-        order_ids = [int(item) for item in add_items.outsource_order_ids if item]
+        order_ids = list(dict.fromkeys(int(item) for item in add_items.outsource_order_ids if item))
         if not order_ids:
             raise ServiceException(message='请选择需要加入批次的委外明细')
-        existing_order_ids = await OutsourceBatchItemDao.get_existing_order_ids(db, batch_id, order_ids)
-        if existing_order_ids:
-            raise ServiceException(message=f'以下委外明细已在当前批次中：{",".join(map(str, sorted(existing_order_ids)))}')
         orders = await OutsourceBatchItemDao.get_outsource_orders_by_ids(db, order_ids)
         order_map = {int(order.id): order for order in orders}
         missing_ids = [order_id for order_id in order_ids if order_id not in order_map]

@@ -1162,6 +1162,7 @@ class WorkOrderService:
             'planEndTime': work_order.get('plan_end_time') or work_order.get('planEndTime'),
             'scheduleNo': work_order.get('schedule_no') or work_order.get('scheduleNo'),
             'status': work_order.get('status'),
+            'priority': work_order.get('priority'),
             'scheduleStatus': work_order.get('schedule_status') or work_order.get('scheduleStatus'),
             'abnormalStatus': work_order.get('abnormal_status') or work_order.get('abnormalStatus'),
             'repairOrderId': work_order.get('repair_order_id') or work_order.get('repairOrderId'),
@@ -1643,11 +1644,12 @@ class WorkOrderService:
         status_pending_fill = PatternFill('solid', fgColor='FFF2CC')
         normal_font = Font(name='Microsoft YaHei', size=10)
         bold_font = Font(name='Microsoft YaHei', size=10, bold=True)
+        title_font = Font(name='Microsoft YaHei', size=18, bold=True)
         white_bold_font = Font(name='Microsoft YaHei', size=10, bold=True, color='FFFFFF')
 
         total_cols = 20
         for col, width in enumerate(
-            [6.38, 10, 10, 10, 16.88, 10, 10, 10, 10, 10, 13.88, 10, 9.5, 10, 10, 11.38, 11.38, 14.25, 11.38, 13.6],
+            [6.38, 10, 10, 10, 16.88, 10, 10, 10, 10, 10, 13.88, 10, 9.5, 10, 10, 11.38, 15.0, 14.25, 12.8, 15.0],
             start=1,
         ):
             ws.column_dimensions[get_column_letter(col)].width = width
@@ -1710,8 +1712,37 @@ class WorkOrderService:
                     return text
             return ''
 
+        def join_distinct_text(*values: Any) -> str:
+            result: list[str] = []
+            for value in values:
+                text = str(cls._format_excel_value(value) or '').strip()
+                if not text:
+                    continue
+                text = ' '.join(text.split())
+                if text and text not in result:
+                    result.append(text)
+            return '；'.join(result)
+
+        def compact_number_text(value: Any) -> str:
+            if value in (None, ''):
+                return ''
+            try:
+                number = Decimal(str(value))
+            except Exception:
+                return text_value(value)
+            if number == number.to_integral_value():
+                return str(int(number))
+            return format(number.normalize(), 'f').rstrip('0').rstrip('.')
+
+        def first_not_blank(*values: Any) -> Any:
+            for value in values:
+                if value not in (None, ''):
+                    return value
+            return ''
+
         work_order = data.get('workOrder') or {}
         template_info = data.get('templateInfo') or {}
+        schedule_info = data.get('scheduleInfo') or {}
         qr_code = data.get('qrCode') or {}
         operation_rows = list(data.get('operationRows') or [])
         material_rows = list(data.get('materialRows') or [])
@@ -1740,21 +1771,18 @@ class WorkOrderService:
         material_name = first_text(primary_material.get('materialName'))
         material_spec = first_text(primary_material.get('specification'))
         title_suffix = first_text(work_order.get('moldNo'), work_order.get('projectNo'), work_order.get('orderNo'))
+        process_requirement = join_distinct_text(
+            work_order.get('qualityRequirement'),
+            work_order.get('technicalRequirement'),
+            work_order.get('remark'),
+            *[operation.get('workContent') for operation in operation_rows],
+        )
 
         def export_qr_image_source() -> io.BytesIO | None:
-            qr_data_url = str(data.get('qrCodeImageDataUrl') or '').strip()
-            if qr_data_url.startswith('data:image') and ',' in qr_data_url:
-                try:
-                    image_bytes = base64.b64decode(qr_data_url.split(',', 1)[1])
-                    buffer = io.BytesIO(image_bytes)
-                    buffer.seek(0)
-                    return buffer
-                except (ValueError, TypeError):
-                    pass
             return cls._build_qr_code_image(qr_code.get('url'))
 
-        merge(1, 1, 1, 4, 'RUILIJIE Metal', font=bold_font)
-        merge(1, 5, 1, 18, f'生产流转单 - {title_suffix}' if title_suffix else '生产流转单', font=bold_font)
+        merge(1, 1, 1, 4, 'RUILIJIE Metal', font=title_font)
+        merge(1, 5, 1, 18, f'生产流转单 - {title_suffix}' if title_suffix else '生产流转单', font=title_font)
         merge(1, 19, 6, 20, '', cell_border=medium_border)
         qr_image_source = export_qr_image_source()
         if qr_image_source is not None:
@@ -1762,7 +1790,7 @@ class WorkOrderService:
             qr_image.width = 197
             qr_image.height = 197
             qr_image.anchor = OneCellAnchor(
-                _from=AnchorMarker(col=18, row=0, colOff=60000, rowOff=40000),
+                _from=AnchorMarker(col=18, row=0, colOff=120000, rowOff=40000),
                 ext=XDRPositiveSize2D(cx=1872000, cy=1872000),
             )
             ws.add_image(qr_image)
@@ -1780,7 +1808,8 @@ class WorkOrderService:
         merge(2, 11, 2, 12, text_value(work_order.get('moldNo')))
         merge(2, 13, 2, 14, '零件号', fill=blue_fill, font=bold_font)
         merge(2, 15, 2, 16, text_value(work_order.get('partNo')))
-        merge(2, 17, 2, 18, '零件名称', fill=blue_fill, font=bold_font)
+        merge(2, 17, 2, 17, '零件名称', fill=blue_fill, font=bold_font)
+        merge(2, 18, 2, 18, text_value(work_order.get('partName')))
 
         merge(3, 1, 3, 2, '图纸版本', fill=blue_fill, font=bold_font)
         merge(3, 3, 3, 4, text_value(work_order.get('drawingVersion')))
@@ -1788,9 +1817,10 @@ class WorkOrderService:
         merge(3, 7, 3, 8, material_name)
         merge(3, 9, 3, 10, '数量', fill=blue_fill, font=bold_font)
         merge(3, 11, 3, 12, text_value(work_order.get('planQuantity')))
-        merge(3, 13, 3, 14, '工艺路线', fill=blue_fill, font=bold_font)
-        merge(3, 15, 3, 16, text_value(work_order.get('processName')))
-        merge(3, 17, 3, 18, '派工人', fill=blue_fill, font=bold_font)
+        merge(3, 13, 3, 14, '毛坯规格', fill=blue_fill, font=bold_font)
+        merge(3, 15, 3, 16, material_spec)
+        merge(3, 17, 3, 17, '派工人', fill=blue_fill, font=bold_font)
+        merge(3, 18, 3, 18, first_text(schedule_info.get('workerName'), work_order.get('workerName'), template_info.get('generatedBy')))
 
         merge(4, 1, 4, 2, '派工日期', fill=blue_fill, font=bold_font)
         merge(4, 3, 4, 4, text_value(template_info.get('generatedAt')))
@@ -1798,9 +1828,9 @@ class WorkOrderService:
         merge(4, 7, 4, 8, text_value(work_order.get('requiredEndTime')))
         merge(4, 9, 4, 10, '加工基准', fill=blue_fill, font=bold_font)
         merge(4, 11, 4, 12, text_value(work_order.get('processBenchmark')))
-        merge(4, 13, 4, 14, '毛坯规格', fill=blue_fill, font=bold_font)
-        merge(4, 15, 4, 16, material_spec)
-        merge(4, 17, 4, 18, '优先级', fill=blue_fill, font=bold_font)
+        merge(4, 13, 4, 14, '优先级', fill=blue_fill, font=bold_font)
+        merge(4, 15, 4, 16, text_value(work_order.get('priority')))
+        merge(4, 17, 4, 18, '')
 
         merge(5, 1, 5, 2, '附件', fill=blue_fill, font=bold_font)
         merge(5, 3, 5, 18, '')
@@ -1811,7 +1841,7 @@ class WorkOrderService:
             3,
             6,
             18,
-            first_text(work_order.get('qualityRequirement'), work_order.get('technicalRequirement'), work_order.get('remark')),
+            process_requirement,
         )
 
         merge(7, 1, 7, 20, '一、物料确认', fill=section_fill, font=bold_font)
@@ -1819,30 +1849,37 @@ class WorkOrderService:
         material_spans = [(1, 1), (2, 3), (4, 4), (5, 7), (8, 8), (9, 9), (10, 10), (11, 12), (13, 14), (15, 15), (16, 16), (17, 17), (18, 20)]
         for (start_col, end_col), header in zip(material_spans, material_headers):
             merge(8, start_col, 8, end_col, header, fill=header_fill, font=white_bold_font)
-        display_material_rows = material_rows[:2] or [{}]
+        display_material_rows = (material_rows[:1] if material_rows else []) + [{}]
         for row_index, material in enumerate(display_material_rows, start=9):
-            values = [
-                material.get('index') or row_index - 8,
-                material.get('materialNo'),
-                material.get('materialName'),
-                material.get('specification'),
-                material.get('materialName'),
-                material.get('requiredQuantity'),
-                material.get('issuedQuantity'),
-                material.get('batchNo'),
-                material.get('warehouse'),
-                material.get('issuerName'),
-                material.get('confirmerName'),
-                material.get('issuedAt'),
-                first_text(material.get('status'), material.get('remark')),
-            ]
+            ws.row_dimensions[row_index].height = 28
+            values = (
+                [
+                    material.get('index') or row_index - 8,
+                    material.get('materialNo'),
+                    material.get('materialName'),
+                    material.get('specification'),
+                    material.get('materialName'),
+                    material.get('requiredQuantity'),
+                    material.get('issuedQuantity'),
+                    material.get('batchNo'),
+                    material.get('warehouse'),
+                    material.get('issuerName'),
+                    material.get('confirmerName'),
+                    material.get('issuedAt'),
+                    first_text(material.get('status'), material.get('remark')),
+                ]
+                if material
+                else [''] * len(material_spans)
+            )
             for (start_col, end_col), value in zip(material_spans, values):
                 merge(row_index, start_col, row_index, end_col, text_value(value))
-        for row_index in range(9 + len(display_material_rows), 11):
-            for start_col, end_col in material_spans:
-                merge(row_index, start_col, row_index, end_col, '')
 
-        merge(11, 1, 11, 20, '二、工序流转与报工记录', fill=section_fill, font=bold_font)
+        process_section_row = 9 + len(display_material_rows)
+        process_header_row = process_section_row + 1
+        first_process_row = process_header_row + 1
+        ws.row_dimensions[process_section_row].height = 20
+        ws.row_dimensions[process_header_row].height = 24
+        merge(process_section_row, 1, process_section_row, 20, '二、工序流转与报工记录', fill=section_fill, font=bold_font)
         process_headers = [
             ('序号', 1, 1), ('工序编号', 2, 2), ('工序', 3, 3), ('面/部位', 4, 4),
             ('工艺要求', 5, 5), ('计划h', 6, 6), ('实际设备', 7, 7), ('操作人', 8, 8),
@@ -1852,75 +1889,111 @@ class WorkOrderService:
         ]
         process_spans = [(start, end) for _, start, end in process_headers]
         for header, start_col, end_col in process_headers:
-            merge(12, start_col, 12, end_col, header, fill=header_fill, font=white_bold_font)
-        display_operation_rows = operation_rows[:10] or [{}]
-        for row_index, operation in enumerate(display_operation_rows, start=13):
+            merge(process_header_row, start_col, process_header_row, end_col, header, fill=header_fill, font=white_bold_font)
+        display_operation_rows = operation_rows[:10]
+        for row_index, operation in enumerate(display_operation_rows, start=first_process_row):
+            ws.row_dimensions[row_index].height = 28
             record = operation_record(operation)
             status_text = operation_status(record)
             values = [
-                operation.get('index') or row_index - 12,
+                operation.get('index') or row_index - first_process_row + 1,
                 operation.get('operationNo'),
                 operation.get('operationName'),
                 operation.get('faceName') or operation.get('faceCode'),
-                first_text(operation.get('workContent'), operation.get('remark')),
+                '',
                 operation.get('planHours'),
                 first_text(record.get('equipmentName'), operation.get('equipmentName')),
                 record.get('operatorName'),
                 record.get('actualStartTime') or record.get('reportTime'),
                 record.get('actualEndTime'),
-                record.get('plannedQuantity') or work_order.get('planQuantity'),
-                record.get('actualQuantity'),
-                record.get('qualifiedQuantity'),
-                record.get('reworkQuantity') or record.get('scrapQuantity'),
+                compact_number_text(record.get('plannedQuantity') or work_order.get('planQuantity')),
+                compact_number_text(record.get('actualQuantity')),
+                compact_number_text(record.get('qualifiedQuantity')),
+                compact_number_text(first_not_blank(record.get('reworkQuantity'), record.get('scrapQuantity'))),
                 record.get('inspectorName'),
                 status_text,
-                first_text(record.get('scheduleRemark'), operation.get('remark')),
+                '',
                 '',
             ]
             for (start_col, end_col), value in zip(process_spans, values):
                 cell = merge(row_index, start_col, row_index, end_col, text_value(value))
                 if start_col == 18:
                     cell.fill = status_done_fill if status_text == '已完成' else status_pending_fill
-        for row_index in range(13 + len(display_operation_rows), 23):
-            for start_col, end_col in process_spans:
-                merge(row_index, start_col, row_index, end_col, '')
 
-        merge(23, 1, 23, 20, '三、质量确认 / 异常处理', fill=section_fill, font=bold_font)
-        merge(24, 1, 24, 2, '首件确认', fill=blue_fill, font=bold_font)
-        merge(24, 3, 24, 6, '□ 合格    □ 返修    □ 报废', align='left')
-        merge(24, 7, 24, 8, '过程异常', fill=blue_fill, font=bold_font)
-        merge(24, 9, 24, 15, '□ 无异常    □ 设备异常    □ 图纸/程序异常    □ 材料异常    □ 尺寸异常', align='left')
-        merge(24, 16, 24, 17, '说明', fill=blue_fill, font=bold_font)
-        merge(24, 18, 24, 20, '', align='left')
-        merge(25, 1, 25, 2, '最终检验', fill=blue_fill, font=bold_font)
-        merge(25, 3, 25, 6, '□ 合格    □ 不合格    □ 返工返修    □ 报废', align='left')
-        merge(25, 7, 25, 8, '处理意见', fill=blue_fill, font=bold_font)
-        merge(25, 9, 25, 15, '', align='left')
-        merge(25, 16, 25, 17, '检验员/日期', fill=blue_fill, font=bold_font)
-        merge(25, 18, 25, 20, '检验员：          日期：', align='left')
+        quality_section_row = first_process_row + len(display_operation_rows)
+        quality_first_row = quality_section_row + 1
+        quality_second_row = quality_section_row + 2
+        handover_section_row = quality_section_row + 3
+        handover_first_row = handover_section_row + 1
+        handover_second_row = handover_section_row + 2
+        note_row = handover_section_row + 3
+        quality_content_font = Font(name='Microsoft YaHei', size=12)
+        checkbox = '☐'
 
-        merge(26, 1, 26, 20, '四、交接与归档', fill=section_fill, font=bold_font)
+        for row_index, height in {
+            quality_section_row: 20,
+            quality_first_row: 25,
+            quality_second_row: 25,
+            handover_section_row: 20,
+            handover_first_row: 25,
+            handover_second_row: 25,
+            note_row: 22,
+        }.items():
+            ws.row_dimensions[row_index].height = height
+
+        merge(quality_section_row, 1, quality_section_row, 20, '三、质量确认 / 异常处理', fill=section_fill, font=bold_font)
+        merge(quality_first_row, 1, quality_first_row, 2, '首件确认', fill=blue_fill, font=bold_font)
+        merge(quality_first_row, 3, quality_first_row, 6, f'{checkbox} 合格    {checkbox} 返修    {checkbox} 报废', font=quality_content_font, align='left')
+        merge(quality_first_row, 7, quality_first_row, 8, '过程异常', fill=blue_fill, font=bold_font)
+        merge(
+            quality_first_row,
+            9,
+            quality_first_row,
+            15,
+            f'{checkbox} 无异常    {checkbox} 设备异常    {checkbox} 图纸/程序异常    {checkbox} 材料异常    {checkbox} 尺寸异常',
+            font=quality_content_font,
+            align='left',
+        )
+        merge(quality_first_row, 16, quality_first_row, 17, '说明', fill=blue_fill, font=bold_font)
+        merge(quality_first_row, 18, quality_first_row, 20, '', font=quality_content_font, align='left')
+        merge(quality_second_row, 1, quality_second_row, 2, '最终检验', fill=blue_fill, font=bold_font)
+        merge(
+            quality_second_row,
+            3,
+            quality_second_row,
+            6,
+            f'{checkbox} 合格    {checkbox} 不合格    {checkbox} 返工返修    {checkbox} 报废',
+            font=quality_content_font,
+            align='left',
+        )
+        merge(quality_second_row, 7, quality_second_row, 8, '处理意见', fill=blue_fill, font=bold_font)
+        merge(quality_second_row, 9, quality_second_row, 15, '', font=quality_content_font, align='left')
+        merge(quality_second_row, 16, quality_second_row, 17, '检验员/日期', fill=blue_fill, font=bold_font)
+        merge(quality_second_row, 18, quality_second_row, 20, '检验员：               日期：', font=quality_content_font, align='left')
+
+        merge(handover_section_row, 1, handover_section_row, 20, '四、交接与归档', fill=section_fill, font=bold_font)
         handover_cells = [
-            (27, 1, 2, '交接人'), (27, 5, 6, '接收人'), (27, 9, 10, '交接时间'),
-            (27, 13, 14, '存放区域'), (27, 18, 19, '完工入库/区域'),
-            (28, 1, 2, '归档人'), (28, 5, 6, '归档日期'),
+            (handover_first_row, 1, 2, '交接人'), (handover_first_row, 5, 6, '接收人'),
+            (handover_first_row, 9, 10, '交接时间'), (handover_first_row, 13, 14, '存放区域'),
+            (handover_first_row, 18, 19, '完工入库/区域'), (handover_second_row, 1, 2, '归档人'),
+            (handover_second_row, 5, 6, '归档日期'),
         ]
         for start_col, end_col in [(3, 4), (7, 8), (11, 12), (15, 17), (20, 20)]:
-            merge(27, start_col, 27, end_col, '')
-        merge(28, 3, 28, 4, '')
-        merge(28, 7, 28, 20, '')
+            merge(handover_first_row, start_col, handover_first_row, end_col, '')
+        merge(handover_second_row, 3, handover_second_row, 4, '')
+        merge(handover_second_row, 7, handover_second_row, 20, '')
         for row_index, start_col, end_col, label in handover_cells:
             merge(row_index, start_col, row_index, end_col, label, fill=blue_fill, font=bold_font)
         merge(
-            29,
+            note_row,
             1,
-            29,
+            note_row,
             20,
             '说明：本单随工件流转。扫码报工为准；纸面填写用于现场确认和异常补充，完工后随电子工单系统档案归档。',
             align='left',
         )
 
-        ws.print_area = 'A1:T29'
+        ws.print_area = f'A1:T{note_row}'
         buffer = io.BytesIO()
         wb.save(buffer)
         buffer.seek(0)

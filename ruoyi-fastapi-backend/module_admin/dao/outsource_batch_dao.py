@@ -104,11 +104,7 @@ class OutsourceBatchDao:
             "CREATE INDEX IF NOT EXISTS idx_outsource_batch_status ON outsource_batch (status)",
             "CREATE INDEX IF NOT EXISTS idx_outsource_batch_item_batch ON outsource_batch_item (batch_id)",
             "CREATE INDEX IF NOT EXISTS idx_outsource_batch_item_order ON outsource_batch_item (outsource_order_id)",
-            """
-            CREATE UNIQUE INDEX IF NOT EXISTS uk_outsource_batch_item_active_order
-            ON outsource_batch_item (batch_id, outsource_order_id)
-            WHERE COALESCE(is_deleted, 0) = 0
-            """,
+            "DROP INDEX IF EXISTS uk_outsource_batch_item_active_order",
         ]
         alter_statements = [
             "ALTER TABLE outsource_batch_item ADD COLUMN IF NOT EXISTS material VARCHAR(100)",
@@ -399,20 +395,6 @@ class OutsourceBatchItemDao:
             'remark': first_present(item.remark, getattr(order, 'remark', None)),
             'createdAt': first_present(item.created_at, getattr(order, 'created_at', None)),
         }
-
-    @classmethod
-    async def get_existing_order_ids(cls, db: AsyncSession, batch_id: int, outsource_order_ids: list[int]) -> set[int]:
-        await OutsourceBatchDao.ensure_schema(db)
-        if not outsource_order_ids:
-            return set()
-        result = await db.execute(
-            select(OutsourceBatchItem.outsource_order_id).where(
-                OutsourceBatchItem.batch_id == batch_id,
-                OutsourceBatchItem.outsource_order_id.in_(outsource_order_ids),
-                OutsourceBatchItem.is_deleted == 0,
-            )
-        )
-        return {int(item) for item in result.scalars().all()}
 
     @classmethod
     async def get_batch_ids_by_item_ids(cls, db: AsyncSession, item_ids: list[int]) -> list[int]:
