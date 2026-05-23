@@ -17,6 +17,7 @@ from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.notice_dao import NoticeDao
+from module_admin.dao.repair_order_dao import RepairOrderDao
 from module_admin.dao.work_order_material_reservation_dao import WorkOrderMaterialReservationDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.vo.notice_vo import NoticeModel
@@ -866,12 +867,19 @@ class WorkOrderService:
         )
         schedule_info = await cls._build_electronic_order_schedule_info(db, work_order, work_order_detail)
         site_record = await cls._build_electronic_order_site_record(db, work_order_id, work_order_detail)
+        archive_snapshot = await cls._get_work_order_archive_snapshot(db, work_order_id)
         qr_code_url = cls._build_work_order_qr_code_url(work_order_id, base_url=base_url)
 
         work_order_header = cls._build_electronic_order_work_order_header(work_order_detail)
         work_order_header['planHours'] = cls._sum_electronic_order_operation_hours(operation_rows)
         schedule_record_rows = await cls._build_electronic_order_schedule_summary_rows_from_operationplan(
             db,
+            work_order_header,
+        )
+        production_record_rows = await cls._build_scan_schedule_record_rows(db, work_order_header)
+        exception_record_rows = await cls._build_electronic_order_exception_record_rows(
+            db,
+            work_order,
             work_order_header,
         )
         return {
@@ -881,8 +889,11 @@ class WorkOrderService:
             'materialActions': material_actions,
             'materialActionSummary': material_action_summary,
             'scheduleRecordRows': schedule_record_rows,
+            'productionRecordRows': production_record_rows,
+            'exceptionRecordRows': exception_record_rows,
             'scheduleInfo': schedule_info,
             'siteRecord': site_record,
+            'archiveSnapshot': archive_snapshot,
             'qrCode': {
                 'url': qr_code_url,
                 'displayText': str(work_order_detail.get('order_no') or work_order_detail.get('orderNo') or work_order_id),
@@ -922,6 +933,23 @@ class WorkOrderService:
             'templateVersion'
         ) or cls.ELECTRONIC_ORDER_TEMPLATE_VERSION
         template_type = str(data.get('templateType') or data.get('template_type') or 'production_traveler').strip()
+        is_system_archive = template_type not in {'production_traveler', 'traveler', 'flow', 'production_flow'}
+        if is_system_archive and (not data.get('productionRecordRows') or not data.get('exceptionRecordRows')):
+            db_work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
+            if db_work_order:
+                work_order_header = data.get('workOrder') or {}
+                if not work_order_header:
+                    work_order_header = cls._build_electronic_order_work_order_header(
+                        await cls.get_work_order_detail_services(db, work_order_id) or {}
+                    )
+                if not data.get('productionRecordRows'):
+                    data['productionRecordRows'] = await cls._build_scan_schedule_record_rows(db, work_order_header)
+                if not data.get('exceptionRecordRows'):
+                    data['exceptionRecordRows'] = await cls._build_electronic_order_exception_record_rows(
+                        db,
+                        db_work_order,
+                        work_order_header,
+                    )
         if template_type in {'production_traveler', 'traveler', 'flow', 'production_flow'}:
             return cls._export_production_traveler_excel(data)
         return cls._export_electronic_order_excel(data)
@@ -954,6 +982,12 @@ class WorkOrderService:
         material_actions = list(electronic_order.get('materialActions') or [])
         material_action_summary = electronic_order.get('materialActionSummary') or {}
         schedule_rows = await cls._build_scan_schedule_record_rows(db, work_order)
+        work_order_entity = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
+        exception_record_rows = await cls._build_electronic_order_exception_record_rows(
+            db,
+            work_order_entity,
+            work_order,
+        ) if work_order_entity else []
 
         return {
             'workOrder': work_order,
@@ -964,6 +998,7 @@ class WorkOrderService:
             'scheduleInfo': electronic_order.get('scheduleInfo') or {},
             'siteRecord': electronic_order.get('siteRecord') or {},
             'scheduleRecordRows': schedule_rows,
+            'exceptionRecordRows': exception_record_rows,
             'ncAttachments': nc_attachments,
             'qrCode': electronic_order.get('qrCode') or {},
             'actionEntry': {
@@ -1067,6 +1102,134 @@ class WorkOrderService:
         return result
 
     @classmethod
+    async def _build_electronic_order_exception_record_rows(
+        cls,
+        db: AsyncSession,
+        work_order_entity: Any,
+        work_order: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+
+        reschedule_status = cls._parse_int(
+            getattr(work_order_entity, 'reschedule_request_status', None)
+            or work_order.get('rescheduleRequestStatus')
+        )
+        reschedule_reason = (
+            getattr(work_order_entity, 'reschedule_request_reason', None)
+            or work_order.get('rescheduleRequestReason')
+        )
+        reschedule_request_time = (
+            getattr(work_order_entity, 'reschedule_request_time', None)
+            or work_order.get('rescheduleRequestTime')
+        )
+        reschedule_processed_time = (
+            getattr(work_order_entity, 'reschedule_processed_time', None)
+            or work_order.get('rescheduleProcessedTime')
+        )
+        reschedule_processed_note = (
+            getattr(work_order_entity, 'reschedule_processed_note', None)
+            or work_order.get('rescheduleProcessedNote')
+        )
+        if reschedule_status is not None or reschedule_reason or reschedule_request_time or reschedule_processed_time:
+            rows.append(
+                {
+                    'sourceType': 'reschedule',
+                    'sourceId': getattr(work_order_entity, 'id', None) or work_order.get('id'),
+                    'eventTime': reschedule_request_time or reschedule_processed_time,
+                    'eventType': 'reschedule',
+                    'eventTypeLabel': '重排申请',
+                    'businessNo': work_order.get('orderNo') or getattr(work_order_entity, 'order_no', None),
+                    'statusLabel': cls._reschedule_request_status_label(reschedule_status),
+                    'description': reschedule_reason or '',
+                    'handledAt': reschedule_processed_time,
+                    'handledNote': reschedule_processed_note or '',
+                    'remark': '',
+                }
+            )
+
+        repair_order_id = cls._parse_int(
+            getattr(work_order_entity, 'repair_order_id', None)
+            or work_order.get('repairOrderId')
+        )
+        repair_order_no = str(
+            getattr(work_order_entity, 'repair_order_no', None)
+            or work_order.get('repairOrderNo')
+            or ''
+        ).strip()
+        repair_order = None
+        if repair_order_id is not None:
+            repair_order = await RepairOrderDao.get_repair_order_by_id(db, repair_order_id)
+        if repair_order is None and repair_order_no:
+            repair_order = await RepairOrderDao.get_repair_order_by_no(db, repair_order_no)
+
+        if repair_order is not None:
+            rows.append(
+                {
+                    'sourceType': 'repair_order',
+                    'sourceId': getattr(repair_order, 'id', None),
+                    'eventTime': (
+                        getattr(repair_order, 'submit_time', None)
+                        or getattr(repair_order, 'created_at', None)
+                    ),
+                    'eventType': 'repair_order',
+                    'eventTypeLabel': '整修单',
+                    'businessNo': getattr(repair_order, 'repair_no', None),
+                    'statusLabel': cls._repair_order_status_label(getattr(repair_order, 'status', None)),
+                    'description': getattr(repair_order, 'abnormal_desc', None) or '',
+                    'handledAt': (
+                        getattr(repair_order, 'actual_finish_time', None)
+                        or getattr(repair_order, 'closed_at', None)
+                        or getattr(repair_order, 'archived_at', None)
+                    ),
+                    'handledNote': getattr(repair_order, 'close_reason', None) or '',
+                    'remark': getattr(repair_order, 'remark', None) or '',
+                }
+            )
+        elif repair_order_id is not None or repair_order_no:
+            rows.append(
+                {
+                    'sourceType': 'repair_order',
+                    'sourceId': repair_order_id,
+                    'eventTime': getattr(work_order_entity, 'updated_at', None),
+                    'eventType': 'repair_order',
+                    'eventTypeLabel': '整修单',
+                    'businessNo': repair_order_no,
+                    'statusLabel': '已关联',
+                    'description': '',
+                    'handledAt': '',
+                    'handledNote': '',
+                    'remark': '',
+                }
+            )
+
+        rows.sort(
+            key=lambda item: (
+                str(item.get('eventTime') or item.get('handledAt') or ''),
+                str(item.get('sourceType') or ''),
+                int(item.get('sourceId') or 0),
+            )
+        )
+        for index, item in enumerate(rows, start=1):
+            item['index'] = index
+        return rows
+
+    @staticmethod
+    def _reschedule_request_status_label(value: Any) -> str:
+        status_map = {1: '待处理', 2: '已处理'}
+        try:
+            return status_map.get(int(value), '已记录')
+        except (TypeError, ValueError):
+            return '已记录'
+
+    @staticmethod
+    def _repair_order_status_label(value: Any) -> str:
+        status_map = {1: '草稿', 2: '待审批', 3: '处理中', 4: '待验收', 5: '已完成', 6: '已关闭'}
+        try:
+            return status_map.get(int(value), '已记录')
+        except (TypeError, ValueError):
+            return '已记录'
+
+    @classmethod
     async def _build_electronic_order_schedule_summary_rows_from_operationplan(
         cls,
         db: AsyncSession,
@@ -1167,6 +1330,11 @@ class WorkOrderService:
             'abnormalStatus': work_order.get('abnormal_status') or work_order.get('abnormalStatus'),
             'repairOrderId': work_order.get('repair_order_id') or work_order.get('repairOrderId'),
             'repairOrderNo': work_order.get('repair_order_no') or work_order.get('repairOrderNo'),
+            'rescheduleRequestStatus': work_order.get('reschedule_request_status') or work_order.get('rescheduleRequestStatus'),
+            'rescheduleRequestReason': work_order.get('reschedule_request_reason') or work_order.get('rescheduleRequestReason'),
+            'rescheduleRequestTime': work_order.get('reschedule_request_time') or work_order.get('rescheduleRequestTime'),
+            'rescheduleProcessedTime': work_order.get('reschedule_processed_time') or work_order.get('rescheduleProcessedTime'),
+            'rescheduleProcessedNote': work_order.get('reschedule_processed_note') or work_order.get('rescheduleProcessedNote'),
             'statusLabel': cls._work_order_status_label(work_order.get('status')),
             'scheduleStatusLabel': cls._schedule_status_label(work_order.get('schedule_status') or work_order.get('scheduleStatus')),
         }
@@ -1394,6 +1562,11 @@ class WorkOrderService:
         for index, reservation in enumerate(reservations, start=1):
             reservation_id = reservation.get('id')
             balance = balance_map.get(int(reservation_id), {}) if reservation_id is not None else {}
+            reservation_actions = [
+                action
+                for action in material_actions
+                if reservation_id is not None and str(action.get('reservationId')) == str(reservation_id)
+            ]
             reserved_quantity = cls._number_or_zero(reservation.get('reservedQuantity'))
             released_quantity = cls._number_or_zero(reservation.get('releasedQuantity'))
             active_reserved_quantity = max(reserved_quantity - released_quantity, 0)
@@ -1417,6 +1590,9 @@ class WorkOrderService:
                     'lossQuantity': round(cls._number_or_zero(balance.get('lossQuantity')), 3),
                     'batchNo': reservation.get('batchNo'),
                     'warehouse': cls._resolve_material_action_warehouse(material_actions, reservation_id),
+                    'issuedAt': cls._resolve_latest_material_action_time(reservation_actions, {'issue', 'supplement'}),
+                    'returnedAt': cls._resolve_latest_material_action_time(reservation_actions, {'return'}),
+                    'lastActionAt': cls._resolve_latest_material_action_time(reservation_actions),
                     'status': cls._material_usage_status(reservation, balance),
                     'remark': reservation.get('releaseReason') or reservation.get('allocationSourceLabel'),
                 }
@@ -1609,6 +1785,19 @@ class WorkOrderService:
                 return action.get('warehouse')
         return None
 
+    @staticmethod
+    def _resolve_latest_material_action_time(
+        material_actions: list[dict[str, Any]],
+        action_types: set[str] | None = None,
+    ) -> Any:
+        action_type_set = {str(item) for item in action_types} if action_types else None
+        action_times = [
+            action.get('createdAt')
+            for action in material_actions
+            if action.get('createdAt') and (action_type_set is None or str(action.get('actionType') or '') in action_type_set)
+        ]
+        return max(action_times) if action_times else None
+
     @classmethod
     def _material_usage_status(cls, reservation: dict[str, Any], balance: dict[str, Any]) -> str:
         if int(reservation.get('reservationStatus') or 0) != 0:
@@ -1770,7 +1959,7 @@ class WorkOrderService:
         primary_material = material_rows[0] if material_rows else {}
         material_name = first_text(primary_material.get('materialName'))
         material_spec = first_text(primary_material.get('specification'))
-        title_suffix = first_text(work_order.get('moldNo'), work_order.get('projectNo'), work_order.get('orderNo'))
+        title_suffix = first_text(work_order.get('orderNo'), work_order.get('partNo'), work_order.get('moldNo'))
         process_requirement = join_distinct_text(
             work_order.get('qualityRequirement'),
             work_order.get('technicalRequirement'),
@@ -1782,7 +1971,7 @@ class WorkOrderService:
             return cls._build_qr_code_image(qr_code.get('url'))
 
         merge(1, 1, 1, 4, 'RUILIJIE Metal', font=title_font)
-        merge(1, 5, 1, 18, f'生产流转单 - {title_suffix}' if title_suffix else '生产流转单', font=title_font)
+        merge(1, 5, 1, 18, f'生产流转单-{title_suffix}' if title_suffix else '生产流转单', font=title_font)
         merge(1, 19, 6, 20, '', cell_border=medium_border)
         qr_image_source = export_qr_image_source()
         if qr_image_source is not None:
@@ -2006,7 +2195,7 @@ class WorkOrderService:
     def _export_electronic_order_excel(cls, data: dict[str, Any]) -> tuple[bytes, str]:
         wb = Workbook()
         ws = wb.active
-        ws.title = '电子工单'
+        ws.title = '系统档案'
         thin = Side(style='thin', color='AAB4C0')
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
         title_font = Font(name='Microsoft YaHei', size=18, bold=True)
@@ -2048,8 +2237,9 @@ class WorkOrderService:
         work_order = data.get('workOrder') or {}
         qr_code = data.get('qrCode') or {}
         template_info = data.get('templateInfo') or {}
+        archive_snapshot = data.get('archiveSnapshot') or {}
         ws.merge_cells(start_row=1, start_column=1, end_row=2, end_column=10)
-        ws.cell(row=1, column=1, value='生产派工单')
+        ws.cell(row=1, column=1, value='电子工单系统档案')
         style_range(1, 2, 1, 10)
         ws.cell(row=1, column=1).font = title_font
         ws.cell(row=1, column=1).alignment = Alignment(horizontal='center', vertical='center')
@@ -2106,7 +2296,7 @@ class WorkOrderService:
             row += 1
         style_range(row - len(info_rows), row - 1, 1, 10)
 
-        op_headers = ['序号', '工序编号', '工序名称', '面名称', '计划工时(小时)', '预留工时(小时)', '是否委外', '机代码状态', '工作内容/注意事项']
+        op_headers = ['序号', '工序编号', '工序名称', '面名称', '计划工时(小时)', '预留工时(小时)', '是否委外', '机代码状态', '备注']
         row = section(row, '二、工序区', excel_total_cols)
         for col, header in enumerate(op_headers[:8], start=1):
             ws.cell(row=row, column=col, value=header)
@@ -2131,7 +2321,7 @@ class WorkOrderService:
             for col, value in enumerate(values, start=1):
                 ws.cell(row=row, column=col, value=value)
             ws.merge_cells(start_row=row, start_column=9, end_row=row, end_column=12)
-            ws.cell(row=row, column=9, value=item.get('workContent'))
+            ws.cell(row=row, column=9, value='')
             ws.row_dimensions[row].height = 22
             row += 1
         if not data.get('operationRows'):
@@ -2182,8 +2372,8 @@ class WorkOrderService:
         row += 1
         style_range(row - material_data_count - 2, row - 1, 1, excel_total_cols)
 
-        schedule_record_headers = ['序号', '加工工序', '操作者', '使用设备', '实际开始时间', '实际结束时间', '计划完成量', '实际完成量', '合格数量', '备注']
-        row = section(row, '四、生产记录', excel_total_cols)
+        schedule_record_headers = ['报工时间', '报工类型', '工序名称', '面别', '使用设备', '操作者', '实际工时', '完成数量', '合格数量', '备注']
+        row = section(row, '四、工单与工序报工记录', excel_total_cols)
         for col, header in enumerate(schedule_record_headers, start=1):
             ws.cell(row=row, column=col, value=header)
         for cell in ws[row][:excel_total_cols]:
@@ -2191,7 +2381,7 @@ class WorkOrderService:
             cell.font = header_font
         ws.row_dimensions[row].height = 20
         row += 1
-        schedule_record_rows = data.get('scheduleRecordRows') or []
+        schedule_record_rows = data.get('productionRecordRows') or []
         for item in schedule_record_rows:
             operation_display_name = item.get('operationDisplayName') or '-'.join(
                 str(value).strip()
@@ -2199,16 +2389,18 @@ class WorkOrderService:
                 if str(value or '').strip()
             )
             ws.append([
-                item.get('index'),
+                cls._format_excel_value(item.get('reportTime') or item.get('actualStartTime') or item.get('actualEndTime')),
+                item.get('reportTypeLabel'),
                 operation_display_name,
-                item.get('operatorName'),
+                item.get('faceDetail'),
                 item.get('equipmentName'),
-                cls._format_excel_value(item.get('actualStartTime')),
-                cls._format_excel_value(item.get('actualEndTime')),
-                cls._format_excel_value(item.get('plannedQuantity')),
+                item.get('operatorName'),
+                cls._format_excel_value(item.get('actualHours')),
                 cls._format_excel_value(item.get('actualQuantity')),
                 cls._format_excel_value(item.get('qualifiedQuantity')),
                 item.get('scheduleRemark'),
+                '',
+                '',
             ])
             ws.row_dimensions[row].height = 22
             row += 1
@@ -2216,6 +2408,40 @@ class WorkOrderService:
             ws.append(['暂无生产记录', '', '', '', '', '', '', '', '', '', '', ''])
             row += 1
         style_range(row - max(len(schedule_record_rows), 1) - 1, row - 1, 1, excel_total_cols)
+
+        exception_record_headers = ['发生时间', '类型', '单号/对象', '状态', '说明', '处理时间', '处理意见', '备注']
+        row = section(row, '五、异常/重排/整修记录', excel_total_cols)
+        for col, header in enumerate(exception_record_headers[:7], start=1):
+            ws.cell(row=row, column=col, value=header)
+        ws.merge_cells(start_row=row, start_column=8, end_row=row, end_column=12)
+        ws.cell(row=row, column=8, value=exception_record_headers[7])
+        for cell in ws[row][:excel_total_cols]:
+            cell.fill = table_fill
+            cell.font = header_font
+        ws.row_dimensions[row].height = 20
+        row += 1
+        exception_record_rows = data.get('exceptionRecordRows') or []
+        for item in exception_record_rows:
+            values = [
+                cls._format_excel_value(item.get('eventTime')),
+                item.get('eventTypeLabel'),
+                item.get('businessNo'),
+                item.get('statusLabel'),
+                item.get('description'),
+                cls._format_excel_value(item.get('handledAt')),
+                item.get('handledNote'),
+            ]
+            for col, value in enumerate(values, start=1):
+                ws.cell(row=row, column=col, value=value)
+            ws.merge_cells(start_row=row, start_column=8, end_row=row, end_column=12)
+            ws.cell(row=row, column=8, value=item.get('remark'))
+            ws.row_dimensions[row].height = 22
+            row += 1
+        if not exception_record_rows:
+            ws.cell(row=row, column=1, value='暂无异常/重排/整修记录')
+            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=12)
+            row += 1
+        style_range(row - max(len(exception_record_rows), 1) - 1, row - 1, 1, excel_total_cols)
 
         row = section(row, '模板信息', excel_total_cols)
         ws.cell(row=row, column=1, value='模板版本')
@@ -2230,6 +2456,23 @@ class WorkOrderService:
         ws.row_dimensions[row].height = 22
         style_range(row, row, 1, excel_total_cols)
 
+        row += 1
+        row = section(row, '归档信息', excel_total_cols)
+        ws.cell(row=row, column=1, value='归档状态')
+        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
+        ws.cell(row=row, column=2, value='已归档' if archive_snapshot.get('archivedAt') else '未归档')
+        ws.cell(row=row, column=4, value='归档人')
+        ws.merge_cells(start_row=row, start_column=5, end_row=row, end_column=6)
+        ws.cell(row=row, column=5, value=archive_snapshot.get('archivedByName'))
+        ws.cell(row=row, column=7, value='归档时间')
+        ws.merge_cells(start_row=row, start_column=8, end_row=row, end_column=9)
+        ws.cell(row=row, column=8, value=cls._format_excel_value(archive_snapshot.get('archivedAt')))
+        ws.cell(row=row, column=10, value='归档说明')
+        ws.merge_cells(start_row=row, start_column=11, end_row=row, end_column=12)
+        ws.cell(row=row, column=11, value=archive_snapshot.get('archiveReason'))
+        ws.row_dimensions[row].height = 22
+        style_range(row, row, 1, excel_total_cols)
+
         ws.freeze_panes = None
         ws.print_title_rows = '1:2'
         buffer = io.BytesIO()
@@ -2237,7 +2480,7 @@ class WorkOrderService:
         buffer.seek(0)
         order_no = str(work_order.get('orderNo') or data.get('qrCode', {}).get('displayText') or 'work-order')
         part_no = str(work_order.get('partNo') or 'part')
-        filename = f'生产派工单_{order_no}_{part_no}_{datetime.now().strftime("%Y%m%d%H%M")}.xlsx'
+        filename = f'电子工单系统档案_{order_no}_{part_no}_{datetime.now().strftime("%Y%m%d%H%M")}.xlsx'
         return buffer.getvalue(), filename
 
     @classmethod
