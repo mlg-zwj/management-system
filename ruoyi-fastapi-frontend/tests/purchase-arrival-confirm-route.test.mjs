@@ -57,7 +57,7 @@ test("arrival confirm detail inbound action keeps delivery id", () => {
   );
 });
 
-test("arrival confirm detail table keeps 零件号 label but binds it to materialNo", () => {
+test("arrival confirm detail table uses material fields as imported part fields", () => {
   const source = readFileSync(
     resolve("ruoyi-fastapi-frontend/src/views/purchase/arrivalConfirm/index.vue"),
     "utf8",
@@ -65,12 +65,17 @@ test("arrival confirm detail table keeps 零件号 label but binds it to materia
 
   assert.match(
     source,
-    /<el-table-column prop="materialNo" label="零件号"/,
-    "arrival confirm detail table should use materialNo for the 零件号 column",
+    new RegExp('<el-table-column prop="materialNo" label="\\u96f6\\u4ef6\\u7f16\\u53f7"'),
+    "arrival confirm detail table should label materialNo as the imported part code",
+  );
+  assert.match(
+    source,
+    new RegExp('<el-table-column prop="materialName" label="\\u96f6\\u4ef6\\u540d\\u79f0"'),
+    "arrival confirm detail table should label materialName as the imported part name",
   );
   assert.doesNotMatch(
     source,
-    /<el-table-column prop="partNo" label="零件号"/,
-    "arrival confirm detail table should stop binding the 零件号 column to partNo",
+    new RegExp('<el-table-column prop="partNo" label="\\u96f6\\u4ef6\\u7f16\\u53f7"'),
+    "arrival confirm detail table should not bind the imported part code column to partNo",
   );
 });

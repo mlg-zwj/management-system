@@ -124,7 +124,7 @@
         </template>
       </el-table-column>
       <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="96" />
-      <el-table-column label="物料/材质" align="center" min-width="112" show-overflow-tooltip>
+      <el-table-column label="材质" align="center" min-width="112" show-overflow-tooltip>
         <template #default="scope">
           <div class="material-manage-table__material-cell">
             <span class="material-manage-table__material-name">{{ scope.row.materialName || scope.row.materialNo || "-" }}</span>
@@ -161,18 +161,6 @@
             <el-tooltip content="修改" placement="top">
               <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:material:edit']" />
             </el-tooltip>
-            <el-tooltip content="供应商" placement="top">
-              <el-button link type="success" icon="Connection" @click.stop="handleSupplierConfig(scope.row)" v-hasPermi="['system:material:edit']" />
-            </el-tooltip>
-            <el-tooltip :content="scope.row.status === 'disabled' ? '恢复' : '停用'" placement="top">
-              <el-button
-                link
-                :type="scope.row.status === 'disabled' ? 'warning' : 'info'"
-                :icon="scope.row.status === 'disabled' ? 'RefreshRight' : 'VideoPause'"
-                @click.stop="scope.row.status === 'disabled' ? handleEnable(scope.row) : handleDisable(scope.row)"
-                v-hasPermi="['system:material:edit']"
-              />
-            </el-tooltip>
             <el-tooltip content="删除" placement="top">
               <el-button link type="danger" icon="Delete" @click.stop="handleDelete(scope.row)" v-hasPermi="['system:material:remove']" />
             </el-tooltip>
@@ -180,9 +168,6 @@
           <template v-else>
             <el-tooltip content="修改" placement="top">
               <el-button link type="primary" icon="Edit" @click.stop="handleRequirementUpdate(scope.row)" v-hasPermi="['system:material:edit']" />
-            </el-tooltip>
-            <el-tooltip content="供应商" placement="top">
-              <el-button link type="success" icon="Connection" @click.stop="handleSupplierConfig(scope.row)" v-hasPermi="['system:material:edit']" />
             </el-tooltip>
             <el-tooltip content="删除" placement="top">
               <el-button link type="danger" icon="Delete" @click.stop="handleRequirementDelete(scope.row)" v-hasPermi="['system:material:remove']" />
@@ -940,23 +925,6 @@ function formatQuantityText(value) {
   return value;
 }
 
-function parseInventoryIdentityKey(value) {
-  const text = String(value || "").trim();
-  if (!text) {
-    return {};
-  }
-  const [materialName, scopeType, sharedGroupCode, boardPartCode, length, width, height] = text.split("|");
-  return {
-    materialName: materialName && materialName !== "-" ? materialName : "",
-    scopeType: scopeType && scopeType !== "-" ? scopeType : "",
-    sharedGroupCode: sharedGroupCode && sharedGroupCode !== "-" ? sharedGroupCode : "",
-    boardPartCode: boardPartCode && boardPartCode !== "-" ? boardPartCode : "",
-    length: length && length !== "-" ? length : "",
-    width: width && width !== "-" ? width : "",
-    height: height && height !== "-" ? height : "",
-  };
-}
-
 function normalizeCodeText(value) {
   return String(value || "").trim().toUpperCase();
 }
@@ -971,7 +939,6 @@ function normalizeMaterial(source = {}) {
     materialCategory
   );
   const inventoryIdentityKey = source.inventoryIdentityKey ?? source.inventory_identity_key ?? "";
-  const parsedIdentity = parseInventoryIdentityKey(inventoryIdentityKey);
   return {
     rowType: "material",
     rowTypeLabel: "标准物料",
@@ -1007,14 +974,14 @@ function normalizeMaterial(source = {}) {
     disabledReason: source.disabledReason ?? source.disabled_reason ?? "",
     disabledAt: source.disabledAt ?? source.disabled_at,
     disabledBy: toNumber(source.disabledBy ?? source.disabled_by),
-    scopeType: source.scopeType ?? source.scope_type ?? parsedIdentity.scopeType ?? undefined,
+    scopeType: source.scopeType ?? source.scope_type ?? undefined,
     scopeTypeLabel: "",
-    sharedGroupCode: source.sharedGroupCode ?? source.shared_group_code ?? parsedIdentity.sharedGroupCode ?? "",
-    sharedBoardPartCode: parsedIdentity.boardPartCode ?? "",
+    sharedGroupCode: source.sharedGroupCode ?? source.shared_group_code ?? "",
+    sharedBoardPartCode: "",
     moldNo: source.moldNo ?? source.mold_no ?? "",
     moldName: source.moldName ?? source.mold_name ?? "",
-    boardPartCode: source.boardPartCode ?? source.board_part_code ?? parsedIdentity.boardPartCode ?? "",
-    boardPartName: source.boardPartName ?? source.board_part_name ?? "",
+    boardPartCode: source.boardPartCode ?? source.board_part_code ?? "",
+    boardPartName: source.boardPartName ?? source.board_part_name ?? source.materialName ?? source.material_name ?? "",
     quantityText: formatQuantityText(source.stockQuantity ?? source.stock_quantity),
     inventoryIdentityKey,
     createdAt: source.createdAt ?? source.created_at,

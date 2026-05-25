@@ -229,6 +229,99 @@ class MaterialService:
         return f'{prefix}{next_sequence:06d}'
 
     @classmethod
+    def _normalize_identity_text(cls, value: object, *, uppercase: bool = True) -> str:
+        text = str(value or '').strip()
+        if not text:
+            return '-'
+        return text.upper() if uppercase else text
+
+    @classmethod
+    def _normalize_identity_dimension(cls, value: object) -> str:
+        if value in (None, ''):
+            return '-'
+        try:
+            decimal_value = Decimal(str(value))
+        except Exception:
+            return cls._normalize_identity_text(value, uppercase=False)
+        text = format(decimal_value, 'f')
+        if '.' in text:
+            text = text.rstrip('0').rstrip('.')
+        return text or '0'
+
+    @classmethod
+    def build_inventory_identity_key(
+        cls,
+        *,
+        mold_no: object,
+        board_part_code: object,
+        material_token: object,
+        scope_type: object = None,
+        shared_group_code: object = None,
+        length: object = None,
+        width: object = None,
+        height: object = None,
+        specification: object = None,
+    ) -> str:
+        return '|'.join(
+            [
+                f'mold:{cls._normalize_identity_text(mold_no)}',
+                f'part:{cls._normalize_identity_text(board_part_code)}',
+                f'material:{cls._normalize_identity_text(material_token)}',
+                f'scope:{cls._normalize_identity_text(scope_type)}',
+                f'group:{cls._normalize_identity_text(shared_group_code)}',
+                (
+                    'size:'
+                    f'{cls._normalize_identity_dimension(length)}x'
+                    f'{cls._normalize_identity_dimension(width)}x'
+                    f'{cls._normalize_identity_dimension(height)}'
+                ),
+                f'spec:{cls._normalize_identity_text(specification, uppercase=False)}',
+            ]
+        )
+
+    @classmethod
+    async def resolve_material_by_identity(
+        cls,
+        db: AsyncSession,
+        *,
+        identity_key: str,
+        material_name: str | None,
+        material_category: str | None,
+        material_type: str | None,
+        ownership_mode: str | None,
+        specification: str | None,
+        unit: str | None,
+        mold_id: int | None,
+        part_id: int | None,
+        created_by: int | None = None,
+    ) -> Material:
+        existing = await MaterialDao.get_by_inventory_identity_key(db, identity_key)
+        if existing:
+            return existing
+
+        normalized_category = cls.normalize_material_category(material_category)
+        model = MaterialModel(
+            material_no=await cls.generate_material_no(db, normalized_category),
+            material_name=cls._clean_text(material_name) or identity_key,
+            material_category=normalized_category,
+            material_type=material_type,
+            ownership_mode=ownership_mode,
+            inventory_mode=cls.INVENTORY_MODE_BY_INSTANCE,
+            is_standard=0,
+            mold_id=mold_id,
+            part_id=part_id,
+            inventory_identity_key=identity_key,
+            specification=specification,
+            unit=unit,
+            stock_quantity=Decimal('0'),
+            safety_stock=Decimal('0'),
+            status=cls.STATUS_ACTIVE,
+            created_by=created_by,
+        )
+        normalized_model = cls.normalize_model(model)
+        return await MaterialDao.add(db, normalized_model)
+
+    @classmethod
     def normalize_model(cls, model: MaterialModel) -> MaterialModel:
         material_category = cls.normalize_material_category(model.material_category or model.category)
         material_type = cls.normalize_material_type(

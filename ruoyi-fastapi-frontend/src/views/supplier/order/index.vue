@@ -19,9 +19,7 @@
 
     <el-table v-loading="loading" :data="orderList">
       <el-table-column label="订单号" align="center" prop="orderNo" width="170" />
-      <el-table-column label="项目号" align="center" prop="projectNo" width="140" show-overflow-tooltip />
       <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
-      <el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip />
       <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
         <template #default="scope">{{ parseTime(scope.row.expectedDate, "{y}-{m}-{d}") }}</template>
       </el-table-column>
@@ -38,7 +36,7 @@
         <template #default="scope">
           <el-button link type="primary" @click="openDetail(scope.row)">详情/进度</el-button>
           <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
-          <el-button v-if="scope.row.supplierConfirmStatus !== 2" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
+          <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -146,7 +144,7 @@ function normalizeDetail(source = {}) {
   return {
     ...source,
     moldNo: source.moldNo ?? source.mold_no,
-    partNo: source.partNo ?? source.part_no,
+    partNo: source.materialNo ?? source.material_no ?? source.partNo ?? source.part_no,
     receivedQuantity: source.receivedQuantity ?? source.received_quantity ?? source.inboundQuantity ?? source.inbound_quantity,
     supplierDeliveryQuantity: source.supplierDeliveryQuantity ?? source.supplier_delivery_quantity ?? 0,
     supplierReturnQuantity: source.supplierReturnQuantity ?? source.supplier_return_quantity ?? 0,

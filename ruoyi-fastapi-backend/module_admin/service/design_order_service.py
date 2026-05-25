@@ -231,6 +231,42 @@ class DesignOrderService:
         }
 
     @classmethod
+    def _build_live_stage_progress_payload(cls, row: dict) -> dict:
+        return cls._build_stage_progress_payload(
+            request_status=row.get("status"),
+            split_group_count=row.get("split_group_count"),
+            supplier_decision_done=bool(row.get("supplier_decision_done")),
+            purchase_order_count=row.get("purchase_order_count"),
+            accepted_order_count=row.get("accepted_order_count"),
+            delivery_count=row.get("delivery_count"),
+            arrival_count=row.get("arrival_count"),
+            inbound_count=row.get("inbound_count"),
+        )
+
+    @classmethod
+    def _resolve_stage_progress_payload(cls, row: dict) -> dict:
+        snapshot_payload = cls._progress_from_persisted_snapshot(row)
+        return snapshot_payload or cls._build_live_stage_progress_payload(row)
+
+    @classmethod
+    def _resolve_order_status_label(cls, row: dict, progress_payload: dict | None = None) -> str:
+        if int(row.get("status") or 0) == 4:
+            return "已取消"
+        if row.get("current_stage_code") and row.get("stage_snapshot"):
+            label = (progress_payload or {}).get("currentStageLabel")
+            return str(label or "").strip() or str(
+                UnifiedProcurementFlowService.stage_label(row.get("current_stage_code")) or row.get("current_stage_code")
+            )
+        return cls._build_order_status_label(
+            request_status=row.get("status"),
+            purchase_order_count=row.get("purchase_order_count"),
+            accepted_order_count=row.get("accepted_order_count"),
+            delivery_count=row.get("delivery_count"),
+            arrival_count=row.get("arrival_count"),
+            inbound_count=row.get("inbound_count"),
+        )
+
+    @classmethod
     def _build_order_status_label(
         cls,
         *,
@@ -354,16 +390,7 @@ class DesignOrderService:
         request_id = row.get("id")
         request_no = row.get("request_no")
         source_type = row.get("source_type")
-        progress_payload = cls._progress_from_persisted_snapshot(row) or cls._build_stage_progress_payload(
-            request_status=row.get("status"),
-            split_group_count=row.get("split_group_count"),
-            supplier_decision_done=bool(row.get("supplier_decision_done")),
-            purchase_order_count=row.get("purchase_order_count"),
-            accepted_order_count=row.get("accepted_order_count"),
-            delivery_count=row.get("delivery_count"),
-            arrival_count=row.get("arrival_count"),
-            inbound_count=row.get("inbound_count"),
-        )
+        progress_payload = cls._resolve_stage_progress_payload(row)
         total_amount = row.get("total_amount")
         source_label = cls._build_source_label(
             source_type,
@@ -381,14 +408,7 @@ class DesignOrderService:
             item_count=int(row.get("detail_count") or 0),
             source_type=source_label,
             source_label=source_label,
-            status_label=cls._build_order_status_label(
-                request_status=row.get("status"),
-                purchase_order_count=row.get("purchase_order_count"),
-                accepted_order_count=row.get("accepted_order_count"),
-                delivery_count=row.get("delivery_count"),
-                arrival_count=row.get("arrival_count"),
-                inbound_count=row.get("inbound_count"),
-            ),
+            status_label=cls._resolve_order_status_label(row, progress_payload),
             purchase_order_count=int(row.get("purchase_order_count") or 0),
             total_amount=float(total_amount) if total_amount is not None else None,
             amount_display=cls._build_amount_display(total_amount),
@@ -848,19 +868,10 @@ class DesignOrderService:
             raise ServiceException(message="设计订单不存在")
 
         detail_rows = await cls._query_design_order_detail_rows(db, request_id)
-        progress_payload = cls._progress_from_persisted_snapshot(header) or cls._build_stage_progress_payload(
-            request_status=header.get("status"),
-            split_group_count=header.get("split_group_count"),
-            supplier_decision_done=bool(header.get("supplier_decision_done")),
-            purchase_order_count=header.get("purchase_order_count"),
-            accepted_order_count=header.get("accepted_order_count"),
-            delivery_count=header.get("delivery_count"),
-            arrival_count=header.get("arrival_count"),
-            inbound_count=header.get("inbound_count"),
-        )
+        progress_payload = cls._resolve_stage_progress_payload(header)
 
         serialized_items = [
-            cls._serialize_item_detail(row, seq=index, request_stage_code=header.get("current_stage_code"))
+            cls._serialize_item_detail(row, seq=index, request_stage_code=progress_payload.get("currentStageCode"))
             for index, row in enumerate(detail_rows, start=1)
         ]
 
@@ -874,14 +885,7 @@ class DesignOrderService:
                 header.get("change_reason_type"),
                 header.get("change_reason_sub_type"),
             ),
-            current_status_label=cls._build_order_status_label(
-                request_status=header.get("status"),
-                purchase_order_count=header.get("purchase_order_count"),
-                accepted_order_count=header.get("accepted_order_count"),
-                delivery_count=header.get("delivery_count"),
-                arrival_count=header.get("arrival_count"),
-                inbound_count=header.get("inbound_count"),
-            ),
+            current_status_label=cls._resolve_order_status_label(header, progress_payload),
             current_stage_code=progress_payload.get("currentStageCode"),
             current_stage_label=progress_payload.get("currentStageLabel"),
             abnormal_flag=bool(header.get("abnormal_flag")),

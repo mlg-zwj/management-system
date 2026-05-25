@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const supplierOrderPage = fs.readFileSync("src/views/supplier/order/index.vue", "utf8");
+const mainTableTemplate = supplierOrderPage.slice(
+  supplierOrderPage.indexOf('<el-table v-loading="loading" :data="orderList">'),
+  supplierOrderPage.indexOf("<pagination")
+);
 
 assert.match(
   supplierOrderPage,
@@ -10,5 +14,20 @@ assert.match(
 
 assert.match(
   supplierOrderPage,
-  /<el-button\s+v-if="scope\.row\.supplierConfirmStatus !== 2"\s+link\s+type="danger"\s+@click="handleReject\(scope\.row\)">拒绝<\/el-button>/
+  /<el-button\s+v-if="scope\.row\.supplierConfirmStatus === 0"\s+link\s+type="danger"\s+@click="handleReject\(scope\.row\)">拒绝<\/el-button>/
+);
+
+assert.match(
+  supplierOrderPage,
+  /partNo:\s*source\.materialNo\s*\?\?\s*source\.material_no\s*\?\?\s*source\.partNo\s*\?\?\s*source\.part_no,/
+);
+
+assert.doesNotMatch(
+  mainTableTemplate,
+  /<el-table-column label="零件号" align="center" prop="partNo" min-width="180" show-overflow-tooltip \/>/
+);
+
+assert.doesNotMatch(
+  mainTableTemplate,
+  /<el-table-column label="项目号" align="center" prop="projectNo" width="140" show-overflow-tooltip \/>/
 );

@@ -203,7 +203,52 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[0]["sourceLabel"], "加工异常")
         self.assertEqual(result.rows[0]["statusLabel"], "跟单中")
 
-    async def test_get_design_order_detail_services_prefers_persisted_stage_snapshot(self):
+    async def test_get_design_order_list_services_uses_persisted_min_progress_for_status_label(self):
+        query_model = types.SimpleNamespace(page_num=1, page_size=20)
+        raw_page = PageModel(
+            rows=[
+                {
+                    "id": 78,
+                    "request_no": "PR20260522165453",
+                    "mold_no": "M260013-P3",
+                    "source_type": "steel",
+                    "change_reason_type": None,
+                    "change_reason_sub_type": None,
+                    "detail_count": 64,
+                    "total_amount": 0,
+                    "created_at": datetime(2026, 5, 22, 16, 54),
+                    "split_group_count": 2,
+                    "supplier_decision_done": True,
+                    "purchase_order_count": 1,
+                    "accepted_order_count": 1,
+                    "delivery_count": 2,
+                    "arrival_count": 2,
+                    "inbound_count": 2,
+                    "current_stage_code": "split_group",
+                    "stage_snapshot": {
+                        "currentStageCode": "split_group",
+                        "nodes": [
+                            {"code": "upload_import", "label": "上传导入", "status": "completed", "completed": True},
+                            {"code": "approval_confirm", "label": "审批确认", "status": "completed", "completed": True},
+                            {"code": "split_group", "label": "拆单分组", "status": "current", "completed": False},
+                        ],
+                    },
+                }
+            ],
+            pageNum=1,
+            pageSize=20,
+            total=1,
+            hasNext=False,
+        )
+        with patch.object(DesignOrderService, "_query_design_order_rows", AsyncMock(return_value=raw_page)):
+            result = await DesignOrderService.get_design_order_list_services(
+                db=object(),
+                query_object=query_model,
+                is_page=True,
+            )
+        self.assertEqual(result.rows[0]["statusLabel"], "拆单分组")
+
+    async def test_get_design_order_detail_services_uses_persisted_min_progress_over_live_max_progress(self):
         header_row = {
             "id": 18,
             "request_no": "PR202605080018",
@@ -218,9 +263,9 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             "split_group_count": 1,
             "purchase_order_count": 1,
             "accepted_order_count": 1,
-            "delivery_count": 0,
-            "arrival_count": 0,
-            "inbound_count": 0,
+            "delivery_count": 2,
+            "arrival_count": 2,
+            "inbound_count": 2,
             "supplier_decision_done": True,
             "current_stage_code": "split_group",
             "stage_snapshot": {
@@ -244,8 +289,8 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "quantity": 1,
                 "supplier_name": "S02.0080",
                 "ordered_quantity": 1,
-                "arrival_confirmed_quantity": 0,
-                "inbound_quantity": 0,
+                "arrival_confirmed_quantity": 1,
+                "inbound_quantity": 1,
                 "has_supplier_exception": False,
                 "design_change_impact_note": None,
             }
@@ -256,6 +301,7 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             result = await DesignOrderService.get_design_order_detail_services(object(), 18)
         self.assertEqual(result["currentStageCode"], "split_group")
         self.assertEqual(result["currentStageLabel"], "拆单分组")
+        self.assertEqual(result["currentStatusLabel"], "拆单分组")
 
     async def test_get_design_order_detail_services_returns_unified_detail_payload(self):
         header_row = {

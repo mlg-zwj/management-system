@@ -49,28 +49,17 @@ class MaterialDao:
     def _detail_query():
         material_columns = [getattr(Material, column.name) for column in Material.__table__.columns]
         bound_part = aliased(Part)
-        derived_part = aliased(Part)
-        derived_part_code = func.nullif(func.split_part(func.coalesce(Material.inventory_identity_key, ''), '|', 4), '-')
         return (
             select(
                 *material_columns,
                 Mold.mold_no.label('mold_no'),
                 Mold.mold_name.label('mold_name'),
-                func.coalesce(bound_part.part_no, derived_part.part_no).label('board_part_code'),
-                func.coalesce(bound_part.part_name, derived_part.part_name).label('board_part_name'),
+                bound_part.part_no.label('board_part_code'),
+                bound_part.part_name.label('board_part_name'),
             )
             .select_from(Material)
             .outerjoin(Mold, and_(Material.mold_id == Mold.id, Mold.is_deleted == 0))
             .outerjoin(bound_part, and_(Material.part_id == bound_part.id, bound_part.is_deleted == 0))
-            .outerjoin(
-                derived_part,
-                and_(
-                    Material.part_id.is_(None),
-                    Material.mold_id == derived_part.mold_id,
-                    derived_part.part_no == derived_part_code,
-                    derived_part.is_deleted == 0,
-                ),
-            )
         )
 
     @staticmethod

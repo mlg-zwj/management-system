@@ -384,9 +384,22 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         density = DesignUploadParseService._match_density("UNKNOWN-MARK", {"SKH-51": 8.25})
         self.assertIsNone(density)
 
+    def test_clean_material_mark_returns_uppercase_storage_value(self):
+        self.assertEqual(DesignUploadParseService._clean_material_mark(" Cr12MoV "), "CR12MOV")
+        self.assertEqual(DesignUploadParseService._clean_material_mark("ｓｋｈ－５１"), "SKH-51")
+
     def test_calculate_steel_weight_kg_keeps_quantity_in_total_weight(self):
         weight = DesignUploadParseService._calculate_steel_weight_kg("45#", "100L*50W*10T", 3, density=7.85)
         self.assertEqual(weight, 1.18)
+
+    def test_calculate_steel_weight_kg_rejects_dimension_suffix_on_middle_value(self):
+        weight = DesignUploadParseService._calculate_steel_weight_kg(
+            "CR12MOV",
+            "706.526L*705.79L*70.46T",
+            1,
+            density=7.85,
+        )
+        self.assertIsNone(weight)
 
     async def disabled_test_build_parse_result_includes_existing_orders_summary(self):
         upload_file = DummyUploadFile(

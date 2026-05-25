@@ -16,6 +16,7 @@ from module_admin.entity.vo.inbound_allocation_vo import (
     InboundAllocationPageQueryModel,
     DeleteInboundAllocationModel,
     AllocateToMoldModel,
+    ReleaseInboundToFreeStockModel,
 
     
 )
@@ -75,7 +76,13 @@ async def get_material_requirements(
     material_id: Annotated[int, Path(description='物料ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()]
 ) -> Response:
-    requirements = await InboundAllocationService.get_mold_requirements_services(query_db, material_id)
+    inbound_detail_id = request.query_params.get('inboundDetailId') or request.query_params.get('inbound_detail_id')
+    inbound_detail_id = int(inbound_detail_id) if inbound_detail_id not in (None, '') else None
+    requirements = await InboundAllocationService.get_mold_requirements_services(
+        query_db,
+        material_id,
+        inbound_detail_id=inbound_detail_id,
+    )
     logger.info('获取物料需求模具列表成功')
     return ResponseUtil.success(data=requirements)
 
@@ -97,6 +104,25 @@ async def allocate_to_mold(
     await InboundAllocationService.allocate_to_mold_services(query_db, allocate_data, current_user.user.user_id)
     logger.info('分配入库物料到模具成功')
     return ResponseUtil.success(msg='分配成功')
+
+
+@inbound_allocation_controller.post(
+    '/free-stock',
+    summary='release inbound remainder to free stock',
+    description='release unassigned inbound detail quantity to free stock',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('inbound:allocation:add')],
+)
+@Log(title='入库余量转空闲料', business_type=BusinessType.UPDATE)
+async def release_to_free_stock(
+    request: Request,
+    release_data: ReleaseInboundToFreeStockModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()]
+) -> Response:
+    await InboundAllocationService.release_to_free_stock_services(query_db, release_data, current_user.user.user_id)
+    logger.info('入库余量转空闲料成功')
+    return ResponseUtil.success(msg='转空闲料成功')
 
 
 @inbound_allocation_controller.delete(

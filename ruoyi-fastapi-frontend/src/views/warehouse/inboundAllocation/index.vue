@@ -89,7 +89,7 @@
         <el-table-column label="入库数量" align="center" prop="inboundQuantity" width="100" />
         <el-table-column label="已分配" align="center" prop="assignedQuantity" width="90" />
         <el-table-column label="未分配" align="center" prop="unassignedQuantity" width="90" />
-        <el-table-column label="操作" align="center" width="100">
+        <el-table-column label="操作" align="center" width="170">
           <template #default="scope">
             <el-button
               link
@@ -99,6 +99,15 @@
               :disabled="!canAllocateDetail(scope.row)"
             >
               入库分配
+            </el-button>
+            <el-button
+              link
+              type="warning"
+              @click="openFreeStockDialog(scope.row)"
+              v-hasPermi="['inbound:allocation:add']"
+              :disabled="!canReleaseToFreeStock(scope.row)"
+            >
+              转空闲料
             </el-button>
           </template>
         </el-table-column>
@@ -239,11 +248,49 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-dialog title="转空闲料" v-model="freeStockOpen" width="520px" append-to-body>
+      <el-form :model="freeStockForm" label-width="100px">
+        <el-form-item label="入库单号">
+          <span>{{ freeStockDetail.inboundNo || "-" }}</span>
+        </el-form-item>
+        <el-form-item label="模具/零件">
+          <span>{{ formatDetailTarget(freeStockDetail) }}</span>
+        </el-form-item>
+        <el-form-item label="可转数量">
+          <span>{{ freeStockDetail.unassignedQuantity || 0 }}</span>
+        </el-form-item>
+        <el-form-item label="转空闲数量">
+          <el-input-number v-model="freeStockForm.freeStockQuantity" :min="0" :max="toNumber(freeStockDetail.unassignedQuantity)" :precision="3" style="width: 180px" />
+        </el-form-item>
+        <el-form-item label="原因类型">
+          <el-select v-model="freeStockForm.freeStockReasonType" placeholder="请选择原因" style="width: 220px">
+            <el-option label="余料" value="remainder" />
+            <el-option label="设计变更" value="design_change" />
+            <el-option label="订单取消" value="order_cancelled" />
+            <el-option label="质量异常" value="quality_abnormal" />
+            <el-option label="手工调整" value="manual_adjustment" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="异常空闲料">
+          <el-switch v-model="freeStockForm.abnormalFlag" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="freeStockForm.remark" type="textarea" :rows="3" maxlength="200" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitFreeStock">确 定</el-button>
+          <el-button @click="freeStockOpen = false">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="InboundAllocation">
-import { listInboundAllocation, getMaterialRequirements, allocateToMold, delInboundAllocation } from "@/api/warehouse/inboundAllocation";
+import { listInboundAllocation, getMaterialRequirements, allocateToMold, delInboundAllocation, releaseInboundAllocationToFreeStock } from "@/api/warehouse/inboundAllocation";
 import { listMaterialInboundDetail } from "@/api/material/inboundDetail";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, getCurrentInstance, computed } from 'vue';
@@ -259,6 +306,7 @@ const moldRequirements = ref([]);
 const selectedMolds = ref([]);
 const allocationTraceList = ref([]);
 const allocateOpen = ref(false);
+const freeStockOpen = ref(false);
 const loading = ref(true);
 const pendingLoading = ref(false);
 const traceLoading = ref(false);
@@ -266,7 +314,14 @@ const showSearch = ref(true);
 const total = ref(0);
 const ids = ref([]);
 const currentDetail = ref({});
+const freeStockDetail = ref({});
 const selectedAllocations = ref([]);
+const freeStockForm = ref({
+  freeStockQuantity: 0,
+  freeStockReasonType: "remainder",
+  abnormalFlag: false,
+  remark: ""
+});
 
 const data = reactive({
   queryParams: {
@@ -310,6 +365,10 @@ function formatDetailTarget(detail = {}) {
 
 function canAllocateDetail(detail = {}) {
   return String(detail.ownershipModeSnapshot ?? "") === "allocate_after_inbound" && toNumber(detail.unassignedQuantity) > 0;
+}
+
+function canReleaseToFreeStock(detail = {}) {
+  return toNumber(detail.unassignedQuantity) > 0 && !["locked", "scrapped", "depleted"].includes(String(detail.assignmentStatus || ""));
 }
 
 async function getPendingDetailList() {
@@ -450,7 +509,10 @@ function openAllocateDialog(detail) {
   currentDetail.value = detail;
   allocationTraceList.value = [];
   Promise.all([
-    getMaterialRequirements(detail.materialId),
+    getMaterialRequirements(detail.materialId ?? detail.material_id, {
+      inboundDetailId: detail.id,
+      materialId: detail.materialId ?? detail.material_id
+    }),
     loadAllocationTrace(detail.id)
   ]).then(([response]) => {
     moldRequirements.value = (response.data || []).map(item => ({
@@ -471,6 +533,7 @@ function submitAllocate() {
       mold_no: m.moldNo,
       mold_name: m.moldName,
       part_id: m.partId,
+      part_no: m.partNo,
       part_name: m.partName,
       bom_id: m.bomId,
       bom_no: m.bomNo,
@@ -493,6 +556,42 @@ function submitAllocate() {
     return getList();
   }).then(() => {
     allocateOpen.value = false;
+  });
+}
+
+function openFreeStockDialog(detail) {
+  if (!canReleaseToFreeStock(detail)) {
+    ElMessage.warning("当前入库明细没有可转空闲的未分配数量");
+    return;
+  }
+  freeStockDetail.value = detail;
+  freeStockForm.value = {
+    freeStockQuantity: Number(toNumber(detail.unassignedQuantity).toFixed(3)),
+    freeStockReasonType: "remainder",
+    abnormalFlag: false,
+    remark: ""
+  };
+  freeStockOpen.value = true;
+}
+
+function submitFreeStock() {
+  const freeStockQuantity = toNumber(freeStockForm.value.freeStockQuantity);
+  if (freeStockQuantity <= 0) {
+    ElMessage.warning("请填写转空闲数量");
+    return;
+  }
+  const data = {
+    inboundDetailId: freeStockDetail.value.id,
+    quantity: freeStockQuantity,
+    reasonType: freeStockForm.value.freeStockReasonType,
+    abnormalFlag: freeStockForm.value.abnormalFlag,
+    remark: freeStockForm.value.remark
+  };
+  releaseInboundAllocationToFreeStock(data).then(() => {
+    ElMessage.success("转空闲料成功");
+    return getList();
+  }).then(() => {
+    freeStockOpen.value = false;
   });
 }
 

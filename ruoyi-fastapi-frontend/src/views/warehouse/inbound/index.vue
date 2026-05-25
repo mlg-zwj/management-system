@@ -247,7 +247,7 @@
               </template>
             </el-table-column>
             <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
-            <el-table-column label="物料名称" align="center" prop="materialName" :show-overflow-tooltip="true" />
+            <el-table-column label="材质" align="center" prop="materialName" :show-overflow-tooltip="true" />
             <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
               <template #default="scope">
                 <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
@@ -618,6 +618,7 @@ function applyMaterialSnapshot(detail = {}, source = {}) {
   return {
     ...detail,
     materialCategory,
+    materialName: material?.materialName ?? source.materialName ?? source.material_name ?? detail.materialName,
     ownershipModeSnapshot,
     ownershipModeLabel: source.ownershipModeLabel ?? source.ownership_mode_label ?? detail.ownershipModeLabel ?? labelOwnershipMode(ownershipModeSnapshot, materialCategory)
   };
@@ -682,6 +683,7 @@ function normalizePurchaseOrder(source = {}) {
 function normalizeMaterial(source = {}) {
   const materialCategory = source.materialCategory ?? source.material_category;
   const ownershipMode = normalizeOwnershipMode(source.ownershipMode ?? source.ownership_mode, materialCategory);
+  const inventoryIdentityKey = source.inventoryIdentityKey ?? source.inventory_identity_key ?? "";
   return {
     id: source.id,
     materialNo: source.materialNo ?? source.material_no,
@@ -691,7 +693,8 @@ function normalizeMaterial(source = {}) {
     ownershipModeLabel: labelOwnershipMode(ownershipMode, materialCategory),
     specification: source.specification,
     unit: source.unit,
-    unitPrice: source.unitPrice ?? source.unit_price ?? 0
+    unitPrice: source.unitPrice ?? source.unit_price ?? 0,
+    inventoryIdentityKey
   };
 }
 

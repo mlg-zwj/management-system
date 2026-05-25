@@ -42,6 +42,37 @@ class PurchaseArrivalConfirmService:
         except (TypeError, ValueError):
             return 0.0
 
+    @staticmethod
+    def _camel_name(value: str) -> str:
+        parts = value.split('_')
+        return parts[0] + ''.join(part[:1].upper() + part[1:] for part in parts[1:])
+
+    @classmethod
+    def _read_value(cls, source, field_name: str):
+        camel_name = cls._camel_name(field_name)
+        if isinstance(source, dict):
+            return source.get(field_name, source.get(camel_name))
+        if hasattr(source, field_name):
+            return getattr(source, field_name)
+        if hasattr(source, camel_name):
+            return getattr(source, camel_name)
+        return None
+
+    @classmethod
+    def _resolve_arrival_confirmed_qty(
+        cls,
+        *,
+        delivery_qty: float,
+        arrival_confirmed_qty: float,
+        arrival_exception_qty: float,
+        received_qty: float,
+    ) -> float:
+        inferred_confirmed_qty = max(arrival_confirmed_qty, received_qty)
+        if delivery_qty <= 0:
+            return round(inferred_confirmed_qty, 3)
+        confirmable_qty = max(delivery_qty - arrival_exception_qty, 0)
+        return round(min(inferred_confirmed_qty, confirmable_qty), 3)
+
     @classmethod
     def _build_arrival_status(cls, delivery_qty: float, arrival_confirmed_qty: float, arrival_exception_qty: float, delivery_status: str | None) -> str:
         if cls._clean_text(delivery_status) == PurchaseSupplierDeliveryService.CANCELLED:
@@ -61,16 +92,22 @@ class PurchaseArrivalConfirmService:
 
     @classmethod
     def _build_delivery_snapshot(cls, delivery) -> dict[str, float | str]:
-        delivery_qty = cls._to_number(getattr(delivery, 'delivery_qty', 0))
-        arrival_confirmed_qty = cls._to_number(getattr(delivery, 'arrival_confirmed_qty', 0))
-        arrival_exception_qty = cls._to_number(getattr(delivery, 'arrival_exception_qty', 0))
-        received_qty = cls._to_number(getattr(delivery, 'received_qty', 0))
-        return_qty = cls._to_number(getattr(delivery, 'return_qty', 0))
+        delivery_qty = cls._to_number(cls._read_value(delivery, 'delivery_qty'))
+        arrival_confirmed_qty = cls._to_number(cls._read_value(delivery, 'arrival_confirmed_qty'))
+        arrival_exception_qty = cls._to_number(cls._read_value(delivery, 'arrival_exception_qty'))
+        received_qty = cls._to_number(cls._read_value(delivery, 'received_qty'))
+        return_qty = cls._to_number(cls._read_value(delivery, 'return_qty'))
+        arrival_confirmed_qty = cls._resolve_arrival_confirmed_qty(
+            delivery_qty=delivery_qty,
+            arrival_confirmed_qty=arrival_confirmed_qty,
+            arrival_exception_qty=arrival_exception_qty,
+            received_qty=received_qty,
+        )
         arrival_status = cls._build_arrival_status(
             delivery_qty,
             arrival_confirmed_qty,
             arrival_exception_qty,
-            getattr(delivery, 'status', None),
+            cls._read_value(delivery, 'status'),
         )
         return {
             'delivery_qty': delivery_qty,
@@ -111,6 +148,19 @@ class PurchaseArrivalConfirmService:
         result = await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size, is_page)
         rows = result.rows if is_page else result
         delivery_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
+        if delivery_ids:
+            await PurchaseSupplierDeliveryService.sync_delivery_tracking(db, set(delivery_ids))
+            tracking_map = await PurchaseSupplierDeliveryService._get_delivery_tracking_map(db, delivery_ids)
+            for row in rows:
+                delivery_id = row.get('id')
+                if delivery_id is None:
+                    continue
+                tracking = tracking_map.get(int(delivery_id))
+                if not tracking:
+                    continue
+                row['receivedQty'] = tracking.get('received_qty')
+                row['returnQty'] = tracking.get('return_qty')
+                row['status'] = tracking.get('status')
         delivery_display_map = await PurchaseSupplierDeliveryService._get_delivery_display_map(db, delivery_ids)
         for row in rows:
             snapshot = cls._build_delivery_snapshot(type('DeliveryRow', (), row)())

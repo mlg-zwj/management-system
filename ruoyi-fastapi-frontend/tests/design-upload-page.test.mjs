@@ -7,6 +7,8 @@ const card = readFileSync(resolve("src/views/design/upload/components/UploadResu
 const table = readFileSync(resolve("src/views/design/upload/components/UploadPreviewTable.vue"), "utf8");
 
 assert.doesNotMatch(page, /submitDesignUploadChange/);
+assert.doesNotMatch(page, /ElMessage\.error\(error\?\.message\s*\|\|\s*"导入失败"\)/);
+assert.match(page, /catch\s*\{\s*\/\/ request interceptor shows the backend business error\./);
 assert.doesNotMatch(card, /change-submit/);
 assert.doesNotMatch(card, /ChangeReasonPanel/);
 assert.match(card, /designOrderType/);
