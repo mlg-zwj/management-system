@@ -224,6 +224,7 @@
             <div class="electronic-order-subtitle">默认预览生产流转单，系统档案版后续接入。</div>
           </div>
           <div class="electronic-order-header-actions">
+            <el-button icon="Refresh" :loading="electronicOrderLoading" @click="refreshElectronicOrderDialog">刷新</el-button>
             <el-button icon="Link" :disabled="!electronicOrderForm.qrCode.url" @click="openElectronicOrderScanPage">跳转页面</el-button>
             <el-button icon="FolderOpened" @click="openElectronicOrderNcAttachmentDialog">NC程序单附件</el-button>
             <el-dropdown trigger="click" @command="handleElectronicOrderExportCommand">
@@ -322,7 +323,7 @@
                   </tr>
                   <tr class="traveler-section-row"><td colspan="23">二、工序流转与报工记录</td></tr>
                   <tr class="traveler-table-header">
-                    <td>序号</td><td>工序编号</td><td>工序</td><td>面/部位</td><td colspan="2">工艺要求</td><td>计划h</td><td>实际设备</td><td>操作人</td><td colspan="2">开始时间</td><td colspan="2">结束时间</td><td>计划数</td><td>完成数</td><td>合格数</td><td>不良/返修</td><td>检验人</td><td>状态</td><td colspan="2">异常/备注</td><td colspan="2">签名</td>
+                    <td>序号</td><td>工序编号</td><td>工序</td><td>面/部位</td><td colspan="2">工艺要求</td><td>计划h</td><td>实际设备</td><td>操作人</td><td colspan="2">开始时间</td><td colspan="2">结束时间</td><td>计划数</td><td>完成数</td><td>合格数</td><td>报废/返修</td><td>检验人</td><td>状态</td><td colspan="2">异常/备注</td><td colspan="2">签名</td>
                   </tr>
                   <tr v-for="row in travelerOperationPreviewRows" :key="`op-${row.__previewIndex}`">
                     <td>{{ row.index || row.__previewIndex }}</td>
@@ -338,10 +339,10 @@
                     <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).plannedQuantity || electronicOrderForm.workOrder.planQuantity) }}</td>
                     <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).actualQuantity) }}</td>
                     <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).qualifiedQuantity) }}</td>
-                    <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).reworkQuantity || travelerOperationRecord(row).scrapQuantity) }}</td>
+                    <td>{{ travelerScrapReworkText(travelerOperationRecord(row)) }}</td>
                     <td>{{ formatDisplayValue(travelerOperationRecord(row).inspectorName) }}</td>
                     <td :class="travelerOperationStatus(row) === '已完成' ? 'traveler-status-done' : 'traveler-status-pending'">{{ travelerOperationStatus(row) }}</td>
-                    <td colspan="2"></td>
+                    <td colspan="2">{{ formatDisplayValue(travelerOperationRecord(row).scheduleRemark) }}</td>
                     <td colspan="2"></td>
                   </tr>
                   <tr class="traveler-section-row"><td colspan="23">三、质量确认 / 异常处理</td></tr>
@@ -1329,7 +1330,7 @@ const travelerOperationRecordMap = computed(() => {
   const map = new Map()
   const rows = Array.isArray(electronicOrderForm.value?.scheduleRecordRows) ? electronicOrderForm.value.scheduleRecordRows : []
   rows.forEach((item) => {
-    travelerOperationKeys(item).forEach((key) => {
+    travelerOperationRecordKeys(item).forEach((key) => {
       if (key && !map.has(key)) {
         map.set(key, item)
       }
@@ -1374,17 +1375,27 @@ function firstTravelerValue(...values) {
   return value === undefined || value === null || value === '' ? '--' : value
 }
 
-function travelerOperationKeys(row = {}) {
-  return [
-    row.operationNo,
-    row.operationName,
+function uniqueTravelerKeys(values = []) {
+  return Array.from(new Set(values.map((item) => String(item ?? '').trim()).filter(Boolean)))
+}
+
+function travelerFaceKeys(row = {}) {
+  return uniqueTravelerKeys([row.faceDetail, row.faceName, row.faceCode])
+}
+
+function travelerOperationRecordKeys(row = {}) {
+  const faceKeys = travelerFaceKeys(row)
+  const baseKeys = uniqueTravelerKeys([row.operationName, row.operationNo])
+  const strictKeys = [
     row.operationDisplayName,
-    row.index
-  ].map((item) => String(item ?? '').trim()).filter(Boolean)
+    ...baseKeys.flatMap((baseKey) => faceKeys.map((faceKey) => `${baseKey}-${faceKey}`))
+  ]
+  const fallbackKeys = faceKeys.length ? [] : [row.operationNo, row.operationName, row.index]
+  return uniqueTravelerKeys([...strictKeys, ...fallbackKeys])
 }
 
 function travelerOperationRecord(row = {}) {
-  const keys = travelerOperationKeys(row)
+  const keys = travelerOperationRecordKeys(row)
   return keys.map((key) => travelerOperationRecordMap.value.get(key)).find(Boolean) || {}
 }
 
@@ -1394,12 +1405,34 @@ function travelerOperationRequirement(row = {}) {
 
 function travelerOperationStatus(row = {}) {
   const record = travelerOperationRecord(row)
+  const latestReportType = String(record.latestReportType || record.latest_report_type || record.reportType || '').trim().toLowerCase()
+  if (latestReportType === 'quality') {
+    return '已完成'
+  }
+  if (latestReportType === 'complete') {
+    return '待质检'
+  }
   const doneValues = [record.actualEndTime, record.actualQuantity, record.qualifiedQuantity].filter((item) => item !== undefined && item !== null && item !== '')
   if (doneValues.length) {
-    return '已完成'
+    return '待质检'
   }
   const startValues = [record.actualStartTime, record.reportTime, record.operatorName].filter((item) => item !== undefined && item !== null && item !== '')
   return startValues.length ? '进行中' : '未开始'
+}
+
+function travelerScrapReworkText(record = {}) {
+  const scrapQuantity = Number(record.scrapQuantity || 0)
+  const reworkQuantity = Number(record.reworkQuantity || 0)
+  const scrapText = scrapQuantity > 0 ? formatElectronicOrderNumber(record.scrapQuantity) : ''
+  const reworkText = reworkQuantity > 0 ? formatElectronicOrderNumber(record.reworkQuantity) : ''
+  const parts = []
+  if (scrapText) {
+    parts.push(`报废 ${scrapText}`)
+  }
+  if (reworkText) {
+    parts.push(`返修 ${reworkText}`)
+  }
+  return parts.join(' / ') || '--'
 }
 
 function travelerMaterialRemark(row = {}) {
@@ -1579,6 +1612,7 @@ function normalizeElectronicOrderOperationRow(item = {}, workOrder = {}, schedul
     qualifiedQuantity: item.qualifiedQuantity ?? '',
     reworkQuantity: item.reworkQuantity ?? '',
     scrapQuantity: item.scrapQuantity ?? '',
+    qualityDispositionText: item.qualityDispositionText ?? item.quality_disposition_text ?? '',
     scheduleRemark: item.scheduleRemark ?? ''
   }
 }
@@ -2047,6 +2081,27 @@ function handleExecutionDetail(row) {
   router.push(`/production/workOrder-execution/index/${workOrderId}`)
 }
 
+async function loadElectronicOrderDialog(workOrderId, options = {}) {
+  if (!workOrderId) {
+    return
+  }
+  const { closeOnError = false, showSuccess = false } = options
+  electronicOrderLoading.value = true
+  try {
+    const response = await getWorkOrderElectronicOrder(workOrderId)
+    electronicOrderForm.value = normalizeElectronicOrder(dataOf(response))
+    if (showSuccess) {
+      ElMessage.success('电子工单已刷新')
+    }
+  } catch (error) {
+    if (closeOnError) {
+      electronicOrderOpen.value = false
+    }
+  } finally {
+    electronicOrderLoading.value = false
+  }
+}
+
 function openElectronicOrderDialog(row) {
   const targetRow = row || selectedRows.value[0]
   const workOrderId = targetRow?.id || ids.value[0]
@@ -2059,14 +2114,16 @@ function openElectronicOrderDialog(row) {
   electronicOrderQrDataUrl.value = ''
   electronicOrderPreviewTab.value = 'traveler'
   electronicOrderOpen.value = true
-  electronicOrderLoading.value = true
-  getWorkOrderElectronicOrder(workOrderId).then((response) => {
-    electronicOrderForm.value = normalizeElectronicOrder(dataOf(response))
-  }).catch(() => {
-    electronicOrderOpen.value = false
-  }).finally(() => {
-    electronicOrderLoading.value = false
-  })
+  loadElectronicOrderDialog(workOrderId, { closeOnError: true })
+}
+
+function refreshElectronicOrderDialog() {
+  const workOrderId = electronicOrderWorkOrderId.value
+  if (!workOrderId) {
+    ElMessage.warning('未获取到工单 ID')
+    return
+  }
+  loadElectronicOrderDialog(workOrderId, { showSuccess: true })
 }
 
 function handleElectronicOrderExportCommand(command) {

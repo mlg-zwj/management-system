@@ -421,14 +421,29 @@
         <el-form-item label="实际完成量" prop="actualQuantity" v-if="procedureForm.action === 'complete'">
           <el-input-number v-model="procedureForm.actualQuantity" :min="0" :max="procedureForm.planQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="合格" prop="qualifiedQuantity" v-if="procedureForm.action === 'complete'">
-          <el-input-number v-model="procedureForm.qualifiedQuantity" :min="0" :max="procedureForm.actualQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        <el-form-item label="质检结果" prop="qualityResult" v-if="procedureForm.action === 'quality'">
+          <el-radio-group v-model="procedureForm.qualityResult" @change="handleProcedureQualityResultChange">
+            <el-radio-button label="pass">合格</el-radio-button>
+            <el-radio-button label="fail">不合格</el-radio-button>
+          </el-radio-group>
         </el-form-item>
-        <el-form-item label="返修" prop="reworkQuantity" v-if="procedureForm.action === 'complete'">
-          <el-input-number v-model="procedureForm.reworkQuantity" :min="0" :max="procedureForm.actualQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        <el-form-item label="合格数量" prop="qualifiedQuantity" v-if="procedureForm.action === 'quality' && procedureForm.qualityResult === 'pass'">
+          <el-input-number v-model="procedureForm.qualifiedQuantity" :min="0" :max="procedureForm.planQuantity || selectedProcedure.quantityCompleted || 0" :precision="0" controls-position="right" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="报废" prop="scrapQuantity" v-if="procedureForm.action === 'complete'">
-          <el-input-number v-model="procedureForm.scrapQuantity" :min="0" :max="procedureForm.actualQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
+        <el-form-item label="处置" prop="qualityDisposition" v-if="procedureForm.action === 'quality' && procedureForm.qualityResult === 'fail'">
+          <el-radio-group v-model="procedureForm.qualityDisposition">
+            <el-radio-button label="scrap">零件报废</el-radio-button>
+            <el-radio-button label="rework">零件返修</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="报废数量" prop="scrapQuantity" v-if="procedureForm.action === 'quality' && procedureForm.qualityResult === 'fail' && procedureForm.qualityDisposition === 'scrap'">
+          <el-input-number v-model="procedureForm.scrapQuantity" :min="0" :max="procedureForm.planQuantity || selectedProcedure.quantityCompleted || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="返修数量" prop="reworkQuantity" v-if="procedureForm.action === 'quality' && procedureForm.qualityResult === 'fail' && procedureForm.qualityDisposition === 'rework'">
+          <el-input-number v-model="procedureForm.reworkQuantity" :min="0" :max="procedureForm.planQuantity || selectedProcedure.quantityCompleted || 0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="原因" prop="qualityReason" v-if="procedureForm.action === 'quality' && procedureForm.qualityResult === 'fail'">
+          <el-input v-model="procedureForm.qualityReason" type="textarea" :rows="3" maxlength="500" show-word-limit />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="procedureForm.remark" type="textarea" :rows="2" />
@@ -822,7 +837,6 @@ import {
 import { addWorkReport } from '@/api/production/workReport'
 import {
   listDashboardOrders,
-  outsourceDashboardOrder,
   runDashboardOrderAction
 } from '@/api/production/procedureWorkReport'
 import {
@@ -966,6 +980,9 @@ const procedureForm = reactive({
   qualifiedQuantity: 0,
   reworkQuantity: 0,
   scrapQuantity: 0,
+  qualityResult: 'pass',
+  qualityDisposition: '',
+  qualityReason: '',
   remark: '',
 })
 
@@ -974,18 +991,29 @@ const procedureRules = {
   processName: [{ required: true, message: '请选择工序', trigger: 'change' }],
   action: [{ required: true, message: '请选择执行类型', trigger: 'change' }],
   actualQuantity: [{ validator: validateProcedureQuantity, trigger: ['blur', 'change'] }],
-  qualifiedQuantity: [{ validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] }],
-  reworkQuantity: [{ validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] }],
-  scrapQuantity: [{ validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] }],
+  qualifiedQuantity: [
+    { validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] },
+    { validator: validateProcedureQualityQuantity, trigger: ['blur', 'change'] },
+  ],
+  reworkQuantity: [
+    { validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] },
+    { validator: validateProcedureQualityQuantity, trigger: ['blur', 'change'] },
+  ],
+  scrapQuantity: [
+    { validator: validateProcedureResultQuantity, trigger: ['blur', 'change'] },
+    { validator: validateProcedureQualityQuantity, trigger: ['blur', 'change'] },
+  ],
+  qualityResult: [{ required: true, message: '请选择质检结果', trigger: 'change' }],
+  qualityDisposition: [{ validator: validateProcedureQualityDisposition, trigger: 'change' }],
 }
 
 const procedureActionOptions = [
   { label: '开始', value: 'start' },
   { label: '派回', value: 'sendback' },
   { label: '完成', value: 'complete' },
+  { label: '质检', value: 'quality' },
   { label: '取消', value: 'cancel' },
   { label: '暂停', value: 'pause' },
-  { label: '委外', value: 'outsource' },
 ]
 
 const procedureActionLabelMap = procedureActionOptions.reduce((result, item) => {
@@ -1308,7 +1336,8 @@ function operationRouteKeys(row = {}) {
 
 function operationStatusLabel(row = {}) {
   const reportType = String(row.record?.reportType || row.record?.reportTypeLabel || '').toLowerCase()
-  if (String(row.record?.reportTypeLabel || '').includes('完成') || reportType === 'complete') return '已完成'
+  if (reportType === 'quality') return '已完成'
+  if (String(row.record?.reportTypeLabel || '').includes('完成') || reportType === 'complete') return '待质检'
   if (row.record?.reportTime || row.record?.actualQuantity || row.record?.operatorName) return '进行中'
   return '未开始'
 }
@@ -1316,6 +1345,7 @@ function operationStatusLabel(row = {}) {
 function operationStatusTag(row = {}) {
   const label = operationStatusLabel(row)
   if (label === '已完成') return 'success'
+  if (label === '待质检') return 'warning'
   if (label === '进行中') return 'warning'
   return 'info'
 }
@@ -1925,6 +1955,9 @@ async function openProcedureWorkReport() {
   procedureForm.qualifiedQuantity = 0
   procedureForm.reworkQuantity = 0
   procedureForm.scrapQuantity = 0
+  procedureForm.qualityResult = 'pass'
+  procedureForm.qualityDisposition = ''
+  procedureForm.qualityReason = ''
   procedureForm.remark = ''
   procedureRef.value?.clearValidate?.()
   await loadProcedureRows()
@@ -1955,7 +1988,8 @@ function statusFromProcedureReportType(reportType) {
       start: 'running',
       progress: 'running',
       pause: 'paused',
-      complete: 'completed',
+      complete: 'pending_quality',
+      quality: 'completed',
       sendback: 'sendback',
       cancel: 'canceled',
       canceled: 'canceled',
@@ -1985,6 +2019,7 @@ function normalizeProcedureRow(row = {}) {
     latestReportType,
     startTime: row.startTime ?? row.start_time ?? row.startdate ?? null,
     endTime: row.endTime ?? row.end_time ?? row.enddate ?? null,
+    actualEnd: row.actualEnd ?? row.actual_end ?? null,
     quantity: Number(row.quantity ?? row.planQuantity ?? row.planned_quantity ?? 0),
     quantityCompleted: Number(row.quantityCompleted ?? row.quantity_completed ?? 0),
     isOutsourced:
@@ -2060,7 +2095,7 @@ function procedureState(row = {}) {
     proposed: 'pending',
     approved: 'scheduled',
     confirmed: 'running',
-    completed: 'completed',
+    completed: 'pending_quality',
     closed: 'closed',
   }
   return operationplanStatusMap[row.operationplanStatus] || 'pending'
@@ -2079,6 +2114,15 @@ function canProcedureAction(row = {}, actionType) {
   if (actionType === 'complete') {
     return ['approved', 'confirmed'].includes(dbStatus) || ['running', 'paused'].includes(businessStatus)
   }
+  if (actionType === 'quality') {
+    if (row.latestReportType === 'quality' || businessStatus === 'completed') return false
+    return (
+      ['completed', 'closed'].includes(dbStatus) ||
+      ['pending_quality', 'closed'].includes(businessStatus) ||
+      Boolean(row.actualEnd) ||
+      (Number(row.quantity || 0) > 0 && Number(row.quantityCompleted || 0) >= Number(row.quantity || 0))
+    )
+  }
   if (actionType === 'cancel') {
     return (
       ['proposed', 'approved', 'confirmed'].includes(dbStatus) ||
@@ -2087,11 +2131,6 @@ function canProcedureAction(row = {}, actionType) {
   }
   if (actionType === 'pause') {
     return businessStatus === 'running'
-  }
-  if (actionType === 'outsource') {
-    return ['proposed', 'approved', 'confirmed', 'pending', 'scheduled', 'canceled', 'sendback'].includes(
-      businessStatus || dbStatus
-    )
   }
   return false
 }
@@ -2197,6 +2236,23 @@ function handleProcedureOperatorChange() {
 }
 
 function applyProcedureQuantityDefaults() {
+  if (procedureForm.action === 'quality') {
+    const inspectQuantity = Number(selectedProcedure.value.quantityCompleted || procedureForm.planQuantity || selectedProcedure.value.quantity || 0)
+    procedureForm.actualQuantity = inspectQuantity
+    procedureForm.reworkQuantity = 0
+    procedureForm.scrapQuantity = 0
+    procedureForm.qualityResult = procedureForm.qualityResult || 'pass'
+    if (procedureForm.qualityResult === 'pass') {
+      procedureForm.qualifiedQuantity = inspectQuantity
+      procedureForm.qualityDisposition = ''
+      procedureForm.qualityReason = ''
+    } else if (!procedureForm.qualityDisposition) {
+      procedureForm.qualifiedQuantity = 0
+      procedureForm.qualityDisposition = 'scrap'
+      procedureForm.scrapQuantity = inspectQuantity
+    }
+    return
+  }
   if (procedureForm.action !== 'complete') {
     procedureForm.actualQuantity = 0
     procedureForm.qualifiedQuantity = 0
@@ -2251,6 +2307,53 @@ function validateProcedureResultQuantity(rule, value, callback) {
   callback()
 }
 
+function validateProcedureQualityDisposition(rule, value, callback) {
+  if (procedureForm.action === 'quality' && procedureForm.qualityResult === 'fail' && !value) {
+    callback(new Error('请选择不合格处置方式'))
+    return
+  }
+  callback()
+}
+
+function validateProcedureQualityQuantity(rule, value, callback) {
+  if (procedureForm.action !== 'quality') {
+    callback()
+    return
+  }
+  const limitQuantity = Number(selectedProcedure.value.quantityCompleted || procedureForm.planQuantity || 0)
+  const targetQuantity =
+    procedureForm.qualityResult === 'pass'
+      ? Number(procedureForm.qualifiedQuantity || 0)
+      : Number(procedureForm.qualityDisposition === 'rework' ? procedureForm.reworkQuantity || 0 : procedureForm.scrapQuantity || 0)
+  if (Number.isNaN(targetQuantity) || targetQuantity <= 0) {
+    callback(new Error('质检数量必须大于0'))
+    return
+  }
+  if (limitQuantity > 0 && targetQuantity > limitQuantity) {
+    callback(new Error(`质检数量不能大于已完成数量（${limitQuantity}）`))
+    return
+  }
+  callback()
+}
+
+function handleProcedureQualityResultChange(value) {
+  const inspectQuantity = Number(selectedProcedure.value.quantityCompleted || procedureForm.planQuantity || selectedProcedure.value.quantity || 0)
+  procedureForm.actualQuantity = inspectQuantity
+  if (value === 'pass') {
+    procedureForm.qualifiedQuantity = inspectQuantity
+    procedureForm.reworkQuantity = 0
+    procedureForm.scrapQuantity = 0
+    procedureForm.qualityDisposition = ''
+    procedureForm.qualityReason = ''
+  } else if (!procedureForm.qualityDisposition) {
+    procedureForm.qualifiedQuantity = 0
+    procedureForm.qualityDisposition = 'scrap'
+    procedureForm.scrapQuantity = inspectQuantity
+    procedureForm.reworkQuantity = 0
+  }
+  procedureRef.value?.clearValidate?.(['qualityDisposition', 'qualityReason', 'qualifiedQuantity', 'reworkQuantity', 'scrapQuantity'])
+}
+
 async function submitProcedureReport() {
   const valid = await procedureRef.value?.validate?.().catch(() => false)
   if (!valid) return
@@ -2264,41 +2367,35 @@ async function submitProcedureReport() {
   }
   procedureSubmitting.value = true
   try {
-    if (procedureForm.action === 'outsource') {
-      await outsourceDashboardOrder({
-        reference: procedureForm.reference,
-        confirm: true,
-        reason: procedureForm.remark || '扫码工作台委外',
-        create_outsource_order: false,
-        faceDetail: procedureForm.faceDetail || undefined,
-        resource: procedureForm.resource || undefined,
-        operator: procedureForm.operator || undefined,
-        process: selectedProcedure.value.processName || undefined,
-        part_code: selectedProcedure.value.partCode || undefined,
-        mold_code: selectedProcedure.value.moldCode || undefined,
-        project_code: selectedProcedure.value.projectCode || undefined,
-      })
-    } else {
-      const dashboardAction = {
-        start: 'start',
-        sendback: 'sendback',
-        complete: 'finish',
-        cancel: 'cancel',
-        pause: 'pause',
-      }[procedureForm.action]
-      await runDashboardOrderAction({
-        reference: procedureForm.reference,
-        action: dashboardAction,
-        faceDetail: procedureForm.faceDetail || undefined,
-        resource: procedureForm.resource || undefined,
-        operator: procedureForm.operator || undefined,
-        actualQuantity: procedureForm.action === 'complete' ? procedureForm.actualQuantity : undefined,
-        qualifiedQuantity: procedureForm.action === 'complete' ? procedureForm.qualifiedQuantity : undefined,
-        reworkQuantity: procedureForm.action === 'complete' ? procedureForm.reworkQuantity : undefined,
-        scrapQuantity: procedureForm.action === 'complete' ? procedureForm.scrapQuantity : undefined,
-        remark: procedureForm.remark || undefined,
-      })
-    }
+    const dashboardAction = {
+      start: 'start',
+      sendback: 'sendback',
+      complete: 'finish',
+      quality: 'quality',
+      cancel: 'cancel',
+      pause: 'pause',
+    }[procedureForm.action]
+    const isQualityAction = procedureForm.action === 'quality'
+    const actualQuantity = isQualityAction
+      ? (procedureForm.qualityResult === 'pass'
+        ? procedureForm.qualifiedQuantity
+        : (procedureForm.qualityDisposition === 'rework' ? procedureForm.reworkQuantity : procedureForm.scrapQuantity))
+      : procedureForm.actualQuantity
+    await runDashboardOrderAction({
+      reference: procedureForm.reference,
+      action: dashboardAction,
+      faceDetail: procedureForm.faceDetail || undefined,
+      resource: procedureForm.resource || undefined,
+      operator: procedureForm.operator || undefined,
+      actualQuantity: ['complete', 'quality'].includes(procedureForm.action) ? actualQuantity : undefined,
+      qualifiedQuantity: procedureForm.action === 'complete' || (isQualityAction && procedureForm.qualityResult === 'pass') ? procedureForm.qualifiedQuantity : undefined,
+      reworkQuantity: procedureForm.action === 'complete' || (isQualityAction && procedureForm.qualityDisposition === 'rework') ? procedureForm.reworkQuantity : undefined,
+      scrapQuantity: procedureForm.action === 'complete' || (isQualityAction && procedureForm.qualityDisposition === 'scrap') ? procedureForm.scrapQuantity : undefined,
+      qualityResult: isQualityAction ? procedureForm.qualityResult : undefined,
+      qualityDisposition: isQualityAction ? procedureForm.qualityDisposition || undefined : undefined,
+      qualityReason: isQualityAction ? procedureForm.qualityReason || undefined : undefined,
+      remark: procedureForm.remark || undefined,
+    })
     ElMessage.success(`${procedureActionLabelMap[procedureForm.action] || '操作'}成功`)
     procedureOpen.value = false
     procedureRowsWorkOrderNo.value = ''
