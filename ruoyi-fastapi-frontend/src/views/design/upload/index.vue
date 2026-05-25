@@ -89,8 +89,8 @@ async function handleConfirmImport(card) {
       statusText: "已导入请购",
     });
     ElMessage.success(data.message || "导入成功");
-  } catch (error) {
-    ElMessage.error(error?.message || "导入失败");
+  } catch {
+    // request interceptor shows the backend business error.
   }
 }
 </script>

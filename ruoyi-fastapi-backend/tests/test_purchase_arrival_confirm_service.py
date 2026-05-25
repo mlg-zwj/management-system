@@ -263,6 +263,39 @@ class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot['pending_inbound_qty'], 4)
         self.assertEqual(snapshot['pending_arrival_qty'], 0)
 
+    def test_arrival_snapshot_accepts_camel_case_rows_and_infers_received_as_arrived(self):
+        row = SimpleNamespace(
+            deliveryQty=6,
+            arrivalConfirmedQty=0,
+            arrivalExceptionQty=0,
+            receivedQty=6,
+            returnQty=0,
+            status='received',
+        )
+
+        snapshot = PurchaseArrivalConfirmService._build_delivery_snapshot(row)
+
+        self.assertEqual(snapshot['arrival_confirmed_qty'], 6)
+        self.assertEqual(snapshot['pending_arrival_qty'], 0)
+        self.assertEqual(snapshot['pending_inbound_qty'], 0)
+        self.assertEqual(snapshot['arrival_status'], 'arrival_confirmed')
+
+    def test_delivery_pending_snapshot_treats_confirmed_inbound_as_arrived(self):
+        detail = SimpleNamespace(
+            id=101,
+            delivery_qty=6,
+            arrival_confirmed_qty=0,
+            arrival_exception_qty=0,
+            received_qty=6,
+            return_qty=0,
+        )
+
+        snapshot = PurchaseSupplierDeliveryService._build_delivery_pending_snapshot(detail)
+
+        self.assertEqual(snapshot['arrival_confirmed_qty'], 6)
+        self.assertEqual(snapshot['pending_arrival_qty'], 0)
+        self.assertEqual(snapshot['pending_inbound_qty'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

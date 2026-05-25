@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,6 +8,7 @@ from module_admin.entity.do.design_upload_session_do import DesignUploadSession
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.service.design_upload_parse_service import DesignUploadParseService
+from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
@@ -23,6 +25,32 @@ class DesignUploadImportService:
     @classmethod
     def _resolve_import_procurement_strategy(cls, material_category: str) -> str | None:
         return PurchaseRequestDetailService._normalize_procurement_strategy(material_category)
+
+    @classmethod
+    def build_import_material_identity(cls, mold_code: str | None, sheet_type: str, row: dict) -> dict:
+        material_token = str(row.get("material_mark") or row.get("materialNo") or row.get("item_name") or "").strip()
+        board_part_code = str(row.get("item_code_full") or row.get("materialNo") or "").strip()
+        specification = str(row.get("spec_raw") or row.get("specification") or "").strip()
+        scope_type = "part" if sheet_type == "steel" else sheet_type
+        identity_key = MaterialService.build_inventory_identity_key(
+            mold_no=mold_code,
+            board_part_code=board_part_code,
+            material_token=material_token,
+            scope_type=scope_type,
+            shared_group_code=row.get("shared_group_code") or row.get("sharedGroupCode"),
+            length=row.get("length"),
+            width=row.get("width"),
+            height=row.get("height"),
+            specification=specification,
+        )
+        return {
+            "board_part_code": board_part_code,
+            "material_token": material_token,
+            "specification": specification,
+            "scope_type": scope_type,
+            "shared_group_code": row.get("shared_group_code") or row.get("sharedGroupCode"),
+            "inventory_identity_key": identity_key,
+        }
 
     @classmethod
     async def _load_session(cls, db: AsyncSession, session_id: int) -> DesignUploadSession:
@@ -42,16 +70,71 @@ class DesignUploadImportService:
         return await DesignUploadParseService._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
 
     @classmethod
+    async def _prepare_preview_rows_for_import(
+        cls,
+        db: AsyncSession,
+        sheet_type: str,
+        preview_rows: list[dict],
+    ) -> list[dict]:
+        if sheet_type != "steel":
+            return preview_rows
+
+        prepared_rows = [dict(row) for row in preview_rows]
+        needs_density = False
+        for row in prepared_rows:
+            material_mark = DesignUploadParseService._clean_material_mark(str(row.get("material_mark") or ""))
+            if material_mark:
+                row["material_mark"] = material_mark
+            spec_raw = DesignUploadParseService._normalize_text(str(row.get("spec_raw") or row.get("specification") or ""))
+            if spec_raw:
+                row["spec_raw"] = re.sub(r"\s*[xX脳]\s*", "*", spec_raw)
+            if material_mark and row.get("weight") in (None, "", 0):
+                needs_density = True
+
+        if not needs_density:
+            return prepared_rows
+
+        density_map = await DesignUploadParseService._load_steel_density_map(db)
+        for row in prepared_rows:
+            material_mark = str(row.get("material_mark") or "")
+            if not material_mark or row.get("weight") not in (None, "", 0):
+                continue
+            density = DesignUploadParseService._match_density(material_mark, density_map)
+            if density is None:
+                continue
+            weight = DesignUploadParseService._calculate_steel_weight_kg(
+                material_mark,
+                str(row.get("spec_raw") or row.get("specification") or ""),
+                row.get("qty", row.get("quantity")),
+                density=density,
+            )
+            if weight is None:
+                row["_weight_error"] = "invalid_spec"
+                continue
+            row["weight"] = weight
+        return prepared_rows
+
+    @classmethod
     def _validate_required_density(cls, sheet_type: str, preview_rows: list[dict]) -> None:
         if sheet_type != "steel":
             return
         missing = []
+        invalid_specs = []
         for row in preview_rows:
-            material_mark = str(row.get("material_mark") or "").strip()
+            material_mark = DesignUploadParseService._clean_material_mark(str(row.get("material_mark") or ""))
             if material_mark and row.get("weight") not in (None, "", 0):
+                continue
+            if material_mark and row.get("_weight_error") == "invalid_spec":
+                item_code = str(row.get("item_code_full") or row.get("materialNo") or "").strip()
+                spec_raw = str(row.get("spec_raw") or row.get("specification") or "").strip()
+                invalid_specs.append(f"{item_code or material_mark} {spec_raw}".strip())
                 continue
             if material_mark and material_mark not in missing:
                 missing.append(material_mark)
+        if invalid_specs:
+            raise ServiceException(
+                f"规格格式异常：{'; '.join(invalid_specs)}，请检查长宽厚标识，例如 100L*50W*10T"
+            )
         if missing:
             raise ServiceException(f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
 
@@ -85,6 +168,7 @@ class DesignUploadImportService:
         duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
         if duplicate_context.get("isDuplicate"):
             raise ServiceException(f"duplicate upload: {duplicate_context.get('requestNo')}")
+        preview_rows = await cls._prepare_preview_rows_for_import(db, sheet_type, preview_rows)
         cls._validate_required_density(sheet_type, preview_rows)
 
         request_no = await PurchaseRequestService.generate_request_no(db)
@@ -131,18 +215,56 @@ class DesignUploadImportService:
         material_category = cls._resolve_import_material_category(sheet_type)
         procurement_strategy = cls._resolve_import_procurement_strategy(material_category)
         for row in preview_rows:
+            identity = cls.build_import_material_identity(mold_code, sheet_type, row)
             specification = str(row.get("spec_raw") or row.get("specification") or "").strip() or None
             quantity = row.get("qty", row.get("quantity"))
             material_no = str(row.get("item_code_full") or row.get("materialNo") or "").strip() or None
             material_name = str(row.get("item_name") or row.get("materialName") or "").strip() or None
+            material_mark = DesignUploadParseService._clean_material_mark(str(row.get("material_mark") or "")) or None
             remark = cls._build_detail_remark(row)
+            material_type = (
+                MaterialService.MATERIAL_TYPE_CUSTOM
+                if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
+                else MaterialService.MATERIAL_TYPE_STANDARD
+            )
+            ownership_mode = (
+                MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN
+                if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
+                else MaterialService.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND
+            )
+            material = await MaterialService.resolve_material_by_identity(
+                db,
+                identity_key=identity["inventory_identity_key"],
+                material_name=(
+                    material_mark or identity["material_token"]
+                    if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
+                    else material_name or identity["material_token"]
+                ),
+                material_category=material_category,
+                material_type=material_type,
+                ownership_mode=ownership_mode,
+                specification=specification,
+                unit=str(row.get("unit") or "").strip() or None,
+                mold_id=None,
+                part_id=None,
+                created_by=user_id,
+            )
             detail = PurchaseRequestDetail(
                 request_id=request_id,
                 request_no=request_no,
+                material_id=getattr(material, "id", None),
+                scope_type=identity["scope_type"],
+                shared_group_code=identity["shared_group_code"],
+                board_part_code=identity["board_part_code"],
+                length=row.get("length"),
+                width=row.get("width"),
+                height=row.get("height"),
                 material_no=material_no,
                 material_name=material_name,
+                board_part_name=material_name,
+                part_name=material_name,
                 specification=specification,
-                material_mark=str(row.get("material_mark") or "").strip() or None,
+                material_mark=material_mark,
                 material_type=str(row.get("material_type") or "").strip() or None,
                 brand=str(row.get("brand") or "").strip() or None,
                 post_treatment=str(row.get("post_treatment") or "").strip() or None,

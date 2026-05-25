@@ -85,17 +85,41 @@ class MaterialInboundService:
         width,
         height,
     ) -> str:
-        return '|'.join(
-            [
-                str(material_no or '').strip() or '-',
-                str(scope_type or '').strip() or '-',
-                str(shared_group_code or '').strip() or '-',
-                str(board_part_code or '').strip() or '-',
-                cls._format_identity_segment(length),
-                cls._format_identity_segment(width),
-                cls._format_identity_segment(height),
-            ]
+        return MaterialService.build_inventory_identity_key(
+            mold_no=None,
+            board_part_code=board_part_code,
+            material_token=material_no,
+            scope_type=scope_type,
+            shared_group_code=shared_group_code,
+            length=length,
+            width=width,
+            height=height,
+            specification=None,
         )
+
+    @classmethod
+    def build_detail_identity_payload(cls, detail, material_token: str | None = None) -> dict:
+        material_token = (
+            material_token
+            or getattr(detail, 'material_mark', None)
+            or getattr(detail, 'material_no', None)
+            or getattr(detail, 'material_name', None)
+        )
+        identity_key = MaterialService.build_inventory_identity_key(
+            mold_no=getattr(detail, 'mold_no', None),
+            board_part_code=getattr(detail, 'board_part_code', None),
+            material_token=material_token,
+            scope_type=getattr(detail, 'scope_type', None),
+            shared_group_code=getattr(detail, 'shared_group_code', None),
+            length=getattr(detail, 'length', None),
+            width=getattr(detail, 'width', None),
+            height=getattr(detail, 'height', None),
+            specification=getattr(detail, 'specification', None),
+        )
+        return {
+            'material_token': str(material_token or '').strip(),
+            'inventory_identity_key': identity_key,
+        }
 
     @classmethod
     def _resolve_detail_effective_quantity(cls, detail: MaterialInboundDetailModel | MaterialInboundDetail) -> Decimal:
@@ -379,7 +403,11 @@ class MaterialInboundService:
         detail.height = getattr(request_detail, 'height', None) if request_detail is not None else detail.height
         detail.weight = getattr(request_detail, 'weight', None) if request_detail is not None else detail.weight
 
-        inventory_identity_key = getattr(request_detail, 'inventory_identity_key', None)
+        identity_payload = MaterialInboundService.build_detail_identity_payload(
+            detail,
+            material_token=getattr(request_detail, 'material_mark', None),
+        )
+        inventory_identity_key = getattr(request_detail, 'inventory_identity_key', None) or identity_payload['inventory_identity_key']
         if not inventory_identity_key and material_category == MaterialService.MATERIAL_CATEGORY_STEEL:
             inventory_identity_key = MaterialInboundService._build_inventory_identity_key(
                 material_no=detail.material_no or detail.material_name,
@@ -391,6 +419,27 @@ class MaterialInboundService:
                 height=detail.height,
             )
         detail.inventory_identity_key = inventory_identity_key
+
+        if not detail.material_id and detail.inventory_identity_key:
+            resolved_material = await MaterialService.resolve_material_by_identity(
+                db,
+                identity_key=detail.inventory_identity_key,
+                material_name=detail.material_name or identity_payload['material_token'],
+                material_category=detail.material_category,
+                material_type=(
+                    MaterialService.MATERIAL_TYPE_CUSTOM
+                    if detail.material_category == MaterialService.MATERIAL_CATEGORY_STEEL
+                    else MaterialService.MATERIAL_TYPE_STANDARD
+                ),
+                ownership_mode=detail.ownership_mode_snapshot,
+                specification=detail.specification,
+                unit=detail.unit,
+                mold_id=detail.mold_id,
+                part_id=detail.part_id,
+                created_by=None,
+            )
+            detail.material_id = getattr(resolved_material, 'id', None)
+            detail.material_no = getattr(resolved_material, 'material_no', None) or detail.material_no
 
         if (not detail.specification or str(detail.specification).strip() == '-') and any(
             value not in (None, '') for value in [detail.length, detail.width, detail.height]

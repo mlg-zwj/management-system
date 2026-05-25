@@ -48,6 +48,14 @@ message_center_service_stub = types.ModuleType("module_admin.service.message_cen
 message_center_service_stub.MessageCenterService = types.SimpleNamespace(create_business_trace=AsyncMock())
 sys.modules["module_admin.service.message_center_service"] = message_center_service_stub
 
+material_supplier_service_stub = types.ModuleType("module_admin.service.material_supplier_service")
+material_supplier_service_stub.MaterialSupplierService = types.SimpleNamespace(
+    add_services=AsyncMock(),
+    edit_services=AsyncMock(),
+    get_options_by_material_services=AsyncMock(return_value=[]),
+)
+sys.modules["module_admin.service.material_supplier_service"] = material_supplier_service_stub
+
 
 def _normalize_material_category(value):
     mapping = {
@@ -133,6 +141,16 @@ class ExpiringFakeDb(FakeDb):
 
 
 class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.material_resolver_patch = patch(
+            "module_admin.service.design_upload_import_service.MaterialService.resolve_material_by_identity",
+            AsyncMock(return_value=SimpleNamespace(id=None, material_no=None)),
+        )
+        self.material_resolver_patch.start()
+
+    async def asyncTearDown(self):
+        self.material_resolver_patch.stop()
+
     def test_purchase_request_has_design_order_type_field(self):
         from module_admin.entity.do.purchase_request_do import PurchaseRequest
 
@@ -148,6 +166,75 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("chamfer_c", columns)
         self.assertIn("angle_degree", columns)
         self.assertIn("deep_cooling", columns)
+
+    def test_design_import_material_identity_uses_item_code_as_board_part_code(self):
+        row = {
+            "item_code_full": "DIE-01",
+            "item_name": "Lower Plate",
+            "material_mark": "Cr12MoV",
+            "spec_raw": "10L*20W*30T",
+            "qty": 1,
+            "unit": "件",
+        }
+
+        identity = DesignUploadImportService.build_import_material_identity(
+            mold_code="MOLD-001",
+            sheet_type="steel",
+            row=row,
+        )
+
+        self.assertEqual(identity["board_part_code"], "DIE-01")
+        self.assertEqual(identity["material_token"], "Cr12MoV")
+        self.assertTrue(identity["inventory_identity_key"].startswith("mold:MOLD-001|part:DIE-01|material:CR12MOV"))
+
+    async def test_confirm_import_binds_detail_to_resolved_material_identity(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+        resolved_material = SimpleNamespace(id=88, material_no="GL000088")
+        self.material_resolver_patch.stop()
+
+        try:
+            with (
+                patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+                patch(
+                    "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                    AsyncMock(return_value="PR202605060012"),
+                ),
+                patch(
+                    "module_admin.service.design_upload_import_service.MaterialService.resolve_material_by_identity",
+                    AsyncMock(return_value=resolved_material),
+                ) as resolve_mock,
+            ):
+                await DesignUploadImportService.confirm_import_services(
+                    db=db,
+                    session_id=12,
+                    mold_code="M260013-P3",
+                    sheet_type="steel",
+                    preview_rows=[
+                        {
+                            "item_code_full": "U1-01",
+                            "item_name": "Upper Plate",
+                            "material_mark": "45#",
+                            "spec_raw": "1400L*1450W*40T",
+                            "qty": 1,
+                            "unit": "pcs",
+                            "weight": 637.42,
+                        }
+                    ],
+                    user_id=1,
+                    user_name="admin",
+                )
+        finally:
+            self.material_resolver_patch.start()
+
+        detail = db.added[1]
+        self.assertEqual(detail.material_id, 88)
+        self.assertEqual(detail.board_part_code, "U1-01")
+        self.assertEqual(detail.board_part_name, "Upper Plate")
+        self.assertEqual(detail.material_no, "U1-01")
+        self.assertEqual(detail.material_name, "Upper Plate")
+        self.assertEqual(resolve_mock.await_args.kwargs["material_name"], "45#")
+        self.assertTrue(resolve_mock.await_args.kwargs["identity_key"].startswith("mold:M260013-P3|part:U1-01|material:45#"))
 
     async def test_confirm_import_normalizes_steel_material_category_and_strategy_codes(self):
         db = FakeDb()
@@ -254,6 +341,81 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.added[0].design_order_type, "new_model")
         self.assertEqual(db.added[0].urgency_level, "normal")
         db.commit.assert_awaited_once()
+
+    async def test_confirm_import_cleans_material_mark_to_uppercase(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060013"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=13,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[
+                    {
+                        "item_code_full": "UB-03",
+                        "item_name": "Upper Plate",
+                        "material_mark": " Cr12MoV ",
+                        "spec_raw": "110L*65W*20T",
+                        "qty": 1,
+                        "unit": "pcs",
+                        "weight": 1.1,
+                    }
+                ],
+                user_id=1,
+                user_name="admin",
+            )
+
+        detail = db.added[1]
+        self.assertEqual(detail.material_mark, "CR12MOV")
+        self.assertTrue(detail.material_id is None)
+
+    async def test_confirm_import_reports_invalid_steel_spec_when_density_exists(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060014"),
+            ),
+            patch(
+                "module_admin.service.design_upload_import_service.DesignUploadParseService._load_steel_density_map",
+                AsyncMock(return_value={"CR12MOV": 7.85}),
+            ),
+        ):
+            with self.assertRaises(Exception) as context:
+                await DesignUploadImportService.confirm_import_services(
+                    db=db,
+                    session_id=14,
+                    mold_code="M260013-P3",
+                    sheet_type="steel",
+                    preview_rows=[
+                        {
+                            "item_code_full": "DIE-01",
+                            "item_name": "Lower Plate",
+                            "material_mark": "CR12MOV",
+                            "spec_raw": "706.526L*705.79L*70.46T",
+                            "qty": 1,
+                            "unit": "pcs",
+                            "weight": None,
+                        }
+                    ],
+                    user_id=1,
+                    user_name="admin",
+                )
+
+        self.assertIn("规格格式异常", str(context.exception))
+        self.assertIn("DIE-01", str(context.exception))
+        self.assertEqual(db.added, [])
 
     async def test_confirm_import_stores_technical_requirements_on_purchase_request(self):
         db = FakeDb()

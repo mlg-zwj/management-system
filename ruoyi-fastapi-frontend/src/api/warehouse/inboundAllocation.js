@@ -15,16 +15,26 @@ export function getInboundAllocation(id) {
   })
 }
 
-export function getMaterialRequirements(materialId) {
+export function getMaterialRequirements(materialId, query = {}) {
+  const normalizedMaterialId = materialId ?? query.materialId ?? query.material_id ?? 0
   return request({
-    url: '/inbound/allocation/requirements/' + materialId,
-    method: 'get'
+    url: '/inbound/allocation/requirements/' + normalizedMaterialId,
+    method: 'get',
+    params: query
   })
 }
 
 export function allocateToMold(data) {
   return request({
     url: '/inbound/allocation/allocate',
+    method: 'post',
+    data: data
+  })
+}
+
+export function releaseInboundAllocationToFreeStock(data) {
+  return request({
+    url: '/inbound/allocation/free-stock',
     method: 'post',
     data: data
   })

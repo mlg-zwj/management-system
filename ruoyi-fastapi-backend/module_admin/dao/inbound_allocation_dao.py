@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -130,7 +130,7 @@ class InboundAllocationDao:
         await db.execute(delete(InboundAllocation).where(InboundAllocation.inbound_detail_id == inbound_detail_id))
 
     @classmethod
-    async def get_target_requirements(cls, db: AsyncSession, material_id: int) -> list[dict]:
+    async def get_target_requirements(cls, db: AsyncSession, material_id: int, *, mold_no: str | None = None, board_part_code: str | None = None, inventory_identity_key: str | None = None) -> list[dict]:
         from module_admin.entity.do.bom_do import Bom
         from module_admin.entity.do.mold_do import Mold
 
@@ -144,6 +144,10 @@ class InboundAllocationDao:
             .subquery()
         )
 
+        normalized_mold_no = str(mold_no or '').strip()
+        normalized_board_part_code = str(board_part_code or '').strip()
+        normalized_identity_key = str(inventory_identity_key or '').strip()
+
         query = (
             select(
                 Mold.id.label('mold_id'),
@@ -154,7 +158,7 @@ class InboundAllocationDao:
                 Part.part_name.label('part_name'),
                 Bom.id.label('bom_id'),
                 Bom.bom_no.label('bom_no'),
-                text("'bom_requirement'").label('target_requirement_type'),
+                literal('bom_requirement').label('target_requirement_type'),
                 Bom.id.label('target_requirement_id'),
                 Bom.material_id.label('material_id'),
                 Material.material_no.label('material_no'),
@@ -175,10 +179,15 @@ class InboundAllocationDao:
                 Bom.is_deleted == 0,
                 Mold.is_deleted == 0,
                 Bom.shortage_quantity > 0,
+                Mold.mold_no == normalized_mold_no if normalized_mold_no else True,
+                func.upper(Part.part_no) == normalized_board_part_code.upper() if normalized_board_part_code else True,
             )
             .order_by(Mold.priority.desc(), Bom.created_at.asc())
         )
 
         results = (await db.execute(query)).mappings().all()
         requirements = [dict(row) for row in results]
+        if normalized_identity_key:
+            for row in requirements:
+                row['inventory_identity_key'] = normalized_identity_key
         return CamelCaseUtil.transform_result(requirements)

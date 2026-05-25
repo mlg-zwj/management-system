@@ -97,3 +97,13 @@ class AllocateToMoldModel(BaseModel):
 
     inbound_detail_id: int
     allocations: list[dict]
+
+
+class ReleaseInboundToFreeStockModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    inbound_detail_id: int
+    quantity: Decimal
+    reason_type: str | None = None
+    remark: str | None = None
+    abnormal_flag: bool | None = False

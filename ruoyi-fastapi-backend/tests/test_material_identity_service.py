@@ -1,0 +1,152 @@
+import sys
+import types
+import unittest
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy.orm import DeclarativeBase
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType("config.database")
+config_database_stub.Base = _TestBase
+sys.modules["config.database"] = config_database_stub
+
+loguru_stub = types.ModuleType("loguru")
+loguru_stub.logger = types.SimpleNamespace(
+    info=lambda *args, **kwargs: None,
+    error=lambda *args, **kwargs: None,
+    warning=lambda *args, **kwargs: None,
+    debug=lambda *args, **kwargs: None,
+    exception=lambda *args, **kwargs: None,
+    add=lambda *args, **kwargs: None,
+    remove=lambda *args, **kwargs: None,
+)
+sys.modules["loguru"] = loguru_stub
+
+log_util_stub = types.ModuleType("utils.log_util")
+log_util_stub.logger = loguru_stub.logger
+sys.modules["utils.log_util"] = log_util_stub
+
+material_supplier_service_stub = types.ModuleType("module_admin.service.material_supplier_service")
+material_supplier_service_stub.MaterialSupplierService = types.SimpleNamespace(
+    add_services=AsyncMock(),
+    edit_services=AsyncMock(),
+    get_options_by_material_services=AsyncMock(return_value=[]),
+)
+sys.modules["module_admin.service.material_supplier_service"] = material_supplier_service_stub
+
+from module_admin.service.material_service import MaterialService
+
+
+class FakeMaterial:
+    def __init__(self, material_id):
+        self.id = material_id
+        self.material_no = f"GL{material_id:06d}"
+
+
+class MaterialIdentityServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_build_inventory_identity_key_normalizes_mold_part_material_and_size(self):
+        key = MaterialService.build_inventory_identity_key(
+            mold_no=" abc-001 ",
+            board_part_code=" die-01 ",
+            material_token=" cr12mov ",
+            scope_type=" part ",
+            shared_group_code="",
+            length=Decimal("10.000"),
+            width=Decimal("20.500"),
+            height=Decimal("30.0"),
+            specification=" 10*20.5*30 ",
+        )
+
+        self.assertEqual(
+            key,
+            "mold:ABC-001|part:DIE-01|material:CR12MOV|scope:PART|group:-|size:10x20.5x30|spec:10*20.5*30",
+        )
+
+    def test_build_inventory_identity_key_uses_dash_for_missing_optional_values(self):
+        key = MaterialService.build_inventory_identity_key(
+            mold_no="M001",
+            board_part_code="P001",
+            material_token="SKD11",
+            scope_type=None,
+            shared_group_code=None,
+            length=None,
+            width=None,
+            height=None,
+            specification=None,
+        )
+
+        self.assertEqual(key, "mold:M001|part:P001|material:SKD11|scope:-|group:-|size:-x-x-|spec:-")
+
+    async def test_resolve_material_by_identity_reuses_existing(self):
+        db = object()
+        existing = FakeMaterial(88)
+
+        with patch(
+            "module_admin.service.material_service.MaterialDao.get_by_inventory_identity_key",
+            AsyncMock(return_value=existing),
+        ) as lookup_mock:
+            result = await MaterialService.resolve_material_by_identity(
+                db,
+                identity_key="identity-1",
+                material_name="Cr12MoV",
+                material_category="steel_plate",
+                material_type="custom",
+                ownership_mode="direct_assign",
+                specification="10*20*30",
+                unit="件",
+                mold_id=1,
+                part_id=2,
+                created_by=100,
+            )
+
+        lookup_mock.assert_awaited_once_with(db, "identity-1")
+        self.assertIs(result, existing)
+
+    async def test_resolve_material_by_identity_creates_when_missing(self):
+        created_payload = {}
+
+        async def fake_add(db, model):
+            created_payload.update(model.model_dump())
+            return FakeMaterial(99)
+
+        with (
+            patch(
+                "module_admin.service.material_service.MaterialDao.get_by_inventory_identity_key",
+                AsyncMock(return_value=None),
+            ),
+            patch("module_admin.service.material_service.MaterialDao.add", fake_add),
+            patch(
+                "module_admin.service.material_service.MaterialService.generate_material_no",
+                AsyncMock(return_value="GL000099"),
+            ),
+        ):
+            result = await MaterialService.resolve_material_by_identity(
+                object(),
+                identity_key="identity-2",
+                material_name="SKD11",
+                material_category="steel_plate",
+                material_type="custom",
+                ownership_mode="direct_assign",
+                specification="20*30*40",
+                unit="件",
+                mold_id=10,
+                part_id=20,
+                created_by=7,
+            )
+
+        self.assertEqual(result.id, 99)
+        self.assertEqual(created_payload["inventory_identity_key"], "identity-2")
+        self.assertEqual(created_payload["material_no"], "GL000099")
+        self.assertEqual(created_payload["mold_id"], 10)
+        self.assertEqual(created_payload["part_id"], 20)

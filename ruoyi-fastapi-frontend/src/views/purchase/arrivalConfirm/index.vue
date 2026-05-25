@@ -1,14 +1,5 @@
 <template>
   <div class="purchase-arrival-page">
-    <section class="page-header">
-      <div>
-        <h1 class="page-title">到货确认</h1>
-      </div>
-      <div class="page-actions">
-        <el-button type="primary" icon="Refresh" :loading="loading" @click="getList">刷新</el-button>
-      </div>
-    </section>
-
     <section class="search-card">
       <el-form ref="queryRef" :model="queryParams" :inline="true">
         <el-form-item label="发货单号" prop="deliveryNo">
@@ -137,8 +128,8 @@
           <el-table :data="form.confirmDetails" border class="detail-table" max-height="520">
             <el-table-column prop="purchaseOrderNo" label="采购单号" min-width="170" show-overflow-tooltip />
             <el-table-column prop="moldNo" label="模具号" min-width="120" show-overflow-tooltip />
-            <el-table-column prop="materialNo" label="零件号" min-width="120" show-overflow-tooltip />
-            <el-table-column prop="materialName" label="物料" min-width="160" show-overflow-tooltip />
+            <el-table-column prop="materialNo" label="零件编号" min-width="120" show-overflow-tooltip />
+            <el-table-column prop="materialName" label="零件名称" min-width="160" show-overflow-tooltip />
             <el-table-column prop="deliveryQty" label="发货数量" width="100" />
             <el-table-column prop="arrivalConfirmedQty" label="累计到货" width="100" />
             <el-table-column prop="arrivalExceptionQty" label="累计异常" width="100" />
@@ -444,7 +435,6 @@ onMounted(async () => {
   background: linear-gradient(180deg, #f7f8fb 0%, #eef2f7 100%);
 }
 
-.page-header,
 .search-card,
 .list-card {
   border: 1px solid #e4e8f1;
@@ -452,36 +442,11 @@ onMounted(async () => {
   background: #fff;
 }
 
-.page-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 24px 28px;
+.search-card {
+  margin-top: 0;
+  padding: 20px;
 }
 
-.page-eyebrow {
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  color: #6b7280;
-  text-transform: uppercase;
-}
-
-.page-title {
-  margin: 10px 0 12px;
-  font-size: 30px;
-  line-height: 1.1;
-  color: #111827;
-}
-
-.page-desc {
-  margin: 0;
-  max-width: 840px;
-  color: #4b5563;
-  line-height: 1.7;
-}
-
-.search-card,
 .list-card {
   margin-top: 18px;
   padding: 20px;
@@ -557,10 +522,6 @@ onMounted(async () => {
 }
 
 @media (max-width: 768px) {
-  .page-header {
-    flex-direction: column;
-    padding: 16px;
-  }
 
   .search-card,
   .list-card {

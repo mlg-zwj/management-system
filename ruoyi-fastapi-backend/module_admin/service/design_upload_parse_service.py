@@ -989,8 +989,8 @@ class DesignUploadParseService:
     @classmethod
     def _clean_material_mark(cls, material_mark: str) -> str:
         material_map = {
-            "CR12MOV": "Cr12MoV",
-            "CR12": "Cr12",
+            "CR12MOV": "CR12MOV",
+            "CR12": "CR12",
             "P20": "P20",
             "S50C": "S50C",
             "SKD11": "SKD11",
@@ -1003,7 +1003,7 @@ class DesignUploadParseService:
             "45#": "45#",
         }
         normalized = cls._normalize_text(material_mark).upper().replace(" ", "")
-        return material_map.get(normalized, cls._normalize_text(material_mark))
+        return material_map.get(normalized, normalized)
 
     @classmethod
     def _clean_steel_rows(

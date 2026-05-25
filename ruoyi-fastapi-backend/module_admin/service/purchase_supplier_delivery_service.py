@@ -50,6 +50,10 @@ class PurchaseSupplierDeliveryService:
     PARTIAL_RECEIVED = 'partial_received'
     RECEIVED = 'received'
     CANCELLED = 'cancelled'
+    ARRIVAL_PENDING = 'pending_arrival_confirm'
+    ARRIVAL_PARTIAL = 'partial_arrival_confirmed'
+    ARRIVAL_CONFIRMED = 'arrival_confirmed'
+    ARRIVAL_CANCELLED = 'cancelled'
 
     @staticmethod
     def require_supplier_partner_id(partner_id: int | None) -> int:
@@ -79,6 +83,61 @@ class PurchaseSupplierDeliveryService:
     @staticmethod
     def _clean_text(value: str | None) -> str:
         return str(value or '').strip()
+
+    @staticmethod
+    def _camel_name(value: str) -> str:
+        parts = value.split('_')
+        return parts[0] + ''.join(part[:1].upper() + part[1:] for part in parts[1:])
+
+    @classmethod
+    def _read_value(cls, source, field_name: str):
+        camel_name = cls._camel_name(field_name)
+        if isinstance(source, dict):
+            return source.get(field_name, source.get(camel_name))
+        if hasattr(source, field_name):
+            return getattr(source, field_name)
+        if hasattr(source, camel_name):
+            return getattr(source, camel_name)
+        return None
+
+    @staticmethod
+    def _to_float(value) -> float:
+        try:
+            return round(float(value or 0), 3)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @classmethod
+    def _resolve_arrival_confirmed_qty(
+        cls,
+        *,
+        delivery_qty: float,
+        arrival_confirmed_qty: float,
+        arrival_exception_qty: float,
+        received_qty: float,
+    ) -> float:
+        inferred_confirmed_qty = max(arrival_confirmed_qty, received_qty)
+        if delivery_qty <= 0:
+            return round(inferred_confirmed_qty, 3)
+        confirmable_qty = max(delivery_qty - arrival_exception_qty, 0)
+        return round(min(inferred_confirmed_qty, confirmable_qty), 3)
+
+    @classmethod
+    def _build_arrival_status_from_quantities(
+        cls,
+        delivery_qty: float,
+        arrival_confirmed_qty: float,
+        arrival_exception_qty: float,
+        delivery_status: str | None,
+    ) -> str:
+        if cls._clean_text(delivery_status) == cls.CANCELLED:
+            return cls.ARRIVAL_CANCELLED
+        processed_qty = round(arrival_confirmed_qty + arrival_exception_qty, 3)
+        if processed_qty <= 0:
+            return cls.ARRIVAL_PENDING
+        if processed_qty < round(delivery_qty, 3):
+            return cls.ARRIVAL_PARTIAL
+        return cls.ARRIVAL_CONFIRMED
 
     @classmethod
     def _build_delivery_order_summary(cls, order_nos: list[str | None]) -> str | None:
@@ -1111,6 +1170,8 @@ class PurchaseSupplierDeliveryService:
 
             total_received_qty = 0.0
             total_return_qty = 0.0
+            total_arrival_confirmed_qty = 0.0
+            total_arrival_exception_qty = 0.0
             for detail in detail_list:
                 detail_id = int(detail.id) if detail.id is not None else None
                 received_qty = linked_received_map.get(detail_id, 0.0) if detail_id is not None else 0.0
@@ -1129,14 +1190,26 @@ class PurchaseSupplierDeliveryService:
                         received_qty = min(float(detail.delivery_qty or 0), fallback_left)
                         fallback_remaining_by_order_detail[order_detail_id] = max(fallback_left - received_qty, 0.0)
 
+                detail_delivery_qty = cls._to_float(getattr(detail, 'delivery_qty', 0))
+                detail_arrival_exception_qty = cls._to_float(getattr(detail, 'arrival_exception_qty', 0))
+                detail_arrival_confirmed_qty = cls._resolve_arrival_confirmed_qty(
+                    delivery_qty=detail_delivery_qty,
+                    arrival_confirmed_qty=cls._to_float(getattr(detail, 'arrival_confirmed_qty', 0)),
+                    arrival_exception_qty=detail_arrival_exception_qty,
+                    received_qty=received_qty,
+                )
                 total_received_qty += received_qty
                 total_return_qty += return_qty
+                total_arrival_confirmed_qty += detail_arrival_confirmed_qty
+                total_arrival_exception_qty += detail_arrival_exception_qty
                 await PurchaseSupplierDeliveryDetailDao.edit(
                     db,
                     {
                         'id': int(detail.id),
                         'received_qty': round(received_qty, 3),
                         'return_qty': round(return_qty, 3),
+                        'arrival_confirmed_qty': round(detail_arrival_confirmed_qty, 3),
+                        'arrival_exception_qty': round(detail_arrival_exception_qty, 3),
                         'updated_at': datetime.now(),
                     },
                 )
@@ -1144,6 +1217,8 @@ class PurchaseSupplierDeliveryService:
             delivery_qty = float(delivery.delivery_qty or 0)
             total_received_qty = round(total_received_qty, 3)
             total_return_qty = round(total_return_qty, 3)
+            total_arrival_confirmed_qty = round(total_arrival_confirmed_qty, 3)
+            total_arrival_exception_qty = round(total_arrival_exception_qty, 3)
             total_processed_qty = round(total_received_qty + total_return_qty, 3)
             if total_processed_qty <= 0:
                 status = cls.SHIPPING
@@ -1160,17 +1235,31 @@ class PurchaseSupplierDeliveryService:
                     'received_qty': total_received_qty,
                     'return_qty': total_return_qty,
                     'status': status,
+                    'arrival_confirmed_qty': total_arrival_confirmed_qty,
+                    'arrival_exception_qty': total_arrival_exception_qty,
+                    'arrival_status': cls._build_arrival_status_from_quantities(
+                        delivery_qty,
+                        total_arrival_confirmed_qty,
+                        total_arrival_exception_qty,
+                        status,
+                    ),
                     'updated_at': datetime.now(),
                 },
             )
 
     @classmethod
     def _build_delivery_pending_snapshot(cls, delivery) -> dict[str, float]:
-        delivery_qty = round(float(getattr(delivery, 'delivery_qty', 0) or 0), 3)
-        arrival_confirmed_qty = round(float(getattr(delivery, 'arrival_confirmed_qty', 0) or 0), 3)
-        arrival_exception_qty = round(float(getattr(delivery, 'arrival_exception_qty', 0) or 0), 3)
-        received_qty = round(float(getattr(delivery, 'received_qty', 0) or 0), 3)
-        return_qty = round(float(getattr(delivery, 'return_qty', 0) or 0), 3)
+        delivery_qty = cls._to_float(cls._read_value(delivery, 'delivery_qty'))
+        arrival_confirmed_qty = cls._to_float(cls._read_value(delivery, 'arrival_confirmed_qty'))
+        arrival_exception_qty = cls._to_float(cls._read_value(delivery, 'arrival_exception_qty'))
+        received_qty = cls._to_float(cls._read_value(delivery, 'received_qty'))
+        return_qty = cls._to_float(cls._read_value(delivery, 'return_qty'))
+        arrival_confirmed_qty = cls._resolve_arrival_confirmed_qty(
+            delivery_qty=delivery_qty,
+            arrival_confirmed_qty=arrival_confirmed_qty,
+            arrival_exception_qty=arrival_exception_qty,
+            received_qty=received_qty,
+        )
         return {
             'arrival_confirmed_qty': arrival_confirmed_qty,
             'arrival_exception_qty': arrival_exception_qty,
