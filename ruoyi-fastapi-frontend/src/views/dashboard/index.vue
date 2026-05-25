@@ -924,9 +924,25 @@ onBeforeUnmount(() => {
 .workbench {
   --wb-bg: #f3f6fb;
   --wb-card: #ffffff;
+  --wb-card-gradient-start: #ffffff;
+  --wb-card-gradient-end: #f8fbff;
   --wb-border: #e4e9f2;
+  --wb-soft-border: #edf1f6;
+  --wb-divider: #e7edf5;
   --wb-text: #1f2d3d;
   --wb-muted: #718096;
+  --wb-heading: #25364a;
+  --wb-subtle: #f3f7fc;
+  --wb-subtle-hover: #e8f1ff;
+  --wb-row: #fbfcff;
+  --wb-row-hover: #f4f8ff;
+  --wb-row-hover-border: #c6dcff;
+  --wb-primary: #1769d8;
+  --wb-primary-hover: #1456c5;
+  --wb-kpi-side-text: #7385a0;
+  --wb-kpi-side-value: #31506f;
+  --wb-panel-shadow: 0 8px 22px rgba(28, 45, 78, 0.05);
+  --wb-clock-bg: #172747;
   box-sizing: border-box;
   position: absolute;
   inset: 0;
@@ -942,6 +958,30 @@ onBeforeUnmount(() => {
   background: var(--wb-bg);
   color: var(--wb-text);
   font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+
+:global(html.dark .workbench) {
+  --wb-bg: #0f1117;
+  --wb-card: #181b22;
+  --wb-card-gradient-start: #1a1f28;
+  --wb-card-gradient-end: #151922;
+  --wb-border: #2d3440;
+  --wb-soft-border: #2a313d;
+  --wb-divider: #303846;
+  --wb-text: #edf2f7;
+  --wb-muted: #9aa7b6;
+  --wb-heading: #f4f7fb;
+  --wb-subtle: #202733;
+  --wb-subtle-hover: #243149;
+  --wb-row: #1b202a;
+  --wb-row-hover: #222b3a;
+  --wb-row-hover-border: #385784;
+  --wb-primary: #4f9cff;
+  --wb-primary-hover: #78b7ff;
+  --wb-kpi-side-text: #a2afbf;
+  --wb-kpi-side-value: #dbe7f5;
+  --wb-panel-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  --wb-clock-bg: #111f37;
 }
 
 :global(.app-main:has(.workbench)) {
@@ -961,7 +1001,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--wb-border);
   border-radius: 8px;
   background: var(--wb-card);
-  box-shadow: 0 8px 22px rgba(28, 45, 78, 0.05);
+  box-shadow: var(--wb-panel-shadow);
   min-width: 0;
   min-height: 0;
 }
@@ -1037,13 +1077,13 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  color: #52637a;
+  color: var(--wb-muted);
   font-size: 13px;
   font-weight: 700;
 }
 
 .top-card__head .el-icon {
-  color: #2372d8;
+  color: var(--wb-primary);
   font-size: 18px;
 }
 
@@ -1052,7 +1092,7 @@ onBeforeUnmount(() => {
   margin-top: 14px;
   font-size: 20px;
   font-weight: 700;
-  color: #1f2d3d;
+  color: var(--wb-text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1089,14 +1129,14 @@ onBeforeUnmount(() => {
   height: 28px;
   padding: 0 10px;
   border-radius: 6px;
-  background: #f3f7fc;
-  color: #31445b;
+  background: var(--wb-subtle);
+  color: var(--wb-heading);
   font-size: 12px;
 }
 
 .tool-grid button:hover {
-  background: #e8f1ff;
-  color: #1456c5;
+  background: var(--wb-subtle-hover);
+  color: var(--wb-primary-hover);
 }
 
 .clock-card {
@@ -1104,7 +1144,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   justify-content: center;
   text-align: center;
-  background: #172747;
+  background: var(--wb-clock-bg);
   color: #fff;
 }
 
@@ -1137,14 +1177,14 @@ onBeforeUnmount(() => {
   flex: 1 1 0;
   min-height: 0;
   border-radius: 6px;
-  color: #52637a;
+  color: var(--wb-muted);
   font-size: 13px;
   text-align: center;
 }
 
 .period-panel button:hover,
 .period-panel button.active {
-  background: #1769d8;
+  background: var(--wb-primary);
   color: #fff;
   font-weight: 700;
 }
@@ -1213,7 +1253,7 @@ onBeforeUnmount(() => {
 
 .quick-custom-btn {
   padding: 0;
-  color: #1f2d3d;
+  color: var(--wb-text);
   font-size: 13px;
 }
 
@@ -1224,9 +1264,9 @@ onBeforeUnmount(() => {
   gap: 16px;
   min-height: 0;
   padding: 16px 18px;
-  border: 1px solid #e7edf5;
+  border: 1px solid var(--wb-divider);
   border-radius: 8px;
-  background: linear-gradient(180deg, #fff 0%, #f8fbff 100%);
+  background: linear-gradient(180deg, var(--wb-card-gradient-start) 0%, var(--wb-card-gradient-end) 100%);
   overflow: hidden;
 }
 
@@ -1237,7 +1277,7 @@ onBeforeUnmount(() => {
 
 .kpi-label {
   overflow: hidden;
-  color: #66788f;
+  color: var(--wb-muted);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1248,13 +1288,13 @@ onBeforeUnmount(() => {
   font-size: 26px;
   line-height: 1;
   font-weight: 700;
-  color: #1f2d3d;
+  color: var(--wb-text);
 }
 
 .kpi-foot {
   overflow: hidden;
   margin-top: 7px;
-  color: #8795a8;
+  color: var(--wb-muted);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1267,19 +1307,19 @@ onBeforeUnmount(() => {
   flex: 0 0 92px;
   min-width: 0;
   padding-left: 16px;
-  border-left: 1px solid #e7edf5;
-  color: #7385a0;
+  border-left: 1px solid var(--wb-divider);
+  color: var(--wb-kpi-side-text);
   font-size: 12px;
 }
 
 .kpi-side strong {
-  color: #31506f;
+  color: var(--wb-kpi-side-value);
   font-size: 15px;
   line-height: 1;
 }
 
 .kpi-card--blue .kpi-value {
-  color: #1769d8;
+  color: var(--wb-primary);
 }
 
 .kpi-card--cyan .kpi-value {
@@ -1287,7 +1327,7 @@ onBeforeUnmount(() => {
 }
 
 .kpi-card--green .kpi-value {
-  color: #111827;
+  color: var(--wb-text);
 }
 
 .kpi-card--purple .kpi-value {
@@ -1323,7 +1363,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: #31445b;
+  color: var(--wb-heading);
   font-size: 13px;
 }
 
@@ -1411,7 +1451,7 @@ onBeforeUnmount(() => {
 }
 
 .quick-entry:hover {
-  color: #1456c5;
+  color: var(--wb-primary-hover);
 }
 
 .operation-list,
@@ -1455,9 +1495,9 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 0;
   padding: 7px 10px;
-  border: 1px solid #edf1f6;
+  border: 1px solid var(--wb-soft-border);
   border-radius: 7px;
-  background: #fbfcff;
+  background: var(--wb-row);
   text-align: left;
 }
 
@@ -1475,8 +1515,8 @@ onBeforeUnmount(() => {
 
 .operation-item:hover,
 .todo-item:hover {
-  border-color: #c6dcff;
-  background: #f4f8ff;
+  border-color: var(--wb-row-hover-border);
+  background: var(--wb-row-hover);
 }
 
 .operation-dot {
@@ -1485,7 +1525,7 @@ onBeforeUnmount(() => {
   height: 8px;
   margin-right: 12px;
   border-radius: 50%;
-  background: #2372d8;
+  background: var(--wb-primary);
 }
 
 .operation-main,
@@ -1497,7 +1537,7 @@ onBeforeUnmount(() => {
 .operation-title,
 .todo-title {
   overflow: hidden;
-  color: #25364a;
+  color: var(--wb-heading);
   font-size: 13px;
   font-weight: 700;
   text-overflow: ellipsis;
@@ -1508,7 +1548,7 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 12px;
   margin-top: 4px;
-  color: #7a8a9f;
+  color: var(--wb-muted);
   font-size: 12px;
 }
 
@@ -1522,7 +1562,7 @@ onBeforeUnmount(() => {
 .todo-meta {
   overflow: hidden;
   margin-top: 4px;
-  color: #7a8a9f;
+  color: var(--wb-muted);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1537,7 +1577,7 @@ onBeforeUnmount(() => {
   margin: -2px 0 9px;
   padding: 0 2px;
   overflow: hidden;
-  border-bottom: 1px solid #edf1f6;
+  border-bottom: 1px solid var(--wb-soft-border);
 }
 
 .todo-tabs button {
@@ -1547,7 +1587,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #1f2d3d;
+  color: var(--wb-text);
   font-family: inherit;
   font-size: 12px;
   cursor: pointer;
@@ -1555,7 +1595,7 @@ onBeforeUnmount(() => {
 }
 
 .todo-tabs button.active {
-  color: #1769d8;
+  color: var(--wb-primary);
   font-weight: 700;
 }
 
@@ -1565,7 +1605,7 @@ onBeforeUnmount(() => {
   bottom: -1px;
   left: 0;
   height: 2px;
-  background: #1769d8;
+  background: var(--wb-primary);
   content: '';
 }
 
@@ -1575,7 +1615,7 @@ onBeforeUnmount(() => {
 
 :global(.quick-config-dialog .el-dialog__header) {
   padding: 20px 22px 12px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--el-border-color-light);
 }
 
 :global(.quick-config-dialog .el-dialog__title) {
@@ -1592,7 +1632,7 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 18px;
   border-radius: 999px;
-  background: #1769d8;
+  background: var(--el-color-primary);
   transform: translateY(-50%);
   content: '';
 }
@@ -1603,12 +1643,12 @@ onBeforeUnmount(() => {
 
 :global(.quick-config-dialog .el-dialog__footer) {
   padding: 16px 22px 20px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--el-border-color-light);
 }
 
 .quick-config-hint {
   margin-bottom: 14px;
-  color: #4b5563;
+  color: var(--el-text-color-regular);
   font-size: 13px;
 }
 

@@ -1335,10 +1335,25 @@ function operationRouteKeys(row = {}) {
 }
 
 function operationStatusLabel(row = {}) {
+  const explicitStatusLabel = String(row.record?.statusLabel || row.record?.status_label || '').trim()
+  if (explicitStatusLabel) return explicitStatusLabel
+  const explicitStatus = String(row.record?.status || row.record?.operationStatus || row.record?.operation_status || '').trim().toLowerCase()
+  const explicitStatusMap = {
+    completed: '已完成',
+    pending_quality: '待质检',
+    running: '进行中',
+    paused: '暂停',
+    scheduled: '未开始',
+    not_started: '未开始',
+    sendback: '已派回',
+    canceled: '已取消',
+    outsourced: '已委外'
+  }
+  if (explicitStatusMap[explicitStatus]) return explicitStatusMap[explicitStatus]
   const reportType = String(row.record?.reportType || row.record?.reportTypeLabel || '').toLowerCase()
   if (reportType === 'quality') return '已完成'
   if (String(row.record?.reportTypeLabel || '').includes('完成') || reportType === 'complete') return '待质检'
-  if (row.record?.reportTime || row.record?.actualQuantity || row.record?.operatorName) return '进行中'
+  if (row.record?.reportTime || Number(row.record?.actualQuantity || 0) > 0 || row.record?.operatorName) return '进行中'
   return '未开始'
 }
 
@@ -3374,6 +3389,22 @@ function formatNumber(value) {
   width: 100%;
 }
 
+.operation-task-table :deep(.el-table__header-wrapper th),
+.operation-task-table :deep(.el-table__body-wrapper td) {
+  font-size: 14px;
+}
+
+.operation-task-table :deep(.cell) {
+  line-height: 22px;
+}
+
+.operation-task-table :deep(.el-tag) {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 13px;
+  line-height: 22px;
+}
+
 .material-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3478,10 +3509,13 @@ function formatNumber(value) {
 
 .basic-descriptions :deep(.el-descriptions__label) {
   width: 96px;
+  font-size: 14px;
   text-align: center;
 }
 
 .basic-descriptions :deep(.el-descriptions__content) {
+  font-size: 14px;
+  line-height: 22px;
   text-align: center;
 }
 

@@ -1017,6 +1017,7 @@ let partBroadcastTimer = null
 let partBroadcastResetTimer = null
 let partBroadcastResumeTimer = null
 let partDemandPanelResizeObserver = null
+let driveThemeObserver = null
 const contractChartInstances = new Map()
 const DRIVE_MEMORY_KEY = 'productionDrive:state:v1'
 const DRIVE_STATUS_COLORS = {
@@ -2922,6 +2923,39 @@ function executionMetricPercent(metric = {}, metrics = []) {
   return Math.max(4, Math.min(100, Math.round((value / max) * 100)))
 }
 
+function driveThemeColor(name, fallback) {
+  const target = document.querySelector('.drive-page') || document.documentElement
+  const value = window.getComputedStyle(target).getPropertyValue(name).trim()
+  return value || fallback
+}
+
+function driveChartTheme() {
+  return {
+    card: driveThemeColor('--drive-card', '#ffffff'),
+    text: driveThemeColor('--drive-text', '#163253'),
+    muted: driveThemeColor('--drive-muted', '#6e86a3'),
+    line: driveThemeColor('--drive-line', '#dbe5f2'),
+    lineSoft: driveThemeColor('--drive-line-soft', '#eaf1f8'),
+    chartTrack: driveThemeColor('--drive-chart-track', '#edf3f9'),
+    chartTool: driveThemeColor('--drive-chart-tool', '#7f9fc9'),
+    blue: driveThemeColor('--drive-blue', '#409eff')
+  }
+}
+
+function startDriveThemeWatcher() {
+  stopDriveThemeWatcher()
+  driveThemeObserver = new MutationObserver(() => {
+    window.requestAnimationFrame(renderContractCharts)
+  })
+  driveThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+}
+
+function stopDriveThemeWatcher() {
+  if (!driveThemeObserver) return
+  driveThemeObserver.disconnect()
+  driveThemeObserver = null
+}
+
 function contractStatusChartOption() {
   return statusBarOption(
     contractStageItems.value.map((item) => ({
@@ -2974,6 +3008,7 @@ function baseLineOption({
   noSubtext = false,
   boundaryGap = false
 }) {
+  const theme = driveChartTheme()
   return {
     color: colors,
     animation: true,
@@ -2986,8 +3021,8 @@ function baseLineOption({
       subtext,
       left: 'center',
       top: 2,
-      textStyle: { color: '#163253', fontSize: 16, fontWeight: 700 },
-      subtextStyle: { color: '#6e86a3', fontSize: 10, lineHeight: noSubtext ? 0 : 14 }
+      textStyle: { color: theme.text, fontSize: 16, fontWeight: 700 },
+      subtextStyle: { color: theme.muted, fontSize: 10, lineHeight: noSubtext ? 0 : 14 }
     },
     tooltip: { trigger: 'axis' },
     toolbox: {
@@ -2996,8 +3031,8 @@ function baseLineOption({
       right: 6,
       itemSize: 14,
       itemGap: 10,
-      iconStyle: { borderColor: '#7f9fc9' },
-      emphasis: { iconStyle: { borderColor: '#409eff' } },
+      iconStyle: { borderColor: theme.chartTool },
+      emphasis: { iconStyle: { borderColor: theme.blue } },
       feature: {
         dataView: { readOnly: true },
         myRefresh: {
@@ -3015,7 +3050,7 @@ function baseLineOption({
       left: 8,
       itemWidth: 10,
       itemHeight: 10,
-      textStyle: { color: '#163253', fontSize: 11 }
+      textStyle: { color: theme.text, fontSize: 11 }
     },
     grid: {
       containLabel: true,
@@ -3028,10 +3063,10 @@ function baseLineOption({
       type: 'category',
       boundaryGap,
       data: labels,
-      axisLine: { lineStyle: { color: '#d9e6f3' } },
+      axisLine: { lineStyle: { color: theme.line } },
       axisTick: { show: false },
       axisLabel: {
-        color: '#163253',
+        color: theme.text,
         fontSize: 11,
         margin: 6,
         interval: 0,
@@ -3045,14 +3080,15 @@ function baseLineOption({
       max: yMax,
       axisLine: { show: false },
       axisTick: { show: false },
-      splitLine: { lineStyle: { color: '#eaf1f8' } },
-      axisLabel: { color: '#163253', fontSize: 11, margin: 8, formatter: yFormatter }
+      splitLine: { lineStyle: { color: theme.lineSoft } },
+      axisLabel: { color: theme.text, fontSize: 11, margin: 8, formatter: yFormatter }
     },
     series
   }
 }
 
 function statusBarOption(rows = [], title = '工单状态分布') {
+  const theme = driveChartTheme()
   const statusRows = rows.map((item) => ({
     label: item.label || '--',
     value: Number(item.value || 0),
@@ -3068,7 +3104,7 @@ function statusBarOption(rows = [], title = '工单状态分布') {
       text: title,
       left: 'center',
       top: 0,
-      textStyle: { color: '#163253', fontSize: 16, fontWeight: 700 }
+      textStyle: { color: theme.text, fontSize: 16, fontWeight: 700 }
     },
     graphic: [
       {
@@ -3077,11 +3113,11 @@ function statusBarOption(rows = [], title = '工单状态分布') {
         top: 10,
         children: [
           { type: 'circle', shape: { cx: 5, cy: 6, r: 4 }, style: { fill: '#4a98f0' } },
-          { type: 'text', left: 14, top: 0, style: { text: '计划执行', fill: '#163253', fontSize: 11, textVerticalAlign: 'middle' } },
+          { type: 'text', left: 14, top: 0, style: { text: '计划执行', fill: theme.text, fontSize: 11, textVerticalAlign: 'middle' } },
           { type: 'circle', left: 64, shape: { cx: 5, cy: 6, r: 4 }, style: { fill: '#eba73a' } },
-          { type: 'text', left: 78, top: 0, style: { text: '待处理', fill: '#163253', fontSize: 11, textVerticalAlign: 'middle' } },
+          { type: 'text', left: 78, top: 0, style: { text: '待处理', fill: theme.text, fontSize: 11, textVerticalAlign: 'middle' } },
           { type: 'circle', left: 128, shape: { cx: 5, cy: 6, r: 4 }, style: { fill: '#f56c6c' } },
-          { type: 'text', left: 142, top: 0, style: { text: '异常阻塞', fill: '#163253', fontSize: 11, textVerticalAlign: 'middle' } }
+          { type: 'text', left: 142, top: 0, style: { text: '异常阻塞', fill: theme.text, fontSize: 11, textVerticalAlign: 'middle' } }
         ]
       }
     ],
@@ -3092,8 +3128,8 @@ function statusBarOption(rows = [], title = '工单状态分布') {
       right: 6,
       itemSize: 14,
       itemGap: 10,
-      iconStyle: { borderColor: '#7f9fc9' },
-      emphasis: { iconStyle: { borderColor: '#409eff' } },
+      iconStyle: { borderColor: theme.chartTool },
+      emphasis: { iconStyle: { borderColor: theme.blue } },
       feature: {
         dataView: { readOnly: true },
         myRefresh: {
@@ -3120,7 +3156,7 @@ function statusBarOption(rows = [], title = '工单状态分布') {
       data: statusRows.map((item) => item.label),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#163253', fontSize: 11, fontWeight: 500, margin: 10 }
+      axisLabel: { color: theme.text, fontSize: 11, fontWeight: 500, margin: 10 }
     },
     series: [
       {
@@ -3130,12 +3166,12 @@ function statusBarOption(rows = [], title = '工单状态分布') {
         data: statusRows.map((item) => ({ value: item.value, itemStyle: { color: item.color } })),
         barWidth: 12,
         showBackground: true,
-        backgroundStyle: { color: '#edf3f9', borderRadius: 999 },
+        backgroundStyle: { color: theme.chartTrack, borderRadius: 999 },
         itemStyle: { borderRadius: 999 },
         label: {
           show: true,
           position: 'right',
-          color: '#163253',
+          color: theme.text,
           fontSize: 11,
           fontWeight: 600,
           distance: 12
@@ -3226,6 +3262,7 @@ watch(
 
 onMounted(() => {
   cleanupVisualScreenPageClass()
+  startDriveThemeWatcher()
   restoreDriveMemory()
   window.addEventListener('resize', syncPartBroadcastPanelHeight)
   window.addEventListener('resize', resizeContractCharts)
@@ -3257,6 +3294,7 @@ onBeforeUnmount(() => {
     treeScrollSaveTimer = null
   }
   stopPartBroadcast()
+  stopDriveThemeWatcher()
   unmountPartDemandPanelResizeObserver()
   disposeContractCharts()
   window.removeEventListener('resize', syncPartBroadcastPanelHeight)
@@ -3769,6 +3807,29 @@ function goWorkOrder(row) {
 
 <style scoped>
 .drive-page {
+  --drive-bg: #ffffff;
+  --drive-card: #ffffff;
+  --drive-card-soft: #fbfdff;
+  --drive-line: #dbe5f2;
+  --drive-line-soft: #eaf1f8;
+  --drive-line-strong: #cfdced;
+  --drive-text: #163253;
+  --drive-muted: #6e86a3;
+  --drive-subtle: #476585;
+  --drive-hover: #f7fbff;
+  --drive-active: #edf5ff;
+  --drive-track: #eef4fb;
+  --drive-chart-track: #edf3f9;
+  --drive-chart-tool: #7f9fc9;
+  --drive-blue: #409eff;
+  --drive-green: #2bb673;
+  --drive-amber: #e6a23c;
+  --drive-red: #f56c6c;
+  --drive-primary-bg: #eef6ff;
+  --drive-success-bg: #f0fbf5;
+  --drive-warning-bg: #fff8ec;
+  --drive-danger-bg: #fff7f7;
+  --drive-shadow: 0px 0px 0px rgba(15, 44, 82, 0.03);
   display: grid;
   grid-template-columns: 360px minmax(0, 1fr);
   gap: 12px;
@@ -3779,8 +3840,36 @@ function goWorkOrder(row) {
   padding: 12px;
   padding-bottom: 10px;
   overflow: hidden;
-  background: #fff;
-  color: #163253;
+  background: var(--drive-bg);
+  color: var(--drive-text);
+}
+
+:global(html.dark .drive-page) {
+  --drive-bg: #0f1117;
+  --drive-card: #181d26;
+  --drive-card-soft: #1c2430;
+  --drive-line: #2f3a49;
+  --drive-line-soft: #263140;
+  --drive-line-strong: #3b485b;
+  --drive-text: #eaf1f8;
+  --drive-muted: #9aaabc;
+  --drive-subtle: #c4d1e2;
+  --drive-hover: #243044;
+  --drive-active: #172940;
+  --drive-track: #263140;
+  --drive-chart-track: #263140;
+  --drive-chart-tool: #8ca4c0;
+  --drive-blue: #5aa9ff;
+  --drive-green: #4fd08a;
+  --drive-amber: #f0b75a;
+  --drive-red: #ff7f7f;
+  --drive-primary-bg: rgba(64, 158, 255, 0.15);
+  --drive-success-bg: rgba(43, 182, 115, 0.14);
+  --drive-warning-bg: rgba(230, 162, 60, 0.16);
+  --drive-danger-bg: rgba(245, 108, 108, 0.16);
+  --drive-shadow: 0 16px 36px rgba(0, 0, 0, 0.26);
+  background: var(--drive-bg);
+  color: var(--drive-text);
 }
 
 .drive-head,
@@ -7196,6 +7285,771 @@ button {
   border: 1px dashed #dbe5f2;
   border-radius: 10px;
   background: #fbfdff;
+}
+
+:global(html.dark .drive-page) h1,
+:global(html.dark .drive-page) h2,
+:global(html.dark .drive-page) .panel-title span,
+:global(html.dark .drive-page) .drive-detail-head span,
+:global(html.dark .drive-page) strong,
+:global(html.dark .drive-page) .tree-list .node-label,
+:global(html.dark .drive-page) .tree-list .node-quantity,
+:global(html.dark .drive-page) .tree-list .tree-node-btn,
+:global(html.dark .drive-page) .part-broadcast-line strong,
+:global(html.dark .drive-page) .part-broadcast-line span,
+:global(html.dark .drive-page) .part-broadcast-meta,
+:global(html.dark .drive-page) .summary-progress .percentage-value {
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page) p,
+:global(html.dark .drive-page) .panel-title strong,
+:global(html.dark .drive-page) .drive-detail-head strong,
+:global(html.dark .drive-page) .head-insight span,
+:global(html.dark .drive-page) .head-insight-subitems span,
+:global(html.dark .drive-page) .part-head-route,
+:global(html.dark .drive-page) .part-head-route strong,
+:global(html.dark .drive-page) .tree-list .node-name,
+:global(html.dark .drive-page) .tree-list .node-progress,
+:global(html.dark .drive-page) .summary-progress .percentage-label,
+:global(html.dark .drive-page) .part-broadcast-time,
+:global(html.dark .drive-page) .table-head,
+:global(html.dark .drive-page) .empty-state,
+:global(html.dark .drive-page) .execution-card-summary,
+:global(html.dark .drive-page) .execution-card-visual-row span,
+:global(html.dark .drive-page) .mold-downstream-metric-row span,
+:global(html.dark .drive-page) .summary-readiness-tag,
+:global(html.dark .drive-page) .part-demand-trace-head,
+:global(html.dark .drive-page) .part-demand-trace-card-summary span,
+:global(html.dark .drive-page) .part-demand-trace-card-summary em,
+:global(html.dark .drive-page) .part-demand-trace-item span,
+:global(html.dark .drive-page) .part-demand-trace-item p {
+  color: var(--drive-muted) !important;
+}
+
+:global(html.dark .drive-page) .drive-head,
+:global(html.dark .drive-page) .drive-tree,
+:global(html.dark .drive-page) .drive-detail,
+:global(html.dark .drive-page) .detail-summary,
+:global(html.dark .drive-page) .flow-panel,
+:global(html.dark .drive-page) .progress-panel,
+:global(html.dark .drive-page) .status-panel,
+:global(html.dark .drive-page) .risk-summary-panel,
+:global(html.dark .drive-page) .risk-list-panel,
+:global(html.dark .drive-page) .children-panel,
+:global(html.dark .drive-page) .actions-panel,
+:global(html.dark .drive-page) .work-order-panel,
+:global(html.dark .drive-page) .contract-hero,
+:global(html.dark .drive-page) .contract-chart-panel,
+:global(html.dark .drive-page) .project-node-flow-panel,
+:global(html.dark .drive-page) .project-mold-panel,
+:global(html.dark .drive-page) .project-node-table-panel,
+:global(html.dark .drive-page) .project-followup-panel,
+:global(html.dark .drive-page) .execution-panel,
+:global(html.dark .drive-page) .mold-readiness-panel,
+:global(html.dark .drive-page) .mold-downstream-card,
+:global(html.dark .drive-page) .part-broadcast-panel {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card) !important;
+  box-shadow: var(--drive-shadow) !important;
+}
+
+:global(html.dark .drive-page) .head-insight,
+:global(html.dark .drive-page) .contract-kpi-card,
+:global(html.dark .drive-page) .contract-stage-card,
+:global(html.dark .drive-page) .contract-project-row,
+:global(html.dark .drive-page) .contract-project-compact-card,
+:global(html.dark .drive-page) .project-mold-row,
+:global(html.dark .drive-page) .project-node-flow-item,
+:global(html.dark .drive-page) .project-followup-row,
+:global(html.dark .drive-page) .execution-card,
+:global(html.dark .drive-page) .execution-record-item,
+:global(html.dark .drive-page) .child-row,
+:global(html.dark .drive-page) .action-row,
+:global(html.dark .drive-page) .table-row,
+:global(html.dark .drive-page) .summary-metric-card,
+:global(html.dark .drive-page) .flow-node,
+:global(html.dark .drive-page) .progress-row,
+:global(html.dark .drive-page) .risk-item-row,
+:global(html.dark .drive-page) .part-demand-trace-card,
+:global(html.dark .drive-page) .part-demand-chip,
+:global(html.dark .drive-page) .part-status-chip,
+:global(html.dark .drive-page) .mold-conclusion-metric,
+:global(html.dark .drive-page) .mold-readiness-node,
+:global(html.dark .drive-page) .mold-status-group,
+:global(html.dark .drive-page) .summary-readiness-tag,
+:global(html.dark .drive-page) .empty-state {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card-soft) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page) .head-actions button,
+:global(html.dark .drive-page) .ghost-btn,
+:global(html.dark .drive-page) .mode-btn,
+:global(html.dark .drive-page) button.contract-project-row,
+:global(html.dark .drive-page) button.project-mold-row,
+:global(html.dark .drive-page) button.project-followup-row,
+:global(html.dark .drive-page) button.progress-row,
+:global(html.dark .drive-page) button.risk-item-row,
+:global(html.dark .drive-page) button.execution-card,
+:global(html.dark .drive-page) button.child-row,
+:global(html.dark .drive-page) button.action-row,
+:global(html.dark .drive-page) button.table-row {
+  border-color: var(--drive-line-strong) !important;
+  background: var(--drive-card-soft) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page) .head-actions button:hover,
+:global(html.dark .drive-page) button.contract-project-row:hover,
+:global(html.dark .drive-page) button.project-mold-row:hover,
+:global(html.dark .drive-page) button.project-followup-row:hover,
+:global(html.dark .drive-page) button.progress-row:hover,
+:global(html.dark .drive-page) button.risk-item-row:hover,
+:global(html.dark .drive-page) button.execution-card:hover,
+:global(html.dark .drive-page) button.child-row:hover,
+:global(html.dark .drive-page) button.action-row:hover,
+:global(html.dark .drive-page) button.table-row:hover {
+  border-color: var(--drive-blue) !important;
+  background: var(--drive-hover) !important;
+}
+
+:global(html.dark .drive-page) .tree-scroll {
+  scrollbar-color: #536b88 #1a2230;
+}
+
+:global(html.dark .drive-page) .tree-scroll::-webkit-scrollbar-track,
+:global(html.dark .drive-page) .drive-detail::-webkit-scrollbar-track {
+  background: #1a2230;
+}
+
+:global(html.dark .drive-page) .tree-scroll::-webkit-scrollbar-thumb,
+:global(html.dark .drive-page) .drive-detail::-webkit-scrollbar-thumb {
+  border-color: #1a2230;
+  background: #536b88;
+}
+
+:global(html.dark .drive-page) .tree-list .tree-children {
+  border-left-color: var(--drive-line) !important;
+}
+
+:global(html.dark .drive-page) .tree-list .tree-node-btn:hover,
+:global(html.dark .drive-page) .tree-list .tree-node-btn.is-active {
+  border-color: var(--drive-blue) !important;
+  background: var(--drive-active) !important;
+}
+
+:global(html.dark .drive-page) .tree-list .tree-node-btn.status-pending,
+:global(html.dark .drive-page) .tree-list .tree-node-btn.is-active.status-pending {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card-soft) !important;
+}
+
+:global(html.dark .drive-page) .tree-list .tree-node-btn.status-running,
+:global(html.dark .drive-page) .tree-list .tree-node-btn.is-active.status-running,
+:global(html.dark .drive-page) .execution-card.is-primary,
+:global(html.dark .drive-page) .contract-date-tag {
+  border-color: rgba(90, 169, 255, 0.5) !important;
+  background: var(--drive-primary-bg) !important;
+}
+
+:global(html.dark .drive-page) .tree-list .tree-node-btn.status-shortage,
+:global(html.dark .drive-page) .tree-list .tree-node-btn.is-active.status-shortage,
+:global(html.dark .drive-page) .execution-card.is-warning,
+:global(html.dark .drive-page) .contract-date-tag.is-warning {
+  border-color: rgba(240, 183, 90, 0.52) !important;
+  background: var(--drive-warning-bg) !important;
+}
+
+:global(html.dark .drive-page) .tree-list .tree-node-btn.status-danger,
+:global(html.dark .drive-page) .tree-list .tree-node-btn.is-active.status-danger,
+:global(html.dark .drive-page) .execution-card.is-danger,
+:global(html.dark .drive-page) .contract-date-tag.is-danger {
+  border-color: rgba(255, 127, 127, 0.52) !important;
+  background: var(--drive-danger-bg) !important;
+}
+
+:global(html.dark .drive-page) .tree-list .tree-node-btn.status-done,
+:global(html.dark .drive-page) .tree-list .tree-node-btn.is-active.status-done,
+:global(html.dark .drive-page) .execution-card.is-success,
+:global(html.dark .drive-page) .contract-date-tag.is-done {
+  border-color: rgba(79, 208, 138, 0.52) !important;
+  background: var(--drive-success-bg) !important;
+}
+
+:global(html.dark .drive-page) .tree-list .node-count,
+:global(html.dark .drive-page) .contract-project-track,
+:global(html.dark .drive-page) .progress-bar,
+:global(html.dark .drive-page) .status-track,
+:global(html.dark .drive-page) .risk-track,
+:global(html.dark .drive-page) .execution-card-visual-track,
+:global(html.dark .drive-page) .mold-downstream-metric-track,
+:global(html.dark .drive-page) .part-execution-visual-list .execution-card-visual-track {
+  background: var(--drive-track) !important;
+}
+
+:global(html.dark .drive-page) .blue {
+  color: var(--drive-blue) !important;
+}
+
+:global(html.dark .drive-page) .green {
+  color: var(--drive-green) !important;
+}
+
+:global(html.dark .drive-page) .amber {
+  color: var(--drive-amber) !important;
+}
+
+:global(html.dark .drive-page) .red,
+:global(html.dark .drive-page) .is-shortage {
+  color: var(--drive-red) !important;
+}
+
+:global(html.dark .drive-page) .project-node-table,
+:global(html.dark .drive-page) .part-demand-table,
+:global(html.dark .drive-page) .part-work-order-el-table {
+  color: var(--drive-text);
+}
+
+:global(html.dark .drive-page) .project-node-table th,
+:global(html.dark .drive-page) .project-node-table td {
+  border-bottom-color: var(--drive-line-soft) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page) .project-node-table thead,
+:global(html.dark .drive-page) .project-node-table tbody tr:hover {
+  background: var(--drive-hover) !important;
+}
+
+:global(html.dark .drive-page) :deep(.el-table) {
+  --el-table-bg-color: var(--drive-card);
+  --el-table-tr-bg-color: var(--drive-card);
+  --el-table-header-bg-color: var(--drive-card-soft);
+  --el-table-header-text-color: var(--drive-text);
+  --el-table-text-color: var(--drive-text);
+  --el-table-border-color: var(--drive-line);
+  --el-table-row-hover-bg-color: var(--drive-hover);
+}
+
+:global(html.dark .drive-page) :deep(.el-table th.el-table__cell),
+:global(html.dark .drive-page) :deep(.el-table td.el-table__cell) {
+  background: var(--drive-card) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page) :deep(.el-table th.el-table__cell) {
+  background: var(--drive-card-soft) !important;
+}
+
+:global(html.dark .drive-page) .part-broadcast-item,
+:global(html.dark .drive-page) .project-progress-card-row,
+:global(html.dark .drive-page) .mold-status-group,
+:global(html.dark .drive-page) .project-node-table th,
+:global(html.dark .drive-page) .project-node-table td {
+  border-color: var(--drive-line-soft) !important;
+}
+
+:global(html.dark .drive-page) .part-broadcast-item.is-clickable:hover,
+:global(html.dark .drive-page) .part-broadcast-panel:hover {
+  background: var(--drive-hover) !important;
+  border-color: var(--drive-blue) !important;
+}
+
+:global(html.dark .drive-page .drive-head),
+:global(html.dark .drive-page .drive-tree),
+:global(html.dark .drive-page .drive-detail),
+:global(html.dark .drive-page .mold-readiness-panel),
+:global(html.dark .drive-page .mold-status-panel),
+:global(html.dark .drive-page .mold-part-lane-panel),
+:global(html.dark .drive-page .mold-downstream-panel),
+:global(html.dark .drive-page .contract-chart-panel),
+:global(html.dark .drive-page .project-node-flow-panel),
+:global(html.dark .drive-page .project-mold-panel),
+:global(html.dark .drive-page .project-node-table-panel),
+:global(html.dark .drive-page .project-followup-panel),
+:global(html.dark .drive-page .execution-panel),
+:global(html.dark .drive-page .part-broadcast-panel) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card) !important;
+  box-shadow: var(--drive-shadow) !important;
+}
+
+:global(html.dark .drive-page .mold-readiness-summary) {
+  border-bottom-color: var(--drive-line-soft) !important;
+}
+
+:global(html.dark .drive-page .head-insight),
+:global(html.dark .drive-page .mold-conclusion-metric),
+:global(html.dark .drive-page .mold-readiness-node),
+:global(html.dark .drive-page .mold-part-lane),
+:global(html.dark .drive-page .mold-part-chip),
+:global(html.dark .drive-page .mold-downstream-card),
+:global(html.dark .drive-page .mold-status-row),
+:global(html.dark .drive-page .summary-metric-card),
+:global(html.dark .drive-page .summary-readiness-tag),
+:global(html.dark .drive-page .part-demand-chip),
+:global(html.dark .drive-page .part-status-chip),
+:global(html.dark .drive-page .part-demand-trace-card),
+:global(html.dark .drive-page .execution-card),
+:global(html.dark .drive-page .table-row),
+:global(html.dark .drive-page .empty-state) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card-soft) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .mold-conclusion-metric.is-success),
+:global(html.dark .drive-page .mold-readiness-node.is-done),
+:global(html.dark .drive-page .mold-part-lane.is-done),
+:global(html.dark .drive-page .mold-part-chip.is-done),
+:global(html.dark .drive-page .summary-readiness-tag.is-ready),
+:global(html.dark .drive-page .execution-card.is-success) {
+  border-color: rgba(79, 208, 138, 0.52) !important;
+  background: var(--drive-success-bg) !important;
+}
+
+:global(html.dark .drive-page .mold-conclusion-metric.is-warning),
+:global(html.dark .drive-page .mold-readiness-node.is-warning),
+:global(html.dark .drive-page .mold-part-lane.is-warning),
+:global(html.dark .drive-page .mold-part-chip.is-warning),
+:global(html.dark .drive-page .summary-readiness-tag.is-shortage),
+:global(html.dark .drive-page .execution-card.is-warning) {
+  border-color: rgba(240, 183, 90, 0.52) !important;
+  background: var(--drive-warning-bg) !important;
+}
+
+:global(html.dark .drive-page .mold-readiness-node.is-danger),
+:global(html.dark .drive-page .mold-part-lane.is-danger),
+:global(html.dark .drive-page .mold-part-chip.is-danger),
+:global(html.dark .drive-page .mold-part-chip.has-abnormal),
+:global(html.dark .drive-page .execution-card.is-danger) {
+  border-color: rgba(255, 127, 127, 0.52) !important;
+  background: var(--drive-danger-bg) !important;
+}
+
+:global(html.dark .drive-page .mold-conclusion-metric.is-primary),
+:global(html.dark .drive-page .mold-part-lane.is-running),
+:global(html.dark .drive-page .mold-part-chip.is-running),
+:global(html.dark .drive-page .mold-part-lane.is-quality),
+:global(html.dark .drive-page .mold-part-chip.is-quality),
+:global(html.dark .drive-page .summary-readiness-tag.is-running),
+:global(html.dark .drive-page .execution-card.is-primary) {
+  border-color: rgba(90, 169, 255, 0.5) !important;
+  background: var(--drive-primary-bg) !important;
+}
+
+:global(html.dark .drive-page .mold-part-lane.is-unissued),
+:global(html.dark .drive-page .mold-part-chip.is-unissued),
+:global(html.dark .drive-page .mold-part-lane.is-pending),
+:global(html.dark .drive-page .mold-part-chip.is-pending) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card-soft) !important;
+}
+
+:global(html.dark .drive-page .mold-readiness-node i),
+:global(html.dark .drive-page .tree-list .node-count),
+:global(html.dark .drive-page .part-demand-type),
+:global(html.dark .drive-page .part-check-pill),
+:global(html.dark .drive-page .project-node-status-tag) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-track) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page h1),
+:global(html.dark .drive-page h2),
+:global(html.dark .drive-page .panel-title span),
+:global(html.dark .drive-page .mold-conclusion-metric strong),
+:global(html.dark .drive-page .mold-readiness-node strong),
+:global(html.dark .drive-page .mold-part-lane-head strong),
+:global(html.dark .drive-page .mold-part-chip strong),
+:global(html.dark .drive-page .mold-downstream-metric-row strong),
+:global(html.dark .drive-page .part-demand-trace-card-summary strong),
+:global(html.dark .drive-page .part-demand-trace-item strong),
+:global(html.dark .drive-page .part-broadcast-line strong),
+:global(html.dark .drive-page .part-broadcast-line span),
+:global(html.dark .drive-page .part-broadcast-meta) {
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page p),
+:global(html.dark .drive-page .panel-title strong),
+:global(html.dark .drive-page .mold-readiness-summary p),
+:global(html.dark .drive-page .mold-conclusion-metric span),
+:global(html.dark .drive-page .mold-conclusion-metric em),
+:global(html.dark .drive-page .mold-readiness-node span),
+:global(html.dark .drive-page .mold-part-lane-head span),
+:global(html.dark .drive-page .mold-part-chip span),
+:global(html.dark .drive-page .mold-part-lane-empty),
+:global(html.dark .drive-page .mold-downstream-metric-row span),
+:global(html.dark .drive-page .part-demand-trace-head),
+:global(html.dark .drive-page .part-demand-trace-card-summary span),
+:global(html.dark .drive-page .part-demand-trace-card-summary em),
+:global(html.dark .drive-page .part-demand-trace-item span),
+:global(html.dark .drive-page .part-demand-trace-item p),
+:global(html.dark .drive-page .part-broadcast-time),
+:global(html.dark .drive-page .empty-state) {
+  color: var(--drive-muted) !important;
+}
+
+:global(html.dark .drive-page .mold-part-chip:hover),
+:global(html.dark .drive-page .mold-downstream-card.is-clickable:hover),
+:global(html.dark .drive-page .mold-readiness-node:hover),
+:global(html.dark .drive-page .head-actions button:hover),
+:global(html.dark .drive-page .part-broadcast-item.is-clickable:hover) {
+  border-color: var(--drive-blue) !important;
+  background: var(--drive-hover) !important;
+}
+
+:global(html.dark .drive-page .contract-overview-panel),
+:global(html.dark .drive-page .contract-risk-strip),
+:global(html.dark .drive-page .contract-visual-panel),
+:global(html.dark .drive-page .contract-project-list-panel),
+:global(html.dark .drive-page .contract-hero),
+:global(html.dark .drive-page .detail-summary),
+:global(html.dark .drive-page .flow-panel),
+:global(html.dark .drive-page .progress-panel),
+:global(html.dark .drive-page .status-panel),
+:global(html.dark .drive-page .risk-summary-panel),
+:global(html.dark .drive-page .risk-list-panel),
+:global(html.dark .drive-page .children-panel),
+:global(html.dark .drive-page .actions-panel),
+:global(html.dark .drive-page .work-order-panel),
+:global(html.dark .drive-page .part-work-order-strip),
+:global(html.dark .drive-page .part-flow-band),
+:global(html.dark .drive-page .part-demand-panel),
+:global(html.dark .drive-page .part-execution-strip),
+:global(html.dark .drive-page .part-execution-panel) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card) !important;
+  box-shadow: var(--drive-shadow) !important;
+}
+
+:global(html.dark .drive-page .contract-kpi-card),
+:global(html.dark .drive-page .contract-stage-card),
+:global(html.dark .drive-page .contract-risk-chip),
+:global(html.dark .drive-page .contract-project-row),
+:global(html.dark .drive-page .contract-project-table-row),
+:global(html.dark .drive-page .contract-project-compact-card),
+:global(html.dark .drive-page .project-node-flow-item),
+:global(html.dark .drive-page .project-followup-stat),
+:global(html.dark .drive-page .project-followup-risk),
+:global(html.dark .drive-page .project-followup-row),
+:global(html.dark .drive-page .part-flow-node),
+:global(html.dark .drive-page .part-broadcast-item),
+:global(html.dark .drive-page .part-demand-trace-card),
+:global(html.dark .drive-page .part-check-pill),
+:global(html.dark .drive-page .part-demand-type),
+:global(html.dark .drive-page .work-order-status-tag),
+:global(html.dark .drive-page .status-row),
+:global(html.dark .drive-page .risk-summary-row),
+:global(html.dark .drive-page .progress-row),
+:global(html.dark .drive-page .risk-item-row),
+:global(html.dark .drive-page .flow-node),
+:global(html.dark .drive-page .execution-record-item) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card-soft) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .contract-stage-card.is-done),
+:global(html.dark .drive-page .part-flow-node.is-done),
+:global(html.dark .drive-page .part-flow-node.is-success),
+:global(html.dark .drive-page .work-order-status-tag.is-success),
+:global(html.dark .drive-page .part-check-pill.is-success),
+:global(html.dark .drive-page .part-demand-type.is-exclusive) {
+  border-color: rgba(79, 208, 138, 0.52) !important;
+  background: var(--drive-success-bg) !important;
+}
+
+:global(html.dark .drive-page .contract-stage-card.is-running),
+:global(html.dark .drive-page .part-flow-node.is-running),
+:global(html.dark .drive-page .part-flow-node.is-primary),
+:global(html.dark .drive-page .work-order-status-tag.is-running) {
+  border-color: rgba(90, 169, 255, 0.5) !important;
+  background: var(--drive-primary-bg) !important;
+}
+
+:global(html.dark .drive-page .contract-stage-card.is-warning),
+:global(html.dark .drive-page .part-flow-node.is-warning),
+:global(html.dark .drive-page .work-order-status-tag.is-warning),
+:global(html.dark .drive-page .work-order-status-tag.is-quality),
+:global(html.dark .drive-page .part-check-pill.is-warning),
+:global(html.dark .drive-page .part-demand-type.is-shared) {
+  border-color: rgba(240, 183, 90, 0.52) !important;
+  background: var(--drive-warning-bg) !important;
+}
+
+:global(html.dark .drive-page .contract-stage-card.is-danger),
+:global(html.dark .drive-page .contract-project-compact-card.is-danger),
+:global(html.dark .drive-page .part-flow-node.is-danger),
+:global(html.dark .drive-page .work-order-status-tag.is-danger),
+:global(html.dark .drive-page .part-check-pill.is-danger),
+:global(html.dark .drive-page .risk-item-row.high) {
+  border-color: rgba(255, 127, 127, 0.52) !important;
+  background: var(--drive-danger-bg) !important;
+}
+
+:global(html.dark .drive-page .contract-project-table-head),
+:global(html.dark .drive-page .contract-kpi-card span),
+:global(html.dark .drive-page .contract-kpi-card em),
+:global(html.dark .drive-page .contract-stage-card span),
+:global(html.dark .drive-page .contract-stage-card em),
+:global(html.dark .drive-page .contract-project-info span),
+:global(html.dark .drive-page .contract-project-meta span),
+:global(html.dark .drive-page .contract-project-table-row em),
+:global(html.dark .drive-page .contract-project-compact-main em),
+:global(html.dark .drive-page .contract-project-compact-meta i),
+:global(html.dark .drive-page .project-node-flow-meta span),
+:global(html.dark .drive-page .project-followup-stat span),
+:global(html.dark .drive-page .project-followup-stat em),
+:global(html.dark .drive-page .project-followup-subtitle span),
+:global(html.dark .drive-page .project-followup-row span),
+:global(html.dark .drive-page .project-followup-row em),
+:global(html.dark .drive-page .part-flow-node span),
+:global(html.dark .drive-page .part-demand-subtext),
+:global(html.dark .drive-page .execution-record-item p),
+:global(html.dark .drive-page .progress-main span),
+:global(html.dark .drive-page .progress-meta span),
+:global(html.dark .drive-page .status-row span),
+:global(html.dark .drive-page .risk-summary-row span),
+:global(html.dark .drive-page .risk-item-row span),
+:global(html.dark .drive-page .risk-item-row em) {
+  color: var(--drive-muted) !important;
+}
+
+:global(html.dark .drive-page .contract-kpi-card strong),
+:global(html.dark .drive-page .contract-stage-card strong),
+:global(html.dark .drive-page .contract-risk-chip span),
+:global(html.dark .drive-page .contract-risk-chip strong),
+:global(html.dark .drive-page .contract-project-info strong),
+:global(html.dark .drive-page .contract-project-meta em),
+:global(html.dark .drive-page .contract-project-table-row strong),
+:global(html.dark .drive-page .contract-project-compact-main strong),
+:global(html.dark .drive-page .contract-project-compact-status),
+:global(html.dark .drive-page .contract-project-compact-meta em),
+:global(html.dark .drive-page .project-node-flow-head strong),
+:global(html.dark .drive-page .project-node-flow-head em),
+:global(html.dark .drive-page .project-followup-stat strong),
+:global(html.dark .drive-page .project-followup-subtitle strong),
+:global(html.dark .drive-page .project-followup-row strong),
+:global(html.dark .drive-page .part-flow-node strong),
+:global(html.dark .drive-page .part-demand-material),
+:global(html.dark .drive-page .progress-main strong),
+:global(html.dark .drive-page .progress-meta em),
+:global(html.dark .drive-page .status-row strong),
+:global(html.dark .drive-page .risk-summary-row strong),
+:global(html.dark .drive-page .risk-item-row strong),
+:global(html.dark .drive-page .execution-record-item strong) {
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .contract-project-track),
+:global(html.dark .drive-page .contract-risk-chip-track),
+:global(html.dark .drive-page .project-mold-bar),
+:global(html.dark .drive-page .summary-progress),
+:global(html.dark .drive-page .part-demand-trace-timeline),
+:global(html.dark .drive-page .part-demand-table),
+:global(html.dark .drive-page .part-demand-table .el-table__inner-wrapper),
+:global(html.dark .drive-page .part-demand-table .el-table__body-wrapper),
+:global(html.dark .drive-page .part-demand-table .el-scrollbar__view),
+:global(html.dark .drive-page .part-demand-table .el-table__body),
+:global(html.dark .drive-page .part-demand-table .el-table__row),
+:global(html.dark .drive-page .part-demand-table .el-table__cell) {
+  background: var(--drive-card) !important;
+}
+
+:global(html.dark .drive-page .part-demand-table .el-table),
+:global(html.dark .drive-page .part-work-order-el-table.el-table) {
+  --el-table-bg-color: var(--drive-card);
+  --el-table-tr-bg-color: var(--drive-card);
+  --el-table-header-bg-color: var(--drive-card-soft);
+  --el-table-header-text-color: var(--drive-text);
+  --el-table-text-color: var(--drive-text);
+  --el-table-border-color: var(--drive-line);
+  --el-table-row-hover-bg-color: var(--drive-hover);
+  background: var(--drive-card) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .part-demand-table th.el-table__cell),
+:global(html.dark .drive-page .part-demand-table td.el-table__cell),
+:global(html.dark .drive-page .part-demand-table .cell) {
+  border-color: var(--drive-line-soft) !important;
+  background: var(--drive-card) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .part-demand-table th.el-table__cell) {
+  background: var(--drive-card-soft) !important;
+  color: var(--drive-muted) !important;
+}
+
+:global(html.dark .drive-page .contract-project-row:hover),
+:global(html.dark .drive-page .contract-project-table-row:hover),
+:global(html.dark .drive-page .contract-project-compact-card:hover),
+:global(html.dark .drive-page .contract-project-compact-card:focus-visible),
+:global(html.dark .drive-page .part-flow-node:hover),
+:global(html.dark .drive-page .project-followup-row:hover),
+:global(html.dark .drive-page .progress-row:hover),
+:global(html.dark .drive-page .risk-item-row:hover) {
+  border-color: var(--drive-blue) !important;
+  background: var(--drive-hover) !important;
+}
+
+:global(html.dark .drive-page .head-actions button) {
+  border-color: var(--drive-line-strong) !important;
+  background: var(--drive-card-soft) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .head-actions button:hover) {
+  border-color: var(--drive-blue) !important;
+  background: var(--drive-hover) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-children) {
+  border-left-color: var(--drive-line) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-node-btn) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card-soft) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-node-btn:hover),
+:global(html.dark .drive-page .tree-list .tree-node-btn.is-active) {
+  border-color: var(--drive-blue) !important;
+  background: var(--drive-active) !important;
+  box-shadow: inset 3px 0 0 var(--drive-blue) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-pending),
+:global(html.dark .drive-page .tree-list .tree-node-btn.is-active.status-pending) {
+  border-color: var(--drive-line) !important;
+  background: var(--drive-card-soft) !important;
+  box-shadow: inset 3px 0 0 var(--drive-line-strong) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-running),
+:global(html.dark .drive-page .tree-list .tree-node-btn.is-active.status-running) {
+  border-color: rgba(90, 169, 255, 0.5) !important;
+  background: var(--drive-primary-bg) !important;
+  box-shadow: inset 3px 0 0 var(--drive-blue) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-shortage),
+:global(html.dark .drive-page .tree-list .tree-node-btn.is-active.status-shortage) {
+  border-color: rgba(240, 183, 90, 0.52) !important;
+  background: var(--drive-warning-bg) !important;
+  box-shadow: inset 3px 0 0 var(--drive-amber) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-danger),
+:global(html.dark .drive-page .tree-list .tree-node-btn.is-active.status-danger) {
+  border-color: rgba(255, 127, 127, 0.52) !important;
+  background: var(--drive-danger-bg) !important;
+  box-shadow: inset 3px 0 0 var(--drive-red) !important;
+}
+
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-done),
+:global(html.dark .drive-page .tree-list .tree-node-btn.is-active.status-done) {
+  border-color: rgba(79, 208, 138, 0.52) !important;
+  background: var(--drive-success-bg) !important;
+  box-shadow: inset 3px 0 0 var(--drive-green) !important;
+}
+
+:global(html.dark .drive-page .tree-list .node-toggle),
+:global(html.dark .drive-page .tree-list .node-name),
+:global(html.dark .drive-page .tree-list .node-progress) {
+  color: var(--drive-muted) !important;
+}
+
+:global(html.dark .drive-page .tree-list .node-label),
+:global(html.dark .drive-page .tree-list .node-quantity) {
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .tree-list .node-count),
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-running .node-count),
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-shortage .node-count),
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-danger .node-count),
+:global(html.dark .drive-page .tree-list .tree-node-btn.status-done .node-count) {
+  background: var(--drive-track) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .mold-downstream-head span),
+:global(html.dark .drive-page .mold-downstream-card p),
+:global(html.dark .drive-page .mold-downstream-metric-row span) {
+  color: var(--drive-muted) !important;
+}
+
+:global(html.dark .drive-page .mold-downstream-head strong),
+:global(html.dark .drive-page .mold-downstream-metric-row strong) {
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .mold-downstream-card.is-danger .mold-downstream-head strong),
+:global(html.dark .drive-page .mold-downstream-card.is-danger .mold-downstream-metric-row strong) {
+  color: var(--drive-red) !important;
+}
+
+:global(html.dark .drive-page .mold-downstream-card.is-warning .mold-downstream-head strong),
+:global(html.dark .drive-page .mold-downstream-card.is-warning .mold-downstream-metric-row strong) {
+  color: var(--drive-amber) !important;
+}
+
+:global(html.dark .drive-page .mold-downstream-card.is-success .mold-downstream-head strong),
+:global(html.dark .drive-page .mold-downstream-card.is-success .mold-downstream-metric-row strong) {
+  color: var(--drive-green) !important;
+}
+
+:global(html.dark .drive-page .mold-downstream-metric-track) {
+  background: rgba(234, 241, 248, 0.9) !important;
+}
+
+:global(html.dark .drive-page .project-mold-row:hover),
+:global(html.dark .drive-page .project-mold-row:focus-visible) {
+  border-color: var(--drive-blue) !important;
+  background: var(--drive-hover) !important;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.22) !important;
+  transform: translateY(-1px);
+}
+
+:global(html.dark .drive-page .project-mold-row:hover .project-mold-main strong),
+:global(html.dark .drive-page .project-mold-row:hover .project-mold-meta em),
+:global(html.dark .drive-page .project-mold-row:focus-visible .project-mold-main strong),
+:global(html.dark .drive-page .project-mold-row:focus-visible .project-mold-meta em) {
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .project-mold-row:hover .project-mold-main span),
+:global(html.dark .drive-page .project-mold-row:hover .project-mold-meta span),
+:global(html.dark .drive-page .project-mold-row:focus-visible .project-mold-main span),
+:global(html.dark .drive-page .project-mold-row:focus-visible .project-mold-meta span) {
+  color: var(--drive-muted) !important;
+}
+
+:global(html.dark .drive-page .project-node-table tbody tr:hover),
+:global(html.dark .drive-page .project-node-table tbody tr:hover td) {
+  background: var(--drive-hover) !important;
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .project-node-table tbody tr:hover .project-node-progress-inline span) {
+  color: var(--drive-text) !important;
+}
+
+:global(html.dark .drive-page .part-demand-table .el-table__body tr:hover > td.el-table__cell),
+:global(html.dark .drive-page .part-demand-table .el-table__body tr.hover-row > td.el-table__cell),
+:global(html.dark .drive-page .part-work-order-el-table .el-table__body tr:hover > td.el-table__cell),
+:global(html.dark .drive-page .part-work-order-el-table .el-table__body tr.hover-row > td.el-table__cell) {
+  background: var(--drive-hover) !important;
+  color: var(--drive-text) !important;
 }
 
 @media (max-width: 1280px) {

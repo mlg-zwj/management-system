@@ -69,6 +69,16 @@ class PartPageQueryModel(PartQueryModel):
     page_size: int = Field(default=10, description='每页记录数')
 
 
+class PartMoldExportModel(BaseModel):
+    """
+    按模具导出零件模型
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    mold_id: int = Field(description='模具 ID')
+
+
 class DeletePartModel(BaseModel):
     """
     删除零件模型

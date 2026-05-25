@@ -38,6 +38,7 @@ from module_admin.entity.vo.process_vo import ProcessModel
 from module_admin.service.external_hours_lookup_service import ExternalHoursLookupService
 from module_admin.service.operation_code_mapping import OperationCodeMapping
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
+from utils.excel_util import ExcelUtil
 from utils.log_util import logger
 
 
@@ -174,6 +175,41 @@ class PartService:
         part_dict = {**part.__dict__}
         part_dict.pop('_sa_instance_state', None)
         return part_dict
+
+    @classmethod
+    async def export_parts_by_mold_services(cls, db: AsyncSession, mold_id: int) -> bytes:
+        mold = await MoldDao.get_mold_by_id(db, mold_id)
+        if not mold:
+            raise ServiceException(message='模具不存在，无法导出零件')
+        part_list = await PartDao.get_part_list_by_mold_id(db, mold_id)
+        if not part_list:
+            raise ServiceException(message='当前模具暂无可导出的零件')
+        mapping_dict = {
+            'moldNo': '模具编号',
+            'partNo': '零件编号',
+            'partName': '零件名称',
+            'processName': '工艺路线',
+            'category': '零件类别',
+            'material': '材质',
+            'dimension': '长宽高',
+            'length': '长(mm)',
+            'width': '宽(mm)',
+            'height': '高(mm)',
+            'weight': '重量(KG)',
+            'quantity': '数量',
+            'completedQuantity': '完成数量',
+            'statusText': '状态',
+            'drawingNo': '图号',
+            'drawingVersion': '图纸版本',
+            'hardness': '硬度',
+            'surfaceTreatment': '表面处理',
+            'ncProgramStatusLabel': 'NC程序状态',
+            'ncProgramCheckMessage': 'NC校验说明',
+            'createdAtText': '创建时间',
+            'updatedAtText': '更新时间',
+        }
+        export_rows = [cls._normalize_part_export_item(item) for item in part_list]
+        return ExcelUtil.export_list2excel(export_rows, mapping_dict)
 
     @classmethod
     async def get_part_nc_program_attachments_services(cls, db: AsyncSession, part_id: int) -> list[dict[str, Any]]:
@@ -1206,6 +1242,62 @@ class PartService:
             if parsed is not None and parsed > 0:
                 return parsed
         return None
+
+    @classmethod
+    def _normalize_part_export_item(cls, item: dict | Part) -> dict:
+        def read(field_name: str):
+            if isinstance(item, dict):
+                return item.get(field_name)
+            return getattr(item, field_name, None)
+
+        return {
+            'moldNo': read('mold_no'),
+            'partNo': read('part_no'),
+            'partName': read('part_name'),
+            'processName': read('process_name'),
+            'category': read('category'),
+            'material': read('material'),
+            'dimension': read('dimension'),
+            'length': cls._decimal_text(read('length')),
+            'width': cls._decimal_text(read('width')),
+            'height': cls._decimal_text(read('height')),
+            'weight': cls._decimal_text(read('weight')),
+            'quantity': read('quantity'),
+            'completedQuantity': read('completed_quantity'),
+            'hardness': read('hardness'),
+            'surfaceTreatment': read('surface_treatment'),
+            'statusText': cls._part_status_text(read('status')),
+            'ncProgramStatusLabel': read('nc_program_status_label'),
+            'ncProgramCheckMessage': read('nc_program_check_message'),
+            'createdAtText': cls._datetime_text(read('created_at')),
+            'updatedAtText': cls._datetime_text(read('updated_at')),
+        }
+
+    @staticmethod
+    def _part_status_text(value: str | None) -> str:
+        mapping = {
+            'pending': '待加工',
+            'maching': '加工中',
+            'machining': '加工中',
+            'missing_program': '缺NC程序',
+            'completed': '已完成',
+        }
+        return mapping.get(str(value or ''), str(value or '') or '-')
+
+    @staticmethod
+    def _datetime_text(value) -> str:
+        if not value:
+            return ''
+        if isinstance(value, datetime):
+            return value.strftime('%Y-%m-%d %H:%M:%S')
+        return str(value)
+
+    @classmethod
+    def _decimal_text(cls, value) -> str:
+        parsed = cls._parse_decimal(value)
+        if parsed is None:
+            return ''
+        return format(parsed.normalize(), 'f')
 
     @classmethod
     def _select_first_text(cls, *values) -> str | None:

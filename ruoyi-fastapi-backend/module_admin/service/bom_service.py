@@ -872,7 +872,7 @@ class BomService:
         label_fill = PatternFill('solid', fgColor='F5F7FA')
         table_fill = PatternFill('solid', fgColor='EAF5FF')
 
-        widths = [6, 18, 14, 12, 10, 10, 10, 10, 10, 12, 12, 12, 14, 12, 16, 12, 12]
+        widths = [6, 18, 14, 12, 10, 10, 10, 10, 10, 12, 12, 12, 14, 12, 34, 12, 12]
         for index, width in enumerate(widths, start=1):
             ws.column_dimensions[get_column_letter(index)].width = width
 
@@ -926,6 +926,10 @@ class BomService:
         total_heat_fee = Decimal('0')
         total_processing_fee = Decimal('0')
         total_amount = Decimal('0')
+        has_material_fee = False
+        has_heat_fee = False
+        has_processing_fee = False
+        has_total_amount = False
         for index, row in enumerate(rows, start=1):
             length = row.get('length')
             width = row.get('width')
@@ -933,10 +937,18 @@ class BomService:
             if not any(item not in (None, '') for item in (length, width, height)):
                 length, width, height = cls._parse_dimension(row.get('specification'))
             quantity = cls._to_decimal(row.get('quantity'))
-            material_fee = cls._to_decimal(row.get('materialFee') or row.get('material_fee'))
-            heat_fee = cls._to_decimal(row.get('heatTreatmentFee') or row.get('heat_treatment_fee'))
-            processing_fee = cls._to_decimal(row.get('processingFee') or row.get('processing_fee'))
-            amount = cls._to_decimal(row.get('totalAmount') or row.get('total_amount'))
+            material_fee_source = cls._first_value(row, 'materialFee', 'material_fee')
+            heat_fee_source = cls._first_value(row, 'heatTreatmentFee', 'heat_treatment_fee')
+            processing_fee_source = cls._first_value(row, 'processingFee', 'processing_fee')
+            amount_source = cls._first_value(row, 'totalAmount', 'total_amount')
+            material_fee = cls._to_decimal(material_fee_source)
+            heat_fee = cls._to_decimal(heat_fee_source)
+            processing_fee = cls._to_decimal(processing_fee_source)
+            amount = cls._to_decimal(amount_source)
+            has_material_fee = has_material_fee or material_fee_source not in (None, '')
+            has_heat_fee = has_heat_fee or heat_fee_source not in (None, '')
+            has_processing_fee = has_processing_fee or processing_fee_source not in (None, '')
+            has_total_amount = has_total_amount or amount_source not in (None, '')
             total_quantity += quantity
             total_material_fee += material_fee
             total_heat_fee += heat_fee
@@ -954,19 +966,38 @@ class BomService:
                 cls._number_value(row.get('weight')),
                 row.get('heatTreatment') or row.get('heat_treatment'),
                 cls._number_value(row.get('materialUnitPrice') or row.get('material_unit_price')),
-                cls._number_value(material_fee),
+                cls._number_value(material_fee_source),
                 cls._number_value(row.get('heatTreatmentUnitPrice') or row.get('heat_treatment_unit_price')),
-                cls._number_value(heat_fee),
+                cls._number_value(heat_fee_source),
                 row.get('processName') or row.get('process_name'),
-                cls._number_value(processing_fee),
-                cls._number_value(amount),
+                cls._number_value(processing_fee_source),
+                cls._number_value(amount_source),
             ]
             for col, value in enumerate(values, start=1):
                 ws.cell(current_row, col, value)
-                style(current_row, col)
+                align = Alignment(horizontal='center', vertical='center', wrap_text=False) if col == 15 else None
+                style(current_row, col, align=align)
             current_row += 1
 
-        summary_values = ['', '', '', '', '', '', '', cls._number_value(total_quantity), '', '', '', cls._number_value(total_material_fee), '', cls._number_value(total_heat_fee), '', cls._number_value(total_processing_fee), cls._number_value(total_amount)]
+        summary_values = [
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            cls._number_value(total_quantity),
+            '',
+            '',
+            '',
+            cls._number_value(total_material_fee) if has_material_fee else None,
+            '',
+            cls._number_value(total_heat_fee) if has_heat_fee else None,
+            '',
+            cls._number_value(total_processing_fee) if has_processing_fee else None,
+            cls._number_value(total_amount) if has_total_amount else None,
+        ]
         for col, value in enumerate(summary_values, start=1):
             ws.cell(current_row, col, value)
             style(current_row, col, fill=PatternFill('solid', fgColor='FFF2CC'), font=header_font)

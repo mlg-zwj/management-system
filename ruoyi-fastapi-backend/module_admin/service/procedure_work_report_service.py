@@ -399,6 +399,76 @@ class ProcedureWorkReportService:
         return normalized in {'completed', 'closed'}
 
     @classmethod
+    def _is_operation_report_complete(cls, row: dict[str, Any]) -> bool:
+        status = cls._clean_text(row.get('operationplan_status')).lower()
+        if status in {'completed', 'closed'}:
+            return True
+        latest_report_type = cls._clean_text(row.get('latest_report_type')).lower()
+        if latest_report_type in {'complete', 'quality'}:
+            return True
+        total_qty = cls._to_float(row.get('quantity')) or 0
+        done_qty = cls._to_float(row.get('quantity_completed')) or 0
+        return total_qty > 0 and done_qty >= total_qty
+
+    @classmethod
+    def _operation_group_key(cls, row: dict[str, Any]) -> str:
+        process_name = cls._clean_text(row.get('process_name'))
+        if process_name:
+            return process_name
+        return cls._clean_text(row.get('operation_name')) or cls._clean_text(row.get('reference'))
+
+    @classmethod
+    def _operation_display_name(cls, row: dict[str, Any]) -> str:
+        process_name = cls._clean_text(row.get('process_name')) or cls._clean_text(row.get('operation_name'))
+        face_detail = cls._clean_text(row.get('face_detail'))
+        return f'{process_name}-{face_detail}' if process_name and face_detail else (process_name or cls._clean_text(row.get('reference')))
+
+    @classmethod
+    async def _ensure_previous_operation_groups_completed(cls, db: AsyncSession, snapshot: dict[str, Any]) -> None:
+        work_order_no = cls._clean_text(snapshot.get('work_order_no'))
+        order_ref = cls._clean_text(snapshot.get('reference'))
+        if not work_order_no or not order_ref:
+            return
+
+        rows = await ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no(db, work_order_no)
+        if not rows:
+            return
+
+        current_row = next((row for row in rows if cls._clean_text(row.get('reference')) == order_ref), None)
+        if not current_row:
+            return
+
+        current_group_key = cls._operation_group_key(current_row)
+        grouped_rows: list[dict[str, Any]] = []
+        current_group_index: int | None = None
+        for row in rows:
+            group_key = cls._operation_group_key(row)
+            if not grouped_rows or grouped_rows[-1]['key'] != group_key:
+                grouped_rows.append({'key': group_key, 'rows': []})
+            grouped_rows[-1]['rows'].append(row)
+            if cls._clean_text(row.get('reference')) == order_ref:
+                current_group_index = len(grouped_rows) - 1
+
+        if current_group_index is None or current_group_index == 0 or grouped_rows[current_group_index]['key'] != current_group_key:
+            return
+
+        incomplete_rows: list[dict[str, Any]] = []
+        for group in grouped_rows[:current_group_index]:
+            incomplete_rows.extend(
+                row for row in group['rows']
+                if not cls._is_operation_report_complete(row)
+            )
+
+        if incomplete_rows:
+            names = []
+            for row in incomplete_rows[:3]:
+                display_name = cls._operation_display_name(row)
+                if display_name and display_name not in names:
+                    names.append(display_name)
+            suffix = '等' if len(incomplete_rows) > len(names) else ''
+            raise ServiceException(message=f'请先完成前置工序报工：{"、".join(names)}{suffix}')
+
+    @classmethod
     def _build_dashboard_row(cls, raw_row: dict[str, Any]) -> dict[str, Any]:
         latest_report_type = cls._clean_text(raw_row.get('latest_report_type')).lower()
         decorated = cls._decorate_snapshot(raw_row, latest_report_type)
@@ -676,6 +746,8 @@ class ProcedureWorkReportService:
             raise ServiceException(message='当前工序已质检，不能重复报工')
         if cls._clean_text(snapshot.get('operationplan_status')).lower() in {'completed', 'closed'} and report_type != 'quality':
             raise ServiceException(message='当前工序已完成，不能重复报工')
+        if report_type in {'start', 'progress', 'complete', 'quality', 'outsource'}:
+            await cls._ensure_previous_operation_groups_completed(db, snapshot)
 
         actual_quantity = cls._normalize_quantity(payload.actual_quantity, '实际完成量')
         qualified_quantity = cls._normalize_quantity(payload.qualified_quantity, '合格数量')

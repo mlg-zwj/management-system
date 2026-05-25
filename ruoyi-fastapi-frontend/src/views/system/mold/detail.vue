@@ -2024,7 +2024,7 @@ function handleFocusRecentInbound() {
 }
 
 async function loadProjectOptions() {
-  const res = await listProject({ pageNum: 1, pageSize: 1000 })
+  const res = await listProject({ pageNum: 1, pageSize: 1000, _t: Date.now() })
   projectOptions.value = res?.rows ?? []
 }
 
