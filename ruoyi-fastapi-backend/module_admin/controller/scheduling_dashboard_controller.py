@@ -25,7 +25,7 @@ class DashboardOrderActionModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     reference: str = Field(description='order reference')
-    action: str = Field(description='start/sendback/finish/cancel/pause')
+    action: str = Field(description='start/sendback/finish/quality/cancel/pause')
     remark: str | None = Field(default=None, description='optional remark')
     face_detail: str | None = Field(default=None, description='face detail')
     resource: str | None = Field(default=None, description='resource code')
@@ -34,6 +34,9 @@ class DashboardOrderActionModel(BaseModel):
     qualified_quantity: float | None = Field(default=None, description='qualified quantity')
     rework_quantity: float | None = Field(default=None, description='rework quantity')
     scrap_quantity: float | None = Field(default=None, description='scrap quantity')
+    quality_result: str | None = Field(default=None, description='quality result')
+    quality_disposition: str | None = Field(default=None, description='quality disposition')
+    quality_reason: str | None = Field(default=None, description='quality reason')
 
 
 class DashboardOutsourceModel(BaseModel):
@@ -103,6 +106,9 @@ async def run_dashboard_order_action(
         qualified_quantity=payload.qualified_quantity,
         rework_quantity=payload.rework_quantity,
         scrap_quantity=payload.scrap_quantity,
+        quality_result=payload.quality_result,
+        quality_disposition=payload.quality_disposition,
+        quality_reason=payload.quality_reason,
     )
     return ResponseUtil.success(msg=result.get('message') or 'success', dict_content=result)
 

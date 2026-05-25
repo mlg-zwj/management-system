@@ -4,7 +4,7 @@
       <div class="toolbar">
         <div>
           <div class="page-title">工单进度报表</div>
-          <div class="page-subtitle">按状态筛选工单，支持开始/派回/完成/取消/暂停/委外。</div>
+          <div class="page-subtitle">按状态筛选工单，支持开始/派回/完成/质检/取消/暂停。</div>
         </div>
         <div class="toolbar-actions">
           <el-button :loading="loading" @click="loadOrders">刷新</el-button>
@@ -157,13 +157,13 @@
               </el-button>
               <el-button
                 link
-                type="danger"
+                type="success"
                 v-hasPermi="['production:procedureWorkReport:add']"
-                :disabled="!canRowAction(row, 'outsource') || isActionLoading(row)"
-                :loading="isActionLoading(row, 'outsource')"
-                @click="runRowAction(row, 'outsource')"
+                :disabled="!canRowAction(row, 'quality') || isActionLoading(row)"
+                :loading="isActionLoading(row, 'quality')"
+                @click="openQualityDialog(row)"
               >
-                委外
+                质检
               </el-button>
             </el-space>
           </template>
@@ -183,6 +183,41 @@
         />
       </div>
     </el-card>
+
+    <el-dialog v-model="qualityDialogOpen" title="工序质检" width="520px" append-to-body>
+      <el-form ref="qualityFormRef" :model="qualityForm" :rules="qualityRules" label-width="96px">
+        <el-form-item label="工序">
+          <el-input :model-value="qualityForm.processName" disabled />
+        </el-form-item>
+        <el-form-item label="面别">
+          <el-input :model-value="qualityForm.faceDetail || '-'" disabled />
+        </el-form-item>
+        <el-form-item label="质检结果" prop="qualityResult">
+          <el-radio-group v-model="qualityForm.qualityResult" @change="handleQualityResultChange">
+            <el-radio-button label="pass">合格</el-radio-button>
+            <el-radio-button label="fail">不合格</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="qualityForm.qualityResult === 'fail'" label="处置" prop="qualityDisposition">
+          <el-radio-group v-model="qualityForm.qualityDisposition">
+            <el-radio-button label="scrap">零件报废</el-radio-button>
+            <el-radio-button label="rework">零件返修</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="qualityForm.qualityResult === 'fail'" label="原因" prop="qualityReason" required>
+          <el-input v-model="qualityForm.qualityReason" type="textarea" :rows="3" maxlength="500" show-word-limit />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="qualityForm.remark" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="qualityDialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="isActionLoading(qualityForm, 'quality')" @click="submitQualityDialog">
+          确定
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -192,7 +227,6 @@ import { ElMessage } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
 import {
   listDashboardOrders,
-  outsourceDashboardOrder,
   runDashboardOrderAction
 } from '@/api/production/procedureWorkReport'
 
@@ -200,19 +234,60 @@ const ACTION_LABEL_MAP = {
   start: '开始',
   sendback: '派回',
   complete: '完成',
+  quality: '质检',
   cancel: '取消',
-  pause: '暂停',
-  outsource: '委外'
+  pause: '暂停'
 }
 
 const loading = ref(false)
 const orderRows = ref([])
 const activeFilter = ref('all')
 const actionLoading = ref({})
+const qualityDialogOpen = ref(false)
+const qualityFormRef = ref()
+const qualityRow = ref(null)
 
 const queryParams = reactive({
   keyword: ''
 })
+
+const qualityForm = reactive({
+  reference: '',
+  processName: '',
+  faceDetail: '',
+  qualityResult: 'pass',
+  qualityDisposition: '',
+  qualityReason: '',
+  remark: ''
+})
+
+const qualityRules = {
+  qualityResult: [{ required: true, message: '请选择质检结果', trigger: 'change' }],
+  qualityDisposition: [
+    {
+      validator: (rule, value, callback) => {
+        if (qualityForm.qualityResult === 'fail' && !value) {
+          callback(new Error('请选择不合格处置方式'))
+          return
+        }
+        callback()
+      },
+      trigger: 'change'
+    }
+  ],
+  qualityReason: [
+    {
+      validator: (rule, value, callback) => {
+        if (qualityForm.qualityResult === 'fail' && !normalizeText(value)) {
+          callback(new Error('请输入不合格原因'))
+          return
+        }
+        callback()
+      },
+      trigger: ['blur', 'change']
+    }
+  ]
+}
 
 const pagination = reactive({
   pageNum: 1,
@@ -294,7 +369,8 @@ function statusFromLatestReportType(reportType) {
       start: 'running',
       progress: 'running',
       pause: 'paused',
-      complete: 'completed',
+      complete: 'pending_quality',
+      quality: 'completed',
       sendback: 'sendback',
       cancel: 'canceled',
       canceled: 'canceled',
@@ -325,6 +401,7 @@ function normalizeOrderRow(row = {}) {
     latestReportType,
     progress: clampProgress(row.progress, 0, 100),
     quantity: normalizeNumber(row.quantity, 0),
+    quantityCompleted: normalizeNumber(row.quantityCompleted ?? row.quantity_completed, 0),
     startTime: row.startTime ?? row.start_time ?? row.startdate ?? null,
     endTime: row.endTime ?? row.end_time ?? row.enddate ?? null,
     actualStart: row.actualStart ?? row.actual_start ?? null,
@@ -394,6 +471,7 @@ function statusText(status) {
       approved: '已批准',
       running: '执行中',
       paused: '暂停中',
+      pending_quality: '待质检',
       sendback: '已派回',
       completed: '已完成',
       canceled: '已取消',
@@ -411,6 +489,7 @@ function statusTagType(status) {
       approved: 'warning',
       running: 'success',
       paused: 'warning',
+      pending_quality: 'warning',
       sendback: 'warning',
       completed: 'success',
       canceled: 'danger',
@@ -438,6 +517,15 @@ function canRowAction(row, actionType) {
   if (actionType === 'complete') {
     return ['approved', 'confirmed'].includes(dbStatus) || ['running', 'paused'].includes(businessStatus)
   }
+  if (actionType === 'quality') {
+    if (row.latestReportType === 'quality' || businessStatus === 'completed') return false
+    return (
+      ['completed', 'closed'].includes(dbStatus) ||
+      ['pending_quality', 'closed'].includes(businessStatus) ||
+      Boolean(row.actualEnd) ||
+      (Number(row.quantity || 0) > 0 && Number(row.quantityCompleted || 0) >= Number(row.quantity || 0))
+    )
+  }
   if (actionType === 'cancel') {
     return (
       ['proposed', 'approved', 'confirmed'].includes(dbStatus) ||
@@ -446,11 +534,6 @@ function canRowAction(row, actionType) {
   }
   if (actionType === 'pause') {
     return businessStatus === 'running'
-  }
-  if (actionType === 'outsource') {
-    return ['proposed', 'approved', 'confirmed', 'pending', 'scheduled', 'canceled', 'sendback'].includes(
-      businessStatus || dbStatus
-    )
   }
   return false
 }
@@ -474,29 +557,54 @@ function clearActionLoading(reference) {
 }
 
 function buildActionPayload(row, actionType) {
-  if (actionType === 'outsource') {
-    return {
-      reference: row.reference,
-      confirm: true,
-      reason: '手动委外',
-      create_outsource_order: false,
-      process: row.processName || undefined,
-      part_code: row.partCode || undefined,
-      mold_code: row.moldCode || undefined,
-      project_code: row.projectCode || undefined
-    }
-  }
   const dashboardAction = {
     start: 'start',
     sendback: 'sendback',
     complete: 'finish',
+    quality: 'quality',
     cancel: 'cancel',
     pause: 'pause'
   }[actionType]
   return {
     reference: row.reference,
-    action: dashboardAction
+    action: dashboardAction,
+    qualityResult: actionType === 'quality' ? qualityForm.qualityResult : undefined,
+    qualityDisposition: actionType === 'quality' ? qualityForm.qualityDisposition || undefined : undefined,
+    qualityReason: actionType === 'quality' ? qualityForm.qualityReason || undefined : undefined,
+    remark: actionType === 'quality' ? qualityForm.remark || undefined : undefined
   }
+}
+
+function handleQualityResultChange(value) {
+  if (value === 'pass') {
+    qualityForm.qualityDisposition = ''
+    qualityForm.qualityReason = ''
+  } else if (!qualityForm.qualityDisposition) {
+    qualityForm.qualityDisposition = 'scrap'
+  }
+  qualityFormRef.value?.clearValidate?.()
+}
+
+function openQualityDialog(row) {
+  if (!row?.reference || !canRowAction(row, 'quality') || isActionLoading(row)) {
+    return
+  }
+  qualityForm.reference = row.reference
+  qualityForm.processName = row.processName || ''
+  qualityForm.faceDetail = row.faceDetail || ''
+  qualityForm.qualityResult = 'pass'
+  qualityForm.qualityDisposition = ''
+  qualityForm.qualityReason = ''
+  qualityForm.remark = ''
+  qualityRow.value = row
+  qualityDialogOpen.value = true
+}
+
+async function submitQualityDialog() {
+  const valid = await qualityFormRef.value?.validate?.().catch(() => false)
+  if (!valid) return
+  await runRowAction(qualityRow.value || { ...qualityForm }, 'quality')
+  qualityDialogOpen.value = false
 }
 
 async function runRowAction(row, actionType) {
@@ -507,11 +615,7 @@ async function runRowAction(row, actionType) {
   setActionLoading(row.reference, actionType)
   try {
     const payload = buildActionPayload(row, actionType)
-    if (actionType === 'outsource') {
-      await outsourceDashboardOrder(payload)
-    } else {
-      await runDashboardOrderAction(payload)
-    }
+    await runDashboardOrderAction(payload)
     ElMessage.success(`${ACTION_LABEL_MAP[actionType] || '操作'}成功`)
     await loadOrders()
   } catch (error) {

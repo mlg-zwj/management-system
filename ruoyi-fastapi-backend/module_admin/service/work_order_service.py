@@ -1096,6 +1096,9 @@ class WorkOrderService:
                     'actualHours': item.get('actual_hours') if item.get('actual_hours') is not None else '',
                     'actualQuantity': actual_quantity if actual_quantity is not None else '',
                     'qualifiedQuantity': item.get('qualified_quantity') if item.get('qualified_quantity') is not None else '',
+                    'reworkQuantity': item.get('rework_quantity') if item.get('rework_quantity') is not None else '',
+                    'scrapQuantity': item.get('scrap_quantity') if item.get('scrap_quantity') is not None else '',
+                    'qualityDispositionText': item.get('quality_disposition_text') or '',
                     'scheduleRemark': item.get('schedule_remark') or '',
                 }
             )
@@ -1256,6 +1259,10 @@ class WorkOrderService:
                     'plannedQuantity': item.get('planned_quantity'),
                     'actualQuantity': item.get('actual_quantity') if item.get('actual_quantity') is not None else '',
                     'qualifiedQuantity': item.get('qualified_quantity') if item.get('qualified_quantity') is not None else '',
+                    'reworkQuantity': item.get('rework_quantity') if item.get('rework_quantity') is not None else '',
+                    'scrapQuantity': item.get('scrap_quantity') if item.get('scrap_quantity') is not None else '',
+                    'qualityDispositionText': item.get('quality_disposition_text') or '',
+                    'latestReportType': item.get('latest_report_type') or '',
                     'scheduleRemark': item.get('schedule_remark') or '',
                 }
             )
@@ -1263,6 +1270,9 @@ class WorkOrderService:
 
     @staticmethod
     def _procedure_report_type_label(value: Any) -> str:
+        normalized_value = str(value or '').strip().lower()
+        if normalized_value == 'quality':
+            return '工序质检'
         type_map = {
             'start': '工序开始',
             'progress': '工序进度',
@@ -1272,7 +1282,7 @@ class WorkOrderService:
             'cancel': '工序取消',
             'outsource': '工序委外',
         }
-        return type_map.get(str(value or '').strip().lower(), str(value or '').strip())
+        return type_map.get(normalized_value, str(value or '').strip())
 
     @staticmethod
     def _work_order_report_type_label(value: Any) -> str:
@@ -1937,18 +1947,35 @@ class WorkOrderService:
         material_rows = list(data.get('materialRows') or [])
         schedule_record_rows = list(data.get('scheduleRecordRows') or [])
 
+        def unique_record_keys(values: list[Any]) -> list[str]:
+            keys: list[str] = []
+            for value in values:
+                text = str(value or '').strip()
+                if text and text not in keys:
+                    keys.append(text)
+            return keys
+
+        def face_record_keys(row: dict[str, Any]) -> list[str]:
+            return unique_record_keys([row.get('faceDetail'), row.get('faceName'), row.get('faceCode')])
+
+        def operation_record_keys(row: dict[str, Any]) -> list[str]:
+            face_keys = face_record_keys(row)
+            base_keys = unique_record_keys([row.get('operationName'), row.get('operationNo')])
+            strict_keys: list[Any] = [row.get('operationDisplayName')]
+            strict_keys.extend(f'{base_key}-{face_key}' for base_key in base_keys for face_key in face_keys)
+            fallback_keys = [] if face_keys else [row.get('operationNo'), row.get('operationName'), row.get('index')]
+            return unique_record_keys([*strict_keys, *fallback_keys])
+
         schedule_record_map: dict[str, dict[str, Any]] = {}
         for record in schedule_record_rows:
-            for key in [record.get('operationName'), record.get('operationNo'), record.get('operationDisplayName'), record.get('index')]:
-                key_text = str(key or '').strip()
-                if key_text and key_text not in schedule_record_map:
-                    schedule_record_map[key_text] = record
+            for key in operation_record_keys(record):
+                if key not in schedule_record_map:
+                    schedule_record_map[key] = record
 
         def operation_record(operation: dict[str, Any]) -> dict[str, Any]:
-            for key in [operation.get('operationName'), operation.get('operationNo'), operation.get('index')]:
-                key_text = str(key or '').strip()
-                if key_text and key_text in schedule_record_map:
-                    return schedule_record_map[key_text]
+            for key in operation_record_keys(operation):
+                if key in schedule_record_map:
+                    return schedule_record_map[key]
             return {}
 
         def operation_status(record: dict[str, Any]) -> str:
@@ -2073,7 +2100,7 @@ class WorkOrderService:
             ('序号', 1, 1), ('工序编号', 2, 2), ('工序', 3, 3), ('面/部位', 4, 4),
             ('工艺要求', 5, 5), ('计划h', 6, 6), ('实际设备', 7, 7), ('操作人', 8, 8),
             ('开始时间', 9, 10), ('结束时间', 11, 12), ('计划数', 13, 13), ('完成数', 14, 14),
-            ('合格数', 15, 15), ('不良/返修', 16, 16), ('检验人', 17, 17), ('状态', 18, 18),
+            ('合格数', 15, 15), ('报废/返修', 16, 16), ('检验人', 17, 17), ('状态', 18, 18),
             ('异常/备注', 19, 19), ('签名', 20, 20),
         ]
         process_spans = [(start, end) for _, start, end in process_headers]
@@ -2098,10 +2125,17 @@ class WorkOrderService:
                 compact_number_text(record.get('plannedQuantity') or work_order.get('planQuantity')),
                 compact_number_text(record.get('actualQuantity')),
                 compact_number_text(record.get('qualifiedQuantity')),
-                compact_number_text(first_not_blank(record.get('reworkQuantity'), record.get('scrapQuantity'))),
+                cls._join_distinct_text([
+                    f"报废 {compact_number_text(record.get('scrapQuantity'))}"
+                    if (record.get('scrapQuantity') not in (None, '') and float(record.get('scrapQuantity') or 0) > 0)
+                    else '',
+                    f"返修 {compact_number_text(record.get('reworkQuantity'))}"
+                    if (record.get('reworkQuantity') not in (None, '') and float(record.get('reworkQuantity') or 0) > 0)
+                    else '',
+                ]),
                 record.get('inspectorName'),
                 status_text,
-                '',
+                record.get('scheduleRemark'),
                 '',
             ]
             for (start_col, end_col), value in zip(process_spans, values):

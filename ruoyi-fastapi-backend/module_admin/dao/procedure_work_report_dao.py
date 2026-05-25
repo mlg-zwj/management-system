@@ -25,7 +25,8 @@ class ProcedureWorkReportDao:
                     ADD COLUMN IF NOT EXISTS actual_quantity numeric(10, 3),
                     ADD COLUMN IF NOT EXISTS qualified_quantity numeric(10, 3),
                     ADD COLUMN IF NOT EXISTS rework_quantity numeric(10, 3),
-                    ADD COLUMN IF NOT EXISTS scrap_quantity numeric(10, 3)
+                    ADD COLUMN IF NOT EXISTS scrap_quantity numeric(10, 3),
+                    ADD COLUMN IF NOT EXISTS quality_result varchar(32)
                 """
             )
         )
@@ -357,7 +358,7 @@ class ProcedureWorkReportDao:
                 COALESCE(
                     pwr.actual_quantity,
                     CASE
-                        WHEN pwr.report_type = 'complete' THEN op.quantity_completed
+                        WHEN pwr.report_type IN ('complete', 'quality') THEN op.quantity_completed
                         WHEN pwr.report_type = 'progress' AND pwr.progress IS NOT NULL AND op.quantity IS NOT NULL
                             THEN round((op.quantity * pwr.progress / 100.0)::numeric, 3)
                         ELSE NULL
@@ -366,18 +367,22 @@ class ProcedureWorkReportDao:
                 COALESCE(
                     pwr.qualified_quantity,
                     CASE
-                        WHEN pwr.report_type = 'complete' THEN op.quantity_qualified
+                        WHEN pwr.report_type = 'quality' THEN op.quantity_qualified
                         ELSE NULL
                     END
                 ) AS qualified_quantity,
                 CASE
-                    WHEN pwr.report_type = 'complete' THEN pwr.rework_quantity
+                    WHEN pwr.report_type = 'quality' THEN pwr.rework_quantity
                     ELSE NULL
                 END AS rework_quantity,
                 CASE
-                    WHEN pwr.report_type = 'complete' THEN pwr.scrap_quantity
+                    WHEN pwr.report_type = 'quality' THEN pwr.scrap_quantity
                     ELSE NULL
                 END AS scrap_quantity,
+                CASE
+                    WHEN pwr.report_type = 'quality' THEN op.quality_disposition_text
+                    ELSE NULL
+                END AS quality_disposition_text,
                 pwr.remark AS schedule_remark,
                 op.startdate,
                 op.reference
@@ -440,7 +445,11 @@ class ProcedureWorkReportDao:
                 op.quantity AS planned_quantity,
                 op.quantity_completed AS actual_quantity,
                 op.quantity_qualified AS qualified_quantity,
-                latest_report.remark AS schedule_remark,
+                op.repair_count AS rework_quantity,
+                op.quantity_unqualified AS scrap_quantity,
+                latest_report.report_type AS latest_report_type,
+                op.quality_disposition_text AS quality_disposition_text,
+                coalesce(nullif(latest_report.remark, ''), nullif(op.quality_remark, ''), nullif(op.quality_disposition_text, ''), nullif(op.remark, '')) AS schedule_remark,
                 op.startdate,
                 op.enddate
             FROM operationplan op
@@ -462,7 +471,7 @@ class ProcedureWorkReportDao:
                 WHERE opr_worker.operationplan_id = op.reference
             ) worker_names ON TRUE
             LEFT JOIN LATERAL (
-                SELECT remark
+                SELECT report_type, remark
                 FROM procedure_work_report pwr
                 WHERE pwr.order_ref = op.reference
                 ORDER BY pwr.report_time DESC NULLS LAST, pwr.id DESC
@@ -498,6 +507,30 @@ class ProcedureWorkReportDao:
     async def get_operation_snapshot(cls, db: AsyncSession, order_ref: str) -> dict[str, Any] | None:
         snapshot_map = await cls.get_operation_snapshot_map(db, [order_ref])
         return snapshot_map.get(order_ref)
+
+    @classmethod
+    async def is_first_operation_for_work_order(cls, db: AsyncSession, order_ref: str, work_order_no: str) -> bool:
+        normalized_ref = str(order_ref or '').strip()
+        normalized_work_order_no = str(work_order_no or '').strip()
+        if not normalized_ref or not normalized_work_order_no:
+            return False
+
+        row = (
+            await db.execute(
+                text(
+                    """
+                    SELECT op.reference
+                    FROM operationplan op
+                    WHERE op.type = 'MO'
+                      AND op.gongdan_id = :work_order_no
+                    ORDER BY op.startdate ASC NULLS LAST, op.enddate ASC NULLS LAST, op.reference ASC
+                    LIMIT 1
+                    """
+                ),
+                {'work_order_no': normalized_work_order_no},
+            )
+        ).mappings().first()
+        return bool(row and str(row.get('reference') or '').strip() == normalized_ref)
 
     @classmethod
     async def get_operation_snapshot_map(cls, db: AsyncSession, order_refs: list[str]) -> dict[str, dict[str, Any]]:
@@ -598,6 +631,11 @@ class ProcedureWorkReportDao:
         qualified_quantity: float | None = None,
         rework_quantity: float | None = None,
         scrap_quantity: float | None = None,
+        quality_result: str | None = None,
+        quality_result_text: str | None = None,
+        quality_disposition: str | None = None,
+        quality_disposition_text: str | None = None,
+        quality_remark: str | None = None,
     ) -> None:
         snapshot = await cls.get_operation_snapshot(db, order_ref)
         if not snapshot:
@@ -611,12 +649,14 @@ class ProcedureWorkReportDao:
             total_quantity = float(total_quantity)
             if report_type == 'complete':
                 next_completed_quantity = actual_quantity if actual_quantity is not None else total_quantity
+            elif report_type == 'quality':
+                next_completed_quantity = completed_quantity
             elif report_type in {'progress', 'pause'} and progress is not None:
                 next_completed_quantity = round(total_quantity * max(0, min(int(progress), 99)) / 100, 3)
             elif report_type in {'start', 'sendback', 'cancel', 'outsource'} and completed_quantity in (None, ''):
                 next_completed_quantity = 0
 
-        if report_type == 'complete':
+        if report_type in {'complete', 'quality'}:
             next_status = 'completed'
         elif report_type in {'sendback', 'cancel'}:
             next_status = 'proposed'
@@ -630,6 +670,8 @@ class ProcedureWorkReportDao:
         if report_type == 'complete':
             if actual_start is None:
                 actual_start = 'now()'
+            actual_end = 'now()'
+        if report_type == 'quality' and actual_end is None:
             actual_end = 'now()'
         if report_type == 'pause':
             actual_end = None
@@ -664,6 +706,34 @@ class ProcedureWorkReportDao:
                         WHEN :mark_outsourced THEN TRUE
                         ELSE COALESCE(is_outsourced, FALSE)
                     END,
+                    quality_status = CASE
+                        WHEN :update_quality_result THEN :quality_result
+                        ELSE quality_status
+                    END,
+                    quality_result_text = CASE
+                        WHEN :update_quality_result THEN :quality_result_text
+                        ELSE quality_result_text
+                    END,
+                    quality_remark = CASE
+                        WHEN :update_quality_result THEN :quality_remark
+                        ELSE quality_remark
+                    END,
+                    quality_checked_at = CASE
+                        WHEN :update_quality_result THEN now()
+                        ELSE quality_checked_at
+                    END,
+                    quality_disposition = CASE
+                        WHEN :update_quality_result THEN :quality_disposition
+                        ELSE quality_disposition
+                    END,
+                    quality_disposition_text = CASE
+                        WHEN :update_quality_result THEN :quality_disposition_text
+                        ELSE quality_disposition_text
+                    END,
+                    quality_disposed_at = CASE
+                        WHEN :update_quality_result AND :quality_disposition IS NOT NULL THEN now()
+                        ELSE quality_disposed_at
+                    END,
                     lastmodified = now()
                 WHERE reference = :order_ref
                   AND type = 'MO'
@@ -672,7 +742,7 @@ class ProcedureWorkReportDao:
             {
                 'next_status': next_status,
                 'next_completed_quantity': next_completed_quantity,
-                'update_result_quantities': report_type == 'complete',
+                'update_result_quantities': report_type == 'quality',
                 'qualified_quantity': qualified_quantity,
                 'rework_quantity': rework_quantity,
                 'scrap_quantity': scrap_quantity,
@@ -682,6 +752,12 @@ class ProcedureWorkReportDao:
                 'actual_end_value': None if actual_end in {None, 'now()'} else actual_end,
                 'clear_actual_end': report_type in {'pause', 'sendback', 'cancel'},
                 'mark_outsourced': report_type == 'outsource',
+                'update_quality_result': report_type == 'quality',
+                'quality_result': quality_result,
+                'quality_result_text': quality_result_text,
+                'quality_remark': quality_remark,
+                'quality_disposition': quality_disposition,
+                'quality_disposition_text': quality_disposition_text,
                 'order_ref': order_ref,
             },
         )
@@ -698,7 +774,7 @@ class ProcedureWorkReportDao:
             {
                 'resource_status': (
                     'closed'
-                    if report_type == 'complete'
+                    if report_type in {'complete', 'quality'}
                     else ('proposed' if report_type in {'sendback', 'cancel'} else 'confirmed')
                 ),
                 'order_ref': order_ref,

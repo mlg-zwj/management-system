@@ -5,6 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
 from module_admin.dao.procedure_work_report_dao import ProcedureWorkReportDao
+from module_admin.dao.work_order_dao import WorkOrderDao
+from module_admin.dao.work_report_dao import WorkReportDao
 from module_admin.entity.vo.procedure_work_report_vo import (
     DeleteProcedureWorkReportModel,
     ProcedureWorkProgressQueryModel,
@@ -12,6 +14,7 @@ from module_admin.entity.vo.procedure_work_report_vo import (
     ProcedureWorkReportModel,
     ProcedureWorkReportSaveModel,
 )
+from module_admin.entity.vo.work_report_vo import WorkReportModel
 
 
 class ProcedureWorkReportService:
@@ -19,11 +22,12 @@ class ProcedureWorkReportService:
     工序报工服务层
     """
 
-    REPORT_TYPES = {'start', 'progress', 'complete', 'pause', 'sendback', 'cancel', 'outsource'}
+    REPORT_TYPES = {'start', 'progress', 'complete', 'quality', 'pause', 'sendback', 'cancel', 'outsource'}
     DASHBOARD_ACTION_MAP = {
         'start': 'start',
         'sendback': 'sendback',
         'finish': 'complete',
+        'quality': 'quality',
         'cancel': 'cancel',
         'pause': 'pause',
     }
@@ -50,7 +54,7 @@ class ProcedureWorkReportService:
 
     @classmethod
     def _normalize_progress(cls, report_type: str, progress: int | None) -> int:
-        if report_type == 'complete':
+        if report_type in {'complete', 'quality'}:
             return 100
         if report_type in {'start', 'sendback', 'cancel', 'outsource'}:
             return 0
@@ -98,6 +102,52 @@ class ProcedureWorkReportService:
         return actual_qty, qualified_qty, rework_qty, scrap_qty
 
     @classmethod
+    def _normalize_quality_fields(
+        cls,
+        *,
+        quality_result: str | None,
+        quality_disposition: str | None,
+        quality_reason: str | None,
+        remark: str | None,
+    ) -> tuple[str, str, str, str | None, str | None]:
+        result = cls._clean_text(quality_result).lower()
+        result_map = {
+            'pass': ('pass', '合格'),
+            'qualified': ('pass', '合格'),
+            'ok': ('pass', '合格'),
+            '合格': ('pass', '合格'),
+            'fail': ('fail', '不合格'),
+            'failed': ('fail', '不合格'),
+            'unqualified': ('fail', '不合格'),
+            'ng': ('fail', '不合格'),
+            '不合格': ('fail', '不合格'),
+        }
+        if result not in result_map:
+            raise ServiceException(message='请选择质检结果')
+
+        normalized_result, result_text = result_map[result]
+        disposition = cls._clean_text(quality_disposition).lower()
+        disposition_text = ''
+        if normalized_result == 'pass':
+            disposition = ''
+        else:
+            disposition_map = {
+                'scrap': ('scrap', '零件报废'),
+                'discard': ('scrap', '零件报废'),
+                '报废': ('scrap', '零件报废'),
+                '零件报废': ('scrap', '零件报废'),
+                'rework': ('rework', '零件返修'),
+                'repair': ('rework', '零件返修'),
+                '返修': ('rework', '零件返修'),
+                '零件返修': ('rework', '零件返修'),
+            }
+            if disposition not in disposition_map:
+                raise ServiceException(message='请选择不合格处置方式')
+            disposition, disposition_text = disposition_map[disposition]
+        merged_remark = cls._clean_text(quality_reason) or cls._clean_text(remark) or None
+        return normalized_result, result_text, disposition, disposition_text or None, merged_remark
+
+    @classmethod
     def _is_completed(
         cls,
         raw_status: str | None,
@@ -105,7 +155,7 @@ class ProcedureWorkReportService:
         quantity_completed: Any,
         report_type: str | None = None,
     ) -> bool:
-        if report_type == 'complete':
+        if report_type == 'quality':
             return True
         status = cls._clean_text(raw_status).lower()
         total_qty = cls._to_float(quantity) or 0
@@ -121,12 +171,15 @@ class ProcedureWorkReportService:
         quantity_completed: Any = None,
         report_type: str | None = None,
     ) -> str:
-        if cls._is_completed(raw_status, quantity, quantity_completed, report_type):
-            return 'completed'
-
         normalized_report_type = cls._clean_text(report_type).lower()
         if normalized_report_type not in cls.REPORT_TYPES:
             normalized_report_type = ''
+        if normalized_report_type == 'complete':
+            return 'pending_quality'
+        if normalized_report_type == 'quality':
+            return 'completed'
+        if cls._is_completed(raw_status, quantity, quantity_completed, report_type):
+            return 'pending_quality'
         if normalized_report_type == 'pause':
             return 'paused'
         if normalized_report_type in {'start', 'progress'}:
@@ -186,18 +239,19 @@ class ProcedureWorkReportService:
             return {}
 
         result = dict(snapshot)
+        effective_report_type = report_type or result.get('latest_report_type')
         result['operation_status'] = cls._resolve_operation_status(
             raw_status=result.get('operationplan_status'),
             quantity=result.get('quantity'),
             quantity_completed=result.get('quantity_completed'),
-            report_type=report_type,
+            report_type=effective_report_type,
         )
         result['progress'] = cls._resolve_progress(
             raw_progress=raw_progress,
             raw_status=result.get('operationplan_status'),
             quantity=result.get('quantity'),
             quantity_completed=result.get('quantity_completed'),
-            report_type=report_type,
+            report_type=effective_report_type,
         )
         if result.get('plan_hours') not in (None, ''):
             result['plan_hours'] = round(float(result['plan_hours']), 1)
@@ -419,6 +473,64 @@ class ProcedureWorkReportService:
         return True
 
     @classmethod
+    async def _sync_work_order_start_from_first_operation(
+        cls,
+        db: AsyncSession,
+        *,
+        snapshot: dict[str, Any],
+        report: ProcedureWorkReportModel,
+        user_id: int | None,
+        operator_name: str | None,
+    ) -> None:
+        work_order_no = cls._clean_text(snapshot.get('work_order_no'))
+        order_ref = cls._clean_text(report.order_ref)
+        if not work_order_no or not order_ref:
+            return
+
+        is_first_operation = await ProcedureWorkReportDao.is_first_operation_for_work_order(
+            db,
+            order_ref=order_ref,
+            work_order_no=work_order_no,
+        )
+        if not is_first_operation:
+            return
+
+        work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_order_no)
+        if not work_order or int(work_order.status or 0) != 0:
+            return
+
+        start_time = report.report_time or datetime.now()
+        await WorkReportDao.add_work_report_dao(
+            db,
+            WorkReportModel(
+                order_id=work_order.id,
+                order_no=work_order.order_no,
+                mold_no=work_order.mold_no,
+                part_no=work_order.part_no,
+                part_name=work_order.part_name,
+                worker_id=user_id,
+                worker_name=cls._clean_text(operator_name) or report.operator,
+                report_type=1,
+                report_quantity=0,
+                qualified_quantity=0,
+                unqualified_quantity=0,
+                start_time=start_time,
+                equipment_name=report.resource,
+                remark='首道工序开工同步',
+                created_at=start_time,
+                created_by=user_id,
+            ),
+        )
+        await WorkOrderDao.edit_work_order_dao(
+            db,
+            {
+                'id': work_order.id,
+                'status': 1,
+                'actual_start_time': work_order.actual_start_time or start_time,
+            },
+        )
+
+    @classmethod
     async def get_dashboard_orders_services(
         cls,
         db: AsyncSession,
@@ -476,6 +588,9 @@ class ProcedureWorkReportService:
         qualified_quantity: float | None = None,
         rework_quantity: float | None = None,
         scrap_quantity: float | None = None,
+        quality_result: str | None = None,
+        quality_disposition: str | None = None,
+        quality_reason: str | None = None,
     ) -> dict[str, Any]:
         normalized_reference = cls._clean_text(reference)
         if not normalized_reference:
@@ -494,6 +609,9 @@ class ProcedureWorkReportService:
             qualified_quantity=qualified_quantity,
             rework_quantity=rework_quantity,
             scrap_quantity=scrap_quantity,
+            quality_result=cls._clean_text(quality_result) or None,
+            quality_disposition=cls._clean_text(quality_disposition) or None,
+            quality_reason=cls._clean_text(quality_reason) or None,
             remark=cls._clean_text(remark) or None,
         )
         await cls.add_procedure_work_report_services(db, payload, user_id, cls._clean_text(operator_name))
@@ -553,14 +671,54 @@ class ProcedureWorkReportService:
         if not snapshot:
             raise ServiceException(message='未找到对应的排产工序节点')
 
-        if cls._clean_text(snapshot.get('operationplan_status')).lower() in {'completed', 'closed'}:
+        latest_report_type = cls._clean_text(snapshot.get('latest_report_type')).lower()
+        if latest_report_type == 'quality':
+            raise ServiceException(message='当前工序已质检，不能重复报工')
+        if cls._clean_text(snapshot.get('operationplan_status')).lower() in {'completed', 'closed'} and report_type != 'quality':
             raise ServiceException(message='当前工序已完成，不能重复报工')
 
         actual_quantity = cls._normalize_quantity(payload.actual_quantity, '实际完成量')
         qualified_quantity = cls._normalize_quantity(payload.qualified_quantity, '合格数量')
         rework_quantity = cls._normalize_quantity(payload.rework_quantity, '返修数量')
         scrap_quantity = cls._normalize_quantity(payload.scrap_quantity, '报废数量')
-        if report_type == 'complete':
+        quality_result = None
+        quality_result_text = None
+        quality_disposition = None
+        quality_disposition_text = None
+        quality_remark = cls._clean_text(payload.remark) or None
+
+        if report_type == 'complete' and actual_quantity is None:
+            actual_quantity = cls._to_float(snapshot.get('quantity'))
+
+        if report_type == 'quality':
+            if latest_report_type != 'complete' and cls._clean_text(snapshot.get('operationplan_status')).lower() not in {'completed', 'closed'}:
+                raise ServiceException(message='当前工序完成后才能报质检')
+            quality_result, quality_result_text, quality_disposition, quality_disposition_text, quality_remark = (
+                cls._normalize_quality_fields(
+                    quality_result=payload.quality_result,
+                    quality_disposition=payload.quality_disposition,
+                    quality_reason=payload.quality_reason,
+                    remark=payload.remark,
+                )
+            )
+            completed_quantity = cls._to_float(snapshot.get('quantity_completed'))
+            if actual_quantity is None:
+                actual_quantity = completed_quantity or cls._to_float(snapshot.get('quantity'))
+            if quality_result == 'pass':
+                actual_quantity = qualified_quantity if qualified_quantity is not None else actual_quantity
+                qualified_quantity = actual_quantity
+                rework_quantity = 0
+                scrap_quantity = 0
+            elif quality_disposition == 'rework':
+                actual_quantity = rework_quantity if rework_quantity is not None else actual_quantity
+                qualified_quantity = 0
+                rework_quantity = actual_quantity
+                scrap_quantity = 0
+            else:
+                actual_quantity = scrap_quantity if scrap_quantity is not None else actual_quantity
+                qualified_quantity = 0
+                rework_quantity = 0
+                scrap_quantity = actual_quantity
             actual_quantity, qualified_quantity, rework_quantity, scrap_quantity = cls._validate_completion_quantities(
                 total_quantity=snapshot.get('quantity'),
                 actual_quantity=actual_quantity,
@@ -595,20 +753,20 @@ class ProcedureWorkReportService:
             plan_hours=plan_hours,
             actual_hours=payload.actual_hours,
             setup_hours=payload.setup_hours,
-            actual_quantity=actual_quantity if report_type == 'complete' else None,
-            qualified_quantity=qualified_quantity if report_type == 'complete' else None,
-            rework_quantity=rework_quantity if report_type == 'complete' else None,
-            scrap_quantity=scrap_quantity if report_type == 'complete' else None,
+            actual_quantity=actual_quantity if report_type in {'complete', 'quality'} else None,
+            qualified_quantity=qualified_quantity if report_type == 'quality' else None,
+            rework_quantity=rework_quantity if report_type == 'quality' else None,
+            scrap_quantity=scrap_quantity if report_type == 'quality' else None,
             progress=progress,
             deviation=deviation,
             delay_start_time=payload.delay_start_time,
             delay_end_time=payload.delay_end_time,
-            quality_result=None,
+            quality_result=quality_result,
             part_margin_actual=None,
             material_hardness_actual=None,
             image_urls=cls._clean_text(payload.image_urls) or None,
             estimated_completion=payload.estimated_completion,
-            remark=cls._clean_text(payload.remark) or None,
+            remark=quality_remark,
             created_at=datetime.now(),
             created_by=user_id,
         )
@@ -623,7 +781,20 @@ class ProcedureWorkReportService:
             qualified_quantity=qualified_quantity,
             rework_quantity=rework_quantity,
             scrap_quantity=scrap_quantity,
+            quality_result=quality_result,
+            quality_result_text=quality_result_text,
+            quality_disposition=quality_disposition,
+            quality_disposition_text=quality_disposition_text,
+            quality_remark=quality_remark,
         )
+        if report_type == 'start':
+            await cls._sync_work_order_start_from_first_operation(
+                db,
+                snapshot=snapshot,
+                report=report_model,
+                user_id=user_id,
+                operator_name=operator_name,
+            )
         await db.commit()
 
         result_model = report_model.model_copy(update={'id': report_id})
