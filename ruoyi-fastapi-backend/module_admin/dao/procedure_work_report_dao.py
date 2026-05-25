@@ -442,6 +442,7 @@ class ProcedureWorkReportDao:
                 ) AS operator_name,
                 op.actual_start AS actual_start_time,
                 op.actual_end AS actual_end_time,
+                coalesce(op.status, '') AS operationplan_status,
                 op.quantity AS planned_quantity,
                 op.quantity_completed AS actual_quantity,
                 op.quantity_qualified AS qualified_quantity,
@@ -531,6 +532,53 @@ class ProcedureWorkReportDao:
             )
         ).mappings().first()
         return bool(row and str(row.get('reference') or '').strip() == normalized_ref)
+
+    @classmethod
+    async def get_operation_sequence_rows_by_work_order_no(cls, db: AsyncSession, work_order_no: str) -> list[dict[str, Any]]:
+        normalized_work_order_no = str(work_order_no or '').strip()
+        if not normalized_work_order_no:
+            return []
+
+        query = text(
+            """
+            SELECT
+                op.reference,
+                coalesce(op.status, '') AS operationplan_status,
+                coalesce(op.operation_id, '') AS operation_name,
+                regexp_replace(
+                    regexp_replace(trim(coalesce(op.operation_id, '')), '^.*\\s', ''),
+                    '-U[0-9A-Fa-f]{8}$',
+                    ''
+                ) AS process_name,
+                coalesce(
+                    nullif(btrim(coalesce(op.face_name, '')), ''),
+                    nullif(trim(concat_ws(' ', nullif(op.plan ->> 'face_code', ''), nullif(op.plan ->> 'face_name', ''))), ''),
+                    ''
+                ) AS face_detail,
+                op.quantity,
+                op.quantity_completed,
+                op.startdate,
+                op.enddate,
+                op_meta.sequence AS operation_sequence,
+                latest_report.report_type AS latest_report_type
+            FROM operationplan op
+            LEFT JOIN operation_p op_meta
+              ON op.operation_id = op_meta.name
+            LEFT JOIN LATERAL (
+                SELECT report_type
+                FROM procedure_work_report pwr
+                WHERE pwr.order_ref = op.reference
+                ORDER BY pwr.report_time DESC NULLS LAST, pwr.id DESC
+                LIMIT 1
+            ) latest_report ON TRUE
+            WHERE op.type = 'MO'
+              AND op.reference IS NOT NULL
+              AND op.gongdan_id = :work_order_no
+            ORDER BY op_meta.sequence ASC NULLS LAST, op.startdate ASC NULLS LAST, op.enddate ASC NULLS LAST, op.reference ASC
+            """
+        )
+        rows = (await db.execute(query, {'work_order_no': normalized_work_order_no})).mappings().all()
+        return [dict(row) for row in rows]
 
     @classmethod
     async def get_operation_snapshot_map(cls, db: AsyncSession, order_refs: list[str]) -> dict[str, dict[str, Any]]:

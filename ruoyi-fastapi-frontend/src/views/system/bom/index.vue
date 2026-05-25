@@ -43,7 +43,7 @@
           plain
           icon="Edit"
           :disabled="single"
-          @click="handleUpdate"
+          @click="handleUpdate()"
           v-hasPermi="['system:bom:edit']"
         >
           修改
@@ -56,7 +56,7 @@
           plain
           icon="Delete"
           :disabled="multiple"
-          @click="handleDelete"
+          @click="handleDelete()"
           v-hasPermi="['system:bom:remove']"
         >
           删除
@@ -525,14 +525,59 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="按模具导出BOM工艺清单" v-model="bomExportOpen" width="520px" append-to-body>
+    <el-dialog title="按模具导出BOM工艺清单" v-model="bomExportOpen" width="560px" append-to-body>
       <el-form label-width="100px">
-        <el-form-item label="模具编号" required>
-          <el-select v-model="bomExportForm.moldId" placeholder="请选择模具" filterable style="width: 100%">
+        <el-form-item label="合同编号" required>
+          <el-select
+            v-model="bomExportForm.contractNo"
+            placeholder="请选择合同"
+            clearable
+            filterable
+            :loading="bomExportContractLoading"
+            style="width: 100%"
+            @change="handleBomExportContractChange"
+          >
             <el-option
-              v-for="item in moldOptions"
+              v-for="item in bomExportContractOptions"
+              :key="item.id || item.contractNo"
+              :label="formatContractOptionLabel(item)"
+              :value="item.contractNo"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="项目编号" required>
+          <el-select
+            v-model="bomExportForm.projectId"
+            :placeholder="bomExportForm.contractNo ? '请选择项目' : '请先选择合同'"
+            clearable
+            filterable
+            :disabled="!bomExportForm.contractNo"
+            :loading="bomExportProjectLoading"
+            style="width: 100%"
+            @change="handleBomExportProjectChange"
+          >
+            <el-option
+              v-for="item in bomExportProjectOptions"
               :key="item.id"
-              :label="item.moldNo || item.moldName"
+              :label="formatProjectOptionLabel(item)"
+              :value="item.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="模具编号" required>
+          <el-select
+            v-model="bomExportForm.moldId"
+            :placeholder="bomExportForm.projectId ? '请选择模具' : '请先选择项目'"
+            clearable
+            filterable
+            :disabled="!bomExportForm.projectId"
+            :loading="bomExportMoldLoading"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="item in bomExportMoldOptions"
+              :key="item.id"
+              :label="formatMoldOptionLabel(item)"
               :value="item.id"
             />
           </el-select>
@@ -601,7 +646,9 @@ import {
   listBom,
   updateBom
 } from '@/api/system/bom'
-import { listMold } from '@/api/system/mold'
+import { getMold, listMold } from '@/api/system/mold'
+import { listContract } from '@/api/system/contract'
+import { getProject, listProject } from '@/api/system/project'
 import { listPart } from '@/api/system/part'
 import { listMaterial } from '@/api/master/material'
 import {
@@ -647,7 +694,15 @@ const currentPartOptions = ref([])
 const materialOptions = ref([])
 const bomExportOpen = ref(false)
 const bomExportLoading = ref(false)
+const bomExportContractLoading = ref(false)
+const bomExportProjectLoading = ref(false)
+const bomExportMoldLoading = ref(false)
+const bomExportContractOptions = ref([])
+const bomExportProjectOptions = ref([])
+const bomExportMoldOptions = ref([])
 const bomExportForm = reactive({
+  contractNo: undefined,
+  projectId: undefined,
   moldId: undefined
 })
 const bomImportOpen = ref(false)
@@ -931,6 +986,8 @@ function normalizeCachedMoldOptions(rows = []) {
     id: item.id,
     moldNo: item.moldNo ?? item.mold_no,
     moldName: item.moldName ?? item.mold_name,
+    projectId: item.projectId ?? item.project_id,
+    projectNo: item.projectNo ?? item.project_no,
   }))
 }
 
@@ -1293,6 +1350,69 @@ async function getMoldOptions() {
   moldOptions.value = rowsOf(response)
 }
 
+async function getBomExportContractOptions() {
+  if (bomExportContractOptions.value.length) {
+    return
+  }
+  bomExportContractLoading.value = true
+  try {
+    const response = await listContract({ pageNum: 1, pageSize: 5000 })
+    const seen = new Set()
+    bomExportContractOptions.value = rowsOf(response).filter((item) => {
+      const contractNo = normalizeText(item.contractNo ?? item.contract_no)
+      if (!contractNo || seen.has(contractNo)) {
+        return false
+      }
+      seen.add(contractNo)
+      return true
+    })
+  } finally {
+    bomExportContractLoading.value = false
+  }
+}
+
+async function getBomExportProjectOptions(contractNo) {
+  const normalizedContractNo = normalizeText(contractNo)
+  if (!normalizedContractNo) {
+    bomExportProjectOptions.value = []
+    return
+  }
+  bomExportProjectLoading.value = true
+  try {
+    const response = await listProject({
+      pageNum: 1,
+      pageSize: 5000,
+      contractNo: normalizedContractNo,
+    })
+    bomExportProjectOptions.value = rowsOf(response).filter(
+      (item) => normalizeText(item.contractNo ?? item.contract_no) === normalizedContractNo
+    )
+  } finally {
+    bomExportProjectLoading.value = false
+  }
+}
+
+async function getBomExportMoldOptions(projectId) {
+  const normalizedProjectId = normalizeId(projectId)
+  if (!normalizedProjectId) {
+    bomExportMoldOptions.value = []
+    return
+  }
+  bomExportMoldLoading.value = true
+  try {
+    const response = await listMold({
+      pageNum: 1,
+      pageSize: 5000,
+      projectId,
+    })
+    bomExportMoldOptions.value = rowsOf(response).filter(
+      (item) => normalizeId(item.projectId ?? item.project_id) === normalizedProjectId
+    )
+  } finally {
+    bomExportMoldLoading.value = false
+  }
+}
+
 async function getPartOptions() {
   const response = await listPart({ pageNum: 1, pageSize: 5000 })
   allPartOptions.value = rowsOf(response)
@@ -1372,6 +1492,10 @@ function handleSelectionChange(selection) {
 
 function isDemandRowSelectable(row = {}) {
   return ['bom', 'steel_requirement'].includes(row.sourceType)
+}
+
+function normalizeText(value) {
+  return value === undefined || value === null ? '' : String(value).trim()
 }
 
 function normalizeId(value) {
@@ -1705,6 +1829,12 @@ function selectedMoldOption(moldId = queryParams.value.moldId) {
   return moldOptions.value.find(item => normalizeId(item.id) === normalizedMoldId)
 }
 
+function selectedExportMoldOption(moldId = bomExportForm.moldId) {
+  const normalizedMoldId = normalizeId(moldId)
+  return bomExportMoldOptions.value.find(item => normalizeId(item.id) === normalizedMoldId)
+    || moldOptions.value.find(item => normalizeId(item.id) === normalizedMoldId)
+}
+
 function requireSelectedMold(moldId = queryParams.value.moldId) {
   const mold = selectedMoldOption(moldId)
   if (!mold) {
@@ -1714,9 +1844,88 @@ function requireSelectedMold(moldId = queryParams.value.moldId) {
   return mold
 }
 
-function openBomExportDialog() {
-  bomExportForm.moldId = queryParams.value.moldId
+function formatContractOptionLabel(item = {}) {
+  const contractNo = item.contractNo || item.contract_no || ''
+  const contractName = item.contractName || item.contract_name || ''
+  return contractName && contractName !== contractNo ? `${contractNo} - ${contractName}` : contractNo
+}
+
+function formatProjectOptionLabel(item = {}) {
+  const projectNo = item.projectNo || item.project_no || ''
+  const projectName = item.projectName || item.project_name || ''
+  return projectName && projectName !== projectNo ? `${projectNo} - ${projectName}` : projectNo
+}
+
+function formatMoldOptionLabel(item = {}) {
+  const moldNo = item.moldNo || item.mold_no || ''
+  const moldName = item.moldName || item.mold_name || ''
+  return moldName && moldName !== moldNo ? `${moldNo} - ${moldName}` : moldNo
+}
+
+async function handleBomExportContractChange(contractNo) {
+  bomExportForm.projectId = undefined
+  bomExportForm.moldId = undefined
+  bomExportMoldOptions.value = []
+  await getBomExportProjectOptions(contractNo)
+}
+
+async function handleBomExportProjectChange(projectId) {
+  bomExportForm.moldId = undefined
+  await getBomExportMoldOptions(projectId)
+}
+
+async function resolveBomExportMoldSelection(moldId) {
+  const selected = selectedExportMoldOption(moldId)
+  if (selected && (selected.projectId || selected.project_id)) {
+    return selected
+  }
+  const normalizedMoldId = normalizeId(moldId)
+  if (!normalizedMoldId) {
+    return null
+  }
+  try {
+    const response = await getMold(normalizedMoldId)
+    return detailOf(response)
+  } catch (error) {
+    return selected || null
+  }
+}
+
+async function openBomExportDialog() {
+  bomExportForm.contractNo = undefined
+  bomExportForm.projectId = undefined
+  bomExportForm.moldId = undefined
+  bomExportProjectOptions.value = []
+  bomExportMoldOptions.value = []
   bomExportOpen.value = true
+  await getBomExportContractOptions()
+  const initialMoldId = normalizeId(queryParams.value.moldId)
+  if (!initialMoldId) {
+    return
+  }
+  const mold = await resolveBomExportMoldSelection(initialMoldId)
+  const moldProjectId = normalizeId(mold?.projectId ?? mold?.project_id)
+  if (!moldProjectId) {
+    bomExportForm.moldId = initialMoldId
+    return
+  }
+  let contractNo = normalizeText(mold?.contractNo ?? mold?.contract_no)
+  if (!contractNo) {
+    try {
+      const projectResponse = await getProject(moldProjectId)
+      const project = detailOf(projectResponse)
+      contractNo = normalizeText(project?.contractNo ?? project?.contract_no)
+    } catch (error) {
+      contractNo = ''
+    }
+  }
+  if (contractNo) {
+    bomExportForm.contractNo = contractNo
+    await getBomExportProjectOptions(contractNo)
+  }
+  bomExportForm.projectId = moldProjectId
+  await getBomExportMoldOptions(moldProjectId)
+  bomExportForm.moldId = normalizeId(mold?.id ?? initialMoldId)
 }
 
 function cancelBomExport() {
@@ -1724,11 +1933,12 @@ function cancelBomExport() {
 }
 
 async function submitBomExport() {
-  const mold = requireSelectedMold(bomExportForm.moldId)
+  const mold = selectedExportMoldOption(bomExportForm.moldId) || await resolveBomExportMoldSelection(bomExportForm.moldId)
   if (!mold) {
+    ElMessage.warning('请先选择模具')
     return
   }
-  const moldLabel = mold.moldNo || mold.moldName || mold.id
+  const moldLabel = mold.moldNo || mold.mold_no || mold.moldName || mold.mold_name || mold.id
   bomExportLoading.value = true
   try {
     await exportBomByMold(
@@ -1982,8 +2192,9 @@ function mergeLinkedParts(left = [], right = []) {
 }
 
 function handleDelete(row) {
-  const rows = row ? [row] : selectedRows.value
+  const rows = row && row.sourceType ? [row] : selectedRows.value
   if (!rows.length) {
+    ElMessage.warning('请先勾选需要删除的记录')
     return
   }
   const bomIds = rows
@@ -1995,6 +2206,7 @@ function handleDelete(row) {
     .map((item) => item.sourceId ?? item.id)
     .filter((item) => item !== undefined && item !== null && item !== '')
   if (!bomIds.length && !requirementIds.length) {
+    ElMessage.warning('当前勾选记录缺少可删除的来源ID')
     return
   }
   const label = row?.materialName || row?.materialDisplay || row?.bomNo || row?.id || `${rows.length} 条记录`
@@ -2011,7 +2223,12 @@ function handleDelete(row) {
       ElMessage.success('删除成功')
       await loadActiveTab()
     })
-    .catch(() => {})
+    .catch((error) => {
+      if (error === 'cancel' || error === 'close') {
+        return
+      }
+      ElMessage.error(error?.message || error?.msg || '删除失败')
+    })
 }
 
 function applyRouteQuery() {

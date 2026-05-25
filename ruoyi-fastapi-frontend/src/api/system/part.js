@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { download } from '@/utils/request'
 
 // 查询零件列表
 export function listPart(query) {
@@ -82,6 +83,11 @@ export function delPart(partId) {
     url: '/system/part/' + partId,
     method: 'delete'
   })
+}
+
+// 导出零件
+export function exportPartByMold(data, filename) {
+  return download('/system/part/exportByMold', data, filename)
 }
 
 // 导入零件 JSON

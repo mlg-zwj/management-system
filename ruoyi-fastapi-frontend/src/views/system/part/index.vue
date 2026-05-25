@@ -53,6 +53,9 @@
       <el-col :span="1.5">
         <el-button type="warning" plain icon="Position" @click="handleLaunchDesignChange()" v-hasPermi="['system:designChange:add']">发起设变</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="info" plain icon="Download" @click="handleOpenExport" v-hasPermi="['system:part:list']">按模具导出</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
@@ -272,6 +275,21 @@
         </div>
       </template>
     </el-dialog>
+    <el-dialog title="按模具导出零件" v-model="exportOpen" width="520px" append-to-body>
+      <el-form ref="exportRef" :model="exportForm" :rules="exportRules" label-width="100px">
+        <el-form-item label="模具编号" prop="moldId">
+          <el-select v-model="exportForm.moldId" placeholder="请选择模具" style="width: 100%" filterable clearable>
+            <el-option v-for="item in moldOptions" :key="item.id" :label="moldOptionLabel(item)" :value="item.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :loading="exportLoading" @click="submitExport">导出</el-button>
+          <el-button @click="cancelExport">取消</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -279,7 +297,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addPart, delPart, getPart, importPartJson, listPart, updatePart } from "@/api/system/part";
+import { addPart, delPart, exportPartByMold, getPart, importPartJson, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
 import { listProcess } from "@/api/system/process";
 import { loadViewState, saveViewState } from "@/utils/viewStateCache";
@@ -290,14 +308,17 @@ const VIEW_CACHE_TTL = 2 * 60 * 1000;
 const queryRef = ref();
 const partRef = ref();
 const importRef = ref();
+const exportRef = ref();
 const partUploadRef = ref();
 const partList = ref([]);
 const moldOptions = ref([]);
 const processOptions = ref([]);
 const open = ref(false);
 const importOpen = ref(false);
+const exportOpen = ref(false);
 const loading = ref(false);
 const importLoading = ref(false);
+const exportLoading = ref(false);
 const showSearch = ref(true);
 const ids = ref([]);
 const rows = ref([]);
@@ -311,6 +332,7 @@ const router = useRouter();
 const queryParams = ref(newQuery());
 const form = ref(newForm());
 const importForm = ref(newImportForm());
+const exportForm = ref(newExportForm());
 const importRawFile = ref(null);
 const importFileName = ref("");
 const importFileList = ref([]);
@@ -328,6 +350,9 @@ const rules = {
 };
 
 const importRules = {};
+const exportRules = {
+  moldId: [{ required: true, message: "请选择模具编号", trigger: "change" }],
+};
 
 const selectedMoldNo = computed(() => {
   const selectedMold = moldOptions.value.find((item) => String(item.id) === String(form.value.moldId));
@@ -372,6 +397,12 @@ function newForm() {
 
 function newImportForm() {
   return {};
+}
+
+function newExportForm() {
+  return {
+    moldId: undefined,
+  };
 }
 
 function dataOf(res) {
@@ -531,6 +562,11 @@ function resetImportForm() {
   partUploadRef.value?.clearFiles();
 }
 
+function resetExportForm() {
+  exportRef.value?.resetFields();
+  exportForm.value = newExportForm();
+}
+
 async function handleAdd() {
   resetForm();
   await loadMoldOptions();
@@ -542,6 +578,12 @@ async function handleAdd() {
 async function handleOpenImport() {
   resetImportForm();
   importOpen.value = true;
+}
+
+async function handleOpenExport() {
+  resetExportForm();
+  await loadMoldOptions();
+  exportOpen.value = true;
 }
 
 function handleMoldChange(value) {
@@ -672,8 +714,37 @@ function cancelImport() {
   resetImportForm();
 }
 
+function cancelExport() {
+  exportOpen.value = false;
+  resetExportForm();
+}
+
 function handleDetail(row) {
   router.push({ path: '/system/part-detail/index/' + row.id });
+}
+
+function exportFilename(mold) {
+  const moldNo = mold?.moldNo ?? mold?.mold_no ?? "mold";
+  return `零件清单_${moldNo}_${Date.now()}.xlsx`;
+}
+
+function submitExport() {
+  exportRef.value?.validate(async (valid) => {
+    if (!valid) return;
+    const selectedMold = moldOptions.value.find((item) => String(item.id) === String(exportForm.value.moldId));
+    if (!selectedMold) {
+      ElMessage.warning("请选择模具编号");
+      return;
+    }
+    exportLoading.value = true;
+    try {
+      await exportPartByMold({ moldId: exportForm.value.moldId }, exportFilename(selectedMold));
+      exportOpen.value = false;
+      resetExportForm();
+    } finally {
+      exportLoading.value = false;
+    }
+  });
 }
 
 function handleImportFileChange(uploadFile, uploadFiles) {

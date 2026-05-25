@@ -276,6 +276,7 @@ let latestRisk = {}
 let clockTimer = 0
 let streamTickerTimer = 0
 let streamTickerResetTimer = 0
+let themeObserver = null
 const chartInstances = []
 const chartRegistry = {}
 
@@ -288,11 +289,13 @@ onMounted(async () => {
   initShowCharts()
   applyShowSectionData(latestOverview, latestRisk, { animation: false })
   bindRiskMatrixTools()
+  startThemeWatcher()
   window.addEventListener('resize', handleResize)
 })
 
 onActivated(() => {
   setProductionVisualScreenPageClass(true)
+  nextTick(refreshVisualThemeCharts)
 })
 
 onDeactivated(() => {
@@ -306,6 +309,7 @@ onBeforeUnmount(() => {
     clockTimer = 0
   }
   stopStreamTicker()
+  stopThemeWatcher()
   window.removeEventListener('resize', handleResize)
   chartInstances.splice(0).forEach((chart) => chart.dispose())
 })
@@ -385,6 +389,51 @@ function goDriveMode() {
 
 function handleResize() {
   chartInstances.forEach((chart) => chart.resize())
+}
+
+function startThemeWatcher() {
+  stopThemeWatcher()
+  themeObserver = new MutationObserver(refreshVisualThemeCharts)
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+}
+
+function stopThemeWatcher() {
+  if (!themeObserver) return
+  themeObserver.disconnect()
+  themeObserver = null
+}
+
+function refreshVisualThemeCharts() {
+  window.requestAnimationFrame(() => {
+    Object.keys(chartRegistry).forEach(refreshChartById)
+  })
+}
+
+function visualThemeColor(name, fallback) {
+  const target = document.querySelector('.visual-screen-page') || document.documentElement
+  const value = window.getComputedStyle(target).getPropertyValue(name).trim()
+  return value || fallback
+}
+
+function visualTheme() {
+  return {
+    card: visualThemeColor('--card', '#ffffff'),
+    text: visualThemeColor('--text', '#163253'),
+    muted: visualThemeColor('--muted', '#6e86a3'),
+    line: visualThemeColor('--line', '#dbe5f2'),
+    lineSoft: visualThemeColor('--line-soft', '#eaf1f8'),
+    chartTrack: visualThemeColor('--chart-track', '#edf3f9'),
+    chartTool: visualThemeColor('--chart-tool', '#7f9fc9'),
+    blue: visualThemeColor('--blue', '#409eff'),
+    green: visualThemeColor('--green', '#2bb673'),
+    amber: visualThemeColor('--amber', '#e6a23c'),
+    red: visualThemeColor('--red', '#f56c6c'),
+    riskHigh: visualThemeColor('--risk-high-bg', '#fbe3e3'),
+    riskWarn: visualThemeColor('--risk-warn-bg', '#fff0cf'),
+    riskLow: visualThemeColor('--risk-low-bg', '#e8f0ff'),
+    riskCellBorder: visualThemeColor('--risk-cell-border', '#d9e3f1'),
+    shadow: visualThemeColor('--chart-shadow', 'rgba(22,50,83,0.12)')
+  }
 }
 
 function startClock() {
@@ -541,12 +590,14 @@ function rebuildBlockSourcePieOption() {
 }
 
 function riskCellColor(level) {
-  if (level === 'is-high') return '#fbe3e3'
-  if (level === 'is-warn') return '#fff0cf'
-  return '#e8f0ff'
+  const theme = visualTheme()
+  if (level === 'is-high') return theme.riskHigh
+  if (level === 'is-warn') return theme.riskWarn
+  return theme.riskLow
 }
 
 function riskMatrixOption(rows = []) {
+  const theme = visualTheme()
   const matrixRows = rows.length ? rows : fallbackRiskMatrixRows
   const xData = ['低紧急', '中紧急', '高紧急'].map((value) => ({ value }))
   const yData = ['高影响', '中影响', '低影响'].map((value) => ({ value }))
@@ -560,7 +611,7 @@ function riskMatrixOption(rows = []) {
       animationDelay: (rowIndex * 3 + colIndex) * 60,
       itemStyle: {
         color: riskCellColor(item.level),
-        borderColor: '#d9e3f1',
+        borderColor: theme.riskCellBorder,
         borderWidth: 1
       }
     }))
@@ -580,8 +631,24 @@ function riskMatrixOption(rows = []) {
       }
     },
     matrix: {
-      x: { data: xData, levels: [{ levelSize: 32 }] },
-      y: { data: yData, levels: [{ levelSize: 56 }] },
+      x: {
+        data: xData,
+        levels: [{ levelSize: 32 }],
+        label: { color: theme.text, fontSize: 12, fontWeight: 600 },
+        itemStyle: { borderColor: theme.riskCellBorder }
+      },
+      y: {
+        data: yData,
+        levels: [{ levelSize: 56 }],
+        label: { color: theme.text, fontSize: 12, fontWeight: 600 },
+        itemStyle: { borderColor: theme.riskCellBorder }
+      },
+      corner: {
+        itemStyle: { borderColor: theme.riskCellBorder }
+      },
+      body: {
+        itemStyle: { borderColor: theme.riskCellBorder }
+      },
       left: 6,
       right: 6,
       top: 4,
@@ -602,14 +669,14 @@ function riskMatrixOption(rows = []) {
           return `{title|${data.title || '--'} ${data.count || '--'}}\n{desc|${data.desc || '--'}}`
         },
         rich: {
-          title: { color: '#163253', fontSize: 15, fontWeight: 700, lineHeight: 17, align: 'center' },
-          desc: { color: '#415a7c', fontSize: 12, lineHeight: 17, align: 'center' }
+          title: { color: theme.text, fontSize: 15, fontWeight: 700, lineHeight: 17, align: 'center' },
+          desc: { color: theme.muted, fontSize: 12, lineHeight: 17, align: 'center' }
         }
       },
       emphasis: {
         itemStyle: {
           shadowBlur: 10,
-          shadowColor: 'rgba(22,50,83,0.12)'
+          shadowColor: theme.shadow
         }
       }
     }
@@ -660,7 +727,7 @@ function downloadRiskMatrixImage() {
   const chart = chartRegistry.showRiskMatrixChart
   if (!chart) return
   const link = document.createElement('a')
-  link.href = chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' })
+  link.href = chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: visualTheme().card })
   link.download = 'risk-matrix.png'
   link.click()
 }
@@ -703,6 +770,7 @@ function baseLineOption({
   noSubtext = false,
   boundaryGap = false
 }) {
+  const theme = visualTheme()
   return {
     color: colors,
     animation: true,
@@ -715,8 +783,8 @@ function baseLineOption({
       subtext,
       left: 'center',
       top: 0,
-      textStyle: { color: '#163253', fontSize: 16, fontWeight: 700 },
-      subtextStyle: { color: '#6e86a3', fontSize: 10, lineHeight: noSubtext ? 0 : 14 }
+      textStyle: { color: theme.text, fontSize: 16, fontWeight: 700 },
+      subtextStyle: { color: theme.muted, fontSize: 10, lineHeight: noSubtext ? 0 : 14 }
     },
     tooltip: { trigger: 'axis' },
     toolbox: {
@@ -725,8 +793,8 @@ function baseLineOption({
       right: 6,
       itemSize: 14,
       itemGap: 10,
-      iconStyle: { borderColor: '#7f9fc9' },
-      emphasis: { iconStyle: { borderColor: '#409eff' } },
+      iconStyle: { borderColor: theme.chartTool },
+      emphasis: { iconStyle: { borderColor: theme.blue } },
       feature: {
         magicType: { type: ['line', 'bar'] },
         dataView: { readOnly: true },
@@ -745,7 +813,7 @@ function baseLineOption({
       left: 8,
       itemWidth: 10,
       itemHeight: 10,
-      textStyle: { color: '#163253', fontSize: 11 }
+      textStyle: { color: theme.text, fontSize: 11 }
     },
     grid: {
       containLabel: true,
@@ -758,10 +826,10 @@ function baseLineOption({
       type: 'category',
       boundaryGap,
       data: labels,
-      axisLine: { lineStyle: { color: '#d9e6f3' } },
+      axisLine: { lineStyle: { color: theme.line } },
       axisTick: { show: false },
       axisLabel: {
-        color: '#163253',
+        color: theme.text,
         fontSize: 11,
         margin: 6,
         interval: 0,
@@ -775,14 +843,15 @@ function baseLineOption({
       max: yMax,
       axisLine: { show: false },
       axisTick: { show: false },
-      splitLine: { lineStyle: { color: '#eaf1f8' } },
-      axisLabel: { color: '#163253', fontSize: 11, margin: 8, formatter: yFormatter }
+      splitLine: { lineStyle: { color: theme.lineSoft } },
+      axisLabel: { color: theme.text, fontSize: 11, margin: 8, formatter: yFormatter }
     },
     series
   }
 }
 
 function statusBarOption(rows = []) {
+  const theme = visualTheme()
   const statusRows = rows.map((item) => ({
     label: item.label || '--',
     value: Number(item.value || 0),
@@ -798,7 +867,7 @@ function statusBarOption(rows = []) {
       text: '工单状态分布',
       left: 'center',
       top: 0,
-      textStyle: { color: '#163253', fontSize: 16, fontWeight: 700 }
+      textStyle: { color: theme.text, fontSize: 16, fontWeight: 700 }
     },
     graphic: [
       {
@@ -807,11 +876,11 @@ function statusBarOption(rows = []) {
         top: 8,
         children: [
           { type: 'circle', shape: { cx: 5, cy: 6, r: 4 }, style: { fill: '#4a98f0' } },
-          { type: 'text', left: 14, top: 0, style: { text: '计划执行', fill: '#163253', fontSize: 11, textVerticalAlign: 'middle' } },
+          { type: 'text', left: 14, top: 0, style: { text: '计划执行', fill: theme.text, fontSize: 11, textVerticalAlign: 'middle' } },
           { type: 'circle', left: 64, shape: { cx: 5, cy: 6, r: 4 }, style: { fill: '#eba73a' } },
-          { type: 'text', left: 78, top: 0, style: { text: '待处理', fill: '#163253', fontSize: 11, textVerticalAlign: 'middle' } },
+          { type: 'text', left: 78, top: 0, style: { text: '待处理', fill: theme.text, fontSize: 11, textVerticalAlign: 'middle' } },
           { type: 'circle', left: 128, shape: { cx: 5, cy: 6, r: 4 }, style: { fill: '#f56c6c' } },
-          { type: 'text', left: 142, top: 0, style: { text: '异常阻塞', fill: '#163253', fontSize: 11, textVerticalAlign: 'middle' } }
+          { type: 'text', left: 142, top: 0, style: { text: '异常阻塞', fill: theme.text, fontSize: 11, textVerticalAlign: 'middle' } }
         ]
       }
     ],
@@ -822,8 +891,8 @@ function statusBarOption(rows = []) {
       right: 6,
       itemSize: 14,
       itemGap: 10,
-      iconStyle: { borderColor: '#7f9fc9' },
-      emphasis: { iconStyle: { borderColor: '#409eff' } },
+      iconStyle: { borderColor: theme.chartTool },
+      emphasis: { iconStyle: { borderColor: theme.blue } },
       feature: {
         dataView: { readOnly: true },
         myRefresh: {
@@ -850,7 +919,7 @@ function statusBarOption(rows = []) {
       data: statusRows.map((item) => item.label),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#163253', fontSize: 11, fontWeight: 500, margin: 18 }
+      axisLabel: { color: theme.text, fontSize: 11, fontWeight: 500, margin: 18 }
     },
     series: [
       {
@@ -860,12 +929,12 @@ function statusBarOption(rows = []) {
         data: statusRows.map((item) => ({ value: item.value, itemStyle: { color: item.color } })),
         barWidth: 10,
         showBackground: true,
-        backgroundStyle: { color: '#edf3f9', borderRadius: 999 },
+        backgroundStyle: { color: theme.chartTrack, borderRadius: 999 },
         itemStyle: { borderRadius: 999 },
         label: {
           show: true,
           position: 'right',
-          color: '#163253',
+          color: theme.text,
           fontSize: 11,
           fontWeight: 600,
           distance: 12
@@ -876,6 +945,7 @@ function statusBarOption(rows = []) {
 }
 
 function blockSourcePieOption(source = {}) {
+  const theme = visualTheme()
   const items = source.items || [
     { value: 0, name: '齐套零件' },
     { value: 0, name: '缺少物料' },
@@ -895,14 +965,14 @@ function blockSourcePieOption(source = {}) {
       itemHeight: 10,
       itemGap: 10,
       icon: 'circle',
-      textStyle: { color: '#163253', fontSize: 13 },
+      textStyle: { color: theme.text, fontSize: 13 },
       data: data.map((item) => item.name)
     },
     title: {
       text: '零件齐套检查',
       left: 'center',
       top: 4,
-      textStyle: { color: '#163253', fontSize: 16, fontWeight: 700 }
+      textStyle: { color: theme.text, fontSize: 16, fontWeight: 700 }
     },
     toolbox: {
       show: true,
@@ -910,8 +980,8 @@ function blockSourcePieOption(source = {}) {
       right: 6,
       itemSize: 14,
       itemGap: 10,
-      iconStyle: { borderColor: '#7f9fc9' },
-      emphasis: { iconStyle: { borderColor: '#409eff' } },
+      iconStyle: { borderColor: theme.chartTool },
+      emphasis: { iconStyle: { borderColor: theme.blue } },
       feature: {
         dataView: { readOnly: true },
         myRefresh: {
@@ -932,7 +1002,7 @@ function blockSourcePieOption(source = {}) {
         avoidLabelOverlap: false,
         itemStyle: {
           borderRadius: 10,
-          borderColor: '#ffffff',
+          borderColor: theme.card,
           borderWidth: 2
         },
         label: { show: false, position: 'center' },
@@ -942,16 +1012,16 @@ function blockSourcePieOption(source = {}) {
           itemStyle: {
             shadowBlur: 12,
             shadowOffsetX: 0,
-            shadowColor: 'rgba(22, 50, 83, 0.18)'
+            shadowColor: theme.shadow
           }
         },
         data
       }
     ],
     graphic: [
-      { type: 'text', left: 'center', top: '48%', style: { text: String(partTotal), fill: '#163253', fontSize: 22, fontWeight: 700, textAlign: 'center' } },
-      { type: 'text', left: 'center', top: '41%', style: { text: '零件总数', fill: '#6e86a3', fontSize: 13, textAlign: 'center' } },
-      { type: 'text', left: 'center', top: '86%', style: { text: `阻塞零件 ${blockedParts}`, fill: '#6e86a3', fontSize: 12, textAlign: 'center' } }
+      { type: 'text', left: 'center', top: '48%', style: { text: String(partTotal), fill: theme.text, fontSize: 22, fontWeight: 700, textAlign: 'center' } },
+      { type: 'text', left: 'center', top: '41%', style: { text: '零件总数', fill: theme.muted, fontSize: 13, textAlign: 'center' } },
+      { type: 'text', left: 'center', top: '86%', style: { text: `阻塞零件 ${blockedParts}`, fill: theme.muted, fontSize: 12, textAlign: 'center' } }
     ]
   }
 }
@@ -1148,6 +1218,7 @@ function updateRiskMatrixChart(rows, options = {}) {
   const el = document.getElementById('showRiskMatrixChart')
   const chart = el && window.echarts ? window.echarts.getInstanceByDom(el) : null
   if (!chart) return
+  const theme = visualTheme()
   const xLabels = ['低紧急', '中紧急', '高紧急']
   const yLabels = ['高影响', '中影响', '低影响']
   const cells = (rows.length ? rows : fallbackRiskMatrixRows).flatMap((row, rowIndex) =>
@@ -1158,8 +1229,8 @@ function updateRiskMatrixChart(rows, options = {}) {
       desc: item.desc || '--',
       level: item.level || 'is-low',
       itemStyle: {
-        color: riskCellColorValue(item.level),
-        borderColor: '#d9e3f1',
+        color: riskCellColor(item.level),
+        borderColor: theme.riskCellBorder,
         borderWidth: 1
       }
     }))
@@ -1190,12 +1261,6 @@ function updateBlockSourceChart(source = {}, options = {}) {
       { style: { text: `阻塞零件 ${blockedParts}` } }
     ]
   })
-}
-
-function riskCellColorValue(level) {
-  if (level === 'is-high') return '#fbe3e3'
-  if (level === 'is-warn') return '#fff0cf'
-  return '#e8f0ff'
 }
 
 function responseData(response) {
@@ -1236,7 +1301,7 @@ function toneColor(tone) {
   height: auto !important;
   min-height: 0 !important;
   overflow: visible !important;
-  background: #f5f7fb !important;
+  background: var(--visual-screen-shell-bg, #f5f7fb) !important;
 }
 
 .app-main.production-visual-screen-app-main {
@@ -1244,7 +1309,11 @@ function toneColor(tone) {
   min-height: 0 !important;
   padding-bottom: 0 !important;
   overflow: visible !important;
-  background: #f5f7fb !important;
+  background: var(--visual-screen-shell-bg, #f5f7fb) !important;
+}
+
+html.dark {
+  --visual-screen-shell-bg: #0f1117;
 }
 
 .app-main.production-visual-screen-app-main .copyright,
@@ -1259,9 +1328,11 @@ function toneColor(tone) {
   --bg-soft: #f9fbff;
   --card: #ffffff;
   --line: #dbe5f2;
+  --line-soft: #eaf1f8;
   --line-strong: #cfdced;
   --text: #163253;
   --muted: #6e86a3;
+  --heading: #0f2745;
   --blue: #409eff;
   --blue-soft: #edf5ff;
   --green: #2bb673;
@@ -1270,12 +1341,101 @@ function toneColor(tone) {
   --amber-soft: #fff6e8;
   --red: #f56c6c;
   --red-soft: #fff1f1;
+  --hero-card: linear-gradient(135deg, #ffffff 0%, #f6faff 100%);
+  --inner-card: #fbfdff;
+  --inner-card-gradient: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  --control-bg: #ffffff;
+  --control-hover-bg: #f5faff;
+  --control-hover-border: #b9d3f5;
+  --chip-bg: #f7fbff;
+  --chip-border: #d7e4f5;
+  --chip-text: #335b8c;
+  --active-control-bg: #ffffff;
+  --active-control-border: #9bc4fa;
+  --active-control-shadow: 0 2px 8px rgba(64, 158, 255, 0.12);
+  --funnel-blue-bg: linear-gradient(180deg, #f8fbff 0%, #eef5ff 100%);
+  --funnel-blue-border: #cfe1fb;
+  --funnel-green-bg: linear-gradient(180deg, #f7fdf9 0%, #effaf4 100%);
+  --funnel-green-border: #ccefdc;
+  --funnel-amber-bg: linear-gradient(180deg, #fffdf7 0%, #fff8eb 100%);
+  --funnel-amber-border: #f3dfbf;
+  --funnel-red-bg: linear-gradient(180deg, #fffafa 0%, #fff2f2 100%);
+  --funnel-red-border: #f4d0d0;
+  --alert-bg: linear-gradient(180deg, #fff8f8 0%, #fff3f3 100%);
+  --alert-border: #f4c9c9;
+  --popover-bg: #ffffff;
+  --popover-text: #324a66;
+  --popover-shadow: 0 14px 40px rgba(20, 43, 75, 0.12);
+  --chart-track: #edf3f9;
+  --chart-tool: #7f9fc9;
+  --chart-shadow: rgba(22,50,83,0.12);
+  --clock-text: #163253;
+  --clock-subtext: #516f91;
+  --risk-high-bg: #fbe3e3;
+  --risk-warn-bg: #fff0cf;
+  --risk-low-bg: #e8f0ff;
+  --risk-cell-border: #d9e3f1;
   --shadow: 0 10px 28px rgba(18, 51, 92, 0.06);
   min-height: 100%;
   padding: 13px;
-  background: #f5f7fb;
+  background: var(--bg);
   color: var(--text);
   box-sizing: border-box;
+}
+
+:global(html.dark .visual-screen-page) {
+  --bg: #0f1117;
+  --bg-soft: #141922;
+  --card: #181d26;
+  --line: #2f3a49;
+  --line-soft: #263140;
+  --line-strong: #3b485b;
+  --text: #eaf1f8;
+  --muted: #99a9bc;
+  --heading: #f5f8fc;
+  --blue: #5aa9ff;
+  --blue-soft: rgba(64, 158, 255, 0.16);
+  --green: #4fd08a;
+  --green-soft: rgba(43, 182, 115, 0.14);
+  --amber: #f0b75a;
+  --amber-soft: rgba(230, 162, 60, 0.16);
+  --red: #ff7f7f;
+  --red-soft: rgba(245, 108, 108, 0.16);
+  --hero-card: linear-gradient(135deg, #1b222d 0%, #161c25 100%);
+  --inner-card: #1c2430;
+  --inner-card-gradient: linear-gradient(180deg, #1e2632 0%, #19202b 100%);
+  --control-bg: #1b2330;
+  --control-hover-bg: #233044;
+  --control-hover-border: #4b6f9d;
+  --chip-bg: #1b2a3c;
+  --chip-border: #355779;
+  --chip-text: #b7d7ff;
+  --active-control-bg: #17263a;
+  --active-control-border: #5aa9ff;
+  --active-control-shadow: 0 2px 10px rgba(64, 158, 255, 0.2);
+  --funnel-blue-bg: linear-gradient(180deg, rgba(64, 158, 255, 0.14) 0%, rgba(64, 158, 255, 0.08) 100%);
+  --funnel-blue-border: rgba(90, 169, 255, 0.42);
+  --funnel-green-bg: linear-gradient(180deg, rgba(43, 182, 115, 0.16) 0%, rgba(43, 182, 115, 0.08) 100%);
+  --funnel-green-border: rgba(79, 208, 138, 0.42);
+  --funnel-amber-bg: linear-gradient(180deg, rgba(230, 162, 60, 0.16) 0%, rgba(230, 162, 60, 0.08) 100%);
+  --funnel-amber-border: rgba(240, 183, 90, 0.42);
+  --funnel-red-bg: linear-gradient(180deg, rgba(245, 108, 108, 0.16) 0%, rgba(245, 108, 108, 0.08) 100%);
+  --funnel-red-border: rgba(255, 127, 127, 0.42);
+  --alert-bg: linear-gradient(180deg, rgba(245, 108, 108, 0.14) 0%, rgba(245, 108, 108, 0.08) 100%);
+  --alert-border: rgba(255, 127, 127, 0.42);
+  --popover-bg: #1c2430;
+  --popover-text: #dce8f5;
+  --popover-shadow: 0 18px 42px rgba(0, 0, 0, 0.32);
+  --chart-track: #263140;
+  --chart-tool: #8ca4c0;
+  --chart-shadow: rgba(0, 0, 0, 0.28);
+  --clock-text: #d9ecff;
+  --clock-subtext: #c5d8ed;
+  --risk-high-bg: rgba(245, 108, 108, 0.22);
+  --risk-warn-bg: rgba(230, 162, 60, 0.22);
+  --risk-low-bg: rgba(64, 158, 255, 0.16);
+  --risk-cell-border: rgba(130, 154, 184, 0.28);
+  --shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
 }
 
 .screen {
@@ -1293,7 +1453,7 @@ function toneColor(tone) {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--card);
-  box-shadow: 0 2px 10px rgba(15, 44, 82, 0.03);
+  box-shadow: var(--shadow);
 }
 
 .hero {
@@ -1314,7 +1474,7 @@ function toneColor(tone) {
 
 .hero-main {
   grid-column: 1 / span 2;
-  background: linear-gradient(135deg, #ffffff 0%, #f6faff 100%);
+  background: var(--hero-card);
   padding-bottom: 8px;
 }
 
@@ -1354,6 +1514,7 @@ function toneColor(tone) {
   font-weight: 700;
   order: 1;
   margin: 0;
+  color: var(--heading);
 }
 
 .hero-title p {
@@ -1372,10 +1533,10 @@ function toneColor(tone) {
   display: inline-flex;
   align-items: center;
   padding: 6px 10px;
-  border: 1px solid #d7e4f5;
+  border: 1px solid var(--chip-border);
   border-radius: 999px;
-  background: #f7fbff;
-  color: #335b8c;
+  background: var(--chip-bg);
+  color: var(--chip-text);
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
@@ -1386,7 +1547,7 @@ function toneColor(tone) {
 .period-btn {
   border: 1px solid var(--line-strong);
   border-radius: 10px;
-  background: #fff;
+  background: var(--control-bg);
   color: var(--text);
   cursor: pointer;
   transition: 0.2s ease;
@@ -1402,8 +1563,8 @@ function toneColor(tone) {
 .ghost-btn:hover,
 .mode-btn:hover,
 .period-btn:hover {
-  border-color: #b9d3f5;
-  background: #f5faff;
+  border-color: var(--control-hover-border);
+  background: var(--control-hover-bg);
 }
 
 .header-actions {
@@ -1419,7 +1580,7 @@ function toneColor(tone) {
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #f8fbff;
+  background: var(--bg-soft);
 }
 
 .period-btn {
@@ -1431,10 +1592,10 @@ function toneColor(tone) {
 }
 
 .period-btn.active {
-  border-color: #9bc4fa;
-  background: #fff;
+  border-color: var(--active-control-border);
+  background: var(--active-control-bg);
   color: var(--blue);
-  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.12);
+  box-shadow: var(--active-control-shadow);
 }
 
 .hero-overview {
@@ -1462,7 +1623,7 @@ function toneColor(tone) {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fbfdff;
+  background: var(--inner-card);
 }
 
 .hero-kpi:nth-child(4),
@@ -1494,7 +1655,7 @@ function toneColor(tone) {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  background: var(--inner-card-gradient);
 }
 
 .hero-focus-head {
@@ -1514,7 +1675,7 @@ function toneColor(tone) {
   align-items: center;
   padding: 4px 8px;
   border-radius: 999px;
-  background: #fff4e8;
+  background: var(--amber-soft);
   color: var(--amber);
   font-size: 11px;
   white-space: nowrap;
@@ -1558,7 +1719,7 @@ function toneColor(tone) {
   padding: 9px 56px 9px 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: linear-gradient(180deg, #fbfdff 0%, #f5f9ff 100%);
+  background: var(--inner-card-gradient);
   overflow: visible;
 }
 
@@ -1606,23 +1767,23 @@ function toneColor(tone) {
 }
 
 .funnel-step.is-blue {
-  border-color: #cfe1fb;
-  background: linear-gradient(180deg, #f8fbff 0%, #eef5ff 100%);
+  border-color: var(--funnel-blue-border);
+  background: var(--funnel-blue-bg);
 }
 
 .funnel-step.is-green {
-  border-color: #ccefdc;
-  background: linear-gradient(180deg, #f7fdf9 0%, #effaf4 100%);
+  border-color: var(--funnel-green-border);
+  background: var(--funnel-green-bg);
 }
 
 .funnel-step.is-amber {
-  border-color: #f3dfbf;
-  background: linear-gradient(180deg, #fffdf7 0%, #fff8eb 100%);
+  border-color: var(--funnel-amber-border);
+  background: var(--funnel-amber-bg);
 }
 
 .funnel-step.is-red {
-  border-color: #f4d0d0;
-  background: linear-gradient(180deg, #fffafa 0%, #fff2f2 100%);
+  border-color: var(--funnel-red-border);
+  background: var(--funnel-red-bg);
 }
 
 .phase-row {
@@ -1636,7 +1797,7 @@ function toneColor(tone) {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fbfdff;
+  background: var(--inner-card);
 }
 
 .phase-card strong {
@@ -1653,8 +1814,8 @@ function toneColor(tone) {
 }
 
 .phase-card.active {
-  border-color: #bfd8fb;
-  background: linear-gradient(180deg, #f7fbff, #eef6ff);
+  border-color: var(--active-control-border);
+  background: var(--blue-soft);
 }
 
 .time-box {
@@ -1669,13 +1830,16 @@ function toneColor(tone) {
   font-size: 28px;
   line-height: 1;
   font-weight: 700;
+  color: var(--clock-text);
+  text-shadow: 0 1px 10px rgba(64, 158, 255, 0.18);
 }
 
 .time-box span {
   display: block;
   margin-top: 2px;
   line-height: 1.1;
-  color: var(--muted);
+  color: var(--clock-subtext);
+  font-weight: 500;
 }
 
 .mode-box {
@@ -1715,7 +1879,7 @@ function toneColor(tone) {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fbfdff;
+  background: var(--inner-card);
 }
 
 .hero-side .meta-card--stat {
@@ -1752,8 +1916,8 @@ function toneColor(tone) {
   height: 72px;
   padding-top: 10px;
   padding-bottom: 10px;
-  background: linear-gradient(180deg, #fff8f8 0%, #fff3f3 100%);
-  border-color: #f4c9c9;
+  background: var(--alert-bg);
+  border-color: var(--alert-border);
 }
 
 .meta-card--alert .muted {
@@ -1905,7 +2069,7 @@ function toneColor(tone) {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  color: #265094;
+  color: var(--chart-tool);
   transform: translateX(-26px);
 }
 
@@ -1927,7 +2091,7 @@ function toneColor(tone) {
 }
 
 .risk-matrix-head button.chart-tool:hover {
-  color: #409eff;
+  color: var(--blue);
 }
 
 .risk-matrix-head .chart-tool svg {
@@ -1949,11 +2113,11 @@ function toneColor(tone) {
   width: min(360px, calc(100% - 28px));
   max-height: 220px;
   padding: 12px 14px;
-  border: 1px solid #dbe5f2;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 14px 40px rgba(20, 43, 75, 0.12);
-  color: #324a66;
+  background: var(--popover-bg);
+  box-shadow: var(--popover-shadow);
+  color: var(--popover-text);
   font-size: 12px;
   line-height: 1.6;
   overflow: auto;
@@ -2082,7 +2246,7 @@ function toneColor(tone) {
   border: 0;
   border-radius: 0;
   background: transparent;
-  border-bottom: 1px solid #edf2f8;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .show-only .show-tile--stream .broadcast-item .stream-line {

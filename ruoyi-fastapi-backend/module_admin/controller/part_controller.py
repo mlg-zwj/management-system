@@ -3,7 +3,7 @@ from pathlib import Path as FilePath
 from typing import Annotated
 
 from fastapi import File, Form, Path, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
@@ -13,10 +13,11 @@ from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel, ResultModel
-from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartPageQueryModel
+from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartMoldExportModel, PartPageQueryModel
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.part_service import PartService
+from utils.common_util import bytes2file_response
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -66,6 +67,24 @@ async def get_system_part_list(
     result = await PartService.get_part_list_services(query_db, part_page_query, is_page=True)
     logger.info('分页查询零件列表成功')
     return ResponseUtil.success(model_content=result)
+
+
+@part_controller.post(
+    '/exportByMold',
+    summary='按模具导出零件列表',
+    description='用于按模具导出零件 Excel',
+    response_class=StreamingResponse,
+    dependencies=[UserInterfaceAuthDependency('system:part:list')],
+)
+@Log(title='零件管理', business_type=BusinessType.EXPORT)
+async def export_part_by_mold(
+    request: Request,
+    part_export_query: Annotated[PartMoldExportModel, Form()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    export_result = await PartService.export_parts_by_mold_services(query_db, part_export_query.mold_id)
+    logger.info(f'按模具导出零件成功 mold_id={part_export_query.mold_id}')
+    return ResponseUtil.streaming(data=bytes2file_response(export_result))
 
 
 @part_controller.post(

@@ -660,7 +660,7 @@ function getSelectedMold(row) {
 // }
 async function handleUpdate(row) {
   resetForm();
-  await loadProjectOptions();
+  await loadProjectOptions(true);
   if (row && typeof row === "object" && row.constructor?.name === "MouseEvent") {
     row = undefined;
   }
@@ -881,11 +881,11 @@ function handleLaunchDesignChange() {
   });
 }
 
-async function loadProjectOptions() {
-  if (projectOptions.value.length > 0) {
+async function loadProjectOptions(force = false) {
+  if (!force && projectOptions.value.length > 0) {
     return projectOptions.value;
   }
-  const res = await listProject({ pageNum: 1, pageSize: 1000 });
+  const res = await listProject({ pageNum: 1, pageSize: 1000, _t: Date.now() });
   projectOptions.value = res?.rows ?? [];
   persistViewState();
   return projectOptions.value;
@@ -912,14 +912,14 @@ function resetImportForm() {
 // }
 async function handleAdd() {
   resetForm();
-  await loadProjectOptions();
+  await loadProjectOptions(true);
   title.value = "新增模具";
   open.value = true;
 }
 
 async function handleOpenImport() {
   resetImportForm();
-  await loadProjectOptions();
+  await loadProjectOptions(true);
   importOpen.value = true;
 }
 

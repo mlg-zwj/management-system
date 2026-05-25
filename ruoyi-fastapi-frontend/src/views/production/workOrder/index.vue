@@ -288,8 +288,8 @@
                     <td colspan="2">{{ formatDateTime(electronicOrderForm.templateInfo.generatedAt) }}</td>
                     <td colspan="2" class="traveler-label">要求完成</td>
                     <td colspan="2">{{ formatDateTime(electronicOrderForm.workOrder.requiredEndTime) }}</td>
-                    <td colspan="2" class="traveler-label">加工基准</td>
-                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.processBenchmark) }}</td>
+                    <td colspan="2" class="traveler-label">整修单号</td>
+                    <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.repairOrderNo || '无') }}</td>
                     <td colspan="2" class="traveler-label">优先级</td>
                     <td colspan="2">{{ formatDisplayValue(electronicOrderForm.workOrder.priority) }}</td>
                     <td colspan="4"></td>
@@ -341,7 +341,7 @@
                     <td>{{ formatElectronicOrderNumber(travelerOperationRecord(row).qualifiedQuantity) }}</td>
                     <td>{{ travelerScrapReworkText(travelerOperationRecord(row)) }}</td>
                     <td>{{ formatDisplayValue(travelerOperationRecord(row).inspectorName) }}</td>
-                    <td :class="travelerOperationStatus(row) === '已完成' ? 'traveler-status-done' : 'traveler-status-pending'">{{ travelerOperationStatus(row) }}</td>
+                    <td :class="travelerOperationStatusClass(row)">{{ travelerOperationStatus(row) }}</td>
                     <td colspan="2">{{ formatDisplayValue(travelerOperationRecord(row).scheduleRemark) }}</td>
                     <td colspan="2"></td>
                   </tr>
@@ -350,13 +350,13 @@
                     <td colspan="2" class="traveler-label">首件确认</td>
                     <td colspan="5" class="traveler-left"><span class="traveler-check-box"></span>合格&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>返修&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>报废</td>
                     <td colspan="2" class="traveler-label">过程异常</td>
-                    <td colspan="8" class="traveler-left"><span class="traveler-check-box"></span>无异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>设备异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>图纸/程序异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>材料异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>尺寸异常</td>
+                    <td colspan="8" class="traveler-left"><span :class="travelerCheckBoxClass(travelerProcessNoExceptionChecked())"></span>无异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>设备异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>图纸/程序异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>材料异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>尺寸异常</td>
                     <td colspan="2" class="traveler-label">说明</td>
                     <td colspan="4"></td>
                   </tr>
                   <tr class="traveler-quality-row">
                     <td colspan="2" class="traveler-label">最终检验</td>
-                    <td colspan="5" class="traveler-left"><span class="traveler-check-box"></span>合格&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>不合格&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>返工返修&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>报废</td>
+                    <td colspan="5" class="traveler-left"><span :class="travelerCheckBoxClass(travelerFinalQualityChecked('pass'))"></span>合格&nbsp;&nbsp;&nbsp;&nbsp;<span :class="travelerCheckBoxClass(travelerFinalQualityChecked('unqualified'))"></span>不合格&nbsp;&nbsp;&nbsp;&nbsp;<span :class="travelerCheckBoxClass(travelerFinalQualityChecked('rework'))"></span>返工返修&nbsp;&nbsp;&nbsp;&nbsp;<span :class="travelerCheckBoxClass(travelerFinalQualityChecked('scrap'))"></span>报废</td>
                     <td colspan="2" class="traveler-label">处理意见</td>
                     <td colspan="8"></td>
                     <td colspan="2" class="traveler-label">检验员/日期</td>
@@ -1405,6 +1405,25 @@ function travelerOperationRequirement(row = {}) {
 
 function travelerOperationStatus(row = {}) {
   const record = travelerOperationRecord(row)
+  const explicitStatusLabel = String(record.statusLabel || record.status_label || '').trim()
+  if (explicitStatusLabel) {
+    return explicitStatusLabel
+  }
+  const explicitStatus = String(record.status || record.operationStatus || record.operation_status || '').trim().toLowerCase()
+  const explicitStatusMap = {
+    completed: '已完成',
+    pending_quality: '待质检',
+    running: '进行中',
+    paused: '暂停',
+    scheduled: '未开始',
+    not_started: '未开始',
+    sendback: '已派回',
+    canceled: '已取消',
+    outsourced: '已委外'
+  }
+  if (explicitStatusMap[explicitStatus]) {
+    return explicitStatusMap[explicitStatus]
+  }
   const latestReportType = String(record.latestReportType || record.latest_report_type || record.reportType || '').trim().toLowerCase()
   if (latestReportType === 'quality') {
     return '已完成'
@@ -1412,12 +1431,20 @@ function travelerOperationStatus(row = {}) {
   if (latestReportType === 'complete') {
     return '待质检'
   }
-  const doneValues = [record.actualEndTime, record.actualQuantity, record.qualifiedQuantity].filter((item) => item !== undefined && item !== null && item !== '')
-  if (doneValues.length) {
+  const hasQuantityDone = [record.actualQuantity, record.qualifiedQuantity].some((item) => Number(item || 0) > 0)
+  if (record.actualEndTime || hasQuantityDone) {
     return '待质检'
   }
   const startValues = [record.actualStartTime, record.reportTime, record.operatorName].filter((item) => item !== undefined && item !== null && item !== '')
   return startValues.length ? '进行中' : '未开始'
+}
+
+function travelerOperationStatusClass(row = {}) {
+  const status = travelerOperationStatus(row)
+  if (status === '已完成') return 'traveler-status-done'
+  if (status === '待质检') return 'traveler-status-quality'
+  if (status === '进行中') return 'traveler-status-running'
+  return 'traveler-status-not-started'
 }
 
 function travelerScrapReworkText(record = {}) {
@@ -1433,6 +1460,58 @@ function travelerScrapReworkText(record = {}) {
     parts.push(`返修 ${reworkText}`)
   }
   return parts.join(' / ') || '--'
+}
+
+function isTravelerQualityRecord(row = {}) {
+  const sourceType = String(row.sourceType || row.source_type || '').trim().toLowerCase()
+  const reportType = String(row.reportType || row.report_type || row.latestReportType || row.latest_report_type || '').trim().toLowerCase()
+  const reportTypeLabel = String(row.reportTypeLabel || row.report_type_label || '').trim()
+  const operationNo = String(row.operationNo || row.operation_no || '').trim().toUpperCase()
+  const operationName = String(row.operationName || row.operation_name || '').trim()
+  return operationNo === 'QC' || ['质检', '检验', '检查'].includes(operationName) || (sourceType === 'work_order' && (reportType === '5' || reportTypeLabel.includes('质检')))
+}
+
+function travelerQualitySummary() {
+  const form = electronicOrderForm.value || {}
+  const workOrder = form.workOrder || {}
+  const productionQualityRows = Array.isArray(form.productionRecordRows) ? form.productionRecordRows.filter(isTravelerQualityRecord) : []
+  const scheduleQualityRows = Array.isArray(form.scheduleRecordRows) ? form.scheduleRecordRows.filter(isTravelerQualityRecord) : []
+  const quantityRows = productionQualityRows.length ? productionQualityRows : scheduleQualityRows
+  const sumField = (field) => quantityRows.reduce((sum, item) => sum + Number(item[field] || 0), 0)
+  const qualifiedQuantity = sumField('qualifiedQuantity') || Number(workOrder.qualifiedQuantity || 0)
+  const unqualifiedQuantity = sumField('unqualifiedQuantity') || Number(workOrder.unqualifiedQuantity || 0)
+  const reworkQuantity = sumField('reworkQuantity')
+  const scrapQuantity = sumField('scrapQuantity')
+  const inspected = Boolean(quantityRows.length || qualifiedQuantity > 0 || unqualifiedQuantity > 0 || reworkQuantity > 0 || scrapQuantity > 0 || Number(workOrder.status) === 3)
+  return { inspected, qualifiedQuantity, unqualifiedQuantity, reworkQuantity, scrapQuantity }
+}
+
+function travelerFinalQualityChecked(type) {
+  const summary = travelerQualitySummary()
+  if (!summary.inspected) return false
+  if (type === 'pass') {
+    return summary.qualifiedQuantity > 0 && summary.unqualifiedQuantity === 0 && summary.reworkQuantity === 0 && summary.scrapQuantity === 0
+  }
+  if (type === 'unqualified') return summary.unqualifiedQuantity > 0
+  if (type === 'rework') return summary.reworkQuantity > 0
+  if (type === 'scrap') return summary.scrapQuantity > 0
+  return false
+}
+
+function travelerProcessNoExceptionChecked() {
+  const form = electronicOrderForm.value || {}
+  const workOrder = form.workOrder || {}
+  const hasExceptionRows = Array.isArray(form.exceptionRecordRows) && form.exceptionRecordRows.length > 0
+  return !(
+    hasExceptionRows ||
+    Number(workOrder.abnormalStatus || 0) > 0 ||
+    Number(workOrder.rescheduleRequestStatus || 0) > 0 ||
+    Boolean(workOrder.repairOrderNo || workOrder.repair_order_no)
+  )
+}
+
+function travelerCheckBoxClass(checked) {
+  return ['traveler-check-box', { 'is-checked': checked }]
 }
 
 function travelerMaterialRemark(row = {}) {
@@ -1610,6 +1689,7 @@ function normalizeElectronicOrderOperationRow(item = {}, workOrder = {}, schedul
     actualQuantity: item.actualQuantity ?? '',
     actualEndTime: item.actualEndTime ?? '',
     qualifiedQuantity: item.qualifiedQuantity ?? '',
+    unqualifiedQuantity: item.unqualifiedQuantity ?? item.unqualified_quantity ?? '',
     reworkQuantity: item.reworkQuantity ?? '',
     scrapQuantity: item.scrapQuantity ?? '',
     qualityDispositionText: item.qualityDispositionText ?? item.quality_disposition_text ?? '',
@@ -3519,6 +3599,17 @@ onActivated(() => {
   border: 1.5px solid #111827;
   box-sizing: border-box;
   vertical-align: -2px;
+  position: relative;
+  text-align: center;
+  line-height: 11px;
+}
+
+.traveler-check-box.is-checked::after {
+  content: "✓";
+  position: absolute;
+  inset: -3px 0 0 0;
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .traveler-qr-cell {
@@ -3546,8 +3637,16 @@ onActivated(() => {
   background: #c6efce;
 }
 
-.traveler-status-pending {
+.traveler-status-quality {
   background: #fff2cc;
+}
+
+.traveler-status-running {
+  background: #d9eaf7;
+}
+
+.traveler-status-not-started {
+  background: #e5e7eb;
 }
 
 .archive-preview {

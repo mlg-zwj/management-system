@@ -872,11 +872,16 @@ class WorkOrderService:
 
         work_order_header = cls._build_electronic_order_work_order_header(work_order_detail)
         work_order_header['planHours'] = cls._sum_electronic_order_operation_hours(operation_rows)
+        production_record_rows = await cls._build_scan_schedule_record_rows(db, work_order_header)
         schedule_record_rows = await cls._build_electronic_order_schedule_summary_rows_from_operationplan(
             db,
             work_order_header,
         )
-        production_record_rows = await cls._build_scan_schedule_record_rows(db, work_order_header)
+        schedule_record_rows = cls._append_electronic_order_quality_summary_row(
+            schedule_record_rows,
+            work_order_header,
+            production_record_rows,
+        )
         exception_record_rows = await cls._build_electronic_order_exception_record_rows(
             db,
             work_order,
@@ -1063,6 +1068,7 @@ class WorkOrderService:
                     'actualHours': getattr(item, 'work_hours', None) if getattr(item, 'work_hours', None) is not None else '',
                     'actualQuantity': report_quantity if report_type in {2, 3, 5} and report_quantity is not None else '',
                     'qualifiedQuantity': qualified_quantity if report_type == 5 and qualified_quantity is not None else '',
+                    'unqualifiedQuantity': getattr(item, 'unqualified_quantity', None) if report_type == 5 and getattr(item, 'unqualified_quantity', None) is not None else '',
                     'scheduleRemark': getattr(item, 'remark', None) or '',
                 }
             )
@@ -1246,6 +1252,7 @@ class WorkOrderService:
         for index, item in enumerate(rows, start=1):
             operation_name = item.get('operation_name') or ''
             face_detail = item.get('face_detail') or ''
+            operation_status = cls._electronic_order_operation_record_status(item)
             result.append(
                 {
                     'index': index,
@@ -1263,10 +1270,195 @@ class WorkOrderService:
                     'scrapQuantity': item.get('scrap_quantity') if item.get('scrap_quantity') is not None else '',
                     'qualityDispositionText': item.get('quality_disposition_text') or '',
                     'latestReportType': item.get('latest_report_type') or '',
+                    'operationplanStatus': item.get('operationplan_status') or '',
+                    'status': operation_status,
+                    'statusLabel': cls._electronic_order_operation_record_status_label(operation_status),
                     'scheduleRemark': item.get('schedule_remark') or '',
                 }
             )
         return result
+
+    @classmethod
+    def _append_electronic_order_quality_summary_row(
+        cls,
+        rows: list[dict[str, Any]],
+        work_order: dict[str, Any],
+        production_record_rows: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        summary = cls._electronic_order_quality_summary(work_order, production_record_rows, rows)
+        if not summary.get('inspected'):
+            return rows
+
+        quality_row = {
+            'index': len(rows) + 1,
+            'operationNo': 'QC',
+            'operationName': '质检',
+            'faceDetail': '',
+            'operationDisplayName': '质检',
+            'operatorName': summary.get('operatorName') or '',
+            'inspectorName': summary.get('operatorName') or '',
+            'equipmentName': '',
+            'actualStartTime': summary.get('reportTime') or '',
+            'actualEndTime': summary.get('reportTime') or '',
+            'plannedQuantity': work_order.get('planQuantity'),
+            'actualQuantity': summary.get('actualQuantity') or '',
+            'qualifiedQuantity': summary.get('qualifiedQuantity') or '',
+            'unqualifiedQuantity': summary.get('unqualifiedQuantity') or '',
+            'reworkQuantity': summary.get('reworkQuantity') or '',
+            'scrapQuantity': summary.get('scrapQuantity') or '',
+            'qualityDispositionText': summary.get('qualityDispositionText') or '',
+            'latestReportType': 'quality',
+            'operationplanStatus': 'completed',
+            'status': 'completed',
+            'statusLabel': '已完成',
+            'scheduleRemark': summary.get('scheduleRemark') or '',
+        }
+
+        for index, row in enumerate(rows):
+            if cls._is_electronic_order_quality_operation_row(row):
+                merged_row = {**row}
+                for key, value in quality_row.items():
+                    if merged_row.get(key) in (None, '') and value not in (None, ''):
+                        merged_row[key] = value
+                merged_row['status'] = 'completed'
+                merged_row['statusLabel'] = '已完成'
+                merged_row['latestReportType'] = merged_row.get('latestReportType') or 'quality'
+                return [*rows[:index], merged_row, *rows[index + 1:]]
+
+        return [*rows, quality_row]
+
+    @classmethod
+    def _is_electronic_order_quality_operation_row(cls, row: dict[str, Any]) -> bool:
+        operation_no = str(row.get('operationNo') or row.get('operation_no') or '').strip().upper()
+        operation_name = str(row.get('operationName') or row.get('operation_name') or '').strip()
+        return operation_no == 'QC' or operation_name in {'质检', '检验', '检查'}
+
+    @classmethod
+    def _is_electronic_order_quality_record(cls, row: dict[str, Any]) -> bool:
+        source_type = str(row.get('sourceType') or row.get('source_type') or '').strip().lower()
+        report_type = str(row.get('reportType') or row.get('report_type') or row.get('latestReportType') or row.get('latest_report_type') or '').strip().lower()
+        report_label = str(row.get('reportTypeLabel') or row.get('report_type_label') or '').strip()
+        return (
+            cls._is_electronic_order_quality_operation_row(row)
+            or (source_type == 'work_order' and report_type == '5')
+            or (source_type == 'work_order' and '质检' in report_label)
+        )
+
+    @classmethod
+    def _electronic_order_quality_summary(
+        cls,
+        work_order: dict[str, Any],
+        production_record_rows: list[dict[str, Any]],
+        schedule_record_rows: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        production_quality_rows = [row for row in production_record_rows or [] if cls._is_electronic_order_quality_record(row)]
+        schedule_quality_rows = [row for row in schedule_record_rows or [] if cls._is_electronic_order_quality_record(row)]
+        quantity_rows = production_quality_rows or schedule_quality_rows
+
+        def sum_quantity(field_name: str) -> float:
+            total = 0.0
+            for row in quantity_rows:
+                total += cls._number_or_zero(row.get(field_name) or row.get(cls._camel_to_snake(field_name)))
+            return total
+
+        qualified_quantity = sum_quantity('qualifiedQuantity') or cls._number_or_zero(work_order.get('qualifiedQuantity'))
+        unqualified_quantity = sum_quantity('unqualifiedQuantity') or cls._number_or_zero(work_order.get('unqualifiedQuantity'))
+        rework_quantity = sum_quantity('reworkQuantity')
+        scrap_quantity = sum_quantity('scrapQuantity')
+        actual_quantity = (
+            sum_quantity('actualQuantity')
+            or qualified_quantity + unqualified_quantity + rework_quantity + scrap_quantity
+            or cls._number_or_zero(work_order.get('completedQuantity'))
+        )
+        latest_row = quantity_rows[-1] if quantity_rows else {}
+        inspected = bool(quantity_rows) or any(
+            value > 0 for value in [qualified_quantity, unqualified_quantity, rework_quantity, scrap_quantity]
+        ) or int(cls._number_or_zero(work_order.get('status'))) == 3
+
+        return {
+            'inspected': inspected,
+            'actualQuantity': actual_quantity,
+            'qualifiedQuantity': qualified_quantity,
+            'unqualifiedQuantity': unqualified_quantity,
+            'reworkQuantity': rework_quantity,
+            'scrapQuantity': scrap_quantity,
+            'operatorName': latest_row.get('operatorName') or latest_row.get('operator_name'),
+            'reportTime': latest_row.get('reportTime') or latest_row.get('report_time'),
+            'qualityDispositionText': latest_row.get('qualityDispositionText') or latest_row.get('quality_disposition_text'),
+            'scheduleRemark': latest_row.get('scheduleRemark') or latest_row.get('schedule_remark'),
+        }
+
+    @classmethod
+    def _electronic_order_has_process_exception(
+        cls,
+        work_order: dict[str, Any],
+        exception_record_rows: list[dict[str, Any]],
+    ) -> bool:
+        return bool(
+            exception_record_rows
+            or cls._number_or_zero(work_order.get('abnormalStatus') or work_order.get('abnormal_status')) > 0
+            or cls._number_or_zero(work_order.get('rescheduleRequestStatus') or work_order.get('reschedule_request_status')) > 0
+            or work_order.get('repairOrderNo')
+            or work_order.get('repair_order_no')
+        )
+
+    @staticmethod
+    def _camel_to_snake(value: str) -> str:
+        result = []
+        for char in str(value or ''):
+            if char.isupper() and result:
+                result.append('_')
+            result.append(char.lower())
+        return ''.join(result)
+
+    @classmethod
+    def _electronic_order_operation_record_status(cls, item: dict[str, Any]) -> str:
+        latest_report_type = str(item.get('latest_report_type') or '').strip().lower()
+        if latest_report_type == 'quality':
+            return 'completed'
+        if latest_report_type == 'complete':
+            return 'pending_quality'
+        if latest_report_type in {'start', 'progress'}:
+            return 'running'
+        if latest_report_type == 'pause':
+            return 'paused'
+        if latest_report_type == 'sendback':
+            return 'sendback'
+        if latest_report_type == 'cancel':
+            return 'canceled'
+        if latest_report_type in {'outsource', 'outsourced'}:
+            return 'outsourced'
+
+        status = str(item.get('operationplan_status') or '').strip().lower()
+        if status == 'completed':
+            has_quality_result = any(
+                cls._number_or_zero(item.get(field)) > 0
+                for field in ('qualified_quantity', 'rework_quantity', 'scrap_quantity')
+            )
+            if has_quality_result:
+                return 'completed'
+            return 'pending_quality'
+        if status == 'closed':
+            return 'completed'
+        if item.get('actual_start_time') not in (None, '') and item.get('actual_end_time') in (None, ''):
+            return 'running'
+        if status in {'confirmed', 'approved'}:
+            return 'scheduled'
+        return 'not_started'
+
+    @staticmethod
+    def _electronic_order_operation_record_status_label(status: str) -> str:
+        return {
+            'not_started': '未开始',
+            'scheduled': '未开始',
+            'running': '进行中',
+            'paused': '暂停',
+            'pending_quality': '待质检',
+            'completed': '已完成',
+            'sendback': '已派回',
+            'canceled': '已取消',
+            'outsourced': '已委外',
+        }.get(status, '未开始')
 
     @staticmethod
     def _procedure_report_type_label(value: Any) -> str:
@@ -1945,7 +2137,15 @@ class WorkOrderService:
         qr_code = data.get('qrCode') or {}
         operation_rows = list(data.get('operationRows') or [])
         material_rows = list(data.get('materialRows') or [])
+        production_record_rows = list(data.get('productionRecordRows') or [])
+        exception_record_rows = list(data.get('exceptionRecordRows') or [])
         schedule_record_rows = list(data.get('scheduleRecordRows') or [])
+        schedule_record_rows = cls._append_electronic_order_quality_summary_row(
+            schedule_record_rows,
+            work_order,
+            production_record_rows,
+        )
+        quality_summary = cls._electronic_order_quality_summary(work_order, production_record_rows, schedule_record_rows)
 
         def unique_record_keys(values: list[Any]) -> list[str]:
             keys: list[str] = []
@@ -1979,6 +2179,9 @@ class WorkOrderService:
             return {}
 
         def operation_status(record: dict[str, Any]) -> str:
+            status_label = str(record.get('statusLabel') or '').strip()
+            if status_label:
+                return status_label
             if any(record.get(key) not in (None, '') for key in ['actualQuantity', 'qualifiedQuantity', 'actualEndTime']):
                 return '已完成'
             return '未开始'
@@ -2042,8 +2245,8 @@ class WorkOrderService:
         merge(4, 3, 4, 4, text_value(template_info.get('generatedAt')))
         merge(4, 5, 4, 6, '要求完成', fill=blue_fill, font=bold_font)
         merge(4, 7, 4, 8, text_value(work_order.get('requiredEndTime')))
-        merge(4, 9, 4, 10, '加工基准', fill=blue_fill, font=bold_font)
-        merge(4, 11, 4, 12, text_value(work_order.get('processBenchmark')))
+        merge(4, 9, 4, 10, '整修单号', fill=blue_fill, font=bold_font)
+        merge(4, 11, 4, 12, text_value(work_order.get('repairOrderNo') or '无'))
         merge(4, 13, 4, 14, '优先级', fill=blue_fill, font=bold_font)
         merge(4, 15, 4, 16, text_value(work_order.get('priority')))
         merge(4, 17, 4, 18, '')
@@ -2152,6 +2355,24 @@ class WorkOrderService:
         note_row = handover_section_row + 3
         quality_content_font = Font(name='Microsoft YaHei', size=12)
         checkbox = '☐'
+        checked_box = '☑'
+
+        def quality_box(checked: bool) -> str:
+            return checked_box if checked else checkbox
+
+        final_quality_pass = bool(
+            quality_summary.get('inspected')
+            and cls._number_or_zero(quality_summary.get('qualifiedQuantity')) > 0
+            and cls._number_or_zero(quality_summary.get('unqualifiedQuantity')) == 0
+            and cls._number_or_zero(quality_summary.get('reworkQuantity')) == 0
+            and cls._number_or_zero(quality_summary.get('scrapQuantity')) == 0
+        )
+        final_quality_unqualified = bool(
+            quality_summary.get('inspected') and cls._number_or_zero(quality_summary.get('unqualifiedQuantity')) > 0
+        )
+        final_quality_rework = cls._number_or_zero(quality_summary.get('reworkQuantity')) > 0
+        final_quality_scrap = cls._number_or_zero(quality_summary.get('scrapQuantity')) > 0
+        process_no_exception = not cls._electronic_order_has_process_exception(work_order, exception_record_rows)
 
         for row_index, height in {
             quality_section_row: 20,
@@ -2173,7 +2394,7 @@ class WorkOrderService:
             9,
             quality_first_row,
             15,
-            f'{checkbox} 无异常    {checkbox} 设备异常    {checkbox} 图纸/程序异常    {checkbox} 材料异常    {checkbox} 尺寸异常',
+            f'{quality_box(process_no_exception)} 无异常    {checkbox} 设备异常    {checkbox} 图纸/程序异常    {checkbox} 材料异常    {checkbox} 尺寸异常',
             font=quality_content_font,
             align='left',
         )
@@ -2185,7 +2406,7 @@ class WorkOrderService:
             3,
             quality_second_row,
             6,
-            f'{checkbox} 合格    {checkbox} 不合格    {checkbox} 返工返修    {checkbox} 报废',
+            f'{quality_box(final_quality_pass)} 合格    {quality_box(final_quality_unqualified)} 不合格    {quality_box(final_quality_rework)} 返工返修    {quality_box(final_quality_scrap)} 报废',
             font=quality_content_font,
             align='left',
         )
