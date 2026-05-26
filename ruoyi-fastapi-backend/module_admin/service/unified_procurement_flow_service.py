@@ -62,7 +62,11 @@ class UnifiedProcurementFlowService:
         abnormal_flag: bool,
         abnormal_reason: str | None,
         abnormal_note: str | None,
+        ordered_quantity: float | int | None = None,
+        inbound_quantity: float | int | None = None,
     ) -> dict:
+        normalized_ordered_quantity = float(ordered_quantity or 0)
+        normalized_inbound_quantity = float(inbound_quantity or 0)
         completed_codes = {'upload_import'}
         if approval_status == 'approved' or int(request_status or 0) >= PurchaseStatusRegistry.REQUEST_STATUS_APPROVED:
             completed_codes.add('approval_confirm')
@@ -78,7 +82,7 @@ class UnifiedProcurementFlowService:
             completed_codes.add('shipping_logistics')
         if int(arrival_count or 0) > 0 or int(inbound_count or 0) > 0:
             completed_codes.add('receiving_inspection')
-        if int(inbound_count or 0) > 0:
+        if normalized_ordered_quantity > 0 and normalized_inbound_quantity >= normalized_ordered_quantity:
             completed_codes.add('finish_inbound')
 
         current_stage_code = 'finish_inbound'

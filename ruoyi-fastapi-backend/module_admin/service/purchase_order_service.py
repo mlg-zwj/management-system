@@ -103,6 +103,9 @@ class PurchaseOrderService:
             'deliveryQuantity': delivery_quantity,
             'arrivalConfirmedQuantity': arrival_confirmed_quantity,
             'inboundQuantity': inbound_quantity,
+            'deliveryPlanQuantity': cls._to_float(metrics.get('delivery_plan_quantity')),
+            'deliveryPlanShippedQuantity': cls._to_float(metrics.get('delivery_plan_shipped_quantity')),
+            'deliveryPlanOutsourceQuantity': cls._to_float(metrics.get('delivery_plan_outsource_quantity')),
             'pendingDeliveryQuantity': pending_delivery_quantity,
             'pendingArrivalQuantity': pending_arrival_quantity,
             'pendingInboundQuantity': pending_inbound_quantity,
@@ -1275,9 +1278,11 @@ class PurchaseOrderService:
         commit: bool = True,
     ) -> PurchaseOrderBatchCreateResultModel:
         created_orders: list[PurchaseOrderBatchCreateItemModel] = []
+        affected_request_ids: set[int] = set()
         now = datetime.now()
         try:
             for group in groups:
+                affected_request_ids.update(int(item) for item in group.get('request_ids') or [] if item is not None)
                 resolved_expected_date = expected_date
                 if resolved_expected_date is None and len(group.get('request_expected_dates') or []) == 1:
                     resolved_expected_date = group['request_expected_dates'][0]
@@ -1331,6 +1336,9 @@ class PurchaseOrderService:
                         total_amount=float(group.get('total_amount') or 0),
                     )
                 )
+            for request_id in affected_request_ids:
+                await PurchaseRequestService.sync_status_by_detail_services(db, {request_id})
+                await PurchaseRequestService.refresh_purchase_request_flow_fields(db, request_id)
             if commit:
                 await db.commit()
         except Exception:

@@ -10,6 +10,7 @@ const pageSource = readFileSync(
 assert.match(pageSource, /PURCHASE_GROUP_STATUS/, "purchase decision page should use shared group status constants");
 assert.match(pageSource, /decisionGroupTagType/, "purchase decision page should use shared decision tag helper");
 assert.match(pageSource, /isDecisionConfirmed/, "purchase decision page should use shared decision confirmation helper");
+assert.match(pageSource, /isDecisionFinalized/, "purchase decision page should use shared decision finalized helper");
 assert.match(pageSource, /route\.query\.groupId/, "purchase decision page should read groupId from route query");
 assert.match(pageSource, /openDecisionDrawer\(matched\)/, "purchase decision page should auto-open matched decision group");
 assert.match(pageSource, /router\.replace/, "purchase decision page should clear deep-link query after auto-open");
@@ -23,7 +24,7 @@ assert.match(pageSource, /getPurchaseDecisionDetail\(detail\.value\.groupId,\s*\
 assert.match(pageSource, /preserveDecisionFormSelection/, "purchase decision page should preserve decision inputs while replacing repriced details");
 assert.match(pageSource, /请先补齐供应商/, "purchase decision page should require supplier before confirming");
 assert.match(pageSource, /decisionActionText/, "purchase decision page should use dynamic action text");
-assert.match(pageSource, /isDecisionConfirmed\(row\.groupStatus\) \?/, "confirmed decision rows should be view-only actions");
+assert.match(pageSource, /isDecisionFinalized\(row\.groupStatus\) \?/, "finalized decision rows should be view-only actions");
 assert.match(pageSource, /isSteelPricingGroup/, "purchase decision page should detect steel split groups");
 assert.match(pageSource, /createDecisionFormDefaults/, "purchase decision page should centralize decision form defaults");
 assert.match(pageSource, /supplierId: detail\.supplierId \?\? detail\.candidates\?\.\[0\]\?\.partnerId/, "purchase decision page should default supplier to the first candidate");

@@ -79,3 +79,23 @@ test("arrival confirm detail table uses material fields as imported part fields"
     "arrival confirm detail table should not bind the imported part code column to partNo",
   );
 });
+
+test("arrival confirm detail table does not show source cumulative arrival or inbound columns", () => {
+  const source = readFileSync(
+    resolve("ruoyi-fastapi-frontend/src/views/purchase/arrivalConfirm/index.vue"),
+    "utf8",
+  );
+  const detailTable = source.match(/<el-table :data="form\.confirmDetails"[\s\S]*?<\/el-table>/)?.[0] || "";
+
+  assert.ok(detailTable, "arrival confirm detail table should be present");
+  assert.doesNotMatch(
+    detailTable,
+    /prop="arrivalConfirmedQty"/,
+    "detail table should not display source cumulative arrival quantity",
+  );
+  assert.doesNotMatch(
+    detailTable,
+    /prop="receivedQty"/,
+    "detail table should not display source cumulative inbound quantity",
+  );
+});

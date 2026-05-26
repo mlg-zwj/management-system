@@ -23,6 +23,14 @@ export function listSupplierDeliveryAvailableDetails(query) {
   })
 }
 
+export function listSupplierDeliveryAvailablePlans(query) {
+  return request({
+    url: '/supplier/delivery/available-plans',
+    method: 'get',
+    params: query
+  })
+}
+
 export function addSupplierDelivery(data) {
   return request({
     url: '/supplier/delivery',

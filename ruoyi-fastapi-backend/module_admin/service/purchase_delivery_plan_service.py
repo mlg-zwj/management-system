@@ -1,0 +1,462 @@
+from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from module_admin.dao.purchase_delivery_plan_dao import (
+    OutsourceDeliveryCompanyConfirmDao,
+    OutsourceDeliveryReceiptDao,
+    PurchaseDeliveryPlanDao,
+    PurchaseVirtualStockFlowDao,
+)
+from module_admin.dao.purchase_order_dao import PurchaseOrderDao
+from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
+from module_admin.entity.do.purchase_delivery_plan_do import (
+    OutsourceDeliveryCompanyConfirm,
+    OutsourceDeliveryReceipt,
+    PurchaseDeliveryPlan,
+    PurchaseVirtualStockFlow,
+)
+from module_admin.entity.vo.purchase_delivery_plan_vo import (
+    OutsourceDeliveryCompanyConfirmModel,
+    OutsourceDeliveryReceiptModel,
+    PurchaseDeliveryPlanSplitModel,
+)
+
+
+class PurchaseDeliveryPlanService:
+    """Service for purchase delivery execution split."""
+
+    PENDING_SHIP = 'pending_ship'
+    SUPPLIER_SHIPPED = 'supplier_shipped'
+    COMPANY_RECEIVED = 'company_received'
+    PROCESSOR_RECEIVED = 'processor_received'
+    COMPANY_PENDING_CONFIRM = 'company_pending_confirm'
+    COMPANY_CONFIRMED = 'company_confirmed'
+    VIRTUAL_INBOUND_CREATED = 'virtual_inbound_created'
+    VIRTUAL_OUTBOUND_CREATED = 'virtual_outbound_created'
+    CLOSED = 'closed'
+    CANCELLED = 'cancelled'
+
+    COMPANY_WAREHOUSE = 'company_warehouse'
+    DIRECT_TO_OUTSOURCE = 'direct_to_outsource'
+
+    VIRTUAL_PURCHASE_INBOUND = 'virtual_purchase_inbound'
+    VIRTUAL_OUTSOURCE_OUTBOUND = 'virtual_outsource_outbound'
+
+    _fallback_plan_sequence = 0
+    _fallback_no_sequences: dict[str, int] = {}
+
+    @staticmethod
+    def _to_decimal(value: Decimal | int | float | str | None) -> Decimal:
+        if value is None:
+            return Decimal('0')
+        return Decimal(str(value))
+
+    @classmethod
+    def validate_split_quantities(
+        cls,
+        *,
+        order_quantity: Decimal | int | float | str,
+        existing_active_quantity: Decimal | int | float | str,
+        new_plan_quantities: list[Decimal | int | float | str],
+    ) -> None:
+        order_qty = cls._to_decimal(order_quantity)
+        existing_qty = cls._to_decimal(existing_active_quantity)
+        new_qty = sum((cls._to_decimal(item) for item in new_plan_quantities), Decimal('0'))
+        if new_qty <= 0:
+            raise ValueError('送货计划数量必须大于0')
+        if existing_qty + new_qty > order_qty:
+            raise ValueError('送货计划数量合计不能超过采购订单明细数量')
+
+    @classmethod
+    def calc_company_confirm_amounts(
+        cls,
+        *,
+        quantity: Decimal | int | float | str,
+        purchase_in_price: Decimal | int | float | str,
+        outsource_out_price: Decimal | int | float | str,
+    ) -> dict[str, Decimal]:
+        qty = cls._to_decimal(quantity)
+        purchase_price = cls._to_decimal(purchase_in_price)
+        outsource_price = cls._to_decimal(outsource_out_price)
+        money = Decimal('0.01')
+        purchase_amount = (qty * purchase_price).quantize(money, rounding=ROUND_HALF_UP)
+        outsource_amount = (qty * outsource_price).quantize(money, rounding=ROUND_HALF_UP)
+        return {
+            'purchase_in_amount': purchase_amount,
+            'outsource_out_amount': outsource_amount,
+            'price_diff_amount': outsource_amount - purchase_amount,
+        }
+
+    @classmethod
+    async def _generate_plan_no(cls, db: AsyncSession) -> str:
+        today = datetime.now().strftime('%Y%m%d')
+        prefix = f'PDP{today}'
+        max_no = None
+        if hasattr(db, 'scalar'):
+            max_no = await db.scalar(
+                select(func.max(PurchaseDeliveryPlan.plan_no)).where(PurchaseDeliveryPlan.plan_no.like(f'{prefix}%'))
+            )
+        sequence = 1
+        if max_no and len(max_no) >= len(prefix) + 4:
+            try:
+                sequence = int(max_no[-4:]) + 1
+            except ValueError:
+                sequence = 1
+        elif not max_no:
+            cls._fallback_plan_sequence += 1
+            sequence = cls._fallback_plan_sequence
+        return f'{prefix}{sequence:04d}'
+
+    @classmethod
+    async def _generate_no(cls, db: AsyncSession, model, column_name: str, prefix: str) -> str:
+        today = datetime.now().strftime('%Y%m%d')
+        full_prefix = f'{prefix}{today}'
+        max_no = None
+        if hasattr(db, 'scalar'):
+            column = getattr(model, column_name)
+            max_no = await db.scalar(select(func.max(column)).where(column.like(f'{full_prefix}%')))
+        sequence = 1
+        if max_no and len(max_no) >= len(full_prefix) + 4:
+            try:
+                sequence = int(max_no[-4:]) + 1
+            except ValueError:
+                sequence = 1
+        elif not max_no:
+            cls._fallback_no_sequences[full_prefix] = cls._fallback_no_sequences.get(full_prefix, 0) + 1
+            sequence = cls._fallback_no_sequences[full_prefix]
+        return f'{full_prefix}{sequence:04d}'
+
+    @classmethod
+    async def split_order_detail_services(
+        cls,
+        db: AsyncSession,
+        payload: PurchaseDeliveryPlanSplitModel,
+        operator_id: int | None,
+    ) -> None:
+        order_detail = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(
+            db, int(payload.purchase_order_detail_id)
+        )
+        if not order_detail:
+            raise ValueError('采购订单明细不存在')
+        if order_detail.order_id is None:
+            raise ValueError('采购订单明细缺少订单ID')
+        purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, int(order_detail.order_id))
+        if not purchase_order:
+            raise ValueError('采购订单不存在')
+
+        existing_qty = Decimal('0')
+        if not payload.replace_existing_pending:
+            existing_qty = await PurchaseDeliveryPlanDao.get_active_quantity_by_order_detail_id(
+                db,
+                int(order_detail.id),
+            )
+        cls.validate_split_quantities(
+            order_quantity=order_detail.quantity or 0,
+            existing_active_quantity=existing_qty,
+            new_plan_quantities=[item.planned_quantity for item in payload.plans],
+        )
+
+        for item in payload.plans:
+            plan = PurchaseDeliveryPlan(
+                plan_no=await cls._generate_plan_no(db),
+                purchase_order_id=int(order_detail.order_id),
+                purchase_order_no=order_detail.order_no or purchase_order.get('order_no'),
+                purchase_order_detail_id=int(order_detail.id),
+                supplier_id=purchase_order.get('partner_id'),
+                supplier_name=purchase_order.get('partner_name'),
+                material_id=order_detail.material_id,
+                material_no=order_detail.material_no,
+                material_name=order_detail.material_name,
+                specification=order_detail.specification,
+                unit=order_detail.unit,
+                mold_id=order_detail.mold_id,
+                mold_no=order_detail.mold_no,
+                part_id=order_detail.part_id,
+                part_no=getattr(order_detail, 'part_no', None),
+                part_name=order_detail.part_name,
+                planned_quantity=item.planned_quantity,
+                receive_mode=item.receive_mode,
+                receive_site_id=item.receive_site_id,
+                receive_site_name=item.receive_site_name,
+                receive_site_type=item.receive_site_type,
+                receiver_partner_id=item.receiver_partner_id,
+                receiver_partner_name=item.receiver_partner_name,
+                address_snapshot=item.address_snapshot,
+                contact_snapshot=item.contact_snapshot,
+                phone_snapshot=item.phone_snapshot,
+                status=cls.PENDING_SHIP,
+                remark=item.remark,
+                created_by=operator_id,
+                created_at=datetime.now(),
+                is_deleted=0,
+            )
+            await PurchaseDeliveryPlanDao.add_plan(db, plan)
+        await db.commit()
+
+    @classmethod
+    async def get_plan_list_services(cls, db: AsyncSession, query_object, is_page: bool = False):
+        return await PurchaseDeliveryPlanDao.get_list(db, query_object, is_page)
+
+    @classmethod
+    async def get_supplier_available_plan_list_services(cls, db: AsyncSession, partner_id: int, query) -> list[dict]:
+        result = await db.execute(
+            select(PurchaseDeliveryPlan).where(
+                PurchaseDeliveryPlan.supplier_id == partner_id,
+                PurchaseDeliveryPlan.status == cls.PENDING_SHIP,
+                PurchaseDeliveryPlan.is_deleted != 1,
+            )
+        )
+        rows = result.scalars().all()
+        return [
+            {
+                'id': row.id,
+                'planNo': row.plan_no,
+                'purchaseOrderId': row.purchase_order_id,
+                'purchaseOrderNo': row.purchase_order_no,
+                'purchaseOrderDetailId': row.purchase_order_detail_id,
+                'materialNo': row.material_no,
+                'materialName': row.material_name,
+                'plannedQuantity': float(row.planned_quantity or 0),
+                'receiveMode': row.receive_mode,
+                'receiveSiteName': row.receive_site_name,
+                'receiverPartnerName': row.receiver_partner_name,
+                'addressSnapshot': row.address_snapshot,
+                'status': row.status,
+            }
+            for row in rows
+        ]
+
+    @classmethod
+    async def processor_receipt_services(
+        cls,
+        db: AsyncSession,
+        payload: OutsourceDeliveryReceiptModel,
+        operator_id: int | None,
+        operator_name: str | None,
+    ) -> None:
+        plan = await PurchaseDeliveryPlanDao.get_by_id(db, int(payload.delivery_plan_id))
+        if not plan:
+            raise ValueError('送货计划不存在')
+        if plan.receive_mode != cls.DIRECT_TO_OUTSOURCE:
+            raise ValueError('只有直送委外计划允许委外商确认收货')
+        if plan.status != cls.SUPPLIER_SHIPPED:
+            raise ValueError('只有供应商已发货的送货计划允许收货')
+
+        received_qty = cls._to_decimal(payload.received_quantity)
+        shipped_qty = cls._to_decimal(plan.shipped_quantity)
+        if received_qty <= 0:
+            raise ValueError('收货数量必须大于0')
+        if received_qty > shipped_qty:
+            raise ValueError('收货数量不能超过发货数量')
+
+        receipt = OutsourceDeliveryReceipt(
+            receipt_no=await cls._generate_no(db, OutsourceDeliveryReceipt, 'receipt_no', 'ODR'),
+            delivery_plan_id=plan.id,
+            purchase_order_id=plan.purchase_order_id,
+            purchase_order_detail_id=plan.purchase_order_detail_id,
+            supplier_id=plan.supplier_id,
+            supplier_name=plan.supplier_name,
+            processor_id=plan.receiver_partner_id,
+            processor_name=plan.receiver_partner_name,
+            received_quantity=received_qty,
+            qualified_quantity=payload.qualified_quantity if payload.qualified_quantity is not None else received_qty,
+            exception_quantity=payload.exception_quantity or Decimal('0'),
+            receipt_status=cls.PROCESSOR_RECEIVED,
+            receipt_voucher=payload.receipt_voucher,
+            exception_remark=payload.exception_remark,
+            received_by=operator_id,
+            received_by_name=operator_name,
+            received_time=datetime.now(),
+            remark=payload.remark,
+        )
+        await OutsourceDeliveryReceiptDao.add(db, receipt)
+        await PurchaseDeliveryPlanDao.edit_plan(
+            db,
+            {
+                'id': plan.id,
+                'received_quantity': received_qty,
+                'status': cls.COMPANY_PENDING_CONFIRM,
+                'updated_by': operator_id,
+                'updated_at': datetime.now(),
+            },
+        )
+        await db.commit()
+
+    @classmethod
+    async def supplier_ship_plan_services(
+        cls,
+        db: AsyncSession,
+        *,
+        plan_id: int,
+        supplier_id: int,
+        shipped_quantity: Decimal,
+        operator_id: int | None,
+        logistics_no: str | None = None,
+        remark: str | None = None,
+    ) -> None:
+        plan = await PurchaseDeliveryPlanDao.get_by_id(db, int(plan_id))
+        if not plan:
+            raise ValueError('送货计划不存在')
+        if int(plan.supplier_id or 0) != int(supplier_id):
+            raise ValueError('供应商无权操作该送货计划')
+        if plan.status != cls.PENDING_SHIP:
+            raise ValueError('只有待发货送货计划允许供应商发货')
+        ship_qty = cls._to_decimal(shipped_quantity)
+        if ship_qty <= 0:
+            raise ValueError('发货数量必须大于0')
+        if ship_qty > cls._to_decimal(plan.planned_quantity):
+            raise ValueError('发货数量不能超过计划数量')
+        await PurchaseDeliveryPlanDao.edit_plan(
+            db,
+            {
+                'id': plan.id,
+                'shipped_quantity': ship_qty,
+                'status': cls.SUPPLIER_SHIPPED,
+                'remark': remark or getattr(plan, 'remark', None),
+                'updated_by': operator_id,
+                'updated_at': datetime.now(),
+            },
+        )
+        await db.commit()
+
+    @classmethod
+    async def company_confirm_services(
+        cls,
+        db: AsyncSession,
+        payload: OutsourceDeliveryCompanyConfirmModel,
+        operator_id: int | None,
+        operator_name: str | None,
+    ) -> None:
+        plan = await PurchaseDeliveryPlanDao.get_by_id(db, int(payload.delivery_plan_id))
+        if not plan:
+            raise ValueError('送货计划不存在')
+        receipt = await OutsourceDeliveryReceiptDao.get_by_id(db, int(payload.receipt_id))
+        if not receipt:
+            raise ValueError('委外收货记录不存在')
+        if int(receipt.delivery_plan_id) != int(plan.id):
+            raise ValueError('委外收货记录与送货计划不匹配')
+        if plan.status != cls.COMPANY_PENDING_CONFIRM:
+            raise ValueError('只有待本公司复核的送货计划允许确认')
+
+        confirmed_qty = cls._to_decimal(payload.confirmed_quantity)
+        if confirmed_qty <= 0:
+            raise ValueError('本公司确认数量必须大于0')
+        if confirmed_qty > cls._to_decimal(receipt.received_quantity):
+            raise ValueError('本公司确认数量不能超过委外商实收数量')
+
+        amounts = cls.calc_company_confirm_amounts(
+            quantity=confirmed_qty,
+            purchase_in_price=payload.purchase_in_price,
+            outsource_out_price=payload.outsource_out_price,
+        )
+        confirm = OutsourceDeliveryCompanyConfirm(
+            confirm_no=await cls._generate_no(db, OutsourceDeliveryCompanyConfirm, 'confirm_no', 'ODC'),
+            delivery_plan_id=plan.id,
+            receipt_id=receipt.id,
+            confirmed_quantity=confirmed_qty,
+            qualified_quantity=payload.qualified_quantity or confirmed_qty,
+            purchase_in_price=payload.purchase_in_price,
+            purchase_in_amount=amounts['purchase_in_amount'],
+            outsource_out_price=payload.outsource_out_price,
+            outsource_out_amount=amounts['outsource_out_amount'],
+            price_diff_amount=amounts['price_diff_amount'],
+            price_diff_reason=payload.price_diff_reason,
+            confirm_status=cls.COMPANY_CONFIRMED,
+            confirmed_by=operator_id,
+            confirmed_by_name=operator_name,
+            confirmed_time=datetime.now(),
+            remark=payload.remark,
+        )
+        await OutsourceDeliveryCompanyConfirmDao.add(db, confirm)
+
+        if payload.create_virtual_flows:
+            inbound_flow = await cls._create_virtual_flow(
+                db,
+                plan=plan,
+                receipt_id=receipt.id,
+                company_confirm_id=confirm.id,
+                flow_type=cls.VIRTUAL_PURCHASE_INBOUND,
+                quantity=confirmed_qty,
+                unit_price=payload.purchase_in_price,
+                amount=amounts['purchase_in_amount'],
+                source_flow_id=None,
+                operator_id=operator_id,
+                operator_name=operator_name,
+            )
+            outbound_flow = await cls._create_virtual_flow(
+                db,
+                plan=plan,
+                receipt_id=receipt.id,
+                company_confirm_id=confirm.id,
+                flow_type=cls.VIRTUAL_OUTSOURCE_OUTBOUND,
+                quantity=confirmed_qty,
+                unit_price=payload.outsource_out_price,
+                amount=amounts['outsource_out_amount'],
+                source_flow_id=inbound_flow.id,
+                operator_id=operator_id,
+                operator_name=operator_name,
+            )
+            confirm.virtual_inbound_flow_id = inbound_flow.id
+            confirm.virtual_outbound_flow_id = outbound_flow.id
+            next_status = cls.VIRTUAL_OUTBOUND_CREATED
+        else:
+            next_status = cls.COMPANY_CONFIRMED
+
+        await PurchaseDeliveryPlanDao.edit_plan(
+            db,
+            {
+                'id': plan.id,
+                'confirmed_quantity': confirmed_qty,
+                'status': next_status,
+                'updated_by': operator_id,
+                'updated_at': datetime.now(),
+            },
+        )
+        await db.commit()
+
+    @classmethod
+    async def _create_virtual_flow(
+        cls,
+        db: AsyncSession,
+        *,
+        plan,
+        receipt_id: int,
+        company_confirm_id: int,
+        flow_type: str,
+        quantity: Decimal,
+        unit_price: Decimal,
+        amount: Decimal,
+        source_flow_id: int | None,
+        operator_id: int | None,
+        operator_name: str | None,
+    ):
+        flow = PurchaseVirtualStockFlow(
+            flow_no=await cls._generate_no(db, PurchaseVirtualStockFlow, 'flow_no', 'VSF'),
+            flow_type=flow_type,
+            delivery_plan_id=plan.id,
+            receipt_id=receipt_id,
+            company_confirm_id=company_confirm_id,
+            purchase_order_id=plan.purchase_order_id,
+            purchase_order_detail_id=plan.purchase_order_detail_id,
+            supplier_id=plan.supplier_id,
+            supplier_name=plan.supplier_name,
+            processor_id=plan.receiver_partner_id,
+            processor_name=plan.receiver_partner_name,
+            material_id=plan.material_id,
+            material_no=plan.material_no,
+            material_name=plan.material_name,
+            specification=plan.specification,
+            unit=plan.unit,
+            quantity=quantity,
+            unit_price=unit_price,
+            amount=amount,
+            source_flow_id=source_flow_id,
+            status='created',
+            created_by=operator_id,
+            created_by_name=operator_name,
+            created_at=datetime.now(),
+        )
+        return await PurchaseVirtualStockFlowDao.add(db, flow)

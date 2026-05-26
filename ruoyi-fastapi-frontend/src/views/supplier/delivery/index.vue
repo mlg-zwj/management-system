@@ -132,6 +132,17 @@
               </div>
             </el-form-item>
           </el-col>
+          <el-col :span="24">
+            <el-form-item label="送货计划">
+              <el-table :data="availablePlanList" border max-height="220">
+                <el-table-column label="计划号" prop="planNo" min-width="150" show-overflow-tooltip />
+                <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
+                <el-table-column label="收货方式" prop="receiveMode" width="130" />
+                <el-table-column label="收货点/委外商" prop="receiverPartnerName" min-width="170" show-overflow-tooltip />
+                <el-table-column label="地址" prop="addressSnapshot" min-width="220" show-overflow-tooltip />
+              </el-table>
+            </el-form-item>
+          </el-col>
         </el-row>
         <el-table :data="detailList" border max-height="480">
           <el-table-column label="模具号" prop="moldNo" width="140" show-overflow-tooltip />
@@ -174,6 +185,7 @@ import {
   getSupplierDelivery,
   listSupplierDelivery,
   listSupplierDeliveryAvailableDetails,
+  listSupplierDeliveryAvailablePlans,
 } from "@/api/supplier/delivery";
 
 const { proxy } = getCurrentInstance();
@@ -184,6 +196,7 @@ const detailOpen = ref(false);
 const total = ref(0);
 const deliveryList = ref([]);
 const detailList = ref([]);
+const availablePlanList = ref([]);
 const detailForm = ref({});
 const historyDetailList = ref([]);
 const historyExceptionList = ref([]);
@@ -250,6 +263,12 @@ async function resetAvailableDetails() {
   await loadAvailableDetails();
 }
 
+function loadAvailablePlanList() {
+  return listSupplierDeliveryAvailablePlans({ pageNum: 1, pageSize: 200 }).then(response => {
+    availablePlanList.value = response.rows || [];
+  });
+}
+
 async function openDetail(row) {
   const response = await getSupplierDelivery(row.id);
   detailForm.value = response.data || {};
@@ -262,6 +281,8 @@ async function handleAdd() {
   form.value = { logisticsNo: undefined, expectedArrivalTime: undefined };
   availableQuery.value = { q: undefined, limit: 500 };
   detailList.value = [];
+  availablePlanList.value = [];
+  await loadAvailablePlanList();
   await loadAvailableDetails();
   open.value = true;
 }

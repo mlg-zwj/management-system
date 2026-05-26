@@ -20,6 +20,7 @@ from module_admin.entity.vo.purchase_arrival_confirm_vo import (
 )
 from module_admin.entity.vo.purchase_supplier_delivery_vo import PurchaseSupplierDeliveryExceptionModel
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
+from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 from utils.page_util import PageUtil
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
@@ -389,6 +390,20 @@ class PurchaseArrivalConfirmService:
                 'updated_at': now,
             },
         )
+        if getattr(delivery, 'purchase_order_id', None) is not None:
+            from module_admin.entity.do.purchase_order_do import PurchaseOrder
+
+            order_row = (
+                await db.execute(
+                    select(PurchaseOrder.request_id.label('request_id')).where(
+                        PurchaseOrder.id == int(delivery.purchase_order_id)
+                    )
+                )
+            ).mappings().first()
+            request_id = order_row.get('request_id') if order_row else None
+            if request_id is not None:
+                await PurchaseRequestService.sync_status_by_detail_services(db, {int(request_id)})
+                await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
         await db.commit()
         return PurchaseArrivalConfirmSubmitResultModel(
             delivery_id=int(delivery_id),

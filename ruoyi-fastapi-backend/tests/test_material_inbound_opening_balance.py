@@ -87,13 +87,25 @@ class _ScalarRowsResult:
         return types.SimpleNamespace(all=lambda: self._rows)
 
 
+class _MappingFirstResult:
+    def __init__(self, row):
+        self._row = row
+
+    def mappings(self):
+        return types.SimpleNamespace(first=lambda: self._row)
+
+
 class _FakeDb:
-    def __init__(self, execute_results):
+    def __init__(self, execute_results, scalar_results=None):
         self._execute_results = list(execute_results)
+        self._scalar_results = list(scalar_results or [])
         self.added = []
 
     async def execute(self, *_args, **_kwargs):
         return self._execute_results.pop(0)
+
+    async def scalar(self, *_args, **_kwargs):
+        return self._scalar_results.pop(0)
 
     def add(self, value):
         self.added.append(value)
@@ -276,6 +288,65 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             await MaterialInboundService.sync_inbound_detail_assignment_states(fake_db, [101])
+
+    async def test_validate_detail_quantities_rejects_duplicate_supplier_delivery_detail_inbound(self):
+        fake_db = _FakeDb(
+            [
+                _ScalarResult(2),
+                _MappingFirstResult(
+                    {
+                        "delivery_qty": Decimal("2"),
+                        "arrival_confirmed_qty": Decimal("2"),
+                        "return_qty": Decimal("0"),
+                        "received_qty": Decimal("2"),
+                        "material_name": "下垫板",
+                        "material_no": "LB-01",
+                    }
+                ),
+            ],
+            scalar_results=[0],
+        )
+        inbound = MaterialInboundModel(
+            id=None,
+            detail_list=[
+                MaterialInboundDetailModel(
+                    order_detail_id=418,
+                    supplier_delivery_detail_id=186,
+                    inbound_quantity=2,
+                )
+            ],
+        )
+        order_detail = types.SimpleNamespace(
+            id=418,
+            order_id=59,
+            order_no="PO202605250001",
+            quantity=4,
+            bom_id=None,
+            material_id=None,
+            material_no="LB-01",
+            material_name="下垫板",
+            specification="50L*150W*80T",
+            unit="件",
+            mold_id=None,
+            mold_no="M260013-P3",
+            part_id=None,
+            part_name=None,
+            unit_price=0,
+            request_detail_id=None,
+        )
+
+        with (
+            patch(
+                "module_admin.service.material_inbound_service.PurchaseOrderDetailDao.get_purchase_order_detail_by_id",
+                AsyncMock(return_value=order_detail),
+            ),
+            patch(
+                "module_admin.service.material_inbound_service.MaterialInboundService._fill_requirement_snapshot",
+                AsyncMock(),
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "发货单剩余可入库数量0"):
+                await MaterialInboundService._validate_detail_quantities(fake_db, inbound)
 
 
 if __name__ == "__main__":

@@ -94,6 +94,24 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
 
         self.assertEqual(result['currentStageCode'], 'follow_up')
 
+    def test_build_order_execution_fields_uses_delivery_plan_metrics_when_present(self):
+        row = {'status': 2, 'supplier_confirm_status': 1, 'receive_mode': 'company_warehouse'}
+        metrics = {
+            'ordered_quantity': 10,
+            'delivery_quantity': 0,
+            'arrival_confirmed_quantity': 0,
+            'inbound_quantity': 0,
+            'delivery_plan_quantity': 10,
+            'delivery_plan_shipped_quantity': 3,
+            'delivery_plan_outsource_quantity': 7,
+        }
+
+        result = PurchaseOrderService._build_order_execution_fields(row, metrics)
+
+        self.assertEqual(result['deliveryPlanQuantity'], 10)
+        self.assertEqual(result['deliveryPlanShippedQuantity'], 3)
+        self.assertEqual(result['deliveryPlanOutsourceQuantity'], 7)
+
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_create_purchase_orders_from_workbench_groups_can_defer_commit_to_outer_transaction(self):
@@ -123,6 +141,12 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
         with patch(
             'module_admin.service.purchase_order_service.PurchaseOrderService._create_purchase_order_core',
             AsyncMock(return_value=SimpleNamespace(id=500, order_no='PO-500')),
+        ), patch(
+            'module_admin.service.purchase_order_service.PurchaseRequestService.sync_status_by_detail_services',
+            AsyncMock(),
+        ), patch(
+            'module_admin.service.purchase_order_service.PurchaseRequestService.refresh_purchase_request_flow_fields',
+            AsyncMock(),
         ):
             result = await PurchaseOrderService.create_purchase_orders_from_workbench_groups_services(
                 db,

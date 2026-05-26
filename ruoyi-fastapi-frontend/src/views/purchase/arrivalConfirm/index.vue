@@ -131,10 +131,8 @@
             <el-table-column prop="materialNo" label="零件编号" min-width="120" show-overflow-tooltip />
             <el-table-column prop="materialName" label="零件名称" min-width="160" show-overflow-tooltip />
             <el-table-column prop="deliveryQty" label="发货数量" width="100" />
-            <el-table-column prop="arrivalConfirmedQty" label="累计到货" width="100" />
             <el-table-column prop="arrivalExceptionQty" label="累计异常" width="100" />
             <el-table-column prop="pendingArrivalQty" label="待确认" width="100" />
-            <el-table-column prop="receivedQty" label="已入库" width="100" />
             <el-table-column prop="returnQty" label="已退回" width="100" />
             <el-table-column prop="pendingInboundQty" label="待入库" width="100" />
             <el-table-column label="本次到货" width="120">
