@@ -342,7 +342,7 @@
                     <td>{{ travelerScrapReworkText(travelerOperationRecord(row)) }}</td>
                     <td>{{ formatDisplayValue(travelerOperationRecord(row).inspectorName) }}</td>
                     <td :class="travelerOperationStatusClass(row)">{{ travelerOperationStatus(row) }}</td>
-                    <td colspan="2">{{ formatDisplayValue(travelerOperationRecord(row).scheduleRemark) }}</td>
+                    <td colspan="2">{{ travelerOperationRemark(row) }}</td>
                     <td colspan="2"></td>
                   </tr>
                   <tr class="traveler-section-row"><td colspan="23">三、质量确认 / 异常处理</td></tr>
@@ -352,7 +352,7 @@
                     <td colspan="2" class="traveler-label">过程异常</td>
                     <td colspan="8" class="traveler-left"><span :class="travelerCheckBoxClass(travelerProcessNoExceptionChecked())"></span>无异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>设备异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>图纸/程序异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>材料异常&nbsp;&nbsp;&nbsp;&nbsp;<span class="traveler-check-box"></span>尺寸异常</td>
                     <td colspan="2" class="traveler-label">说明</td>
-                    <td colspan="4"></td>
+                    <td colspan="4">{{ travelerQualityRemarkText() }}</td>
                   </tr>
                   <tr class="traveler-quality-row">
                     <td colspan="2" class="traveler-label">最终检验</td>
@@ -1390,7 +1390,7 @@ function travelerOperationRecordKeys(row = {}) {
     row.operationDisplayName,
     ...baseKeys.flatMap((baseKey) => faceKeys.map((faceKey) => `${baseKey}-${faceKey}`))
   ]
-  const fallbackKeys = faceKeys.length ? [] : [row.operationNo, row.operationName, row.index]
+  const fallbackKeys = faceKeys.length || isTravelerQualityRecord(row) ? [] : [row.operationNo, row.operationName, row.index]
   return uniqueTravelerKeys([...strictKeys, ...fallbackKeys])
 }
 
@@ -1462,6 +1462,20 @@ function travelerScrapReworkText(record = {}) {
   return parts.join(' / ') || '--'
 }
 
+function travelerOperationRemark(row = {}) {
+  if (isTravelerQualityRecord(row)) {
+    return ''
+  }
+  const remark = travelerOperationRecord(row).scheduleRemark
+  return isTravelerQualityDispositionRemark(remark) ? '' : formatDisplayValue(remark)
+}
+
+function isTravelerQualityDispositionRemark(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return false
+  return ['质检失败', '质量异常', '异常ID=', '返修测试', '报废测试', '报废补做'].some((keyword) => text.includes(keyword))
+}
+
 function isTravelerQualityRecord(row = {}) {
   const sourceType = String(row.sourceType || row.source_type || '').trim().toLowerCase()
   const reportType = String(row.reportType || row.report_type || row.latestReportType || row.latest_report_type || '').trim().toLowerCase()
@@ -1484,6 +1498,32 @@ function travelerQualitySummary() {
   const scrapQuantity = sumField('scrapQuantity')
   const inspected = Boolean(quantityRows.length || qualifiedQuantity > 0 || unqualifiedQuantity > 0 || reworkQuantity > 0 || scrapQuantity > 0 || Number(workOrder.status) === 3)
   return { inspected, qualifiedQuantity, unqualifiedQuantity, reworkQuantity, scrapQuantity }
+}
+
+function travelerQualityRemarkText() {
+  const form = electronicOrderForm.value || {}
+  const textOf = (value) => String(value ?? '').trim()
+  const normalize = (value) => textOf(value).replace(/\s+/g, ' ')
+  const pickRemark = (row = {}) => firstTravelerValue(
+    row.scheduleRemark,
+    row.schedule_remark,
+    row.qualityRemark,
+    row.quality_remark,
+    row.qualityReason,
+    row.quality_reason,
+    row.remark,
+    row.qualityDispositionText,
+    row.quality_disposition_text
+  )
+  const qualityRows = [
+    ...(Array.isArray(form.productionRecordRows) ? form.productionRecordRows : []),
+    ...(Array.isArray(form.scheduleRecordRows) ? form.scheduleRecordRows : [])
+  ].filter(isTravelerQualityRecord)
+  const qualityRemark = qualityRows.map(pickRemark).map(normalize).find((item) => item && item !== '--')
+  if (qualityRemark) {
+    return qualityRemark
+  }
+  return ''
 }
 
 function travelerFinalQualityChecked(type) {
