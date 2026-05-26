@@ -79,69 +79,100 @@
     <el-table
       class="material-table"
       v-loading="loading"
-      :data="pagedRows"
+      :data="materialTreeFlatRows"
+      row-key="treeKey"
+      :row-class-name="materialTreeRowClassName"
       @selection-change="handleSelectionChange"
     >
       <el-table-column type="selection" width="42" align="center" :selectable="selectableRow" />
-      <el-table-column key="material-no-column" label="物料编号" align="center" prop="materialNo" min-width="120" show-overflow-tooltip />
-      <el-table-column key="material-mold-column" label="模具编号" align="center" min-width="104" show-overflow-tooltip>
+      <el-table-column key="material-mold-column" label="模具编号" align="center" min-width="165" show-overflow-tooltip>
         <template #default="scope">
-          <span>{{ scope.row.moldName || scope.row.moldNo || "-" }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column key="material-part-code-column" label="零件编号" align="center" min-width="118" show-overflow-tooltip>
-        <template #default="scope">
-          <div class="material-manage-table__part-cell">
-            <span>{{ scope.row.boardPartCode || "-" }}</span>
-            <span v-if="isSharedFollowerRow(scope.row)" class="material-manage-table__shared-hint">
-              共料于 {{ getSharedBoardPartCode(scope.row) || "-" }}
-            </span>
-            <span v-else-if="isSharedMasterRow(scope.row)" class="material-manage-table__master-hint">
-              主板
-            </span>
+          <div class="material-tree-table__mold-cell">
+            <el-button
+              v-if="scope.row.treeType === 'mold' && materialTreeHasChildren(scope.row)"
+              link
+              class="material-tree-table__toggle"
+              @click.stop="toggleMaterialTreeRow(scope.row)"
+            >
+              <el-icon>
+                <ArrowDown v-if="materialTreeIsExpanded(scope.row)" />
+                <ArrowRight v-else />
+              </el-icon>
+            </el-button>
+            <span class="material-tree-table__mold-no">{{ materialTreeMoldDisplay(scope.row) }}</span>
+            <span v-if="scope.row.countText" class="material-tree-table__count">{{ scope.row.countText }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column key="material-part-name-column" label="零件名称" align="center" min-width="120" show-overflow-tooltip>
+      <el-table-column key="material-no-column" label="物料编号" align="center" min-width="105" show-overflow-tooltip>
         <template #default="scope">
-          <div class="material-manage-table__part-cell">
-            <span>{{ scope.row.boardPartName || "-" }}</span>
-            <span v-if="isSharedFollowerRow(scope.row)" class="material-manage-table__shared-hint">
-              使用共料板
-            </span>
-            <span v-else-if="isSharedMasterRow(scope.row)" class="material-manage-table__master-hint">
-              共料主板
-            </span>
+          <span>{{ materialTreeMaterialNoDisplay(scope.row) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column key="material-part-code-column" label="零件编号" align="center" min-width="105" show-overflow-tooltip>
+        <template #default="scope">
+          <div :class="['material-tree-table__part-cell', `is-${scope.row.treeType || scope.row.rowType}`]">
+            <el-button
+              v-if="scope.row.treeType === 'shared-master' && materialTreeHasChildren(scope.row)"
+              link
+              class="material-tree-table__toggle"
+              @click.stop="toggleMaterialTreeRow(scope.row)"
+            >
+              <el-icon>
+                <ArrowDown v-if="materialTreeIsExpanded(scope.row)" />
+                <ArrowRight v-else />
+              </el-icon>
+            </el-button>
+            <span v-else class="material-tree-table__toggle-spacer"></span>
+            <span>{{ materialTreePartCodeDisplay(scope.row) }}</span>
+            <span class="material-tree-table__toggle-spacer"></span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column key="material-category-column" label="物料种类" align="center" prop="materialCategoryLabel" width="96" />
+      <el-table-column key="material-part-name-column" label="零件名称" align="center" min-width="150" show-overflow-tooltip>
+        <template #default="scope">
+          <span>{{ materialTreePartNameDisplay(scope.row) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column key="material-category-column" label="物料种类" align="center" width="88">
+        <template #default="scope">
+          <span>{{ materialTreeBusinessDisplay(scope.row, "materialCategoryLabel") }}</span>
+        </template>
+      </el-table-column>
       <el-table-column key="material-demand-type-column" label="需求类型" align="center" width="96">
         <template #default="scope">
-          <span :class="['demand-type-badge', demandTypeBadgeClass(scope.row)]">
-            {{ demandTypeBadgeLabel(scope.row) }}
+          <span v-if="materialTreeDemandTypeLabel(scope.row)" :class="['demand-type-badge', materialTreeDemandTypeClass(scope.row)]">
+            {{ materialTreeDemandTypeLabel(scope.row) }}
           </span>
         </template>
       </el-table-column>
-      <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="96" />
+      <el-table-column label="归属方式" align="center" width="96">
+        <template #default="scope">
+          <span>{{ materialTreeBusinessDisplay(scope.row, "ownershipModeLabel") }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="材质" align="center" min-width="112" show-overflow-tooltip>
         <template #default="scope">
           <div class="material-manage-table__material-cell">
-            <span class="material-manage-table__material-name">{{ scope.row.materialName || scope.row.materialNo || "-" }}</span>
+            <span class="material-manage-table__material-name">{{ materialTreeMaterialDisplay(scope.row) }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="规格/尺寸" align="center" min-width="140" show-overflow-tooltip>
+      <el-table-column label="规格/尺寸" align="center" min-width="190" show-overflow-tooltip>
         <template #default="scope">
-          <span>{{ isSharedFollowerRow(scope.row) ? "-" : scope.row.specificationDisplay }}</span>
+          <span>{{ materialTreeBusinessDisplay(scope.row, "specificationDisplay") }}</span>
         </template>
       </el-table-column>
       <el-table-column label="库存数量" align="center" width="90">
         <template #default="scope">
-          <span>{{ isSharedFollowerRow(scope.row) ? "-" : (scope.row.stockQuantity ?? 0) }}</span>
+          <span>{{ materialTreeStockDisplay(scope.row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="单位" align="center" prop="unit" width="60" />
+      <el-table-column label="单位" align="center" width="60">
+        <template #default="scope">
+          <span>{{ materialTreeBusinessDisplay(scope.row, "unit") }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" align="center" width="90">
         <template #default="scope">
           <el-tag v-if="scope.row.rowType === 'material'" :type="scope.row.status === 'disabled' ? 'info' : 'success'" effect="light">
@@ -152,10 +183,10 @@
       </el-table-column>
       <el-table-column label="创建时间" align="center" prop="createdAt" width="150">
         <template #default="scope">
-          {{ formatDateTime(scope.row.createdAt) }}
+          {{ materialTreeDateDisplay(scope.row) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width material-table__action-column" width="180">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width material-table__action-column" width="110">
         <template #default="scope">
           <template v-if="scope.row.rowType === 'material'">
             <el-tooltip content="修改" placement="top">
@@ -165,7 +196,7 @@
               <el-button link type="danger" icon="Delete" @click.stop="handleDelete(scope.row)" v-hasPermi="['system:material:remove']" />
             </el-tooltip>
           </template>
-          <template v-else>
+          <template v-else-if="scope.row.rowType === 'requirement'">
             <el-tooltip content="修改" placement="top">
               <el-button link type="primary" icon="Edit" @click.stop="handleRequirementUpdate(scope.row)" v-hasPermi="['system:material:edit']" />
             </el-tooltip>
@@ -176,13 +207,6 @@
         </template>
       </el-table-column>
     </el-table>
-
-    <pagination
-      v-show="filteredRows.length > 0"
-      :total="filteredRows.length"
-      v-model:page="queryParams.pageNum"
-      v-model:limit="queryParams.pageSize"
-    />
 
     <el-dialog :title="title" v-model="open" width="900px" append-to-body>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
@@ -683,6 +707,7 @@
 <script setup name="Material">
 import { computed, onActivated, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { ArrowDown, ArrowRight } from "@element-plus/icons-vue";
 import {
   addMaterial,
   addMaterialSupplier,
@@ -1260,11 +1285,261 @@ const filteredRows = computed(() =>
   })
 );
 
-const pagedRows = computed(() => {
-  const start = (queryParams.value.pageNum - 1) * queryParams.value.pageSize;
-  const end = start + queryParams.value.pageSize;
-  return filteredRows.value.slice(start, end);
-});
+const expandedMaterialMoldKeys = ref([]);
+const expandedMaterialBoardKeys = ref([]);
+const materialTreeRows = computed(() => buildMaterialTreeRows(filteredRows.value));
+const materialTreeFlatRows = computed(() => buildMaterialTreeFlatRows(materialTreeRows.value));
+
+function materialTreeMoldKey(row = {}) {
+  return String(row.moldId ?? row.moldNo ?? row.moldName ?? "unknown");
+}
+
+function materialTreeBoardKey(row = {}) {
+  return [
+    materialTreeMoldKey(row),
+    getSharedBoardPartCode(row),
+    row.sharedGroupCode || "",
+  ].join("|");
+}
+
+function createMaterialMoldNode(row = {}) {
+  const moldKey = materialTreeMoldKey(row);
+  return {
+    treeKey: `mold:${moldKey}`,
+    treeType: "mold",
+    rowType: "mold",
+    moldId: row.moldId,
+    moldNo: row.moldNo,
+    moldName: row.moldName,
+    children: [],
+    countText: "",
+  };
+}
+
+function createMaterialBusinessNode(row = {}) {
+  const demandType = resolveDemandTypeValue(row);
+  return {
+    ...row,
+    treeKey: `row:${row.rowType}:${row.id ?? row.materialNo ?? row.boardPartCode}`,
+    treeType: demandType === "shared_master" ? "shared-master" : demandType,
+    children: [],
+    countText: "",
+  };
+}
+
+function createMaterialFollowerNode(row = {}, parentNode = {}) {
+  return {
+    ...row,
+    treeKey: `follower:${row.rowType}:${row.id ?? row.boardPartCode}:${parentNode.treeKey}`,
+    treeType: "shared-follower",
+    rowType: "shared_follower",
+    materialNo: "",
+    stockQuantity: undefined,
+    status: undefined,
+    statusLabel: "",
+    createdAt: undefined,
+    children: [],
+  };
+}
+
+function buildMaterialTreeRows(sourceRows = []) {
+  const moldMap = new Map();
+  const boardMap = new Map();
+  const pendingFollowers = [];
+
+  const getMoldNode = (row) => {
+    const key = materialTreeMoldKey(row);
+    if (!moldMap.has(key)) {
+      moldMap.set(key, createMaterialMoldNode(row));
+    }
+    return moldMap.get(key);
+  };
+
+  sourceRows.forEach((row) => {
+    if (isSharedFollowerRow(row)) {
+      pendingFollowers.push(row);
+      return;
+    }
+    const moldNode = getMoldNode(row);
+    const businessNode = createMaterialBusinessNode(row);
+    moldNode.children.push(businessNode);
+    if (businessNode.treeType === "shared-master") {
+      boardMap.set(materialTreeBoardKey(row), businessNode);
+    }
+  });
+
+  pendingFollowers.forEach((row) => {
+    const key = materialTreeBoardKey(row);
+    let boardNode = boardMap.get(key);
+    if (!boardNode) {
+      const moldNode = getMoldNode(row);
+      boardNode = createMaterialBusinessNode({
+        ...row,
+        boardPartCode: getSharedBoardPartCode(row) || row.boardPartCode,
+        boardPartName: row.boardPartName,
+        materialNo: row.materialNo,
+      });
+      boardNode.treeType = "shared-master";
+      boardNode.children = [];
+      moldNode.children.push(boardNode);
+      boardMap.set(key, boardNode);
+    }
+    boardNode.children.push(createMaterialFollowerNode(row, boardNode));
+    boardNode.countText = `${boardNode.children.length} 个拼料板`;
+  });
+
+  return Array.from(moldMap.values())
+    .map((node) => ({
+      ...node,
+      countText: `${node.children.length} 个物料`,
+    }))
+    .filter((node) => node.children.length);
+}
+
+function toMaterialTreeFlatRow(node = {}, level = 0) {
+  const { children, ...row } = node;
+  return {
+    ...row,
+    level,
+    childCount: Array.isArray(children) ? children.length : 0,
+  };
+}
+
+function buildMaterialTreeFlatRows(treeRows = []) {
+  const rows = [];
+  const expandedMolds = new Set(expandedMaterialMoldKeys.value);
+  const expandedBoards = new Set(expandedMaterialBoardKeys.value);
+
+  treeRows.forEach((moldNode) => {
+    rows.push(toMaterialTreeFlatRow(moldNode, 0));
+    if (!expandedMolds.has(moldNode.treeKey)) {
+      return;
+    }
+    (moldNode.children || []).forEach((businessNode) => {
+      rows.push(toMaterialTreeFlatRow(businessNode, 1));
+      if (!expandedBoards.has(businessNode.treeKey)) {
+        return;
+      }
+      (businessNode.children || []).forEach((followerNode) => {
+        rows.push(toMaterialTreeFlatRow(followerNode, 2));
+      });
+    });
+  });
+
+  return rows;
+}
+
+function materialTreeHasChildren(row = {}) {
+  return Number(row.childCount || 0) > 0;
+}
+
+function materialTreeIsExpanded(row = {}) {
+  if (row.treeType === "mold") {
+    return expandedMaterialMoldKeys.value.includes(row.treeKey);
+  }
+  if (row.treeType === "shared-master") {
+    return expandedMaterialBoardKeys.value.includes(row.treeKey);
+  }
+  return false;
+}
+
+function toggleMaterialTreeRow(row = {}) {
+  if (!materialTreeHasChildren(row)) {
+    return;
+  }
+  if (row.treeType === "mold") {
+    const keys = new Set(expandedMaterialMoldKeys.value);
+    keys.has(row.treeKey) ? keys.delete(row.treeKey) : keys.add(row.treeKey);
+    expandedMaterialMoldKeys.value = Array.from(keys);
+    return;
+  }
+  if (row.treeType === "shared-master") {
+    const keys = new Set(expandedMaterialBoardKeys.value);
+    keys.has(row.treeKey) ? keys.delete(row.treeKey) : keys.add(row.treeKey);
+    expandedMaterialBoardKeys.value = Array.from(keys);
+  }
+}
+
+function materialTreeMoldDisplay(row = {}) {
+  return row.treeType === "mold" ? (row.moldNo || row.moldName || "-") : "";
+}
+
+function materialTreeMaterialNoDisplay(row = {}) {
+  if (row.treeType === "mold" || row.treeType === "shared-follower") {
+    return "";
+  }
+  return row.materialNo || "-";
+}
+
+function materialTreePartCodeDisplay(row = {}) {
+  return row.treeType === "mold" ? "" : (row.boardPartCode || "-");
+}
+
+function materialTreePartNameDisplay(row = {}) {
+  return row.treeType === "mold" ? "" : (row.boardPartName || "-");
+}
+
+function materialTreeIsBusinessRow(row = {}) {
+  return !["mold", "shared-follower"].includes(row.treeType);
+}
+
+function materialTreeBusinessDisplay(row = {}, field) {
+  if (!materialTreeIsBusinessRow(row)) {
+    return "-";
+  }
+  return row[field] ?? "-";
+}
+
+function materialTreeMaterialDisplay(row = {}) {
+  if (!materialTreeIsBusinessRow(row)) {
+    return "-";
+  }
+  return row.materialName || row.materialNo || "-";
+}
+
+function materialTreeStockDisplay(row = {}) {
+  if (!materialTreeIsBusinessRow(row)) {
+    return "-";
+  }
+  return row.stockQuantity ?? 0;
+}
+
+function materialTreeDateDisplay(row = {}) {
+  if (!materialTreeIsBusinessRow(row)) {
+    return "";
+  }
+  return formatDateTime(row.createdAt);
+}
+
+function materialTreeDemandTypeLabel(row = {}) {
+  if (row.treeType === "mold") {
+    return "";
+  }
+  if (row.treeType === "shared-follower") {
+    return "拼料板";
+  }
+  if (row.treeType === "shared-master") {
+    return "共料主板";
+  }
+  return demandTypeBadgeLabel(row);
+}
+
+function materialTreeDemandTypeClass(row = {}) {
+  if (row.treeType === "shared-follower") {
+    return "is-shared";
+  }
+  return demandTypeBadgeClass(row);
+}
+
+function materialTreeRowClassName({ row } = {}) {
+  if (row?.treeType === "mold") {
+    return "material-tree-table-row is-mold";
+  }
+  if (row?.treeType === "shared-follower") {
+    return "material-tree-table-row is-follower";
+  }
+  return "material-tree-table-row";
+}
 
 function normalizeSupplierOwner(source = {}) {
   const normalizedRow = source?.rowType === "requirement" ? normalizeRequirement(source) : normalizeMaterial(source);
@@ -1902,26 +2177,16 @@ onActivated(() => {
   line-height: 1.25;
 }
 
-.material-manage-table__shared-hint {
-  color: #d9822b;
-  font-size: 12px;
-}
-
-.material-manage-table__master-hint {
-  color: #d9822b;
-  font-size: 12px;
-}
-
 .demand-type-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 48px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 4px;
+  min-width: 56px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
   border: 1px solid transparent;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -1977,6 +2242,87 @@ onActivated(() => {
   padding-bottom: 2px;
   padding-left: 6px;
   padding-right: 6px;
+}
+
+.material-table :deep(.material-tree-table-row .el-table__cell) {
+  background: #fff;
+}
+
+.material-tree-table__mold-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  row-gap: 2px;
+  column-gap: 8px;
+  min-width: 0;
+  width: 100%;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  padding-left: 24px;
+  padding-right: 12px;
+}
+
+.material-tree-table__mold-no,
+.material-tree-table__count {
+  flex-basis: 100%;
+  text-align: center;
+}
+
+.material-tree-table__toggle {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--el-text-color-secondary);
+  vertical-align: middle;
+}
+
+.material-tree-table__toggle:focus,
+.material-tree-table__toggle:hover {
+  color: var(--el-text-color-secondary);
+}
+
+.material-tree-table__mold-cell .material-tree-table__toggle {
+  position: absolute;
+  left: 4px;
+}
+
+.material-tree-table__mold-no {
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.material-tree-table__part-cell {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  align-items: center;
+  justify-items: center;
+  column-gap: 0;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.material-tree-table__toggle-spacer {
+  display: inline-block;
+  width: 14px;
+  height: 22px;
+}
+
+.material-tree-table__part-cell .material-tree-table__toggle {
+  width: 18px;
+  margin-left: -4px;
+}
+
+.material-tree-table__count {
+  font-size: 12px;
+  color: #55729a;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .material-table :deep(.material-table__action-column .cell) {

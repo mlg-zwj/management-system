@@ -112,119 +112,7 @@
         </div>
       </template>
 
-      <el-tabs
-        v-if="activeTab === 'demand'"
-        v-model="demandViewMode"
-        class="bom-view-tabs"
-        @tab-change="handleDemandViewModeChange"
-      >
-        <el-tab-pane label="平铺列表" name="list" />
-        <el-tab-pane label="按模具树" name="moldTree" />
-      </el-tabs>
-
-      <el-table
-        v-if="activeTab === 'demand' && demandViewMode === 'list'"
-        v-loading="loading"
-        :data="filteredMaterialDemandRows"
-        border
-        @selection-change="handleSelectionChange"
-      >
-        <el-table-column type="selection" width="55" align="center" :selectable="isDemandRowSelectable" />
-        <el-table-column key="bom-mold-column" label="模具编号" align="center" min-width="140" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span>{{ formatMoldDisplay(row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column key="bom-part-code-column" label="零件编号" align="center" min-width="140" show-overflow-tooltip>
-          <template #default="{ row }">
-            <div class="bom-demand-table__part-cell">
-              <span>{{ formatPartNoDisplay(row) }}</span>
-              <span v-if="isSharedFollowerRow(row)" class="bom-demand-table__shared-hint">
-                共料于 {{ row.boardPartCode || '-' }}
-              </span>
-              <span v-else-if="isSharedBoardRow(row)" class="bom-demand-table__master-hint">
-                主板
-              </span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column key="bom-part-name-column" label="零件名称" align="center" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">
-            <div class="bom-demand-table__part-cell">
-              <span>{{ formatPartNameDisplay(row) }}</span>
-              <span v-if="isSharedFollowerRow(row)" class="bom-demand-table__shared-hint">
-                使用共料板
-              </span>
-              <span v-else-if="isSharedBoardRow(row)" class="bom-demand-table__master-hint">
-                共料主板
-              </span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column key="bom-category-column" label="物料种类" align="center" prop="materialCategoryLabel" width="110" />
-        <el-table-column key="bom-demand-type-column" label="需求类型" align="center" width="110">
-          <template #default="{ row }">
-            <span :class="['demand-type-badge', demandTypeBadgeClass(row)]">
-              {{ demandTypeBadgeLabel(row) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="物料/材质" align="center" prop="materialDisplay" min-width="160" show-overflow-tooltip />
-        <el-table-column label="规格/尺寸" align="center" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span>{{ row.sourceType === 'steel_requirement' ? row.dimensionText : row.specificationText }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="需求数量" align="center" width="90">
-          <template #default="{ row }">
-            <span>{{ row.quantityText }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="单位" align="center" prop="unit" width="80" />
-        <el-table-column label="总库存" align="center" width="90">
-          <template #default="{ row }">
-            <span>{{ row.stockQuantity ?? '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="已归属/已分配" align="center" width="110">
-          <template #default="{ row }">
-            <span>{{ row.assignedQuantity ?? row.allocatedQuantity ?? '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="可用指定料" align="center" width="100">
-          <template #default="{ row }">
-            <span>{{ row.availableQuantity ?? '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="未分配" align="center" width="90">
-          <template #default="{ row }">
-            <span>{{ row.unassignedQuantity ?? '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="缺口" align="center" width="90">
-          <template #default="{ row }">
-            <span :class="Number(row.shortageQuantity || 0) > 0 ? 'text-danger' : 'text-success'">{{ row.shortageQuantity ?? '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="采购状态" align="center" min-width="110">
-          <template #default="{ row }">
-            <el-tag v-if="showDemandBusinessFields(row)" :type="purchaseStatusTag(row.purchaseStatus)">{{ row.purchaseStatus || '-' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
-          <template #default="{ row }">
-            <span>{{ showDemandBusinessFields(row) ? (parseTime(row.expectedDate, '{y}-{m}-{d}') || '-') : '' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
-          <template #default="{ row }">
-            <el-button link type="primary" icon="Edit" @click="handleUpdate(row)" v-hasPermi="['system:bom:edit']">修改</el-button>
-            <el-button link type="danger" icon="Delete" @click="handleDelete(row)" v-hasPermi="['system:bom:remove']">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div v-else-if="activeTab === 'demand'" v-loading="loading" class="bom-tree-table-wrap">
+      <div v-if="activeTab === 'demand'" v-loading="loading" class="bom-tree-table-wrap">
         <el-empty v-if="!moldDemandTree.length" description="暂无可展示的物料需求" />
         <el-table
           v-else
@@ -413,14 +301,6 @@
         </el-table-column>
       </el-table>
 
-      <pagination
-        v-if="activeTab === 'demand' && demandViewMode === 'list'"
-        v-show="total > 0"
-        :total="total"
-        v-model:page="queryParams.pageNum"
-        v-model:limit="queryParams.pageSize"
-        @pagination="getDetailList"
-      />
     </el-card>
 
     <el-dialog :title="title" v-model="open" width="820px" append-to-body class="bom-edit-dialog">
@@ -821,7 +701,6 @@ const loading = ref(false)
 const open = ref(false)
 const title = ref('')
 const activeTab = ref('demand')
-const demandViewMode = ref('list')
 const queryRef = ref()
 const bomRef = ref()
 const ids = ref([])
@@ -1122,7 +1001,6 @@ function newForm() {
 function buildViewSnapshot() {
   return {
     activeTab: activeTab.value,
-    demandViewMode: demandViewMode.value,
     queryParams: {
       ...defaultQueryParams(),
       ...queryParams.value,
@@ -1193,7 +1071,6 @@ function restoreViewState() {
     ...(cached.queryParams || {}),
   }
   activeTab.value = cached.activeTab || 'demand'
-  demandViewMode.value = cached.demandViewMode || 'list'
   detailRows.value = Array.isArray(cached.detailRows) ? cached.detailRows : []
   sharedRequirementRows.value = Array.isArray(cached.sharedRequirementRows) ? cached.sharedRequirementRows : []
   summarySnapshotRows.value = Array.isArray(cached.summaryRows) ? cached.summaryRows : []
@@ -1205,7 +1082,6 @@ function restoreViewState() {
 function persistViewState() {
   saveViewState(VIEW_CACHE_KEY, {
     activeTab: activeTab.value,
-    demandViewMode: demandViewMode.value,
     queryParams: {
       ...defaultQueryParams(),
       ...queryParams.value,
@@ -2007,24 +1883,12 @@ async function getSharedRequirementList() {
 
 async function loadActiveTab() {
   if (activeTab.value === 'demand') {
-    const loadDetailRows = demandViewMode.value === 'moldTree' ? getAllDetailList : getDetailList
-    await Promise.all([loadDetailRows(), getSharedRequirementList()])
+    await Promise.all([getAllDetailList(), getSharedRequirementList()])
     persistViewState()
     return
   }
   await Promise.all([getAllDetailList(), getSharedRequirementList()])
   persistViewState()
-}
-
-function handleSelectionChange(selection) {
-  selectedRows.value = selection
-  ids.value = selection.map(item => item.sourceId ?? item.id)
-  single.value = selection.length !== 1
-  multiple.value = !selection.length
-}
-
-function isDemandRowSelectable(row = {}) {
-  return ['bom', 'steel_requirement'].includes(row.sourceType)
 }
 
 function normalizeText(value) {
@@ -2550,14 +2414,6 @@ function handleTabChange() {
   loadActiveTab()
 }
 
-function handleDemandViewModeChange() {
-  ids.value = []
-  selectedRows.value = []
-  single.value = true
-  multiple.value = true
-  loadActiveTab()
-}
-
 function formatRequirementDimension(row = {}) {
   const values = [row.length, row.width, row.height].filter((item) => item !== undefined && item !== null && item !== '')
   if (!values.length) {
@@ -2609,21 +2465,6 @@ function getSharedFollowerParts(row = {}) {
     }
     return !boardPartCode || partCode !== boardPartCode
   })
-}
-
-function showDemandBusinessFields(row = {}) {
-  return !isSharedFollowerRow(row)
-}
-
-function demandDisplayValue(row = {}, value, fallback = '') {
-  return showDemandBusinessFields(row) ? (value ?? fallback) : fallback
-}
-
-function demandQuantityClass(row = {}, value) {
-  if (!showDemandBusinessFields(row)) {
-    return ''
-  }
-  return Number(value || 0) > 0 ? 'text-danger' : 'text-success'
 }
 
 function normalizeDemandDisplayRow(row = {}) {
@@ -2883,14 +2724,6 @@ init()
   flex-wrap: wrap;
 }
 
-.bom-view-tabs {
-  margin-bottom: 10px;
-}
-
-.bom-view-tabs :deep(.el-tabs__header) {
-  margin-bottom: 8px;
-}
-
 .bom-tree-table-wrap {
   min-height: 260px;
 }
@@ -3060,25 +2893,6 @@ init()
 .bom-part-summary__empty {
   color: var(--el-text-color-secondary);
   font-size: 12px;
-}
-
-.bom-demand-table__part-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.bom-demand-table__shared-hint {
-  font-size: 12px;
-  color: #d9822b;
-  line-height: 1.2;
-}
-
-.bom-demand-table__master-hint {
-  font-size: 12px;
-  color: #d9822b;
-  line-height: 1.2;
 }
 
 .text-danger {
