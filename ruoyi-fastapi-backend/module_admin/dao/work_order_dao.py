@@ -501,19 +501,29 @@ class WorkOrderDao:
             .group_by(Part.id)
             .subquery()
         )
-        remaining_quantity_expr = case(
-            (func.coalesce(Part.quantity, 0) - func.coalesce(Part.completed_quantity, 0) > 0,
-             func.coalesce(Part.quantity, 0) - func.coalesce(Part.completed_quantity, 0)),
-            else_=0,
-        )
         work_order_count_subquery = (
             select(
                 WorkOrder.part_id.label('part_id'),
                 func.count(WorkOrder.id).label('work_order_count'),
+                func.coalesce(func.sum(func.coalesce(WorkOrder.qualified_quantity, 0)), 0).label(
+                    'completed_quantity'
+                ),
             )
             .where(WorkOrder.is_deleted == 0, WorkOrder.part_id.is_not(None))
             .group_by(WorkOrder.part_id)
             .subquery()
+        )
+        completed_quantity_expr = case(
+            (
+                func.coalesce(work_order_count_subquery.c.work_order_count, 0) > 0,
+                func.coalesce(work_order_count_subquery.c.completed_quantity, 0),
+            ),
+            else_=0,
+        )
+        remaining_quantity_expr = case(
+            (func.coalesce(Part.quantity, 0) - completed_quantity_expr > 0,
+             func.coalesce(Part.quantity, 0) - completed_quantity_expr),
+            else_=0,
         )
         effective_remaining_quantity_expr = case(
             (func.coalesce(work_order_count_subquery.c.work_order_count, 0) <= 0, func.coalesce(Part.quantity, 0)),
@@ -527,8 +537,8 @@ class WorkOrderDao:
                 Part.id.label('part_id'),
                 Part.part_no,
                 Part.part_name,
-                effective_remaining_quantity_expr.label('part_quantity'),
-                func.coalesce(Part.completed_quantity, 0).label('completed_quantity'),
+                func.coalesce(Part.quantity, 0).label('part_quantity'),
+                completed_quantity_expr.label('completed_quantity'),
                 effective_remaining_quantity_expr.label('remaining_quantity'),
                 func.coalesce(work_order_count_subquery.c.work_order_count, 0).label('work_order_count'),
                 process_id_expr.label('process_id'),

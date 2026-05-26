@@ -1,10 +1,11 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import case, func, or_, select, text, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from module_admin.entity.do.operation_do import Operation
 from module_admin.entity.do.outsource_batch_do import OutsourceBatch, OutsourceBatchItem
 from module_admin.entity.do.outsource_order_do import OutsourceOrder
 from module_admin.entity.vo.outsource_batch_vo import (
@@ -182,14 +183,12 @@ class OutsourceBatchDao:
     async def delete_outsource_batch_dao(cls, db: AsyncSession, batch_ids: list[int], updated_by: int | None = None) -> None:
         await cls.ensure_schema(db)
         await db.execute(
-            update(OutsourceBatch)
-            .where(OutsourceBatch.id.in_(batch_ids))
-            .values(is_deleted=1, updated_by=updated_by)
+            delete(OutsourceBatchItem)
+            .where(OutsourceBatchItem.batch_id.in_(batch_ids))
         )
         await db.execute(
-            update(OutsourceBatchItem)
-            .where(OutsourceBatchItem.batch_id.in_(batch_ids))
-            .values(is_deleted=1, updated_by=updated_by)
+            delete(OutsourceBatch)
+            .where(OutsourceBatch.id.in_(batch_ids))
         )
 
     @classmethod
@@ -309,6 +308,37 @@ class OutsourceBatchItemDao:
         return [cls._build_export_row(item, order) for item, order in result.all()]
 
     @classmethod
+    async def get_export_operation_item_rows(
+        cls, db: AsyncSession, batch_ids: list[int], operation_no: str
+    ) -> list[dict[str, Any]]:
+        await OutsourceBatchDao.ensure_schema(db)
+        normalized_operation_no = str(operation_no or '').strip().upper()
+        if not batch_ids or not normalized_operation_no:
+            return []
+        result = await db.execute(
+            select(OutsourceBatchItem, OutsourceOrder, Operation)
+            .join(OutsourceBatch, OutsourceBatch.id == OutsourceBatchItem.batch_id)
+            .outerjoin(OutsourceOrder, OutsourceOrder.id == OutsourceBatchItem.outsource_order_id)
+            .outerjoin(Operation, Operation.id == OutsourceBatchItem.operation_id)
+            .where(
+                OutsourceBatch.is_deleted == 0,
+                OutsourceBatch.outsource_scope == 'operation',
+                OutsourceBatchItem.is_deleted == 0,
+                OutsourceBatchItem.batch_id.in_(batch_ids),
+                or_(
+                    func.upper(func.trim(OutsourceBatchItem.accounting_process)) == normalized_operation_no,
+                    func.upper(func.trim(Operation.operation_no)) == normalized_operation_no,
+                ),
+            )
+            .order_by(
+                OutsourceBatch.batch_no.asc().nullslast(),
+                OutsourceBatchItem.sort_no.asc().nullslast(),
+                OutsourceBatchItem.id.asc(),
+            )
+        )
+        return [cls._build_export_row(item, order, operation) for item, order, operation in result.all()]
+
+    @classmethod
     async def get_export_part_mold_item_rows(cls, db: AsyncSession, batch: OutsourceBatch) -> list[dict[str, Any]]:
         await OutsourceBatchDao.ensure_schema(db)
         conditions = [
@@ -337,12 +367,23 @@ class OutsourceBatchItemDao:
         return [cls._build_export_row(item, order) for item, order in result.all()]
 
     @staticmethod
-    def _build_export_row(item: OutsourceBatchItem, order: OutsourceOrder | None) -> dict[str, Any]:
+    def _build_export_row(
+        item: OutsourceBatchItem, order: OutsourceOrder | None, operation: Operation | None = None
+    ) -> dict[str, Any]:
         def first_present(*values):
             return next((item for item in values if item not in (None, '')), None)
 
         def clean_source_no(value):
             return None if str(value or '').strip().lower() == 'manual' else value
+
+        def operation_no_snapshot():
+            operation_no = getattr(operation, 'operation_no', None)
+            if operation_no:
+                return operation_no
+            accounting_process = str(item.accounting_process or '').strip()
+            if str(item.outsource_scope or '').strip().lower() == 'operation' and accounting_process and '-' not in accounting_process:
+                return accounting_process
+            return None
 
         return {
             'id': item.id,
@@ -367,6 +408,7 @@ class OutsourceBatchItemDao:
             'processId': first_present(item.process_id, getattr(order, 'process_id', None)),
             'processName': first_present(item.process_name, getattr(order, 'process_name', None)),
             'operationId': first_present(item.operation_id, getattr(order, 'operation_id', None)),
+            'operationNo': operation_no_snapshot(),
             'operationName': first_present(item.operation_name, getattr(order, 'operation_name', None)),
             'outsourceScope': first_present(item.outsource_scope, getattr(order, 'outsource_scope', None)),
             'supplierId': first_present(item.supplier_id, getattr(order, 'supplier_id', None)),
@@ -455,8 +497,7 @@ class OutsourceBatchItemDao:
         )
         affected_batch_ids = sorted({int(item) for item in result.scalars().all()})
         await db.execute(
-            update(OutsourceBatchItem)
+            delete(OutsourceBatchItem)
             .where(OutsourceBatchItem.id.in_(item_ids))
-            .values(is_deleted=1, updated_by=updated_by)
         )
         return affected_batch_ids

@@ -110,18 +110,39 @@
             <el-radio-button label="operation">工序委外</el-radio-button>
           </el-radio-group>
         </el-form-item>
+        <el-form-item v-if="exportScope === 'operation'" label="工序编号" required>
+          <el-select
+            v-model="selectedOperationNo"
+            filterable
+            clearable
+            :loading="operationLoading"
+            placeholder="请先选择工序编号"
+            style="width: 240px"
+            @change="handleExportOperationChange"
+          >
+            <el-option
+              v-for="item in operationOptions"
+              :key="item.operationNo"
+              :label="`${item.operationNo} / ${item.operationName || '-'}`"
+              :value="item.operationNo"
+            />
+          </el-select>
+        </el-form-item>
       </el-form>
       <el-table
+        ref="exportTableRef"
         v-loading="exportLoading"
         :data="exportOptions"
         border
         fit
         height="420"
         highlight-current-row
+        @selection-change="handleOperationExportSelectionChange"
         @current-change="handleExportSelectionChange"
         @row-click="handleExportRowClick"
       >
-        <el-table-column width="52" align="center">
+        <el-table-column v-if="exportScope === 'operation'" type="selection" width="52" align="center" />
+        <el-table-column v-else width="52" align="center">
           <template #default="scope">
             <el-radio v-model="selectedExportKey" :label="scope.row.exportKey">
               <span></span>
@@ -131,6 +152,7 @@
         <el-table-column v-if="exportScope === 'part'" label="模具号" align="center" prop="moldNo" min-width="150" show-overflow-tooltip />
         <el-table-column v-if="exportScope === 'part'" label="模具名称" align="center" prop="moldName" min-width="160" show-overflow-tooltip />
         <el-table-column v-if="exportScope === 'operation'" label="批次号" align="center" prop="batchNo" min-width="170" show-overflow-tooltip />
+        <el-table-column v-if="exportScope === 'operation'" label="工序编号" align="center" prop="operationNo" width="100" />
         <el-table-column v-if="exportScope === 'operation'" label="模具号" align="center" prop="moldNo" min-width="140" show-overflow-tooltip />
         <el-table-column label="批次数" align="center" prop="batchCount" width="90" />
         <el-table-column label="明细数" align="center" prop="itemCount" width="90" />
@@ -145,7 +167,7 @@
       </el-table>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" :loading="exporting" :disabled="!selectedExportOption" @click="confirmExportSelection">导出</el-button>
+          <el-button type="primary" :loading="exporting" :disabled="!canConfirmExport" @click="confirmExportSelection">导出</el-button>
           <el-button @click="exportOpen = false">取消</el-button>
         </div>
       </template>
@@ -331,6 +353,7 @@ import {
   updateOutsourceBatch
 } from "@/api/production/outsourceBatch";
 import { listOutsourceOrder } from "@/api/production/outsourceOrder";
+import { listOperation } from "@/api/system/operation";
 import { parseTime } from "@/utils/ruoyi";
 import { computed, getCurrentInstance, reactive, ref, toRefs } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -366,7 +389,12 @@ const exportLoading = ref(false);
 const exporting = ref(false);
 const exportScope = ref("part");
 const exportOptions = ref([]);
+const exportTableRef = ref();
 const selectedExportKey = ref(undefined);
+const selectedExportRows = ref([]);
+const selectedOperationNo = ref("");
+const operationOptions = ref([]);
+const operationLoading = ref(false);
 
 const statusOptions = [
   { label: "草稿", value: 0, tagType: "info" },
@@ -406,6 +434,12 @@ const { queryParams, form, rules, itemQuery, orderQuery } = toRefs(data);
 
 const canMaintainCurrentBatch = computed(() => [0, 1].includes(Number(currentBatch.value?.status ?? 0)));
 const selectedExportOption = computed(() => exportOptions.value.find(item => item.exportKey === selectedExportKey.value));
+const canConfirmExport = computed(() => {
+  if (exportScope.value === "operation") {
+    return Boolean(selectedOperationNo.value) && selectedExportRows.value.length > 0;
+  }
+  return Boolean(selectedExportOption.value);
+});
 const orderSelectHint = computed(() => {
   const scopeLabel = outsourceScopeLabel(currentBatch.value?.outsourceScope);
   if (normalizeScope(currentBatch.value?.outsourceScope) === "operation") {
@@ -462,6 +496,7 @@ function normalizeOrder(row = {}) {
     moldNo: firstDefined(row.moldNo, row.mold_no),
     partNo: firstDefined(row.partNo, row.part_no),
     partName: firstDefined(row.partName, row.part_name),
+    operationNo: firstDefined(row.operationNo, row.operation_no),
     operationName: firstDefined(row.operationName, row.operation_name),
     outsourceScope,
     accountingUnitPrice: firstDefined(row.accountingUnitPrice, row.accounting_unit_price, row.unitPrice, row.unit_price),
@@ -469,6 +504,32 @@ function normalizeOrder(row = {}) {
     accountingProcessingFee: firstDefined(row.accountingProcessingFee, row.accounting_processing_fee),
     totalAmount: firstDefined(row.totalAmount, row.total_amount)
   };
+}
+
+function normalizeOperation(row = {}) {
+  return {
+    ...row,
+    operationNo: firstDefined(row.operationNo, row.operation_no),
+    operationName: firstDefined(row.operationName, row.operation_name)
+  };
+}
+
+function normalizeOperationCode(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+function isSingleOperationRow(row = {}) {
+  const accountingProcess = String(row.accountingProcess || row.accounting_process || "").trim();
+  return accountingProcess && !accountingProcess.includes("-");
+}
+
+function rowMatchesSelectedOperation(row = {}) {
+  const operationNo = normalizeOperationCode(selectedOperationNo.value);
+  if (!operationNo) {
+    return false;
+  }
+  return normalizeOperationCode(row.operationNo || row.operation_no) === operationNo
+    || (isSingleOperationRow(row) && normalizeOperationCode(row.accountingProcess || row.accounting_process) === operationNo);
 }
 
 function getList() {
@@ -707,13 +768,68 @@ function buildBatchExportOptions(rows = []) {
     }));
 }
 
+async function loadOperationOptions() {
+  if (operationOptions.value.length || operationLoading.value) {
+    return;
+  }
+  operationLoading.value = true;
+  try {
+    const response = await listOperation({ pageNum: 1, pageSize: 1000 });
+    const optionMap = new Map();
+    (response.rows || []).map(item => normalizeOperation(item)).forEach(item => {
+      const operationNo = normalizeOperationCode(item.operationNo);
+      if (operationNo && !optionMap.has(operationNo)) {
+        optionMap.set(operationNo, {
+          ...item,
+          operationNo
+        });
+      }
+    });
+    operationOptions.value = Array.from(optionMap.values());
+  } finally {
+    operationLoading.value = false;
+  }
+}
+
+async function buildOperationBatchExportOptions(rows = []) {
+  const candidates = rows.filter(row => Number(row.itemCount || 0));
+  const optionRows = await Promise.all(candidates.map(async row => {
+    const response = await listOutsourceBatchItems(row.id, { pageNum: 1, pageSize: 1000 });
+    const matchedItems = (response.rows || []).map(item => normalizeOrder(item)).filter(rowMatchesSelectedOperation);
+    if (!matchedItems.length) {
+      return null;
+    }
+    return {
+      ...row,
+      exportKey: String(row.id),
+      batchCount: 1,
+      operationNo: normalizeOperationCode(selectedOperationNo.value),
+      itemCount: matchedItems.length,
+      totalQuantity: matchedItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+      totalAmount: matchedItems.reduce((sum, item) => sum + Number(item.totalAmount || 0), 0),
+      exportName: `${normalizeOperationCode(selectedOperationNo.value)}_${row.batchNo}`
+    };
+  }));
+  return optionRows.filter(Boolean);
+}
+
 async function loadExportOptions() {
   exportLoading.value = true;
   selectedExportKey.value = undefined;
+  selectedExportRows.value = [];
   try {
+    if (exportScope.value === "operation") {
+      await loadOperationOptions();
+      if (!selectedOperationNo.value) {
+        exportOptions.value = [];
+        return;
+      }
+    }
     const response = await listOutsourceBatch(buildExportQuery(exportScope.value));
     const rows = (response.rows || []).map(item => normalizeBatch(item));
-    exportOptions.value = exportScope.value === "part" ? buildMoldExportOptions(rows) : buildBatchExportOptions(rows);
+    exportOptions.value = exportScope.value === "part"
+      ? buildMoldExportOptions(rows)
+      : await buildOperationBatchExportOptions(rows);
   } finally {
     exportLoading.value = false;
   }
@@ -726,31 +842,77 @@ function handleExport() {
 }
 
 function handleExportScopeChange() {
+  selectedOperationNo.value = "";
+  selectedExportRows.value = [];
+  loadExportOptions();
+}
+
+function handleExportOperationChange() {
+  selectedExportRows.value = [];
   loadExportOptions();
 }
 
 function handleExportSelectionChange(row) {
+  if (exportScope.value === "operation") {
+    return;
+  }
   if (row?.exportKey) {
     selectedExportKey.value = row.exportKey;
   }
 }
 
-function handleExportRowClick(row) {
-  handleExportSelectionChange(row);
+function handleOperationExportSelectionChange(selection) {
+  if (exportScope.value === "operation") {
+    selectedExportRows.value = selection || [];
+  }
+}
+
+function handleExportRowClick(row, column) {
+  if (exportScope.value === "operation") {
+    if (column?.type === "selection") {
+      return;
+    }
+    exportTableRef.value?.toggleRowSelection(row);
+  } else {
+    handleExportSelectionChange(row);
+  }
 }
 
 async function confirmExportSelection() {
-  const option = selectedExportOption.value;
-  if (!option?.id) {
-    ElMessage.warning(exportScope.value === "part" ? "请选择需要导出的模具" : "请选择需要导出的批次");
+  if (exportScope.value === "operation") {
+    if (!selectedOperationNo.value) {
+      ElMessage.warning("请先选择工序编号");
+      return;
+    }
+    if (!selectedExportRows.value.length) {
+      ElMessage.warning("请选择需要导出的批次");
+      return;
+    }
+  } else if (!selectedExportOption.value?.id) {
+    ElMessage.warning("请选择需要导出的模具");
     return;
   }
   exporting.value = true;
+  let exportedBatchIds = [];
   try {
-    await exportOutsourceBatch(option.id, buildExportFilename(option));
+    if (exportScope.value === "operation") {
+      const batchIds = selectedExportRows.value.map(item => item.id).filter(Boolean);
+      const firstBatch = selectedExportRows.value[0];
+      exportedBatchIds = batchIds;
+      await exportOutsourceBatch(firstBatch.id, buildExportFilename({
+        exportName: `${normalizeOperationCode(selectedOperationNo.value)}_${batchIds.length}个批次`
+      }), {
+        batchIds: batchIds.join(","),
+        operationNo: normalizeOperationCode(selectedOperationNo.value)
+      });
+      selectedExportRows.value = [];
+    } else {
+      exportedBatchIds = [selectedExportOption.value.id];
+      await exportOutsourceBatch(selectedExportOption.value.id, buildExportFilename(selectedExportOption.value));
+    }
     exportOpen.value = false;
     getList();
-    if (currentBatch.value?.id === option.id) {
+    if (currentBatch.value?.id && exportedBatchIds.includes(currentBatch.value.id)) {
       refreshCurrentBatch();
     }
   } finally {

@@ -62,8 +62,8 @@ export function delOutsourceBatchItems(itemIds) {
   })
 }
 
-export function exportOutsourceBatch(batchId, filename) {
-  return download('/system/outsourceBatch/' + batchId + '/export', {}, filename)
+export function exportOutsourceBatch(batchId, filename, params = {}) {
+  return download('/system/outsourceBatch/' + batchId + '/export', params, filename)
 }
 
 export function sendOutsourceBatch(batchId) {

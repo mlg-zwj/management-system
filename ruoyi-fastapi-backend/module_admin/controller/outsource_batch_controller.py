@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import Path, Query, Request, Response
+from fastapi import Form, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -145,9 +145,11 @@ async def export_outsource_batch_purchase(
     batch_id: Annotated[int, Path(description='委外批次ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    batch_ids: Annotated[str | None, Form(alias='batchIds')] = None,
+    operation_no: Annotated[str | None, Form(alias='operationNo')] = None,
 ) -> Response:
     export_result = await OutsourceBatchService.export_outsource_batch_services(
-        query_db, batch_id, current_user.user.user_id
+        query_db, batch_id, current_user.user.user_id, batch_ids=batch_ids, operation_no=operation_no
     )
     logger.info('按委外批次导出委外采购单成功')
     return ResponseUtil.streaming(data=bytes2file_response(export_result))

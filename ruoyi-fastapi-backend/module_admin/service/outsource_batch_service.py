@@ -18,6 +18,7 @@ from module_admin.entity.vo.outsource_batch_vo import (
     OutsourceBatchModel,
     OutsourceBatchPageQueryModel,
 )
+from module_admin.service.bom_service import BomService
 from module_admin.service.outsource_order_service import OutsourceOrderService
 from utils.common_util import CamelCaseUtil
 
@@ -205,19 +206,43 @@ class OutsourceBatchService:
         )
 
     @classmethod
-    async def export_outsource_batch_services(cls, db: AsyncSession, batch_id: int, updated_by: int) -> bytes:
+    @staticmethod
+    def _parse_id_list(value: str | None) -> list[int]:
+        ids: list[int] = []
+        for item in str(value or '').split(','):
+            text = item.strip()
+            if text.isdigit():
+                ids.append(int(text))
+        return list(dict.fromkeys(ids))
+
+    @classmethod
+    async def export_outsource_batch_services(
+        cls,
+        db: AsyncSession,
+        batch_id: int,
+        updated_by: int,
+        batch_ids: str | None = None,
+        operation_no: str | None = None,
+    ) -> bytes:
         batch = await OutsourceBatchDao.get_outsource_batch_by_id(db, batch_id)
         if not batch:
             raise ServiceException(message='委外批次不存在')
         outsource_scope = cls._normalize_scope(batch.outsource_scope)
         if outsource_scope == 'part':
             export_rows = await OutsourceBatchItemDao.get_export_part_mold_item_rows(db, batch)
+        elif str(operation_no or '').strip():
+            selected_batch_ids = cls._parse_id_list(batch_ids) or [batch_id]
+            export_rows = await OutsourceBatchItemDao.get_export_operation_item_rows(
+                db, selected_batch_ids, str(operation_no or '').strip()
+            )
         else:
             export_rows = await OutsourceBatchItemDao.get_export_item_rows(db, batch_id)
         if not export_rows:
             raise ServiceException(message='当前委外批次暂无可导出的明细')
         batch_info = CamelCaseUtil.transform_result(batch)
         batch_info['outsourceScope'] = outsource_scope
+        if outsource_scope == 'operation' and str(operation_no or '').strip():
+            batch_info['operationNo'] = str(operation_no or '').strip().upper()
         batch_numbers = [str(row.get('batchNo')) for row in export_rows if row.get('batchNo')]
         mold_numbers = [str(row.get('moldNo')) for row in export_rows if row.get('moldNo')]
         if batch_numbers:
@@ -225,6 +250,7 @@ class OutsourceBatchService:
         if mold_numbers:
             batch_info['moldNo'] = '、'.join(dict.fromkeys(mold_numbers))
         export_result = await OutsourceOrderService.export_outsource_purchase_by_batch_services(batch_info, export_rows)
+        export_result = await BomService.append_related_bom_sheet_services(db, export_result, export_rows)
         exported_batch_ids = sorted({int(row['batchId']) for row in export_rows if row.get('batchId')})
         await OutsourceBatchDao.mark_batches_exported(db, exported_batch_ids or [batch_id], updated_by)
         await db.commit()

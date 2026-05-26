@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 
 from common.vo import PageModel
+from module_admin.dao.outsource_batch_dao import OutsourceBatchDao
 from module_admin.dao.outsource_order_dao import OutsourceOrderDao, OutsourceTrackingDao
 from module_admin.entity.do.outsource_order_do import OutsourceOrder, OutsourceTracking
 from module_admin.entity.vo.outsource_order_vo import (
@@ -443,7 +444,9 @@ class OutsourceOrderService:
         cls, db: AsyncSession, delete_outsource_order: DeleteOutsourceOrderModel
     ) -> None:
         outsource_order_ids = [int(x) for x in delete_outsource_order.ids.split(',')]
-        await OutsourceOrderDao.delete_outsource_order_dao(db, outsource_order_ids)
+        affected_batch_ids = await OutsourceOrderDao.delete_outsource_order_dao(db, outsource_order_ids)
+        for batch_id in affected_batch_ids:
+            await OutsourceBatchDao.refresh_batch_summary(db, batch_id)
         await db.commit()
 
     @classmethod

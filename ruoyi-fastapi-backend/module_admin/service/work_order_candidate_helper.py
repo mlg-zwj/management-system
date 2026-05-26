@@ -38,8 +38,6 @@ def resolve_candidate_block(
         return False, 'missing_program', '缺少NC程序'
     if shortage_item_count > 0 and float(simulated_plan_quantity or 0) <= 0:
         return False, 'material_shortage', '物料库存不足'
-    if remaining_quantity is not None and float(remaining_quantity) <= 0:
-        return False, 'part_completed', '零件已全部完工'
     if not ignore_open_work_order and open_part_ids and part_id in open_part_ids:
         return False, 'open_work_order', '已有未完成工单'
     if (
@@ -49,4 +47,6 @@ def resolve_candidate_block(
         and shared_work_order_group_key in blocked_shared_work_order_group_keys
     ):
         return False, 'open_work_order', '已有未完成工单'
+    if remaining_quantity is not None and float(remaining_quantity) <= 0:
+        return False, 'part_completed', '零件已全部完工'
     return True, None, None

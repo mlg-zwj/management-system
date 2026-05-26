@@ -4624,6 +4624,7 @@ class WorkOrderService:
         part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
         part_mold_map = cls._build_part_mold_map_from_requirement_rows(part_requirements)
+        part_shared_group_display_map = cls._build_part_shared_group_display_map(part_requirements)
         for item in candidate_rows:
             if item.get('partId') is None:
                 continue
@@ -4707,6 +4708,7 @@ class WorkOrderService:
                 WorkOrderCandidateModel.model_validate(
                     {
                         **item,
+                        **part_shared_group_display_map.get(part_id, {}),
                         'bomVersion': cls._build_demand_source_summary(selected_demands),
                         'bomCount': demand_count,
                         'shortageItemCount': shortage_item_count,
@@ -5594,6 +5596,56 @@ class WorkOrderService:
                 result[int(part_id)] = shared_work_order_group_key
         return result
 
+    @staticmethod
+    def _build_part_shared_group_display_map(
+        requirement_rows: list[MaterialRequirement],
+    ) -> dict[int, dict[str, Any]]:
+        group_rows: dict[str, list[MaterialRequirement]] = {}
+        for row in requirement_rows:
+            if str(getattr(row, 'scope_type', None) or '').strip() != 'shared_group':
+                continue
+            mold_id = getattr(row, 'mold_id', None)
+            if mold_id is None:
+                continue
+            group_code = (
+                str(getattr(row, 'shared_group_code', None) or '').strip()
+                or str(getattr(row, 'board_part_code', None) or '').strip()
+            )
+            if not group_code:
+                continue
+            group_rows.setdefault(f'{int(mold_id)}|{group_code}', []).append(row)
+
+        result: dict[int, dict[str, Any]] = {}
+        for group_key, rows in group_rows.items():
+            master_row = next(
+                (
+                    row
+                    for row in rows
+                    if Decimal(str(getattr(row, 'quantity', 0) or 0)) > 0
+                ),
+                rows[0] if rows else None,
+            )
+            if master_row is None:
+                continue
+            master_part_id = getattr(master_row, 'part_id', None)
+            for row in rows:
+                part_id = getattr(row, 'part_id', None)
+                if part_id is None:
+                    continue
+                result[int(part_id)] = {
+                    'shared_group_key': group_key,
+                    'shared_group_code': (
+                        str(getattr(row, 'shared_group_code', None) or '').strip()
+                        or str(getattr(master_row, 'shared_group_code', None) or '').strip()
+                        or str(getattr(master_row, 'board_part_code', None) or '').strip()
+                    ),
+                    'shared_group_role': 'master' if master_part_id is not None and int(part_id) == int(master_part_id) else 'follower',
+                    'shared_board_part_id': int(master_part_id) if master_part_id is not None else None,
+                    'shared_board_part_code': getattr(master_row, 'board_part_code', None),
+                    'shared_board_part_name': getattr(master_row, 'board_part_name', None),
+                }
+        return result
+
     @classmethod
     def _resolve_open_work_order_block_sets(
         cls,
@@ -6387,6 +6439,7 @@ class WorkOrderService:
         part_bom_map, mold_bom_map = cls._build_bom_maps_from_rows(part_boms, common_mold_boms)
         part_requirement_map = cls._build_requirement_map_from_rows(part_requirements)
         part_mold_map = cls._build_part_mold_map_from_requirement_rows(part_requirements)
+        part_shared_group_display_map = cls._build_part_shared_group_display_map(part_requirements)
         for item in candidate_rows:
             if item.get('partId') is None:
                 continue
@@ -6455,6 +6508,7 @@ class WorkOrderService:
                 WorkOrderCandidateModel.model_validate(
                     {
                         **item,
+                        **part_shared_group_display_map.get(part_id, {}),
                         'bomVersion': cls._build_demand_source_summary(selected_demands),
                         'bomCount': demand_count,
                         'shortageItemCount': shortage_item_count,
