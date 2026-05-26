@@ -64,6 +64,17 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import PurchaseSupplie
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
+class _MappingResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
 class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_get_delivery_list_services_does_not_trigger_runtime_schema_patch(self):
         query = types.SimpleNamespace()
@@ -174,6 +185,96 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         create_task.assert_awaited_once()
+
+    async def test_supplier_available_delivery_plans_filters_by_partner(self):
+        with patch(
+            'module_admin.service.purchase_supplier_delivery_service.PurchaseDeliveryPlanService.get_supplier_available_plan_list_services',
+            AsyncMock(return_value=[{'id': 1, 'supplier_id': 88}]),
+        ) as get_plans:
+            rows = await PurchaseSupplierDeliveryService.get_supplier_available_delivery_plan_services(
+                db=object(),
+                partner_id=88,
+                query=types.SimpleNamespace(),
+            )
+
+        self.assertEqual(rows, [{'id': 1, 'supplier_id': 88}])
+        get_plans.assert_awaited_once()
+
+    async def test_sync_delivery_tracking_does_not_allocate_order_level_inbound_to_unlinked_delivery_detail(self):
+        db = types.SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    _MappingResult([]),
+                    _MappingResult([]),
+                    _MappingResult([{'order_detail_id': 371, 'received_qty': 1}]),
+                ]
+            )
+        )
+        delivery = types.SimpleNamespace(id=31, delivery_qty=1, status=PurchaseSupplierDeliveryService.SHIPPING)
+        current_detail = types.SimpleNamespace(
+            id=179,
+            purchase_order_detail_id=371,
+            delivery_qty=1,
+            arrival_confirmed_qty=0,
+            arrival_exception_qty=0,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_by_id',
+                AsyncMock(return_value=delivery),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
+                AsyncMock(return_value=[current_detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.edit',
+                AsyncMock(),
+            ) as edit_detail,
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.edit',
+                AsyncMock(),
+            ) as edit_delivery,
+        ):
+            await PurchaseSupplierDeliveryService.sync_delivery_tracking(db, {31})
+
+        self.assertEqual(db.execute.await_count, 2)
+
+        edited_detail = edit_detail.await_args.args[1]
+        self.assertEqual(edited_detail['received_qty'], 0)
+        self.assertEqual(edited_detail['arrival_confirmed_qty'], 0)
+
+        edited_delivery = edit_delivery.await_args.args[1]
+        self.assertEqual(edited_delivery['received_qty'], 0)
+        self.assertEqual(edited_delivery['arrival_confirmed_qty'], 0)
+        self.assertEqual(edited_delivery['status'], PurchaseSupplierDeliveryService.SHIPPING)
+
+    async def test_enrich_delivery_detail_caps_pending_inbound_by_order_remaining_quantity(self):
+        detail = types.SimpleNamespace(
+            id=185,
+            purchase_order_detail_id=418,
+            delivery_qty=1,
+            arrival_confirmed_qty=1,
+            arrival_exception_qty=0,
+            received_qty=0,
+            return_qty=0,
+            mold_no=None,
+            part_no=None,
+        )
+        order_detail = types.SimpleNamespace(id=418, part_id=None, mold_no='M260013-P3', quantity=4)
+        db = types.SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    types.SimpleNamespace(scalars=lambda: types.SimpleNamespace(all=lambda: [order_detail])),
+                    _MappingResult([{'order_detail_id': 418, 'occupied_quantity': 4}]),
+                ]
+            )
+        )
+
+        result = await PurchaseSupplierDeliveryService._enrich_delivery_detail_list(db, [detail])
+
+        self.assertEqual(result[0].pending_inbound_qty, 0)
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -19,6 +19,7 @@ from module_admin.entity.do.material_batch_do import MaterialBatch
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
+from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
 from module_admin.entity.vo.material_inbound_vo import (
     MaterialInboundModel,
@@ -29,6 +30,7 @@ from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDet
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.material_service import MaterialService
 from module_admin.service.schedule_trigger_event_service import ScheduleTriggerEventService
+from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class MaterialInboundService:
@@ -505,6 +507,78 @@ class MaterialInboundService:
             if requested_quantity > available_quantity:
                 material_name = material_name_by_order_detail.get(order_detail_id, order_detail_id)
                 raise ValueError(f'物料[{material_name}]入库数量不能超过剩余可入库数量{available_quantity:g}')
+
+        await cls._validate_supplier_delivery_detail_quantities(db, material_inbound)
+
+    @classmethod
+    async def _validate_supplier_delivery_detail_quantities(
+        cls, db: AsyncSession, material_inbound: MaterialInboundModel
+    ) -> None:
+        requested_quantity_by_delivery_detail: dict[int, float] = {}
+        for detail in material_inbound.detail_list or []:
+            if detail.supplier_delivery_detail_id is None:
+                continue
+            delivery_detail_id = int(detail.supplier_delivery_detail_id)
+            requested_quantity_by_delivery_detail[delivery_detail_id] = (
+                requested_quantity_by_delivery_detail.get(delivery_detail_id, 0)
+                + float(detail.inbound_quantity or 0)
+            )
+
+        for delivery_detail_id, requested_quantity in requested_quantity_by_delivery_detail.items():
+            row = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT
+                            psdd.delivery_qty,
+                            psdd.arrival_confirmed_qty,
+                            psdd.return_qty,
+                            psdd.material_name,
+                            psdd.material_no,
+                            COALESCE(
+                                SUM(
+                                    CASE
+                                        WHEN mi.id IS NOT NULL THEN mid.inbound_quantity
+                                        ELSE 0
+                                    END
+                                ),
+                                0
+                            ) AS received_qty
+                        FROM purchase_supplier_delivery_detail psdd
+                        JOIN purchase_supplier_delivery psd ON psd.id = psdd.delivery_id
+                        LEFT JOIN material_inbound_detail mid
+                            ON mid.supplier_delivery_detail_id = psdd.id
+                        LEFT JOIN material_inbound mi
+                            ON mi.id = mid.inbound_id
+                            AND COALESCE(mi.status, 0) != 2
+                            AND COALESCE(mi.is_deleted, 0) != 1
+                            AND (:inbound_id IS NULL OR mi.id != :inbound_id)
+                        WHERE psdd.id = :delivery_detail_id
+                          AND COALESCE(psd.is_deleted, 0) = 0
+                          AND COALESCE(psd.status, '') != 'cancelled'
+                        GROUP BY
+                            psdd.id,
+                            psdd.delivery_qty,
+                            psdd.arrival_confirmed_qty,
+                            psdd.return_qty,
+                            psdd.material_name,
+                            psdd.material_no
+                        """
+                    ),
+                    {'delivery_detail_id': delivery_detail_id, 'inbound_id': material_inbound.id},
+                )
+            ).mappings().first()
+            if not row:
+                raise ValueError(f'供应商发货明细不存在或不可入库: {delivery_detail_id}')
+
+            delivery_quantity = float(row.get('delivery_qty') or 0)
+            arrival_confirmed_quantity = float(row.get('arrival_confirmed_qty') or delivery_quantity or 0)
+            received_quantity = float(row.get('received_qty') or 0)
+            return_quantity = float(row.get('return_qty') or 0)
+            available_quantity = max(arrival_confirmed_quantity - received_quantity - return_quantity, 0)
+            if requested_quantity > available_quantity:
+                material_name = row.get('material_name') or row.get('material_no') or delivery_detail_id
+                raise ValueError(f'物料[{material_name}]入库数量不能超过发货单剩余可入库数量{available_quantity:g}')
 
     @classmethod
     async def _sync_purchase_order_tracking(cls, db: AsyncSession, order_detail_ids: set[int]) -> None:
@@ -1267,6 +1341,18 @@ class MaterialInboundService:
             from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
             await PurchaseSupplierDeliveryService.sync_delivery_tracking(db, supplier_delivery_ids)
+        if getattr(material_inbound, 'order_id', None) is not None:
+            order_row = (
+                await db.execute(
+                    select(PurchaseOrder.request_id.label('request_id')).where(
+                        PurchaseOrder.id == int(material_inbound.order_id)
+                    )
+                )
+            ).mappings().first()
+            request_id = order_row.get('request_id') if order_row else None
+            if request_id is not None:
+                await PurchaseRequestService.sync_status_by_detail_services(db, {int(request_id)})
+                await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
         operator_name = user_name or str(user_id or '系统')
         await MessageCenterService.create_business_trace(
             db,

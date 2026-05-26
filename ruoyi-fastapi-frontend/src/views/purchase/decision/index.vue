@@ -172,7 +172,7 @@
           </section>
 
           <section class="drawer-actions">
-            <el-button type="primary" :disabled="isDecisionConfirmed(detail.groupStatus)" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
+            <el-button type="primary" :disabled="isDecisionFinalized(detail.groupStatus)" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
             <el-button :disabled="!canCreateOrder(detail)" :loading="creatingOrder" @click="createOrder(detail)">
               生成采购订单
             </el-button>
@@ -187,7 +187,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
-import { PURCHASE_GROUP_STATUS, decisionGroupTagType, isDecisionConfirmed } from "@/utils/purchaseFlow";
+import { PURCHASE_GROUP_STATUS, decisionGroupTagType, isDecisionConfirmed, isDecisionFinalized } from "@/utils/purchaseFlow";
 import { parseTime } from "@/utils/ruoyi";
 import {
   createPurchaseDecisionOrder,
@@ -317,7 +317,7 @@ function canCreateOrder(row = {}) {
 }
 
 function decisionActionText(row = {}) {
-  return isDecisionConfirmed(row.groupStatus) ? "查看决策" : "决策处理";
+  return isDecisionFinalized(row.groupStatus) ? "查看决策" : "决策处理";
 }
 
 function receiveModeLabel(receiveMode) {

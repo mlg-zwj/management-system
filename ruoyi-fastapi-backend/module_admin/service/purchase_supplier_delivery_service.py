@@ -18,6 +18,7 @@ from module_admin.dao.purchase_supplier_delivery_dao import (
 )
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDelivery,
@@ -41,6 +42,8 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     SupplierOrderConfirmModel,
     SupplierOrderProgressModel,
 )
+from module_admin.service.purchase_delivery_plan_service import PurchaseDeliveryPlanService
+from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class PurchaseSupplierDeliveryService:
@@ -60,6 +63,10 @@ class PurchaseSupplierDeliveryService:
         if partner_id is None:
             raise ValueError('当前账号未绑定物料供应商，不能使用供应商端功能')
         return int(partner_id)
+
+    @classmethod
+    async def get_supplier_available_delivery_plan_services(cls, db, partner_id: int, query):
+        return await PurchaseDeliveryPlanService.get_supplier_available_plan_list_services(db, partner_id, query)
 
     @classmethod
     async def generate_delivery_no(cls, db: AsyncSession) -> str:
@@ -432,6 +439,29 @@ class PurchaseSupplierDeliveryService:
                 for order_detail in order_detail_rows
                 if getattr(order_detail, 'part_id', None) is not None
             }
+        occupied_quantity_by_order_detail_id: dict[int, float] = {}
+        if order_detail_ids:
+            occupied_rows = (
+                await db.execute(
+                    select(
+                        MaterialInboundDetail.order_detail_id.label('order_detail_id'),
+                        func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0).label('occupied_quantity'),
+                    )
+                    .select_from(MaterialInboundDetail)
+                    .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                    .where(
+                        MaterialInboundDetail.order_detail_id.in_(order_detail_ids),
+                        func.coalesce(MaterialInbound.status, 0) != 2,
+                        func.coalesce(MaterialInbound.is_deleted, 0) != 1,
+                    )
+                    .group_by(MaterialInboundDetail.order_detail_id)
+                )
+            ).mappings().all()
+            occupied_quantity_by_order_detail_id = {
+                int(row.get('order_detail_id')): float(row.get('occupied_quantity') or 0)
+                for row in occupied_rows
+                if row.get('order_detail_id') is not None
+            }
         part_no_map = await cls._get_part_no_map(db, part_ids)
         enriched_detail_list: list[PurchaseSupplierDeliveryDetailModel] = []
         for detail in detail_list:
@@ -449,7 +479,14 @@ class PurchaseSupplierDeliveryService:
             detail_model.arrival_confirmed_qty = pending_snapshot.get('arrival_confirmed_qty')
             detail_model.arrival_exception_qty = pending_snapshot.get('arrival_exception_qty')
             detail_model.pending_arrival_qty = pending_snapshot.get('pending_arrival_qty')
-            detail_model.pending_inbound_qty = pending_snapshot.get('pending_inbound_qty')
+            detail_pending_inbound_qty = float(pending_snapshot.get('pending_inbound_qty') or 0)
+            if order_detail is not None:
+                order_detail_id = int(order_detail.id)
+                order_quantity = float(getattr(order_detail, 'quantity', 0) or 0)
+                occupied_quantity = occupied_quantity_by_order_detail_id.get(order_detail_id, 0)
+                order_remaining_quantity = max(order_quantity - occupied_quantity, 0)
+                detail_pending_inbound_qty = min(detail_pending_inbound_qty, order_remaining_quantity)
+            detail_model.pending_inbound_qty = round(detail_pending_inbound_qty, 3)
             enriched_detail_list.append(detail_model)
         return enriched_detail_list
 
@@ -1071,20 +1108,18 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def sync_delivery_tracking(cls, db: AsyncSession, delivery_ids: set[int]) -> None:
+        affected_order_ids: set[int] = set()
         for delivery_id in {int(item) for item in delivery_ids if item is not None}:
             delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
             if not delivery:
                 continue
+            if getattr(delivery, 'purchase_order_id', None) is not None:
+                affected_order_ids.add(int(delivery.purchase_order_id))
             detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
             if not detail_list:
                 continue
 
             detail_ids = [int(item.id) for item in detail_list if item.id is not None]
-            order_detail_ids = {
-                int(item.purchase_order_detail_id)
-                for item in detail_list
-                if item.purchase_order_detail_id is not None
-            }
 
             linked_received_map: dict[int, float] = {}
             if detail_ids:
@@ -1129,45 +1164,6 @@ class PurchaseSupplierDeliveryService:
                     if item.get('detail_id') is not None
                 }
 
-            order_received_map: dict[int, float] = {}
-            if order_detail_ids:
-                order_rows = (
-                    await db.execute(
-                        select(
-                            MaterialInboundDetail.order_detail_id.label('order_detail_id'),
-                            func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0).label('received_qty'),
-                        )
-                        .select_from(MaterialInboundDetail)
-                        .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
-                        .where(
-                            MaterialInboundDetail.order_detail_id.in_(order_detail_ids),
-                            func.coalesce(MaterialInbound.status, 0) == 1,
-                            func.coalesce(MaterialInbound.is_deleted, 0) != 1,
-                        )
-                        .group_by(MaterialInboundDetail.order_detail_id)
-                    )
-                ).mappings().all()
-                order_received_map = {
-                    int(item.get('order_detail_id')): float(item.get('received_qty') or 0)
-                    for item in order_rows
-                    if item.get('order_detail_id') is not None
-                }
-
-            details_by_order_detail: dict[int, list[PurchaseSupplierDeliveryDetail]] = {}
-            for detail in detail_list:
-                if detail.purchase_order_detail_id is None:
-                    continue
-                details_by_order_detail.setdefault(int(detail.purchase_order_detail_id), []).append(detail)
-
-            fallback_remaining_by_order_detail: dict[int, float] = {}
-            for order_detail_id, order_received_qty in order_received_map.items():
-                related_details = details_by_order_detail.get(order_detail_id, [])
-                linked_total = 0.0
-                for related in related_details:
-                    related_id = int(related.id) if related.id is not None else None
-                    linked_total += linked_received_map.get(related_id, 0.0) if related_id is not None else 0.0
-                fallback_remaining_by_order_detail[order_detail_id] = max(order_received_qty - linked_total, 0.0)
-
             total_received_qty = 0.0
             total_return_qty = 0.0
             total_arrival_confirmed_qty = 0.0
@@ -1176,19 +1172,6 @@ class PurchaseSupplierDeliveryService:
                 detail_id = int(detail.id) if detail.id is not None else None
                 received_qty = linked_received_map.get(detail_id, 0.0) if detail_id is not None else 0.0
                 return_qty = exception_qty_map.get(detail_id, 0.0) if detail_id is not None else 0.0
-
-                # Fallback: if inbound details are not linked by supplier_delivery_detail_id,
-                # allocate confirmed inbound quantity by purchase_order_detail_id to avoid stale "在途".
-                if (
-                    received_qty <= 0
-                    and detail.purchase_order_detail_id is not None
-                    and int(detail.purchase_order_detail_id) in fallback_remaining_by_order_detail
-                ):
-                    order_detail_id = int(detail.purchase_order_detail_id)
-                    fallback_left = fallback_remaining_by_order_detail.get(order_detail_id, 0.0)
-                    if fallback_left > 0:
-                        received_qty = min(float(detail.delivery_qty or 0), fallback_left)
-                        fallback_remaining_by_order_detail[order_detail_id] = max(fallback_left - received_qty, 0.0)
 
                 detail_delivery_qty = cls._to_float(getattr(detail, 'delivery_qty', 0))
                 detail_arrival_exception_qty = cls._to_float(getattr(detail, 'arrival_exception_qty', 0))
@@ -1246,6 +1229,17 @@ class PurchaseSupplierDeliveryService:
                     'updated_at': datetime.now(),
                 },
             )
+        if affected_order_ids:
+            request_rows = (
+                await db.execute(
+                    select(PurchaseOrder.request_id.label('request_id')).where(PurchaseOrder.id.in_(affected_order_ids))
+                )
+            ).mappings().all()
+            for row in request_rows:
+                request_id = row.get('request_id')
+                if request_id is not None:
+                    await PurchaseRequestService.sync_status_by_detail_services(db, {int(request_id)})
+                    await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
 
     @classmethod
     def _build_delivery_pending_snapshot(cls, delivery) -> dict[str, float]:

@@ -172,6 +172,11 @@
             </el-table-column>
             <el-table-column label="延期原因" prop="delayReason" min-width="160" show-overflow-tooltip />
             <el-table-column label="备注" prop="remark" min-width="160" show-overflow-tooltip />
+            <el-table-column label="操作" width="120" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openDeliveryPlan(row)">送货计划</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </template>
       </el-skeleton>
@@ -363,6 +368,16 @@ async function submitRejectTransfer() {
   ElMessage.success("转单成功");
   rejectTransferOpen.value = false;
   getList();
+}
+
+function openDeliveryPlan(row) {
+  router.push({
+    path: "/purchase/deliveryPlan",
+    query: {
+      orderId: row.orderId || row.purchaseOrderId,
+      orderDetailId: row.id,
+    },
+  });
 }
 
 function openExecution(row = {}) {

@@ -188,6 +188,26 @@ async def get_supplier_delivery_available_details(
     return ResponseUtil.success(rows=rows)
 
 
+@supplier_portal_controller.get(
+    '/delivery/available-plans',
+    summary='Supplier available delivery plans',
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:add')],
+)
+async def get_supplier_delivery_available_plans(
+    request: Request,
+    query: Annotated[PurchaseSupplierDeliveryPageQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    rows = await PurchaseSupplierDeliveryService.get_supplier_available_delivery_plan_services(
+        query_db,
+        _current_partner_id(current_user),
+        query,
+    )
+    logger.info('Get supplier available delivery plans successfully')
+    return ResponseUtil.success(rows=rows)
+
+
 @supplier_portal_controller.post(
     '/delivery',
     summary='Supplier creates delivery',

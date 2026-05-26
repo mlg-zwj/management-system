@@ -154,6 +154,8 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
                             'delivery_count': 0,
                             'arrival_count': 0,
                             'inbound_count': 0,
+                            'ordered_quantity': 0,
+                            'inbound_quantity': 0,
                         }
                     }
                 ),
@@ -213,6 +215,8 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
                             'delivery_count': 0,
                             'arrival_count': 0,
                             'inbound_count': 0,
+                            'ordered_quantity': 0,
+                            'inbound_quantity': 0,
                         }
                     }
                 ),
@@ -222,6 +226,55 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(enriched[0]['currentStageCode'], 'split_group')
         self.assertEqual(enriched[0]['currentStageLabel'], '拆单分组')
+
+    async def test_refresh_purchase_request_flow_fields_overwrites_stale_snapshot(self):
+        purchase_request = SimpleNamespace(id=78, status=2, approval_status='approved')
+        stale_snapshot = {
+            'currentStageCode': 'split_group',
+            'nodes': [
+                {'code': 'split_group', 'label': '拆单分组', 'completed': False, 'status': 'current'},
+            ],
+        }
+
+        with (
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=purchase_request),
+            ),
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestService._load_request_execution_snapshot_map',
+                AsyncMock(
+                    return_value={
+                        78: {
+                            'split_group_count': 2,
+                            'purchase_order_count': 2,
+                            'accepted_order_count': 2,
+                            'delivery_count': 5,
+                            'arrival_count': 5,
+                            'inbound_count': 6,
+                            'ordered_quantity': 73,
+                            'inbound_quantity': 51,
+                        }
+                    }
+                ),
+            ),
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDao.edit_purchase_request_dao',
+                AsyncMock(),
+            ) as edit_request,
+        ):
+            result = await PurchaseRequestService.refresh_purchase_request_flow_fields(
+                SimpleNamespace(), 78, stage_snapshot=stale_snapshot
+            )
+
+        self.assertEqual(result['current_stage_code'], 'finish_inbound')
+        edit_request.assert_awaited_once()
+        update_payload = edit_request.await_args.args[1]
+        self.assertEqual(update_payload['id'], 78)
+        self.assertEqual(update_payload['current_stage_code'], 'finish_inbound')
+        finish_node = next(node for node in update_payload['stage_snapshot']['nodes'] if node['code'] == 'finish_inbound')
+        self.assertEqual(finish_node['status'], 'current')
+        self.assertFalse(finish_node['completed'])
 
     async def test_delete_purchase_request_cleans_split_groups(self):
         db = SimpleNamespace(commit=AsyncMock())

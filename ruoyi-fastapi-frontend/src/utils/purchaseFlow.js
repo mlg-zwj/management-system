@@ -78,3 +78,10 @@ export function decisionGroupTagType(status) {
 export function isDecisionConfirmed(status) {
   return String(status || "").trim() === PURCHASE_GROUP_STATUS.DECISION_CONFIRMED;
 }
+
+export function isDecisionFinalized(status) {
+  return [
+    PURCHASE_GROUP_STATUS.DECISION_CONFIRMED,
+    PURCHASE_GROUP_STATUS.ORDERED,
+  ].includes(String(status || "").trim());
+}

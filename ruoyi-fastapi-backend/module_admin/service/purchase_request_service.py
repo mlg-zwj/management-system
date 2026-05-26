@@ -8,6 +8,7 @@ from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
@@ -152,6 +153,8 @@ class PurchaseRequestService:
                 'delivery_count': 0,
                 'arrival_count': 0,
                 'inbound_count': 0,
+                'ordered_quantity': 0,
+                'inbound_quantity': 0,
             }
             for request_id in normalized_ids
         }
@@ -224,16 +227,20 @@ class PurchaseRequestService:
             await db.execute(
                 select(
                     PurchaseOrder.request_id.label('request_id'),
-                    func.count(func.distinct(PurchaseSupplierArrivalConfirm.id)).label('arrival_count'),
+                    func.count(func.distinct(PurchaseSupplierDelivery.id)).label('arrival_count'),
                 )
-                .select_from(PurchaseSupplierArrivalConfirm)
-                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierArrivalConfirm.delivery_id)
+                .select_from(PurchaseSupplierDelivery)
                 .join(PurchaseOrder, PurchaseOrder.id == PurchaseSupplierDelivery.purchase_order_id)
                 .where(
                     PurchaseOrder.request_id.in_(normalized_ids),
                     or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
                     or_(PurchaseSupplierDelivery.is_deleted.is_(None), PurchaseSupplierDelivery.is_deleted == 0),
-                    or_(PurchaseSupplierArrivalConfirm.is_deleted.is_(None), PurchaseSupplierArrivalConfirm.is_deleted == 0),
+                    or_(
+                        PurchaseSupplierDelivery.arrival_status.in_(
+                            ['partial_arrival_confirmed', 'arrival_confirmed']
+                        ),
+                        PurchaseSupplierDelivery.status.in_(['partial_received', 'received']),
+                    ),
                 )
                 .group_by(PurchaseOrder.request_id)
             )
@@ -267,7 +274,83 @@ class PurchaseRequestService:
                 continue
             snapshot_map[int(request_id)]['inbound_count'] = int(row.get('inbound_count') or 0)
 
+        quantity_rows = (
+            await db.execute(
+                select(
+                    PurchaseOrder.request_id.label('request_id'),
+                    func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('ordered_quantity'),
+                    func.coalesce(func.sum(PurchaseOrderDetail.inbound_quantity), 0).label('inbound_quantity'),
+                )
+                .select_from(PurchaseOrderDetail)
+                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+                .where(
+                    PurchaseOrder.request_id.in_(normalized_ids),
+                    or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+                )
+                .group_by(PurchaseOrder.request_id)
+            )
+        ).mappings().all()
+        for row in quantity_rows:
+            request_id = row.get('request_id')
+            if request_id is None:
+                continue
+            snapshot_map[int(request_id)]['ordered_quantity'] = float(row.get('ordered_quantity') or 0)
+            snapshot_map[int(request_id)]['inbound_quantity'] = float(row.get('inbound_quantity') or 0)
+
         return snapshot_map
+
+    @classmethod
+    async def refresh_purchase_request_flow_fields(
+        cls,
+        db: AsyncSession,
+        purchase_request_id: int,
+        *,
+        stage_snapshot: dict | None = None,
+    ) -> dict | None:
+        purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(purchase_request_id))
+        if not purchase_request:
+            return None
+        execution_snapshot = (
+            await cls._load_request_execution_snapshot_map(db, [int(purchase_request_id)])
+        ).get(
+            int(purchase_request_id),
+            {
+                'split_group_count': 0,
+                'purchase_order_count': 0,
+                'accepted_order_count': 0,
+                'delivery_count': 0,
+                'arrival_count': 0,
+                'inbound_count': 0,
+                'ordered_quantity': 0,
+                'inbound_quantity': 0,
+            },
+        )
+        flow_fields = UnifiedProcurementFlowService.build_request_flow_fields(
+            request_status=getattr(purchase_request, 'status', None),
+            approval_status=getattr(purchase_request, 'approval_status', None),
+            split_group_count=execution_snapshot.get('split_group_count', 0),
+            supplier_decision_done=bool(execution_snapshot.get('purchase_order_count', 0)),
+            purchase_order_count=execution_snapshot.get('purchase_order_count', 0),
+            accepted_order_count=execution_snapshot.get('accepted_order_count', 0),
+            delivery_count=execution_snapshot.get('delivery_count', 0),
+            arrival_count=execution_snapshot.get('arrival_count', 0),
+            inbound_count=execution_snapshot.get('inbound_count', 0),
+            ordered_quantity=execution_snapshot.get('ordered_quantity', 0),
+            inbound_quantity=execution_snapshot.get('inbound_quantity', 0),
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+        )
+        update_payload = {
+            'id': int(purchase_request_id),
+            'current_stage_code': flow_fields['current_stage_code'],
+            'stage_snapshot': flow_fields['stage_snapshot'],
+            'abnormal_flag': flow_fields['abnormal_flag'],
+            'abnormal_reason': flow_fields['abnormal_reason'],
+            'abnormal_note': flow_fields['abnormal_note'],
+        }
+        await PurchaseRequestDao.edit_purchase_request_dao(db, update_payload)
+        return update_payload
 
     @classmethod
     def _build_request_progress_fields(cls, row: dict, execution_snapshot: dict, summary: dict) -> dict:
