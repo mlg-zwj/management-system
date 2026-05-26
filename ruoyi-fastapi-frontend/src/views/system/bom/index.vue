@@ -112,8 +112,18 @@
         </div>
       </template>
 
-      <el-table
+      <el-tabs
         v-if="activeTab === 'demand'"
+        v-model="demandViewMode"
+        class="bom-view-tabs"
+        @tab-change="handleDemandViewModeChange"
+      >
+        <el-tab-pane label="平铺列表" name="list" />
+        <el-tab-pane label="按模具树" name="moldTree" />
+      </el-tabs>
+
+      <el-table
+        v-if="activeTab === 'demand' && demandViewMode === 'list'"
         v-loading="loading"
         :data="filteredMaterialDemandRows"
         border
@@ -214,6 +224,141 @@
         </el-table-column>
       </el-table>
 
+      <div v-else-if="activeTab === 'demand'" v-loading="loading" class="bom-tree-table-wrap">
+        <el-empty v-if="!moldDemandTree.length" description="暂无可展示的物料需求" />
+        <el-table
+          v-else
+          :data="moldDemandFlatRows"
+          row-key="id"
+          border
+          :row-class-name="treeTableRowClassName"
+          class="bom-tree-table"
+        >
+          <el-table-column label="模具编号" align="center" min-width="190" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div class="bom-tree-table__mold-cell">
+                <el-button
+                  v-if="row.type === 'mold' && treeTableHasChildren(row)"
+                  link
+                  class="bom-tree-table__toggle"
+                  @click.stop="toggleTreeTableRow(row)"
+                >
+                  <el-icon>
+                    <ArrowDown v-if="treeTableIsExpanded(row)" />
+                    <ArrowRight v-else />
+                  </el-icon>
+                </el-button>
+                <span>{{ treeTableMoldDisplay(row) }}</span>
+                <span v-if="row.countText" class="bom-tree-table__count">{{ row.countText }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="零件编号" align="center" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div :class="['bom-tree-table__part-cell', `is-${row.type}`]">
+                <el-button
+                  v-if="row.type === 'shared-board' && treeTableHasChildren(row)"
+                  link
+                  class="bom-tree-table__toggle"
+                  @click.stop="toggleTreeTableRow(row)"
+                >
+                  <el-icon>
+                    <ArrowDown v-if="treeTableIsExpanded(row)" />
+                    <ArrowRight v-else />
+                  </el-icon>
+                </el-button>
+                <span v-else class="bom-tree-table__toggle-spacer"></span>
+                <span :class="['bom-tree-table__part-code', `is-${row.type}`]">{{ treeTablePartNoDisplay(row) }}</span>
+                <span class="bom-tree-table__toggle-spacer"></span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="零件名称" align="center" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span :class="['bom-tree-table__part-name', `is-${row.type}`]">{{ treeTablePartNameDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="需求类型" align="center" width="110">
+            <template #default="{ row }">
+              <span v-if="treeTableDemandTypeDisplay(row)" :class="['demand-type-badge', treeTableDemandTypeClass(row)]">
+                {{ treeTableDemandTypeDisplay(row) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="物料种类" align="center" width="100">
+            <template #default="{ row }">
+              <span>{{ treeTableMaterialCategoryDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="物料/材质" align="center" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span>{{ treeTableMaterialDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="规格/尺寸" align="center" min-width="210" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span>{{ treeTableDimensionDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="需求数量" align="center" width="100">
+            <template #default="{ row }">
+              <span>{{ treeTableQuantityDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="单位" align="center" width="80">
+            <template #default="{ row }">
+              <span>{{ treeTableUnitDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="总库存" align="center" width="90">
+            <template #default="{ row }">
+              <span>{{ treeTableStockDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="已归属/已分配" align="center" width="110">
+            <template #default="{ row }">
+              <span>{{ treeTableAssignedDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="可用指定料" align="center" width="100">
+            <template #default="{ row }">
+              <span>{{ treeTableAvailableDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="未分配" align="center" width="90">
+            <template #default="{ row }">
+              <span>{{ treeTableUnassignedDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="缺口" align="center" width="90">
+            <template #default="{ row }">
+              <span :class="treeTableShortageClass(row)">{{ treeTableShortageDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="采购状态" align="center" width="110">
+            <template #default="{ row }">
+              <el-tag v-if="treeTablePurchaseStatusDisplay(row) !== '-'" size="small" :type="purchaseStatusTag(treeTablePurchaseStatusDisplay(row))">
+                {{ treeTablePurchaseStatusDisplay(row) }}
+              </el-tag>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="预计到货" align="center" width="120">
+            <template #default="{ row }">
+              <span>{{ treeTableExpectedDateDisplay(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" align="center" width="150" class-name="small-padding fixed-width">
+            <template #default="{ row }">
+              <template v-if="treeTableIsActionable(row)">
+                <el-button link type="primary" icon="Edit" @click="handleUpdate(treeTableDemandRow(row))" v-hasPermi="['system:bom:edit']">修改</el-button>
+                <el-button link type="danger" icon="Delete" @click="handleDelete(treeTableDemandRow(row))" v-hasPermi="['system:bom:remove']">删除</el-button>
+              </template>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
       <el-table v-else-if="activeTab === 'summary'" v-loading="loading" :data="materialSummaryRows" border>
         <el-table-column label="物料编号" align="center" prop="materialNo" min-width="120" />
         <el-table-column label="物料名称" align="center" prop="materialName" min-width="180" show-overflow-tooltip />
@@ -269,7 +414,7 @@
       </el-table>
 
       <pagination
-        v-if="activeTab === 'demand'"
+        v-if="activeTab === 'demand' && demandViewMode === 'list'"
         v-show="total > 0"
         :total="total"
         v-model:page="queryParams.pageNum"
@@ -636,7 +781,7 @@
 import { computed, getCurrentInstance, reactive, ref, toRefs } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { UploadFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, UploadFilled } from '@element-plus/icons-vue'
 import {
   addBom,
   delBom,
@@ -676,6 +821,7 @@ const loading = ref(false)
 const open = ref(false)
 const title = ref('')
 const activeTab = ref('demand')
+const demandViewMode = ref('list')
 const queryRef = ref()
 const bomRef = ref()
 const ids = ref([])
@@ -782,6 +928,12 @@ const purchaseRows = computed(() => {
   }
   return buildPurchaseProgressRows(filteredMaterialDemandRows.value)
 })
+
+const moldDemandTree = computed(() => buildMoldDemandTree(filteredMaterialDemandRows.value))
+
+const expandedMoldTreeKeys = ref([])
+const expandedBoardTreeKeys = ref([])
+const moldDemandFlatRows = computed(() => buildMoldDemandFlatRows(moldDemandTree.value))
 
 const summaryCardRows = computed(() => {
   if (activeTab.value === 'summary') {
@@ -970,6 +1122,7 @@ function newForm() {
 function buildViewSnapshot() {
   return {
     activeTab: activeTab.value,
+    demandViewMode: demandViewMode.value,
     queryParams: {
       ...defaultQueryParams(),
       ...queryParams.value,
@@ -1040,6 +1193,7 @@ function restoreViewState() {
     ...(cached.queryParams || {}),
   }
   activeTab.value = cached.activeTab || 'demand'
+  demandViewMode.value = cached.demandViewMode || 'list'
   detailRows.value = Array.isArray(cached.detailRows) ? cached.detailRows : []
   sharedRequirementRows.value = Array.isArray(cached.sharedRequirementRows) ? cached.sharedRequirementRows : []
   summarySnapshotRows.value = Array.isArray(cached.summaryRows) ? cached.summaryRows : []
@@ -1051,6 +1205,7 @@ function restoreViewState() {
 function persistViewState() {
   saveViewState(VIEW_CACHE_KEY, {
     activeTab: activeTab.value,
+    demandViewMode: demandViewMode.value,
     queryParams: {
       ...defaultQueryParams(),
       ...queryParams.value,
@@ -1260,6 +1415,383 @@ function buildPurchaseProgressRows(rows = []) {
       pendingPurchaseQuantity: roundQuantity(pendingPurchaseQuantity),
     }
   })
+}
+
+function formatTreePartLabel(row = {}) {
+  const partNo = formatPartNoDisplay(row)
+  const partName = formatPartNameDisplay(row)
+  if (partNo === '-' && partName === '-') {
+    return '未绑定零件'
+  }
+  if (partNo === '-') {
+    return partName
+  }
+  if (partName === '-') {
+    return partNo
+  }
+  return `${partNo} / ${partName}`
+}
+
+function sharedRequirementTreeKey(row = {}) {
+  return [
+    row.moldId ?? row.mold_id ?? '',
+    row.sourceJobId ?? row.source_job_id ?? '',
+    row.sharedGroupCode ?? row.shared_group_code ?? '',
+    row.boardPartCode ?? row.board_part_code ?? '',
+    row.materialName ?? row.material_name ?? '',
+    row.sourceId ?? row.id ?? '',
+  ].join('|')
+}
+
+function resolveTreeDemandType(row = {}) {
+  if (row.sourceType === 'bom') {
+    return {
+      type: 'standard',
+      tag: '标准需求',
+      tagType: 'primary',
+    }
+  }
+  if (row.scopeType === 'shared_group') {
+    return {
+      type: 'shared-board',
+      tag: '共料主板',
+      tagType: 'warning',
+    }
+  }
+  return {
+    type: 'exclusive',
+    tag: '独料',
+    tagType: 'success',
+  }
+}
+
+function buildBoardTreeNode(row = {}, index = 0) {
+  const demandType = resolveTreeDemandType(row)
+  return {
+    id: `board:${row.sourceType || 'unknown'}:${row.sourceId ?? row.id ?? index}:${row.moldId ?? ''}:${row.displayPartCode || row.partNo || row.boardPartCode || index}`,
+    type: demandType.type,
+    label: formatTreePartLabel(row),
+    tag: demandType.tag,
+    tagType: demandType.tagType,
+    countText: '',
+    row,
+    children: [],
+  }
+}
+
+function buildFollowerTreeNode(row = {}, index = 0) {
+  return {
+    id: `follower:${row.sourceType || 'unknown'}:${row.sourceId ?? row.id ?? index}:${row.moldId ?? ''}:${row.displayPartCode || row.partNo || index}`,
+    type: 'follower',
+    label: formatTreePartLabel(row),
+    tag: '拼料板',
+    tagType: 'info',
+    countText: '',
+    row,
+    children: [],
+  }
+}
+
+function buildMoldDemandTree(rows = []) {
+  const moldMap = new Map()
+  const sharedBoardMap = new Map()
+  const pendingFollowers = []
+
+  const getMoldNode = (row = {}) => {
+    const moldKey = String(row.moldId ?? row.mold_no ?? row.moldNo ?? row.moldName ?? 'unknown')
+    if (!moldMap.has(moldKey)) {
+      moldMap.set(moldKey, {
+        id: `mold:${moldKey}`,
+        type: 'mold',
+        label: formatMoldDisplay(row),
+        tag: '',
+        tagType: '',
+        countText: '',
+        row,
+        children: [],
+      })
+    }
+    return moldMap.get(moldKey)
+  }
+
+  rows.forEach((row, index) => {
+    if (isSharedFollowerRow(row)) {
+      pendingFollowers.push({ row, index })
+      return
+    }
+
+    const moldNode = getMoldNode(row)
+    const boardNode = buildBoardTreeNode(row, index)
+    moldNode.children.push(boardNode)
+    if (row.scopeType === 'shared_group') {
+      sharedBoardMap.set(sharedRequirementTreeKey(row), boardNode)
+    }
+  })
+
+  pendingFollowers.forEach(({ row, index }) => {
+    const key = sharedRequirementTreeKey(row)
+    let boardNode = sharedBoardMap.get(key)
+    if (!boardNode) {
+      const moldNode = getMoldNode(row)
+      const fallbackBoardRow = {
+        ...row,
+        displayPartCode: row.boardPartCode || row.displayPartCode,
+        displayPartName: row.boardPartName || row.displayPartName,
+        isBoardRow: true,
+      }
+      boardNode = buildBoardTreeNode(fallbackBoardRow, `fallback-${index}`)
+      moldNode.children.push(boardNode)
+      sharedBoardMap.set(key, boardNode)
+    }
+    boardNode.children.push(buildFollowerTreeNode(row, index))
+    boardNode.countText = `${boardNode.children.length} 个拼料板`
+  })
+
+  return Array.from(moldMap.values())
+    .map((node) => ({
+      ...node,
+      countText: `${node.children.length} 个需求`
+    }))
+    .filter((node) => node.children.length > 0)
+}
+
+function buildMoldDemandFlatRows(treeRows = []) {
+  const rows = []
+  const expandedMolds = new Set(expandedMoldTreeKeys.value)
+  const expandedBoards = new Set(expandedBoardTreeKeys.value)
+
+  treeRows.forEach((moldNode) => {
+    rows.push(toTreeTableFlatRow(moldNode, 0))
+    if (!expandedMolds.has(moldNode.id)) {
+      return
+    }
+    ;(moldNode.children || []).forEach((boardNode) => {
+      rows.push(toTreeTableFlatRow(boardNode, 1))
+      if (!expandedBoards.has(boardNode.id)) {
+        return
+      }
+      ;(boardNode.children || []).forEach((followerNode) => {
+        rows.push(toTreeTableFlatRow(followerNode, 2))
+      })
+    })
+  })
+
+  return rows
+}
+
+function toTreeTableFlatRow(node = {}, level = 0) {
+  const { children, ...row } = node
+  return {
+    ...row,
+    level,
+    childCount: Array.isArray(children) ? children.length : 0
+  }
+}
+
+function treeTableHasChildren(node = {}) {
+  return Number(node.childCount || 0) > 0
+}
+
+function treeTableIsExpanded(node = {}) {
+  if (node.type === 'mold') {
+    return expandedMoldTreeKeys.value.includes(node.id)
+  }
+  if (node.type === 'shared-board') {
+    return expandedBoardTreeKeys.value.includes(node.id)
+  }
+  return false
+}
+
+function toggleTreeTableRow(node = {}) {
+  if (!treeTableHasChildren(node)) {
+    return
+  }
+  if (node.type === 'mold') {
+    const keys = new Set(expandedMoldTreeKeys.value)
+    if (keys.has(node.id)) {
+      keys.delete(node.id)
+    } else {
+      keys.add(node.id)
+    }
+    expandedMoldTreeKeys.value = Array.from(keys)
+    return
+  }
+  if (node.type === 'shared-board') {
+    const keys = new Set(expandedBoardTreeKeys.value)
+    if (keys.has(node.id)) {
+      keys.delete(node.id)
+    } else {
+      keys.add(node.id)
+    }
+    expandedBoardTreeKeys.value = Array.from(keys)
+  }
+}
+
+function treeTableDemandRow(node = {}) {
+  return node.row || {}
+}
+
+function treeTableIsBusinessNode(node = {}) {
+  return ['standard', 'exclusive', 'shared-board'].includes(node.type)
+}
+
+function treeTableIsPartNode(node = {}) {
+  return ['standard', 'exclusive', 'shared-board', 'follower'].includes(node.type)
+}
+
+function treeTableMoldDisplay(node = {}) {
+  return node.type === 'mold' ? node.label : ''
+}
+
+function treeTablePartNoDisplay(node = {}) {
+  if (!treeTableIsPartNode(node)) {
+    return ''
+  }
+  return formatPartNoDisplay(treeTableDemandRow(node))
+}
+
+function treeTablePartNameDisplay(node = {}) {
+  if (!treeTableIsPartNode(node)) {
+    return ''
+  }
+  return formatPartNameDisplay(treeTableDemandRow(node))
+}
+
+function treeTableDemandTypeDisplay(node = {}) {
+  return treeTableIsPartNode(node) ? (node.tag || '') : ''
+}
+
+function treeTableDemandTypeClass(node = {}) {
+  if (node.type === 'standard') {
+    return 'is-standard'
+  }
+  if (node.type === 'shared-board') {
+    return 'is-master'
+  }
+  if (node.type === 'follower') {
+    return 'is-shared'
+  }
+  return 'is-exclusive'
+}
+
+function treeTableMaterialCategoryDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  const row = treeTableDemandRow(node)
+  return row.materialCategoryLabel || row.material_category_label || '-'
+}
+
+function treeTableMaterialDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  const row = treeTableDemandRow(node)
+  return row.materialDisplay || row.materialName || row.material_name || '-'
+}
+
+function treeTableDimensionDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  const row = treeTableDemandRow(node)
+  return row.sourceType === 'steel_requirement' ? (row.dimensionText || '-') : (row.specificationText || '-')
+}
+
+function treeTableQuantityDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  const row = treeTableDemandRow(node)
+  const quantity = row.quantityText ?? row.quantity
+  return quantity !== undefined && quantity !== null && quantity !== '' ? quantity : '-'
+}
+
+function treeTableUnitDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  return treeTableDemandRow(node).unit || '-'
+}
+
+function treeTableStockDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  const row = treeTableDemandRow(node)
+  return row.stockQuantity ?? row.totalStockQuantity ?? row.total_stock_quantity ?? '-'
+}
+
+function treeTableAssignedDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  const row = treeTableDemandRow(node)
+  return row.assignedQuantity ?? row.allocatedQuantity ?? '-'
+}
+
+function treeTableAvailableDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  return treeTableDemandRow(node).availableQuantity ?? '-'
+}
+
+function treeTableUnassignedDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  return treeTableDemandRow(node).unassignedQuantity ?? '-'
+}
+
+function treeTableShortageDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  const row = treeTableDemandRow(node)
+  return row.shortageQuantity ?? '-'
+}
+
+function treeTableShortageClass(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return ''
+  }
+  return Number(treeTableDemandRow(node).shortageQuantity || 0) > 0 ? 'text-danger' : 'text-success'
+}
+
+function treeTablePurchaseStatusDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  return treeTableDemandRow(node).purchaseStatus || '-'
+}
+
+function treeTableExpectedDateDisplay(node = {}) {
+  if (!treeTableIsBusinessNode(node)) {
+    return '-'
+  }
+  return parseTime(treeTableDemandRow(node).expectedDate, '{y}-{m}-{d}') || '-'
+}
+
+function treeTableIsActionable(node = {}) {
+  const row = treeTableDemandRow(node)
+  return ['bom', 'steel_requirement'].includes(row.sourceType)
+}
+
+function treeTableRowClassName({ row } = {}) {
+  if (row?.type === 'mold') {
+    return 'bom-tree-table-row is-mold'
+  }
+  if (row?.type === 'shared-board') {
+    return 'bom-tree-table-row is-shared-board'
+  }
+  if (row?.type === 'standard') {
+    return 'bom-tree-table-row is-standard'
+  }
+  if (row?.type === 'follower') {
+    return 'bom-tree-table-row is-follower'
+  }
+  return 'bom-tree-table-row'
 }
 
 function formatMoldDisplay(row = {}) {
@@ -1475,7 +2007,8 @@ async function getSharedRequirementList() {
 
 async function loadActiveTab() {
   if (activeTab.value === 'demand') {
-    await Promise.all([getDetailList(), getSharedRequirementList()])
+    const loadDetailRows = demandViewMode.value === 'moldTree' ? getAllDetailList : getDetailList
+    await Promise.all([loadDetailRows(), getSharedRequirementList()])
     persistViewState()
     return
   }
@@ -2017,6 +2550,14 @@ function handleTabChange() {
   loadActiveTab()
 }
 
+function handleDemandViewModeChange() {
+  ids.value = []
+  selectedRows.value = []
+  single.value = true
+  multiple.value = true
+  loadActiveTab()
+}
+
 function formatRequirementDimension(row = {}) {
   const values = [row.length, row.width, row.height].filter((item) => item !== undefined && item !== null && item !== '')
   if (!values.length) {
@@ -2340,6 +2881,112 @@ init()
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.bom-view-tabs {
+  margin-bottom: 10px;
+}
+
+.bom-view-tabs :deep(.el-tabs__header) {
+  margin-bottom: 8px;
+}
+
+.bom-tree-table-wrap {
+  min-height: 260px;
+}
+
+.bom-tree-table :deep(.bom-tree-table-row .el-table__cell) {
+  background: #fff;
+}
+
+.bom-tree-table :deep(.el-table__cell) {
+  padding: 5px 0;
+}
+
+.bom-tree-table__mold-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  row-gap: 2px;
+  column-gap: 8px;
+  min-width: 0;
+  width: 100%;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  padding-left: 24px;
+  padding-right: 12px;
+}
+
+.bom-tree-table__toggle {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--el-text-color-secondary);
+  vertical-align: middle;
+}
+
+.bom-tree-table__toggle:focus,
+.bom-tree-table__toggle:hover {
+  color: var(--el-text-color-secondary);
+}
+
+.bom-tree-table__mold-cell .bom-tree-table__toggle {
+  position: absolute;
+  left: 4px;
+}
+
+.bom-tree-table__mold-cell span:first-child {
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.bom-tree-table__part-cell {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  align-items: center;
+  justify-items: center;
+  column-gap: 0;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.bom-tree-table__part-cell.is-follower {
+  padding-left: 0;
+}
+
+.bom-tree-table__toggle-spacer {
+  display: inline-block;
+  width: 14px;
+  height: 22px;
+}
+
+.bom-tree-table__part-cell .bom-tree-table__toggle {
+  width: 18px;
+  margin-left: -4px;
+}
+
+.bom-tree-table__part-code,
+.bom-tree-table__part-name {
+  color: var(--el-text-color-primary);
+  font-weight: 500;
+}
+
+.bom-tree-table__part-code.is-follower,
+.bom-tree-table__part-name.is-follower {
+  font-weight: 500;
+  color: var(--el-text-color-regular);
+}
+
+.bom-tree-table__count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.2;
 }
 
 .shared-group-detail {
