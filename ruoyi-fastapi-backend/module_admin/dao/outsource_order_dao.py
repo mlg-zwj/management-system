@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.mold_do import Mold
+from module_admin.entity.do.outsource_batch_do import OutsourceBatchItem
 from module_admin.entity.do.outsource_order_do import OutsourceOrder, OutsourceTracking
 from module_admin.entity.vo.outsource_order_vo import (
     OutsourceOrderExportModel,
@@ -234,13 +235,23 @@ class OutsourceOrderDao:
         )
 
     @classmethod
-    async def delete_outsource_order_dao(cls, db: AsyncSession, outsource_order_ids: list[int]) -> None:
+    async def delete_outsource_order_dao(cls, db: AsyncSession, outsource_order_ids: list[int]) -> list[int]:
+        result = await db.execute(
+            select(OutsourceBatchItem.batch_id).where(
+                OutsourceBatchItem.outsource_order_id.in_(outsource_order_ids)
+            )
+        )
+        affected_batch_ids = sorted({int(item) for item in result.scalars().all()})
+        await db.execute(
+            delete(OutsourceBatchItem).where(OutsourceBatchItem.outsource_order_id.in_(outsource_order_ids))
+        )
         await db.execute(
             delete(OutsourceTracking).where(OutsourceTracking.outsource_order_id.in_(outsource_order_ids))
         )
         await db.execute(
             delete(OutsourceOrder).where(OutsourceOrder.id.in_(outsource_order_ids))
         )
+        return affected_batch_ids
 
     @classmethod
     async def update_status_dao(cls, db: AsyncSession, outsource_order_id: int, status: int, updated_by: int) -> None:

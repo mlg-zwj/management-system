@@ -596,6 +596,7 @@
       title="生成工单（零件BOM校验和NC程序校验）"
       v-model="generateOpen"
       width="90vw"
+      top="4vh"
       append-to-body
       class="generate-work-order-dialog"
     >
@@ -645,72 +646,124 @@
       <el-table
         class="generate-candidate-table"
         v-loading="candidateLoading"
-        :data="groupedCandidateList"
+        :data="candidateTreeFlatRows"
         :empty-text="candidateLoading ? '加载中...' : '未查询到零件数据'"
         size="small"
         row-key="rowKey"
-        :tree-props="{ children: 'children' }"
-        :indent="10"
+        :row-class-name="candidateTreeRowClassName"
         @selection-change="handleCandidateSelectionChange"
       >
           <el-table-column type="selection" width="42" align="center" :selectable="candidateSelectable" />
-        <el-table-column class-name="candidate-project-no-column" label="项目编号" align="center" width="124">
+        <el-table-column class-name="candidate-project-no-column" label="项目编号" align="center" width="136">
           <template #default="scope">
-            <el-tooltip v-if="scope.row.rowType === 'project' && scope.row.displayProjectNo" :content="scope.row.displayProjectNo" placement="top">
-              <span>{{ scope.row.displayProjectNo }}</span>
-            </el-tooltip>
-            <span v-else-if="scope.row.rowType === 'project' && !scope.row.displayProjectNo">--</span>
+            <div v-if="scope.row.rowType === 'project'" class="candidate-tree-cell candidate-tree-cell--group">
+              <el-button
+                v-if="candidateTreeCanExpand(scope.row)"
+                class="candidate-tree-toggle"
+                text
+                @click.stop="toggleCandidateTreeRow(scope.row)"
+              >
+                <el-icon>
+                  <ArrowDown v-if="candidateTreeIsExpanded(scope.row)" />
+                  <ArrowRight v-else />
+                </el-icon>
+              </el-button>
+              <span v-else class="candidate-tree-toggle-spacer"></span>
+              <el-tooltip v-if="scope.row.displayProjectNo" :content="scope.row.displayProjectNo" placement="top">
+                <span class="candidate-tree-main">{{ scope.row.displayProjectNo }}</span>
+              </el-tooltip>
+              <span v-else class="candidate-tree-main">--</span>
+              <span class="candidate-tree-count">{{ candidateTreeCountText(scope.row) }}</span>
+            </div>
           </template>
         </el-table-column>
-          <el-table-column class-name="candidate-mold-no-column" label="模具编号" align="center" width="128">
+          <el-table-column class-name="candidate-mold-no-column" label="模具编号" align="center" width="138">
             <template #default="scope">
-              <el-tooltip v-if="scope.row.rowType === 'mold' && scope.row.moldNo" :content="scope.row.moldNo" placement="top">
-                <span>{{ scope.row.moldNo }}</span>
-              </el-tooltip>
+              <div v-if="scope.row.rowType === 'mold'" class="candidate-tree-cell candidate-tree-cell--group">
+                <el-button
+                  v-if="candidateTreeCanExpand(scope.row)"
+                  class="candidate-tree-toggle"
+                  text
+                  @click.stop="toggleCandidateTreeRow(scope.row)"
+                >
+                  <el-icon>
+                    <ArrowDown v-if="candidateTreeIsExpanded(scope.row)" />
+                    <ArrowRight v-else />
+                  </el-icon>
+                </el-button>
+                <span v-else class="candidate-tree-toggle-spacer"></span>
+                <el-tooltip v-if="scope.row.moldNo" :content="scope.row.moldNo" placement="top">
+                  <span class="candidate-tree-main">{{ scope.row.moldNo }}</span>
+                </el-tooltip>
+                <span v-else class="candidate-tree-main">--</span>
+                <span class="candidate-tree-count">{{ candidateTreeCountText(scope.row) }}</span>
+              </div>
               <span v-else-if="scope.row.rowType === 'project'">--</span>
             </template>
           </el-table-column>
           <el-table-column class-name="candidate-part-no-column" label="零件编号" align="center" width="86">
             <template #default="scope">
-              <span>{{ scope.row.rowType === 'part' ? scope.row.partNo : '' }}</span>
+              <div
+                v-if="['part', 'sharedMaster', 'sharedFollower'].includes(scope.row.rowType)"
+                :class="['candidate-tree-part-cell', `is-${scope.row.rowType}`]"
+              >
+                <el-button
+                  v-if="candidateTreeCanExpand(scope.row)"
+                  class="candidate-tree-part-toggle"
+                  text
+                  @click.stop="toggleCandidateTreeRow(scope.row)"
+                >
+                  <el-icon>
+                    <ArrowDown v-if="candidateTreeIsExpanded(scope.row)" />
+                    <ArrowRight v-else />
+                  </el-icon>
+                </el-button>
+                <span v-else class="candidate-tree-part-spacer"></span>
+                <span>{{ scope.row.partNo || '--' }}</span>
+                <span class="candidate-tree-part-spacer"></span>
+              </div>
             </template>
           </el-table-column>
           <el-table-column class-name="candidate-part-name-column" label="零件名称" align="center" width="92" show-overflow-tooltip>
             <template #default="scope">
-              <span>{{ scope.row.rowType === 'part' ? scope.row.partName : '' }}</span>
+              <span>{{ ['part', 'sharedMaster', 'sharedFollower'].includes(scope.row.rowType) ? scope.row.partName : '' }}</span>
             </template>
           </el-table-column>
         <el-table-column label="需求类型" align="center" prop="bomVersion" width="110">
           <template #default="scope">
-            <el-tooltip v-if="scope.row.rowType === 'part' && scope.row.bomVersion" :content="scope.row.bomVersion" placement="top">
-              <span :class="['demand-type-badge', demandTypeBadgeClass(firstDemandType(scope.row.bomVersion))]">
-                {{ firstDemandType(scope.row.bomVersion) }}
+            <el-tooltip v-if="candidateDemandLabels(scope.row).length" :content="scope.row.bomVersion" placement="top">
+              <span class="candidate-demand-badges">
+                <span
+                  v-for="label in candidateDemandLabels(scope.row)"
+                  :key="label"
+                  :class="['demand-type-badge', demandTypeBadgeClass(label)]"
+                >
+                  {{ label }}
+                </span>
               </span>
             </el-tooltip>
-            <span v-else>{{ scope.row.rowType === 'part' ? '--' : '' }}</span>
+            <span v-else>{{ candidateIsPartLike(scope.row) ? '--' : '' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="物料种类" align="center" prop="bomCount" width="72" />
-        <el-table-column label="工艺路线" align="center" prop="processName" width="96" show-overflow-tooltip>
+        <el-table-column label="物料种类" align="center" prop="bomCount" width="72">
           <template #default="scope">
-            <el-tooltip v-if="scope.row.rowType === 'part' && scope.row.processName" :content="scope.row.processName" placement="top">
-              <span>{{ firstProcessName(scope.row.processName) }}</span>
-            </el-tooltip>
-            <span v-else>{{ scope.row.rowType === 'part' ? '--' : '' }}</span>
+            <span>{{ candidateIsSharedFollower(scope.row) ? '' : scope.row.bomCount }}</span>
           </template>
         </el-table-column>
         <el-table-column label="工序数" align="center" prop="operationCount" width="66" />
-        <el-table-column label="零件数量" align="center" prop="remainingQuantity" width="78" />
+        <el-table-column label="零件数量" align="center" prop="partQuantity" width="78" />
         <el-table-column label="NC程序状态" align="center" width="104">
           <template #default="scope">
-            <el-tag :type="candidateNcProgramTagType(scope.row)">
+            <span v-if="candidateIsSharedFollower(scope.row)"></span>
+            <el-tag v-else :type="candidateNcProgramTagType(scope.row)">
               {{ candidateNcProgramLabel(scope.row) }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="物料状态" align="center" width="92">
           <template #default="scope">
-            <template v-if="scope.row.rowType !== 'part'">
+            <span v-if="candidateIsSharedFollower(scope.row)"></span>
+            <template v-else-if="!candidateIsPartLike(scope.row)">
               <el-tag v-if="Number(scope.row.blockedPartCount || 0) === 0" type="success">本组可生成</el-tag>
               <el-tag v-else-if="Number(scope.row.selectablePartCount || 0) > 0" type="warning">部分可生成</el-tag>
               <el-tag v-else type="info">不可生成</el-tag>
@@ -724,25 +777,26 @@
         </el-table-column>
         <el-table-column label="预计到货" align="center" width="118">
           <template #default="scope">
-            <span>{{ formatCandidateExpectedArrival(scope.row) }}</span>
+            <span>{{ candidateIsSharedFollower(scope.row) ? '' : formatCandidateExpectedArrival(scope.row) }}</span>
           </template>
         </el-table-column>
         <el-table-column class-name="candidate-generate-status-column" label="生成状态" align="center" width="102">
           <template #default="scope">
+            <span v-if="candidateIsSharedFollower(scope.row)"></span>
             <el-tag
-              v-if="scope.row.rowType === 'part' ? scope.row.selectable : Number(scope.row.selectablePartCount || 0) > 0"
+              v-else-if="candidateIsPartLike(scope.row) ? scope.row.selectable : Number(scope.row.selectablePartCount || 0) > 0"
               type="success"
             >
-              {{ scope.row.rowType === 'part' ? '可生成' : `可生成${scope.row.selectablePartCount}个` }}
+              {{ candidateIsPartLike(scope.row) ? '可生成' : `可生成${scope.row.selectablePartCount}个` }}
             </el-tag>
             <el-tag v-else type="warning">
-              {{ scope.row.rowType === 'part' ? '不可生成' : '无可生成零件' }}
+              {{ candidateIsPartLike(scope.row) ? '不可生成' : '无可生成零件' }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column class-name="candidate-block-reason-column" label="不可生成原因" align="center" :show-overflow-tooltip="true">
           <template #default="scope">
-            <span>{{ scope.row.blockReason || '--' }}</span>
+            <span>{{ candidateIsSharedFollower(scope.row) ? '' : (scope.row.blockReason || '--') }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -859,6 +913,7 @@
 import { computed, getCurrentInstance, onActivated, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { ArrowDown, ArrowRight } from '@element-plus/icons-vue'
 import VueOfficeExcel from '@vue-office/excel'
 import QRCode from 'qrcode'
 import { delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderElectronicOrder, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
@@ -887,6 +942,9 @@ const candidateIds = ref([])
 const candidateTargets = ref([])
 const workOrderList = ref([])
 const candidateList = ref([])
+const expandedCandidateProjectKeys = ref(new Set())
+const expandedCandidateMoldKeys = ref(new Set())
+const expandedCandidateSharedKeys = ref(new Set())
 const boardLoading = ref(false)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
@@ -989,9 +1047,13 @@ function selectablePartIdsOf(row) {
     return []
   }
   if (Array.isArray(row.selectablePartIds)) {
-    return uniqueNumberList(row.selectablePartIds)
+    const ownIds = uniqueNumberList(row.selectablePartIds)
+    const childIds = Array.isArray(row.rawChildren)
+      ? row.rawChildren.flatMap((item) => selectablePartIdsOf(item))
+      : []
+    return uniqueNumberList([...ownIds, ...childIds])
   }
-  if (row.rowType === 'part' && row.selectable && row.partId) {
+  if (['part', 'sharedMaster', 'sharedFollower'].includes(row.rowType) && row.selectable && row.partId) {
     return [Number(row.partId)]
   }
   return []
@@ -1001,13 +1063,14 @@ function candidateNcProgramPartRows(row) {
   if (!row) {
     return []
   }
-  if (row.rowType === 'part') {
+  if (['part', 'sharedMaster', 'sharedFollower'].includes(row.rowType)) {
     return [row]
   }
-  if (!Array.isArray(row.children)) {
+  const children = Array.isArray(row.rawChildren) ? row.rawChildren : row.children
+  if (!Array.isArray(children)) {
     return []
   }
-  return row.children.flatMap((item) => candidateNcProgramPartRows(item))
+  return children.flatMap((item) => candidateNcProgramPartRows(item))
 }
 
 function candidateNcProgramSummary(row) {
@@ -1015,7 +1078,7 @@ function candidateNcProgramSummary(row) {
   if (!partRows.length) {
     return { label: '--', tagType: 'info' }
   }
-  if (row?.rowType === 'part') {
+  if (['part', 'sharedMaster', 'sharedFollower'].includes(row?.rowType)) {
     const status = row.ncProgramStatus
     if (status === 'missing_program') {
       return { label: row.ncProgramStatusLabel || '缺失', tagType: 'danger' }
@@ -1102,8 +1165,54 @@ const groupedCandidateList = computed(() => {
     }
   }
 
+  function createSharedMasterRow(masterRow, followerRows, projectKey, moldKey, moldIndex, partIndex) {
+    const childRows = followerRows.map((item, followerIndex) => ({
+      ...item,
+      rowKey: `${projectKey}_${moldKey}_SHARED_${masterRow.sharedGroupKey || masterRow.partId}_${item.partId || 'NO_PART'}_${moldIndex}_${partIndex}_${followerIndex}`,
+      rowType: 'sharedFollower',
+      totalPartCount: 1,
+      selectablePartCount: item.selectablePartIds?.length || 0,
+      blockedPartCount: item.selectablePartIds?.length ? 0 : 1,
+    }))
+    const selectablePartIds = uniqueNumberList([
+      ...(masterRow.selectablePartIds || []),
+      ...childRows.flatMap((item) => item.selectablePartIds || []),
+    ])
+    return {
+      ...masterRow,
+      rowKey: `${projectKey}_${moldKey}_SHARED_MASTER_${masterRow.sharedGroupKey || masterRow.partId}_${moldIndex}_${partIndex}`,
+      rowType: 'sharedMaster',
+      partNo: masterRow.sharedBoardPartCode || masterRow.partNo,
+      partName: masterRow.sharedBoardPartName || masterRow.partName,
+      totalPartCount: 1 + childRows.length,
+      selectablePartCount: selectablePartIds.length,
+      blockedPartCount: (Number(masterRow.selectablePartIds?.length || 0) > 0 ? 0 : 1) + childRows.reduce((sum, item) => sum + Number(item.blockedPartCount || 0), 0),
+      selectablePartIds,
+      children: childRows,
+    }
+  }
+
   function buildMoldRow(projectKey, moldKey, items, moldIndex, projectIndex) {
-    const partRows = items.map((item, partIndex) => createPartRow(item, projectKey, moldKey, `${moldIndex}_${partIndex}`))
+    const rawPartRows = items.map((item, partIndex) => createPartRow(item, projectKey, moldKey, `${moldIndex}_${partIndex}`))
+    const sharedGroupRows = new Map()
+    const standaloneRows = []
+    rawPartRows.forEach((partRow) => {
+      const groupKey = partRow.sharedGroupKey
+      if (!groupKey) {
+        standaloneRows.push(partRow)
+        return
+      }
+      if (!sharedGroupRows.has(groupKey)) {
+        sharedGroupRows.set(groupKey, [])
+      }
+      sharedGroupRows.get(groupKey).push(partRow)
+    })
+    const partRows = [...standaloneRows]
+    sharedGroupRows.forEach((rows, groupIndex) => {
+      const masterRow = rows.find((item) => item.sharedGroupRole === 'master') || rows[0]
+      const followerRows = rows.filter((item) => item.partId !== masterRow.partId)
+      partRows.push(createSharedMasterRow(masterRow, followerRows, projectKey, moldKey, moldIndex, groupIndex))
+    })
     const [firstPart] = partRows
     if (!firstPart) {
       return null
@@ -1124,6 +1233,7 @@ const groupedCandidateList = computed(() => {
       bomVersion: '',
       bomCount: sumBomCount(partRows),
       processName: '',
+      partQuantity: partRows.reduce((sum, item) => sum + Number(item.partQuantity || 0), 0),
       remainingQuantity: partRows.reduce((sum, item) => sum + Number(item.remainingQuantity || 0), 0),
       totalPartCount: partRows.length,
       selectablePartCount: selectablePartIds.length,
@@ -1165,6 +1275,7 @@ const groupedCandidateList = computed(() => {
       bomVersion: '',
       bomCount: sumBomCount(allPartRows),
       processName: '',
+      partQuantity: moldRows.reduce((sum, item) => sum + Number(item.partQuantity || 0), 0),
       remainingQuantity: moldRows.reduce((sum, item) => sum + Number(item.remainingQuantity || 0), 0),
       totalPartCount,
       selectablePartCount: selectablePartIds.length,
@@ -1175,6 +1286,45 @@ const groupedCandidateList = computed(() => {
       children: moldRows,
     }
   }).filter(Boolean)
+})
+
+function toCandidateTreeFlatRow(row, level = 0) {
+  const { children, ...rest } = row
+  return {
+    ...rest,
+    level,
+    childCount: Array.isArray(children) ? children.length : 0,
+    rawChildren: Array.isArray(children) ? children : [],
+  }
+}
+
+const candidateTreeFlatRows = computed(() => {
+  const rows = []
+  groupedCandidateList.value.forEach((projectRow) => {
+    rows.push(toCandidateTreeFlatRow(projectRow, 0))
+    if (!expandedCandidateProjectKeys.value.has(projectRow.rowKey)) {
+      return
+    }
+    const moldRows = projectRow.children || []
+    moldRows.forEach((moldRow) => {
+      rows.push(toCandidateTreeFlatRow(moldRow, 1))
+      if (!expandedCandidateMoldKeys.value.has(moldRow.rowKey)) {
+        return
+      }
+      const partRows = moldRow.children || []
+      partRows.forEach((partRow) => {
+        rows.push(toCandidateTreeFlatRow(partRow, 2))
+        if (partRow.rowType !== 'sharedMaster' || !expandedCandidateSharedKeys.value.has(partRow.rowKey)) {
+          return
+        }
+        const followerRows = partRow.children || []
+        followerRows.forEach((followerRow) => {
+          rows.push(toCandidateTreeFlatRow(followerRow, 3))
+        })
+      })
+    })
+  })
+  return rows
 })
 const sumQualifiedQuantity = computed(() => {
   return filteredWorkOrderList.value.reduce((sum, item) => sum + Number(item.qualifiedQuantity || 0), 0)
@@ -2078,6 +2228,9 @@ function getCandidateList() {
   candidateLoading.value = true
   candidateIds.value = []
   candidateTargets.value = []
+  expandedCandidateProjectKeys.value = new Set()
+  expandedCandidateMoldKeys.value = new Set()
+  expandedCandidateSharedKeys.value = new Set()
   candidatePendingPoolTotal.value = 0
   const candidateRequest = listWorkOrderCandidates(candidateQuery.value).then((response) => {
     candidateList.value = response.data || []
@@ -2161,7 +2314,7 @@ function handleCandidateSelectionChange(selection) {
       result.push({ targetType: 'mold', moldId: item.moldId })
       return result
     }
-    if (item.rowType === 'part' && item.partId) {
+    if (['part', 'sharedMaster', 'sharedFollower'].includes(item.rowType) && item.partId) {
       result.push({ targetType: 'part', partId: item.partId })
     }
     return result
@@ -2171,6 +2324,9 @@ function handleCandidateSelectionChange(selection) {
 function openGenerateDialog() {
   candidateIds.value = []
   candidateTargets.value = []
+  expandedCandidateProjectKeys.value = new Set()
+  expandedCandidateMoldKeys.value = new Set()
+  expandedCandidateSharedKeys.value = new Set()
   generateOpen.value = true
   invalidateWorkOrderViewCache()
   ensureCandidateListLoaded(true)
@@ -2602,10 +2758,99 @@ function formatNcAttachmentFileSize(value) {
 }
 
 function candidateSelectable(row) {
-  if (row.rowType === 'part') {
+  if (candidateIsSharedFollower(row)) {
+    return false
+  }
+  if (candidateIsPartLike(row)) {
     return !!row.partId && !!row.selectable
   }
   return Number(row.selectablePartCount || 0) > 0
+}
+
+function candidateIsPartLike(row) {
+  return ['part', 'sharedMaster', 'sharedFollower'].includes(row?.rowType)
+}
+
+function candidateIsSharedFollower(row) {
+  return row?.rowType === 'sharedFollower'
+}
+
+function candidateTreeCanExpand(row) {
+  return ['project', 'mold', 'sharedMaster'].includes(row?.rowType) && Number(row.childCount || 0) > 0
+}
+
+function candidateTreeIsExpanded(row) {
+  if (row?.rowType === 'project') {
+    return expandedCandidateProjectKeys.value.has(row.rowKey)
+  }
+  if (row?.rowType === 'mold') {
+    return expandedCandidateMoldKeys.value.has(row.rowKey)
+  }
+  if (row?.rowType === 'sharedMaster') {
+    return expandedCandidateSharedKeys.value.has(row.rowKey)
+  }
+  return false
+}
+
+function toggleCandidateTreeRow(row) {
+  if (!candidateTreeCanExpand(row)) {
+    return
+  }
+  if (row.rowType === 'project') {
+    const next = new Set(expandedCandidateProjectKeys.value)
+    if (next.has(row.rowKey)) {
+      next.delete(row.rowKey)
+    } else {
+      next.add(row.rowKey)
+    }
+    expandedCandidateProjectKeys.value = next
+    return
+  }
+  if (row.rowType === 'sharedMaster') {
+    const next = new Set(expandedCandidateSharedKeys.value)
+    if (next.has(row.rowKey)) {
+      next.delete(row.rowKey)
+    } else {
+      next.add(row.rowKey)
+    }
+    expandedCandidateSharedKeys.value = next
+    return
+  }
+  const next = new Set(expandedCandidateMoldKeys.value)
+  if (next.has(row.rowKey)) {
+    next.delete(row.rowKey)
+  } else {
+    next.add(row.rowKey)
+  }
+  expandedCandidateMoldKeys.value = next
+}
+
+function candidateTreeCountText(row) {
+  const totalPartCount = Number(row?.totalPartCount || 0)
+  const selectablePartCount = Number(row?.selectablePartCount || 0)
+  if (!totalPartCount) {
+    return ''
+  }
+  if (selectablePartCount > 0 && selectablePartCount < totalPartCount) {
+    return `${totalPartCount}个零件，可生成${selectablePartCount}个`
+  }
+  return `${totalPartCount}个零件`
+}
+
+function candidateTreeRowClassName({ row }) {
+  if (row?.rowType === 'project') {
+    return 'candidate-tree-row is-project'
+  }
+  if (row?.rowType === 'mold') {
+    return 'candidate-tree-row is-mold'
+  }
+  if (row?.rowType === 'sharedMaster') {
+    return 'candidate-tree-row is-shared-master'
+  }
+  if (row?.rowType === 'sharedFollower') {
+    return 'candidate-tree-row is-shared-follower'
+  }
+  return 'candidate-tree-row is-part'
 }
 
 function formatCandidateReasonSummary(summary) {
@@ -2616,26 +2861,45 @@ function formatCandidateReasonSummary(summary) {
   return entries.map(([reason, count]) => `${reason}${count > 1 ? `${count}个` : ''}`).join('，')
 }
 
-function firstProcessName(value) {
-  if (!value) {
-    return '--'
+function candidateDemandLabels(row = {}) {
+  if (row.rowType === 'sharedMaster') {
+    return ['共料主板']
   }
-  return String(value).split('->')[0]?.trim() || String(value)
+  if (row.rowType === 'sharedFollower') {
+    return ['拼料板']
+  }
+  if (row.sharedGroupRole === 'master') {
+    return ['共料主板']
+  }
+  if (row.sharedGroupRole === 'follower') {
+    return ['拼料板']
+  }
+  const source = row.bomVersion || row.bomScopeLabel || ''
+  return [...new Set(
+    String(source)
+      .split(/[,，、]/)
+      .map((item) => normalizeCandidateDemandLabel(item.trim()))
+      .filter(Boolean)
+  )]
 }
 
-function firstDemandType(value) {
-  if (!value) {
-    return '--'
+function normalizeCandidateDemandLabel(label) {
+  const text = String(label || '').trim()
+  if (text === '共料板') {
+    return '共料主板'
   }
-  return String(value).split(',')[0]?.trim() || String(value)
+  if (text === '独占料' || text === '独料板') {
+    return '独料'
+  }
+  return text
 }
 
 function demandTypeBadgeClass(label) {
   const text = String(label || '').trim()
-  if (text === '共料板') {
+  if (text === '共料板' || text === '共料主板' || text === '拼料板') {
     return 'is-shared'
   }
-  if (text === '独占料' || text === '独料板') {
+  if (text === '独占料' || text === '独料板' || text === '独料') {
     return 'is-exclusive'
   }
   return 'is-standard'
@@ -3026,7 +3290,7 @@ function resolvePlanStartTime(row = {}) {
 }
 
 function formatCandidateExpectedArrival(row = {}) {
-  if (row.rowType !== 'part') {
+  if (!candidateIsPartLike(row)) {
     return '--'
   }
   if (Number(row.inTransitQuantity || 0) <= 0) {
@@ -3896,18 +4160,37 @@ onActivated(() => {
 }
 
 .generate-dialog-body {
-  max-height: 68vh;
+  height: 100%;
+  max-height: none;
   overflow-y: auto;
   padding-right: 0;
 }
 
-:deep(.generate-work-order-dialog) {
+:global(.generate-work-order-dialog.el-dialog),
+:global(.generate-work-order-dialog .el-dialog) {
+  display: flex;
+  flex-direction: column;
+  height: 88vh;
+  max-height: 88vh;
   max-width: 90vw;
+  margin-top: 4vh !important;
+  margin-bottom: 0 !important;
 }
 
-:deep(.generate-work-order-dialog .el-dialog__body) {
+:global(.generate-work-order-dialog.el-dialog .el-dialog__body),
+:global(.generate-work-order-dialog .el-dialog .el-dialog__body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
   padding-right: 16px;
   padding-left: 16px;
+}
+
+:global(.generate-work-order-dialog.el-dialog .el-dialog__header),
+:global(.generate-work-order-dialog.el-dialog .el-dialog__footer),
+:global(.generate-work-order-dialog .el-dialog .el-dialog__header),
+:global(.generate-work-order-dialog .el-dialog .el-dialog__footer) {
+  flex: 0 0 auto;
 }
 
 .generate-dialog-body :deep(.generate-candidate-table .el-table__header-wrapper th .cell),
@@ -3926,13 +4209,16 @@ onActivated(() => {
   font-size: 14px;
 }
 
-.generate-dialog-body :deep(.candidate-project-no-column .cell) {
-  width: fit-content;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: left;
-  white-space: nowrap;
-  transform: translateX(-8px);
+.generate-dialog-body :deep(.generate-candidate-table .el-table__cell) {
+  padding: 5px 0;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row .el-table__cell) {
+  background: #fff;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-shared-follower .el-table__cell:first-child .cell) {
+  visibility: hidden;
 }
 
 .generate-dialog-body :deep(.candidate-mold-no-column .cell),
@@ -3944,6 +4230,102 @@ onActivated(() => {
 
 .generate-dialog-body :deep(.candidate-generate-status-column .el-tag) {
   font-size: 12px;
+}
+
+.candidate-tree-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  row-gap: 2px;
+  column-gap: 8px;
+  min-width: 0;
+  width: 100%;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  padding-left: 24px;
+  padding-right: 12px;
+}
+
+.candidate-tree-main,
+.candidate-tree-count {
+  flex-basis: 100%;
+  text-align: center;
+}
+
+.candidate-tree-main {
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.candidate-tree-count {
+  font-size: 12px;
+  color: #55729a;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.candidate-tree-toggle {
+  position: absolute;
+  left: 4px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--el-text-color-secondary);
+  vertical-align: middle;
+}
+
+.candidate-tree-toggle:focus,
+.candidate-tree-toggle:hover {
+  color: var(--el-text-color-secondary);
+}
+
+.candidate-tree-toggle-spacer {
+  position: absolute;
+  left: 4px;
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+}
+
+.candidate-tree-part-cell {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  align-items: center;
+  justify-items: center;
+  column-gap: 0;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.candidate-tree-part-toggle {
+  width: 18px;
+  height: 22px;
+  margin-left: -4px;
+  padding: 0;
+  color: var(--el-text-color-secondary);
+}
+
+.candidate-tree-part-toggle:focus,
+.candidate-tree-part-toggle:hover {
+  color: var(--el-text-color-secondary);
+}
+
+.candidate-tree-part-spacer {
+  display: inline-block;
+  width: 14px;
+  height: 22px;
+}
+
+.candidate-demand-badges {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .demand-type-badge {
@@ -3983,11 +4365,6 @@ onActivated(() => {
   white-space: normal;
   word-break: break-word;
   line-height: 1.4;
-}
-
-.generate-dialog-body :deep(.generate-candidate-table .el-table__expand-icon) {
-  margin-left: -2px;
-  margin-right: 6px;
 }
 
 .detail-dialog-body {

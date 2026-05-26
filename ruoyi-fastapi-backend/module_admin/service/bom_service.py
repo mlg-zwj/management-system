@@ -1007,6 +1007,175 @@ class BomService:
         return output.getvalue()
 
     @classmethod
+    async def append_related_bom_sheet_services(
+        cls, db: AsyncSession, workbook_bytes: bytes, source_rows: list[dict]
+    ) -> bytes:
+        part_ids = sorted({
+            int(part_id)
+            for part_id in (
+                cls._first_value(row, 'partId', 'part_id')
+                for row in source_rows
+            )
+            if part_id is not None
+        })
+        if not part_ids:
+            return workbook_bytes
+
+        rows = await cls._build_related_bom_export_rows(db, part_ids)
+        wb = load_workbook(io.BytesIO(workbook_bytes))
+        sheet_name = cls._unique_bom_sheet_name(wb, '相关BOM')
+        ws = wb.create_sheet(sheet_name)
+        cls._write_bom_rows_sheet(ws, rows, title='相关BOM信息')
+        output = io.BytesIO()
+        wb.save(output)
+        return output.getvalue()
+
+    @classmethod
+    async def _build_related_bom_export_rows(cls, db: AsyncSession, part_ids: list[int]) -> list[dict]:
+        normalized_part_ids = sorted({int(part_id) for part_id in part_ids if part_id is not None})
+        if not normalized_part_ids:
+            return []
+        part_rows = await db.execute(
+            select(Part.id, Part.mold_id).where(Part.id.in_(normalized_part_ids), Part.is_deleted == 0)
+        )
+        mold_ids = sorted({
+            int(mold_id)
+            for _, mold_id in part_rows.all()
+            if mold_id is not None
+        })
+        related_rows: list[dict] = []
+        for mold_id in mold_ids:
+            bom_rows = await BomDao.get_bom_list(
+                db,
+                BomPageQueryModel(page_num=1, page_size=10000, mold_id=mold_id),
+                is_page=False,
+            )
+            requirement_rows = await cls._build_requirement_export_rows(db, mold_id, bom_rows)
+            for row in [*bom_rows, *requirement_rows]:
+                part_id = cls._first_value(row, 'partId', 'part_id')
+                if part_id is not None and int(part_id) in normalized_part_ids:
+                    related_rows.append(row)
+        return cls._normalize_export_source_rows(related_rows)
+
+    @staticmethod
+    def _unique_bom_sheet_name(wb, preferred_name: str) -> str:
+        name = preferred_name[:31] or '相关BOM'
+        if name not in wb.sheetnames:
+            return name
+        base = name[:28]
+        index = 2
+        while f'{base}_{index}' in wb.sheetnames:
+            index += 1
+        return f'{base}_{index}'[:31]
+
+    @classmethod
+    def _write_bom_rows_sheet(cls, ws, rows: list[dict], title: str = '相关BOM信息') -> None:
+        ws.title = ws.title or '相关BOM'
+        thin = Side(style='thin', color='B7CDE3')
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+        title_font = Font(name='Microsoft YaHei', size=18, bold=True)
+        header_font = Font(name='Microsoft YaHei', size=10, bold=True)
+        normal_font = Font(name='Microsoft YaHei', size=10)
+        table_fill = PatternFill('solid', fgColor='EAF5FF')
+        summary_fill = PatternFill('solid', fgColor='FFF2CC')
+
+        widths = [6, 18, 14, 12, 10, 10, 10, 10, 10, 12, 12, 12, 14, 12, 34, 12, 12]
+        for index, width in enumerate(widths, start=1):
+            ws.column_dimensions[get_column_letter(index)].width = width
+
+        def style(row: int, col: int, *, font=None, fill=None, align=None) -> None:
+            cell = ws.cell(row=row, column=col)
+            cell.border = border
+            cell.font = font or normal_font
+            cell.alignment = align or Alignment(horizontal='center', vertical='center', wrap_text=True)
+            if fill:
+                cell.fill = fill
+
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=17)
+        ws.cell(row=1, column=1, value=title)
+        for col in range(1, 18):
+            style(1, col, font=title_font)
+
+        header_row = 3
+        for col, header in enumerate(cls.BOM_EXCEL_HEADERS, start=1):
+            ws.cell(header_row, col, header)
+            style(header_row, col, fill=table_fill, font=header_font)
+
+        current_row = header_row + 1
+        total_quantity = Decimal('0')
+        total_material_fee = Decimal('0')
+        total_heat_fee = Decimal('0')
+        total_processing_fee = Decimal('0')
+        total_amount = Decimal('0')
+        has_material_fee = False
+        has_heat_fee = False
+        has_processing_fee = False
+        has_total_amount = False
+        for index, row in enumerate(rows, start=1):
+            length = row.get('length')
+            width = row.get('width')
+            height = row.get('height')
+            if not any(item not in (None, '') for item in (length, width, height)):
+                length, width, height = cls._parse_dimension(row.get('specification'))
+            quantity = cls._to_decimal(row.get('quantity'))
+            material_fee_source = cls._first_value(row, 'materialFee', 'material_fee')
+            heat_fee_source = cls._first_value(row, 'heatTreatmentFee', 'heat_treatment_fee')
+            processing_fee_source = cls._first_value(row, 'processingFee', 'processing_fee')
+            amount_source = cls._first_value(row, 'totalAmount', 'total_amount')
+            material_fee = cls._to_decimal(material_fee_source)
+            heat_fee = cls._to_decimal(heat_fee_source)
+            processing_fee = cls._to_decimal(processing_fee_source)
+            amount = cls._to_decimal(amount_source)
+            has_material_fee = has_material_fee or material_fee_source not in (None, '')
+            has_heat_fee = has_heat_fee or heat_fee_source not in (None, '')
+            has_processing_fee = has_processing_fee or processing_fee_source not in (None, '')
+            has_total_amount = has_total_amount or amount_source not in (None, '')
+            total_quantity += quantity
+            total_material_fee += material_fee
+            total_heat_fee += heat_fee
+            total_processing_fee += processing_fee
+            total_amount += amount
+            values = [
+                index,
+                row.get('partName') or row.get('part_name') or row.get('materialName') or row.get('material_name'),
+                row.get('partNo') or row.get('part_no') or row.get('materialNo') or row.get('material_no'),
+                row.get('materialName') or row.get('material_name'),
+                cls._number_value(length),
+                cls._number_value(width),
+                cls._number_value(height),
+                cls._number_value(quantity),
+                cls._number_value(row.get('weight')),
+                row.get('heatTreatment') or row.get('heat_treatment'),
+                cls._number_value(row.get('materialUnitPrice') or row.get('material_unit_price')),
+                cls._number_value(material_fee_source),
+                cls._number_value(row.get('heatTreatmentUnitPrice') or row.get('heat_treatment_unit_price')),
+                cls._number_value(heat_fee_source),
+                row.get('processName') or row.get('process_name'),
+                cls._number_value(processing_fee_source),
+                cls._number_value(amount_source),
+            ]
+            for col, value in enumerate(values, start=1):
+                ws.cell(current_row, col, value)
+                align = Alignment(horizontal='center', vertical='center', wrap_text=False) if col == 15 else None
+                style(current_row, col, align=align)
+            current_row += 1
+
+        summary_values = [
+            '', '', '', '', '', '', '',
+            cls._number_value(total_quantity),
+            '', '', '',
+            cls._number_value(total_material_fee) if has_material_fee else None,
+            '',
+            cls._number_value(total_heat_fee) if has_heat_fee else None,
+            '',
+            cls._number_value(total_processing_fee) if has_processing_fee else None,
+            cls._number_value(total_amount) if has_total_amount else None,
+        ]
+        for col, value in enumerate(summary_values, start=1):
+            ws.cell(current_row, col, value)
+            style(current_row, col, fill=summary_fill, font=header_font)
+
+    @classmethod
     def _find_bom_header_row(cls, ws) -> tuple[int, dict[str, int]]:
         for row_index in range(1, min(ws.max_row, 30) + 1):
             headers = {

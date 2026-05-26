@@ -22,6 +22,7 @@ from module_admin.entity.vo.outsource_order_vo import (
     OutsourceTrackingModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.service.bom_service import BomService
 from module_admin.service.outsource_order_service import OutsourceOrderService
 from utils.common_util import bytes2file_response
 from utils.log_util import logger
@@ -71,6 +72,7 @@ async def export_outsource_purchase_by_mold(
         query_db, outsource_order_export_query
     )
     export_result = await OutsourceOrderService.export_outsource_purchase_by_mold_services(outsource_order_list)
+    export_result = await BomService.append_related_bom_sheet_services(query_db, export_result, outsource_order_list)
     logger.info('按模具导出委外采购单成功')
     return ResponseUtil.streaming(data=bytes2file_response(export_result))
 
