@@ -2163,7 +2163,11 @@ class WorkOrderService:
             base_keys = unique_record_keys([row.get('operationName'), row.get('operationNo')])
             strict_keys: list[Any] = [row.get('operationDisplayName')]
             strict_keys.extend(f'{base_key}-{face_key}' for base_key in base_keys for face_key in face_keys)
-            fallback_keys = [] if face_keys else [row.get('operationNo'), row.get('operationName'), row.get('index')]
+            fallback_keys = (
+                []
+                if face_keys or cls._is_electronic_order_quality_operation_row(row)
+                else [row.get('operationNo'), row.get('operationName'), row.get('index')]
+            )
             return unique_record_keys([*strict_keys, *fallback_keys])
 
         schedule_record_map: dict[str, dict[str, Any]] = {}
@@ -2185,6 +2189,41 @@ class WorkOrderService:
             if any(record.get(key) not in (None, '') for key in ['actualQuantity', 'qualifiedQuantity', 'actualEndTime']):
                 return '已完成'
             return '未开始'
+
+        def is_quality_disposition_remark(value: Any) -> bool:
+            text = str(cls._format_excel_value(value) or '').strip()
+            if not text:
+                return False
+            return any(keyword in text for keyword in ('质检失败', '质量异常', '异常ID=', '返修测试', '报废测试', '报废补做'))
+
+        def operation_remark_text(operation: dict[str, Any], record: dict[str, Any]) -> str:
+            if cls._is_electronic_order_quality_operation_row(operation):
+                return ''
+            remark = record.get('scheduleRemark')
+            return '' if is_quality_disposition_remark(remark) else remark
+
+        def quality_remark_text() -> str:
+            def row_remark(row: dict[str, Any]) -> str:
+                return first_text(
+                    row.get('scheduleRemark'),
+                    row.get('schedule_remark'),
+                    row.get('qualityRemark'),
+                    row.get('quality_remark'),
+                    row.get('qualityReason'),
+                    row.get('quality_reason'),
+                    row.get('remark'),
+                    row.get('qualityDispositionText'),
+                    row.get('quality_disposition_text'),
+                )
+
+            quality_rows = [
+                row for row in [*production_record_rows, *schedule_record_rows] if cls._is_electronic_order_quality_record(row)
+            ]
+            for row in quality_rows:
+                remark = row_remark(row)
+                if remark:
+                    return remark
+            return ''
 
         primary_material = material_rows[0] if material_rows else {}
         material_name = first_text(primary_material.get('materialName'))
@@ -2338,7 +2377,7 @@ class WorkOrderService:
                 ]),
                 record.get('inspectorName'),
                 status_text,
-                record.get('scheduleRemark'),
+                operation_remark_text(operation, record),
                 '',
             ]
             for (start_col, end_col), value in zip(process_spans, values):
@@ -2399,7 +2438,7 @@ class WorkOrderService:
             align='left',
         )
         merge(quality_first_row, 16, quality_first_row, 17, '说明', fill=blue_fill, font=bold_font)
-        merge(quality_first_row, 18, quality_first_row, 20, '', font=quality_content_font, align='left')
+        merge(quality_first_row, 18, quality_first_row, 20, quality_remark_text(), font=quality_content_font, align='left')
         merge(quality_second_row, 1, quality_second_row, 2, '最终检验', fill=blue_fill, font=bold_font)
         merge(
             quality_second_row,

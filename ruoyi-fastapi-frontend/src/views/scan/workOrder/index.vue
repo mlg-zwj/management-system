@@ -1982,10 +1982,14 @@ function normalizeProcedureText(value) {
   return String(value ?? '').trim()
 }
 
+function normalizeProcedureDisplayName(value) {
+  return normalizeProcedureText(value).replace(/-U[0-9A-Fa-f]{8}$/, '')
+}
+
 function distinctProcedureOptions(values = []) {
   const result = []
   values.forEach((value) => {
-    const text = normalizeProcedureText(value)
+    const text = normalizeProcedureDisplayName(value)
     if (!result.includes(text)) {
       result.push(text)
     }
@@ -2025,7 +2029,7 @@ function normalizeProcedureRow(row = {}) {
     projectCode: normalizeProcedureText(row.projectCode ?? row.project_code),
     moldCode: normalizeProcedureText(row.moldCode ?? row.mold_code),
     partCode: normalizeProcedureText(row.partCode ?? row.part_code),
-    processName: normalizeProcedureText(row.processName ?? row.process_name ?? row.process_label),
+    processName: normalizeProcedureDisplayName(row.processName ?? row.process_name ?? row.process_label),
     faceDetail: normalizeProcedureText(row.faceDetail ?? row.face_detail ?? row.faceName ?? row.face_name),
     scheduledResource: normalizeProcedureText(row.scheduledResource ?? row.scheduled_resource),
     operator: normalizeProcedureText(row.operator ?? row.operatorName ?? row.operator_name),

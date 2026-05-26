@@ -1997,6 +1997,52 @@
 
 开发总结：今天共有 2 次本人 Git 提交，提交主题分别是“电子工单与二维码流转-第三阶段”和“电子工单与二维码流转-第四阶段”。主线一是把生产流转单继续打磨到更适合现场打印、扫码和随工流转的形态；主线二是补齐电子工单系统档案、归档信息、报工记录、异常/重排/整修记录，让电子工单从“现场流转单”进一步延伸到“系统档案”。同时，扫码页也从工单详情页升级成分页签的生产流转工作台，委外批次侧则同步调整了明细维护和索引规则，保证相关业务口径继续对齐。
 
+## 2026-05-25（周一）
+
+今日工作内容：
+1. 上午先处理电子工单和工序报工里的质检链路问题。
+   - 提交 `电子工单bug修复`，把排产看板工序动作从“完成即闭环”调整为“完成后进入待质检，质检后才算完成”的状态口径。
+   - 后端 `procedure_work_report_service.py` 增加 `quality` 报工类型，补齐质检结果、处置方式、质检原因、合格/返修/报废数量校验和状态流转。
+   - `procedure_work_report_dao.py` 同步写入 `quality_result`、`quality_disposition`、`quality_remark` 等字段，并把完成报工和质检报工的数据聚合口径拆开，避免完成动作直接覆盖质检结果。
+   - 首道工序开始时同步生成工单开工报工记录，并把工单状态、实际开始时间与工序开工动作联动起来，减少工序已开工但工单仍未开工的状态不一致。
+
+2. 修复前端报工、扫码工作台和电子工单预览的质检展示。
+   - `procedureWorkReport/index.vue` 把原委外按钮改为质检入口，新增质检弹窗，支持合格、不合格、报废、返修和原因填写。
+   - `scan/workOrder/index.vue` 的工序动作增加“质检”，按已完成数量限制质检数量，并在扫码工作台里显示“待质检/已完成”等更明确的工序状态。
+   - `workOrder/index.vue` 增加电子工单刷新入口，修正生产流转单中工序记录的匹配键，按“工序 + 面别”定位记录，避免同名工序或不同面别记录串行。
+   - 生产流转单预览中的“报废/返修”“异常/备注”“待质检”状态展示同步修正，让页面预览和后端导出的工序记录口径保持一致。
+
+3. 晚上继续推进电子工单与二维码流转第五阶段，重点补齐质检汇总和生产流转单最终检验信息。
+   - 提交 `电子工单与二维码流转-第五阶段`，后端 `work_order_service.py` 增加电子工单质检汇总行，自动汇总合格、不合格、返修、报废数量。
+   - 生产流转单导出将“加工基准”位置调整为“整修单号”，并根据异常记录、重排状态、整修单和质检结果自动勾选过程异常与最终检验项。
+   - 工序记录行新增 `status`、`statusLabel`、`latestReportType`、`qualityDispositionText` 等字段，前端和 Excel 都可以直接使用统一状态文本。
+   - 扫码工作台继续跟随电子工单状态口径优化字号、标签和表格展示，让现场查看工序任务时更容易区分未开始、进行中、待质检和已完成。
+
+4. 补齐 BOM 和零件按模具导出能力。
+   - 后端 `part_controller.py`、`part_service.py` 新增按模具导出零件清单接口，输出模具编号、零件编号、零件名称、工艺路线、材质、长宽高、重量、数量、状态、NC 程序状态等字段。
+   - 前端 `system/part/index.vue` 新增“按模具导出”入口，选择模具后生成 `零件清单_模具编号_时间.xlsx`。
+   - `system/bom/index.vue` 把 BOM 工艺清单导出从单选模具扩展为“合同 -> 项目 -> 模具”级联选择，支持从当前查询模具反推项目和合同。
+   - `bom_service.py` 优化 BOM 工艺清单导出列宽、加工工艺列对齐和合计行逻辑，只有存在对应金额来源时才输出材料费、热处理费、加工费和总金额合计。
+
+5. 继续整理生产驾驶舱、工单和基础资料页面的业务入口。
+   - 生产驾驶舱和可视化大屏继续围绕电子工单状态、工序质检状态、物料需求和风险展示做状态口径适配。
+   - 工单页面、扫码页面、BOM 页面、模具详情、模具列表和零件列表同步承接第五阶段字段变化，保证电子工单、二维码流转、基础资料导出之间的入口一致。
+   - 本轮调整同时覆盖后端服务、DAO、VO、控制器和前端 API、页面、主题样式，重点是让质检闭环、现场扫码、导出单据和管理端看板使用同一套状态语义。
+
+关联文件：
+
+- `ruoyi-fastapi-backend/module_admin/service/procedure_work_report_service.py`：工序报工新增质检动作、质检字段校验和首道工序开工同步。
+- `ruoyi-fastapi-backend/module_admin/dao/procedure_work_report_dao.py`：质检字段写入、工序状态查询和首道工序判断。
+- `ruoyi-fastapi-backend/module_admin/service/work_order_service.py`：电子工单质检汇总、生产流转单最终检验勾选和工序状态输出。
+- `ruoyi-fastapi-frontend/src/views/production/procedureWorkReport/index.vue`：工序报工质检弹窗和待质检状态。
+- `ruoyi-fastapi-frontend/src/views/production/workOrder/index.vue`：电子工单刷新、生产流转单质检展示和报废/返修展示。
+- `ruoyi-fastapi-frontend/src/views/scan/workOrder/index.vue`：扫码工作台质检动作、工序状态和现场表格展示。
+- `ruoyi-fastapi-backend/module_admin/controller/part_controller.py`、`ruoyi-fastapi-backend/module_admin/service/part_service.py`、`ruoyi-fastapi-frontend/src/views/system/part/index.vue`：按模具导出零件清单。
+- `ruoyi-fastapi-backend/module_admin/service/bom_service.py`、`ruoyi-fastapi-frontend/src/views/system/bom/index.vue`：BOM 工艺清单导出级联选择和导出格式优化。
+- `ruoyi-fastapi-frontend/src/views/production/drive/index.vue`、`ruoyi-fastapi-frontend/src/views/production/visualScreen/index.vue`、`ruoyi-fastapi-frontend/src/views/dashboard/index.vue`：生产驾驶舱、可视化大屏和首页工作台暗色主题适配。
+
+开发总结：今天共有 2 次本人 Git 提交，提交主题分别是“电子工单bug修复”和“电子工单与二维码流转-第五阶段”。上午主线是把工序完成、质检、报废/返修和工单开工状态重新理顺，修复电子工单在扫码报工、工序报表和生产流转单中的状态不一致问题；晚上主线是继续补齐第五阶段能力，把质检汇总、最终检验勾选、BOM/零件导出和驾驶舱暗色主题一起收口。整体上，今天的工作重点是把电子工单从“能扫码流转”继续推进到“能按质检闭环、能导出可用单据、能在看板和大屏稳定展示”的状态。
+
 ## 阶段总结
 
 从 2026-03-09 到 2026-04-28，这一段开发大致分四段：

@@ -309,6 +309,10 @@ function normalizeText(value) {
   return String(value ?? '').trim()
 }
 
+function normalizeProcessName(value) {
+  return normalizeText(value).replace(/-U[0-9A-Fa-f]{8}$/, '')
+}
+
 function normalizeNumber(value, fallback = 0) {
   const numericValue = Number(value)
   return Number.isFinite(numericValue) ? numericValue : fallback
@@ -388,7 +392,7 @@ function normalizeOrderRow(row = {}) {
     projectCode: normalizeText(row.projectCode ?? row.project_code),
     moldCode: normalizeText(row.moldCode ?? row.mold_code),
     partCode: normalizeText(row.partCode ?? row.part_code),
-    processName: normalizeText(row.processName ?? row.process_name ?? row.process_label),
+    processName: normalizeProcessName(row.processName ?? row.process_name ?? row.process_label),
     faceDetail: resolveFaceDetail(row),
     unit: normalizeText(row.unit) || '件',
     scheduledResource: normalizeText(row.scheduledResource ?? row.scheduled_resource),
