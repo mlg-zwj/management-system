@@ -699,6 +699,9 @@
                 <span class="candidate-tree-count">{{ candidateTreeCountText(scope.row) }}</span>
               </div>
               <span v-else-if="scope.row.rowType === 'project'">--</span>
+              <span v-else-if="candidateSharedFollowerCountText(scope.row)" class="candidate-shared-count">
+                {{ candidateSharedFollowerCountText(scope.row) }}
+              </span>
             </template>
           </el-table-column>
           <el-table-column class-name="candidate-part-no-column" label="零件编号" align="center" width="86">
@@ -882,6 +885,29 @@
         <el-form-item label="不合格数量" prop="unqualifiedQuantity" v-if="reportForm.reportType === 5">
           <el-input-number v-model="reportForm.unqualifiedQuantity" :min="0" :max="reportForm.reportQuantity || 0" :precision="0" style="width: 100%" />
         </el-form-item>
+        <template v-if="reportForm.reportType === 5 && Number(reportForm.qualifiedQuantity || 0) > 0">
+          <el-divider content-position="left">成品入库</el-divider>
+          <el-form-item label="成品仓库" prop="finishedInventoryWarehouseId">
+            <el-select v-model="reportForm.finishedInventoryWarehouseId" placeholder="请选择成品库" filterable style="width: 100%">
+              <el-option
+                v-for="item in finishedWarehouseOptions"
+                :key="item.id"
+                :label="`${item.warehouseNo || ''} ${item.warehouseName || ''}`"
+                :value="item.id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="入库数量" prop="finishedInventoryQuantity">
+            <el-input-number
+              v-model="reportForm.finishedInventoryQuantity"
+              :min="0.001"
+              :max="Number(reportForm.qualifiedQuantity || 0)"
+              :precision="3"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </el-form-item>
+        </template>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="reportForm.remark" type="textarea" :rows="2" />
         </el-form-item>
@@ -918,6 +944,7 @@ import VueOfficeExcel from '@vue-office/excel'
 import QRCode from 'qrcode'
 import { delWorkOrder, generateWorkOrder, getWorkOrder, getWorkOrderBomOverview, getWorkOrderElectronicOrder, getWorkOrderOverview, listWorkOrder, listWorkOrderCandidates, submitRescheduleRequest, updateWorkOrder } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
+import { listWarehouse } from '@/api/master/warehouse'
 import { getMold } from '@/api/system/mold'
 import { getPartNcProgramAttachments, previewPartNcProgramAttachment } from '@/api/system/part'
 import { downloadAttachmentWithAuth, fetchAttachmentObjectUrl, revokeAttachmentObjectUrl } from '@/utils/contractAttachment'
@@ -942,6 +969,7 @@ const candidateIds = ref([])
 const candidateTargets = ref([])
 const workOrderList = ref([])
 const candidateList = ref([])
+const finishedWarehouseOptions = ref([])
 const expandedCandidateProjectKeys = ref(new Set())
 const expandedCandidateMoldKeys = ref(new Set())
 const expandedCandidateSharedKeys = ref(new Set())
@@ -2064,6 +2092,32 @@ function validateUnqualifiedQuantity(rule, value, callback) {
   callback()
 }
 
+function validateFinishedInventoryWarehouse(rule, value, callback) {
+  if (Number(reportForm.value.reportType) === 5 && Number(reportForm.value.qualifiedQuantity || 0) > 0 && !value) {
+    callback(new Error('请选择成品入库仓库'))
+    return
+  }
+  callback()
+}
+
+function validateFinishedInventoryQuantity(rule, value, callback) {
+  if (Number(reportForm.value.reportType) !== 5 || Number(reportForm.value.qualifiedQuantity || 0) <= 0) {
+    callback()
+    return
+  }
+  const quantity = Number(value || 0)
+  const qualifiedQuantity = Number(reportForm.value.qualifiedQuantity || 0)
+  if (quantity <= 0) {
+    callback(new Error('成品入库数量必须大于0'))
+    return
+  }
+  if (quantity > qualifiedQuantity) {
+    callback(new Error(`成品入库数量不能大于合格数量（${qualifiedQuantity}）`))
+    return
+  }
+  callback()
+}
+
 const data = reactive({
   queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, moldNo: undefined, eventType: undefined, status: undefined },
   candidateQuery: { moldNo: undefined, partNo: undefined, partName: undefined },
@@ -2075,7 +2129,9 @@ const data = reactive({
     reportType: [{ required: true, message: '执行类型不能为空', trigger: 'change' }],
     reportQuantity: [{ validator: validateReportQuantity, trigger: ['blur', 'change'] }],
     qualifiedQuantity: [{ validator: validateQualifiedQuantity, trigger: ['blur', 'change'] }],
-    unqualifiedQuantity: [{ validator: validateUnqualifiedQuantity, trigger: ['blur', 'change'] }]
+    unqualifiedQuantity: [{ validator: validateUnqualifiedQuantity, trigger: ['blur', 'change'] }],
+    finishedInventoryWarehouseId: [{ validator: validateFinishedInventoryWarehouse, trigger: ['change', 'blur'] }],
+    finishedInventoryQuantity: [{ validator: validateFinishedInventoryQuantity, trigger: ['blur', 'change'] }]
   },
   rescheduleRules: {},
 })
@@ -2837,6 +2893,14 @@ function candidateTreeCountText(row) {
   return `${totalPartCount}个零件`
 }
 
+function candidateSharedFollowerCountText(row = {}) {
+  if (row.rowType !== 'sharedMaster') {
+    return ''
+  }
+  const count = Number(row.childCount || row.children?.length || row.rawChildren?.length || 0)
+  return count > 0 ? `${count} 个拼料板` : ''
+}
+
 function candidateTreeRowClassName({ row }) {
   if (row?.rowType === 'project') {
     return 'candidate-tree-row is-project'
@@ -2954,6 +3018,8 @@ function resetReportForm() {
     reportQuantity: 0,
     qualifiedQuantity: 0,
     unqualifiedQuantity: 0,
+    finishedInventoryWarehouseId: undefined,
+    finishedInventoryQuantity: 0,
     workHours: undefined,
     remark: undefined
   }
@@ -3020,6 +3086,15 @@ function applyReportQuantityDefaults() {
   reportForm.value.reportQuantity = pendingInspectionQuantity
   reportForm.value.qualifiedQuantity = pendingInspectionQuantity
   reportForm.value.unqualifiedQuantity = 0
+  reportForm.value.finishedInventoryQuantity = pendingInspectionQuantity
+}
+
+async function loadFinishedWarehouseOptions() {
+  const response = await listWarehouse({ pageNum: 1, pageSize: 200, warehouseType: 5, status: 1 })
+  finishedWarehouseOptions.value = response.rows || []
+  if (!reportForm.value.finishedInventoryWarehouseId && finishedWarehouseOptions.value.length === 1) {
+    reportForm.value.finishedInventoryWarehouseId = finishedWarehouseOptions.value[0].id
+  }
 }
 
 function isReportTypeDisabled(reportType) {
@@ -3134,6 +3209,7 @@ async function openReportDialog(row) {
       return
     }
     reportForm.value.reportType = 5
+    await loadFinishedWarehouseOptions()
   } else {
     return
   }
@@ -3351,7 +3427,16 @@ function reservationStatusTagType(row = {}) {
 function submitReport() {
   proxy.$refs.reportRef.validate((valid) => {
     if (!valid) return
-    addWorkReport(reportForm.value).then(() => {
+    const payload = {
+      ...reportForm.value,
+      finishedInventoryWarehouseId: Number(reportForm.value.reportType) === 5 && Number(reportForm.value.qualifiedQuantity || 0) > 0
+        ? reportForm.value.finishedInventoryWarehouseId
+        : undefined,
+      finishedInventoryQuantity: Number(reportForm.value.reportType) === 5 && Number(reportForm.value.qualifiedQuantity || 0) > 0
+        ? Number(reportForm.value.finishedInventoryQuantity || reportForm.value.qualifiedQuantity || 0)
+        : undefined
+    }
+    addWorkReport(payload).then(() => {
       ElMessage.success('执行成功')
       reportOpen.value = false
       refreshWorkOrderPage()
@@ -4267,18 +4352,34 @@ onActivated(() => {
   line-height: 1.2;
 }
 
+.candidate-shared-count {
+  font-size: 12px;
+  color: #55729a;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
 .candidate-tree-toggle {
   position: absolute;
   left: 4px;
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  min-width: 16px;
+  height: 20px;
   padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--el-text-color-secondary);
   vertical-align: middle;
 }
 
+.candidate-tree-toggle.is-text:not(.is-disabled):focus-visible,
 .candidate-tree-toggle:focus,
-.candidate-tree-toggle:hover {
+.candidate-tree-toggle:hover,
+.candidate-tree-toggle:active {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--el-text-color-secondary);
 }
 
@@ -4286,8 +4387,8 @@ onActivated(() => {
   position: absolute;
   left: 4px;
   display: inline-block;
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 20px;
 }
 
 .candidate-tree-part-cell {
@@ -4302,15 +4403,24 @@ onActivated(() => {
 }
 
 .candidate-tree-part-toggle {
-  width: 18px;
-  height: 22px;
+  width: 14px;
+  min-width: 14px;
+  height: 20px;
   margin-left: -4px;
   padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--el-text-color-secondary);
 }
 
+.candidate-tree-part-toggle.is-text:not(.is-disabled):focus-visible,
 .candidate-tree-part-toggle:focus,
-.candidate-tree-part-toggle:hover {
+.candidate-tree-part-toggle:hover,
+.candidate-tree-part-toggle:active {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--el-text-color-secondary);
 }
 

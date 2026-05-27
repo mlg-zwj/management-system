@@ -185,22 +185,26 @@
       </el-tab-pane>
 
       <el-tab-pane label="关联模具" name="molds">
-        <el-table :data="moldList" v-loading="moldsLoading" border stripe>
-          <el-table-column align="center" label="模具编号" prop="moldNo" width="150" />
-          <el-table-column align="center" label="模具名称" prop="moldName" show-overflow-tooltip />
-          <el-table-column align="center" label="模具类型" prop="moldType" width="120" />
-          <el-table-column align="center" label="状态" prop="status" width="120">
+        <el-table class="project-mold-table" :data="moldList" v-loading="moldsLoading" border stripe>
+          <el-table-column align="center" label="模具编号" prop="moldNo" min-width="15%" />
+          <el-table-column align="center" label="模具名称" prop="moldName" min-width="34%" show-overflow-tooltip />
+          <el-table-column align="center" label="模具类型" prop="moldType" min-width="12%">
+            <template #default="scope">
+              <el-tag :type="moldTypeTag(scope.row.moldType)">{{ moldTypeLabel(scope.row.moldType) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column align="center" label="状态" prop="status" min-width="12%">
             <template #default="scope">
               <el-tag :type="projectMoldStatusTag(scope.row.status)">{{ projectMoldStatusLabel(scope.row.status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column align="center" label="计划开始" prop="plannedStartTime" width="120">
+          <el-table-column align="center" label="计划开始" prop="plannedStartTime" min-width="12%">
             <template #default="scope">{{ dateText(scope.row.plannedStartTime) }}</template>
           </el-table-column>
-          <el-table-column align="center" label="计划完成" prop="plannedEndTime" width="120">
+          <el-table-column align="center" label="计划完成" prop="plannedEndTime" min-width="12%">
             <template #default="scope">{{ dateText(scope.row.plannedEndTime) }}</template>
           </el-table-column>
-          <el-table-column align="center" fixed="right" label="操作" width="120">
+          <el-table-column align="center" fixed="right" label="操作" min-width="10%">
             <template #default="scope">
               <el-tooltip content="详情" placement="top">
                 <el-button link type="primary" icon="View" @click.stop="handleMoldDetail(scope.row)"></el-button>
@@ -2550,6 +2554,19 @@ function typeTag(value) {
   return { 1: 'primary', 2: 'warning', 3: 'danger', 4: 'info' }[Number(value)] || 'info'
 }
 
+function moldTypeLabel(value) {
+  return moldTypeOptions.find((item) => item.value === value)?.label || value || '-'
+}
+
+function moldTypeTag(value) {
+  return {
+    新模开发: 'primary',
+    备模制作: 'warning',
+    模具改模: 'danger',
+    其他: 'info',
+  }[value] || 'info'
+}
+
 function outsourceTypeLabel(value) {
   return outsourceTypeOptions.find(item => item.value === value)?.label || '-'
 }
@@ -2913,6 +2930,16 @@ watch(
 .project-tabs :deep(.el-tabs__item) {
   position: relative;
   z-index: 1;
+}
+
+.project-mold-table :deep(.el-table__header),
+.project-mold-table :deep(.el-table__body) {
+  table-layout: fixed;
+}
+
+.project-mold-table :deep(.el-table__cell .cell) {
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 .outsource-progress-board {

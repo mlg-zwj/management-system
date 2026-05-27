@@ -60,7 +60,10 @@ class WorkReportDao:
     @classmethod
     async def add_work_report_dao(cls, db: AsyncSession, work_report: WorkReportModel) -> WorkReport:
         db_work_report = WorkReport(
-            **work_report.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+            **work_report.model_dump(
+                exclude={'id', 'created_at', 'updated_at', 'finished_inventory_warehouse_id', 'finished_inventory_quantity'},
+                exclude_none=True,
+            )
         )
         db.add(db_work_report)
         await db.flush()

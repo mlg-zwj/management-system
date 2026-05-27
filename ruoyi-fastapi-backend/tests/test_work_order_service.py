@@ -257,6 +257,49 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(quality_node['code'], 'quality')
         self.assertEqual(archive_node['code'], 'archive')
 
+    def test_material_action_issue_updates_execution_issue_status(self):
+        issued_at = datetime(2026, 5, 27, 16, 29, 37)
+        allocation_summary = {
+            'allocationCount': 1,
+            'allocatedCount': 1,
+            'issuedCount': 0,
+            'consumedCount': 0,
+            'hasIssuedOrConsumed': False,
+            'latestTime': None,
+        }
+        material_action_summary = {
+            'totals': {'issue': 1, 'return': 0, 'supplement': 0, 'loss': 0},
+            'reservationBalances': [
+                {
+                    'reservationId': 7,
+                    'reservedQuantity': 1,
+                    'issueQuantity': 1,
+                    'returnQuantity': 0,
+                    'supplementQuantity': 0,
+                    'lossQuantity': 0,
+                    'issuedBalance': 1,
+                    'issueCapacity': 0,
+                }
+            ],
+        }
+
+        merged_summary = WorkOrderService._merge_material_action_issue_status(
+            allocation_summary,
+            material_action_summary,
+            [{'reservationId': 7, 'actionType': 'issue', 'quantity': 1, 'createdAt': issued_at}],
+        )
+        node = WorkOrderService._resolve_work_order_execution_current_node(
+            work_order=SimpleNamespace(status=0, abnormal_status=0, reschedule_request_status=0),
+            reservation_summary={'activeCount': 1},
+            allocation_summary=merged_summary,
+        )
+
+        self.assertTrue(merged_summary['hasIssuedOrConsumed'])
+        self.assertEqual(merged_summary['issuedCount'], 1)
+        self.assertEqual(merged_summary['allocatedCount'], 0)
+        self.assertEqual(WorkOrderService._format_issue_status_label(merged_summary), '已领料')
+        self.assertEqual(node['code'], 'start')
+
     async def test_requirement_source_pool_ignores_orphan_reservations(self):
         captured_statements = []
         db = SimpleNamespace()

@@ -323,6 +323,29 @@
         <el-form-item label="不合格数量" prop="unqualifiedQuantity" v-if="currentReportType === 5">
           <el-input-number v-model="reportForm.unqualifiedQuantity" :min="0" :precision="3" controls-position="right" style="width: 100%" />
         </el-form-item>
+        <template v-if="currentReportType === 5 && Number(reportForm.qualifiedQuantity || 0) > 0">
+          <el-divider content-position="left">成品入库</el-divider>
+          <el-form-item label="成品仓库" prop="finishedInventoryWarehouseId">
+            <el-select v-model="reportForm.finishedInventoryWarehouseId" placeholder="请选择成品库" filterable style="width: 100%">
+              <el-option
+                v-for="item in finishedWarehouseOptions"
+                :key="item.id"
+                :label="`${item.warehouseNo || ''} ${item.warehouseName || ''}`"
+                :value="item.id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="入库数量" prop="finishedInventoryQuantity">
+            <el-input-number
+              v-model="reportForm.finishedInventoryQuantity"
+              :min="0.001"
+              :max="Number(reportForm.qualifiedQuantity || 0)"
+              :precision="3"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </el-form-item>
+        </template>
         <el-form-item label="工时">
           <el-input-number v-model="reportForm.workHours" :min="0" :precision="2" controls-position="right" style="width: 100%" />
         </el-form-item>
@@ -408,6 +431,7 @@ import { ElMessage } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
 import { archiveWorkOrder, getWorkOrderExecutionDetail, submitRescheduleRequest, submitWorkOrderMaterialAction } from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
+import { listWarehouse } from '@/api/master/warehouse'
 import { getMold } from '@/api/system/mold'
 
 const route = useRoute()
@@ -428,6 +452,7 @@ const reportFormRef = ref()
 const rescheduleFormRef = ref()
 const materialActionFormRef = ref()
 const archiveFormRef = ref()
+const finishedWarehouseOptions = ref([])
 const currentReportType = ref(1)
 const currentMaterialActionType = ref('issue')
 
@@ -459,6 +484,8 @@ const reportForm = reactive({
   reportQuantity: 0,
   qualifiedQuantity: 0,
   unqualifiedQuantity: 0,
+  finishedInventoryWarehouseId: undefined,
+  finishedInventoryQuantity: 0,
   workHours: undefined,
   remark: '',
 })
@@ -479,6 +506,8 @@ const reportRules = {
   reportQuantity: [{ validator: validateReportQuantity, trigger: ['blur', 'change'] }],
   qualifiedQuantity: [{ validator: validateQualifiedQuantity, trigger: ['blur', 'change'] }],
   unqualifiedQuantity: [{ validator: validateUnqualifiedQuantity, trigger: ['blur', 'change'] }],
+  finishedInventoryWarehouseId: [{ validator: validateFinishedInventoryWarehouse, trigger: ['change', 'blur'] }],
+  finishedInventoryQuantity: [{ validator: validateFinishedInventoryQuantity, trigger: ['blur', 'change'] }],
 }
 
 const rescheduleRules = {
@@ -837,6 +866,8 @@ function resetReportForm() {
   reportForm.reportQuantity = 0
   reportForm.qualifiedQuantity = 0
   reportForm.unqualifiedQuantity = 0
+  reportForm.finishedInventoryWarehouseId = undefined
+  reportForm.finishedInventoryQuantity = 0
   reportForm.workHours = undefined
   reportForm.remark = ''
 }
@@ -861,6 +892,7 @@ function fillReportForm() {
   } else if (currentReportType.value === 5) {
     reportForm.reportQuantity = reportForm.pendingInspectionQuantity
     reportForm.qualifiedQuantity = reportForm.pendingInspectionQuantity
+    reportForm.finishedInventoryQuantity = reportForm.pendingInspectionQuantity
   }
 }
 
@@ -922,6 +954,40 @@ function validateUnqualifiedQuantity(rule, value, callback) {
   callback()
 }
 
+function validateFinishedInventoryWarehouse(rule, value, callback) {
+  if (currentReportType.value === 5 && Number(reportForm.qualifiedQuantity || 0) > 0 && !value) {
+    callback(new Error('请选择成品入库仓库'))
+    return
+  }
+  callback()
+}
+
+function validateFinishedInventoryQuantity(rule, value, callback) {
+  if (currentReportType.value !== 5 || Number(reportForm.qualifiedQuantity || 0) <= 0) {
+    callback()
+    return
+  }
+  const quantity = Number(value || 0)
+  const qualifiedQuantity = Number(reportForm.qualifiedQuantity || 0)
+  if (quantity <= 0) {
+    callback(new Error('成品入库数量必须大于0'))
+    return
+  }
+  if (quantity > qualifiedQuantity) {
+    callback(new Error(`成品入库数量不能大于合格数量（${qualifiedQuantity}）`))
+    return
+  }
+  callback()
+}
+
+async function loadFinishedWarehouseOptions() {
+  const response = await listWarehouse({ pageNum: 1, pageSize: 200, warehouseType: 5, status: 1 })
+  finishedWarehouseOptions.value = response.rows || []
+  if (!reportForm.finishedInventoryWarehouseId && finishedWarehouseOptions.value.length === 1) {
+    reportForm.finishedInventoryWarehouseId = finishedWarehouseOptions.value[0].id
+  }
+}
+
 async function loadDetail() {
   const workOrderId = Number(route.params.workOrderId || 0)
   if (!workOrderId) {
@@ -951,9 +1017,12 @@ async function loadDetail() {
   }
 }
 
-function openReportDialog(reportType) {
+async function openReportDialog(reportType) {
   currentReportType.value = Number(reportType)
   fillReportForm()
+  if (currentReportType.value === 5) {
+    await loadFinishedWarehouseOptions()
+  }
   reportDialogOpen.value = true
 }
 
@@ -1047,6 +1116,12 @@ function submitReport() {
         reportQuantity: Number(reportForm.reportQuantity || 0),
         qualifiedQuantity: Number(reportForm.qualifiedQuantity || 0),
         unqualifiedQuantity: Number(reportForm.unqualifiedQuantity || 0),
+        finishedInventoryWarehouseId: currentReportType.value === 5 && Number(reportForm.qualifiedQuantity || 0) > 0
+          ? reportForm.finishedInventoryWarehouseId
+          : undefined,
+        finishedInventoryQuantity: currentReportType.value === 5 && Number(reportForm.qualifiedQuantity || 0) > 0
+          ? Number(reportForm.finishedInventoryQuantity || reportForm.qualifiedQuantity || 0)
+          : undefined,
         workHours: Number(reportForm.workHours || 0),
         remark: reportForm.remark || undefined,
       })

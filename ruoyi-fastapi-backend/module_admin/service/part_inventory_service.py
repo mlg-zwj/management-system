@@ -22,22 +22,29 @@ class PartInventoryService:
         'finished': '成品',
     }
     STATUS_LABELS = {
-        'available': '可用',
-        'locked': '锁定',
-        'shipped': '已发货',
-        'depleted': '已耗尽',
+        'pending_quality': '待质检',
+        'qualified': '合格',
+        'unqualified': '不合格',
+    }
+    SOURCE_TYPE_LABELS = {
+        'outsource': '委外入库',
+        'production': '自制入库',
+        'manual': '手工调整',
     }
 
     VALID_INVENTORY_TYPES = set(INVENTORY_TYPE_LABELS.keys())
     VALID_STATUSES = set(STATUS_LABELS.keys())
+    VALID_SOURCE_TYPES = set(SOURCE_TYPE_LABELS.keys())
 
     @classmethod
     def _enrich_part_inventory_model(cls, row: PartInventory | PartInventoryModel) -> PartInventoryModel:
         model = row if isinstance(row, PartInventoryModel) else PartInventoryModel.model_validate(row, from_attributes=True)
         inventory_type = str(model.inventory_type or '').strip()
         status = str(model.status or '').strip()
+        source_type = str(model.source_type or '').strip()
         model.inventory_type_label = cls.INVENTORY_TYPE_LABELS.get(inventory_type, inventory_type or '-')
         model.status_label = cls.STATUS_LABELS.get(status, status or '-')
+        model.source_type_label = cls.SOURCE_TYPE_LABELS.get(source_type, source_type or '-')
         return model
 
     @classmethod
@@ -67,7 +74,10 @@ class PartInventoryService:
     def _normalize_part_inventory(cls, part_inventory: PartInventoryModel, *, is_create: bool) -> None:
         part_inventory.inventory_no = cls._clean_text(part_inventory.inventory_no)
         part_inventory.inventory_type = cls._clean_text(part_inventory.inventory_type)
-        part_inventory.status = cls._clean_text(part_inventory.status) or 'available'
+        part_inventory.source_type = cls._clean_text(part_inventory.source_type) or 'manual'
+        part_inventory.status = cls._clean_text(part_inventory.status)
+        if not part_inventory.status:
+            part_inventory.status = 'qualified' if part_inventory.source_type == 'production' else 'pending_quality'
         part_inventory.unit = cls._clean_text(part_inventory.unit) or '件'
         part_inventory.project_no = cls._clean_text(part_inventory.project_no) or None
         part_inventory.mold_no = cls._clean_text(part_inventory.mold_no) or None
@@ -77,7 +87,6 @@ class PartInventoryService:
         part_inventory.completed_operation_text = cls._clean_text(part_inventory.completed_operation_text) or None
         part_inventory.stage_remark = cls._clean_text(part_inventory.stage_remark) or None
         part_inventory.delivery_no = cls._clean_text(part_inventory.delivery_no) or None
-        part_inventory.source_type = cls._clean_text(part_inventory.source_type) or None
         part_inventory.source_no = cls._clean_text(part_inventory.source_no) or None
         part_inventory.remark = cls._clean_text(part_inventory.remark) or None
 
@@ -85,6 +94,17 @@ class PartInventoryService:
             raise ServiceException(message='库存类别必须是半成品或成品')
         if part_inventory.status not in cls.VALID_STATUSES:
             raise ServiceException(message='库存状态不正确')
+        if part_inventory.source_type not in cls.VALID_SOURCE_TYPES:
+            raise ServiceException(message='库存来源必须是委外入库、自制入库或手工调整')
+        if part_inventory.source_type == 'production':
+            part_inventory.delivery_no = None
+            if not part_inventory.source_no:
+                raise ServiceException(message='自制入库必须填写来源单号（工单号）')
+        if part_inventory.source_type == 'outsource':
+            if not part_inventory.delivery_no:
+                raise ServiceException(message='委外入库必须填写发货单号')
+            if not part_inventory.source_no:
+                raise ServiceException(message='委外入库必须填写来源单号（委外采购单）')
         if part_inventory.warehouse_id is None:
             raise ServiceException(message='仓库不能为空')
         if not part_inventory.mold_no:
@@ -133,7 +153,10 @@ class PartInventoryService:
         part_inventory.updated_at = datetime.now()
         await PartInventoryDao.edit_part_inventory_dao(
             db,
-            part_inventory.model_dump(exclude={'inventory_type_label', 'status_label'}, exclude_unset=True),
+            part_inventory.model_dump(
+                exclude={'inventory_type_label', 'status_label', 'source_type_label'},
+                exclude_unset=True,
+            ),
         )
         await db.commit()
 

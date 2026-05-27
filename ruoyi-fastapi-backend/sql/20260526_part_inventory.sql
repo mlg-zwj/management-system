@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS part_inventory (
     delivery_no varchar(100),
     source_type varchar(30),
     source_no varchar(100),
-    status varchar(30) NOT NULL DEFAULT 'available',
+    status varchar(30) NOT NULL DEFAULT 'pending_quality',
     remark text,
     created_at timestamp without time zone DEFAULT now(),
     updated_at timestamp without time zone,
@@ -31,14 +31,16 @@ CREATE TABLE IF NOT EXISTS part_inventory (
     CONSTRAINT ck_part_inventory_type
         CHECK (inventory_type IN ('semi_finished', 'finished')),
     CONSTRAINT ck_part_inventory_status
-        CHECK (status IN ('available', 'locked', 'shipped', 'depleted')),
+        CHECK (status IN ('pending_quality', 'qualified', 'unqualified')),
     CONSTRAINT ck_part_inventory_quantity
         CHECK (quantity > 0),
     CONSTRAINT ck_part_inventory_stage
         CHECK (
             inventory_type <> 'semi_finished'
             OR NULLIF(btrim(coalesce(completed_operation_text, '')), '') IS NOT NULL
-        )
+        ),
+    CONSTRAINT ck_part_inventory_source_type
+        CHECK (source_type IS NULL OR source_type IN ('outsource', 'production', 'manual'))
 );
 
 COMMENT ON TABLE part_inventory IS '零件库存表';
@@ -50,8 +52,61 @@ COMMENT ON COLUMN part_inventory.warehouse_name IS '仓库名称快照';
 COMMENT ON COLUMN part_inventory.completed_operation_text IS '半成品已完成工序，例如 S-Z-QC';
 COMMENT ON COLUMN part_inventory.completed_operation_json IS '已完成工序结构化快照';
 COMMENT ON COLUMN part_inventory.delivery_no IS '发货单号';
+COMMENT ON COLUMN part_inventory.source_type IS '库存来源：outsource-委外入库，production-自制入库，manual-手工调整';
+COMMENT ON COLUMN part_inventory.source_no IS '来源单号';
+COMMENT ON COLUMN part_inventory.status IS '质检状态：pending_quality-待质检，qualified-合格，unqualified-不合格';
 
 ALTER TABLE part_inventory DROP COLUMN IF EXISTS is_deleted;
+
+UPDATE part_inventory
+   SET source_type = 'production'
+ WHERE source_type = 'qc';
+
+UPDATE part_inventory
+   SET source_type = 'manual'
+ WHERE source_type IS NULL OR NULLIF(btrim(source_type), '') IS NULL;
+
+UPDATE part_inventory
+   SET delivery_no = NULL
+ WHERE source_type = 'production';
+
+UPDATE part_inventory
+   SET source_no = 'WO-TEST-FINISHED-001'
+ WHERE source_type = 'production'
+   AND inventory_no = 'PI-TEST-20260526-006'
+   AND source_no IS NULL;
+
+UPDATE part_inventory
+   SET source_no = 'WO-TEST-FINISHED-002'
+ WHERE source_type = 'production'
+   AND inventory_no = 'PI-TEST-20260526-007'
+   AND source_no IS NULL;
+
+UPDATE part_inventory
+   SET source_no = 'WO-TEST-FINISHED-003'
+ WHERE source_type = 'production'
+   AND inventory_no = 'PI-TEST-20260526-008'
+   AND source_no IS NULL;
+
+ALTER TABLE part_inventory ALTER COLUMN source_type SET DEFAULT 'manual';
+ALTER TABLE part_inventory ALTER COLUMN status SET DEFAULT 'pending_quality';
+
+UPDATE part_inventory
+   SET status = CASE
+       WHEN source_type = 'production' THEN 'qualified'
+       WHEN source_type = 'outsource' THEN 'pending_quality'
+       WHEN status IN ('available', 'locked', 'shipped', 'depleted') THEN 'pending_quality'
+       WHEN status IS NULL OR NULLIF(btrim(status), '') IS NULL THEN 'pending_quality'
+       ELSE status
+   END;
+
+ALTER TABLE part_inventory DROP CONSTRAINT IF EXISTS ck_part_inventory_source_type;
+ALTER TABLE part_inventory ADD CONSTRAINT ck_part_inventory_source_type
+    CHECK (source_type IS NULL OR source_type IN ('outsource', 'production', 'manual'));
+
+ALTER TABLE part_inventory DROP CONSTRAINT IF EXISTS ck_part_inventory_status;
+ALTER TABLE part_inventory ADD CONSTRAINT ck_part_inventory_status
+    CHECK (status IN ('pending_quality', 'qualified', 'unqualified'));
 
 DROP INDEX IF EXISTS idx_part_inventory_type;
 CREATE INDEX IF NOT EXISTS idx_part_inventory_type
@@ -72,6 +127,8 @@ CREATE INDEX IF NOT EXISTS idx_part_inventory_delivery
 DROP INDEX IF EXISTS uk_part_inventory_business;
 CREATE UNIQUE INDEX uk_part_inventory_business
     ON part_inventory (
+        coalesce(source_type, ''),
+        coalesce(source_no, ''),
         coalesce(delivery_no, ''),
         inventory_type,
         warehouse_id,

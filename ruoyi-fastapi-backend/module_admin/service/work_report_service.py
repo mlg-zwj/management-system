@@ -7,11 +7,15 @@ from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
+from module_admin.dao.part_inventory_dao import PartInventoryDao
 from module_admin.dao.production_exception_dao import ProductionExceptionDao
+from module_admin.dao.warehouse_dao import WarehouseDao
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.dao.work_report_dao import WorkReportDao
+from module_admin.entity.vo.part_inventory_vo import PartInventoryModel
 from module_admin.entity.do.work_report_do import WorkReport
 from module_admin.entity.vo.work_report_vo import DeleteWorkReportModel, WorkReportModel, WorkReportPageQueryModel
+from module_admin.service.part_inventory_service import PartInventoryService
 
 
 class WorkReportService:
@@ -178,8 +182,16 @@ class WorkReportService:
         else:
             raise ServiceException(message='不支持的报工类型')
 
-        await WorkReportDao.add_work_report_dao(db, work_report)
+        db_work_report = await WorkReportDao.add_work_report_dao(db, work_report)
         await WorkOrderDao.edit_work_order_dao(db, update_data)
+        if report_type == 5 and qualified_quantity > 0:
+            await cls._create_finished_part_inventory(
+                db,
+                work_order=work_order,
+                work_report=work_report,
+                work_report_id=int(db_work_report.id),
+                qualified_quantity=qualified_quantity,
+            )
         if report_type == 1:
             await cls._auto_close_reschedule_exceptions_after_start(
                 db,
@@ -192,6 +204,65 @@ class WorkReportService:
         await db.commit()
 
     @classmethod
+    async def _create_finished_part_inventory(
+        cls,
+        db: AsyncSession,
+        *,
+        work_order,
+        work_report: WorkReportModel,
+        work_report_id: int,
+        qualified_quantity: Decimal,
+    ) -> None:
+        warehouse_id = work_report.finished_inventory_warehouse_id
+        if warehouse_id is None:
+            raise ServiceException(message='质检合格后成品入库仓库不能为空')
+
+        warehouse = await WarehouseDao.get_by_id(db, int(warehouse_id))
+        if not warehouse or int(warehouse.is_deleted or 0) == 1 or int(warehouse.status or 0) != 1:
+            raise ServiceException(message='成品入库仓库不存在或未启用')
+        if int(warehouse.warehouse_type or 0) != 5:
+            raise ServiceException(message='成品入库只能选择成品库')
+
+        inventory_quantity = Decimal(str(work_report.finished_inventory_quantity or qualified_quantity))
+        if inventory_quantity <= 0:
+            raise ServiceException(message='成品入库数量必须大于0')
+        if inventory_quantity > qualified_quantity:
+            raise ServiceException(message='成品入库数量不能大于本次合格数量')
+
+        inventory = PartInventoryModel(
+            inventory_type='finished',
+            warehouse_id=int(warehouse_id),
+            project_no=getattr(work_order, 'project_no', None),
+            mold_id=getattr(work_order, 'mold_id', None),
+            mold_no=getattr(work_order, 'mold_no', None),
+            mold_name=getattr(work_order, 'mold_name', None),
+            part_id=getattr(work_order, 'part_id', None),
+            part_no=getattr(work_order, 'part_no', None),
+            part_name=getattr(work_order, 'part_name', None),
+            quantity=float(inventory_quantity),
+            unit='件',
+            completed_operation_text='最终QC合格',
+            completed_operation_json={
+                'source': 'work_report_quality',
+                'workOrderId': int(getattr(work_order, 'id', 0) or 0),
+                'workOrderNo': getattr(work_order, 'order_no', None),
+                'workReportId': work_report_id,
+                'qualifiedQuantity': float(qualified_quantity),
+                'inventoryQuantity': float(inventory_quantity),
+            },
+            delivery_no=None,
+            source_type='production',
+            source_no=getattr(work_order, 'order_no', None),
+            status='qualified',
+            remark='工单最终质检合格入库',
+            created_by=work_report.created_by,
+            created_at=datetime.now(),
+        )
+        inventory.inventory_no = await PartInventoryService.generate_inventory_no(db)
+        PartInventoryService._normalize_part_inventory(inventory, is_create=True)
+        await PartInventoryDao.add_part_inventory_dao(db, inventory)
+
+    @classmethod
     async def delete_work_report_services(cls, db: AsyncSession, delete_work_report: DeleteWorkReportModel) -> None:
         work_report_id_list = delete_work_report.ids.split(',') if delete_work_report.ids else []
         if work_report_id_list:
@@ -201,6 +272,7 @@ class WorkReportService:
                 db,
                 sorted({int(report.order_id) for report in reports if report.order_id is not None}),
             )
+            await PartInventoryDao.delete_finished_inventory_by_work_report_ids(db, report_ids)
             await WorkReportDao.delete_work_report_dao(db, report_ids)
             for work_order in affected_orders:
                 await cls._rebuild_work_order_from_reports(db, work_order.id)

@@ -26,6 +26,8 @@ class WorkReportModel(BaseModel):
     end_time: datetime | None = Field(default=None, description='结束时间')
     equipment_id: int | None = Field(default=None, description='使用设备ID')
     equipment_name: str | None = Field(default=None, description='使用设备名称')
+    finished_inventory_warehouse_id: int | None = Field(default=None, description='成品入库仓库ID')
+    finished_inventory_quantity: float | None = Field(default=None, description='成品入库数量')
     remark: str | None = Field(default=None, description='备注')
     created_at: datetime | None = Field(default=None, description='创建时间')
     updated_at: datetime | None = Field(default=None, description='更新时间')

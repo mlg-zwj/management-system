@@ -52,6 +52,14 @@ export function getScanWorkOrderDetail(id) {
   })
 }
 
+export function listScanFinishedWarehouses() {
+  return request({
+    url: '/scan/work-order/warehouses/finished',
+    method: 'get',
+    headers: { isToken: false }
+  })
+}
+
 export function previewScanWorkOrderNcAttachment(id, fileName) {
   return request({
     url: '/scan/work-order/' + id + '/nc-program-attachments/preview',

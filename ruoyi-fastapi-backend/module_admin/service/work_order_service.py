@@ -788,9 +788,14 @@ class WorkOrderService:
         reservation_summary = cls._build_material_reservation_summary(reservations)
         allocation_summary = await cls._get_work_order_allocation_status_summary(db, reservations)
         archive_snapshot = await cls._get_work_order_archive_snapshot(db, work_order_id)
-        delete_policy = cls._evaluate_work_order_delete_policy(work_order, allocation_summary, archive_snapshot)
         material_actions = await cls._list_work_order_material_actions(db, work_order_id)
         material_action_summary = cls._build_work_order_material_action_summary(reservations, material_actions)
+        allocation_summary = cls._merge_material_action_issue_status(
+            allocation_summary,
+            material_action_summary,
+            material_actions,
+        )
+        delete_policy = cls._evaluate_work_order_delete_policy(work_order, allocation_summary, archive_snapshot)
         work_order_detail['archivedAt'] = archive_snapshot.get('archivedAt')
         work_order_detail['archivedBy'] = archive_snapshot.get('archivedBy')
         work_order_detail['archivedByName'] = archive_snapshot.get('archivedByName')
@@ -3366,6 +3371,45 @@ class WorkOrderService:
         }
 
     @classmethod
+    def _merge_material_action_issue_status(
+        cls,
+        allocation_summary: dict[str, Any],
+        material_action_summary: dict[str, Any],
+        material_actions: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        merged_summary = dict(allocation_summary or {})
+        reservation_balances = list((material_action_summary or {}).get('reservationBalances') or [])
+        issued_balance_count = sum(1 for item in reservation_balances if float(item.get('issuedBalance') or 0) > 0)
+        consumed_balance_count = sum(1 for item in reservation_balances if float(item.get('lossQuantity') or 0) > 0)
+        issued_count = max(int(merged_summary.get('issuedCount') or 0), issued_balance_count)
+        consumed_count = max(int(merged_summary.get('consumedCount') or 0), consumed_balance_count)
+        action_latest_time_candidates = [
+            item.get('createdAt')
+            for item in (material_actions or [])
+            if item.get('createdAt') and str(item.get('actionType') or '') in {'issue', 'supplement', 'loss'}
+        ]
+        if action_latest_time_candidates:
+            action_latest_time = max(action_latest_time_candidates)
+            current_latest_time = merged_summary.get('latestTime')
+            merged_summary['latestTime'] = max(
+                [item for item in [current_latest_time, action_latest_time] if item is not None]
+            )
+
+        allocation_count = int(merged_summary.get('allocationCount') or 0)
+        if allocation_count == 0 and reservation_balances:
+            allocation_count = len(reservation_balances)
+            merged_summary['allocationCount'] = allocation_count
+        allocated_count = int(merged_summary.get('allocatedCount') or 0)
+        if issued_count > int(merged_summary.get('issuedCount') or 0):
+            allocated_count = max(allocated_count - (issued_count - int(merged_summary.get('issuedCount') or 0)), 0)
+
+        merged_summary['allocatedCount'] = allocated_count
+        merged_summary['issuedCount'] = issued_count
+        merged_summary['consumedCount'] = consumed_count
+        merged_summary['hasIssuedOrConsumed'] = (issued_count + consumed_count) > 0
+        return merged_summary
+
+    @classmethod
     async def _get_work_order_allocation_status_summary(
         cls, db: AsyncSession, reservations: list[dict[str, Any]]
     ) -> dict[str, Any]:
@@ -4631,6 +4675,14 @@ class WorkOrderService:
             normalized_part_id = int(item.get('partId'))
             normalized_mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
             part_mold_map[normalized_part_id] = normalized_mold_id
+        candidate_rows = await cls._append_shared_group_display_candidate_rows(
+            db=db,
+            candidate_rows=candidate_rows,
+            part_requirements=part_requirements,
+            part_mold_map=part_mold_map,
+        )
+        part_ids = [int(item.get('partId')) for item in candidate_rows if item.get('partId') is not None]
+        mold_ids = [int(item.get('moldId')) for item in candidate_rows if item.get('moldId') is not None]
         part_shared_work_order_group_key_map = cls._build_part_shared_work_order_group_key_map(
             part_requirement_map=part_requirement_map,
             part_mold_map=part_mold_map,
@@ -5566,6 +5618,125 @@ class WorkOrderService:
                         existing_ids.add(int(requirement_id))
         return result
 
+    @classmethod
+    async def _append_shared_group_display_candidate_rows(
+        cls,
+        *,
+        db: AsyncSession,
+        candidate_rows: list[dict[str, Any]],
+        part_requirements: list[MaterialRequirement],
+        part_mold_map: dict[int, int | None],
+    ) -> list[dict[str, Any]]:
+        if not candidate_rows or not part_requirements:
+            return candidate_rows
+
+        existing_part_ids = {
+            int(item.get('partId'))
+            for item in candidate_rows
+            if item.get('partId') is not None
+        }
+        candidate_mold_ids = {
+            int(item.get('moldId'))
+            for item in candidate_rows
+            if item.get('moldId') is not None
+        }
+        if not existing_part_ids or not candidate_mold_ids:
+            return candidate_rows
+
+        shared_rows_by_group: dict[str, list[MaterialRequirement]] = {}
+        touched_group_keys: set[str] = set()
+        for row in part_requirements:
+            if str(getattr(row, 'scope_type', None) or '').strip() != 'shared_group':
+                continue
+            mold_id = getattr(row, 'mold_id', None)
+            if mold_id is None or int(mold_id) not in candidate_mold_ids:
+                continue
+            group_code = (
+                str(getattr(row, 'shared_group_code', None) or '').strip()
+                or str(getattr(row, 'board_part_code', None) or '').strip()
+            )
+            if not group_code:
+                continue
+            group_key = f'{int(mold_id)}|{group_code}'
+            shared_rows_by_group.setdefault(group_key, []).append(row)
+            part_id = getattr(row, 'part_id', None)
+            if part_id is not None and int(part_id) in existing_part_ids:
+                touched_group_keys.add(group_key)
+
+        missing_part_ids = {
+            int(getattr(row, 'part_id'))
+            for group_key in touched_group_keys
+            for row in shared_rows_by_group.get(group_key, [])
+            if getattr(row, 'part_id', None) is not None and int(getattr(row, 'part_id')) not in existing_part_ids
+        }
+        if not missing_part_ids:
+            return candidate_rows
+
+        parts = await PartDao.get_part_list_by_ids(db, list(missing_part_ids))
+        if not parts:
+            return candidate_rows
+
+        mold_ids = {
+            int(getattr(part, 'mold_id'))
+            for part in parts
+            if getattr(part, 'mold_id', None) is not None
+        }
+        mold_map = {
+            int(mold.id): mold
+            for mold in await MoldDao.get_mold_list_by_ids(db, list(mold_ids))
+            if getattr(mold, 'id', None) is not None
+        }
+
+        appended_rows: list[dict[str, Any]] = []
+        for part in parts:
+            part_id = getattr(part, 'id', None)
+            mold_id = getattr(part, 'mold_id', None)
+            if part_id is None or mold_id is None:
+                continue
+            mold = mold_map.get(int(mold_id))
+            appended_rows.append({
+                'projectNo': getattr(mold, 'project_no', None) if mold else None,
+                'partId': int(part_id),
+                'partNo': getattr(part, 'part_no', None),
+                'partName': getattr(part, 'part_name', None),
+                'partQuantity': getattr(part, 'quantity', None),
+                'completedQuantity': 0,
+                'remainingQuantity': 0,
+                'workOrderCount': 0,
+                'processId': getattr(part, 'process_id', None),
+                'processName': getattr(part, 'process_name', None),
+                'moldId': int(mold_id),
+                'moldNo': getattr(mold, 'mold_no', None) if mold else None,
+                'moldName': getattr(mold, 'mold_name', None) if mold else None,
+                'moldPriority': getattr(mold, 'priority', None) if mold else None,
+                'materialComplete': getattr(mold, 'material_complete', None) if mold else None,
+                'materialCompleteDate': getattr(mold, 'material_complete_date', None) if mold else None,
+                'plannedEndTime': getattr(mold, 'planned_end_time', None) if mold else None,
+                'operationCount': 0,
+                'bomVersion': '',
+                'bomCount': 0,
+                'shortageItemCount': 0,
+                'totalShortageQuantity': 0,
+                'bomScope': 'material_demand',
+                'bomScopeLabel': '物料需求',
+                'inTransitQuantity': 0,
+                'latestExpectedDate': None,
+                'ncProgramStatus': getattr(part, 'nc_program_status', None),
+                'ncProgramStatusLabel': getattr(part, 'nc_program_status_label', None),
+                'ncProgramVerifiedAt': getattr(part, 'nc_program_verified_at', None),
+                'ncProgramCheckMessage': getattr(part, 'nc_program_check_message', None),
+                'selectable': False,
+                'blockCode': 'shared_group_display_only',
+                'blockReason': '',
+                'simulatedPlanQuantity': 0,
+                'simulatedSelectable': False,
+                'simulatedBlockReason': '',
+            })
+            existing_part_ids.add(int(part_id))
+            part_mold_map[int(part_id)] = int(mold_id)
+
+        return [*candidate_rows, *appended_rows]
+
     @staticmethod
     def _build_part_mold_map_from_requirement_rows(
         requirement_rows: list[MaterialRequirement],
@@ -6446,6 +6617,14 @@ class WorkOrderService:
             normalized_part_id = int(item.get('partId'))
             normalized_mold_id = int(item.get('moldId')) if item.get('moldId') is not None else None
             part_mold_map[normalized_part_id] = normalized_mold_id
+        candidate_rows = await cls._append_shared_group_display_candidate_rows(
+            db=db,
+            candidate_rows=candidate_rows,
+            part_requirements=part_requirements,
+            part_mold_map=part_mold_map,
+        )
+        part_ids = [int(item.get('partId')) for item in candidate_rows if item.get('partId') is not None]
+        mold_ids = [int(item.get('moldId')) for item in candidate_rows if item.get('moldId') is not None]
         part_shared_work_order_group_key_map = cls._build_part_shared_work_order_group_key_map(
             part_requirement_map=part_requirement_map,
             part_mold_map=part_mold_map,
