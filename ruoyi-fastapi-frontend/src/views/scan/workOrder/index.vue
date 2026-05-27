@@ -306,6 +306,29 @@
         <el-form-item label="不合格数量" prop="unqualifiedQuantity" v-if="reportForm.reportType === 5">
           <el-input-number v-model="reportForm.unqualifiedQuantity" :min="0" :max="reportForm.reportQuantity || 0" :precision="0" controls-position="right" style="width: 100%" />
         </el-form-item>
+        <template v-if="reportForm.reportType === 5 && Number(reportForm.qualifiedQuantity || 0) > 0">
+          <el-divider content-position="left">成品入库</el-divider>
+          <el-form-item label="成品仓库" prop="finishedInventoryWarehouseId">
+            <el-select v-model="reportForm.finishedInventoryWarehouseId" placeholder="请选择成品库" filterable style="width: 100%">
+              <el-option
+                v-for="item in finishedWarehouseOptions"
+                :key="item.id"
+                :label="`${item.warehouseNo || ''} ${item.warehouseName || ''}`"
+                :value="item.id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="入库数量" prop="finishedInventoryQuantity">
+            <el-input-number
+              v-model="reportForm.finishedInventoryQuantity"
+              :min="0.001"
+              :max="Number(reportForm.qualifiedQuantity || 0)"
+              :precision="3"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </el-form-item>
+        </template>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="reportForm.remark" type="textarea" :rows="2" />
         </el-form-item>
@@ -830,6 +853,7 @@ import {
   createRepairFromWorkOrder,
   getScanWorkOrderRepairFlow,
   getScanWorkOrderDetail,
+  listScanFinishedWarehouses,
   previewScanWorkOrderNcAttachment,
   submitRescheduleRequest,
   submitWorkOrderMaterialAction
@@ -858,6 +882,7 @@ const activeOperationGroupKey = ref('')
 const reportOpen = ref(false)
 const reportSubmitting = ref(false)
 const reportRef = ref(null)
+const finishedWarehouseOptions = ref([])
 const procedureOpen = ref(false)
 const procedureLoading = ref(false)
 const procedureSubmitting = ref(false)
@@ -955,6 +980,8 @@ const reportForm = reactive({
   reportQuantity: 0,
   qualifiedQuantity: 0,
   unqualifiedQuantity: 0,
+  finishedInventoryWarehouseId: undefined,
+  finishedInventoryQuantity: 0,
   workHours: undefined,
   remark: '',
 })
@@ -964,6 +991,8 @@ const reportRules = {
   reportQuantity: [{ validator: validateReportQuantity, trigger: ['blur', 'change'] }],
   qualifiedQuantity: [{ validator: validateQualityQuantity, trigger: ['blur', 'change'] }],
   unqualifiedQuantity: [{ validator: validateQualityQuantity, trigger: ['blur', 'change'] }],
+  finishedInventoryWarehouseId: [{ validator: validateFinishedInventoryWarehouse, trigger: ['change', 'blur'] }],
+  finishedInventoryQuantity: [{ validator: validateFinishedInventoryQuantity, trigger: ['blur', 'change'] }],
 }
 
 const procedureForm = reactive({
@@ -1561,7 +1590,7 @@ function firstEnabledReportType() {
   return [1, 3, 4, 5, 9].find((type) => !isReportTypeDisabled(type)) || defaultReportTypeByStatus(Number(workOrder.value.status))
 }
 
-function openWorkReportDialog(reportType) {
+async function openWorkReportDialog(reportType) {
   const status = Number(workOrder.value.status)
   if (![0, 1, 3, 5].includes(status)) {
     ElMessage.warning('只有待开工、进行中或待质检的工单可以执行')
@@ -1574,6 +1603,9 @@ function openWorkReportDialog(reportType) {
     return
   }
   applyReportQuantityDefaults()
+  if (Number(reportForm.reportType) === 5) {
+    await loadFinishedWarehouseOptions()
+  }
   reportRef.value?.clearValidate?.()
   reportOpen.value = true
 }
@@ -1621,6 +1653,12 @@ async function submitWorkReport() {
       reportQuantity: [3, 5].includes(Number(reportForm.reportType)) ? reportForm.reportQuantity : 0,
       qualifiedQuantity: Number(reportForm.reportType) === 5 ? reportForm.qualifiedQuantity : 0,
       unqualifiedQuantity: Number(reportForm.reportType) === 5 ? reportForm.unqualifiedQuantity : 0,
+      finishedInventoryWarehouseId: Number(reportForm.reportType) === 5 && Number(reportForm.qualifiedQuantity || 0) > 0
+        ? reportForm.finishedInventoryWarehouseId
+        : undefined,
+      finishedInventoryQuantity: Number(reportForm.reportType) === 5 && Number(reportForm.qualifiedQuantity || 0) > 0
+        ? Number(reportForm.finishedInventoryQuantity || reportForm.qualifiedQuantity || 0)
+        : undefined,
       workHours: reportForm.workHours,
       remark: reportForm.remark,
     })
@@ -1653,6 +1691,8 @@ function fillReportForm() {
   reportForm.reportQuantity = 0
   reportForm.qualifiedQuantity = 0
   reportForm.unqualifiedQuantity = 0
+  reportForm.finishedInventoryWarehouseId = undefined
+  reportForm.finishedInventoryQuantity = 0
   reportForm.workHours = undefined
   reportForm.remark = ''
 }
@@ -1669,11 +1709,13 @@ function applyReportQuantityDefaults() {
     reportForm.reportQuantity = Number(reportForm.pendingInspectionQuantity || 0)
     reportForm.qualifiedQuantity = Number(reportForm.pendingInspectionQuantity || 0)
     reportForm.unqualifiedQuantity = 0
+    reportForm.finishedInventoryQuantity = Number(reportForm.qualifiedQuantity || 0)
     return
   }
   reportForm.reportQuantity = 0
   reportForm.qualifiedQuantity = 0
   reportForm.unqualifiedQuantity = 0
+  reportForm.finishedInventoryQuantity = 0
 }
 
 function isReportTypeDisabled(reportType) {
@@ -1834,6 +1876,40 @@ function validateQualityQuantity(rule, value, callback) {
     return
   }
   callback()
+}
+
+function validateFinishedInventoryWarehouse(rule, value, callback) {
+  if (Number(reportForm.reportType) === 5 && Number(reportForm.qualifiedQuantity || 0) > 0 && !value) {
+    callback(new Error('请选择成品入库仓库'))
+    return
+  }
+  callback()
+}
+
+function validateFinishedInventoryQuantity(rule, value, callback) {
+  if (Number(reportForm.reportType) !== 5 || Number(reportForm.qualifiedQuantity || 0) <= 0) {
+    callback()
+    return
+  }
+  const quantity = Number(value || 0)
+  const qualifiedQuantity = Number(reportForm.qualifiedQuantity || 0)
+  if (quantity <= 0) {
+    callback(new Error('成品入库数量必须大于0'))
+    return
+  }
+  if (quantity > qualifiedQuantity) {
+    callback(new Error(`成品入库数量不能大于合格数量（${qualifiedQuantity}）`))
+    return
+  }
+  callback()
+}
+
+async function loadFinishedWarehouseOptions() {
+  const response = await listScanFinishedWarehouses()
+  finishedWarehouseOptions.value = response.data || []
+  if (!reportForm.finishedInventoryWarehouseId && finishedWarehouseOptions.value.length === 1) {
+    reportForm.finishedInventoryWarehouseId = finishedWarehouseOptions.value[0].id
+  }
 }
 
 function materialActionLabel(actionType) {

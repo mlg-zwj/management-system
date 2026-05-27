@@ -78,8 +78,30 @@
       @selection-change="handleSelectionChange"
     >
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="发货单号" align="center" prop="deliveryNo" min-width="190" :show-overflow-tooltip="true" />
-      <el-table-column label="来源单号" align="center" prop="sourceNo" min-width="190" :show-overflow-tooltip="true" />
+      <el-table-column label="发货单号" align="center" prop="deliveryNo" min-width="190" :show-overflow-tooltip="true">
+        <template #default="scope">
+          <span>{{ formatDeliveryNo(scope.row) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="来源单号" align="center" prop="sourceNo" min-width="190" :show-overflow-tooltip="true">
+        <template #default="scope">
+          <span>{{ formatSourceNo(scope.row) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="库存来源" align="center" prop="sourceType" width="100">
+        <template #default="scope">
+          <el-tag :type="getSourceTypeTag(scope.row.sourceType)" effect="plain">
+            {{ scope.row.sourceTypeLabel || getSourceTypeLabel(scope.row.sourceType) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="质检状态" align="center" prop="status" width="100">
+        <template #default="scope">
+          <el-tag :type="getStatusTag(scope.row.status)" effect="plain">
+            {{ scope.row.statusLabel || getStatusLabel(scope.row.status) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="模具编号" align="center" prop="moldNo" min-width="130" :show-overflow-tooltip="true" />
       <el-table-column label="零件编号" align="center" prop="partNo" width="95" :show-overflow-tooltip="true" />
       <el-table-column label="零件名称" align="center" prop="partName" width="120" :show-overflow-tooltip="true" />
@@ -170,10 +192,14 @@
         <el-descriptions-item label="单位">{{ detailForm.unit || "-" }}</el-descriptions-item>
         <el-descriptions-item label="已完成工序" :span="2">{{ formatCompletedOperation(detailForm) }}</el-descriptions-item>
         <el-descriptions-item label="阶段说明" :span="2">{{ detailForm.stageRemark || "-" }}</el-descriptions-item>
-        <el-descriptions-item label="发货单号">{{ detailForm.deliveryNo || "-" }}</el-descriptions-item>
-        <el-descriptions-item label="来源类型">{{ detailForm.sourceType || "-" }}</el-descriptions-item>
-        <el-descriptions-item label="来源单号">{{ detailForm.sourceNo || "-" }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
+        <el-descriptions-item label="发货单号">{{ formatDeliveryNo(detailForm) }}</el-descriptions-item>
+        <el-descriptions-item label="库存来源">
+          <el-tag :type="getSourceTypeTag(detailForm.sourceType)" effect="plain">
+            {{ detailForm.sourceTypeLabel || getSourceTypeLabel(detailForm.sourceType) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="来源单号">{{ formatSourceNo(detailForm) }}</el-descriptions-item>
+        <el-descriptions-item label="质检状态">
           <el-tag :type="getStatusTag(detailForm.status)" effect="plain">
             {{ detailForm.statusLabel || getStatusLabel(detailForm.status) }}
           </el-tag>
@@ -276,12 +302,11 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="状态" prop="status">
+            <el-form-item label="质检状态" prop="status">
               <el-select v-model="form.status" placeholder="请选择状态" style="width: 100%">
-                <el-option label="可用" value="available" />
-                <el-option label="锁定" value="locked" />
-                <el-option label="已发货" value="shipped" />
-                <el-option label="已耗尽" value="depleted" />
+                <el-option label="待质检" value="pending_quality" />
+                <el-option label="合格" value="qualified" />
+                <el-option label="不合格" value="unqualified" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -289,19 +314,33 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="发货单号" prop="deliveryNo">
-              <el-input v-model="form.deliveryNo" placeholder="请输入发货单号" />
+              <el-input
+                v-model="form.deliveryNo"
+                placeholder="自制入库不填写"
+                :disabled="form.sourceType === 'production'"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="来源单号" prop="sourceNo">
-              <el-input v-model="form.sourceNo" placeholder="请输入来源单号" />
+              <el-input
+                v-model="form.sourceNo"
+                :placeholder="getSourceNoPlaceholder(form.sourceType)"
+              />
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="来源类型" prop="sourceType">
-              <el-input v-model="form.sourceType" placeholder="请输入来源类型" />
+            <el-form-item label="库存来源" prop="sourceType">
+              <el-select v-model="form.sourceType" placeholder="请选择库存来源" style="width: 100%" @change="handleSourceTypeChange">
+                <el-option
+                  v-for="item in sourceTypeOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -356,6 +395,12 @@ const ids = ref([]);
 const multiple = ref(true);
 const isEdit = ref(false);
 
+const sourceTypeOptions = [
+  { label: "委外入库", value: "outsource", tag: "warning" },
+  { label: "自制入库", value: "production", tag: "success" },
+  { label: "手工调整", value: "manual", tag: "info" }
+];
+
 const data = reactive({
   queryParams: {
     pageNum: 1,
@@ -379,6 +424,31 @@ const rules = {
   warehouseId: [{ required: true, message: "请选择仓库", trigger: "change" }],
   moldId: [{ required: true, message: "请选择模具", trigger: "change" }],
   partId: [{ required: true, message: "请选择零件", trigger: "change" }],
+  sourceType: [{ required: true, message: "请选择库存来源", trigger: "change" }],
+  sourceNo: [
+    {
+      validator: (_rule, value, callback) => {
+        if (["production", "outsource"].includes(form.value.sourceType) && !String(value || "").trim()) {
+          callback(new Error(form.value.sourceType === "production" ? "自制入库必须填写工单号" : "委外入库必须填写委外采购单"));
+          return;
+        }
+        callback();
+      },
+      trigger: "blur"
+    }
+  ],
+  deliveryNo: [
+    {
+      validator: (_rule, value, callback) => {
+        if (form.value.sourceType === "outsource" && !String(value || "").trim()) {
+          callback(new Error("委外入库必须填写供应商发货单号"));
+          return;
+        }
+        callback();
+      },
+      trigger: "blur"
+    }
+  ],
   quantity: [{ required: true, message: "数量不能为空", trigger: "blur" }],
   completedOperationText: [
     {
@@ -419,7 +489,7 @@ function getDefaultForm() {
     deliveryNo: undefined,
     sourceType: "manual",
     sourceNo: undefined,
-    status: "available",
+    status: "pending_quality",
     remark: undefined
   };
 }
@@ -438,22 +508,28 @@ function getInventoryTypeTag(value) {
 
 function getStatusLabel(value) {
   const map = {
-    available: "可用",
-    locked: "锁定",
-    shipped: "已发货",
-    depleted: "已耗尽"
+    pending_quality: "待质检",
+    qualified: "合格",
+    unqualified: "不合格"
   };
   return map[value] || value || "-";
 }
 
 function getStatusTag(value) {
   const map = {
-    available: "success",
-    locked: "warning",
-    shipped: "info",
-    depleted: "danger"
+    pending_quality: "warning",
+    qualified: "success",
+    unqualified: "danger"
   };
   return map[value] || "info";
+}
+
+function getSourceTypeLabel(value) {
+  return sourceTypeOptions.find(item => item.value === value)?.label || value || "-";
+}
+
+function getSourceTypeTag(value) {
+  return sourceTypeOptions.find(item => item.value === value)?.tag || "info";
 }
 
 function formatWarehouse(row = {}) {
@@ -476,6 +552,24 @@ function formatCompletedOperation(row = {}) {
     return "最终QC合格";
   }
   return row.completedOperationText || "-";
+}
+
+function formatDeliveryNo(row = {}) {
+  return row.sourceType === "production" ? "-" : row.deliveryNo || "-";
+}
+
+function formatSourceNo(row = {}) {
+  return row.sourceNo || "-";
+}
+
+function getSourceNoPlaceholder(sourceType) {
+  if (sourceType === "production") {
+    return "请输入工单号";
+  }
+  if (sourceType === "outsource") {
+    return "请输入委外采购单";
+  }
+  return "请输入来源单号";
 }
 
 async function loadWarehouseOptions() {
@@ -560,6 +654,16 @@ function handleFormTypeChange() {
   }
 }
 
+function handleSourceTypeChange(value) {
+  if (value === "production") {
+    form.value.deliveryNo = undefined;
+    form.value.status = "qualified";
+  } else if (value === "outsource") {
+    form.value.status = "pending_quality";
+  }
+  proxy.$refs.partInventoryRef?.clearValidate(["deliveryNo", "sourceNo"]);
+}
+
 async function handleFormMoldChange(moldId) {
   const mold = moldOptions.value.find(item => item.id === moldId);
   form.value.moldId = mold?.id;
@@ -578,6 +682,34 @@ function handleFormPartChange(partId) {
   form.value.partName = part?.partName || undefined;
 }
 
+function findMoldByRecord(record = {}) {
+  return moldOptions.value.find(item => {
+    return item.id === record.moldId || item.moldNo === record.moldNo;
+  });
+}
+
+function ensurePartOptionFromRecord(record = {}) {
+  if (!record.partNo) {
+    return;
+  }
+  const exists = partOptions.value.some(item => {
+    return item.id === record.partId || item.partNo === record.partNo;
+  });
+  if (exists) {
+    return;
+  }
+  partOptions.value = [
+    {
+      id: record.partId || `inventory-${record.id || record.partNo}`,
+      partNo: record.partNo,
+      partName: record.partName,
+      moldId: record.moldId,
+      moldNo: record.moldNo
+    },
+    ...partOptions.value
+  ];
+}
+
 function handleAdd() {
   resetForm();
   isEdit.value = false;
@@ -586,8 +718,10 @@ function handleAdd() {
 }
 
 function normalizeFormPayload() {
+  const isProduction = form.value.sourceType === "production";
   return {
     ...form.value,
+    deliveryNo: isProduction ? undefined : form.value.deliveryNo,
     quantity: Number(form.value.quantity || 0),
     completedOperationText: form.value.inventoryType === "finished" && !form.value.completedOperationText
       ? "最终QC合格"
@@ -596,16 +730,21 @@ function normalizeFormPayload() {
 }
 
 async function hydrateSelectedMoldAndPart() {
-  if (!form.value.moldId && form.value.moldNo) {
-    const mold = moldOptions.value.find(item => item.moldNo === form.value.moldNo);
-    form.value.moldId = mold?.id;
-    form.value.moldName = form.value.moldName || mold?.moldName;
+  const mold = findMoldByRecord(form.value);
+  if (mold) {
+    form.value.moldId = mold.id;
+    form.value.moldNo = form.value.moldNo || mold.moldNo;
+    form.value.moldName = form.value.moldName || mold.moldName;
   }
   await loadPartOptions(form.value.moldId);
-  if (!form.value.partId && form.value.partNo) {
-    const part = partOptions.value.find(item => item.partNo === form.value.partNo);
-    form.value.partId = part?.id;
-    form.value.partName = form.value.partName || part?.partName;
+  ensurePartOptionFromRecord(form.value);
+  if (form.value.partNo) {
+    const part = partOptions.value.find(item => item.id === form.value.partId || item.partNo === form.value.partNo);
+    if (part) {
+      form.value.partId = part.id;
+      form.value.partNo = form.value.partNo || part.partNo;
+      form.value.partName = form.value.partName || part.partName;
+    }
   }
 }
 

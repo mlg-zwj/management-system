@@ -70,6 +70,7 @@ class PartInventoryDao:
                 if query_object.completed_operation_text
                 else True,
                 PartInventory.delivery_no.like(f'%{query_object.delivery_no}%') if query_object.delivery_no else True,
+                PartInventory.source_type == query_object.source_type if query_object.source_type else True,
                 PartInventory.source_no.like(f'%{query_object.source_no}%') if query_object.source_no else True,
                 PartInventory.status == query_object.status if query_object.status else True,
                 PartInventory.created_at >= query_object.begin_time if query_object.begin_time else True,
@@ -86,7 +87,7 @@ class PartInventoryDao:
         payload = {
             key: value
             for key, value in part_inventory.model_dump(
-                exclude={'id', 'inventory_type_label', 'status_label', 'created_at', 'updated_at'},
+                exclude={'id', 'inventory_type_label', 'status_label', 'source_type_label', 'created_at', 'updated_at'},
                 exclude_none=True,
             ).items()
             if key in allowed_columns
@@ -123,3 +124,20 @@ class PartInventoryDao:
         cls, db: AsyncSession, part_inventory_ids: list[int], updated_by: int | None = None
     ) -> None:
         await db.execute(delete(PartInventory).where(PartInventory.id.in_(part_inventory_ids)))
+
+    @classmethod
+    async def delete_finished_inventory_by_work_report_ids(cls, db: AsyncSession, work_report_ids: list[int]) -> None:
+        if not work_report_ids:
+            return
+        await db.execute(
+            text(
+                """
+                DELETE FROM part_inventory
+                 WHERE inventory_type = 'finished'
+                   AND source_type = 'production'
+                   AND completed_operation_json ->> 'source' = 'work_report_quality'
+                   AND (completed_operation_json ->> 'workReportId')::bigint = ANY(:work_report_ids)
+                """
+            ),
+            {'work_report_ids': work_report_ids},
+        )

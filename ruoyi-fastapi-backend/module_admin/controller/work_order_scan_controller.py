@@ -13,6 +13,8 @@ from module_admin.controller.part_controller import (
     resolve_part_nc_attachment_path,
 )
 from module_admin.dao.repair_order_dao import RepairOrderDao
+from module_admin.dao.warehouse_dao import WarehouseDao
+from module_admin.entity.vo.warehouse_vo import WarehousePageQueryModel
 from module_admin.service.part_service import PartService
 from module_admin.service.repair_order_service import RepairOrderService
 from module_admin.service.work_order_service import WorkOrderService
@@ -53,6 +55,32 @@ async def get_scan_work_order_detail(
         base_url=resolve_scan_frontend_base_url(request),
     )
     logger.info(f'获取扫码工单详情成功 work_order_id={work_order_id}')
+    return ResultModel.ok(result)
+
+
+@work_order_scan_controller.get(
+    '/warehouses/finished',
+    summary='获取扫码成品库选项',
+    description='用于二维码工作台最终质检合格后选择成品入库仓库',
+    response_model=ResultModel,
+)
+async def get_scan_finished_warehouses(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await WarehouseDao.get_list(
+        query_db,
+        WarehousePageQueryModel(page_num=1, page_size=200, warehouse_type=5, status=1),
+        is_page=False,
+    )
+    result = [
+        {
+            'id': item.id,
+            'warehouseNo': item.warehouse_no,
+            'warehouseName': item.warehouse_name,
+            'warehouseType': item.warehouse_type,
+        }
+        for item in rows
+    ]
     return ResultModel.ok(result)
 
 

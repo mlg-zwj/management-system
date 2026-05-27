@@ -2043,6 +2043,60 @@
 
 开发总结：今天共有 2 次本人 Git 提交，提交主题分别是“电子工单bug修复”和“电子工单与二维码流转-第五阶段”。上午主线是把工序完成、质检、报废/返修和工单开工状态重新理顺，修复电子工单在扫码报工、工序报表和生产流转单中的状态不一致问题；晚上主线是继续补齐第五阶段能力，把质检汇总、最终检验勾选、BOM/零件导出和驾驶舱暗色主题一起收口。整体上，今天的工作重点是把电子工单从“能扫码流转”继续推进到“能按质检闭环、能导出可用单据、能在看板和大屏稳定展示”的状态。
 
+## 2026-05-26（周二）
+
+今日工作内容：
+1. 上午先修复电子工单质检相关遗留问题。
+   - 提交 `电子工单质检bug修复`，继续收口工序报工、扫码工作台和生产流转单里的质检展示口径。
+   - 后端 `procedure_work_report_dao.py` 修正排产工序名称解析，去掉 `-Uxxxxxxxx` 这类唯一后缀，避免同一工序在报表和扫码页中显示异常。
+   - `work_order_service.py` 调整电子工单工序记录匹配规则，质检行不再走普通工序的兜底匹配，减少质检记录串到普通工序上的风险。
+   - 生产流转单把质检异常、返修、报废等备注集中展示到质量说明区域，普通工序备注中过滤质检处置类信息，让导出单据更贴近现场阅读习惯。
+
+2. 完成 BOM 管理物料需求按模具层级展开。
+   - 提交 `BOM管理新增层级展开`，把 BOM 管理中的物料需求从平铺列表改为按模具组织的树形表格。
+   - 树形结构支持“模具 -> 标准需求/独料/共料主板 -> 拼料板”逐层展开，能够在同一个视图里看清共料主板和拼料零件之间的关系。
+   - 表格同步展示需求类型、物料种类、物料/材质、规格尺寸、需求数量、库存、已归属/已分配、可用指定料、未分配、缺口、采购状态和预计到货。
+   - 加载逻辑改为树形视图直接拉取完整需求数据和共料需求数据，去掉平铺分页对层级展示的限制。
+
+3. 完成仓储管理物料管理的层级展开视图。
+   - 提交 `仓储管理-物料管理新增层级展开`，把物料管理页面改为按模具、共料主板、拼料板组织的树形表格。
+   - 前端 `master/material/index.vue` 新增模具节点、业务物料节点、共料主板节点和拼料板子节点，支持按模具展开查看物料库存和共料关系。
+   - 共料主板显示拼料板数量，拼料板行弱化库存、状态、创建时间等不适用字段，避免把共料关系误读成独立库存记录。
+   - 页面样式同步调整层级缩进、展开按钮、需求类型标签和模具统计文案，让仓储侧与 BOM 侧的树形阅读方式保持一致。
+
+4. 新增仓储管理零件库存模块。
+   - 提交 `仓储管理新增零件库存管理`，新增 `part_inventory` 表、DO/VO、DAO、Service、Controller、前端 API 和页面。
+   - 零件库存区分 `semi_finished` 半成品和 `finished` 成品，支持记录仓库、项目、模具、零件、数量、单位、已完成工序、阶段说明、发货单号、来源单号和库存状态。
+   - 后端校验半成品必须填写已完成工序，库存数量必须大于 0，并通过数据库触发器校验半成品只能写入半成品库、成品只能写入成品库。
+   - 前端 `warehouse/partInventory/index.vue` 新增查询、列表、详情、新增、修改、删除能力，支持按模具编号、零件编号、发货单号和仓库筛选。
+   - `20260526_part_inventory.sql` 同步建表、索引、唯一约束、仓库校验触发器和菜单权限脚本，新增“零件库存”菜单及查询、新增、修改、删除权限。
+
+5. 调整委外批次导出和相关 BOM 附表能力。
+   - 委外项目方案文档目录从 `doc/24 委外批次设计方案` 整理为 `doc/24 委外项目对接方案`，并新增 `03 零件库存分阶段开发方案.md`。
+   - 委外批次导出支持按工序编号筛选多个批次，前端导出弹窗可先选择工序编号，再勾选需要导出的批次。
+   - 后端 `outsource_batch_service.py` 支持接收 `batchIds` 和 `operationNo`，按工序导出批次明细，并在导出的委外采购单中追加“相关BOM”工作表。
+   - 委外批次和明细删除从逻辑删除调整为物理删除，配合当前测试和批次维护口径减少无效历史数据干扰。
+
+6. 优化工单生成候选树和共料展示口径。
+   - `work_order_dao.py` 的工单候选数量改为优先按已生成工单的合格数量计算已完成数量，再反推剩余数量，避免仅依赖零件表完成数量导致剩余量不准。
+   - `work_order_service.py` 增加工单候选中的共料分组字段，包括共料组编号、主板/拼料角色、共料主板零件编号和名称。
+   - 工单生成弹窗从内置树表改为自定义扁平树，支持“项目 -> 模具 -> 零件/共料主板 -> 拼料板”展开，拼料板不单独勾选，选择共料主板时统一带出可生成零件。
+   - 工单候选页同步优化可生成数量、NC 程序状态、预计到货、阻塞原因和需求类型标签，让生成工单前能更清楚判断哪些零件可下达。
+
+关联文件：
+
+- `ruoyi-fastapi-backend/module_admin/dao/procedure_work_report_dao.py`、`ruoyi-fastapi-backend/module_admin/service/work_order_service.py`：电子工单质检名称、记录匹配和质量备注修复。
+- `ruoyi-fastapi-frontend/src/views/system/bom/index.vue`：BOM 物料需求按模具树形展开。
+- `ruoyi-fastapi-frontend/src/views/master/material/index.vue`：仓储物料管理按模具、共料主板、拼料板层级展开。
+- `ruoyi-fastapi-backend/module_admin/controller/part_inventory_controller.py`、`ruoyi-fastapi-backend/module_admin/service/part_inventory_service.py`、`ruoyi-fastapi-backend/module_admin/dao/part_inventory_dao.py`：零件库存后端接口、业务校验和数据访问。
+- `ruoyi-fastapi-frontend/src/views/warehouse/partInventory/index.vue`、`ruoyi-fastapi-frontend/src/api/warehouse/partInventory.js`：零件库存前端页面和接口。
+- `ruoyi-fastapi-backend/sql/20260526_part_inventory.sql`：零件库存建表、约束、触发器和菜单权限脚本。
+- `ruoyi-fastapi-backend/module_admin/service/outsource_batch_service.py`、`ruoyi-fastapi-frontend/src/views/production/outsourceBatch/index.vue`：委外批次按工序多批次导出和相关 BOM 附表。
+- `ruoyi-fastapi-frontend/src/views/production/workOrder/index.vue`、`ruoyi-fastapi-backend/module_admin/service/work_order_service.py`：工单生成候选共料分组和树形展示。
+- `doc/24 委外项目对接方案/03 零件库存分阶段开发方案.md`：零件库存模块的阶段方案和字段口径说明。
+
+开发总结：今天共有 4 次本人 Git 提交，提交主题分别是“电子工单质检bug修复”“BOM管理新增层级展开”“仓储管理-物料管理新增层级展开”和“仓储管理新增零件库存管理”。上午主要把电子工单质检显示继续修正，并把 BOM、物料管理两处从平铺列表推进到按模具和共料关系展开；下午到晚上重点新增零件库存模块，同时把委外批次按工序多批次导出、相关 BOM 附表、工单生成候选共料分组一起接上。整体上，今天的工作重点是把仓储侧从原材料库存继续扩展到零件半成品/成品库存，并让 BOM、物料、工单、委外这些页面在“模具-零件-共料”关系上使用更一致的层级口径。
+
 ## 阶段总结
 
 从 2026-03-09 到 2026-04-28，这一段开发大致分四段：
