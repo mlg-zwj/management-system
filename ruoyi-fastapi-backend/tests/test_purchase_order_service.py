@@ -114,6 +114,131 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
 
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_fill_detail_metrics_exposes_per_detail_delivery_chain(self):
+        class _FakeMappings:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def all(self):
+                return self._rows
+
+        class _FakeResult:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def mappings(self):
+                return _FakeMappings(self._rows)
+
+        db = SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    _FakeResult([{'order_detail_id': 101, 'received_quantity': 2, 'occupied_quantity': 2}]),
+                    _FakeResult([]),
+                    _FakeResult(
+                        [
+                            {
+                                'order_detail_id': 101,
+                                'delivery_quantity': 8,
+                                'arrival_confirmed_quantity': 5,
+                                'return_quantity': 1,
+                            }
+                        ]
+                    ),
+                    _FakeResult([]),
+                ]
+            )
+        )
+        detail = SimpleNamespace(
+            id=101,
+            order_id=10,
+            order_no='PO-10',
+            request_detail_id=None,
+            bom_id=None,
+            material_id=1,
+            material_no='B2-02',
+            material_name='下垫脚',
+            specification='1650L*261W*101T',
+            unit='件',
+            quantity=10,
+            unit_price=5.9,
+            total_price=59,
+            mold_id=None,
+            mold_no=None,
+            part_id=None,
+            part_no=None,
+            part_name=None,
+            inbound_quantity=0,
+            status=1,
+            supplier_progress_percent=0,
+            supplier_est_finish_time=None,
+            latest_expected_date=None,
+            delay_flag=0,
+            delay_reason=None,
+            design_change_impact_flag=0,
+            design_change_impact_note=None,
+            remark=None,
+            created_at=None,
+            updated_at=None,
+        )
+
+        result = await PurchaseOrderService._fill_detail_inbound_metrics(db, [detail])
+
+        self.assertEqual(result[0].supplier_delivery_quantity, 8)
+        self.assertEqual(result[0].arrival_confirmed_quantity, 5)
+        self.assertEqual(result[0].supplier_return_quantity, 1)
+        self.assertEqual(result[0].inbound_quantity, 2)
+        self.assertEqual(result[0].supply_remaining_quantity, 2)
+
+    async def test_order_execution_snapshot_uses_delivery_detail_order_for_mixed_delivery(self):
+        class _FakeMappings:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def all(self):
+                return self._rows
+
+        class _FakeResult:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def mappings(self):
+                return _FakeMappings(self._rows)
+
+        db = SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    _FakeResult(
+                        [
+                            {'order_id': 68, 'ordered_quantity': 18},
+                            {'order_id': 67, 'ordered_quantity': 37},
+                        ]
+                    ),
+                    _FakeResult(
+                        [
+                            {'order_id': 68, 'delivery_quantity': 18, 'arrival_confirmed_quantity': 9},
+                            {'order_id': 67, 'delivery_quantity': 37, 'arrival_confirmed_quantity': 0},
+                        ]
+                    ),
+                    _FakeResult([]),
+                    _FakeResult(
+                        [
+                            {'order_id': 68, 'inbound_quantity': 9},
+                            {'order_id': 67, 'inbound_quantity': 0},
+                        ]
+                    ),
+                ]
+            )
+        )
+
+        result = await PurchaseOrderService._load_order_execution_snapshot_map(db, [68, 67])
+
+        self.assertEqual(result[68]['delivery_quantity'], 18)
+        self.assertEqual(result[68]['arrival_confirmed_quantity'], 9)
+        self.assertEqual(result[67]['delivery_quantity'], 37)
+
+        statement_text = str(db.execute.await_args_list[1].args[0])
+        self.assertIn('purchase_supplier_delivery_detail.purchase_order_id', statement_text)
+
     async def test_create_purchase_orders_from_workbench_groups_can_defer_commit_to_outer_transaction(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         group = {
@@ -131,6 +256,8 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
             'details': [
                 {
                     'request_detail_id': 5001,
+                    'mold_id': 33,
+                    'mold_no': 'M-33',
                     'remaining_quantity': 3,
                     'unit_price': 10,
                     'total_price': 30,
@@ -141,7 +268,7 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
         with patch(
             'module_admin.service.purchase_order_service.PurchaseOrderService._create_purchase_order_core',
             AsyncMock(return_value=SimpleNamespace(id=500, order_no='PO-500')),
-        ), patch(
+        ) as create_order_core, patch(
             'module_admin.service.purchase_order_service.PurchaseRequestService.sync_status_by_detail_services',
             AsyncMock(),
         ), patch(
@@ -157,6 +284,9 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(result.order_count, 1)
+        purchase_order = create_order_core.await_args.args[1]
+        self.assertEqual(purchase_order.detail_list[0].mold_id, 33)
+        self.assertEqual(purchase_order.detail_list[0].mold_no, 'M-33')
         db.commit.assert_not_awaited()
         db.rollback.assert_not_awaited()
 
@@ -178,6 +308,7 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
             bom_id=None,
             material_id=None,
             material_no='UB-01',
+            material_mark=None,
             material_name='上垫板',
             specification='',
             unit='件',

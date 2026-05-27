@@ -52,6 +52,21 @@ class FakeMaterial:
     def __init__(self, material_id):
         self.id = material_id
         self.material_no = f"GL{material_id:06d}"
+        self.material_name = "45#"
+        self.inventory_identity_key = None
+        self.specification = "1330 * 1130 * 76"
+
+
+class FakeMold:
+    def __init__(self, mold_id, mold_no="M250238-P4"):
+        self.id = mold_id
+        self.mold_no = mold_no
+
+
+class FakePart:
+    def __init__(self, part_id, part_no="LP-01"):
+        self.id = part_id
+        self.part_no = part_no
 
 
 class MaterialIdentityServiceTestCase(unittest.IsolatedAsyncioTestCase):
@@ -92,10 +107,12 @@ class MaterialIdentityServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db = object()
         existing = FakeMaterial(88)
 
-        with patch(
-            "module_admin.service.material_service.MaterialDao.get_by_inventory_identity_key",
-            AsyncMock(return_value=existing),
-        ) as lookup_mock:
+        with (
+            patch(
+                "module_admin.service.material_service.MaterialDao.get_by_inventory_identity_key",
+                AsyncMock(return_value=existing),
+            ) as lookup_mock,
+        ):
             result = await MaterialService.resolve_material_by_identity(
                 db,
                 identity_key="identity-1",
@@ -150,3 +167,55 @@ class MaterialIdentityServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(created_payload["material_no"], "GL000099")
         self.assertEqual(created_payload["mold_id"], 10)
         self.assertEqual(created_payload["part_id"], 20)
+
+    async def test_resolve_material_by_identity_reuses_existing_by_mold_and_part_no(self):
+        db = object()
+        existing = FakeMaterial(78)
+        existing.inventory_identity_key = "45#|part|-|LP-01|1330|1130|76|mold:921259|part:922908"
+
+        with (
+            patch(
+                "module_admin.service.material_service.MoldDao.get_mold_by_mold_no",
+                AsyncMock(return_value=FakeMold(921259)),
+            ) as mold_lookup_mock,
+            patch(
+                "module_admin.service.material_service.PartDao.get_part_by_mold_and_part_no",
+                AsyncMock(return_value=FakePart(922908)),
+            ) as part_lookup_mock,
+            patch(
+                "module_admin.service.material_service.MaterialDao.get_by_inventory_identity_key",
+                AsyncMock(return_value=None),
+            ) as identity_lookup_mock,
+            patch(
+                "module_admin.service.material_service.MaterialDao.list_by_mold_part",
+                AsyncMock(return_value=[existing]),
+            ) as list_by_binding_mock,
+            patch(
+                "module_admin.service.material_service.MaterialDao.add",
+                AsyncMock(return_value=FakeMaterial(99)),
+            ) as add_mock,
+            patch(
+                "module_admin.service.material_service.MaterialService.generate_material_no",
+                AsyncMock(return_value="GL000099"),
+            ),
+        ):
+            result = await MaterialService.resolve_material_by_identity(
+                db,
+                identity_key="mold:M250238-P4|part:LP-01|material:45#|scope:PART|group:-|size:1330x1130x76|spec:1330L*1130W*76T",
+                material_name="45#",
+                material_category="steel_plate",
+                material_type="custom",
+                ownership_mode="direct_assign",
+                specification="1330L*1130W*76T",
+                unit="件",
+                mold_id=None,
+                part_id=None,
+                created_by=7,
+            )
+
+        mold_lookup_mock.assert_awaited_once_with(db, "M250238-P4")
+        part_lookup_mock.assert_awaited_once_with(db, 921259, "LP-01")
+        list_by_binding_mock.assert_awaited_once_with(db, 921259, 922908)
+        identity_lookup_mock.assert_not_awaited()
+        add_mock.assert_not_awaited()
+        self.assertIs(result, existing)

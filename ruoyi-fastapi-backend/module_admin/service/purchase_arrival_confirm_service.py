@@ -24,6 +24,7 @@ from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 from utils.page_util import PageUtil
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDeliveryDetail
 
 
 class PurchaseArrivalConfirmService:
@@ -131,12 +132,13 @@ class PurchaseArrivalConfirmService:
     ) -> PageModel | list[PurchaseArrivalConfirmRowModel]:
         query = (
             select(PurchaseSupplierDelivery)
+            .outerjoin(PurchaseSupplierDeliveryDetail, PurchaseSupplierDeliveryDetail.delivery_id == PurchaseSupplierDelivery.id)
             .where(
                 PurchaseSupplierDelivery.delivery_no.like(f'%{query_object.delivery_no}%') if query_object.delivery_no else True,
-                PurchaseSupplierDelivery.purchase_order_id == query_object.purchase_order_id
+                PurchaseSupplierDeliveryDetail.purchase_order_id == query_object.purchase_order_id
                 if query_object.purchase_order_id is not None
                 else True,
-                PurchaseSupplierDelivery.purchase_order_no.like(f'%{query_object.purchase_order_no}%')
+                PurchaseSupplierDeliveryDetail.purchase_order_no.like(f'%{query_object.purchase_order_no}%')
                 if query_object.purchase_order_no
                 else True,
                 PurchaseSupplierDelivery.partner_id == query_object.partner_id if query_object.partner_id is not None else True,
@@ -145,6 +147,7 @@ class PurchaseArrivalConfirmService:
                 PurchaseSupplierDelivery.status != PurchaseSupplierDeliveryService.CANCELLED,
             )
             .order_by(PurchaseSupplierDelivery.expected_arrival_time.asc().nullslast(), PurchaseSupplierDelivery.id.desc())
+            .distinct()
         )
         result = await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size, is_page)
         rows = result.rows if is_page else result

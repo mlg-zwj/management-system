@@ -186,7 +186,7 @@
 
                 <div class="preview-actions">
                   <el-button type="primary" :loading="confirming" :disabled="!activeGroup.detailIds.length" @click="confirmSplitAndCreateOrders">
-                    确认拆单并进入采购决策
+                    确认拆单
                   </el-button>
                 </div>
               </template>

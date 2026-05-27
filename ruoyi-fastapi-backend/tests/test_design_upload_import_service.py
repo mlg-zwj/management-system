@@ -146,9 +146,21 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             "module_admin.service.design_upload_import_service.MaterialService.resolve_material_by_identity",
             AsyncMock(return_value=SimpleNamespace(id=None, material_no=None)),
         )
-        self.material_resolver_patch.start()
+        self.material_resolver_mock = self.material_resolver_patch.start()
+        self.mold_lookup_patch = patch(
+            "module_admin.service.design_upload_import_service.MoldDao.get_mold_by_mold_no",
+            AsyncMock(return_value=None),
+        )
+        self.mold_lookup_mock = self.mold_lookup_patch.start()
+        self.part_lookup_patch = patch(
+            "module_admin.service.design_upload_import_service.PartDao.get_part_by_mold_and_part_no",
+            AsyncMock(return_value=None),
+        )
+        self.part_lookup_mock = self.part_lookup_patch.start()
 
     async def asyncTearDown(self):
+        self.part_lookup_patch.stop()
+        self.mold_lookup_patch.stop()
         self.material_resolver_patch.stop()
 
     def test_purchase_request_has_design_order_type_field(self):
@@ -187,54 +199,85 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(identity["material_token"], "Cr12MoV")
         self.assertTrue(identity["inventory_identity_key"].startswith("mold:MOLD-001|part:DIE-01|material:CR12MOV"))
 
-    async def test_confirm_import_binds_detail_to_resolved_material_identity(self):
+    async def test_confirm_import_does_not_create_material_master_rows(self):
         db = FakeDb()
         session = SimpleNamespace(file_name="material.xlsx", status="parsed")
-        resolved_material = SimpleNamespace(id=88, material_no="GL000088")
-        self.material_resolver_patch.stop()
 
-        try:
-            with (
-                patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
-                patch(
-                    "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
-                    AsyncMock(return_value="PR202605060012"),
-                ),
-                patch(
-                    "module_admin.service.design_upload_import_service.MaterialService.resolve_material_by_identity",
-                    AsyncMock(return_value=resolved_material),
-                ) as resolve_mock,
-            ):
-                await DesignUploadImportService.confirm_import_services(
-                    db=db,
-                    session_id=12,
-                    mold_code="M260013-P3",
-                    sheet_type="steel",
-                    preview_rows=[
-                        {
-                            "item_code_full": "U1-01",
-                            "item_name": "Upper Plate",
-                            "material_mark": "45#",
-                            "spec_raw": "1400L*1450W*40T",
-                            "qty": 1,
-                            "unit": "pcs",
-                            "weight": 637.42,
-                        }
-                    ],
-                    user_id=1,
-                    user_name="admin",
-                )
-        finally:
-            self.material_resolver_patch.start()
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060012"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=12,
+                mold_code="M260013-P3",
+                sheet_type="steel",
+                preview_rows=[
+                    {
+                        "item_code_full": "U1-01",
+                        "item_name": "Upper Plate",
+                        "material_mark": "45#",
+                        "spec_raw": "1400L*1450W*40T",
+                        "qty": 1,
+                        "unit": "pcs",
+                        "weight": 637.42,
+                    }
+                ],
+                user_id=1,
+                user_name="admin",
+            )
 
         detail = db.added[1]
-        self.assertEqual(detail.material_id, 88)
+        self.material_resolver_mock.assert_not_awaited()
+        self.assertIsNone(detail.material_id)
         self.assertEqual(detail.board_part_code, "U1-01")
         self.assertEqual(detail.board_part_name, "Upper Plate")
         self.assertEqual(detail.material_no, "U1-01")
         self.assertEqual(detail.material_name, "Upper Plate")
-        self.assertEqual(resolve_mock.await_args.kwargs["material_name"], "45#")
-        self.assertTrue(resolve_mock.await_args.kwargs["identity_key"].startswith("mold:M260013-P3|part:U1-01|material:45#"))
+
+    async def test_confirm_import_binds_request_detail_to_mold_and_part(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="material.xlsx", status="parsed")
+        self.mold_lookup_mock.return_value = SimpleNamespace(id=921367)
+        self.part_lookup_mock.return_value = SimpleNamespace(id=923455)
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605270001"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=27,
+                mold_code="M250238-P4",
+                sheet_type="steel",
+                preview_rows=[
+                    {
+                        "item_code_full": "U2-01",
+                        "item_name": "Upper Spacer",
+                        "material_mark": "45#",
+                        "spec_raw": "1130L*280.998W*50T",
+                        "qty": 1,
+                        "unit": "pcs",
+                        "weight": 124.4,
+                    }
+                ],
+                user_id=1,
+                user_name="admin",
+            )
+
+        detail = db.added[1]
+        self.mold_lookup_mock.assert_awaited_once_with(db, "M250238-P4")
+        self.part_lookup_mock.assert_awaited_once_with(db, 921367, "U2-01")
+        self.material_resolver_mock.assert_not_awaited()
+        self.assertIsNone(detail.material_id)
+        self.assertEqual(detail.mold_id, 921367)
+        self.assertEqual(detail.part_id, 923455)
 
     async def test_confirm_import_normalizes_steel_material_category_and_strategy_codes(self):
         db = FakeDb()
@@ -341,6 +384,35 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.added[0].design_order_type, "new_model")
         self.assertEqual(db.added[0].urgency_level, "normal")
         db.commit.assert_awaited_once()
+
+    async def test_confirm_import_persists_process_abnormal_sub_type(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605260001"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=26,
+                mold_code="M250238-P4",
+                sheet_type="hardware",
+                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                user_id=1,
+                user_name="admin",
+                design_order_type="process_abnormal",
+                design_order_sub_type="machining",
+                urgency_level="normal",
+            )
+
+        purchase_request = db.added[0]
+        self.assertEqual(purchase_request.design_order_type, "process_abnormal")
+        self.assertEqual(purchase_request.change_reason_type, "PROCESS_ABNORMAL")
+        self.assertEqual(purchase_request.change_reason_sub_type, "machining")
 
     async def test_confirm_import_cleans_material_mark_to_uppercase(self):
         db = FakeDb()

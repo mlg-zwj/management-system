@@ -398,8 +398,17 @@ class MaterialInboundService:
         detail.material_requirement_id = getattr(request_detail, 'material_requirement_id', None)
         detail.scope_type = getattr(request_detail, 'scope_type', None) or detail.scope_type
         detail.shared_group_code = getattr(request_detail, 'shared_group_code', None) or detail.shared_group_code
-        detail.board_part_code = getattr(request_detail, 'board_part_code', None) or detail.board_part_code
-        detail.board_part_name = getattr(request_detail, 'board_part_name', None) or detail.board_part_name or detail.part_name
+        detail.board_part_code = (
+            getattr(request_detail, 'board_part_code', None)
+            or detail.board_part_code
+            or getattr(purchase_order_detail, 'material_no', None)
+        )
+        detail.board_part_name = (
+            getattr(request_detail, 'board_part_name', None)
+            or detail.board_part_name
+            or detail.part_name
+            or getattr(purchase_order_detail, 'material_name', None)
+        )
         detail.length = getattr(request_detail, 'length', None) if request_detail is not None else detail.length
         detail.width = getattr(request_detail, 'width', None) if request_detail is not None else detail.width
         detail.height = getattr(request_detail, 'height', None) if request_detail is not None else detail.height
@@ -407,7 +416,8 @@ class MaterialInboundService:
 
         identity_payload = MaterialInboundService.build_detail_identity_payload(
             detail,
-            material_token=getattr(request_detail, 'material_mark', None),
+            material_token=getattr(request_detail, 'material_mark', None)
+            or getattr(purchase_order_detail, 'material_mark', None),
         )
         inventory_identity_key = getattr(request_detail, 'inventory_identity_key', None) or identity_payload['inventory_identity_key']
         if not inventory_identity_key and material_category == MaterialService.MATERIAL_CATEGORY_STEEL:
@@ -552,7 +562,7 @@ class MaterialInboundService:
                             ON mi.id = mid.inbound_id
                             AND COALESCE(mi.status, 0) != 2
                             AND COALESCE(mi.is_deleted, 0) != 1
-                            AND (:inbound_id IS NULL OR mi.id != :inbound_id)
+                            AND (CAST(:inbound_id AS BIGINT) IS NULL OR mi.id != CAST(:inbound_id AS BIGINT))
                         WHERE psdd.id = :delivery_detail_id
                           AND COALESCE(psd.is_deleted, 0) = 0
                           AND COALESCE(psd.status, '') != 'cancelled'

@@ -2411,7 +2411,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         list_group_details.assert_not_awaited()
         create_orders.assert_not_awaited()
 
-    async def test_create_purchase_order_from_group_allows_mold_no_without_mold_id(self):
+    async def test_create_purchase_order_from_group_resolves_mold_id_from_mold_no(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         group = SimpleNamespace(
             id=21,
@@ -2457,6 +2457,10 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=[detail]),
             ) as list_group_details,
             patch(
+                'module_admin.service.purchase_decision_service.MoldDao.get_mold_by_mold_no',
+                AsyncMock(return_value=SimpleNamespace(id=921259, mold_no='M260013-P3')),
+            ) as get_mold_by_mold_no,
+            patch(
                 'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
                 AsyncMock(return_value=order_result),
             ) as create_orders,
@@ -2473,10 +2477,11 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         list_group_details.assert_awaited_once()
+        get_mold_by_mold_no.assert_awaited_once()
         group_payload = create_orders.await_args.args[1][0]
-        self.assertIsNone(group_payload['mold_id'])
+        self.assertEqual(group_payload['mold_id'], 921259)
         self.assertEqual(group_payload['mold_no'], 'M260013-P3')
-        self.assertIsNone(group_payload['details'][0]['mold_id'])
+        self.assertEqual(group_payload['details'][0]['mold_id'], 921259)
         self.assertEqual(group_payload['details'][0]['mold_no'], 'M260013-P3')
         mark_group_ordered.assert_awaited_once()
 
@@ -2548,6 +2553,10 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=[]),
             ),
             patch(
+                'module_admin.service.purchase_decision_service.MoldDao.get_mold_by_mold_no',
+                AsyncMock(return_value=SimpleNamespace(id=921259, mold_no='M260013-P3')),
+            ),
+            patch(
                 'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
                 AsyncMock(return_value=order_result),
             ) as create_orders,
@@ -2564,6 +2573,8 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         detail_payload = create_orders.await_args.args[1][0]['details'][0]
+        self.assertEqual(detail_payload['mold_id'], 921259)
+        self.assertEqual(detail_payload['mold_no'], 'M260013-P3')
         self.assertEqual(detail_payload['unit_price'], 5.9)
         self.assertEqual(detail_payload['total_price'], 119.24)
 

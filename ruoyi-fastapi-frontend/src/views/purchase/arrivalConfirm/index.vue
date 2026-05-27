@@ -54,7 +54,7 @@
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="220">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDrawer(row)">到货确认</el-button>
+            <el-button link type="primary" :disabled="!canConfirmArrival(row)" @click="openDrawer(row)">到货确认</el-button>
             <el-button link type="primary" :disabled="Number(row.pendingInboundQty || 0) <= 0" @click="openInbound(row)">进入入库</el-button>
           </template>
         </el-table-column>
@@ -137,28 +137,28 @@
             <el-table-column prop="pendingInboundQty" label="待入库" width="100" />
             <el-table-column label="本次到货" width="120">
               <template #default="{ row }">
-                <el-input-number v-model="row.confirmedArrivalQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" style="width: 100%" />
+                <el-input-number v-model="row.confirmedArrivalQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" :disabled="!canConfirmArrival(detail)" style="width: 100%" />
               </template>
             </el-table-column>
             <el-table-column label="缺失数量" width="120">
               <template #default="{ row }">
-                <el-input-number v-model="row.missingQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" style="width: 100%" />
+                <el-input-number v-model="row.missingQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" :disabled="!canConfirmArrival(detail)" style="width: 100%" />
               </template>
             </el-table-column>
             <el-table-column label="破损数量" width="120">
               <template #default="{ row }">
-                <el-input-number v-model="row.damagedQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" style="width: 100%" />
+                <el-input-number v-model="row.damagedQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" :disabled="!canConfirmArrival(detail)" style="width: 100%" />
               </template>
             </el-table-column>
             <el-table-column label="备注" min-width="180">
               <template #default="{ row }">
-                <el-input v-model="row.remark" placeholder="可填写缺失/破损说明" />
+                <el-input v-model="row.remark" placeholder="可填写缺失/破损说明" :disabled="!canConfirmArrival(detail)" />
               </template>
             </el-table-column>
           </el-table>
 
           <div class="drawer-actions">
-            <el-button type="primary" :loading="confirming" @click="submitArrival">提交到货确认</el-button>
+            <el-button type="primary" :loading="confirming" :disabled="!canConfirmArrival(detail)" @click="submitArrival">提交到货确认</el-button>
             <el-button :disabled="Number(detail.pendingInboundQty || 0) <= 0" @click="openInbound(detail)">进入入库</el-button>
           </div>
         </template>
@@ -285,6 +285,10 @@ function arrivalTagType(status) {
   return map[status] || "info";
 }
 
+function canConfirmArrival(row = {}) {
+  return row.arrivalStatus !== "arrival_confirmed" && Number(row.pendingArrivalQty || 0) > 0;
+}
+
 async function getPartnerOptions() {
   const response = await listPartner({ pageSize: 1000, partnerType: 2 });
   partnerOptions.value = response.rows || [];
@@ -339,6 +343,10 @@ async function openDrawer(row) {
 }
 
 async function submitArrival() {
+  if (!canConfirmArrival(detail.value)) {
+    ElMessage.warning("当前发货单已完成到货确认，无需重复提交");
+    return;
+  }
   const confirmDetails = form.value.confirmDetails.filter(item => Number(item.confirmedArrivalQty || 0) > 0 || Number(item.missingQty || 0) > 0 || Number(item.damagedQty || 0) > 0);
   if (!confirmDetails.length) {
     ElMessage.warning("请至少填写一条到货确认数量");
