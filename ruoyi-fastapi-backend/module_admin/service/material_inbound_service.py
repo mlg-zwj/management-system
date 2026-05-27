@@ -46,7 +46,7 @@ class MaterialInboundService:
     ASSIGNMENT_STATUS_MIXED = 'mixed_assignment'
 
     ASSIGNMENT_STATUS_LABELS = {
-        ASSIGNMENT_STATUS_PENDING: '待分配',
+        ASSIGNMENT_STATUS_PENDING: '未分配',
         ASSIGNMENT_STATUS_PARTIAL: '部分分配',
         ASSIGNMENT_STATUS_FULL: '已分配',
         ASSIGNMENT_STATUS_AUTO: '自动归属',
@@ -452,6 +452,21 @@ class MaterialInboundService:
             )
             detail.material_id = getattr(resolved_material, 'id', None)
             detail.material_no = getattr(resolved_material, 'material_no', None) or detail.material_no
+            material = resolved_material
+
+        if material is not None:
+            material_category = MaterialService.normalize_material_category(
+                getattr(material, 'material_category', None) or detail.material_category
+            )
+            if material_category == MaterialService.MATERIAL_CATEGORY_STEEL:
+                ownership_mode = MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN
+            else:
+                ownership_mode = MaterialService.normalize_ownership_mode(
+                    getattr(material, 'ownership_mode', None) or detail.ownership_mode_snapshot,
+                    material_category=material_category,
+                )
+            detail.material_category = material_category
+            detail.ownership_mode_snapshot = ownership_mode
 
         if (not detail.specification or str(detail.specification).strip() == '-') and any(
             value not in (None, '') for value in [detail.length, detail.width, detail.height]

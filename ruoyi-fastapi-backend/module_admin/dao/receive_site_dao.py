@@ -28,6 +28,24 @@ class ReceiveSiteDao:
         return list(rows.scalars().all())
 
     @classmethod
+    async def list_by_type_status(
+        cls,
+        db: AsyncSession,
+        *,
+        site_type: str | None = None,
+        status: str | None = None,
+    ) -> list[ReceiveSite]:
+        rows = await db.execute(
+            select(ReceiveSite).where(
+                ReceiveSite.site_type == site_type if site_type else True,
+                ReceiveSite.status == status if status else True,
+                ReceiveSite.is_deleted == 0,
+            )
+            .order_by(ReceiveSite.id.desc())
+        )
+        return list(rows.scalars().all())
+
+    @classmethod
     async def get_by_site_code(cls, db: AsyncSession, site_code: str) -> ReceiveSite | None:
         return (
             await db.execute(

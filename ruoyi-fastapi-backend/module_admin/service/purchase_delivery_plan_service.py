@@ -1,6 +1,5 @@
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +9,8 @@ from module_admin.dao.purchase_delivery_plan_dao import (
     PurchaseDeliveryPlanDao,
     PurchaseVirtualStockFlowDao,
 )
+from module_admin.dao.receive_site_dao import ReceiveSiteDao
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.entity.do.purchase_delivery_plan_do import (
@@ -47,6 +48,45 @@ class PurchaseDeliveryPlanService:
 
     _fallback_plan_sequence = 0
     _fallback_no_sequences: dict[str, int] = {}
+
+    @staticmethod
+    def _clean_text(value: str | None) -> str:
+        return str(value or '').strip()
+
+    @classmethod
+    def _same_text(cls, left: str | None, right: str | None) -> bool:
+        return cls._clean_text(left).upper() == cls._clean_text(right).upper()
+
+    @classmethod
+    async def _get_outsource_receive_site_match_map(
+        cls,
+        db: AsyncSession,
+        direct_delivery_rows: list[PurchaseDirectDelivery],
+    ) -> dict[int, dict[str, str | int | None]]:
+        if not direct_delivery_rows:
+            return {}
+        receive_site_list = await ReceiveSiteDao.list_by_type_status(db, site_type='outsource', status='active')
+        if not receive_site_list:
+            return {}
+
+        match_map: dict[int, dict[str, str | int | None]] = {}
+        for row in direct_delivery_rows:
+            receiver_name = row.external_receiver_name or row.outsource_processor_name
+            receiver_address = row.external_receiver_address
+            for site in receive_site_list:
+                site_id = site.get('id') if isinstance(site, dict) else getattr(site, 'id', None)
+                site_name = site.get('site_name') if isinstance(site, dict) else getattr(site, 'site_name', None)
+                site_type = site.get('site_type') if isinstance(site, dict) else getattr(site, 'site_type', None)
+                site_address = site.get('address') if isinstance(site, dict) else getattr(site, 'address', None)
+                if cls._same_text(receiver_address, site_address) or cls._same_text(receiver_name, site_name):
+                    match_map[int(row.id)] = {
+                        'receiveSiteId': int(site_id) if site_id is not None else None,
+                        'receiveSiteName': site_name,
+                        'receiveSiteType': site_type,
+                        'addressSnapshot': site_address or receiver_address,
+                    }
+                    break
+        return match_map
 
     @staticmethod
     def _to_decimal(value: Decimal | int | float | str | None) -> Decimal:
@@ -210,7 +250,7 @@ class PurchaseDeliveryPlanService:
             )
         )
         rows = result.scalars().all()
-        return [
+        available_rows = [
             {
                 'id': row.id,
                 'planNo': row.plan_no,
@@ -228,6 +268,58 @@ class PurchaseDeliveryPlanService:
             }
             for row in rows
         ]
+        existing_direct_keys = {
+            (
+                int(row.purchase_order_detail_id or 0),
+                str(row.receive_mode or ''),
+                str(row.receiver_partner_name or ''),
+                str(row.address_snapshot or ''),
+            )
+            for row in rows
+            if int(row.purchase_order_detail_id or 0) > 0 and str(row.receive_mode or '') == cls.DIRECT_TO_OUTSOURCE
+        }
+
+        direct_delivery_rows = (
+            await db.execute(
+                select(PurchaseDirectDelivery).where(
+                    PurchaseDirectDelivery.material_supplier_id == partner_id,
+                    PurchaseDirectDelivery.status == 'shipping',
+                    PurchaseDirectDelivery.supplier_delivery_time.is_(None),
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                )
+            )
+        ).scalars().all()
+        direct_receive_site_map = await cls._get_outsource_receive_site_match_map(db, direct_delivery_rows)
+        for row in direct_delivery_rows:
+            dedupe_key = (
+                int(row.purchase_order_detail_id or 0),
+                cls.DIRECT_TO_OUTSOURCE,
+                str(row.external_receiver_name or row.outsource_processor_name or ''),
+                str(row.external_receiver_address or ''),
+            )
+            if dedupe_key in existing_direct_keys:
+                continue
+            matched_site = direct_receive_site_map.get(int(row.id), {})
+            available_rows.append(
+                {
+                    'id': -int(row.id),
+                    'planNo': row.external_order_no or row.delivery_no,
+                    'purchaseOrderId': row.purchase_order_id,
+                    'purchaseOrderNo': row.purchase_order_no,
+                    'purchaseOrderDetailId': row.purchase_order_detail_id,
+                    'materialNo': row.material_no,
+                    'materialName': row.material_name,
+                    'plannedQuantity': float(row.delivery_qty or 0),
+                    'receiveMode': cls.DIRECT_TO_OUTSOURCE,
+                    'receiveSiteId': getattr(row, 'receive_site_id', None) or matched_site.get('receiveSiteId'),
+                    'receiveSiteName': getattr(row, 'receive_site_name', None) or matched_site.get('receiveSiteName'),
+                    'receiveSiteType': getattr(row, 'receive_site_type', None) or matched_site.get('receiveSiteType') or 'outsource',
+                    'receiverPartnerName': row.external_receiver_name or row.outsource_processor_name,
+                    'addressSnapshot': matched_site.get('addressSnapshot') or row.external_receiver_address,
+                    'status': cls.PENDING_SHIP,
+                }
+            )
+        return available_rows
 
     @classmethod
     async def processor_receipt_services(

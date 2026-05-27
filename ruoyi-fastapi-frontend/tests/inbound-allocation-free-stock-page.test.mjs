@@ -54,6 +54,21 @@ assert.match(pageSource, /openFreeStockDialog/, "page should expose a release-to
 assert.match(pageSource, /releaseInboundAllocationToFreeStock/, "page should call the free-stock release api");
 assert.match(pageSource, /freeStockReasonType/, "page should collect a release reason type");
 assert.match(pageSource, /freeStockQuantity/, "page should collect a release quantity");
+assert.match(
+  pageSource,
+  /function canShowAllocationDetail\(detail = \{\}\)[\s\S]*ownershipModeSnapshot[\s\S]*allocate_after_inbound/,
+  "allocation detail pool should include all allocate-after-inbound details",
+);
+assert.doesNotMatch(
+  pageSource,
+  /\.filter\(\(item\) => \{[\s\S]*if \(!canAllocateDetail\(item\)\)/,
+  "allocation detail pool should not hide already allocated rows",
+);
+assert.match(
+  pageSource,
+  /rawUnassignedQuantity === undefined \|\| rawUnassignedQuantity === null[\s\S]*inboundQuantity - assignedQuantity/,
+  "allocation detail pool should derive unassigned quantity for legacy rows",
+);
 
 assert.match(
   controllerSource,

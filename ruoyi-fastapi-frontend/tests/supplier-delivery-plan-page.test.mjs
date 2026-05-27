@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 test("supplier delivery api exposes available delivery plans", () => {
   const source = readFileSync(
-    resolve("src/api/supplier/delivery.js"),
+    resolve("ruoyi-fastapi-frontend/src/api/supplier/delivery.js"),
     "utf8",
   );
 
@@ -15,11 +15,14 @@ test("supplier delivery api exposes available delivery plans", () => {
 
 test("supplier delivery page uses delivery plan destination fields", () => {
   const source = readFileSync(
-    resolve("src/views/supplier/delivery/index.vue"),
+    resolve("ruoyi-fastapi-frontend/src/views/supplier/delivery/index.vue"),
     "utf8",
   );
 
   assert.match(source, /availablePlanList/);
   assert.match(source, /addressSnapshot/);
   assert.match(source, /receiveMode/);
+  assert.match(source, /selectedDestinationKey/);
+  assert.match(source, /filteredPlanList/);
+  assert.match(source, /filteredDetailList/);
 });

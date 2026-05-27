@@ -116,6 +116,30 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
+            <el-form-item label="送货去向">
+              <el-select
+                v-model="selectedDestinationKey"
+                placeholder="请选择本次发货的收货去向"
+                clearable
+                filterable
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="item in destinationOptions"
+                  :key="item.key"
+                  :label="destinationLabel(item)"
+                  :value="item.key"
+                />
+              </el-select>
+              <div class="delivery-query-tip">
+                请先选择本次发货的收货去向，同一张发货单只允许包含同一地址下的清单。
+              </div>
+              <div v-if="destinationOptions.length === 0" class="delivery-query-tip delivery-query-tip--warning">
+                当前没有可用送货去向。需要先有待发货送货计划，供应商发货页才会带出地址和清单。
+              </div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
             <el-form-item label="可发明细">
               <div class="delivery-query-bar">
                 <el-input
@@ -128,13 +152,13 @@
                 <el-button icon="Refresh" @click="resetAvailableDetails">重置</el-button>
               </div>
               <div class="delivery-query-tip">
-                默认展示当前供应商全部可发货采购明细，按“本次发货数量 &gt; 0”的行生成一张发货单。
+                仅展示当前送货去向下的可发明细，按“本次发货数量 &gt; 0”的行生成一张发货单。
               </div>
             </el-form-item>
           </el-col>
           <el-col :span="24">
             <el-form-item label="送货计划">
-              <el-table :data="availablePlanList" border max-height="220">
+              <el-table :data="filteredPlanList" border max-height="220">
                 <el-table-column label="计划号" prop="planNo" min-width="150" show-overflow-tooltip />
                 <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
                 <el-table-column label="收货方式" prop="receiveMode" width="130" />
@@ -144,7 +168,7 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-table :data="detailList" border max-height="480">
+        <el-table :data="filteredDetailList" border max-height="480">
           <el-table-column label="模具号" prop="moldNo" width="140" show-overflow-tooltip />
           <el-table-column label="物料号" prop="materialNo" min-width="180" show-overflow-tooltip />
           <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
@@ -175,7 +199,7 @@
 </template>
 
 <script setup name="SupplierDelivery">
-import { getCurrentInstance, ref } from "vue";
+import { computed, getCurrentInstance, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
 import {
@@ -203,7 +227,58 @@ const historyExceptionList = ref([]);
 const availableQuery = ref({ q: undefined, limit: 500 });
 const queryParams = ref({ pageNum: 1, pageSize: 10, deliveryNo: undefined, status: undefined });
 const form = ref({});
+const selectedDestinationKey = ref("");
 const rules = {};
+
+const destinationOptions = computed(() => {
+  const groups = new Map();
+  for (const item of availablePlanList.value) {
+    const key = buildDestinationKey(item);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        receiveMode: item.receiveMode || "",
+        receiverPartnerName: item.receiverPartnerName || "",
+        addressSnapshot: item.addressSnapshot || "",
+      });
+    }
+  }
+  return Array.from(groups.values());
+});
+
+const filteredPlanList = computed(() => {
+  if (!selectedDestinationKey.value) {
+    return [];
+  }
+  return availablePlanList.value.filter(item => buildDestinationKey(item) === selectedDestinationKey.value);
+});
+
+const filteredDetailList = computed(() => {
+  if (!selectedDestinationKey.value) {
+    return [];
+  }
+  const planQuantityMap = new Map();
+  for (const item of filteredPlanList.value) {
+    const detailId = Number(item.purchaseOrderDetailId || 0);
+    if (detailId <= 0) continue;
+    planQuantityMap.set(
+      detailId,
+      Number(planQuantityMap.get(detailId) || 0) + Number(item.plannedQuantity || 0),
+    );
+  }
+  return detailList.value
+    .filter(item => planQuantityMap.has(Number(item.id || 0)))
+    .map(item => {
+      const plannedQuantity = Number(planQuantityMap.get(Number(item.id || 0)) || 0);
+      const remainingQuantity = Math.min(Number(item.remainingQuantity || 0), plannedQuantity);
+      const deliveryQty = Math.min(Number(item.deliveryQty || 0), remainingQuantity);
+      return {
+        ...item,
+        remainingQuantity,
+        deliveryQty,
+      };
+    });
+});
 
 async function getList() {
   loading.value = true;
@@ -250,12 +325,40 @@ function normalizeDeliveryDetail(item = {}) {
   };
 }
 
+function buildDestinationKey(item = {}) {
+  return [
+    item.receiveMode ?? "",
+    item.receiverPartnerName ?? "",
+    item.addressSnapshot ?? "",
+  ].join("__");
+}
+
+function destinationLabel(item = {}) {
+  const receiveModeMap = {
+    company_warehouse: "本厂收货",
+    direct_to_outsource: "委外直发",
+  };
+  const receiveModeLabel = receiveModeMap[item.receiveMode] || item.receiveMode || "未设置方式";
+  const receiverLabel = item.receiveSiteName || item.receiverPartnerName || "未设置收货方";
+  const addressLabel = item.addressSnapshot || "未设置地址";
+  return `${receiveModeLabel} / ${receiverLabel} / ${addressLabel}`;
+}
+
+function ensureSelectedDestination() {
+  const optionList = destinationOptions.value;
+  if (optionList.some(item => item.key === selectedDestinationKey.value)) {
+    return;
+  }
+  selectedDestinationKey.value = optionList[0]?.key || "";
+}
+
 async function loadAvailableDetails() {
   const currentDetailMap = new Map(detailList.value.map(item => [String(item.id), item]));
   const response = await listSupplierDeliveryAvailableDetails(availableQuery.value);
   detailList.value = (response.rows || []).map(item =>
     normalizeAvailableDetail(item, currentDetailMap.get(String(item.orderDetailId ?? item.order_detail_id)))
   );
+  ensureSelectedDestination();
 }
 
 async function resetAvailableDetails() {
@@ -266,6 +369,7 @@ async function resetAvailableDetails() {
 function loadAvailablePlanList() {
   return listSupplierDeliveryAvailablePlans({ pageNum: 1, pageSize: 200 }).then(response => {
     availablePlanList.value = response.rows || [];
+    ensureSelectedDestination();
   });
 }
 
@@ -282,6 +386,7 @@ async function handleAdd() {
   availableQuery.value = { q: undefined, limit: 500 };
   detailList.value = [];
   availablePlanList.value = [];
+  selectedDestinationKey.value = "";
   await loadAvailablePlanList();
   await loadAvailableDetails();
   open.value = true;
@@ -293,7 +398,10 @@ async function submitForm() {
   } catch {
     return;
   }
-  const selectedDetails = detailList.value.filter(item => Number(item.deliveryQty || 0) > 0);
+  if (!selectedDestinationKey.value) {
+    return ElMessage.warning("请先选择送货去向");
+  }
+  const selectedDetails = filteredDetailList.value.filter(item => Number(item.deliveryQty || 0) > 0);
   if (!selectedDetails.length) return ElMessage.warning("请填写本次发货数量");
   await addSupplierDelivery({
     ...form.value,

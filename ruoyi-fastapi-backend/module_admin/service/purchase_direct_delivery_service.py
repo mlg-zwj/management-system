@@ -11,6 +11,7 @@ from module_admin.dao.purchase_direct_delivery_dao import (
 )
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
+from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
@@ -31,6 +32,39 @@ class PurchaseDirectDeliveryService:
     PROCESSOR_CONFIRMED = 'processor_confirmed'
     COMPANY_CONFIRMED = 'company_confirmed'
     CANCELLED = 'cancelled'
+
+    @staticmethod
+    def _clean_text(value: str | None) -> str:
+        return str(value or '').strip()
+
+    @classmethod
+    def _same_text(cls, left: str | None, right: str | None) -> bool:
+        return cls._clean_text(left).upper() == cls._clean_text(right).upper()
+
+    @classmethod
+    async def _fill_receive_site_snapshot(
+        cls,
+        db: AsyncSession,
+        direct_delivery: PurchaseDirectDeliveryModel,
+    ) -> None:
+        if direct_delivery.receive_site_id is not None and direct_delivery.receive_site_name:
+            return
+        receiver_name = direct_delivery.external_receiver_name or direct_delivery.outsource_processor_name
+        receiver_address = direct_delivery.external_receiver_address
+        if not receiver_name and not receiver_address:
+            return
+
+        receive_site_list = await ReceiveSiteDao.list_by_type_status(db, site_type='outsource', status='active')
+        for site in receive_site_list:
+            if cls._same_text(receiver_address, getattr(site, 'address', None)) or cls._same_text(
+                receiver_name, getattr(site, 'site_name', None)
+            ):
+                direct_delivery.receive_site_id = int(site.id)
+                direct_delivery.receive_site_name = site.site_name
+                direct_delivery.receive_site_type = site.site_type
+                direct_delivery.external_receiver_address = direct_delivery.external_receiver_address or site.address
+                direct_delivery.external_receiver_name = direct_delivery.external_receiver_name or site.site_name
+                return
 
     @classmethod
     async def _generate_delivery_no(cls, db: AsyncSession) -> str:
@@ -131,8 +165,6 @@ class PurchaseDirectDeliveryService:
             raise ValueError('Purchase order does not exist')
         if int(purchase_order.get('status') or 0) not in (1, 2, 3):
             raise ValueError('Only confirmed purchase orders can create direct delivery')
-        if (purchase_order.get('receive_mode') or 'company_warehouse') != 'direct_to_outsource':
-            raise ValueError('Purchase order receive mode is not direct_to_outsource')
 
         direct_delivery.purchase_order_id = int(order_detail.order_id)
         direct_delivery.purchase_order_no = order_detail.order_no or purchase_order.get('order_no')
@@ -142,10 +174,8 @@ class PurchaseDirectDeliveryService:
         direct_delivery.outsource_processor_name = direct_delivery.outsource_processor_name or purchase_order.get(
             'receive_party_name'
         )
-        if direct_delivery.outsource_processor_id is None:
-            raise ValueError('Outsource processor is required')
 
-        if not direct_delivery.outsource_processor_name:
+        if direct_delivery.outsource_processor_id is not None and not direct_delivery.outsource_processor_name:
             processor = await PartnerDao.get_partner_by_id(db, int(direct_delivery.outsource_processor_id))
             if processor:
                 direct_delivery.outsource_processor_name = processor.partner_name
@@ -159,7 +189,25 @@ class PurchaseDirectDeliveryService:
         direct_delivery.material_name = order_detail.material_name
         direct_delivery.specification = order_detail.specification
         direct_delivery.unit = order_detail.unit
+        await cls._fill_receive_site_snapshot(db, direct_delivery)
         return order_detail
+
+    @classmethod
+    async def _validate_batch_delivery_qty(
+        cls,
+        db: AsyncSession,
+        rows: list[PurchaseDirectDeliveryModel],
+    ) -> None:
+        aggregated_rows: dict[int, tuple[PurchaseOrderDetail, float]] = {}
+        for row in rows:
+            order_detail = await cls._fill_order_snapshot(db, row)
+            order_detail_id = int(order_detail.id)
+            delivery_qty = float(row.delivery_qty or 0)
+            accumulated_qty = aggregated_rows.get(order_detail_id, (order_detail, 0.0))[1] + delivery_qty
+            aggregated_rows[order_detail_id] = (order_detail, accumulated_qty)
+
+        for order_detail, total_qty in aggregated_rows.values():
+            await cls._validate_delivery_qty(db, order_detail, total_qty)
 
     @classmethod
     async def _validate_delivery_qty(
@@ -269,9 +317,32 @@ class PurchaseDirectDeliveryService:
         direct_delivery.settlement_basis_flag = 0
         direct_delivery.exception_flag = direct_delivery.exception_flag or 0
         direct_delivery.is_deleted = 0
-        direct_delivery.supplier_delivery_time = direct_delivery.supplier_delivery_time or datetime.now()
         await PurchaseDirectDeliveryDao.add(db, direct_delivery)
         await db.commit()
+
+    @classmethod
+    async def add_purchase_direct_delivery_batch_services(
+        cls, db: AsyncSession, direct_deliveries: list[PurchaseDirectDeliveryModel]
+    ) -> int:
+        if not direct_deliveries:
+            return 0
+
+        await cls._validate_batch_delivery_qty(db, direct_deliveries)
+        created_count = 0
+        for direct_delivery in direct_deliveries:
+            direct_delivery.delivery_no = direct_delivery.delivery_no or await cls._generate_delivery_no(db)
+            direct_delivery.delivery_qty = float(direct_delivery.delivery_qty or 0)
+            direct_delivery.processor_confirmed_qty = 0
+            direct_delivery.company_confirmed_qty = 0
+            direct_delivery.status = cls.SHIPPING
+            direct_delivery.settlement_basis_flag = 0
+            direct_delivery.exception_flag = direct_delivery.exception_flag or 0
+            direct_delivery.is_deleted = 0
+            await PurchaseDirectDeliveryDao.add(db, direct_delivery)
+            created_count += 1
+
+        await db.commit()
+        return created_count
 
     @classmethod
     async def edit_purchase_direct_delivery_services(

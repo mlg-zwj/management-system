@@ -23,6 +23,14 @@ export function addPurchaseDirectDelivery(data) {
   })
 }
 
+export function addPurchaseDirectDeliveryBatch(data) {
+  return request({
+    url: '/purchase/direct-delivery/batch',
+    method: 'post',
+    data
+  })
+}
+
 export function updatePurchaseDirectDelivery(data) {
   return request({
     url: '/purchase/direct-delivery',
