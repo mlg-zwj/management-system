@@ -48,6 +48,30 @@ async def get_purchase_direct_delivery_list(
 
 
 @purchase_direct_delivery_controller.post(
+    '/batch',
+    summary='Batch create purchase direct delivery',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:directDelivery:add')],
+)
+@Log(title='Purchase Direct Delivery', business_type=BusinessType.INSERT)
+async def add_purchase_direct_delivery_batch(
+    request: Request,
+    add_direct_deliveries: list[PurchaseDirectDeliveryModel],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    now = datetime.now()
+    for item in add_direct_deliveries:
+        item.created_by = current_user.user.user_id
+        item.created_at = now
+    created_count = await PurchaseDirectDeliveryService.add_purchase_direct_delivery_batch_services(
+        query_db, add_direct_deliveries
+    )
+    logger.info('Batch create purchase direct delivery successfully')
+    return ResponseUtil.success(msg=f'新增成功，共 {created_count} 条')
+
+
+@purchase_direct_delivery_controller.post(
     '',
     summary='Create purchase direct delivery',
     response_model=ResponseBaseModel,

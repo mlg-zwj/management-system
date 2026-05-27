@@ -128,6 +128,56 @@ class MaterialInboundIdentityFallbackTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(detail.inventory_identity_key.startswith("mold:M001|part:DIE-01|material:CR12MOV"))
         self.assertEqual(resolve_mock.await_args.kwargs["identity_key"], detail.inventory_identity_key)
 
+    async def test_fill_requirement_snapshot_uses_resolved_material_ownership_snapshot(self):
+        request_detail = SimpleNamespace(
+            material_requirement_id=None,
+            material_category=None,
+            material_mark="Cr12MoV",
+            scope_type="part",
+            shared_group_code=None,
+            board_part_code="DIE-01",
+            board_part_name="Lower Plate",
+            length=10,
+            width=20,
+            height=30,
+            weight=1.5,
+            inventory_identity_key=None,
+        )
+        order_detail = SimpleNamespace(request_detail_id=501)
+        resolved_material = SimpleNamespace(
+            id=99,
+            material_no="GL000099",
+            material_category="steel_plate",
+            ownership_mode="allocate_after_inbound",
+        )
+        detail = MaterialInboundDetailModel(
+            material_id=None,
+            material_no="DIE-01",
+            material_name="Lower Plate",
+            specification="10*20*30",
+            unit="PCS",
+            mold_id=1,
+            mold_no="M001",
+            part_id=2,
+            part_name="Lower Plate",
+        )
+
+        with (
+            patch(
+                "module_admin.service.material_inbound_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_id",
+                AsyncMock(return_value=request_detail),
+            ),
+            patch(
+                "module_admin.service.material_inbound_service.MaterialService.resolve_material_by_identity",
+                AsyncMock(return_value=resolved_material),
+            ),
+        ):
+            await MaterialInboundService._fill_requirement_snapshot(object(), detail, order_detail)
+
+        self.assertEqual(detail.material_id, 99)
+        self.assertEqual(detail.material_category, "steel_plate")
+        self.assertEqual(detail.ownership_mode_snapshot, "direct_assign")
+
 
 if __name__ == "__main__":
     unittest.main()

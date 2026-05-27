@@ -34,8 +34,13 @@ test("direct delivery EO import matches purchase detail by mold and part number"
   );
   assert.match(
     source,
-    /if \(row\.partNo && !sameText\(detail\.partNo, row\.partNo\)\) continue;/,
-    "EO import should match purchase detail by partNo, not materialNo",
+    /function detailPartMatches\(detail, partNo\) \{\s*if \(!partNo\) return true;\s*return \[detail\.partNo, detail\.boardPartCode, detail\.materialNo\]\.some\(candidate => sameText\(candidate, partNo\)\);/s,
+    "EO import should match purchase detail by partNo, board part code, or materialNo",
+  );
+  assert.match(
+    source,
+    /if \(!detailPartMatches\(detail, row\.partNo\)\) continue;/,
+    "EO import should delegate part matching to the normalized helper",
   );
   assert.doesNotMatch(
     source,
@@ -57,16 +62,6 @@ test("direct delivery EO import diagnoses unconfirmed purchase orders", () => {
   );
   assert.match(
     source,
-    /function isDirectToOutsourceOrder\(receiveMode\) \{\s*return receiveMode === "direct_to_outsource";/s,
-    "EO import should keep direct-to-outsource as the importable receive mode",
-  );
-  assert.match(
-    source,
-    /采购订单收货方式不是直送委外，请先在 \/purchase\/order 调整收货方式/,
-    "EO import should explain when the matching purchase order is not a direct-to-outsource order",
-  );
-  assert.match(
-    source,
     /\.filter\(item => item\.status !== 4\)/,
     "EO import diagnostics should exclude only cancelled orders from the matching pool",
   );
@@ -79,5 +74,10 @@ test("direct delivery EO import diagnoses unconfirmed purchase orders", () => {
     source,
     /采购订单未确认，请先在 \/purchase\/order 完成确认/,
     "EO import should explain when the matching purchase order is not confirmed",
+  );
+  assert.match(
+    source,
+    /addPurchaseDirectDeliveryBatch\(/,
+    "EO import should submit records with the batch create API",
   );
 });

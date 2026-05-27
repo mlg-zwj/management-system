@@ -13,14 +13,14 @@
             <el-option v-for="item in supplierOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="委外加工商" prop="outsourceProcessorId">
-          <el-select v-model="queryParams.outsourceProcessorId" placeholder="请选择委外加工商" clearable filterable style="width: 220px">
+        <el-form-item label="外部收货方" prop="outsourceProcessorId">
+          <el-select v-model="queryParams.outsourceProcessorId" placeholder="请选择外部收货方" clearable filterable style="width: 220px">
             <el-option v-for="item in processorOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="状态" prop="status">
           <el-select v-model="queryParams.status" placeholder="请选择状态" clearable style="width: 180px">
-            <el-option label="待委外确认" value="shipping" />
+            <el-option label="待发货 / 待外部确认" value="shipping" />
             <el-option label="待本公司确认" value="processor_confirmed" />
             <el-option label="已完成" value="company_confirmed" />
             <el-option label="已取消" value="cancelled" />
@@ -43,8 +43,8 @@
     <section class="list-card">
       <div class="list-card__header">
         <div>
-          <div class="list-card__title">委外单发货列表</div>
-          <div class="list-card__desc">`order_no` 仅作为委外单号展示，导入匹配按模具号和零件号对应采购物料明细。</div>
+          <div class="list-card__title">采购外发记录</div>
+          <div class="list-card__desc">`order_no` 仅作为 EO 单号展示，导入匹配按模具号和零件号对应采购物料明细。</div>
         </div>
         <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
       </div>
@@ -53,34 +53,45 @@
         <el-table-column label="发货单号" prop="deliveryNo" min-width="170" show-overflow-tooltip />
         <el-table-column label="采购单号" prop="purchaseOrderNo" min-width="170" show-overflow-tooltip />
         <el-table-column label="供应商" prop="materialSupplierName" min-width="160" show-overflow-tooltip />
-        <el-table-column label="委外加工商" prop="outsourceProcessorName" min-width="170" show-overflow-tooltip />
+        <el-table-column label="外部收货方" prop="externalReceiverDisplay" min-width="200" show-overflow-tooltip />
+        <el-table-column label="外部地址" prop="externalReceiverAddress" min-width="260" show-overflow-tooltip />
+        <el-table-column label="EO 单号" prop="externalOrderNo" min-width="160" show-overflow-tooltip />
         <el-table-column label="模具号" prop="moldNo" min-width="120" show-overflow-tooltip />
         <el-table-column label="物料编码" prop="materialNo" min-width="120" show-overflow-tooltip />
         <el-table-column label="物料名称" prop="materialName" min-width="140" show-overflow-tooltip />
         <el-table-column label="材质" prop="materialMark" min-width="120" show-overflow-tooltip />
         <el-table-column label="规格" prop="specification" min-width="140" show-overflow-tooltip />
         <el-table-column label="发货数量" prop="deliveryQty" width="100" />
-        <el-table-column label="委外确认" prop="processorConfirmedQty" width="100" />
+        <el-table-column label="外部确认" prop="processorConfirmedQty" width="100" />
         <el-table-column label="公司确认" prop="companyConfirmedQty" width="100" />
         <el-table-column label="发货时间" min-width="160">
           <template #default="{ row }">{{ parseTime(row.supplierDeliveryTime, "{y}-{m}-{d} {h}:{i}") || "-" }}</template>
         </el-table-column>
         <el-table-column label="状态" width="130">
           <template #default="{ row }">
-            <el-tag :type="statusTagType(row.status)">{{ statusLabel(row.status) }}</el-tag>
+            <el-tag :type="statusTagType(row.status)">{{ displayStatusLabel(row) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="320">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetailDialog(row)">查看详情</el-button>
             <el-button
-              v-if="row.status === 'shipping'"
+              v-if="row.status === 'shipping' && !row.supplierDeliveryTime"
+              link
+              type="primary"
+              @click="openShipDialog(row)"
+              v-hasPermi="['purchase:directDelivery:edit']"
+            >
+              登记发货
+            </el-button>
+            <el-button
+              v-if="row.status === 'shipping' && row.supplierDeliveryTime"
               link
               type="primary"
               @click="openProcessorConfirm(row)"
               v-hasPermi="['purchase:directDelivery:edit']"
             >
-              委外确认
+              外部确认
             </el-button>
             <el-button
               v-if="row.status === 'processor_confirmed'"
@@ -122,12 +133,12 @@
       />
     </section>
 
-    <el-drawer v-model="importDrawerOpen" title="上传 JSON 解析委外直发" size="76%" destroy-on-close>
+    <el-drawer v-model="importDrawerOpen" title="上传 EO 解析采购外发" size="76%" destroy-on-close>
       <div class="drawer-body">
         <section class="import-panel">
           <div class="import-panel__title">文件上传</div>
           <div class="import-panel__desc">
-            已适配 EO 委外文件格式。`order_no` 只做委外单号展示，不参与采购匹配；系统按 `mold_code + part_no` 匹配采购物料。
+            已适配 EO 文件格式。`order_no` 仅做 EO 单号展示，不参与采购匹配；系统按 `mold_code + part_no` 匹配采购物料。
           </div>
           <el-upload
             drag
@@ -153,7 +164,7 @@
           <div class="preview-card">
             <div class="preview-card__title">单头预览</div>
             <el-descriptions :column="2" border>
-              <el-descriptions-item label="委外单号">{{ importPreview.header.outsourceOrderNo || "-" }}</el-descriptions-item>
+              <el-descriptions-item label="EO 单号">{{ importPreview.header.outsourceOrderNo || "-" }}</el-descriptions-item>
               <el-descriptions-item label="模具号">{{ importPreview.header.moldNo || "-" }}</el-descriptions-item>
               <el-descriptions-item label="供应商地址">{{ importPreview.header.supplierAddress || "-" }}</el-descriptions-item>
               <el-descriptions-item label="导入格式">{{ importPreview.header.formatLabel || "-" }}</el-descriptions-item>
@@ -230,19 +241,21 @@
       </div>
     </el-drawer>
 
-    <el-dialog v-model="detailOpen" title="委外直发详情" width="860px" append-to-body>
+    <el-dialog v-model="detailOpen" title="采购外发详情" width="860px" append-to-body>
       <el-descriptions v-if="detailRow" :column="2" border>
         <el-descriptions-item label="发货单号">{{ detailRow.deliveryNo || "-" }}</el-descriptions-item>
         <el-descriptions-item label="采购单号">{{ detailRow.purchaseOrderNo || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="外部收货方">{{ detailRow.externalReceiverDisplay || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="外部地址">{{ detailRow.externalReceiverAddress || "-" }}</el-descriptions-item>
         <el-descriptions-item label="模具号">{{ detailRow.moldNo || "-" }}</el-descriptions-item>
         <el-descriptions-item label="物料编码">{{ detailRow.materialNo || "-" }}</el-descriptions-item>
         <el-descriptions-item label="物料名称">{{ detailRow.materialName || "-" }}</el-descriptions-item>
         <el-descriptions-item label="材质">{{ detailRow.materialMark || "-" }}</el-descriptions-item>
         <el-descriptions-item label="规格">{{ detailRow.specification || "-" }}</el-descriptions-item>
         <el-descriptions-item label="发货数量">{{ detailRow.deliveryQty ?? "-" }}</el-descriptions-item>
-        <el-descriptions-item label="委外确认">{{ detailRow.processorConfirmedQty ?? "-" }}</el-descriptions-item>
+        <el-descriptions-item label="外部确认">{{ detailRow.processorConfirmedQty ?? "-" }}</el-descriptions-item>
         <el-descriptions-item label="公司确认">{{ detailRow.companyConfirmedQty ?? "-" }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ statusLabel(detailRow.status) }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ displayStatusLabel(detailRow) }}</el-descriptions-item>
         <el-descriptions-item label="异常说明" :span="2">{{ detailRow.exceptionRemark || "-" }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detailRow.remark || "-" }}</el-descriptions-item>
       </el-descriptions>
@@ -267,6 +280,26 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-dialog title="登记供应商发货" v-model="shipOpen" width="520px" append-to-body>
+      <el-form ref="shipRef" :model="shipForm" :rules="shipRules" label-width="100px">
+        <el-form-item label="发货数量" prop="deliveryQty">
+          <el-input-number v-model="shipForm.deliveryQty" :precision="3" :min="0" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="物流单号">
+          <el-input v-model="shipForm.logisticsNo" placeholder="可选" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="shipForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitShip">确定</el-button>
+          <el-button @click="shipOpen = false">取消</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -279,12 +312,13 @@ import { parseTime } from "@/utils/ruoyi";
 import { listPartner } from "@/api/system/partner";
 import { getPurchaseOrderDetailList, listPurchaseOrder } from "@/api/purchase/order";
 import {
-  addPurchaseDirectDelivery,
+  addPurchaseDirectDeliveryBatch,
   cancelPurchaseDirectDelivery,
   companyConfirmPurchaseDirectDelivery,
   delPurchaseDirectDelivery,
   listPurchaseDirectDelivery,
   processorConfirmPurchaseDirectDelivery,
+  supplierShipPurchaseDirectDelivery,
 } from "@/api/purchase/directDelivery";
 
 const { proxy } = getCurrentInstance();
@@ -301,6 +335,7 @@ const orderOptions = ref([]);
 const orderDetailMap = ref(new Map());
 const importDrawerOpen = ref(false);
 const confirmOpen = ref(false);
+const shipOpen = ref(false);
 const detailOpen = ref(false);
 const currentConfirmType = ref("");
 const currentDelivery = ref(null);
@@ -325,8 +360,18 @@ const confirmForm = ref({
   remark: "",
 });
 
+const shipForm = ref({
+  deliveryQty: 0,
+  logisticsNo: "",
+  remark: "",
+});
+
 const confirmRules = {
   confirmQty: [{ required: true, message: "请输入确认数量", trigger: "blur" }],
+};
+
+const shipRules = {
+  deliveryQty: [{ required: true, message: "请输入发货数量", trigger: "blur" }],
 };
 
 const importMeta = ref({
@@ -393,6 +438,14 @@ function statusLabel(status) {
   return map[status] || status || "-";
 }
 
+function displayStatusLabel(row) {
+  if (!row) return "-";
+  if (row.status === "shipping") {
+    return row.supplierDeliveryTime ? "待外部确认" : "待供应商发货";
+  }
+  return statusLabel(row.status);
+}
+
 function statusTagType(status) {
   const map = {
     shipping: "warning",
@@ -430,19 +483,30 @@ function normalizeOrderDetail(source = {}) {
     specification: source.specification ?? "",
     moldNo: source.moldNo ?? source.mold_no ?? "",
     partNo: source.partNo ?? source.part_no ?? "",
+    boardPartCode: source.boardPartCode ?? source.board_part_code ?? "",
     partName: source.partName ?? source.part_name ?? "",
     remainingQuantity: numberValue(source.remainingQuantity ?? source.remaining_quantity ?? source.quantity),
   };
 }
 
 function normalizeDelivery(source = {}) {
+  const externalReceiverName =
+    source.externalReceiverName ?? source.external_receiver_name ?? "";
+  const externalReceiverAddress =
+    source.externalReceiverAddress ?? source.external_receiver_address ?? "";
+  const outsourceProcessorName =
+    source.outsourceProcessorName ?? source.outsource_processor_name ?? "";
   return {
     id: Number(source.id || 0),
     deliveryNo: source.deliveryNo ?? source.delivery_no ?? "",
     purchaseOrderId: Number(source.purchaseOrderId ?? source.purchase_order_id ?? 0),
     purchaseOrderNo: source.purchaseOrderNo ?? source.purchase_order_no ?? "",
     materialSupplierName: source.materialSupplierName ?? source.material_supplier_name ?? "",
-    outsourceProcessorName: source.outsourceProcessorName ?? source.outsource_processor_name ?? "",
+    outsourceProcessorName,
+    externalReceiverName,
+    externalReceiverDisplay: externalReceiverName || outsourceProcessorName || externalReceiverAddress || "",
+    externalOrderNo: source.externalOrderNo ?? source.external_order_no ?? "",
+    externalReceiverAddress,
     moldNo: source.moldNo ?? source.mold_no ?? "",
     materialNo: source.materialNo ?? source.material_no ?? "",
     materialName: source.materialName ?? source.material_name ?? "",
@@ -483,8 +547,9 @@ function isImportableOrderStatus(status) {
   return [1, 2, 3].includes(Number(status));
 }
 
-function isDirectToOutsourceOrder(receiveMode) {
-  return receiveMode === "direct_to_outsource";
+function detailPartMatches(detail, partNo) {
+  if (!partNo) return true;
+  return [detail.partNo, detail.boardPartCode, detail.materialNo].some(candidate => sameText(candidate, partNo));
 }
 
 function findDetailMatch(row) {
@@ -494,7 +559,7 @@ function findDetailMatch(row) {
     for (const detail of details) {
       if (numberValue(detail.remainingQuantity) <= 0) continue;
       if (row.moldNo && !sameText(detail.moldNo, row.moldNo)) continue;
-      if (row.partNo && !sameText(detail.partNo, row.partNo)) continue;
+      if (!detailPartMatches(detail, row.partNo)) continue;
       allMatches.push({
         orderId: order.id,
         orderNo: order.orderNo,
@@ -506,12 +571,6 @@ function findDetailMatch(row) {
   }
 
   if (allMatches.length === 1) return allMatches[0];
-  if (allMatches.length > 1) {
-    const importableMatches = allMatches.filter(
-      item => isDirectToOutsourceOrder(item.orderReceiveMode) && isImportableOrderStatus(item.orderStatus),
-    );
-    if (importableMatches.length === 1) return importableMatches[0];
-  }
   return null;
 }
 
@@ -535,9 +594,6 @@ function validatePreviewRow(baseRow) {
 
   if (numberValue(baseRow.deliveryQty) > numberValue(matched.detail.remainingQuantity)) {
     errors.push(`发货数量超过可发数量 ${matched.detail.remainingQuantity}`);
-  }
-  if (!isDirectToOutsourceOrder(matched.orderReceiveMode)) {
-    errors.push("采购订单收货方式不是直送委外，请先在 /purchase/order 调整收货方式");
   }
   if (!isImportableOrderStatus(matched.orderStatus)) {
     errors.push("采购订单未确认，请先在 /purchase/order 完成确认");
@@ -569,6 +625,8 @@ function buildRowsFromJson(json) {
       materialMark: getString(item, ["material", "materialMark", "material_mark"]),
       specification: getString(item, ["spec", "specification"]),
       deliveryQty: numberValue(item?.qty),
+      externalReceiverName: getString(json, ["receiver_name", "receiverName"]),
+      externalReceiverAddress: supplierAddress,
       remark: supplierAddress,
     });
   });
@@ -577,7 +635,7 @@ function buildRowsFromJson(json) {
       outsourceOrderNo,
       moldNo,
       supplierAddress,
-      formatLabel: "EO 委外清单",
+      formatLabel: "EO 采购外发清单",
       remark: "",
     },
     rows,
@@ -760,7 +818,7 @@ async function parseImportFile(file) {
     rawText: JSON.stringify(json, null, 2),
   };
   importPreview.value = preview;
-  ElMessage.success(`解析完成，可导入 ${preview.rows.filter(item => item.valid).length} 行`);
+  ElMessage.success(`解析完成，可导入 ${preview.rows.filter(item => item.valid).length} 行采购外发`);
 }
 
 async function submitImport() {
@@ -775,17 +833,20 @@ async function submitImport() {
   }
 
   importing.value = true;
-  const loadingInstance = ElLoading.service({ text: "正在导入委外直发数据..." });
+  const loadingInstance = ElLoading.service({ text: "正在导入采购外发数据..." });
   try {
-    for (const row of validRows) {
-      await addPurchaseDirectDelivery({
+    await addPurchaseDirectDeliveryBatch(
+      validRows.map(row => ({
         purchaseOrderId: row.matchedOrderId,
         purchaseOrderDetailId: row.matchedDetail.id,
         deliveryQty: row.deliveryQty,
+        externalOrderNo: row.outsourceOrderNo,
+        externalReceiverName: row.externalReceiverName,
+        externalReceiverAddress: importPreview.value.header.supplierAddress,
         remark: [row.moldNo, row.materialNo, row.materialName].filter(Boolean).join(" / "),
-      });
-    }
-    ElMessage.success(`已导入 ${validRows.length} 条委外直发记录`);
+      })),
+    );
+    ElMessage.success(`已导入 ${validRows.length} 条采购外发记录`);
     importDrawerOpen.value = false;
     resetImportState();
     await getList();
@@ -798,13 +859,23 @@ async function submitImport() {
 function openProcessorConfirm(row) {
   currentDelivery.value = row;
   currentConfirmType.value = "processor";
-  confirmTitle.value = "委外加工商确认到货";
+  confirmTitle.value = "外部收货确认";
   confirmForm.value = {
     confirmQty: numberValue(row.deliveryQty),
     exceptionRemark: "",
     remark: "",
   };
   confirmOpen.value = true;
+}
+
+function openShipDialog(row) {
+  currentDelivery.value = row;
+  shipForm.value = {
+    deliveryQty: numberValue(row.deliveryQty),
+    logisticsNo: "",
+    remark: "",
+  };
+  shipOpen.value = true;
 }
 
 function openCompanyConfirm(row) {
@@ -833,12 +904,30 @@ async function submitConfirm() {
   };
   if (currentConfirmType.value === "processor") {
     await processorConfirmPurchaseDirectDelivery(currentDelivery.value.id, payload);
-    ElMessage.success("委外确认成功");
+    ElMessage.success("外部确认成功");
   } else {
     await companyConfirmPurchaseDirectDelivery(currentDelivery.value.id, payload);
     ElMessage.success("本公司确认成功");
   }
   confirmOpen.value = false;
+  await getList();
+}
+
+async function submitShip() {
+  try {
+    await proxy.$refs.shipRef.validate();
+  } catch {
+    return;
+  }
+  if (!currentDelivery.value?.id) return;
+
+  await supplierShipPurchaseDirectDelivery(currentDelivery.value.id, {
+    deliveryQty: shipForm.value.deliveryQty,
+    logisticsNo: shipForm.value.logisticsNo,
+    remark: shipForm.value.remark,
+  });
+  ElMessage.success("供应商发货登记成功");
+  shipOpen.value = false;
   await getList();
 }
 

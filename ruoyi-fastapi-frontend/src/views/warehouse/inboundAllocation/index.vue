@@ -57,8 +57,8 @@
     <el-card shadow="never" class="pending-card">
       <template #header>
         <div class="pending-card__header">
-          <span>待分配入库明细</span>
-          <span class="pending-card__tip">按筛选条件展示可分配入库明细，点击“入库分配”即可分配到目标需求</span>
+          <span>入库分配明细</span>
+          <span class="pending-card__tip">展示分配可用型入库明细，未分配行可继续分配，已分配行保留分配记录</span>
         </div>
       </template>
 
@@ -367,6 +367,10 @@ function canAllocateDetail(detail = {}) {
   return String(detail.ownershipModeSnapshot ?? "") === "allocate_after_inbound" && toNumber(detail.unassignedQuantity) > 0;
 }
 
+function canShowAllocationDetail(detail = {}) {
+  return String(detail.ownershipModeSnapshot ?? "") === "allocate_after_inbound";
+}
+
 function canReleaseToFreeStock(detail = {}) {
   return toNumber(detail.unassignedQuantity) > 0 && !["locked", "scrapped", "depleted"].includes(String(detail.assignmentStatus || ""));
 }
@@ -384,15 +388,21 @@ async function getPendingDetailList() {
     const moldKeyword = String(queryParams.value.moldNo || "").trim().toLowerCase();
     pendingDetailList.value = (detailResponse?.rows || [])
       .map((item) => {
+        const inboundQuantity = toNumber(item?.qualifiedQuantity ?? item?.inboundQuantity);
+        const assignedQuantity = toNumber(item?.assignedQuantity);
+        const rawUnassignedQuantity = item?.unassignedQuantity;
+        const unassignedQuantity = rawUnassignedQuantity === undefined || rawUnassignedQuantity === null
+          ? Math.max(inboundQuantity - assignedQuantity, 0)
+          : toNumber(rawUnassignedQuantity);
         return {
           ...item,
-          inboundQuantity: toNumber(item?.qualifiedQuantity ?? item?.inboundQuantity),
-          assignedQuantity: Number(toNumber(item?.assignedQuantity).toFixed(3)),
-          unassignedQuantity: Number(toNumber(item?.unassignedQuantity).toFixed(3))
+          inboundQuantity: Number(inboundQuantity.toFixed(3)),
+          assignedQuantity: Number(assignedQuantity.toFixed(3)),
+          unassignedQuantity: Number(unassignedQuantity.toFixed(3))
         };
       })
       .filter((item) => {
-        if (!canAllocateDetail(item)) {
+        if (!canShowAllocationDetail(item)) {
           return false;
         }
         if (!moldKeyword) {
