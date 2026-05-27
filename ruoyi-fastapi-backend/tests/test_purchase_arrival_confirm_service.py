@@ -132,8 +132,9 @@ class PurchaseArrivalConfirmServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         statement = paginate.await_args.args[1]
         statement_text = str(statement)
-        self.assertIn('purchase_supplier_delivery.purchase_order_id =', statement_text)
-        self.assertIn('purchase_supplier_delivery.purchase_order_no LIKE', statement_text)
+        self.assertIn('purchase_supplier_delivery_detail.purchase_order_id =', statement_text)
+        self.assertIn('purchase_supplier_delivery_detail.purchase_order_no LIKE', statement_text)
+        self.assertIn('JOIN purchase_supplier_delivery_detail', statement_text)
 
     async def test_arrival_detail_exposes_logistics_and_exception_summary(self):
         db = SimpleNamespace()

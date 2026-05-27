@@ -99,3 +99,26 @@ test("arrival confirm detail table does not show source cumulative arrival or in
     "detail table should not display source cumulative inbound quantity",
   );
 });
+
+test("arrival confirm action is disabled after arrival confirmation completes", () => {
+  const source = readFileSync(
+    resolve("ruoyi-fastapi-frontend/src/views/purchase/arrivalConfirm/index.vue"),
+    "utf8",
+  );
+
+  assert.match(
+    source,
+    /:disabled="!canConfirmArrival\(row\)"/,
+    "list action should be disabled when a delivery can no longer be arrival-confirmed",
+  );
+  assert.match(
+    source,
+    /row\.arrivalStatus\s*!==\s*"arrival_confirmed"\s*&&\s*Number\(row\.pendingArrivalQty\s*\|\|\s*0\)\s*>\s*0/,
+    "arrival confirmation should only be allowed before completion while pending quantity remains",
+  );
+  assert.match(
+    source,
+    /if\s*\(!canConfirmArrival\(detail\.value\)\)/,
+    "submitArrival should guard against repeated confirmation from an already-open drawer",
+  );
+});

@@ -7,6 +7,8 @@ from exceptions.exception import ServiceException
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
+from module_admin.dao.mold_dao import MoldDao
+from module_admin.dao.part_dao import PartDao
 from module_admin.service.design_upload_parse_service import DesignUploadParseService
 from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
@@ -154,6 +156,7 @@ class DesignUploadImportService:
         user_id: int,
         user_name: str,
         design_order_type: str = "new_model",
+        design_order_sub_type: str | None = None,
         urgency_level: str = "normal",
         import_mode: str = "new_request",
         has_existing_purchase_context: bool = False,
@@ -174,6 +177,9 @@ class DesignUploadImportService:
         request_no = await PurchaseRequestService.generate_request_no(db)
         source_type = sheet_type if import_mode == "new_request" else f"{sheet_type}:{import_mode}"
         expected_date = cls._build_expected_date(preview_rows)
+        normalized_design_order_type = str(design_order_type or "new_model").strip()
+        normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
+        is_process_abnormal = normalized_design_order_type == "process_abnormal"
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=1,
@@ -181,7 +187,9 @@ class DesignUploadImportService:
             status=0,
             applicant_id=user_id,
             applicant_name=user_name,
-            design_order_type=design_order_type,
+            design_order_type=normalized_design_order_type,
+            change_reason_type="PROCESS_ABNORMAL" if is_process_abnormal else None,
+            change_reason_sub_type=normalized_design_order_sub_type if is_process_abnormal else None,
             urgency_level=urgency_level,
             expected_date=expected_date,
             source_system="design_upload",
@@ -214,6 +222,9 @@ class DesignUploadImportService:
     ) -> None:
         material_category = cls._resolve_import_material_category(sheet_type)
         procurement_strategy = cls._resolve_import_procurement_strategy(material_category)
+        mold = await MoldDao.get_mold_by_mold_no(db, str(mold_code or "").strip())
+        mold_id = int(mold.id) if mold and getattr(mold, "id", None) is not None else None
+        part_cache: dict[str, int | None] = {}
         for row in preview_rows:
             identity = cls.build_import_material_identity(mold_code, sheet_type, row)
             specification = str(row.get("spec_raw") or row.get("specification") or "").strip() or None
@@ -222,37 +233,11 @@ class DesignUploadImportService:
             material_name = str(row.get("item_name") or row.get("materialName") or "").strip() or None
             material_mark = DesignUploadParseService._clean_material_mark(str(row.get("material_mark") or "")) or None
             remark = cls._build_detail_remark(row)
-            material_type = (
-                MaterialService.MATERIAL_TYPE_CUSTOM
-                if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
-                else MaterialService.MATERIAL_TYPE_STANDARD
-            )
-            ownership_mode = (
-                MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN
-                if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
-                else MaterialService.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND
-            )
-            material = await MaterialService.resolve_material_by_identity(
-                db,
-                identity_key=identity["inventory_identity_key"],
-                material_name=(
-                    material_mark or identity["material_token"]
-                    if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
-                    else material_name or identity["material_token"]
-                ),
-                material_category=material_category,
-                material_type=material_type,
-                ownership_mode=ownership_mode,
-                specification=specification,
-                unit=str(row.get("unit") or "").strip() or None,
-                mold_id=None,
-                part_id=None,
-                created_by=user_id,
-            )
+            part_id = await cls._resolve_import_part_id(db, mold_id, identity["board_part_code"], part_cache)
             detail = PurchaseRequestDetail(
                 request_id=request_id,
                 request_no=request_no,
-                material_id=getattr(material, "id", None),
+                material_id=None,
                 scope_type=identity["scope_type"],
                 shared_group_code=identity["shared_group_code"],
                 board_part_code=identity["board_part_code"],
@@ -278,12 +263,33 @@ class DesignUploadImportService:
                 unit=str(row.get("unit") or "").strip() or None,
                 material_category=material_category,
                 procurement_strategy=procurement_strategy,
+                mold_id=mold_id,
                 mold_no=mold_code,
+                part_id=part_id,
                 remark=remark,
                 created_at=datetime.now(),
                 created_by=user_id,
             )
             db.add(detail)
+
+    @classmethod
+    async def _resolve_import_part_id(
+        cls,
+        db: AsyncSession,
+        mold_id: int | None,
+        board_part_code: str | None,
+        cache: dict[str, int | None],
+    ) -> int | None:
+        normalized_code = str(board_part_code or "").strip()
+        if not normalized_code:
+            return None
+        cache_key = f"{mold_id or '-'}|{normalized_code}"
+        if cache_key in cache:
+            return cache[cache_key]
+        part = await PartDao.get_part_by_mold_and_part_no(db, mold_id, normalized_code)
+        part_id = int(part.id) if part and getattr(part, "id", None) is not None else None
+        cache[cache_key] = part_id
+        return part_id
 
     @classmethod
     def _extract_request_tech_requirements(cls, preview_rows: list[dict]) -> dict | None:

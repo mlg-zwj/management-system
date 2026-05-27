@@ -21,6 +21,7 @@ class PurchaseOrderDetail(Base):
     material_id = Column(BigInteger, nullable=True, comment='物料ID')
     material_no = Column(String(50), nullable=True, comment='物料编号')
     material_name = Column(String(200), nullable=True, comment='物料名称')
+    material_mark = Column(String(100), nullable=True, comment='材质')
     specification = Column(String(200), nullable=True, comment='规格型号')
     unit = Column(String(20), nullable=True, comment='单位')
     quantity = Column(Numeric(10, 3), nullable=True, comment='订购数量')

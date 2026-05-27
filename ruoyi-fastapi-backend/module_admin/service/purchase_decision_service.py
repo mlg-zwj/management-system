@@ -2,6 +2,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
@@ -281,6 +282,23 @@ class PurchaseDecisionService:
         for detail in details:
             snapshots.append({field: cls._get_detail_value(detail, field, None) for field in snapshot_fields})
         return snapshots
+
+    @classmethod
+    async def _resolve_group_mold_snapshot(cls, db: AsyncSession, group_snapshot: dict) -> tuple[int | None, str | None]:
+        raw_mold_id = group_snapshot.get('mold_id')
+        mold_id = int(raw_mold_id) if raw_mold_id not in (None, '') else None
+        mold_no = cls._clean_text(group_snapshot.get('mold_no'))
+        if mold_id is not None:
+            return mold_id, mold_no
+        if not mold_no:
+            return None, None
+
+        mold = await MoldDao.get_mold_by_mold_no(db, mold_no)
+        if not mold:
+            return None, mold_no
+        resolved_mold_id = int(mold.id) if getattr(mold, 'id', None) is not None else None
+        resolved_mold_no = getattr(mold, 'mold_no', None) or mold_no
+        return resolved_mold_id, resolved_mold_no
 
     @classmethod
     async def _load_group_detail_source_map(cls, db: AsyncSession, details: list) -> dict[int, object]:
@@ -1042,12 +1060,12 @@ class PurchaseDecisionService:
             for item in pricing_payload.get('detail_rows', [])
             if item.get('request_detail_id') is not None
         }
-        group_mold_id = int(group_snapshot['mold_id']) if group_snapshot.get('mold_id') is not None else None
+        group_mold_id, group_mold_no = await cls._resolve_group_mold_snapshot(db, group_snapshot)
         group_payload = {
             'supplier_id': int(group_snapshot['supplier_id']),
             'supplier_name': group_snapshot.get('supplier_name'),
             'mold_id': group_mold_id,
-            'mold_no': group_snapshot.get('mold_no'),
+            'mold_no': group_mold_no,
             'receive_mode': group_snapshot.get('receive_mode') or 'company_warehouse',
             'receive_party_type': 'company',
             'receive_party_id': None,
@@ -1066,7 +1084,7 @@ class PurchaseDecisionService:
                     'supplier_id': int(group_snapshot['supplier_id']),
                     'supplier_name': group_snapshot.get('supplier_name'),
                     'mold_id': group_mold_id,
-                    'mold_no': group_snapshot.get('mold_no'),
+                    'mold_no': group_mold_no,
                     'receive_mode': group_snapshot.get('receive_mode') or 'company_warehouse',
                     'receive_party_type': 'company',
                     'receive_party_id': None,

@@ -40,6 +40,7 @@ class DesignUploadConfirmImportRequestModel(BaseModel):
     sheet_type: str = Field(description="Sheet type")
     mold_code: str | None = Field(default=None, description="Mold code")
     design_order_type: str = Field(default="new_model", description="Design upload business type")
+    design_order_sub_type: str | None = Field(default=None, description="Design upload business sub type")
     urgency_level: str = Field(default="normal", description="Urgency level")
     import_mode: str = Field(default="new_request", description="Import mode")
     has_existing_purchase_context: bool = Field(default=False, description="Whether purchase context already exists")

@@ -44,6 +44,7 @@ function normalizeCard(source = {}) {
     totalQuantity: Number(source.totalQuantity ?? source.total_quantity ?? 0),
     expectedDate: source.expectedDate ?? source.expected_date ?? "",
     designOrderType: source.designOrderType ?? source.design_order_type ?? "new_model",
+    designOrderSubType: source.designOrderSubType ?? source.design_order_sub_type ?? "",
     urgencyLevel: source.urgencyLevel ?? source.urgency_level ?? "normal",
     requestNo: source.requestNo ?? source.request_no ?? "",
     statusText: source.statusText ?? source.status_text ?? "",
@@ -80,6 +81,7 @@ async function handleConfirmImport(card) {
       sheetType: card.sheetType,
       moldCode: card.moldCode,
       designOrderType: card.designOrderType || "new_model",
+      designOrderSubType: card.designOrderSubType || "",
       urgencyLevel: card.urgencyLevel || "normal",
       previewRows: card.previewRows,
     });

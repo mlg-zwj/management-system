@@ -149,6 +149,20 @@ class PurchaseOrderService:
         }
 
     @staticmethod
+    async def _get_request_detail_material_mark_map(
+        db: AsyncSession, request_detail_ids: set[int] | list[int]
+    ) -> dict[int, str | None]:
+        normalized_request_detail_ids = sorted({int(item) for item in request_detail_ids if item is not None})
+        if not normalized_request_detail_ids:
+            return {}
+        request_detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, normalized_request_detail_ids)
+        return {
+            int(detail.id): str(getattr(detail, 'material_mark', None) or '').strip() or None
+            for detail in request_detail_list
+            if getattr(detail, 'id', None) is not None
+        }
+
+    @staticmethod
     def _normalize_split_receive_mode(receive_mode: str | None) -> str:
         normalized = (receive_mode or 'company_warehouse').strip()
         if normalized not in ('company_warehouse', 'direct_to_outsource'):
@@ -312,6 +326,7 @@ class PurchaseOrderService:
                 if getattr(part, 'id', None) is not None
             }
         board_part_code_by_request_detail_id = await cls._get_request_detail_board_part_code_map(db, request_detail_ids)
+        material_mark_by_request_detail_id = await cls._get_request_detail_material_mark_map(db, request_detail_ids)
         metrics_by_detail_id: dict[int, dict[str, float]] = {}
         if detail_ids:
             metrics_result = await db.execute(
@@ -415,6 +430,86 @@ class PurchaseOrderService:
                 metrics['received_quantity'] = round(float(metrics.get('received_quantity') or 0) + direct_received_quantity, 3)
                 metrics['occupied_quantity'] = round(float(metrics.get('occupied_quantity') or 0) + direct_occupied_quantity, 3)
 
+            supplier_delivery_metrics_result = await db.execute(
+                select(
+                    PurchaseSupplierDeliveryDetail.purchase_order_detail_id.label('order_detail_id'),
+                    func.coalesce(func.sum(PurchaseSupplierDeliveryDetail.delivery_qty), 0).label('delivery_quantity'),
+                    func.coalesce(func.sum(PurchaseSupplierDeliveryDetail.arrival_confirmed_qty), 0).label(
+                        'arrival_confirmed_quantity'
+                    ),
+                    func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.return_qty, 0)), 0).label(
+                        'return_quantity'
+                    ),
+                )
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+                .where(
+                    PurchaseSupplierDeliveryDetail.purchase_order_detail_id.in_(detail_ids),
+                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
+                    PurchaseSupplierDelivery.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierDeliveryDetail.purchase_order_detail_id)
+            )
+            for row in supplier_delivery_metrics_result.mappings().all():
+                order_detail_id = int(row.get('order_detail_id') or 0)
+                metrics = metrics_by_detail_id.setdefault(
+                    order_detail_id,
+                    {
+                        'received_quantity': 0,
+                        'occupied_quantity': 0,
+                        'warehouse_received_quantity': 0,
+                    },
+                )
+                metrics['delivery_quantity'] = round(
+                    float(metrics.get('delivery_quantity') or 0) + float(row.get('delivery_quantity') or 0),
+                    3,
+                )
+                metrics['arrival_confirmed_quantity'] = round(
+                    float(metrics.get('arrival_confirmed_quantity') or 0)
+                    + float(row.get('arrival_confirmed_quantity') or 0),
+                    3,
+                )
+                metrics['return_quantity'] = round(
+                    float(metrics.get('return_quantity') or 0) + float(row.get('return_quantity') or 0),
+                    3,
+                )
+
+            direct_execution_metrics_result = await db.execute(
+                select(
+                    PurchaseDirectDelivery.purchase_order_detail_id.label('order_detail_id'),
+                    func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0).label('delivery_quantity'),
+                    func.coalesce(func.sum(PurchaseDirectDelivery.processor_confirmed_qty), 0).label(
+                        'arrival_confirmed_quantity'
+                    ),
+                )
+                .select_from(PurchaseDirectDelivery)
+                .where(
+                    PurchaseDirectDelivery.purchase_order_detail_id.in_(detail_ids),
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    PurchaseDirectDelivery.status != 'cancelled',
+                )
+                .group_by(PurchaseDirectDelivery.purchase_order_detail_id)
+            )
+            for row in direct_execution_metrics_result.mappings().all():
+                order_detail_id = int(row.get('order_detail_id') or 0)
+                metrics = metrics_by_detail_id.setdefault(
+                    order_detail_id,
+                    {
+                        'received_quantity': 0,
+                        'occupied_quantity': 0,
+                        'warehouse_received_quantity': 0,
+                    },
+                )
+                metrics['delivery_quantity'] = round(
+                    float(metrics.get('delivery_quantity') or 0) + float(row.get('delivery_quantity') or 0),
+                    3,
+                )
+                metrics['arrival_confirmed_quantity'] = round(
+                    float(metrics.get('arrival_confirmed_quantity') or 0)
+                    + float(row.get('arrival_confirmed_quantity') or 0),
+                    3,
+                )
+
         enriched_detail_list: list[PurchaseOrderDetailModel] = []
         for detail in detail_list:
             detail_id = int(detail.id) if getattr(detail, 'id', None) is not None else 0
@@ -423,20 +518,30 @@ class PurchaseOrderService:
             occupied_quantity = round(float(metrics.get('occupied_quantity', received_quantity) or 0), 3)
             warehouse_received_quantity = round(float(metrics.get('warehouse_received_quantity', received_quantity) or 0), 3)
             direct_received_quantity = round(float(metrics.get('direct_received_quantity') or 0), 3)
+            delivery_quantity = round(float(metrics.get('delivery_quantity') or 0), 3)
+            arrival_confirmed_quantity = round(float(metrics.get('arrival_confirmed_quantity') or 0), 3)
+            return_quantity = round(float(metrics.get('return_quantity') or 0), 3)
             order_quantity = round(float(detail.quantity or 0), 3)
             remaining_quantity = round(max(order_quantity - occupied_quantity, 0), 3)
+            supply_remaining_quantity = round(max(order_quantity - delivery_quantity, 0), 3)
 
             detail_model = PurchaseOrderDetailModel.model_validate(detail, from_attributes=True)
             if detail_model.part_id is not None:
                 detail_model.part_no = part_no_by_id.get(int(detail_model.part_id))
             if not detail_model.part_no and detail_model.request_detail_id is not None:
                 detail_model.part_no = board_part_code_by_request_detail_id.get(int(detail_model.request_detail_id))
+            if not detail_model.material_mark and detail_model.request_detail_id is not None:
+                detail_model.material_mark = material_mark_by_request_detail_id.get(int(detail_model.request_detail_id))
             detail_model.inbound_quantity = received_quantity
             detail_model.received_quantity = received_quantity
             detail_model.warehouse_inbound_quantity = warehouse_received_quantity
             detail_model.direct_delivery_quantity = direct_received_quantity
             detail_model.occupied_quantity = occupied_quantity
             detail_model.remaining_quantity = remaining_quantity
+            detail_model.supplier_delivery_quantity = delivery_quantity
+            detail_model.arrival_confirmed_quantity = arrival_confirmed_quantity
+            detail_model.supplier_return_quantity = return_quantity
+            detail_model.supply_remaining_quantity = supply_remaining_quantity
             enriched_detail_list.append(detail_model)
 
         return enriched_detail_list
@@ -475,18 +580,20 @@ class PurchaseOrderService:
         supplier_delivery_rows = (
             await db.execute(
                 select(
-                    PurchaseSupplierDelivery.purchase_order_id.label('order_id'),
-                    func.coalesce(func.sum(PurchaseSupplierDelivery.delivery_qty), 0).label('delivery_quantity'),
-                    func.coalesce(func.sum(PurchaseSupplierDelivery.arrival_confirmed_qty), 0).label(
+                    PurchaseSupplierDeliveryDetail.purchase_order_id.label('order_id'),
+                    func.coalesce(func.sum(PurchaseSupplierDeliveryDetail.delivery_qty), 0).label('delivery_quantity'),
+                    func.coalesce(func.sum(PurchaseSupplierDeliveryDetail.arrival_confirmed_qty), 0).label(
                         'arrival_confirmed_quantity'
                     ),
                 )
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
                 .where(
-                    PurchaseSupplierDelivery.purchase_order_id.in_(normalized_order_ids),
+                    PurchaseSupplierDeliveryDetail.purchase_order_id.in_(normalized_order_ids),
                     func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
                     PurchaseSupplierDelivery.status != 'cancelled',
                 )
-                .group_by(PurchaseSupplierDelivery.purchase_order_id)
+                .group_by(PurchaseSupplierDeliveryDetail.purchase_order_id)
             )
         ).mappings().all()
         for row in supplier_delivery_rows:
@@ -814,6 +921,8 @@ class PurchaseOrderService:
                     detail.material_no = request_detail.material_no
                 if not detail.material_name:
                     detail.material_name = request_detail.material_name
+                if not detail.material_mark:
+                    detail.material_mark = request_detail.material_mark
                 if not detail.specification:
                     detail.specification = request_detail.specification
                 if not detail.unit:
@@ -1290,6 +1399,8 @@ class PurchaseOrderService:
                 detail_list = [
                     PurchaseOrderDetailModel(
                         request_detail_id=int(item['request_detail_id']),
+                        mold_id=item.get('mold_id'),
+                        mold_no=item.get('mold_no'),
                         quantity=float(item['remaining_quantity'] or 0),
                         unit_price=item.get('unit_price'),
                         total_price=float(item.get('total_price') or 0),

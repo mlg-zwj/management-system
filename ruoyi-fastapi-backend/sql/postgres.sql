@@ -9989,6 +9989,7 @@ CREATE TABLE "public"."inbound_allocation" (
   "material_id" int8,
   "material_no" varchar(50) COLLATE "pg_catalog"."default",
   "material_name" varchar(200) COLLATE "pg_catalog"."default",
+  "material_mark" varchar(100) COLLATE "pg_catalog"."default",
   "specification" varchar(200) COLLATE "pg_catalog"."default",
   "unit" varchar(20) COLLATE "pg_catalog"."default",
   "allocated_quantity" numeric(10,3),
@@ -24653,6 +24654,7 @@ COMMENT ON COLUMN "public"."purchase_order_detail"."bom_id" IS 'BOM ID';
 COMMENT ON COLUMN "public"."purchase_order_detail"."material_id" IS '物料ID';
 COMMENT ON COLUMN "public"."purchase_order_detail"."material_no" IS '物料编号';
 COMMENT ON COLUMN "public"."purchase_order_detail"."material_name" IS '物料名称';
+COMMENT ON COLUMN "public"."purchase_order_detail"."material_mark" IS '材质';
 COMMENT ON COLUMN "public"."purchase_order_detail"."specification" IS '规格型号';
 COMMENT ON COLUMN "public"."purchase_order_detail"."unit" IS '单位';
 COMMENT ON COLUMN "public"."purchase_order_detail"."quantity" IS '订购数量';

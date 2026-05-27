@@ -20,6 +20,10 @@ assert.match(pageSource, /currentStageLabel/, "purchase order page should show c
 assert.match(pageSource, /deliveryQuantity/, "purchase order page should show delivery quantity");
 assert.match(pageSource, /arrivalConfirmedQuantity/, "purchase order page should show arrival quantity");
 assert.match(pageSource, /inboundQuantity/, "purchase order page should show inbound quantity");
+assert.match(pageSource, /materialMark:\s*source\.materialMark\s*\?\?\s*source\.material_mark/, "purchase order detail rows should normalize material mark");
+assert.match(pageSource, /label="材质"\s+prop="materialMark"/, "purchase order detail dialog should render a material mark column");
+assert.doesNotMatch(pageSource, /<el-table-column label="合同号"[^>]*prop="contractNo"/, "purchase order list should not show contract no column");
+assert.doesNotMatch(pageSource, /<el-table-column label="项目号"[^>]*prop="projectNo"/, "purchase order list should not show project no column");
 assert.doesNotMatch(pageSource, /updatePurchaseOrder/, "purchase order page should not keep update API usage");
 assert.doesNotMatch(pageSource, /delPurchaseOrder/, "purchase order page should not keep delete API usage");
 assert.doesNotMatch(pageSource, /submitForm\(/, "purchase order page should not keep legacy edit submit logic");

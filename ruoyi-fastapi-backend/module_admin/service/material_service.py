@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -280,6 +281,204 @@ class MaterialService:
         )
 
     @classmethod
+    def _parse_dimension_signature_from_specification(cls, specification: object) -> tuple[str | None, str | None, str | None]:
+        text = str(specification or '').strip()
+        if not text or text == '-':
+            return None, None, None
+        matches = re.findall(r'\d+(?:\.\d+)?', text)
+        if len(matches) < 3:
+            return None, None, None
+        return tuple(cls._normalize_identity_dimension(value) for value in matches[:3])
+
+    @classmethod
+    def _resolve_dimension_signature(
+        cls,
+        *,
+        length: object = None,
+        width: object = None,
+        height: object = None,
+        specification: object = None,
+    ) -> tuple[str | None, str | None, str | None]:
+        values = (length, width, height)
+        if any(value not in (None, '') for value in values):
+            return tuple(cls._normalize_identity_dimension(value) for value in values)
+        return cls._parse_dimension_signature_from_specification(specification)
+
+    @classmethod
+    def _parse_inventory_identity_key(cls, identity_key: str | None) -> dict[str, str | None]:
+        normalized = str(identity_key or '').strip()
+        parsed = {
+            'mold_no': None,
+            'board_part_code': None,
+            'material_token': None,
+            'scope_type': None,
+            'shared_group_code': None,
+            'length': None,
+            'width': None,
+            'height': None,
+            'specification': None,
+        }
+        if not normalized:
+            return parsed
+
+        if normalized.startswith('mold:'):
+            for segment in normalized.split('|'):
+                if ':' not in segment:
+                    continue
+                key, value = segment.split(':', 1)
+                cleaned_value = str(value or '').strip()
+                if cleaned_value == '-':
+                    cleaned_value = None
+                if key == 'mold':
+                    parsed['mold_no'] = cleaned_value
+                elif key == 'part':
+                    parsed['board_part_code'] = cleaned_value
+                elif key == 'material':
+                    parsed['material_token'] = cleaned_value
+                elif key == 'scope':
+                    parsed['scope_type'] = cleaned_value
+                elif key == 'group':
+                    parsed['shared_group_code'] = cleaned_value
+                elif key == 'size' and cleaned_value:
+                    dims = cleaned_value.split('x')
+                    if len(dims) == 3:
+                        parsed['length'] = None if dims[0] == '-' else dims[0]
+                        parsed['width'] = None if dims[1] == '-' else dims[1]
+                        parsed['height'] = None if dims[2] == '-' else dims[2]
+                elif key == 'spec':
+                    parsed['specification'] = cleaned_value
+            return parsed
+
+        legacy_segments = normalized.split('|')
+        if len(legacy_segments) >= 7:
+            parsed['material_token'] = cls._clean_text(legacy_segments[0]) or None
+            parsed['scope_type'] = cls._clean_text(legacy_segments[1]) or None
+            parsed['shared_group_code'] = cls._clean_text(legacy_segments[2]) or None
+            parsed['board_part_code'] = cls._clean_text(legacy_segments[3]) or None
+            parsed['length'] = cls._clean_text(legacy_segments[4]) or None
+            parsed['width'] = cls._clean_text(legacy_segments[5]) or None
+            parsed['height'] = cls._clean_text(legacy_segments[6]) or None
+            for segment in legacy_segments[7:]:
+                if segment.startswith('mold:'):
+                    mold_value = segment.split(':', 1)[1].strip()
+                    parsed['mold_no'] = mold_value or None
+            return parsed
+
+        return parsed
+
+    @classmethod
+    def _candidate_matches_identity(
+        cls,
+        candidate: Material,
+        *,
+        material_token: str | None,
+        board_part_code: str | None,
+        length: object = None,
+        width: object = None,
+        height: object = None,
+        specification: object = None,
+    ) -> bool:
+        requested_material_token = cls._normalize_identity_text(material_token) if material_token else None
+        requested_dimensions = cls._resolve_dimension_signature(
+            length=length,
+            width=width,
+            height=height,
+            specification=specification,
+        )
+
+        candidate_identity = cls._parse_inventory_identity_key(getattr(candidate, 'inventory_identity_key', None))
+        candidate_material_token = (
+            candidate_identity.get('material_token')
+            or getattr(candidate, 'material_name', None)
+            or getattr(candidate, 'material_no', None)
+        )
+        candidate_dimensions = cls._resolve_dimension_signature(
+            length=candidate_identity.get('length'),
+            width=candidate_identity.get('width'),
+            height=candidate_identity.get('height'),
+            specification=getattr(candidate, 'specification', None),
+        )
+
+        if requested_material_token and cls._normalize_identity_text(candidate_material_token) != requested_material_token:
+            return False
+        if any(value is not None for value in requested_dimensions):
+            return candidate_dimensions == requested_dimensions
+        return True
+
+    @classmethod
+    async def _resolve_existing_material_by_mold_priority(
+        cls,
+        db: AsyncSession,
+        *,
+        identity_key: str,
+        specification: str | None,
+        mold_id: int | None,
+        part_id: int | None,
+    ) -> Material | None:
+        parsed_identity = cls._parse_inventory_identity_key(identity_key)
+        resolved_mold_id = int(mold_id) if mold_id is not None else None
+        resolved_part_id = int(part_id) if part_id is not None else None
+
+        if resolved_mold_id is None and parsed_identity.get('mold_no'):
+            mold = await MoldDao.get_mold_by_mold_no(db, str(parsed_identity['mold_no']))
+            if mold and getattr(mold, 'id', None) is not None:
+                resolved_mold_id = int(mold.id)
+
+        if resolved_mold_id is None:
+            return None
+
+        if resolved_part_id is None and parsed_identity.get('board_part_code'):
+            part = await PartDao.get_part_by_mold_and_part_no(db, resolved_mold_id, str(parsed_identity['board_part_code']))
+            if part and getattr(part, 'id', None) is not None:
+                resolved_part_id = int(part.id)
+
+        if resolved_part_id is None:
+            return None
+
+        candidates = await MaterialDao.list_by_mold_part(db, resolved_mold_id, resolved_part_id)
+        for candidate in candidates:
+            if cls._candidate_matches_identity(
+                candidate,
+                material_token=parsed_identity.get('material_token'),
+                board_part_code=parsed_identity.get('board_part_code'),
+                length=parsed_identity.get('length'),
+                width=parsed_identity.get('width'),
+                height=parsed_identity.get('height'),
+                specification=parsed_identity.get('specification') or specification,
+            ):
+                return candidate
+        return None
+
+    @classmethod
+    async def _resolve_existing_material_by_mold_part_no(
+        cls,
+        db: AsyncSession,
+        *,
+        identity_key: str,
+        specification: str | None,
+        material_category: str | None,
+    ) -> Material | None:
+        if cls.normalize_material_category(material_category) != cls.MATERIAL_CATEGORY_STEEL:
+            return None
+
+        parsed_identity = cls._parse_inventory_identity_key(identity_key)
+        mold_no = cls._clean_text(parsed_identity.get('mold_no'))
+        part_no = cls._clean_text(parsed_identity.get('board_part_code'))
+        if not mold_no or not part_no:
+            return None
+
+        mold = await MoldDao.get_mold_by_mold_no(db, mold_no)
+        if not mold or getattr(mold, 'id', None) is None:
+            return None
+
+        part = await PartDao.get_part_by_mold_and_part_no(db, int(mold.id), part_no)
+        if not part or getattr(part, 'id', None) is None:
+            return None
+
+        candidates = await MaterialDao.list_by_mold_part(db, int(mold.id), int(part.id))
+        return candidates[0] if candidates else None
+
+    @classmethod
     async def resolve_material_by_identity(
         cls,
         db: AsyncSession,
@@ -295,6 +494,15 @@ class MaterialService:
         part_id: int | None,
         created_by: int | None = None,
     ) -> Material:
+        existing = await cls._resolve_existing_material_by_mold_part_no(
+            db,
+            identity_key=identity_key,
+            specification=specification,
+            material_category=material_category,
+        )
+        if existing:
+            return existing
+
         existing = await MaterialDao.get_by_inventory_identity_key(db, identity_key)
         if existing:
             return existing

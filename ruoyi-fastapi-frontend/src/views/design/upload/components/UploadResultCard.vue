@@ -19,6 +19,13 @@
           <el-option v-for="item in designOrderTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
+      <el-form-item v-if='localCard.designOrderType === "process_abnormal"' label="异常类型">
+        <el-radio-group v-model="localCard.designOrderSubType" class="abnormal-subtype-group">
+          <el-radio-button v-for="item in designOrderSubTypeOptions" :key="item.value" :label="item.value">
+            {{ item.label }}
+          </el-radio-button>
+        </el-radio-group>
+      </el-form-item>
       <el-form-item label="加急状态">
         <el-select v-model="localCard.urgencyLevel">
           <el-option v-for="item in urgencyLevelOptions" :key="item.value" :label="item.label" :value="item.value" />
@@ -68,14 +75,37 @@ const props = defineProps({
 
 defineEmits(["confirm-import", "cancel"]);
 
-const localCard = ref({ ...props.card });
+function normalizeLocalCard(card) {
+  const value = { ...card };
+  if (value.designOrderType === "process_abnormal" && !value.designOrderSubType) {
+    value.designOrderSubType = "design";
+  }
+  if (value.designOrderType !== "process_abnormal") {
+    value.designOrderSubType = "";
+  }
+  return value;
+}
+
+const localCard = ref(normalizeLocalCard(props.card));
 
 watch(
   () => props.card,
   (value) => {
-    localCard.value = { ...value };
+    localCard.value = normalizeLocalCard(value);
   },
   { deep: true },
+);
+
+watch(
+  () => localCard.value.designOrderType,
+  (value) => {
+    if (value === "process_abnormal" && !localCard.value.designOrderSubType) {
+      localCard.value.designOrderSubType = "design";
+    }
+    if (value !== "process_abnormal") {
+      localCard.value.designOrderSubType = "";
+    }
+  },
 );
 
 const designOrderTypeOptions = [
@@ -83,6 +113,15 @@ const designOrderTypeOptions = [
   { label: "客户设变", value: "customer_change" },
   { label: "过程异常", value: "process_abnormal" },
   { label: "制程改善", value: "process_improve" },
+];
+
+const designOrderSubTypeOptions = [
+  { label: "设计异常", value: "design" },
+  { label: "加工异常", value: "machining" },
+  { label: "外协异常", value: "outsource" },
+  { label: "组立异常", value: "assembly" },
+  { label: "试模异常", value: "trial" },
+  { label: "其他异常", value: "other" },
 ];
 
 const urgencyLevelOptions = [
@@ -157,5 +196,15 @@ const cardStatusText = computed(() => {
   margin-top: 12px;
   color: #2563eb;
   font-weight: 600;
+}
+
+.abnormal-subtype-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.abnormal-subtype-group :deep(.el-radio-button__inner) {
+  border-radius: 4px;
 }
 </style>

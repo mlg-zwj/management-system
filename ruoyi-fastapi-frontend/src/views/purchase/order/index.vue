@@ -21,8 +21,6 @@
 
     <el-table v-loading="loading" :data="orderList">
       <el-table-column label="订单号" align="center" prop="orderNo" width="170" />
-      <el-table-column label="合同号" align="center" prop="contractNo" width="150" show-overflow-tooltip />
-      <el-table-column label="项目号" align="center" prop="projectNo" width="150" show-overflow-tooltip />
       <el-table-column label="模具号" align="center" prop="moldNo" width="150" show-overflow-tooltip />
       <el-table-column label="供应商" align="center" prop="partnerName" min-width="180" show-overflow-tooltip />
       <el-table-column label="收货方式" align="center" prop="receiveMode" width="130">
@@ -147,11 +145,20 @@
             <el-table-column type="index" label="序号" width="60" align="center" />
             <el-table-column label="物料编码" prop="materialNo" width="140" show-overflow-tooltip />
             <el-table-column label="物料名称" prop="materialName" min-width="160" show-overflow-tooltip />
-            <el-table-column label="采购申请号" prop="requestNo" width="160" show-overflow-tooltip />
+            <el-table-column label="材质" prop="materialMark" width="120" show-overflow-tooltip />
             <el-table-column label="规格型号" prop="specification" width="160" show-overflow-tooltip />
             <el-table-column label="单位" prop="unit" width="80" />
-            <el-table-column label="数量" width="110">
+            <el-table-column label="订购数量" width="110">
               <template #default="scope">{{ formatQuantity(scope.row.quantity) }}</template>
+            </el-table-column>
+            <el-table-column label="已发货" width="110">
+              <template #default="scope">{{ formatQuantity(scope.row.supplierDeliveryQuantity) }}</template>
+            </el-table-column>
+            <el-table-column label="已到货" width="110">
+              <template #default="scope">{{ formatQuantity(scope.row.arrivalConfirmedQuantity) }}</template>
+            </el-table-column>
+            <el-table-column label="已入库" width="110">
+              <template #default="scope">{{ formatQuantity(scope.row.inboundQuantity) }}</template>
             </el-table-column>
             <el-table-column label="单价" prop="unitPrice" width="120" />
             <el-table-column label="小计" prop="totalPrice" width="120" />
@@ -254,9 +261,13 @@ function normalizePurchaseOrderDetail(source = {}) {
     materialId: source.materialId ?? source.material_id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
+    materialMark: source.materialMark ?? source.material_mark,
     specification: source.specification,
     unit: source.unit,
     quantity: Number(source.quantity ?? 0),
+    supplierDeliveryQuantity: Number(source.supplierDeliveryQuantity ?? source.supplier_delivery_quantity ?? 0),
+    arrivalConfirmedQuantity: Number(source.arrivalConfirmedQuantity ?? source.arrival_confirmed_quantity ?? source.arrivalConfirmedQty ?? source.arrival_confirmed_qty ?? 0),
+    inboundQuantity: Number(source.inboundQuantity ?? source.inbound_quantity ?? source.receivedQuantity ?? source.received_quantity ?? 0),
     unitPrice: Number(source.unitPrice ?? source.unit_price ?? 0),
     totalPrice: Number(source.totalPrice ?? source.total_price ?? 0),
     supplierProgressPercent: Number(source.supplierProgressPercent ?? source.supplier_progress_percent ?? 0),

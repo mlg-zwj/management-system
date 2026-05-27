@@ -225,7 +225,7 @@
               </el-table-column>
               <el-table-column label="发货单号" align="center" prop="deliveryNo" width="160" />
               <el-table-column label="采购单号" align="center" prop="orderNo" width="160" />
-            <el-table-column label="物料选择" align="center" width="220">
+            <el-table-column label="物料名称" align="center" width="220">
               <template #default="scope">
                 <el-select
                   v-if="!isReadOnly && !isOrderLinkedDetail(scope.row)"
@@ -239,15 +239,19 @@
                   <el-option
                     v-for="item in materialOptions"
                     :key="item.id"
-                    :label="`${item.materialNo || '-'} / ${item.materialName || '-'}`"
+                    :label="formatDetailMaterialName(item)"
                     :value="item.id"
                   />
                 </el-select>
-                <span v-else>{{ scope.row.materialName || scope.row.materialNo || "-" }}</span>
+                <span v-else>{{ formatDetailMaterialName(scope.row) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="物料编号" align="center" prop="materialNo" width="120" />
-            <el-table-column label="材质" align="center" prop="materialName" :show-overflow-tooltip="true" />
+            <el-table-column label="物料编号" align="center" width="120">
+              <template #default="scope">
+                <span>{{ formatDetailMaterialNo(scope.row) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="材质" align="center" prop="materialMark" :show-overflow-tooltip="true" />
             <el-table-column label="归属方式" align="center" prop="ownershipModeLabel" width="100">
               <template #default="scope">
                 <el-tag :type="scope.row.ownershipModeSnapshot === 'direct_assign' ? 'success' : 'info'">
@@ -255,9 +259,9 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="模具/零件" align="center" min-width="160" :show-overflow-tooltip="true">
+            <el-table-column label="模具编号" align="center" min-width="160" :show-overflow-tooltip="true">
               <template #default="scope">
-                <span>{{ formatDetailTarget(scope.row) }}</span>
+                <span>{{ formatDetailMoldNo(scope.row) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="规格型号" align="center" prop="specification" width="140" />
@@ -495,6 +499,7 @@ function createDefaultDetail() {
     materialId: undefined,
     materialNo: undefined,
     materialName: undefined,
+    materialMark: undefined,
     materialCategory: undefined,
     ownershipModeSnapshot: undefined,
     ownershipModeLabel: undefined,
@@ -618,14 +623,29 @@ function applyMaterialSnapshot(detail = {}, source = {}) {
   return {
     ...detail,
     materialCategory,
-    materialName: material?.materialName ?? source.materialName ?? source.material_name ?? detail.materialName,
+    boardPartCode: source.boardPartCode ?? source.board_part_code ?? detail.boardPartCode ?? material?.boardPartCode,
+    boardPartName: source.boardPartName ?? source.board_part_name ?? detail.boardPartName ?? material?.boardPartName,
+    moldId: source.moldId ?? source.mold_id ?? detail.moldId ?? material?.moldId,
+    moldNo: source.moldNo ?? source.mold_no ?? detail.moldNo ?? material?.moldNo,
+    partId: source.partId ?? source.part_id ?? detail.partId ?? material?.partId,
+    partName: source.partName ?? source.part_name ?? detail.partName ?? material?.partName,
+    materialName: source.materialName ?? source.material_name ?? detail.materialName ?? material?.boardPartName ?? material?.partName ?? material?.materialName,
+    materialMark: source.materialMark ?? source.material_mark ?? detail.materialMark ?? material?.materialName,
     ownershipModeSnapshot,
     ownershipModeLabel: source.ownershipModeLabel ?? source.ownership_mode_label ?? detail.ownershipModeLabel ?? labelOwnershipMode(ownershipModeSnapshot, materialCategory)
   };
 }
 
-function formatDetailTarget(detail = {}) {
-  return [detail.moldNo, detail.partName ?? detail.boardPartName].filter(Boolean).join(" / ") || "-";
+function formatDetailMaterialName(detail = {}) {
+  return detail.boardPartName || detail.partName || detail.materialName || detail.materialNo || "-";
+}
+
+function formatDetailMaterialNo(detail = {}) {
+  return detail.boardPartCode || detail.materialNo || "-";
+}
+
+function formatDetailMoldNo(detail = {}) {
+  return detail.moldNo || "-";
 }
 
 function getAssignmentStatusTagType(status) {
@@ -688,6 +708,13 @@ function normalizeMaterial(source = {}) {
     id: source.id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
+    materialMark: source.materialMark ?? source.material_mark ?? source.materialName ?? source.material_name,
+    boardPartCode: source.boardPartCode ?? source.board_part_code,
+    boardPartName: source.boardPartName ?? source.board_part_name,
+    moldId: source.moldId ?? source.mold_id,
+    moldNo: source.moldNo ?? source.mold_no,
+    partId: source.partId ?? source.part_id,
+    partName: source.partName ?? source.part_name,
     materialCategory,
     ownershipMode,
     ownershipModeLabel: labelOwnershipMode(ownershipMode, materialCategory),
@@ -779,6 +806,7 @@ function normalizeInboundDetail(source = {}) {
     materialId: source.materialId ?? source.material_id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
+    materialMark: source.materialMark ?? source.material_mark,
     materialCategory: source.materialCategory ?? source.material_category,
     ownershipModeSnapshot: source.ownershipModeSnapshot ?? source.ownership_mode_snapshot,
     ownershipModeLabel: source.ownershipModeLabel ?? source.ownership_mode_label,
@@ -842,6 +870,7 @@ function normalizePurchaseOrderDetail(source = {}, currentDetail = undefined) {
     materialId: source.materialId ?? source.material_id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
+    materialMark: source.materialMark ?? source.material_mark,
     specification: source.specification,
     unit: source.unit,
     moldId: source.moldId ?? source.mold_id ?? currentDetail?.moldId ?? currentDetail?.mold_id,
@@ -890,6 +919,7 @@ function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined)
     materialId: source.materialId ?? source.material_id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
+    materialMark: source.materialMark ?? source.material_mark,
     specification: source.specification,
     unit: source.unit,
     moldNo: source.moldNo ?? source.mold_no ?? currentDetail?.moldNo ?? currentDetail?.mold_no,
@@ -1496,6 +1526,13 @@ function handleMaterialChange(row, materialId) {
       materialId: undefined,
       materialNo: undefined,
       materialName: undefined,
+      materialMark: undefined,
+      boardPartCode: undefined,
+      boardPartName: undefined,
+      moldId: undefined,
+      moldNo: undefined,
+      partId: undefined,
+      partName: undefined,
       materialCategory: undefined,
       ownershipModeSnapshot: undefined,
       ownershipModeLabel: undefined,
@@ -1511,12 +1548,19 @@ function handleMaterialChange(row, materialId) {
     ...row,
     materialId: material.id,
     materialNo: material.materialNo,
-    materialName: material.materialName,
+    materialName: material.boardPartName || material.partName || material.materialName,
+    materialMark: material.materialMark || material.materialName,
+    boardPartCode: material.boardPartCode,
+    boardPartName: material.boardPartName,
     materialCategory: material.materialCategory,
     ownershipModeSnapshot: material.ownershipMode,
     ownershipModeLabel: material.ownershipModeLabel,
     specification: material.specification,
     unit: material.unit,
+    moldId: material.moldId,
+    moldNo: material.moldNo,
+    partId: material.partId,
+    partName: material.partName,
     unitPrice: toNumber(material.unitPrice, 2),
     totalPrice: toNumber((row.inboundQuantity || 0) * (material.unitPrice || 0), 2)
   }), material));
@@ -1813,6 +1857,7 @@ async function submitForm() {
       materialId: item.materialId,
       materialNo: item.materialNo,
       materialName: item.materialName,
+      materialMark: item.materialMark,
       materialCategory: item.materialCategory,
       ownershipModeSnapshot: item.ownershipModeSnapshot,
       scopeType: item.scopeType,
