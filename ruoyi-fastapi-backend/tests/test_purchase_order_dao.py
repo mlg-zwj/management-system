@@ -45,6 +45,12 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
             deliveryQuantity=3,
             arrivalConfirmedQuantity=1,
             inboundQuantity=0,
+            factoryDeliveryQuantity=3,
+            factoryArrivalQuantity=1,
+            factoryInboundQuantity=0,
+            outsourceDeliveryQuantity=2,
+            outsourceProcessorQuantity=1,
+            outsourceCompanyQuantity=1,
             pendingDeliveryQuantity=9,
             pendingArrivalQuantity=2,
             pendingInboundQuantity=1,
@@ -68,6 +74,12 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('delivery_quantity', created_payload)
         self.assertNotIn('arrival_confirmed_quantity', created_payload)
         self.assertNotIn('inbound_quantity', created_payload)
+        self.assertNotIn('factory_delivery_quantity', created_payload)
+        self.assertNotIn('factory_arrival_quantity', created_payload)
+        self.assertNotIn('factory_inbound_quantity', created_payload)
+        self.assertNotIn('outsource_delivery_quantity', created_payload)
+        self.assertNotIn('outsource_processor_quantity', created_payload)
+        self.assertNotIn('outsource_company_quantity', created_payload)
         self.assertNotIn('pending_delivery_quantity', created_payload)
         self.assertNotIn('pending_arrival_quantity', created_payload)
         self.assertNotIn('pending_inbound_quantity', created_payload)

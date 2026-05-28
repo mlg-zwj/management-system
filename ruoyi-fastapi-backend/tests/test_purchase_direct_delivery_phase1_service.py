@@ -28,7 +28,7 @@ common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=
 common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
-from module_admin.entity.vo.purchase_direct_delivery_vo import PurchaseDirectDeliveryModel
+from module_admin.entity.vo.purchase_direct_delivery_vo import PurchaseDirectDeliveryConfirmModel, PurchaseDirectDeliveryModel
 from module_admin.service.purchase_direct_delivery_service import PurchaseDirectDeliveryService
 
 
@@ -147,6 +147,30 @@ class PurchaseDirectDeliveryPhase1ServiceTestCase(unittest.IsolatedAsyncioTestCa
         self.assertIsNone(direct_delivery.supplier_delivery_time)
         db.commit.assert_awaited_once()
 
+    async def test_processor_confirm_requires_supplier_shipment(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        direct_delivery = SimpleNamespace(
+            id=77,
+            status=PurchaseDirectDeliveryService.SHIPPING,
+            supplier_delivery_time=None,
+            delivery_qty=2,
+        )
+
+        with patch(
+            'module_admin.service.purchase_direct_delivery_service.PurchaseDirectDeliveryDao.get_by_id',
+            AsyncMock(return_value=direct_delivery),
+        ):
+            with self.assertRaisesRegex(ValueError, 'Supplier shipment must be completed'):
+                await PurchaseDirectDeliveryService.processor_confirm_services(
+                    db,
+                    77,
+                    PurchaseDirectDeliveryConfirmModel(confirm_qty=1),
+                    operator_id=1,
+                    operator_name='tester',
+                )
+
+        db.commit.assert_not_awaited()
+
     async def test_fill_order_snapshot_matches_outsource_receive_site(self):
         direct_delivery = PurchaseDirectDeliveryModel(
             purchase_order_detail_id=11,
@@ -204,7 +228,6 @@ class PurchaseDirectDeliveryPhase1ServiceTestCase(unittest.IsolatedAsyncioTestCa
         self.assertEqual(direct_delivery.receive_site_id, 9)
         self.assertEqual(direct_delivery.receive_site_name, '江苏')
         self.assertEqual(direct_delivery.receive_site_type, 'outsource')
-
 
 if __name__ == '__main__':
     unittest.main()

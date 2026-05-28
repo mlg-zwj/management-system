@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -9,6 +9,7 @@ from module_admin.dao.part_dao import PartDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.service.purchase_reject_transfer_service import PurchaseRejectTransferService
 from module_admin.dao.purchase_supplier_arrival_confirm_dao import PurchaseSupplierArrivalConfirmDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
@@ -18,6 +19,7 @@ from module_admin.dao.purchase_supplier_delivery_dao import (
 )
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_supplier_delivery_do import (
@@ -37,6 +39,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryExceptionPageQueryModel,
     PurchaseSupplierDeliveryPageQueryModel,
     PurchaseSupplierDeliveryProcessModel,
+    SupplierDeliveryAvailableDestinationModel,
     SupplierDeliveryAvailableDetailModel,
     SupplierDeliveryAvailableDetailQueryModel,
     SupplierOrderConfirmModel,
@@ -57,6 +60,8 @@ class PurchaseSupplierDeliveryService:
     ARRIVAL_PARTIAL = 'partial_arrival_confirmed'
     ARRIVAL_CONFIRMED = 'arrival_confirmed'
     ARRIVAL_CANCELLED = 'cancelled'
+    COMPANY_WAREHOUSE = 'company_warehouse'
+    DIRECT_TO_OUTSOURCE = 'direct_to_outsource'
 
     @staticmethod
     def require_supplier_partner_id(partner_id: int | None) -> int:
@@ -90,6 +95,51 @@ class PurchaseSupplierDeliveryService:
     @staticmethod
     def _clean_text(value: str | None) -> str:
         return str(value or '').strip()
+
+    @classmethod
+    def _normalize_receive_mode(cls, value: str | None) -> str:
+        normalized = cls._clean_text(value)
+        return normalized or cls.COMPANY_WAREHOUSE
+
+    @classmethod
+    def _destination_key(
+        cls,
+        receive_mode: str | None,
+        receive_site_id: int | None,
+        receiver_partner_id: int | None = None,
+        receiver_partner_name: str | None = None,
+        receiver_address: str | None = None,
+    ) -> str:
+        normalized_mode = cls._normalize_receive_mode(receive_mode)
+        if receive_site_id:
+            return f'{normalized_mode}:{int(receive_site_id)}'
+        if normalized_mode == cls.DIRECT_TO_OUTSOURCE:
+            receiver_key = (
+                f'partner:{int(receiver_partner_id)}'
+                if receiver_partner_id
+                else cls._clean_text(receiver_partner_name) or cls._clean_text(receiver_address)
+            )
+            if receiver_key:
+                return f'{normalized_mode}:external:{receiver_key}'
+        return f'{normalized_mode}:0'
+
+    @classmethod
+    def _parse_destination_filter(cls, query: SupplierDeliveryAvailableDetailQueryModel) -> tuple[str | None, int | None]:
+        receive_mode = cls._clean_text(query.receive_mode) or None
+        receive_site_id = int(query.receive_site_id) if query.receive_site_id not in (None, '') else None
+        destination_key = cls._clean_text(query.destination_key)
+        if destination_key:
+            parts = destination_key.split(':', 1)
+            if parts[0]:
+                receive_mode = parts[0]
+            if len(parts) > 1 and parts[1]:
+                try:
+                    receive_site_id = int(parts[1])
+                except ValueError:
+                    receive_site_id = None
+        if receive_site_id == 0:
+            receive_site_id = None
+        return receive_mode, receive_site_id
 
     @staticmethod
     def _camel_name(value: str) -> str:
@@ -562,6 +612,7 @@ class PurchaseSupplierDeliveryService:
                 'order_quantity': round(float(row.get('order_quantity') or 0), 3),
                 'delivery_quantity': 0.0,
                 'return_quantity': 0.0,
+                'direct_occupied_quantity': 0.0,
                 'occupied_quantity': 0.0,
                 'remaining_quantity': round(float(row.get('order_quantity') or 0), 3),
             }
@@ -601,18 +652,180 @@ class PurchaseSupplierDeliveryService:
                     'order_quantity': 0.0,
                     'delivery_quantity': 0.0,
                     'return_quantity': 0.0,
+                    'direct_occupied_quantity': 0.0,
                     'occupied_quantity': 0.0,
                     'remaining_quantity': 0.0,
                 },
             )
             metrics['delivery_quantity'] = round(float(row.get('delivery_quantity') or 0), 3)
             metrics['return_quantity'] = round(float(row.get('return_quantity') or 0), 3)
-            metrics['occupied_quantity'] = round(float(row.get('occupied_quantity') or 0), 3)
+            metrics['occupied_quantity'] = round(
+                float(row.get('occupied_quantity') or 0) + float(metrics.get('direct_occupied_quantity') or 0),
+                3,
+            )
+            metrics['remaining_quantity'] = round(
+                max(float(metrics.get('order_quantity') or 0) - float(metrics.get('occupied_quantity') or 0), 0),
+                3,
+            )
+        direct_rows = (
+            await db.execute(
+                select(
+                    PurchaseDirectDelivery.purchase_order_detail_id.label('order_detail_id'),
+                    func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0).label('direct_occupied_quantity'),
+                )
+                .select_from(PurchaseDirectDelivery)
+                .where(
+                    PurchaseDirectDelivery.purchase_order_detail_id.in_(normalized_order_detail_ids),
+                    PurchaseDirectDelivery.status != cls.CANCELLED,
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                )
+                .group_by(PurchaseDirectDelivery.purchase_order_detail_id)
+            )
+        ).mappings().all()
+        for row in direct_rows:
+            order_detail_id = row.get('order_detail_id')
+            if order_detail_id is None:
+                continue
+            metrics = metric_map.setdefault(
+                int(order_detail_id),
+                {
+                    'order_quantity': 0.0,
+                    'delivery_quantity': 0.0,
+                    'return_quantity': 0.0,
+                    'direct_occupied_quantity': 0.0,
+                    'occupied_quantity': 0.0,
+                    'remaining_quantity': 0.0,
+                },
+            )
+            direct_occupied_quantity = round(float(row.get('direct_occupied_quantity') or 0), 3)
+            metrics['direct_occupied_quantity'] = direct_occupied_quantity
+            supplier_occupied_quantity = round(
+                float(metrics.get('delivery_quantity') or 0) - float(metrics.get('return_quantity') or 0),
+                3,
+            )
+            metrics['occupied_quantity'] = round(supplier_occupied_quantity + direct_occupied_quantity, 3)
             metrics['remaining_quantity'] = round(
                 max(float(metrics.get('order_quantity') or 0) - float(metrics.get('occupied_quantity') or 0), 0),
                 3,
             )
         return metric_map
+
+    @classmethod
+    async def _get_default_factory_destination(cls, db: AsyncSession) -> dict[str, str | int | None]:
+        site = await ReceiveSiteDao.get_by_site_code(db, 'FACTORY-DEFAULT')
+        if not site:
+            site_list = await ReceiveSiteDao.list_by_type_status(db, site_type='factory', status='active')
+            site = site_list[0] if site_list else None
+        site_id = int(site.id) if site and getattr(site, 'id', None) is not None else None
+        return {
+            'receive_mode': cls.COMPANY_WAREHOUSE,
+            'receive_site_id': site_id,
+            'receive_site_name': getattr(site, 'site_name', None) if site else '本厂收货',
+            'receive_site_type': getattr(site, 'site_type', None) if site else 'factory',
+            'receiver_partner_id': None,
+            'receiver_partner_name': getattr(site, 'site_name', None) if site else '本公司',
+            'receiver_address': getattr(site, 'address', None) if site else None,
+        }
+
+    @classmethod
+    async def _get_direct_supplier_delivery_qty_map(cls, db: AsyncSession, direct_delivery_ids: list[int]) -> dict[int, float]:
+        normalized_ids = sorted({int(item) for item in direct_delivery_ids if item is not None})
+        if not normalized_ids:
+            return {}
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseSupplierDeliveryDetail.source_direct_delivery_id.label('direct_delivery_id'),
+                    func.coalesce(
+                        func.sum(
+                            PurchaseSupplierDeliveryDetail.delivery_qty
+                            - func.coalesce(PurchaseSupplierDeliveryDetail.return_qty, 0)
+                        ),
+                        0,
+                    ).label('supplier_delivery_qty'),
+                )
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
+                .where(
+                    PurchaseSupplierDeliveryDetail.source_direct_delivery_id.in_(normalized_ids),
+                    PurchaseSupplierDelivery.status != cls.CANCELLED,
+                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
+                )
+                .group_by(PurchaseSupplierDeliveryDetail.source_direct_delivery_id)
+            )
+        ).mappings().all()
+        return {
+            int(row.get('direct_delivery_id')): round(float(row.get('supplier_delivery_qty') or 0), 3)
+            for row in rows
+            if row.get('direct_delivery_id') is not None
+        }
+
+    @classmethod
+    async def _get_available_direct_delivery_rows(
+        cls,
+        db: AsyncSession,
+        partner_id: int,
+        *,
+        receive_site_id: int | None = None,
+    ) -> list[PurchaseDirectDelivery]:
+        rows = (
+            await db.execute(
+                select(PurchaseDirectDelivery)
+                .where(
+                    PurchaseDirectDelivery.material_supplier_id == partner_id,
+                    PurchaseDirectDelivery.status != cls.CANCELLED,
+                    PurchaseDirectDelivery.supplier_delivery_time.is_(None),
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    PurchaseDirectDelivery.receive_site_id == receive_site_id if receive_site_id is not None else True,
+                )
+                .order_by(PurchaseDirectDelivery.id.desc())
+            )
+        ).scalars().all()
+        shipped_qty_map = await cls._get_direct_supplier_delivery_qty_map(db, [int(row.id) for row in rows])
+        return [
+            row
+            for row in rows
+            if round(float(row.delivery_qty or 0) - shipped_qty_map.get(int(row.id), 0.0), 3) > 0
+        ]
+
+    @classmethod
+    async def get_supplier_available_delivery_destination_services(
+        cls,
+        db: AsyncSession,
+        partner_id: int,
+        query: SupplierDeliveryAvailableDetailQueryModel,
+    ) -> list[dict]:
+        detail_rows = await cls.get_supplier_available_delivery_detail_services(db, partner_id, query)
+        grouped: dict[str, dict] = {}
+        for detail in detail_rows:
+            destination_key = cls._destination_key(
+                detail.get('receiveMode'),
+                detail.get('receiveSiteId'),
+                detail.get('receiverPartnerId'),
+                detail.get('receiverPartnerName'),
+                detail.get('receiverAddress'),
+            )
+            destination = grouped.setdefault(
+                destination_key,
+                SupplierDeliveryAvailableDestinationModel(
+                    destination_key=destination_key,
+                    receive_mode=detail.get('receiveMode'),
+                    receive_site_id=detail.get('receiveSiteId'),
+                    receive_site_name=detail.get('receiveSiteName'),
+                    receive_site_type=detail.get('receiveSiteType'),
+                    receiver_partner_id=detail.get('receiverPartnerId'),
+                    receiver_partner_name=detail.get('receiverPartnerName'),
+                    receiver_address=detail.get('receiverAddress'),
+                    available_detail_count=0,
+                    available_quantity=0,
+                ).model_dump(by_alias=True),
+            )
+            destination['availableDetailCount'] += 1
+            destination['availableQuantity'] = round(
+                float(destination.get('availableQuantity') or 0) + float(detail.get('remainingQuantity') or 0),
+                3,
+            )
+        return list(grouped.values())
 
     @classmethod
     async def get_supplier_available_delivery_detail_services(
@@ -625,6 +838,11 @@ class PurchaseSupplierDeliveryService:
 
         limit = cls._normalize_limit(query.limit, 500, 2000)
         keyword = cls._clean_text(query.q).lower()
+        requested_destination_key = cls._clean_text(query.destination_key)
+        receive_mode, receive_site_id = cls._parse_destination_filter(query)
+        include_factory = receive_mode in (None, cls.COMPANY_WAREHOUSE)
+        include_direct = receive_mode in (None, cls.DIRECT_TO_OUTSOURCE)
+        factory_destination = await cls._get_default_factory_destination(db)
         order_query = PurchaseOrderPageQueryModel(
             page_num=1,
             page_size=limit,
@@ -633,58 +851,143 @@ class PurchaseSupplierDeliveryService:
         )
         order_rows = await PurchaseOrderDao.get_purchase_order_list(db, order_query, is_page=False)
         available_detail_list: list[dict] = []
-        for order in order_rows:
-            order_id = order.get('id')
-            if order_id is None or int(order.get('status') or 0) not in (1, 2, 3):
-                continue
-            detail_list = await PurchaseOrderService.get_purchase_order_detail_list_services(db, int(order_id))
-            supply_metric_map = await cls._get_supply_metric_map_by_order_detail_ids(
-                db,
-                {
-                    int(detail.id)
-                    for detail in detail_list
-                    if getattr(detail, 'id', None) is not None
-                },
-            )
-            for detail in detail_list:
-                detail_id = int(detail.id) if getattr(detail, 'id', None) is not None else 0
-                supply_metrics = supply_metric_map.get(detail_id, {})
-                remaining_quantity = round(float(supply_metrics.get('remaining_quantity') or 0), 3)
+        if include_factory and (receive_site_id is None or receive_site_id == factory_destination.get('receive_site_id')):
+            for order in order_rows:
+                order_id = order.get('id')
+                if order_id is None or int(order.get('status') or 0) not in (1, 2, 3):
+                    continue
+                order_receive_mode = order.get('receive_mode', order.get('receiveMode'))
+                if cls._normalize_receive_mode(order_receive_mode) == cls.DIRECT_TO_OUTSOURCE:
+                    continue
+                detail_list = await PurchaseOrderService.get_purchase_order_detail_list_services(db, int(order_id))
+                supply_metric_map = await cls._get_supply_metric_map_by_order_detail_ids(
+                    db,
+                    {
+                        int(detail.id)
+                        for detail in detail_list
+                        if getattr(detail, 'id', None) is not None
+                    },
+                )
+                for detail in detail_list:
+                    detail_id = int(detail.id) if getattr(detail, 'id', None) is not None else 0
+                    supply_metrics = supply_metric_map.get(detail_id, {})
+                    remaining_quantity = round(float(supply_metrics.get('remaining_quantity') or 0), 3)
+                    if remaining_quantity <= 0:
+                        continue
+                    delivered_quantity = round(float(supply_metrics.get('delivery_quantity') or 0), 3)
+                    returned_quantity = round(float(supply_metrics.get('return_quantity') or 0), 3)
+                    searchable_values = (
+                        order.get('order_no'),
+                        detail.material_no,
+                        detail.material_name,
+                        detail.specification,
+                        detail.mold_no,
+                        detail.part_no,
+                    )
+                    if keyword and not any(keyword in str(value or '').lower() for value in searchable_values):
+                        continue
+                    candidate_destination_key = cls._destination_key(
+                        cls.COMPANY_WAREHOUSE,
+                        factory_destination.get('receive_site_id'),
+                        factory_destination.get('receiver_partner_id'),
+                        factory_destination.get('receiver_partner_name'),
+                        factory_destination.get('receiver_address'),
+                    )
+                    if requested_destination_key and candidate_destination_key != requested_destination_key:
+                        continue
+                    available_detail_list.append(
+                        SupplierDeliveryAvailableDetailModel(
+                            order_id=int(order_id),
+                            order_no=order.get('order_no'),
+                            order_detail_id=int(detail.id),
+                            source_direct_delivery_id=None,
+                            receive_mode=cls.COMPANY_WAREHOUSE,
+                            receive_site_id=factory_destination.get('receive_site_id'),
+                            receive_site_name=factory_destination.get('receive_site_name'),
+                            receive_site_type=factory_destination.get('receive_site_type'),
+                            receiver_partner_id=factory_destination.get('receiver_partner_id'),
+                            receiver_partner_name=factory_destination.get('receiver_partner_name'),
+                            receiver_address=factory_destination.get('receiver_address'),
+                            material_id=detail.material_id,
+                            material_no=detail.material_no,
+                            material_name=detail.material_name,
+                            specification=detail.specification,
+                            unit=detail.unit,
+                            mold_id=detail.mold_id,
+                            mold_no=detail.mold_no,
+                            part_id=detail.part_id,
+                            part_no=detail.part_no,
+                            part_name=detail.part_name,
+                            quantity=round(float(detail.quantity or 0), 3),
+                            delivered_quantity=delivered_quantity,
+                            returned_quantity=returned_quantity,
+                            remaining_quantity=remaining_quantity,
+                            latest_expected_date=detail.latest_expected_date,
+                            expected_date=order.get('expected_date'),
+                        ).model_dump(by_alias=True)
+                    )
+                    if len(available_detail_list) >= limit:
+                        return available_detail_list
+
+        if include_direct and len(available_detail_list) < limit:
+            direct_rows = await cls._get_available_direct_delivery_rows(db, partner_id, receive_site_id=receive_site_id)
+            shipped_qty_map = await cls._get_direct_supplier_delivery_qty_map(db, [int(row.id) for row in direct_rows])
+            for row in direct_rows:
+                remaining_quantity = round(float(row.delivery_qty or 0) - shipped_qty_map.get(int(row.id), 0.0), 3)
                 if remaining_quantity <= 0:
                     continue
-                delivered_quantity = round(float(supply_metrics.get('delivery_quantity') or 0), 3)
-                returned_quantity = round(float(supply_metrics.get('return_quantity') or 0), 3)
                 searchable_values = (
-                    order.get('order_no'),
-                    detail.material_no,
-                    detail.material_name,
-                    detail.specification,
-                    detail.mold_no,
-                    detail.part_no,
+                    row.delivery_no,
+                    row.purchase_order_no,
+                    row.material_no,
+                    row.material_name,
+                    row.specification,
+                    row.mold_no,
+                    row.part_name,
+                    row.outsource_processor_name,
+                    row.external_receiver_name,
+                    row.external_receiver_address,
                 )
                 if keyword and not any(keyword in str(value or '').lower() for value in searchable_values):
                     continue
+                candidate_destination_key = cls._destination_key(
+                    cls.DIRECT_TO_OUTSOURCE,
+                    row.receive_site_id,
+                    row.outsource_processor_id,
+                    row.external_receiver_name or row.outsource_processor_name,
+                    row.external_receiver_address,
+                )
+                if requested_destination_key and candidate_destination_key != requested_destination_key:
+                    continue
                 available_detail_list.append(
                     SupplierDeliveryAvailableDetailModel(
-                        order_id=int(order_id),
-                        order_no=order.get('order_no'),
-                        order_detail_id=int(detail.id),
-                        material_id=detail.material_id,
-                        material_no=detail.material_no,
-                        material_name=detail.material_name,
-                        specification=detail.specification,
-                        unit=detail.unit,
-                        mold_id=detail.mold_id,
-                        mold_no=detail.mold_no,
-                        part_id=detail.part_id,
-                        part_no=detail.part_no,
-                        part_name=detail.part_name,
-                        quantity=round(float(detail.quantity or 0), 3),
-                        delivered_quantity=delivered_quantity,
-                        returned_quantity=returned_quantity,
+                        order_id=int(row.purchase_order_id),
+                        order_no=row.purchase_order_no,
+                        order_detail_id=int(row.purchase_order_detail_id),
+                        source_direct_delivery_id=int(row.id),
+                        receive_mode=cls.DIRECT_TO_OUTSOURCE,
+                        receive_site_id=row.receive_site_id,
+                        receive_site_name=row.receive_site_name,
+                        receive_site_type=row.receive_site_type or 'outsource',
+                        receiver_partner_id=row.outsource_processor_id,
+                        receiver_partner_name=row.external_receiver_name or row.outsource_processor_name,
+                        receiver_address=row.external_receiver_address,
+                        material_id=row.material_id,
+                        material_no=row.material_no,
+                        material_name=row.material_name,
+                        specification=row.specification,
+                        unit=row.unit,
+                        mold_id=row.mold_id,
+                        mold_no=row.mold_no,
+                        part_id=row.part_id,
+                        part_no=None,
+                        part_name=row.part_name,
+                        quantity=round(float(row.delivery_qty or 0), 3),
+                        delivered_quantity=shipped_qty_map.get(int(row.id), 0.0),
+                        returned_quantity=0,
                         remaining_quantity=remaining_quantity,
-                        latest_expected_date=detail.latest_expected_date,
-                        expected_date=order.get('expected_date'),
+                        latest_expected_date=None,
+                        expected_date=None,
                     ).model_dump(by_alias=True)
                 )
                 if len(available_detail_list) >= limit:
@@ -820,6 +1123,79 @@ class PurchaseSupplierDeliveryService:
         )
 
     @classmethod
+    async def _get_direct_delivery_by_id(cls, db: AsyncSession, direct_delivery_id: int) -> PurchaseDirectDelivery | None:
+        return (
+            await db.execute(
+                select(PurchaseDirectDelivery).where(
+                    PurchaseDirectDelivery.id == direct_delivery_id,
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    PurchaseDirectDelivery.status != cls.CANCELLED,
+                )
+            )
+        ).scalars().first()
+
+    @classmethod
+    async def _validate_direct_delivery_detail(
+        cls,
+        db: AsyncSession,
+        delivery: PurchaseSupplierDeliveryModel,
+        detail: PurchaseSupplierDeliveryDetailModel,
+        partner_id: int,
+        direct_delivery_cache: dict[int, PurchaseDirectDelivery],
+    ) -> PurchaseDirectDelivery:
+        source_direct_delivery_id = int(detail.source_direct_delivery_id or 0)
+        if source_direct_delivery_id <= 0:
+            raise ValueError('委外直发明细必须绑定来源直送单')
+        direct_delivery = direct_delivery_cache.get(source_direct_delivery_id)
+        if direct_delivery is None:
+            direct_delivery = await cls._get_direct_delivery_by_id(db, source_direct_delivery_id)
+            if direct_delivery is None:
+                raise ValueError('来源委外直送单不存在、已删除或已取消')
+            direct_delivery_cache[source_direct_delivery_id] = direct_delivery
+        if int(direct_delivery.material_supplier_id or 0) != int(partner_id):
+            raise ValueError('来源委外直送单供应商与当前账号不一致')
+        if int(direct_delivery.purchase_order_detail_id or 0) != int(detail.purchase_order_detail_id or 0):
+            raise ValueError('发货明细与来源委外直送单的采购明细不一致')
+        if delivery.receive_site_id is not None and direct_delivery.receive_site_id is not None:
+            if int(delivery.receive_site_id) != int(direct_delivery.receive_site_id):
+                raise ValueError('委外直发明细收货点与发货单收货点不一致')
+
+        shipped_qty_map = await cls._get_direct_supplier_delivery_qty_map(db, [source_direct_delivery_id])
+        available_qty = round(float(direct_delivery.delivery_qty or 0) - shipped_qty_map.get(source_direct_delivery_id, 0.0), 3)
+        delivery_qty = round(float(detail.delivery_qty or 0), 3)
+        if delivery_qty <= 0:
+            raise ValueError('发货数量必须大于0')
+        if delivery_qty > available_qty:
+            material_name = direct_delivery.material_name or direct_delivery.material_no or source_direct_delivery_id
+            raise ValueError(f'物料[{material_name}]本次委外发货数量不能超过剩余可发数量 {available_qty:g}')
+
+        if delivery.receive_site_id is None and direct_delivery.receive_site_id is not None:
+            delivery.receive_site_id = int(direct_delivery.receive_site_id)
+        delivery.receive_site_name = delivery.receive_site_name or direct_delivery.receive_site_name
+        delivery.receive_site_type = delivery.receive_site_type or direct_delivery.receive_site_type or 'outsource'
+        delivery.receiver_partner_id = delivery.receiver_partner_id or direct_delivery.outsource_processor_id
+        delivery.receiver_partner_name = (
+            delivery.receiver_partner_name
+            or direct_delivery.external_receiver_name
+            or direct_delivery.outsource_processor_name
+        )
+        delivery.receiver_address = delivery.receiver_address or direct_delivery.external_receiver_address
+
+        detail.receive_mode = cls.DIRECT_TO_OUTSOURCE
+        detail.receive_site_id = delivery.receive_site_id
+        detail.purchase_order_id = int(direct_delivery.purchase_order_id)
+        detail.purchase_order_no = direct_delivery.purchase_order_no
+        detail.material_id = direct_delivery.material_id
+        detail.material_no = direct_delivery.material_no
+        detail.material_name = direct_delivery.material_name
+        detail.specification = direct_delivery.specification
+        detail.unit = direct_delivery.unit
+        detail.mold_no = direct_delivery.mold_no
+        detail.part_no = None
+        detail.received_qty = 0
+        return direct_delivery
+
+    @classmethod
     async def _fill_delivery_detail_snapshot(
         cls,
         db: AsyncSession,
@@ -839,12 +1215,28 @@ class PurchaseSupplierDeliveryService:
         if delivery_qty <= 0:
             raise ValueError('发货数量必须大于0')
         delivered_qty = await cls._get_delivered_quantity(db, int(order_detail.id))
+        direct_occupied_qty = float(
+            await db.scalar(
+                select(func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0))
+                .select_from(PurchaseDirectDelivery)
+                .where(
+                    PurchaseDirectDelivery.purchase_order_detail_id == int(order_detail.id),
+                    PurchaseDirectDelivery.status != cls.CANCELLED,
+                    func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                )
+            )
+            or 0
+        )
         order_qty = float(order_detail.quantity or 0)
-        available_qty = max(order_qty - delivered_qty, 0)
+        available_qty = max(order_qty - delivered_qty - direct_occupied_qty, 0)
         if delivery_qty > available_qty:
             material_name = order_detail.material_name or order_detail.material_no or order_detail.id
             raise ValueError(f'物料[{material_name}]本次发货数量不能超过剩余可发数量 {available_qty:g}')
 
+        if detail.source_direct_delivery_id is not None:
+            raise ValueError('本厂收货明细不能绑定委外直送来源')
+        detail.receive_mode = cls.COMPANY_WAREHOUSE
+        detail.receive_site_id = delivery.receive_site_id
         detail.purchase_order_id = int(order_detail.order_id)
         detail.purchase_order_no = purchase_order.get('order_no') or order_detail.order_no
         detail.material_id = order_detail.material_id
@@ -871,7 +1263,23 @@ class PurchaseSupplierDeliveryService:
         if not detail_list:
             raise ValueError('发货单至少需要一条明细')
 
-        seen_order_detail_ids: set[int] = set()
+        if not cls._clean_text(delivery.receive_mode):
+            raise ValueError('新增发货单必须选择收货方式和送货去向')
+        delivery.receive_mode = cls._normalize_receive_mode(delivery.receive_mode)
+        if delivery.receive_mode not in {cls.COMPANY_WAREHOUSE, cls.DIRECT_TO_OUTSOURCE}:
+            raise ValueError('收货方式仅支持本厂收货或委外直发')
+        if delivery.receive_mode == cls.COMPANY_WAREHOUSE:
+            factory_destination = await cls._get_default_factory_destination(db)
+            delivery.receive_site_id = delivery.receive_site_id or factory_destination.get('receive_site_id')
+            delivery.receive_site_name = delivery.receive_site_name or factory_destination.get('receive_site_name')
+            delivery.receive_site_type = delivery.receive_site_type or factory_destination.get('receive_site_type')
+            delivery.receiver_partner_id = delivery.receiver_partner_id or factory_destination.get('receiver_partner_id')
+            delivery.receiver_partner_name = delivery.receiver_partner_name or factory_destination.get('receiver_partner_name')
+            delivery.receiver_address = delivery.receiver_address or factory_destination.get('receiver_address')
+
+        seen_detail_keys: set[tuple[int, int | None]] = set()
+        source_direct_delivery_ids: set[int] = set()
+        direct_delivery_cache: dict[int, PurchaseDirectDelivery] = {}
         order_cache: dict[int, dict] = {}
         order_ids_in_delivery: list[int] = []
         order_nos_in_delivery: list[str | None] = []
@@ -889,9 +1297,18 @@ class PurchaseSupplierDeliveryService:
             order_detail_id = int(detail.purchase_order_detail_id or 0)
             if order_detail_id <= 0:
                 raise ValueError('发货明细必须选择采购订单明细')
-            if order_detail_id in seen_order_detail_ids:
+            detail_receive_mode = cls._normalize_receive_mode(detail.receive_mode or delivery.receive_mode)
+            if detail_receive_mode != delivery.receive_mode:
+                raise ValueError('发货明细收货方式必须与发货单一致')
+            source_direct_delivery_id = int(detail.source_direct_delivery_id or 0) or None
+            if delivery.receive_mode == cls.COMPANY_WAREHOUSE and source_direct_delivery_id is not None:
+                raise ValueError('本厂收货明细不能绑定委外直送来源')
+            if delivery.receive_mode == cls.DIRECT_TO_OUTSOURCE and source_direct_delivery_id is None:
+                raise ValueError('委外直发明细必须绑定来源直送单')
+            detail_key = (order_detail_id, source_direct_delivery_id if delivery.receive_mode == cls.DIRECT_TO_OUTSOURCE else None)
+            if detail_key in seen_detail_keys:
                 raise ValueError('同一采购订单明细不能在同一张发货单内重复发货')
-            seen_order_detail_ids.add(order_detail_id)
+            seen_detail_keys.add(detail_key)
 
             order_detail = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(db, order_detail_id)
             if not order_detail or order_detail.order_id is None:
@@ -907,10 +1324,28 @@ class PurchaseSupplierDeliveryService:
                 if int(purchase_order.get('supplier_confirm_status') or 0) != 1:
                     raise ValueError('供应商未确认接单，不能发货')
                 order_cache[order_id] = purchase_order
-            await cls._fill_delivery_detail_snapshot(db, delivery, detail, purchase_order)
+            if delivery.receive_mode == cls.DIRECT_TO_OUTSOURCE:
+                direct_delivery = await cls._validate_direct_delivery_detail(
+                    db,
+                    delivery,
+                    detail,
+                    partner_id,
+                    direct_delivery_cache,
+                )
+                source_direct_delivery_ids.add(int(direct_delivery.id))
+            else:
+                purchase_order_receive_mode = purchase_order.get('receive_mode', purchase_order.get('receiveMode'))
+                if cls._normalize_receive_mode(purchase_order_receive_mode) == cls.DIRECT_TO_OUTSOURCE:
+                    raise ValueError('采购订单为委外直送，不能按本厂收货发货')
+                await cls._fill_delivery_detail_snapshot(db, delivery, detail, purchase_order)
             total_qty += float(detail.delivery_qty or 0)
             order_ids_in_delivery.append(order_id)
             order_nos_in_delivery.append(purchase_order.get('order_no'))
+
+        if delivery.receive_mode == cls.DIRECT_TO_OUTSOURCE:
+            if not delivery.receive_site_name and not delivery.receiver_partner_name and not delivery.receiver_address:
+                raise ValueError('委外直发必须有收货点或收货方快照')
+            delivery.source_direct_delivery_id = next(iter(source_direct_delivery_ids)) if len(source_direct_delivery_ids) == 1 else None
 
         primary_order_id = order_ids_in_delivery[0] if order_ids_in_delivery else None
         primary_order = order_cache.get(primary_order_id) if primary_order_id is not None else None
@@ -925,6 +1360,17 @@ class PurchaseSupplierDeliveryService:
             detail.delivery_id = int(db_delivery.id)
             detail.delivery_no = db_delivery.delivery_no
             await PurchaseSupplierDeliveryDetailDao.add(db, detail)
+        if source_direct_delivery_ids:
+            await db.execute(
+                update(PurchaseDirectDelivery)
+                .where(PurchaseDirectDelivery.id.in_(sorted(source_direct_delivery_ids)))
+                .values(
+                    supplier_delivery_time=delivery.delivery_time,
+                    logistics_no=delivery.logistics_no,
+                    updated_at=datetime.now(),
+                    updated_by=user_id,
+                )
+            )
         await db.commit()
         return db_delivery
 

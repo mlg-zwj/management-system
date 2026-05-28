@@ -38,6 +38,9 @@ class _ScalarResult:
     def scalars(self):
         return self
 
+    def mappings(self):
+        return self
+
     def all(self):
         return self._rows
 
@@ -45,8 +48,11 @@ class _ScalarResult:
 class _FakeDb:
     def __init__(self, result_sets):
         self._result_sets = list(result_sets)
+        self.statements = []
 
     async def execute(self, *_args, **_kwargs):
+        if _args:
+            self.statements.append(_args[0])
         return _ScalarResult(self._result_sets.pop(0))
 
 
@@ -54,6 +60,7 @@ class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioT
     async def test_available_plan_list_includes_unsent_direct_delivery_destination(self):
         db = _FakeDb(
             [
+                [],
                 [],
                 [
                     SimpleNamespace(
@@ -71,7 +78,6 @@ class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioT
                         external_receiver_address='山东省青岛市即墨区某地址',
                     )
                 ],
-                [],
             ]
         )
 
@@ -95,8 +101,74 @@ class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioT
         self.assertEqual(rows[0]['id'], -18)
         self.assertEqual(rows[0]['planNo'], 'EO-1779861128-0052')
         self.assertEqual(rows[0]['receiveMode'], PurchaseDeliveryPlanService.DIRECT_TO_OUTSOURCE)
+        direct_query_sql = str(db.statements[2])
+        self.assertIn('purchase_order', direct_query_sql)
+        self.assertIn('receive_mode', direct_query_sql)
         self.assertEqual(rows[0]['receiverPartnerName'], '青岛某委外商')
         self.assertEqual(rows[0]['addressSnapshot'], '山东省青岛市即墨区某地址')
+
+
+    async def test_available_plan_list_includes_company_warehouse_destination(self):
+        db = _FakeDb(
+            [
+                [],
+                [
+                    {
+                        'order_id': 20,
+                        'order_no': 'PO202605280001',
+                        'receive_party_name': '本公司',
+                        'contact_person': '张三',
+                        'contact_phone': '15888888888',
+                        'order_detail_id': 30,
+                        'material_id': 6,
+                        'material_no': 'DIE-01',
+                        'material_name': '下模板',
+                        'specification': '706.526L*705.79W',
+                        'unit': '件',
+                        'mold_id': 5,
+                        'mold_no': 'M250238-P4',
+                        'part_id': None,
+                        'part_name': None,
+                        'quantity': 3,
+                    }
+                ],
+                [{'order_detail_id': 30, 'delivered_quantity': 1}],
+                [],
+            ]
+        )
+        factory_site = SimpleNamespace(
+            id=2,
+            site_code='FACTORY-DEFAULT',
+            site_name='青岛',
+            site_type='factory',
+            address='青岛城阳区政府',
+            contact_name='李四',
+            contact_phone='16666666666',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_delivery_plan_service.func.coalesce',
+                side_effect=lambda value, _default: value,
+            ),
+            patch(
+                'module_admin.service.purchase_delivery_plan_service.ReceiveSiteDao.list_by_type_status',
+                AsyncMock(return_value=[factory_site]),
+            ),
+        ):
+            rows = await PurchaseDeliveryPlanService.get_supplier_available_plan_list_services(
+                db,
+                partner_id=501,
+                query=SimpleNamespace(),
+            )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['planNo'], 'AUTO-COMPANY-30')
+        self.assertEqual(rows[0]['receiveMode'], PurchaseDeliveryPlanService.COMPANY_WAREHOUSE)
+        self.assertEqual(rows[0]['receiveSiteName'], '青岛')
+        self.assertEqual(rows[0]['receiverPartnerName'], '本公司')
+        self.assertEqual(rows[0]['addressSnapshot'], '青岛城阳区政府')
+        self.assertEqual(rows[0]['plannedQuantity'], 2.0)
 
 
 if __name__ == '__main__':

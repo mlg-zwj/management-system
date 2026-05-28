@@ -135,8 +135,13 @@ class MaterialInboundService:
         ownership_mode: str | None,
         inbound_quantity: Decimal,
         allocated_quantity: Decimal,
+        *,
+        material_category: str | None = None,
     ) -> tuple[Decimal, Decimal, str]:
-        normalized_mode = MaterialService.normalize_ownership_mode(ownership_mode)
+        normalized_mode = MaterialService.normalize_ownership_mode(
+            ownership_mode,
+            material_category=material_category,
+        )
         if inbound_quantity <= 0:
             return Decimal('0'), Decimal('0'), cls.ASSIGNMENT_STATUS_PENDING
         if normalized_mode == MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN:
@@ -512,7 +517,9 @@ class MaterialInboundService:
             other_inbound_quantity = float(total_quantity_result.scalar() or 0)
             direct_occupied_quantity = float(
                 await db.scalar(
-                    select(func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0)).where(
+                    select(func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0))
+                    .select_from(PurchaseDirectDelivery)
+                    .where(
                         PurchaseDirectDelivery.purchase_order_detail_id == order_detail_id,
                         PurchaseDirectDelivery.status != 'cancelled',
                         func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
@@ -555,6 +562,9 @@ class MaterialInboundService:
                     text(
                         """
                         SELECT
+                            psd.receive_mode AS delivery_receive_mode,
+                            psdd.receive_mode AS detail_receive_mode,
+                            psdd.source_direct_delivery_id,
                             psdd.delivery_qty,
                             psdd.arrival_confirmed_qty,
                             psdd.return_qty,
@@ -583,6 +593,9 @@ class MaterialInboundService:
                           AND COALESCE(psd.status, '') != 'cancelled'
                         GROUP BY
                             psdd.id,
+                            psd.receive_mode,
+                            psdd.receive_mode,
+                            psdd.source_direct_delivery_id,
                             psdd.delivery_qty,
                             psdd.arrival_confirmed_qty,
                             psdd.return_qty,
@@ -595,6 +608,10 @@ class MaterialInboundService:
             ).mappings().first()
             if not row:
                 raise ValueError(f'供应商发货明细不存在或不可入库: {delivery_detail_id}')
+
+            receive_mode = str(row.get('detail_receive_mode') or row.get('delivery_receive_mode') or 'company_warehouse').strip()
+            if receive_mode != 'company_warehouse' or row.get('source_direct_delivery_id') is not None:
+                raise ValueError(f'委外直发送货明细不能生成本厂入库 {delivery_detail_id}')
 
             delivery_quantity = float(row.get('delivery_qty') or 0)
             arrival_confirmed_quantity = float(row.get('arrival_confirmed_qty') or delivery_quantity or 0)
@@ -748,6 +765,7 @@ class MaterialInboundService:
             getattr(material, 'ownership_mode', None),
             opening_balance_quantity,
             Decimal('0'),
+            material_category=getattr(material, 'material_category', None),
         )
 
         if existing_opening_batch is not None:
@@ -850,6 +868,7 @@ class MaterialInboundService:
                     detail.ownership_mode_snapshot,
                     batch_quantity,
                     Decimal('0'),
+                    material_category=detail.material_category,
                 )
                 batch_model = MaterialBatchModel(
                     batch_no=detail.batch_no,
@@ -989,6 +1008,7 @@ class MaterialInboundService:
                 getattr(detail, 'ownership_mode_snapshot', None),
                 inbound_quantity,
                 allocation_quantity_map.get(detail_id, Decimal('0')),
+                material_category=getattr(detail, 'material_category', None),
             )
             await MaterialInboundDetailDao.edit_material_inbound_detail_dao(
                 db,

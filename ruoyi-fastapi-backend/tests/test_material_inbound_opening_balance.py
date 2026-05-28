@@ -266,6 +266,42 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(fake_db.added), 1)
 
+    async def test_sync_material_batch_and_stock_forces_steel_stale_snapshot_to_auto_assign(self):
+        fake_db = _FakeDb([])
+        material_inbound = MaterialInboundModel(
+            id=1,
+            inbound_no="IN202604290002",
+            warehouse="鐗╂枡搴?",
+            partner_id=10,
+            partner_name="娴嬭瘯渚涘簲鍟?",
+            detail_list=[
+                MaterialInboundDetailModel(
+                    id=101,
+                    material_id=1001,
+                    material_no="GL000001",
+                    material_name="娴嬭瘯閽㈡枡",
+                    material_category="steel_plate",
+                    ownership_mode_snapshot="allocate_after_inbound",
+                    unit="PCS",
+                    inbound_quantity=5,
+                    unit_price=10,
+                )
+            ],
+        )
+
+        with (
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._ensure_opening_balance_batch", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._delete_material_batches_for_inbound", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._refresh_material_stock", AsyncMock()),
+        ):
+            await MaterialInboundService._sync_material_batch_and_stock(fake_db, material_inbound)
+
+        self.assertEqual(len(fake_db.added), 1)
+        batch = fake_db.added[0]
+        self.assertEqual(batch.assigned_quantity, Decimal("5"))
+        self.assertEqual(batch.unassigned_quantity, Decimal("0"))
+        self.assertEqual(batch.assignment_status, MaterialInboundService.ASSIGNMENT_STATUS_AUTO)
+
     async def test_sync_inbound_detail_assignment_states_does_not_depend_on_runtime_schema_patch(self):
         detail = types.SimpleNamespace(
             id=101,

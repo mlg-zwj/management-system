@@ -169,6 +169,26 @@ async def get_supplier_delivery_list(
 
 
 @supplier_portal_controller.get(
+    '/delivery/available-destinations',
+    summary='Supplier available delivery destinations',
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:add')],
+)
+async def get_supplier_delivery_available_destinations(
+    request: Request,
+    query: Annotated[SupplierDeliveryAvailableDetailQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    rows = await PurchaseSupplierDeliveryService.get_supplier_available_delivery_destination_services(
+        query_db,
+        _current_partner_id(current_user),
+        query,
+    )
+    logger.info('Get supplier available delivery destinations successfully')
+    return ResponseUtil.success(rows=rows)
+
+
+@supplier_portal_controller.get(
     '/delivery/available-details',
     summary='Supplier available delivery details',
     dependencies=[UserInterfaceAuthDependency('supplier:delivery:add')],
