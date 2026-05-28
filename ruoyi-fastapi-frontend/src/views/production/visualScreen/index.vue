@@ -24,8 +24,8 @@
                   {{ item.label }}
                 </button>
               </div>
-              <button class="ghost-btn" type="button">查看阶段方案</button>
-              <button class="ghost-btn" type="button">导出当前快照</button>
+              <button class="ghost-btn" type="button" @click="showPhasePlanComingSoon">查看阶段方案</button>
+              <button class="ghost-btn" type="button" @click="exportCurrentSnapshot">导出当前快照</button>
             </div>
           </div>
           <div class="hero-overview">
@@ -186,12 +186,17 @@
 </template>
 
 <script setup name="ProductionVisualScreen">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getVisualScreenOverview, getVisualScreenRiskList } from '@/api/production/visualScreen'
+import useAppStore from '@/store/modules/app'
 
 const router = useRouter()
+const appStore = useAppStore()
 const ECHARTS_CDN = 'https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js'
+const LAYOUT_TRANSITION_MS = 280
+const SNAPSHOT_PIXEL_RATIO_LIMIT = 2
 const heroTerms = ['工单总览', '执行态势', '报工进度', '完工跟进', '质检处理', '整修闭环', '延期预警', '风险工单']
 const periodOptions = [
   { label: '今日', value: 'today' },
@@ -277,6 +282,8 @@ let clockTimer = 0
 let streamTickerTimer = 0
 let streamTickerResetTimer = 0
 let themeObserver = null
+let chartResizeObserver = null
+let chartResizeTimers = []
 const chartInstances = []
 const chartRegistry = {}
 
@@ -290,11 +297,13 @@ onMounted(async () => {
   applyShowSectionData(latestOverview, latestRisk, { animation: false })
   bindRiskMatrixTools()
   startThemeWatcher()
+  startChartResizeObserver()
   window.addEventListener('resize', handleResize)
 })
 
 onActivated(() => {
   setProductionVisualScreenPageClass(true)
+  scheduleChartResizeAfterLayoutChange()
   nextTick(refreshVisualThemeCharts)
 })
 
@@ -310,6 +319,8 @@ onBeforeUnmount(() => {
   }
   stopStreamTicker()
   stopThemeWatcher()
+  stopChartResizeObserver()
+  clearChartResizeTimers()
   window.removeEventListener('resize', handleResize)
   chartInstances.splice(0).forEach((chart) => chart.dispose())
 })
@@ -387,8 +398,73 @@ function goDriveMode() {
   router.push('/production/drive/index')
 }
 
+function showPhasePlanComingSoon() {
+  ElMessage.info('阶段方案功能暂未开发')
+}
+
+async function exportCurrentSnapshot() {
+  const target = document.getElementById('screen')
+  if (!target) {
+    ElMessage.warning('未找到可导出的看板区域')
+    return
+  }
+
+  try {
+    ElMessage.info('正在生成当前看板快照...')
+    await nextTick()
+    resizeVisualCharts()
+    await document.fonts?.ready
+    const blob = await renderElementToPngBlob(target)
+    downloadBlob(blob, `工单运营看板快照-${formatSnapshotTimestamp(new Date())}.png`)
+    ElMessage.success('当前看板快照已导出')
+  } catch (error) {
+    console.error('导出当前看板快照失败', error)
+    ElMessage.error(error?.message || '导出当前看板快照失败')
+  }
+}
+
 function handleResize() {
+  resizeVisualCharts()
+}
+
+function resizeVisualCharts() {
   chartInstances.forEach((chart) => chart.resize())
+}
+
+function queueChartResize(delay = 0) {
+  const timer = window.setTimeout(() => {
+    chartResizeTimers = chartResizeTimers.filter((item) => item !== timer)
+    window.requestAnimationFrame(resizeVisualCharts)
+  }, delay)
+  chartResizeTimers.push(timer)
+}
+
+function clearChartResizeTimers() {
+  chartResizeTimers.forEach((timer) => window.clearTimeout(timer))
+  chartResizeTimers = []
+}
+
+function scheduleChartResizeAfterLayoutChange() {
+  queueChartResize(0)
+  queueChartResize(Math.round(LAYOUT_TRANSITION_MS / 2))
+  queueChartResize(LAYOUT_TRANSITION_MS + 40)
+}
+
+function startChartResizeObserver() {
+  stopChartResizeObserver()
+  if (!window.ResizeObserver) return
+  const target = document.querySelector('.visual-screen-page')
+  if (!target) return
+  chartResizeObserver = new ResizeObserver(() => {
+    window.requestAnimationFrame(resizeVisualCharts)
+  })
+  chartResizeObserver.observe(target)
+}
+
+function stopChartResizeObserver() {
+  if (!chartResizeObserver) return
+  chartResizeObserver.disconnect()
+  chartResizeObserver = null
 }
 
 function startThemeWatcher() {
@@ -407,6 +483,135 @@ function refreshVisualThemeCharts() {
   window.requestAnimationFrame(() => {
     Object.keys(chartRegistry).forEach(refreshChartById)
   })
+}
+
+watch(
+  () => [appStore.sidebar.opened, appStore.sidebar.hide],
+  scheduleChartResizeAfterLayoutChange
+)
+
+function renderElementToPngBlob(target) {
+  const rect = target.getBoundingClientRect()
+  const width = Math.ceil(Math.max(target.scrollWidth, rect.width))
+  const height = Math.ceil(Math.max(target.scrollHeight, rect.height))
+  if (!width || !height) {
+    return Promise.reject(new Error('看板区域尺寸异常，无法导出图片'))
+  }
+
+  const background = window.getComputedStyle(target).backgroundColor || '#ffffff'
+  const clone = cloneNodeForSnapshot(target)
+  clone.style.width = `${width}px`
+  clone.style.height = `${height}px`
+  clone.style.margin = '0'
+  clone.style.transform = 'none'
+
+  const wrapper = document.createElement('div')
+  wrapper.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
+  wrapper.style.width = `${width}px`
+  wrapper.style.height = `${height}px`
+  wrapper.style.margin = '0'
+  wrapper.style.background = background
+  wrapper.style.overflow = 'hidden'
+  wrapper.appendChild(clone)
+
+  const serialized = new XMLSerializer().serializeToString(wrapper)
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+    `<foreignObject width="100%" height="100%">${serialized}</foreignObject>`,
+    '</svg>'
+  ].join('')
+  const svgUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, SNAPSHOT_PIXEL_RATIO_LIMIT)
+
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => {
+      URL.revokeObjectURL(svgUrl)
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.ceil(width * pixelRatio)
+      canvas.height = Math.ceil(height * pixelRatio)
+      canvas.style.width = `${width}px`
+      canvas.style.height = `${height}px`
+      const context = canvas.getContext('2d')
+      context.scale(pixelRatio, pixelRatio)
+      context.fillStyle = background
+      context.fillRect(0, 0, width, height)
+      context.drawImage(image, 0, 0, width, height)
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(blob)
+        } else {
+          reject(new Error('生成图片失败'))
+        }
+      }, 'image/png')
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(svgUrl)
+      reject(new Error('渲染看板快照失败'))
+    }
+    image.src = svgUrl
+  })
+}
+
+function cloneNodeForSnapshot(target) {
+  const clone = target.cloneNode(true)
+  const sourceElements = [target, ...target.querySelectorAll('*')]
+  const cloneElements = [clone, ...clone.querySelectorAll('*')]
+
+  sourceElements.forEach((sourceElement, index) => {
+    const cloneElement = cloneElements[index]
+    if (!cloneElement || !(sourceElement instanceof Element) || !(cloneElement instanceof Element)) return
+
+    copyComputedStyle(sourceElement, cloneElement)
+    if (sourceElement instanceof HTMLCanvasElement) {
+      replaceCanvasWithImage(sourceElement, cloneElement)
+    }
+  })
+
+  return clone
+}
+
+function copyComputedStyle(sourceElement, targetElement) {
+  const computedStyle = window.getComputedStyle(sourceElement)
+  const styleText = []
+  for (let index = 0; index < computedStyle.length; index += 1) {
+    const propertyName = computedStyle[index]
+    styleText.push(`${propertyName}:${computedStyle.getPropertyValue(propertyName)};`)
+  }
+  targetElement.setAttribute('style', styleText.join(''))
+}
+
+function replaceCanvasWithImage(sourceCanvas, targetElement) {
+  const image = document.createElement('img')
+  image.src = sourceCanvas.toDataURL('image/png')
+  image.width = sourceCanvas.width
+  image.height = sourceCanvas.height
+  image.setAttribute('style', targetElement.getAttribute('style') || '')
+  targetElement.replaceWith(image)
+}
+
+function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
+function formatSnapshotTimestamp(date) {
+  const pad = (value) => String(value).padStart(2, '0')
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+    '-',
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds())
+  ].join('')
 }
 
 function visualThemeColor(name, fallback) {

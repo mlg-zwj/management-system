@@ -289,7 +289,7 @@ export const dynamicRoutes = [
         path: 'index',
         component: () => import('@/views/production/procedureWorkReport/index.vue'),
         name: 'ProcedureWorkReport',
-        meta: { title: '工序报工', activeMenu: '/production/workOrder' }
+        meta: { title: '工序报工', activeMenu: '/production/procedureWorkReport' }
       }
     ]
   },

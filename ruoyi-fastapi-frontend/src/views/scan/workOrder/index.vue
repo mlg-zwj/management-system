@@ -843,11 +843,12 @@
 
 <script setup>
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import VueOfficeExcel from '@vue-office/excel'
 import '@vue-office/excel/lib/index.css'
 import { parseTime } from '@/utils/ruoyi'
+import { getToken } from '@/utils/auth'
 import {
   archiveWorkOrder,
   createRepairFromWorkOrder,
@@ -874,6 +875,7 @@ import {
 } from '@/api/system/repair'
 
 const route = useRoute()
+const router = useRouter()
 const loading = ref(false)
 const loaded = ref(false)
 const scanData = ref({})
@@ -1579,6 +1581,9 @@ function canReportType(reportType) {
 }
 
 function openWorkOrderActionDialog() {
+  if (!ensureScanActionAuthenticated()) {
+    return
+  }
   fillReportForm()
   reportForm.reportType = firstEnabledReportType()
   applyReportQuantityDefaults()
@@ -1591,6 +1596,9 @@ function firstEnabledReportType() {
 }
 
 async function openWorkReportDialog(reportType) {
+  if (!ensureScanActionAuthenticated()) {
+    return
+  }
   const status = Number(workOrder.value.status)
   if (![0, 1, 3, 5].includes(status)) {
     ElMessage.warning('只有待开工、进行中或待质检的工单可以执行')
@@ -1618,6 +1626,9 @@ function defaultReportTypeByStatus(status) {
 }
 
 async function submitWorkReport() {
+  if (!ensureScanActionAuthenticated()) {
+    return
+  }
   if (!workOrder.value.id) {
     ElMessage.warning('未获取到工单ID')
     return
@@ -2028,6 +2039,9 @@ async function submitAbnormalAction() {
 }
 
 async function openProcedureWorkReport() {
+  if (!ensureScanActionAuthenticated()) {
+    return
+  }
   if (!workOrder.value.orderNo) {
     ElMessage.warning('未获取到工单号')
     return
@@ -2052,6 +2066,20 @@ async function openProcedureWorkReport() {
   procedureForm.remark = ''
   procedureRef.value?.clearValidate?.()
   await loadProcedureRows()
+}
+
+function ensureScanActionAuthenticated() {
+  if (getToken()) {
+    return true
+  }
+  ElMessage.warning('报工需要先登录，登录后会回到当前工单')
+  router.push({
+    path: '/login',
+    query: {
+      redirect: route.fullPath,
+    },
+  })
+  return false
 }
 
 function normalizeProcedureText(value) {
@@ -2450,6 +2478,9 @@ function handleProcedureQualityResultChange(value) {
 }
 
 async function submitProcedureReport() {
+  if (!ensureScanActionAuthenticated()) {
+    return
+  }
   const valid = await procedureRef.value?.validate?.().catch(() => false)
   if (!valid) return
   if (!procedureForm.reference) {

@@ -193,7 +193,7 @@
                   <el-tag size="small" :type="rescheduleBranchTag.type" effect="light">{{ rescheduleBranchTag.text }}</el-tag>
                 </div>
                 <div class="branch-card__desc">
-                  当当前工单无法按原计划继续执行时，可提交重排申请，由排产重新分配后续生产安排。
+                  当前工单无法按原计划继续执行时，可提交重排申请，由排产重新分配后续生产安排。
                 </div>
                 <div class="branch-card__hint">{{ rescheduleBranchHint }}</div>
               </article>
@@ -429,9 +429,14 @@ import { computed, getCurrentInstance, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
-import { archiveWorkOrder, getWorkOrderExecutionDetail, submitRescheduleRequest, submitWorkOrderMaterialAction } from '@/api/production/workOrder'
+import {
+  archiveWorkOrder,
+  getWorkOrderExecutionDetail,
+  listScanFinishedWarehouses,
+  submitRescheduleRequest,
+  submitWorkOrderMaterialAction
+} from '@/api/production/workOrder'
 import { addWorkReport } from '@/api/production/workReport'
-import { listWarehouse } from '@/api/master/warehouse'
 import { getMold } from '@/api/system/mold'
 
 const route = useRoute()
@@ -530,6 +535,18 @@ const materialActionSummary = computed(() => executionDetail.value.materialActio
 const workReports = computed(() => executionDetail.value.workReports || [])
 const actionState = computed(() => executionDetail.value.actionState || {})
 const materialActionTotals = computed(() => materialActionSummary.value.totals || { issue: 0, return: 0, supplement: 0, loss: 0 })
+const materialIssuedBalanceCount = computed(() => {
+  const rows = Array.isArray(materialActionSummary.value.reservationBalances)
+    ? materialActionSummary.value.reservationBalances
+    : []
+  return rows.filter((item) => Number(item?.issuedBalance || 0) > 0).length
+})
+const materialConsumedBalanceCount = computed(() => {
+  const rows = Array.isArray(materialActionSummary.value.reservationBalances)
+    ? materialActionSummary.value.reservationBalances
+    : []
+  return rows.filter((item) => Number(item?.lossQuantity || 0) > 0).length
+})
 const materialActionLines = ref([])
 const nodeSummaryMap = computed(() => {
   const entries = Array.isArray(nodeSummary.value) ? nodeSummary.value : []
@@ -548,6 +565,8 @@ const mainFlowNodes = computed(() => {
   const archiveNode = map.archive || {}
   const normalizedCurrentLabel = String(currentNode.value?.label || '')
   const archiveBadge = workOrder.value.archivedAt ? '已归档' : '未归档'
+  const issuedCount = Math.max(Number(allocationSummary.value.issuedCount || 0), materialIssuedBalanceCount.value)
+  const consumedCount = Math.max(Number(allocationSummary.value.consumedCount || 0), materialConsumedBalanceCount.value)
   const currentKey = workOrder.value.archivedAt
     ? 'archive'
     : ['待处理重排', '异常处理中'].includes(normalizedCurrentLabel)
@@ -579,10 +598,10 @@ const mainFlowNodes = computed(() => {
       step: 'STEP 02',
       title: '领料 / 出库',
       description: '领料出库后，工单进入可投产状态；未形成正式领料记录前，不应直接开工。',
-      done: Number(allocationSummary.value.issuedCount || 0) > 0 || Number(allocationSummary.value.consumedCount || 0) > 0,
+      done: issuedCount > 0 || consumedCount > 0,
       current: currentKey === 'issue',
       statusLabel: issueNode.statusLabel || '',
-      doneLabel: Number(allocationSummary.value.consumedCount || 0) > 0 ? '已消耗' : '已领料',
+      doneLabel: consumedCount > 0 ? '已消耗' : '已领料',
       currentLabel: issueNode.statusLabel || '待领料',
       pendingLabel: '待领料',
     },
@@ -981,8 +1000,9 @@ function validateFinishedInventoryQuantity(rule, value, callback) {
 }
 
 async function loadFinishedWarehouseOptions() {
-  const response = await listWarehouse({ pageNum: 1, pageSize: 200, warehouseType: 5, status: 1 })
-  finishedWarehouseOptions.value = response.rows || []
+  const response = await listScanFinishedWarehouses()
+  const rows = dataOf(response)
+  finishedWarehouseOptions.value = Array.isArray(rows) ? rows : []
   if (!reportForm.finishedInventoryWarehouseId && finishedWarehouseOptions.value.length === 1) {
     reportForm.finishedInventoryWarehouseId = finishedWarehouseOptions.value[0].id
   }

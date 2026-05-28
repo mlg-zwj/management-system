@@ -118,7 +118,7 @@ class PreAuth:
                 return None
 
         # 否则执行正常认证
-        token = request.headers.get('Authorization')
+        token = request.headers.get('Authorization') or request.cookies.get('Admin-Token')
         if not token:
             raise AuthException(data='', message='用户未登录，请先完成登录')
         current_user = await LoginService.get_current_user(request, token, db)
