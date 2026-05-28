@@ -70,6 +70,15 @@ class FakePart:
 
 
 class MaterialIdentityServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_normalize_ownership_mode_forces_steel_to_direct_assign(self):
+        self.assertEqual(
+            MaterialService.normalize_ownership_mode(
+                "allocate_after_inbound",
+                material_category="steel_plate",
+            ),
+            "direct_assign",
+        )
+
     def test_build_inventory_identity_key_normalizes_mold_part_material_and_size(self):
         key = MaterialService.build_inventory_identity_key(
             mold_no=" abc-001 ",
@@ -102,6 +111,20 @@ class MaterialIdentityServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(key, "mold:M001|part:P001|material:SKD11|scope:-|group:-|size:-x-x-|spec:-")
+
+    def test_resolve_material_token_from_identity_supports_legacy_and_current_keys(self):
+        self.assertEqual(
+            MaterialService.resolve_material_token_from_identity(
+                "45#|part|-|B2-02|101|1650|261|mold:921367|part:923421"
+            ),
+            "45#",
+        )
+        self.assertEqual(
+            MaterialService.resolve_material_token_from_identity(
+                "mold:M250238-P4|part:B2-02|material:45#|scope:PART|group:-|size:-x-x-|spec:1650L*261W*101T|mold:921367|part:923421"
+            ),
+            "45#",
+        )
 
     async def test_resolve_material_by_identity_reuses_existing(self):
         db = object()
@@ -217,5 +240,48 @@ class MaterialIdentityServiceTestCase(unittest.IsolatedAsyncioTestCase):
         part_lookup_mock.assert_awaited_once_with(db, 921259, "LP-01")
         list_by_binding_mock.assert_awaited_once_with(db, 921259, 922908)
         identity_lookup_mock.assert_not_awaited()
+        add_mock.assert_not_awaited()
+        self.assertIs(result, existing)
+
+    async def test_requirement_material_reuse_matches_legacy_material_by_identity(self):
+        from module_admin.service.material_requirement_service import MaterialRequirementService
+
+        db = object()
+        existing = FakeMaterial(78)
+        existing.inventory_identity_key = "45#|part|-|B2-02|101|1650|261|mold:921367|part:923421"
+        existing.material_name = "45#"
+        existing.specification = "101 * 1650 * 261"
+
+        with (
+            patch(
+                "module_admin.service.material_requirement_service.MaterialDao.list_by_mold_part",
+                AsyncMock(return_value=[existing]),
+            ) as list_by_binding_mock,
+            patch(
+                "module_admin.service.material_requirement_service.MaterialDao.get_by_id",
+                AsyncMock(),
+            ) as get_by_id_mock,
+            patch(
+                "module_admin.service.material_requirement_service.MaterialDao.add",
+                AsyncMock(return_value=FakeMaterial(99)),
+            ) as add_mock,
+        ):
+            result = await MaterialRequirementService._ensure_material_master_for_requirement(
+                db,
+                mold_id=921367,
+                part_id=923421,
+                material_name="下垫脚",
+                material_category="steel_plate",
+                inventory_identity_key="45#|part|-|B2-02|101|1650|261",
+                length=Decimal("101"),
+                width=Decimal("1650"),
+                height=Decimal("261"),
+                unit="PCS",
+                created_by=7,
+                remark=None,
+            )
+
+        list_by_binding_mock.assert_awaited_once_with(db, 921367, 923421)
+        get_by_id_mock.assert_not_awaited()
         add_mock.assert_not_awaited()
         self.assertIs(result, existing)

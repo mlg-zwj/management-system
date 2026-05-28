@@ -44,13 +44,12 @@
           <el-tag :type="executionStageTagType(scope.row.currentStageCode)">{{ scope.row.currentStageLabel || "-" }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="执行数量" align="center" min-width="220">
+      <el-table-column label="执行数量" align="center" min-width="260">
         <template #default="scope">
           <div class="execution-quantity">
             <span>订 {{ formatQuantity(scope.row.orderedQuantity) }}</span>
-            <span>发 {{ formatQuantity(scope.row.deliveryQuantity) }}</span>
-            <span>到 {{ formatQuantity(scope.row.arrivalConfirmedQuantity) }}</span>
-            <span>入 {{ formatQuantity(scope.row.inboundQuantity) }}</span>
+            <span>本厂：发 {{ formatQuantity(orderFactoryDelivery(scope.row)) }} / 到 {{ formatQuantity(orderFactoryArrival(scope.row)) }} / 入 {{ formatQuantity(orderFactoryInbound(scope.row)) }}</span>
+            <span>委外：发 {{ formatQuantity(orderOutsourceDelivery(scope.row)) }} / 外协收 {{ formatQuantity(orderOutsourceProcessor(scope.row)) }} / 公司确 {{ formatQuantity(orderOutsourceCompany(scope.row)) }}</span>
           </div>
         </template>
       </el-table-column>
@@ -151,14 +150,13 @@
             <el-table-column label="订购数量" width="110">
               <template #default="scope">{{ formatQuantity(scope.row.quantity) }}</template>
             </el-table-column>
-            <el-table-column label="已发货" width="110">
-              <template #default="scope">{{ formatQuantity(scope.row.supplierDeliveryQuantity) }}</template>
-            </el-table-column>
-            <el-table-column label="已到货" width="110">
-              <template #default="scope">{{ formatQuantity(scope.row.arrivalConfirmedQuantity) }}</template>
-            </el-table-column>
-            <el-table-column label="已入库" width="110">
-              <template #default="scope">{{ formatQuantity(scope.row.inboundQuantity) }}</template>
+            <el-table-column label="执行数量" min-width="260">
+              <template #default="scope">
+                <div class="execution-quantity execution-quantity--detail">
+                  <span>本厂：发 {{ formatQuantity(scope.row.factoryDeliveryQuantity) }} / 到 {{ formatQuantity(scope.row.factoryArrivalQuantity) }} / 入 {{ formatQuantity(scope.row.factoryInboundQuantity) }}</span>
+                  <span>委外：发 {{ formatQuantity(scope.row.outsourceDeliveryQuantity) }} / 外协收 {{ formatQuantity(scope.row.outsourceProcessorQuantity) }} / 公司确 {{ formatQuantity(scope.row.outsourceCompanyQuantity) }}</span>
+                </div>
+              </template>
             </el-table-column>
             <el-table-column label="单价" prop="unitPrice" width="120" />
             <el-table-column label="小计" prop="totalPrice" width="120" />
@@ -229,6 +227,48 @@ function formatQuantity(value) {
   return Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
 }
 
+function quantityValue(source = {}, keys = [], fallback = 0) {
+  for (const key of keys) {
+    const value = source[key];
+    if (value !== undefined && value !== null) return Number(value || 0);
+  }
+  return Number(fallback || 0);
+}
+
+function orderReceiveMode(row = {}) {
+  return row.receiveMode ?? row.receive_mode;
+}
+
+function orderFactoryDelivery(row = {}) {
+  const fallback = orderReceiveMode(row) === "direct_to_outsource" ? 0 : row.deliveryQuantity ?? row.delivery_quantity;
+  return quantityValue(row, ["factoryDeliveryQuantity", "factory_delivery_quantity"], fallback);
+}
+
+function orderFactoryArrival(row = {}) {
+  const fallback = orderReceiveMode(row) === "direct_to_outsource" ? 0 : row.arrivalConfirmedQuantity ?? row.arrival_confirmed_quantity;
+  return quantityValue(row, ["factoryArrivalQuantity", "factory_arrival_quantity"], fallback);
+}
+
+function orderFactoryInbound(row = {}) {
+  const fallback = orderReceiveMode(row) === "direct_to_outsource" ? 0 : row.inboundQuantity ?? row.inbound_quantity;
+  return quantityValue(row, ["factoryInboundQuantity", "factory_inbound_quantity"], fallback);
+}
+
+function orderOutsourceDelivery(row = {}) {
+  const fallback = orderReceiveMode(row) === "direct_to_outsource" ? row.deliveryQuantity ?? row.delivery_quantity : 0;
+  return quantityValue(row, ["outsourceDeliveryQuantity", "outsource_delivery_quantity"], fallback);
+}
+
+function orderOutsourceProcessor(row = {}) {
+  const fallback = orderReceiveMode(row) === "direct_to_outsource" ? row.arrivalConfirmedQuantity ?? row.arrival_confirmed_quantity : 0;
+  return quantityValue(row, ["outsourceProcessorQuantity", "outsource_processor_quantity"], fallback);
+}
+
+function orderOutsourceCompany(row = {}) {
+  const fallback = orderReceiveMode(row) === "direct_to_outsource" ? row.inboundQuantity ?? row.inbound_quantity : 0;
+  return quantityValue(row, ["outsourceCompanyQuantity", "outsource_company_quantity"], fallback);
+}
+
 function executionStageTagType(stageCode) {
   const map = {
     place_order: "info",
@@ -254,6 +294,10 @@ function canTrackExecution(row = {}) {
 }
 
 function normalizePurchaseOrderDetail(source = {}) {
+  const receiveMode = detailForm.value.receiveMode;
+  const supplierDeliveryQuantity = Number(source.supplierDeliveryQuantity ?? source.supplier_delivery_quantity ?? 0);
+  const arrivalConfirmedQuantity = Number(source.arrivalConfirmedQuantity ?? source.arrival_confirmed_quantity ?? source.arrivalConfirmedQty ?? source.arrival_confirmed_qty ?? 0);
+  const inboundQuantity = Number(source.inboundQuantity ?? source.inbound_quantity ?? source.receivedQuantity ?? source.received_quantity ?? 0);
   return {
     id: source.id,
     requestDetailId: source.requestDetailId ?? source.request_detail_id,
@@ -265,9 +309,15 @@ function normalizePurchaseOrderDetail(source = {}) {
     specification: source.specification,
     unit: source.unit,
     quantity: Number(source.quantity ?? 0),
-    supplierDeliveryQuantity: Number(source.supplierDeliveryQuantity ?? source.supplier_delivery_quantity ?? 0),
-    arrivalConfirmedQuantity: Number(source.arrivalConfirmedQuantity ?? source.arrival_confirmed_quantity ?? source.arrivalConfirmedQty ?? source.arrival_confirmed_qty ?? 0),
-    inboundQuantity: Number(source.inboundQuantity ?? source.inbound_quantity ?? source.receivedQuantity ?? source.received_quantity ?? 0),
+    supplierDeliveryQuantity,
+    arrivalConfirmedQuantity,
+    inboundQuantity,
+    factoryDeliveryQuantity: quantityValue(source, ["factoryDeliveryQuantity", "factory_delivery_quantity"], receiveMode === "direct_to_outsource" ? 0 : supplierDeliveryQuantity),
+    factoryArrivalQuantity: quantityValue(source, ["factoryArrivalQuantity", "factory_arrival_quantity"], receiveMode === "direct_to_outsource" ? 0 : arrivalConfirmedQuantity),
+    factoryInboundQuantity: quantityValue(source, ["factoryInboundQuantity", "factory_inbound_quantity"], receiveMode === "direct_to_outsource" ? 0 : inboundQuantity),
+    outsourceDeliveryQuantity: quantityValue(source, ["outsourceDeliveryQuantity", "outsource_delivery_quantity"], receiveMode === "direct_to_outsource" ? supplierDeliveryQuantity : 0),
+    outsourceProcessorQuantity: quantityValue(source, ["outsourceProcessorQuantity", "outsource_processor_quantity"], receiveMode === "direct_to_outsource" ? arrivalConfirmedQuantity : 0),
+    outsourceCompanyQuantity: quantityValue(source, ["outsourceCompanyQuantity", "outsource_company_quantity"], receiveMode === "direct_to_outsource" ? inboundQuantity : 0),
     unitPrice: Number(source.unitPrice ?? source.unit_price ?? 0),
     totalPrice: Number(source.totalPrice ?? source.total_price ?? 0),
     supplierProgressPercent: Number(source.supplierProgressPercent ?? source.supplier_progress_percent ?? 0),
@@ -441,9 +491,17 @@ onMounted(async () => {
 <style scoped>
 .execution-quantity {
   display: flex;
-  gap: 10px;
+  gap: 4px;
   justify-content: center;
+  align-items: center;
   flex-wrap: wrap;
+  flex-direction: column;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+
+.execution-quantity--detail {
+  align-items: flex-start;
 }
 
 .purchase-order-detail-dialog :deep(.el-dialog) {

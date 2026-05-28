@@ -155,6 +155,8 @@ class MaterialService:
 
     @classmethod
     def normalize_ownership_mode(cls, raw_value: str | None, *, material_category: str | None = None) -> str:
+        if cls.normalize_material_category(material_category) == cls.MATERIAL_CATEGORY_STEEL:
+            return cls.OWNERSHIP_MODE_DIRECT_ASSIGN
         normalized = cls._clean_text(raw_value).lower()
         if normalized in {cls.OWNERSHIP_MODE_DIRECT_ASSIGN, cls.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND}:
             return normalized
@@ -162,8 +164,6 @@ class MaterialService:
             return cls.OWNERSHIP_MODE_DIRECT_ASSIGN
         if normalized in {'allocation', 'allocate', 'after_inbound'}:
             return cls.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND
-        if cls.normalize_material_category(material_category) == cls.MATERIAL_CATEGORY_STEEL:
-            return cls.OWNERSHIP_MODE_DIRECT_ASSIGN
         return cls.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND
 
     @classmethod
@@ -365,6 +365,12 @@ class MaterialService:
             return parsed
 
         return parsed
+
+    @classmethod
+    def resolve_material_token_from_identity(cls, identity_key: str | None) -> str | None:
+        parsed_identity = cls._parse_inventory_identity_key(identity_key)
+        token = cls._clean_text(parsed_identity.get('material_token'))
+        return token or None
 
     @classmethod
     def _candidate_matches_identity(

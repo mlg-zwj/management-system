@@ -76,6 +76,25 @@ class _MappingResult:
 
 
 class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_destination_key_keeps_external_outsource_addresses_separate(self):
+        first_key = PurchaseSupplierDeliveryService._destination_key(
+            'direct_to_outsource',
+            None,
+            None,
+            None,
+            '山东省青岛市即墨区东山前路与富山路交叉口',
+        )
+        second_key = PurchaseSupplierDeliveryService._destination_key(
+            'direct_to_outsource',
+            None,
+            None,
+            None,
+            '江苏省昆山市委外地址',
+        )
+
+        self.assertNotEqual(first_key, second_key)
+        self.assertEqual(first_key, 'direct_to_outsource:external:山东省青岛市即墨区东山前路与富山路交叉口')
+
     async def test_get_delivery_list_services_does_not_trigger_runtime_schema_patch(self):
         query = types.SimpleNamespace()
 

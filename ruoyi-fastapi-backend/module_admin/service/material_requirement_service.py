@@ -1492,17 +1492,32 @@ class MaterialRequirementService:
             material_category or MaterialService.MATERIAL_CATEGORY_STEEL
         )
         normalized_unit = cls._clean(unit) or 'PCS'
-        normalized_material_name = cls._clean(material_name) or '钢料'
         identity_key = cls._build_scoped_inventory_identity_key(
             inventory_identity_key=inventory_identity_key,
             mold_id=mold_id,
             part_id=part_id,
+        )
+        normalized_material_name = (
+            MaterialService.resolve_material_token_from_identity(identity_key)
+            or cls._clean(material_name)
+            or '钢料'
         )
         specification = cls._build_material_specification(length=length, width=width, height=height)
 
         candidate_material_ids: list[int] = []
         if part_id is not None:
             sibling_materials = await MaterialDao.list_by_mold_part(db, mold_id, int(part_id))
+            for sibling_material in sibling_materials:
+                if MaterialService._candidate_matches_identity(
+                    sibling_material,
+                    material_token=normalized_material_name,
+                    board_part_code=None,
+                    length=length,
+                    width=width,
+                    height=height,
+                    specification=specification,
+                ):
+                    return sibling_material
             candidate_material_ids.extend(
                 int(getattr(item, 'id')) for item in sibling_materials if getattr(item, 'id', None) is not None
             )

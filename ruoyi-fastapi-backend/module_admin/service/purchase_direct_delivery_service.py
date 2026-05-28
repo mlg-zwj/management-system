@@ -165,7 +165,6 @@ class PurchaseDirectDeliveryService:
             raise ValueError('Purchase order does not exist')
         if int(purchase_order.get('status') or 0) not in (1, 2, 3):
             raise ValueError('Only confirmed purchase orders can create direct delivery')
-
         direct_delivery.purchase_order_id = int(order_detail.order_id)
         direct_delivery.purchase_order_no = order_detail.order_no or purchase_order.get('order_no')
         direct_delivery.material_supplier_id = purchase_order.get('partner_id')
@@ -415,6 +414,8 @@ class PurchaseDirectDeliveryService:
             raise ValueError('Direct delivery does not exist')
         if direct_delivery.status != cls.SHIPPING:
             raise ValueError('Only shipping direct delivery can be confirmed by processor')
+        if direct_delivery.supplier_delivery_time is None:
+            raise ValueError('Supplier shipment must be completed before processor confirmation')
         confirm_qty = float(confirm_info.confirm_qty or direct_delivery.delivery_qty or 0)
         if confirm_qty <= 0:
             raise ValueError('Confirm quantity must be greater than 0')
