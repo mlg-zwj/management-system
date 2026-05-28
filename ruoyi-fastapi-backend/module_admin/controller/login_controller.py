@@ -81,7 +81,16 @@ async def login(
     request_from_redoc = request.headers.get('referer').endswith('redoc') if request.headers.get('referer') else False
     if request_from_swagger or request_from_redoc:
         return {'access_token': access_token, 'token_type': 'Bearer'}
-    return ResponseUtil.success(msg='登录成功', dict_content={'token': access_token})
+    response = ResponseUtil.success(msg='登录成功', dict_content={'token': access_token})
+    response.set_cookie(
+        key='Admin-Token',
+        value=access_token,
+        max_age=int(access_token_expires.total_seconds()),
+        httponly=False,
+        samesite='lax',
+        path='/',
+    )
+    return response
 
 
 @login_controller.get(

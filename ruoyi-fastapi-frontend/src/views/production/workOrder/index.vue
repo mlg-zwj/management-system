@@ -645,11 +645,13 @@
 
       <el-table
         class="generate-candidate-table"
+        ref="generateCandidateTableRef"
         v-loading="candidateLoading"
         :data="candidateTreeFlatRows"
         :empty-text="candidateLoading ? '加载中...' : '未查询到零件数据'"
         size="small"
         row-key="rowKey"
+        :height="candidateDialogTableHeight"
         :row-class-name="candidateTreeRowClassName"
         @selection-change="handleCandidateSelectionChange"
       >
@@ -969,6 +971,7 @@ const candidateIds = ref([])
 const candidateTargets = ref([])
 const workOrderList = ref([])
 const candidateList = ref([])
+const generateCandidateTableRef = ref()
 const finishedWarehouseOptions = ref([])
 const expandedCandidateProjectKeys = ref(new Set())
 const expandedCandidateMoldKeys = ref(new Set())
@@ -1063,6 +1066,10 @@ const workOrderBoardCards = computed(() => [
 ])
 const candidateSelectableCount = computed(() => candidateList.value.filter((item) => item.selectable).length)
 const candidateBlockedCount = computed(() => candidateList.value.filter((item) => !item.selectable).length)
+const candidateDialogTableHeight = computed(() => {
+  const viewportHeight = window.innerHeight || 720
+  return Math.max(320, Math.floor(viewportHeight * 0.88) - 270)
+})
 const candidateExpectedWorkOrderCount = computed(() => {
   return candidateList.value.filter((item) => item.selectable).length
 })
@@ -2860,6 +2867,7 @@ function toggleCandidateTreeRow(row) {
       next.add(row.rowKey)
     }
     expandedCandidateProjectKeys.value = next
+    relayoutGenerateCandidateTable()
     return
   }
   if (row.rowType === 'sharedMaster') {
@@ -2870,6 +2878,7 @@ function toggleCandidateTreeRow(row) {
       next.add(row.rowKey)
     }
     expandedCandidateSharedKeys.value = next
+    relayoutGenerateCandidateTable()
     return
   }
   const next = new Set(expandedCandidateMoldKeys.value)
@@ -2879,6 +2888,11 @@ function toggleCandidateTreeRow(row) {
     next.add(row.rowKey)
   }
   expandedCandidateMoldKeys.value = next
+  relayoutGenerateCandidateTable()
+}
+
+function relayoutGenerateCandidateTable() {
+  nextTick(() => generateCandidateTableRef.value?.doLayout?.())
 }
 
 function candidateTreeCountText(row) {
@@ -4245,10 +4259,17 @@ onActivated(() => {
 }
 
 .generate-dialog-body {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   max-height: none;
-  overflow-y: auto;
+  overflow: hidden;
   padding-right: 0;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 :global(.generate-work-order-dialog.el-dialog),
@@ -4260,6 +4281,7 @@ onActivated(() => {
   max-width: 90vw;
   margin-top: 4vh !important;
   margin-bottom: 0 !important;
+  overflow: hidden;
 }
 
 :global(.generate-work-order-dialog.el-dialog .el-dialog__body),
@@ -4272,10 +4294,23 @@ onActivated(() => {
 }
 
 :global(.generate-work-order-dialog.el-dialog .el-dialog__header),
+:global(.generate-work-order-dialog .el-dialog .el-dialog__header) {
+  flex: 0 0 auto;
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  margin-right: 0;
+  background: #fff;
+}
+
 :global(.generate-work-order-dialog.el-dialog .el-dialog__footer),
-:global(.generate-work-order-dialog .el-dialog .el-dialog__header),
 :global(.generate-work-order-dialog .el-dialog .el-dialog__footer) {
   flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  z-index: 11;
+  background: #fff;
+  border-top: 1px solid #ebeef5;
 }
 
 .generate-dialog-body :deep(.generate-candidate-table .el-table__header-wrapper th .cell),
@@ -4300,6 +4335,48 @@ onActivated(() => {
 
 .generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row .el-table__cell) {
   background: #fff;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table) {
+  --candidate-sticky-project-top: 0px;
+  --candidate-sticky-mold-top: 44px;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-project),
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-mold) {
+  position: sticky;
+  z-index: 7;
+  background: #fff;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-project::after),
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-mold::after) {
+  content: none;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-project) {
+  top: var(--candidate-sticky-project-top);
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-mold) {
+  top: var(--candidate-sticky-mold-top);
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-project .el-table__cell),
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-mold .el-table__cell) {
+  background: #fff;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-project .el-table__cell:first-child),
+.generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-mold .el-table__cell:first-child) {
+  z-index: 8;
+}
+
+.generate-dialog-body :deep(.generate-candidate-table .el-scrollbar__bar.is-vertical) {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  z-index: 20;
 }
 
 .generate-dialog-body :deep(.generate-candidate-table .candidate-tree-row.is-shared-follower .el-table__cell:first-child .cell) {

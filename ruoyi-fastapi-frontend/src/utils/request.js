@@ -5,7 +5,6 @@ import errorCode from '@/utils/errorCode'
 import { tansParams, blobValidate } from '@/utils/ruoyi'
 import cache from '@/plugins/cache'
 import { saveAs } from 'file-saver'
-import useUserStore from '@/store/modules/user'
 
 let downloadLoadingInstance;
 // 是否显示重新登录
@@ -23,6 +22,21 @@ function resolveResponseMessage(code, payload = {}) {
     return data.msg || data.message || errorCode[code] || errorCode['default']
   }
   return errorCode[code] || errorCode['default']
+}
+
+function buildLoginRedirectPath() {
+  const currentPath = window.location.pathname || '/'
+  const currentQuery = window.location.search || ''
+  const currentHash = window.location.hash || ''
+  const redirect = `${currentPath}${currentQuery}${currentHash}`
+  if (!redirect || redirect === '/' || redirect.startsWith('/login')) {
+    return '/login'
+  }
+  return `/login?redirect=${encodeURIComponent(redirect)}`
+}
+
+function redirectToLogin() {
+  location.href = buildLoginRedirectPath()
 }
 
 axios.defaults.headers['Content-Type'] = 'application/json;charset=utf-8'
@@ -101,9 +115,11 @@ service.interceptors.response.use(res => {
         isRelogin.show = true;
         ElMessageBox.confirm('登录状态已过期，您可以继续留在该页面，或者重新登录', '系统提示', { confirmButtonText: '重新登录', cancelButtonText: '取消', type: 'warning' }).then(() => {
           isRelogin.show = false;
-          useUserStore().logOut().then(() => {
-            location.href = '/index';
-          })
+          if (!getToken()) {
+            redirectToLogin()
+            return
+          }
+          redirectToLogin()
       }).catch(() => {
         isRelogin.show = false;
       });

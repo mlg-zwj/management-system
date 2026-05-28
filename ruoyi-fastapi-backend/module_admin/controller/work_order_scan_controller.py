@@ -38,6 +38,23 @@ def resolve_scan_frontend_base_url(request: Request) -> str:
     return str(request.base_url).rstrip('/')
 
 
+def build_scan_warehouse_option(item: dict | object) -> dict:
+    if isinstance(item, dict):
+        return {
+            'id': item.get('id'),
+            'warehouseNo': item.get('warehouseNo') or item.get('warehouse_no'),
+            'warehouseName': item.get('warehouseName') or item.get('warehouse_name'),
+            'warehouseType': item.get('warehouseType') or item.get('warehouse_type'),
+        }
+
+    return {
+        'id': item.id,
+        'warehouseNo': item.warehouse_no,
+        'warehouseName': item.warehouse_name,
+        'warehouseType': item.warehouse_type,
+    }
+
+
 @work_order_scan_controller.get(
     '/{work_order_id}/detail',
     summary='获取扫码工单详情',
@@ -69,18 +86,10 @@ async def get_scan_finished_warehouses(
 ) -> Response:
     rows = await WarehouseDao.get_list(
         query_db,
-        WarehousePageQueryModel(page_num=1, page_size=200, warehouse_type=5, status=1),
+        WarehousePageQueryModel(pageNum=1, pageSize=200, warehouseType=5, status=1),
         is_page=False,
     )
-    result = [
-        {
-            'id': item.id,
-            'warehouseNo': item.warehouse_no,
-            'warehouseName': item.warehouse_name,
-            'warehouseType': item.warehouse_type,
-        }
-        for item in rows
-    ]
+    result = [build_scan_warehouse_option(item) for item in rows]
     return ResultModel.ok(result)
 
 
