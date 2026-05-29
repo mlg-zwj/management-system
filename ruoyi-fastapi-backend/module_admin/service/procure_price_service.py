@@ -78,7 +78,7 @@ class ProcureMasterService:
 
     @classmethod
     async def add_supplier(cls, db: AsyncSession, model: ProcureSupplierModel) -> None:
-        model.partner_type = 2
+        model.partner_type = model.partner_type or 2
         model.status = model.status or 'active'
         model.priority = model.priority if model.priority is not None else 100
         await ProcurePriceDao.add_supplier(db, model)
@@ -89,7 +89,7 @@ class ProcureMasterService:
         if model.id is None:
             raise ServiceException(message='supplier id is required')
         data = model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
-        data['partner_type'] = 2
+        data['partner_type'] = data.get('partner_type') or 2
         data['updated_at'] = datetime.now()
         await ProcurePriceDao.edit_supplier(db, data)
         await db.commit()

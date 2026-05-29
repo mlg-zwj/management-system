@@ -366,7 +366,7 @@ import {
 } from "@/api/material/inbound";
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
 import { listPurchaseSupplierDelivery, getPurchaseSupplierDelivery } from "@/api/purchase/supplierDelivery";
-import { listPartner } from "@/api/system/partner";
+import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { listMaterial } from "@/api/master/material";
 import { listWarehouse } from "@/api/master/warehouse";
 import { labelOwnershipMode, normalizeOwnershipMode } from "@/utils/materialMeta";
@@ -1472,7 +1472,7 @@ function connectMaterialInboundSocket(candidateIndex = 0) {
 }
 
 async function getPartnerOptions() {
-  const response = await listPartner({ pageSize: 1000 });
+  const response = await listProcureSupplier({ pageSize: 1000 });
   partnerOptions.value = response.rows || [];
 }
 

@@ -94,7 +94,7 @@ import { getCurrentInstance, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
 import { useRoute } from "vue-router";
-import { listPartner } from "@/api/system/partner";
+import { listProcureSupplier } from "@/api/master/procureSupplier";
 import {
   actionPurchaseSupplierDeliveryException,
   listPurchaseSupplierDeliveryException,
@@ -157,7 +157,7 @@ async function getList() {
 }
 
 async function getPartnerOptions() {
-  const response = await listPartner({ pageSize: 1000, partnerType: 2 });
+  const response = await listProcureSupplier({ pageSize: 1000 });
   partnerOptions.value = response.rows || [];
 }
 

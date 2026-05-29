@@ -10,6 +10,14 @@
       <el-form-item label="供应商名称" prop="partnerName">
         <el-input v-model="queryParams.partnerName" placeholder="请输入供应商名称" clearable style="width: 220px" @keyup.enter="handleQuery" />
       </el-form-item>
+      <el-form-item label="单位类型" prop="partnerType">
+        <el-select v-model="queryParams.partnerType" placeholder="请选择类型" clearable style="width: 130px">
+          <el-option label="全部" :value="0" />
+          <el-option label="客户" :value="1" />
+          <el-option label="供应商" :value="2" />
+          <el-option label="外协" :value="3" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="品类" prop="categoryName">
         <el-input v-model="queryParams.categoryName" placeholder="请输入品类" clearable style="width: 160px" @keyup.enter="handleQuery" />
       </el-form-item>
@@ -40,6 +48,11 @@
 
     <el-table v-loading="loading" :data="rows" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
+      <el-table-column label="单位类型" prop="partnerType" width="110" align="center">
+        <template #default="{ row }">
+          <el-tag :type="partnerTypeTag(row.partnerType)">{{ partnerTypeLabel(row.partnerType) }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="供应商编码" prop="partnerCode" width="140" />
       <el-table-column label="供应商名称" prop="partnerName" min-width="200" show-overflow-tooltip />
       <el-table-column label="品类" prop="categoryName" width="140" show-overflow-tooltip />
@@ -81,6 +94,17 @@
           <el-col :span="12">
             <el-form-item label="供应商名称" prop="partnerName">
               <el-input v-model="form.partnerName" placeholder="请输入供应商名称" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="单位类型" prop="partnerType">
+              <el-select v-model="form.partnerType" style="width: 100%">
+                <el-option label="客户" :value="1" />
+                <el-option label="供应商" :value="2" />
+                <el-option label="外协" :value="3" />
+              </el-select>
             </el-form-item>
           </el-col>
         </el-row>
@@ -162,11 +186,21 @@ const form = ref(newForm());
 const rules = {
   partnerCode: [{ required: true, message: "供应商编码不能为空", trigger: "blur" }],
   partnerName: [{ required: true, message: "供应商名称不能为空", trigger: "blur" }],
+  partnerType: [{ required: true, message: "单位类型不能为空", trigger: "change" }],
   status: [{ required: true, message: "状态不能为空", trigger: "change" }],
 };
 
 function newQuery() {
-  return { pageNum: 1, pageSize: 10, keyword: undefined, partnerCode: undefined, partnerName: undefined, categoryName: undefined, status: undefined };
+  return {
+    pageNum: 1,
+    pageSize: 10,
+    keyword: undefined,
+    partnerCode: undefined,
+    partnerName: undefined,
+    partnerType: 2,
+    categoryName: undefined,
+    status: undefined,
+  };
 }
 
 function newForm() {
@@ -174,6 +208,7 @@ function newForm() {
     id: undefined,
     partnerCode: undefined,
     partnerName: undefined,
+    partnerType: 2,
     categoryName: undefined,
     regionName: undefined,
     contactName: undefined,
@@ -187,6 +222,21 @@ function newForm() {
 
 function pickData(res) {
   return res?.data ?? res ?? {};
+}
+
+function partnerTypeLabel(value) {
+  const type = Number(value);
+  if (type === 1) return "客户";
+  if (type === 2) return "供应商";
+  if (type === 3) return "外协";
+  return value ?? "-";
+}
+
+function partnerTypeTag(value) {
+  const type = Number(value);
+  if (type === 2) return "success";
+  if (type === 3) return "warning";
+  return "";
 }
 
 async function getList() {

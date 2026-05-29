@@ -309,7 +309,7 @@ import { ElLoading, ElMessage, ElMessageBox } from "element-plus";
 import { UploadFilled } from "@element-plus/icons-vue";
 import { useRoute } from "vue-router";
 import { parseTime } from "@/utils/ruoyi";
-import { listPartner } from "@/api/system/partner";
+import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { getPurchaseOrderDetailList, listPurchaseOrder } from "@/api/purchase/order";
 import {
   addPurchaseDirectDeliveryBatch,
@@ -468,6 +468,7 @@ function normalizeOrder(source = {}) {
     id: Number(source.id || 0),
     orderNo: source.orderNo ?? source.order_no ?? "",
     partnerName: source.partnerName ?? source.partner_name ?? "",
+    receivePartyId: Number(source.receivePartyId ?? source.receive_party_id ?? 0),
     receivePartyName: source.receivePartyName ?? source.receive_party_name ?? "",
     receiveMode: source.receiveMode ?? source.receive_mode ?? "",
     status: Number(source.status ?? 0),
@@ -662,10 +663,9 @@ async function getList() {
 }
 
 async function loadPartnerOptions() {
-  const response = await listPartner({ pageNum: 1, pageSize: 1000 });
+  const response = await listProcureSupplier({ pageNum: 1, pageSize: 1000 });
   const rows = (response.rows || []).map(item => normalizePartner(item));
   supplierOptions.value = rows;
-  processorOptions.value = rows;
 }
 
 async function loadOrderOptions() {
@@ -673,6 +673,13 @@ async function loadOrderOptions() {
   orderOptions.value = (response.rows || [])
     .map(item => normalizeOrder(item))
     .filter(item => item.status !== 4);
+  const processorMap = new Map();
+  orderOptions.value.forEach(item => {
+    if (item.receivePartyId && item.receivePartyName) {
+      processorMap.set(item.receivePartyId, { id: item.receivePartyId, partnerName: item.receivePartyName });
+    }
+  });
+  processorOptions.value = Array.from(processorMap.values());
 }
 
 async function loadOrderDetailMap() {
