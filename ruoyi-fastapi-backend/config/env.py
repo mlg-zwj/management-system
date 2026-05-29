@@ -149,6 +149,56 @@ class ProgramSheetSettings(BaseSettings):
     program_sheet_minio_prefix: str = ''
 
 
+class SmtpSettings(BaseSettings):
+    """
+    SMTP email settings used by entrust contract delivery.
+    """
+
+    smtp_host: str = 'smtp.163.com'
+    smtp_port: int = 465
+    smtp_user: str = ''
+    smtp_password: str = ''
+    smtp_sender_name: str = ''
+    smtp_debug: bool = False
+
+
+class CompanySettings(BaseSettings):
+    """
+    Party A company defaults used by entrust contract templates.
+    """
+
+    company_legal_rep: str = ''
+    company_contact: str = ''
+    company_credit_code: str = ''
+    company_pkg_guide_no: str = ''
+
+
+class CostDbSettings(BaseSettings):
+    """
+    External read-only cost database settings for entrust cost lookup.
+    """
+
+    cost_db_enabled: bool = True
+    cost_db_host: str = '192.168.3.91'
+    cost_db_port: int = 5432
+    cost_db_username: str = 'postgres'
+    cost_db_password: str = ''
+    cost_db_database: str = 'mold_cost_db'
+
+
+class OutsourceDbSettings(BaseSettings):
+    """
+    External read-only outsource database settings for entrust sync.
+    """
+
+    outsource_db_enabled: bool = True
+    outsource_db_host: str = '192.168.3.178'
+    outsource_db_port: int = 5432
+    outsource_db_username: str = 'postgres'
+    outsource_db_password: str = ''
+    outsource_db_database: str = 'postgres'
+
+
 class GenSettings:
     """
     代码生成配置
@@ -282,6 +332,18 @@ class GetConfig:
         """
         return LLMSettings()
 
+    def get_smtp_config(self) -> SmtpSettings:
+        return SmtpSettings()
+
+    def get_company_config(self) -> CompanySettings:
+        return CompanySettings()
+
+    def get_cost_db_config(self) -> CostDbSettings:
+        return CostDbSettings()
+
+    def get_outsource_db_config(self) -> OutsourceDbSettings:
+        return OutsourceDbSettings()
+
     def get_gen_config(self) -> GenSettings:
         """
         获取代码生成配置
@@ -348,6 +410,13 @@ LogConfig = get_config.get_log_config()
 ProgramSheetConfig = get_config.get_program_sheet_config()
 # LLM配置
 LLMConfig = get_config.get_llm_config()
+# SMTP email settings
+SmtpConfig = get_config.get_smtp_config()
+# Entrust contract company defaults
+CompanyConfig = get_config.get_company_config()
+# External read-only databases used by entrust module
+CostDbConfig = get_config.get_cost_db_config()
+OutsourceDbConfig = get_config.get_outsource_db_config()
 # 代码生成配置
 GenConfig = get_config.get_gen_config()
 # 上传配置

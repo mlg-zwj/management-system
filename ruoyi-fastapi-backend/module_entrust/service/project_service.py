@@ -1,0 +1,548 @@
+"""
+委外加工 — 项目管理 Service
+"""
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy import func, select, delete as sa_delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from module_entrust.entity.do.entrust_do import (
+    EntrustProject, EntrustMold, EntrustPart, EntrustAttachment,
+    EntrustUploadBatch, EntrustUploadLine, EntrustDrawing,
+    EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustOutsourceOrder,
+    EntrustException, EntrustProductionProgress, EntrustOperationLog,
+)
+from module_entrust.service.external_cost_service import ExternalCostService
+from module_entrust.service.process_service import ProcessService
+from module_entrust.utils.spec_lwt import format_spec_lwt, parse_spec_lwt
+from module_entrust.entity.vo.entrust_vo import (
+    ProjectCreate, ProjectUpdate, ProjectQuery, ProjectResponse,
+    MoldCreate, MoldResponse, PartCreate, PartUpdate, PartResponse,
+    AttachmentResponse,
+)
+
+
+def _dec(val) -> Optional[Decimal]:
+    if val is None:
+        return None
+    try:
+        return Decimal(str(val))
+    except Exception:
+        return None
+
+
+class ProjectService:
+    """项目管理服务"""
+
+    @staticmethod
+    def _resolve_lwt(
+        spec: Optional[str] = None,
+        length_val: Optional[float] = None,
+        width_val: Optional[float] = None,
+        thickness_val: Optional[float] = None,
+    ) -> tuple[Optional[Decimal], Optional[Decimal], Optional[Decimal], Optional[str]]:
+        """统一 L/W/T 与 spec 字符串。"""
+        l = Decimal(str(length_val)) if length_val is not None else None
+        w = Decimal(str(width_val)) if width_val is not None else None
+        t = Decimal(str(thickness_val)) if thickness_val is not None else None
+        if l is None and w is None and t is None and spec:
+            pl, pw, pt = parse_spec_lwt(spec)
+            l, w, t = pl, pw, pt
+        merged = format_spec_lwt(l, w, t)
+        return l, w, t, merged
+
+    @staticmethod
+    def _apply_cost_to_part(part: EntrustPart, cost: Optional[dict]) -> None:
+        if cost:
+            part.cost_matched = 1
+            part.unit_price = _dec(cost.get('unit_price'))
+            part.processing_fee = _dec(cost.get('processing_fee'))
+            part.heat_treatment_fee = _dec(cost.get('heat_treatment_fee'))
+            part.total_amount = _dec(cost.get('total_amount'))
+            proc = cost.get('accounting_process')
+            if proc:
+                part.accounting_process = str(proc).strip()[:200]
+        else:
+            part.cost_matched = 0
+
+    @staticmethod
+    async def _apply_accounting_process(db: AsyncSession, part: EntrustPart, route_str: str | None) -> None:
+        """写入核算工艺并尝试映射为所需工艺 ID。"""
+        if not route_str or not str(route_str).strip():
+            return
+        part.accounting_process = str(route_str).strip()[:200]
+        method_ids = await ProcessService.map_route_to_method_ids(db, part.accounting_process)
+        if method_ids:
+            part.process_method_ids = method_ids
+
+    @staticmethod
+    def _mold_name_for_part(part: EntrustPart, mold_map: dict[int, EntrustMold]) -> str:
+        if part.mold_id and part.mold_id in mold_map:
+            return mold_map[part.mold_id].name or ''
+        if mold_map:
+            return next(iter(mold_map.values())).name or ''
+        return ''
+
+    @staticmethod
+    async def _refresh_parts_cost_from_91(
+        db: AsyncSession, parts: list[EntrustPart], mold_map: dict[int, EntrustMold],
+    ) -> dict:
+        """按模号+零件号从 91 成本库刷新零件核算价并写回 entrust_parts。"""
+        part_molds: list[tuple[EntrustPart, str]] = []
+        for part in parts:
+            mold_name = ProjectService._mold_name_for_part(part, mold_map)
+            if not mold_name or not part.part_no:
+                part.cost_matched = 0
+                continue
+            part_molds.append((part, mold_name))
+
+        cost_map = await ExternalCostService.fetch_cost_rows_batch(
+            [(m, p.part_no) for p, m in part_molds],
+        )
+        matched = 0
+        for part, mold_name in part_molds:
+            key = (mold_name.strip(), (part.part_no or '').strip())
+            cost = cost_map.get(key)
+            ProjectService._apply_cost_to_part(part, cost)
+            if cost:
+                matched += 1
+                if cost.get('accounting_process'):
+                    try:
+                        method_ids = await ProcessService.map_route_to_method_ids(
+                            db, cost.get('accounting_process'),
+                        )
+                        if method_ids:
+                            part.process_method_ids = method_ids
+                    except Exception:
+                        pass
+        await db.flush()
+        return {
+            'total': len(parts),
+            'queried': len(part_molds),
+            'matched': matched,
+        }
+
+    @staticmethod
+    def _part_to_response(
+        part: EntrustPart,
+        mold: EntrustMold | None = None,
+        process_display: str | None = None,
+    ) -> PartResponse:
+        """在 commit 前将 ORM 转为 VO，避免异步会话过期后 MissingGreenlet。"""
+
+        def _f(v):
+            return float(v) if v is not None else None
+
+        return PartResponse(
+            id=part.id,
+            project_id=part.project_id,
+            mold_id=part.mold_id,
+            mold_no=mold.name if mold else None,
+            part_no=part.part_no,
+            part_name=part.part_name,
+            material=part.material,
+            qty=part.qty,
+            spec=part.spec,
+            length_val=_f(part.length_val),
+            width_val=_f(part.width_val),
+            thickness_val=_f(part.thickness_val),
+            cost_matched=bool(part.cost_matched),
+            unit_price=_f(part.unit_price),
+            processing_fee=_f(part.processing_fee),
+            heat_treatment_fee=_f(part.heat_treatment_fee),
+            total_amount=_f(part.total_amount),
+            required_ship_date=part.required_ship_date,
+            required_receive_date=part.required_receive_date,
+            accounting_process=part.accounting_process,
+            accounting_process_display=process_display,
+            part_type=part.part_type,
+            processes_json=part.processes_json,
+            process_method_ids=part.process_method_ids,
+            status=part.status,
+            created_at=part.created_at,
+            updated_at=part.updated_at,
+        )
+
+    @staticmethod
+    async def get_project_list(db: AsyncSession, query: ProjectQuery, user_id: int):
+        """获取项目列表"""
+        stmt = select(EntrustProject).where(EntrustProject.id > 0)
+        if query.name:
+            stmt = stmt.where(EntrustProject.name.ilike(f'%{query.name}%'))
+        if query.customer:
+            stmt = stmt.where(EntrustProject.customer.ilike(f'%{query.customer}%'))
+        if query.status:
+            stmt = stmt.where(EntrustProject.status == query.status)
+        if getattr(query, 'outsource_type', None):
+            stmt = stmt.where(EntrustProject.outsource_type == query.outsource_type)
+
+        # 总数
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = (await db.execute(count_stmt)).scalar()
+
+        # 分页
+        offset = (query.page_num - 1) * query.page_size
+        stmt = stmt.order_by(EntrustProject.created_at.desc()).offset(offset).limit(query.page_size)
+        result = (await db.execute(stmt)).scalars().all()
+
+        rows = [ProjectResponse.model_validate(r) for r in result]
+        return rows, total
+
+    @staticmethod
+    async def _project_summary(db: AsyncSession, project_id: int) -> dict:
+        """汇总模号、总价、需求发货/收货日期（零件优先，否则回退上传明细）。"""
+        molds = (await db.execute(
+            select(EntrustMold)
+            .where(EntrustMold.project_id == project_id)
+            .order_by(EntrustMold.sort_no, EntrustMold.id)
+        )).scalars().all()
+        mold_names = [m.name for m in molds if m.name]
+        mold_nos = '、'.join(dict.fromkeys(mold_names)) if mold_names else None
+
+        agg = (await db.execute(
+            select(
+                func.coalesce(func.sum(EntrustPart.total_amount), 0),
+                func.min(EntrustPart.required_ship_date),
+                func.min(EntrustPart.required_receive_date),
+            ).where(EntrustPart.project_id == project_id)
+        )).one()
+        total_price = float(agg[0]) if agg[0] else 0.0
+        ship_date, receive_date = agg[1], agg[2]
+
+        if ship_date is None or receive_date is None:
+            batch = (await db.execute(
+                select(EntrustUploadBatch).where(EntrustUploadBatch.project_id == project_id)
+            )).scalar_one_or_none()
+            if batch:
+                lines = (await db.execute(
+                    select(EntrustUploadLine).where(EntrustUploadLine.batch_id == batch.id)
+                )).scalars().all()
+                ship_dates = [l.required_ship_date for l in lines if l.required_ship_date]
+                recv_dates = [l.required_receive_date for l in lines if l.required_receive_date]
+                if ship_date is None and ship_dates:
+                    ship_date = min(ship_dates)
+                if receive_date is None and recv_dates:
+                    receive_date = min(recv_dates)
+                if not mold_nos:
+                    line_molds = [l.mold_no for l in lines if l.mold_no]
+                    mold_nos = '、'.join(dict.fromkeys(line_molds)) if line_molds else None
+
+        return {
+            'mold_nos': mold_nos,
+            'total_price': total_price if total_price else None,
+            'required_ship_date': ship_date,
+            'required_receive_date': receive_date,
+        }
+
+    @staticmethod
+    async def get_project_detail(db: AsyncSession, project_id: int):
+        """获取项目详情（含汇总字段）"""
+        stmt = select(EntrustProject).where(EntrustProject.id == project_id)
+        result = (await db.execute(stmt)).scalar_one_or_none()
+        if not result:
+            return None
+        summary = await ProjectService._project_summary(db, project_id)
+        data = ProjectResponse.model_validate(result).model_dump()
+        data.update(summary)
+        return ProjectResponse(**data)
+
+    @staticmethod
+    async def create_project(db: AsyncSession, data: ProjectCreate, user_id: int):
+        """创建项目（自动生成项目编号）"""
+        # 生成项目编号
+        year_suffix = datetime.now().strftime('%y')
+        count_stmt = select(func.count()).select_from(EntrustProject)
+        count = (await db.execute(count_stmt)).scalar() or 0
+        seq = count + 1
+        project_no = f'E{year_suffix}-{seq:04d}'
+
+        project = EntrustProject(
+            project_no=project_no,
+            name=data.name,
+            customer=data.customer,
+            deadline=data.deadline,
+            unit_price=data.unit_price,
+            quantity=data.quantity,
+            description=data.description,
+            status='drafted',
+            created_by=user_id,
+        )
+        db.add(project)
+        await db.flush()
+        await db.commit()
+        await db.refresh(project)
+        return ProjectResponse.model_validate(project)
+
+    @staticmethod
+    async def update_project(db: AsyncSession, project_id: int, data: ProjectUpdate):
+        """更新项目"""
+        stmt = select(EntrustProject).where(EntrustProject.id == project_id)
+        project = (await db.execute(stmt)).scalar_one_or_none()
+        if not project:
+            return None
+
+        update_data = data.model_dump(exclude_unset=True)
+        for k, v in update_data.items():
+            setattr(project, k, v)
+        await db.flush()
+        await db.commit()
+        await db.refresh(project)
+        return ProjectResponse.model_validate(project)
+
+    @staticmethod
+    async def _delete_project_orders(db: AsyncSession, project_id: int) -> None:
+        """删除项目下工单及其子表（异常/进度/日志等无级联外键需先删）"""
+        order_ids = list(
+            (await db.execute(
+                select(EntrustOutsourceOrder.id).where(EntrustOutsourceOrder.project_id == project_id)
+            )).scalars().all()
+        )
+        if not order_ids:
+            return
+        await db.execute(sa_delete(EntrustException).where(EntrustException.order_id.in_(order_ids)))
+        await db.execute(
+            sa_delete(EntrustProductionProgress).where(EntrustProductionProgress.order_id.in_(order_ids))
+        )
+        await db.execute(sa_delete(EntrustOperationLog).where(EntrustOperationLog.order_id.in_(order_ids)))
+        await db.execute(sa_delete(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id.in_(order_ids)))
+
+    @staticmethod
+    async def delete_project(db: AsyncSession, project_id: int):
+        """删除项目及其关联数据（模具、零件、批次、询价、工单），不删图纸"""
+        stmt = select(EntrustProject).where(EntrustProject.id == project_id)
+        project = (await db.execute(stmt)).scalar_one_or_none()
+        if not project:
+            return False
+
+        # 1. 删除工单（含异常、生产进度、操作日志；收发/零件行由库级 CASCADE 处理）
+        #    先查工单号，删除后清理对应的原料收货 JSON 文件
+        order_nos = (await db.execute(
+            select(EntrustOutsourceOrder.order_no).where(EntrustOutsourceOrder.project_id == project_id)
+        )).scalars().all()
+        await ProjectService._delete_project_orders(db, project_id)
+        if order_nos:
+            from module_entrust.service.order_json_export import delete_order_json
+            for order_no in order_nos:
+                delete_order_json(order_no)
+
+        # 2. 找到关联的询价单，删除报价、邀请，再删询价单
+        req_ids = (await db.execute(
+            select(EntrustOutsourceRequest.id).where(EntrustOutsourceRequest.project_id == project_id)
+        )).scalars().all()
+        if req_ids:
+            inv_ids = (await db.execute(
+                select(EntrustInvitation.id).where(EntrustInvitation.request_id.in_(req_ids))
+            )).scalars().all()
+            if inv_ids:
+                await db.execute(sa_delete(EntrustQuotation).where(EntrustQuotation.invitation_id.in_(inv_ids)))
+            await db.execute(sa_delete(EntrustInvitation).where(EntrustInvitation.request_id.in_(req_ids)))
+            await db.execute(sa_delete(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id.in_(req_ids)))
+
+        # 3. 删除零件
+        await db.execute(sa_delete(EntrustPart).where(EntrustPart.project_id == project_id))
+
+        # 4. 删除模具
+        await db.execute(sa_delete(EntrustMold).where(EntrustMold.project_id == project_id))
+
+        # 5. 删除上传批次明细和批次（断开 project_id 关联）
+        batch_ids = (await db.execute(
+            select(EntrustUploadBatch.id).where(EntrustUploadBatch.project_id == project_id)
+        )).scalars().all()
+        if batch_ids:
+            await db.execute(sa_delete(EntrustUploadLine).where(EntrustUploadLine.batch_id.in_(batch_ids)))
+            await db.execute(sa_delete(EntrustUploadBatch).where(EntrustUploadBatch.id.in_(batch_ids)))
+
+        # 6. 删除项目附件（不删图纸表 entrust_drawings）
+        await db.execute(sa_delete(EntrustAttachment).where(
+            EntrustAttachment.related_type == 'project', EntrustAttachment.related_id == project_id
+        ))
+
+        # 7. 删除项目
+        await db.delete(project)
+        await db.flush()
+        await db.commit()
+        return True
+
+    # --- 模具套 ---
+
+    @staticmethod
+    async def create_mold(db: AsyncSession, project_id: int, data: MoldCreate):
+        mold = EntrustMold(
+            project_id=project_id,
+            name=data.name,
+            sort_no=data.sort_no or 0,
+            remark=data.remark,
+        )
+        db.add(mold)
+        await db.flush()
+        await db.commit()
+        await db.refresh(mold)
+        return MoldResponse.model_validate(mold)
+
+    @staticmethod
+    async def get_molds(db: AsyncSession, project_id: int):
+        stmt = select(EntrustMold).where(EntrustMold.project_id == project_id).order_by(EntrustMold.sort_no)
+        result = (await db.execute(stmt)).scalars().all()
+        return [MoldResponse.model_validate(r) for r in result]
+
+    # --- 零件 ---
+
+    @staticmethod
+    async def create_part(db: AsyncSession, project_id: int, data: PartCreate):
+        l, w, t, merged_spec = ProjectService._resolve_lwt(
+            data.spec, data.length_val, data.width_val, data.thickness_val,
+        )
+        part = EntrustPart(
+            project_id=project_id,
+            mold_id=data.mold_id,
+            part_no=data.part_no or '',
+            part_name=data.part_name,
+            material=data.material,
+            material_id=data.material_id,
+            qty=data.qty,
+            spec=merged_spec or data.spec,
+            length_val=l,
+            width_val=w,
+            thickness_val=t,
+            part_type=data.part_type,
+            processes_json=data.processes,
+            process_method_ids=data.process_method_ids,
+        )
+        db.add(part)
+        await db.flush()
+        await db.commit()
+        await db.refresh(part)
+        return ProjectService._part_to_response(part, None)
+
+    @staticmethod
+    async def get_parts(db: AsyncSession, project_id: int, refresh_cost: bool = False):
+        stmt = select(EntrustPart).where(EntrustPart.project_id == project_id).order_by(EntrustPart.id)
+        parts = (await db.execute(stmt)).scalars().all()
+        molds = (await db.execute(
+            select(EntrustMold).where(EntrustMold.project_id == project_id)
+        )).scalars().all()
+        mold_map = {m.id: m for m in molds}
+
+        if refresh_cost and parts:
+            await ProjectService._refresh_parts_cost_from_91(db, list(parts), mold_map)
+            await db.commit()
+
+        code_map = await ProcessService.get_code_map(db)
+        out = []
+        for r in parts:
+            disp = None
+            if r.accounting_process:
+                disp = ProcessService.format_route_display(r.accounting_process, code_map)
+            out.append(ProjectService._part_to_response(
+                r, mold_map.get(r.mold_id), process_display=disp,
+            ))
+
+        # 图纸匹配：查询项目模具对应的可用图纸，前缀匹配 part_no → drawing.part_code
+        mold_names = [m.name for m in molds]
+        if mold_names:
+            drawing_stmt = select(EntrustDrawing).where(
+                EntrustDrawing.mold_code.in_(mold_names),
+                EntrustDrawing.status == 'available',
+                EntrustDrawing.is_latest == True,
+            )
+            drawings = (await db.execute(drawing_stmt)).scalars().all()
+            for i, r in enumerate(parts):
+                if r.part_no:
+                    upper = r.part_no.upper()
+                    matched = next((d for d in drawings if (d.part_code or '').upper().startswith(upper)), None)
+                    if matched:
+                        out[i].drawing_id = matched.id
+
+        return out
+
+    @staticmethod
+    async def refresh_parts_cost(db: AsyncSession, project_id: int) -> dict:
+        """从 91 成本库刷新本项目全部零件核算价。"""
+        stmt = select(EntrustPart).where(EntrustPart.project_id == project_id)
+        parts = (await db.execute(stmt)).scalars().all()
+        if not parts:
+            return {'total': 0, 'queried': 0, 'matched': 0}
+        molds = (await db.execute(
+            select(EntrustMold).where(EntrustMold.project_id == project_id)
+        )).scalars().all()
+        mold_map = {m.id: m for m in molds}
+        stats = await ProjectService._refresh_parts_cost_from_91(db, list(parts), mold_map)
+        await db.commit()
+        return stats
+
+    @staticmethod
+    async def update_part(db: AsyncSession, part_id: int, data: PartUpdate):
+        stmt = select(EntrustPart).where(EntrustPart.id == part_id)
+        part = (await db.execute(stmt)).scalar_one_or_none()
+        if not part:
+            return None
+        update_data = data.model_dump(exclude_unset=True)
+        if 'processes' in update_data:
+            part.processes_json = update_data.pop('processes')
+        lwt_keys = ('length_val', 'width_val', 'thickness_val', 'spec')
+        if any(k in update_data for k in lwt_keys):
+            l, w, t, merged = ProjectService._resolve_lwt(
+                update_data.get('spec', part.spec),
+                update_data.get('length_val', float(part.length_val) if part.length_val is not None else None),
+                update_data.get('width_val', float(part.width_val) if part.width_val is not None else None),
+                update_data.get('thickness_val', float(part.thickness_val) if part.thickness_val is not None else None),
+            )
+            part.length_val = l
+            part.width_val = w
+            part.thickness_val = t
+            if merged:
+                part.spec = merged
+            for k in lwt_keys:
+                update_data.pop(k, None)
+        price_keys = ('unit_price', 'processing_fee', 'heat_treatment_fee', 'total_amount')
+        price_touched = False
+        for k in price_keys:
+            if k in update_data:
+                val = update_data.pop(k)
+                setattr(part, k, _dec(val) if val is not None else None)
+                price_touched = True
+        if price_touched:
+            has_price = any(
+                getattr(part, k) is not None and getattr(part, k) != 0
+                for k in price_keys
+            )
+            part.cost_matched = 1 if has_price else 0
+        for k, v in update_data.items():
+            setattr(part, k, v)
+        await db.flush()
+        await db.commit()
+        await db.refresh(part)
+        return ProjectService._part_to_response(part, None)
+
+    # --- 附件 ---
+
+    @staticmethod
+    async def get_attachments(db: AsyncSession, related_type: str, related_id: int):
+        stmt = select(EntrustAttachment).where(
+            EntrustAttachment.related_type == related_type,
+            EntrustAttachment.related_id == related_id,
+        ).order_by(EntrustAttachment.created_at.desc())
+        result = (await db.execute(stmt)).scalars().all()
+        return [AttachmentResponse.model_validate(r) for r in result]
+
+    @staticmethod
+    async def add_attachment(db: AsyncSession, related_type: str, related_id: int,
+                             file_name: str, file_path: str, file_size: int,
+                             mime_type: str, category: str, uploaded_by: int):
+        att = EntrustAttachment(
+            related_type=related_type,
+            related_id=related_id,
+            file_name=file_name,
+            file_path=file_path,
+            file_size=file_size,
+            mime_type=mime_type,
+            category=category,
+            uploaded_by=uploaded_by,
+        )
+        db.add(att)
+        await db.flush()
+        await db.commit()
+        await db.refresh(att)
+        return AttachmentResponse.model_validate(att)

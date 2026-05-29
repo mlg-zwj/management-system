@@ -1,0 +1,890 @@
+"""
+委外加工 — 询价/报价 Service
+"""
+import logging
+from datetime import datetime
+from decimal import Decimal
+
+logger = logging.getLogger(__name__)
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from module_entrust.entity.do.entrust_do import (
+    EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation,
+    EntrustOutsourceOrder, EntrustSupplier, EntrustProject, EntrustDrawing,
+)
+from module_entrust.entity.vo.entrust_vo import (
+    InquiryCreate, InquirySend, InquiryQuery, InquiryResponse,
+    QuoteSubmit, QuoteResponse, QuoteDraftSave, QuoteDecline,
+    OutsourceOrderResponse, OrderStatusTransition,
+    InquiryGroupedResponse, GroupedSupplierQuote, GroupedInquiryBrief,
+    DrawingBrief,
+)
+from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
+from module_entrust.service.order_fulfillment_constants import (
+    ORDER_STATUS_OPEN,
+    ORDER_STATUS_REJECTED,
+    ACTIVE_ORDER_STATUSES,
+)
+
+
+class InquiryService:
+    """询价管理服务"""
+
+    @staticmethod
+    async def _format_delivery_date_label(db: AsyncSession, inquiry: EntrustOutsourceRequest) -> str:
+        """交期展示为需求收货日期（询价单 delivery_date 或项目零件汇总）。"""
+        d = inquiry.delivery_date
+        if not d and inquiry.project_id:
+            from module_entrust.service.project_service import ProjectService
+            summary = await ProjectService._project_summary(db, inquiry.project_id)
+            d = summary.get('required_receive_date')
+        if d:
+            return d.isoformat()[:10] if hasattr(d, 'isoformat') else str(d)[:10]
+        return '未设置'
+
+    @staticmethod
+    async def create_inquiry(db: AsyncSession, data: InquiryCreate, user_id: int):
+        inquiry = EntrustOutsourceRequest(
+            project_id=data.project_id,
+            title=data.title,
+            scope_json=data.scope_json,
+            deadline=data.deadline,
+            status='draft',
+            created_by=user_id,
+            customer_name=data.customer_name,
+            customer_contact=data.customer_contact,
+            customer_phone=data.customer_phone,
+            order_no=data.order_no,
+            inquiry_date=data.inquiry_date,
+            delivery_date=data.delivery_date,
+            material_preparation=data.material_preparation or 'our_side',
+        )
+        db.add(inquiry)
+        await db.flush()
+        await db.commit()
+        await db.refresh(inquiry)
+        return InquiryResponse.model_validate(inquiry)
+
+    @staticmethod
+    async def get_inquiry_list(db: AsyncSession, query: InquiryQuery):
+        stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id > 0)
+        if query.project_id:
+            stmt = stmt.where(EntrustOutsourceRequest.project_id == query.project_id)
+        if query.status:
+            stmt = stmt.where(EntrustOutsourceRequest.status == query.status)
+
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = (await db.execute(count_stmt)).scalar()
+
+        offset = (query.page_num - 1) * query.page_size
+        stmt = stmt.order_by(EntrustOutsourceRequest.created_at.desc()).offset(offset).limit(query.page_size)
+        result = (await db.execute(stmt)).scalars().all()
+
+        rows = [InquiryResponse.model_validate(r) for r in result]
+        return rows, total
+
+    @staticmethod
+    async def get_inquiry_detail(db: AsyncSession, inquiry_id: int):
+        stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == inquiry_id)
+        result = (await db.execute(stmt)).scalar_one_or_none()
+        if not result:
+            return None
+        return InquiryResponse.model_validate(result)
+
+    @staticmethod
+    async def delete_inquiry(db: AsyncSession, inquiry_id: int):
+        """删除询价单"""
+        stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == inquiry_id)
+        inquiry = (await db.execute(stmt)).scalar_one_or_none()
+        if not inquiry:
+            return None
+        await db.delete(inquiry)
+        await db.commit()
+        return True
+
+    @staticmethod
+    async def send_inquiry(db: AsyncSession, inquiry_id: int, data: InquirySend):
+        """发送询价邀请给多个加工方（跳过已存在待回复邀请的加工方）"""
+        stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == inquiry_id)
+        inquiry = (await db.execute(stmt)).scalar_one_or_none()
+        if not inquiry:
+            return None
+
+        # ---- 发送前自动查找/拆图，将 drawing_id 写入 scope_json ----
+        await InquiryService._ensure_drawings(db, inquiry)
+
+        # 查询该供应商在该项目中已有的待回复邀请
+        project_id = inquiry.project_id
+        existing_stmt = (
+            select(EntrustInvitation)
+            .join(EntrustOutsourceRequest, EntrustInvitation.request_id == EntrustOutsourceRequest.id)
+            .where(
+                EntrustOutsourceRequest.project_id == project_id,
+                EntrustInvitation.supplier_id.in_(data.supplier_ids),
+                EntrustInvitation.status.in_(('sent', 'draft_quoted')),
+            )
+        )
+        existing_invs = (await db.execute(existing_stmt)).scalars().all()
+        # 已有待回复的 supplier_ids
+        pending_supplier_ids = {inv.supplier_id for inv in existing_invs}
+
+        now = datetime.now()
+        skipped = []
+        new_invitations: list[tuple[int, EntrustInvitation]] = []
+        for sid in data.supplier_ids:
+            if sid in pending_supplier_ids:
+                skipped.append(sid)
+                continue
+            inv = EntrustInvitation(
+                request_id=inquiry_id,
+                supplier_id=sid,
+                status='sent',
+                sent_at=now,
+            )
+            db.add(inv)
+            new_invitations.append((sid, inv))
+
+        if not skipped or len(skipped) < len(data.supplier_ids):
+            inquiry.status = 'sent'
+        await db.flush()
+
+        ws_list: list[dict | None] = []
+        our_uid = inquiry.created_by
+        if our_uid:
+            from module_entrust.service.chat_notify_service import ChatNotifyService
+            for sid, inv in new_invitations:
+                p = await ChatNotifyService.notify_inquiry_supplier(
+                    db,
+                    inquiry_id=inquiry_id,
+                    project_id=project_id,
+                    supplier_id=sid,
+                    our_user_id=int(our_uid),
+                    actor_user_id=int(our_uid),
+                    actor_side='our',
+                    content='【系统】收到新的询价邀请，请及时查看并报价',
+                    event='inquiry_sent',
+                    extra={'invitation_id': inv.id, 'project_id': project_id},
+                )
+                if p:
+                    ws_list.append(p)
+
+        await db.commit()
+        if ws_list:
+            from module_entrust.service.chat_notify_service import ChatNotifyService
+            await ChatNotifyService.push_all_after_commit(ws_list)
+        return {'skipped': skipped}
+
+    @staticmethod
+    async def _ensure_drawings(db: AsyncSession, inquiry):
+        """
+        发送询价前，遍历 scope_json 中每个零件，
+        用 mold_code + part_no 查图纸库 → 没有则去D盘找原图拆图 → drawing_id 写回 scope_json
+        """
+        from module_entrust.service.drawing_service import lookup_drawings
+
+        scope_json = inquiry.scope_json
+        if not scope_json or not isinstance(scope_json, list):
+            return
+
+        updated = False
+        for item in scope_json:
+            mold_code = item.get('mold_code', '')
+            part_no = item.get('part_no', '')
+            if not mold_code or not part_no:
+                continue
+
+            # 已有 drawing_id 则跳过
+            if item.get('drawing_id'):
+                continue
+
+            try:
+                results = await lookup_drawings(db, mold_code, part_no)
+                if results and results[0].get('found'):
+                    item['drawing_id'] = results[0]['drawing_id']
+                    updated = True
+                    logger.info(f'[询价图纸] {mold_code}/{part_no} → drawing_id={results[0]["drawing_id"]}')
+                else:
+                    msg = results[0].get('message', '未找到') if results else '未找到'
+                    logger.warning(f'[询价图纸] {mold_code}/{part_no} 未找到: {msg}')
+            except Exception as e:
+                logger.error(f'[询价图纸] {mold_code}/{part_no} 查找异常: {e}')
+
+        if updated:
+            inquiry.scope_json = list(scope_json)  # 触发 SQLAlchemy 检测 JSON 变更
+            await db.flush()
+
+    @staticmethod
+    async def get_invitations(db: AsyncSession, inquiry_id: int):
+        """获取询价单的邀请列表（含供应商名称、报价信息、拒绝备注）"""
+        stmt = (
+            select(EntrustInvitation, EntrustSupplier.name, EntrustSupplier.contact_name, EntrustSupplier.contact_phone)
+            .join(EntrustSupplier, EntrustInvitation.supplier_id == EntrustSupplier.id)
+            .where(EntrustInvitation.request_id == inquiry_id)
+        )
+        result = (await db.execute(stmt)).all()
+
+        items = []
+        for inv, supplier_name, contact_name, contact_phone in result:
+            item = {
+                'id': inv.id,
+                'supplier_id': inv.supplier_id,
+                'supplier_name': supplier_name,
+                'supplier_contact': contact_name,
+                'supplier_phone': contact_phone,
+                'status': inv.status,
+                'sent_at': inv.sent_at.isoformat() if inv.sent_at else None,
+                'quoted_at': inv.quoted_at.isoformat() if inv.quoted_at else None,
+                'decline_remark': inv.decline_remark,
+                'quotation': None,
+                'draft_quote_json': inv.draft_quote_json,
+            }
+            if inv.status == 'quoted':
+                q_stmt = select(EntrustQuotation).where(EntrustQuotation.invitation_id == inv.id)
+                q = (await db.execute(q_stmt)).scalar_one_or_none()
+                if q:
+                    item['quotation'] = QuoteResponse.model_validate(q).model_dump()
+            items.append(item)
+        return items
+
+    @staticmethod
+    async def save_draft_quote(db: AsyncSession, invitation_id: int, data: QuoteDraftSave):
+        """加工方保存报价草稿（可反复修改）"""
+        stmt = select(EntrustInvitation).where(EntrustInvitation.id == invitation_id)
+        invitation = (await db.execute(stmt)).scalar_one_or_none()
+        if not invitation:
+            return None
+        invitation.draft_quote_json = data.draft_quote_json
+        if invitation.status == 'sent':
+            invitation.status = 'draft_quoted'
+        await db.flush()
+        await db.commit()
+        return True
+
+    @staticmethod
+    async def submit_quote(db: AsyncSession, invitation_id: int, data: QuoteSubmit, user_id: int):
+        """加工方提交报价"""
+        stmt = select(EntrustInvitation).where(EntrustInvitation.id == invitation_id)
+        invitation = (await db.execute(stmt)).scalar_one_or_none()
+        if not invitation:
+            return None
+
+        now = datetime.now()
+        quote = EntrustQuotation(
+            invitation_id=invitation_id,
+            unit_price=data.unit_price,
+            lead_time_days=data.lead_time_days,
+            note=data.note,
+            lines_json=data.lines,
+            submitted_by=user_id,
+            submitted_at=now,
+        )
+        db.add(quote)
+
+        invitation.status = 'quoted'
+        invitation.quoted_at = now
+
+        # 同步更新询价单状态为 quoted
+        req_stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == invitation.request_id)
+        inquiry = (await db.execute(req_stmt)).scalar_one_or_none()
+        if inquiry and inquiry.status == 'sent':
+            inquiry.status = 'quoted'
+
+        await db.flush()
+
+        ws = None
+        if inquiry:
+            our_uid = inquiry.created_by
+            if our_uid:
+                from module_entrust.service.chat_notify_service import ChatNotifyService
+                delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+                ws = await ChatNotifyService.notify_inquiry_supplier(
+                    db,
+                    inquiry_id=inquiry.id,
+                    project_id=inquiry.project_id,
+                    supplier_id=invitation.supplier_id,
+                    our_user_id=int(our_uid),
+                    actor_user_id=user_id,
+                    actor_side='supplier',
+                    content=(
+                        f'【系统】加工方已提交报价：单价 ¥{data.unit_price}，'
+                        f'交期 {delivery_label}'
+                    ),
+                    event='quote_submitted',
+                    extra={
+                        'quotation_id': quote.id,
+                        'unit_price': data.unit_price,
+                        'project_id': inquiry.project_id,
+                        'inquiry_id': inquiry.id,
+                        'delivery_date': delivery_label if delivery_label != '未设置' else None,
+                    },
+                )
+
+        await db.commit()
+        if ws:
+            from module_entrust.service.chat_notify_service import ChatNotifyService
+            await ChatNotifyService.push_after_commit(ws)
+        await db.refresh(quote)
+        return QuoteResponse.model_validate(quote)
+
+    @staticmethod
+    async def decline_invitation(db: AsyncSession, invitation_id: int, data: QuoteDecline):
+        """加工方拒绝询价"""
+        stmt = select(EntrustInvitation).where(EntrustInvitation.id == invitation_id)
+        invitation = (await db.execute(stmt)).scalar_one_or_none()
+        if not invitation:
+            return None
+        invitation.status = 'declined'
+        invitation.decline_remark = data.decline_remark
+        invitation.quoted_at = datetime.now()
+        await db.flush()
+        await db.commit()
+        return True
+
+    @staticmethod
+    async def award_inquiry(db: AsyncSession, inquiry_id: int, quotation_id: int, user_id: int):
+        """确认下单：将询价单授予某个报价，等待加工商接单"""
+        inquiry_stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == inquiry_id)
+        inquiry = (await db.execute(inquiry_stmt)).scalar_one_or_none()
+        if not inquiry:
+            return None
+
+        # 检查该项目是否已存在未拒绝的委外工单（rejected 的允许重新选标）
+        existing_order = (await db.execute(
+            select(EntrustOutsourceOrder).where(
+                EntrustOutsourceOrder.project_id == inquiry.project_id,
+                EntrustOutsourceOrder.status.in_(ACTIVE_ORDER_STATUSES),
+            ).limit(1)
+        )).scalar()
+        if existing_order:
+            raise ValueError('该项目已存在进行中的委外工单，不可重复下单')
+
+        quote_stmt = select(EntrustQuotation).where(EntrustQuotation.id == quotation_id)
+        quote = (await db.execute(quote_stmt)).scalar_one_or_none()
+        if not quote:
+            return None
+
+        inv_stmt = select(EntrustInvitation).where(EntrustInvitation.id == quote.invitation_id)
+        invitation = (await db.execute(inv_stmt)).scalar_one_or_none()
+
+        # 生成委外工单（待接单状态）
+        import time
+        order_no = f'EO-{int(time.time())}-{inquiry_id:04d}'
+
+        order = EntrustOutsourceOrder(
+            request_id=inquiry_id,
+            quotation_id=quotation_id,
+            supplier_id=invitation.supplier_id if invitation else None,
+            project_id=inquiry.project_id,
+            order_no=order_no,
+            unit_price=quote.unit_price,
+            lead_time_days=quote.lead_time_days,
+            status=ORDER_STATUS_OPEN,
+            stage='pending_accept',
+            created_by=user_id,
+        )
+        db.add(order)
+
+        inquiry.status = 'awarded'
+        inquiry.winning_quote_id = quotation_id
+        inquiry.closed_at = datetime.now()
+        await db.flush()
+
+        from module_entrust.service.chat_notify_service import ChatNotifyService
+        ws = await ChatNotifyService.notify_order(
+            db, order,
+            actor_user_id=user_id,
+            actor_side='our',
+            content=f'【系统】您有新的委外工单待接单：{order_no}',
+            event='order_pending_accept',
+        )
+        await db.commit()
+        await ChatNotifyService.push_after_commit(ws)
+        await db.refresh(order)
+        return OutsourceOrderResponse.model_validate(order)
+
+    @staticmethod
+    async def assign_order_by_supplier(
+        db: AsyncSession,
+        project_id: int,
+        supplier_id: int,
+        unit_price: float | None,
+        user_id: int,
+    ):
+        """按加工方直接生成待接单工单（不依赖报价单）"""
+        inquiry = (await db.execute(
+            select(EntrustOutsourceRequest)
+            .where(EntrustOutsourceRequest.project_id == project_id)
+            .order_by(EntrustOutsourceRequest.created_at.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        if not inquiry:
+            raise ValueError('该项目尚无询价单，请先发送询价')
+
+        existing_order = (await db.execute(
+            select(EntrustOutsourceOrder).where(
+                EntrustOutsourceOrder.project_id == project_id,
+                EntrustOutsourceOrder.status.in_(ACTIVE_ORDER_STATUSES),
+            ).limit(1)
+        )).scalar()
+        if existing_order:
+            raise ValueError('该项目已存在进行中的委外工单，不可重复下单')
+
+        inv = (await db.execute(
+            select(EntrustInvitation).where(
+                EntrustInvitation.request_id == inquiry.id,
+                EntrustInvitation.supplier_id == supplier_id,
+            ).order_by(EntrustInvitation.sent_at.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        if not inv:
+            raise ValueError('该加工方未收到本项目的询价邀请，请先发送询价')
+
+        import time
+        order_no = f'EO-{int(time.time())}-{inquiry.id:04d}'
+        order = EntrustOutsourceOrder(
+            request_id=inquiry.id,
+            quotation_id=None,
+            supplier_id=supplier_id,
+            project_id=project_id,
+            order_no=order_no,
+            unit_price=unit_price,
+            status=ORDER_STATUS_OPEN,
+            stage='pending_accept',
+            created_by=user_id,
+        )
+        db.add(order)
+        inquiry.status = 'awarded'
+        inquiry.closed_at = datetime.now()
+        await db.flush()
+
+        from module_entrust.service.chat_notify_service import ChatNotifyService
+        ws = await ChatNotifyService.notify_order(
+            db, order,
+            actor_user_id=user_id,
+            actor_side='our',
+            content=f'【系统】您有新的委外工单待接单：{order_no}',
+            event='order_pending_accept',
+        )
+        await db.commit()
+        await ChatNotifyService.push_after_commit(ws)
+        await db.refresh(order)
+        return OutsourceOrderResponse.model_validate(order)
+
+    # 本地优先排序参考地区
+    LOCAL_PROVINCE = '山东'
+    LOCAL_CITY = '青岛'
+
+    @staticmethod
+    async def _query_project_drawings(db: AsyncSession, project_id: int) -> list[DrawingBrief]:
+        """查询项目所有可用的拆图，返回 DrawingBrief 列表"""
+        from module_entrust.entity.do.entrust_do import EntrustMold
+        from module_entrust.service.drawing_service import normalize_mold_code
+
+        # 查项目的模具号
+        molds = (await db.execute(
+            select(EntrustMold).where(EntrustMold.project_id == project_id)
+        )).scalars().all()
+        mold_codes = list({normalize_mold_code(m.name or '') for m in molds if m.name})
+
+        if not mold_codes:
+            return []
+
+        # 查所有可用图纸
+        drawings = (await db.execute(
+            select(EntrustDrawing).where(
+                EntrustDrawing.mold_code.in_(mold_codes),
+                EntrustDrawing.is_latest == True,
+                EntrustDrawing.status == 'available',
+            ).order_by(EntrustDrawing.mold_code, EntrustDrawing.part_code)
+        )).scalars().all()
+
+        return [
+            DrawingBrief(
+                id=d.id,
+                mold_code=d.mold_code,
+                part_code=d.part_code,
+                file_name=d.file_name,
+                file_size_kb=d.file_size_kb,
+                download_url=f'/entrust/drawing/download/{d.id}',
+            )
+            for d in drawings
+        ]
+
+    @staticmethod
+    def _location_rank(province: str, city: str) -> int:
+        if city == InquiryService.LOCAL_CITY and province == InquiryService.LOCAL_PROVINCE:
+            return 0
+        if province == InquiryService.LOCAL_PROVINCE:
+            return 1
+        return 2
+
+    @staticmethod
+    async def get_grouped_list(db: AsyncSession, page_num: int = 1, page_size: int = 10):
+        """按项目分组查询询价汇总"""
+        # 查询所有有询价单的项目
+        project_ids_stmt = (
+            select(EntrustOutsourceRequest.project_id, func.count(EntrustOutsourceRequest.id))
+            .group_by(EntrustOutsourceRequest.project_id)
+            .order_by(EntrustOutsourceRequest.project_id.desc())
+        )
+        project_rows = (await db.execute(project_ids_stmt)).all()
+
+        total = len(project_rows)
+        offset = (page_num - 1) * page_size
+        paged = project_rows[offset:offset + page_size]
+
+        results = []
+        for project_id, inquiry_count in paged:
+            # 获取项目信息
+            proj_stmt = select(EntrustProject).where(EntrustProject.id == project_id)
+            project = (await db.execute(proj_stmt)).scalar_one_or_none()
+            if not project:
+                continue
+
+            # 获取该项目所有询价单
+            req_stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.project_id == project_id)
+            requests = (await db.execute(req_stmt)).scalars().all()
+
+            latest_at = None
+            for r in requests:
+                if r.created_at and (not latest_at or r.created_at > latest_at):
+                    latest_at = r.created_at
+
+            # 获取所有邀请（含供应商和报价）
+            req_ids = [r.id for r in requests]
+            all_suppliers = []
+
+            if req_ids:
+                inv_stmt = (
+                    select(EntrustInvitation, EntrustSupplier)
+                    .join(EntrustSupplier, EntrustInvitation.supplier_id == EntrustSupplier.id)
+                    .where(EntrustInvitation.request_id.in_(req_ids))
+                )
+                inv_rows = (await db.execute(inv_stmt)).all()
+
+                # 按 supplier_id 去重，取最新的一条
+                supplier_map = {}
+                for inv, supplier in inv_rows:
+                    sid = supplier.id
+                    if sid not in supplier_map:
+                        supplier_map[sid] = (inv, supplier)
+                    else:
+                        # 保留最新的邀请（sent_at 更大的）
+                        prev_inv, _ = supplier_map[sid]
+                        if inv.sent_at and prev_inv.sent_at and inv.sent_at > prev_inv.sent_at:
+                            supplier_map[sid] = (inv, supplier)
+
+                quoted_count = 0
+                # request_id -> delivery_date 映射
+                req_delivery_map = {r.id: r.delivery_date for r in requests}
+
+                for sid, (inv, supplier) in supplier_map.items():
+                    quotation = None
+                    quotation_id = None
+                    if inv.status == 'quoted':
+                        q_stmt = select(EntrustQuotation).where(EntrustQuotation.invitation_id == inv.id)
+                        q = (await db.execute(q_stmt)).scalar_one_or_none()
+                        if q:
+                            quotation = q
+                            quotation_id = q.id
+                            quoted_count += 1
+
+                    # 找到关联的 request_id
+                    req_id = inv.request_id
+
+                    all_suppliers.append({
+                        'supplier_id': sid,
+                        'supplier_name': supplier.name,
+                        'province': supplier.province,
+                        'city': supplier.city,
+                        'invitation_id': inv.id,
+                        'invitation_status': inv.status,
+                        'request_id': req_id,
+                        'quotation_id': quotation_id,
+                        'unit_price': float(quotation.unit_price) if quotation and quotation.unit_price else None,
+                        'lead_time_days': quotation.lead_time_days if quotation else None,
+                        'delivery_date': req_delivery_map.get(req_id),
+                        'lines_json': quotation.lines_json if quotation else inv.draft_quote_json,
+                        'note': quotation.note if quotation else None,
+                        'quoted_at': quotation.submitted_at if quotation else None,
+                        'sent_at': inv.sent_at,
+                    })
+
+                # 排序：有报价的排前面 → 本地优先 → 价格升序
+                all_suppliers.sort(key=lambda x: (
+                    0 if x['unit_price'] is not None else 1,
+                    InquiryService._location_rank(x.get('province', ''), x.get('city', '')),
+                    x['unit_price'] if x['unit_price'] is not None else 999999,
+                ))
+
+                # 添加排名
+                rank = 0
+                for s in all_suppliers:
+                    if s['unit_price'] is not None:
+                        rank += 1
+                        s['rank'] = rank
+                        s['rank_description'] = ''  # 先空着，后续算法填充
+                    else:
+                        s['rank'] = None
+                        s['rank_description'] = ''
+
+            supplier_quotes = [GroupedSupplierQuote(**s) for s in all_suppliers]
+
+            # 询价单摘要列表（用于导出）
+            inquiry_briefs = [GroupedInquiryBrief.model_validate(r) for r in requests]
+
+            # 检查该项目是否已存在未拒绝的委外工单
+            order_check = (await db.execute(
+                select(EntrustOutsourceOrder).where(
+                    EntrustOutsourceOrder.project_id == project_id,
+                    EntrustOutsourceOrder.status.in_(ACTIVE_ORDER_STATUSES),
+                ).limit(1)
+            )).scalar()
+            has_order = order_check is not None
+
+            # 查询项目图纸
+            project_drawings = await InquiryService._query_project_drawings(db, project_id)
+
+            results.append(InquiryGroupedResponse(
+                project_id=project_id,
+                project_name=project.name,
+                project_no=project.project_no,
+                inquiry_count=inquiry_count,
+                latest_inquiry_at=latest_at,
+                quoted_supplier_count=quoted_count if all_suppliers else 0,
+                total_supplier_count=len(all_suppliers),
+                suppliers=supplier_quotes,
+                inquiries=inquiry_briefs,
+                has_order=has_order,
+                project_drawings=project_drawings,
+                outsource_type=project.outsource_type,
+            ))
+
+        return results, total
+
+    @staticmethod
+    async def get_order_list(
+        db: AsyncSession,
+        page_num: int = 1,
+        page_size: int = 10,
+        status: str = None,
+        stage: str = None,
+    ):
+        """查询委外工单列表（含供应商名称、项目名称等）"""
+        stmt = select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id > 0)
+        if status:
+            stmt = stmt.where(EntrustOutsourceOrder.status == status)
+        if stage:
+            stmt = stmt.where(EntrustOutsourceOrder.stage == stage)
+        # 总数
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = (await db.execute(count_stmt)).scalar()
+        # 分页
+        offset = (page_num - 1) * page_size
+        stmt = stmt.order_by(EntrustOutsourceOrder.created_at.desc()).offset(offset).limit(page_size)
+        orders = (await db.execute(stmt)).scalars().all()
+
+        results = []
+        for order in orders:
+            item = OutsourceOrderResponse.model_validate(order).model_dump()
+            # 补充供应商名称及联系信息
+            if order.supplier_id:
+                sup = (await db.execute(select(EntrustSupplier).where(EntrustSupplier.id == order.supplier_id))).scalar_one_or_none()
+                item['supplier_name'] = sup.name if sup else ''
+                if sup:
+                    item['supplier_contact'] = sup.contact_name or ''
+                    item['supplier_phone'] = sup.contact_phone or ''
+                    addr_parts = [sup.province, sup.city, sup.district, sup.address]
+                    item['supplier_address'] = ''.join(a for a in addr_parts if a) or ''
+            # 补充项目名称
+            if order.project_id:
+                proj = (await db.execute(select(EntrustProject).where(EntrustProject.id == order.project_id))).scalar_one_or_none()
+                item['project_name'] = proj.name if proj else ''
+                item['project_no'] = proj.project_no if proj else ''
+                item['outsource_type'] = proj.outsource_type if proj else None
+            # 补充询价单信息（scope_json, delivery_date, material_preparation 等）
+            if order.request_id:
+                req = (await db.execute(select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == order.request_id))).scalar_one_or_none()
+                if req:
+                    item['scope_json'] = req.scope_json
+                    item['delivery_date'] = req.delivery_date.isoformat() if req.delivery_date else None
+                    item['material_preparation'] = req.material_preparation
+                    item['customer_name'] = req.customer_name
+                    item['order_no_ext'] = req.order_no
+                    item['deadline'] = req.deadline.isoformat() if req.deadline else None
+            # 补充报价明细
+            if order.quotation_id:
+                quote = (await db.execute(select(EntrustQuotation).where(EntrustQuotation.id == order.quotation_id))).scalar_one_or_none()
+                if quote:
+                    item['lines_json'] = quote.lines_json
+                    item['quote_note'] = quote.note
+            results.append(item)
+        return results, total
+
+    @staticmethod
+    async def accept_order(db: AsyncSession, order_id: int, supplier_user_id: int):
+        """加工商确认接单"""
+        # 根据 user_id 找到加工方
+        sup_stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
+        supplier = (await db.execute(sup_stmt)).scalar_one_or_none()
+        if not supplier:
+            raise ValueError('当前账号未关联加工方信息')
+
+        order = (await db.execute(
+            select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == order_id)
+        )).scalar_one_or_none()
+        if not order:
+            raise ValueError('工单不存在')
+        if order.supplier_id != supplier.id:
+            raise ValueError('无权操作此工单')
+        if order.status != ORDER_STATUS_OPEN or order.stage != 'pending_accept':
+            raise ValueError('工单状态不允许接单')
+
+        material_preparation = 'our_side'
+        if order.request_id:
+            req = (await db.execute(
+                select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == order.request_id)
+            )).scalar_one_or_none()
+            if req:
+                material_preparation = req.material_preparation or 'our_side'
+
+        order.stage = 'accepted'
+        order.updated_at = datetime.now()
+        await OrderFulfillmentService.on_order_accepted(db, order, material_preparation)
+        # 接单后初始化生产进度记录
+        from module_entrust.service.production_service import ProductionService
+        await ProductionService.init_progress_for_order(db, order_id)
+        # 操作日志
+        from module_entrust.service.operation_log_service import OperationLogService
+        await OperationLogService.add_log(
+            db, order_id=order_id, action='accept', target_type='order',
+            detail=f'加工商[{supplier.name}]确认接单', operator_id=supplier_user_id,
+            change_before='pending_accept', change_after='accepted',
+        )
+        # 导出原料收货信息 JSON
+        from module_entrust.service.order_json_export import generate_order_receiving_json
+        await generate_order_receiving_json(db, order)
+
+        from module_entrust.service.chat_notify_service import ChatNotifyService
+        ws = await ChatNotifyService.notify_order(
+            db, order,
+            actor_user_id=supplier_user_id,
+            actor_side='supplier',
+            content=f'【系统】加工方已确认接单，工单 {order.order_no}',
+            event='order_accepted',
+        )
+        await db.commit()
+        await ChatNotifyService.push_after_commit(ws)
+        await db.refresh(order)
+        return OutsourceOrderResponse.model_validate(order)
+
+    @staticmethod
+    async def reject_order(db: AsyncSession, order_id: int, supplier_user_id: int, reason: str = ''):
+        """加工商拒绝接单"""
+        # 根据 user_id 找到加工方
+        sup_stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
+        supplier = (await db.execute(sup_stmt)).scalar_one_or_none()
+        if not supplier:
+            raise ValueError('当前账号未关联加工方信息')
+
+        order = (await db.execute(
+            select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == order_id)
+        )).scalar_one_or_none()
+        if not order:
+            raise ValueError('工单不存在')
+        if order.supplier_id != supplier.id:
+            raise ValueError('无权操作此工单')
+        if order.status != ORDER_STATUS_OPEN or order.stage != 'pending_accept':
+            raise ValueError('工单状态不允许拒绝')
+
+        order.status = ORDER_STATUS_REJECTED
+        order.stage = 'pending_accept'
+        order.remark = (order.remark or '') + f'\n[加工商拒绝] {reason}'.strip()
+        order.updated_at = datetime.now()
+
+        # 将询价单状态恢复为 sent，允许重新选标
+        if order.request_id:
+            inquiry = (await db.execute(
+                select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == order.request_id)
+            )).scalar_one_or_none()
+            if inquiry:
+                inquiry.status = 'sent'
+                inquiry.winning_quote_id = None
+
+        # 操作日志
+        from module_entrust.service.operation_log_service import OperationLogService
+        await OperationLogService.add_log(
+            db, order_id=order_id, action='reject', target_type='order',
+            detail=f'加工商[{supplier.name}]拒绝接单，原因：{reason}', operator_id=supplier_user_id,
+            change_before='pending_accept', change_after='rejected',
+        )
+
+        from module_entrust.service.chat_notify_service import ChatNotifyService
+        reason_text = reason or '未填写'
+        ws = await ChatNotifyService.notify_order(
+            db, order,
+            actor_user_id=supplier_user_id,
+            actor_side='supplier',
+            content=f'【系统】加工方拒绝接单，工单 {order.order_no}，原因：{reason_text}',
+            event='order_rejected',
+        )
+        await db.commit()
+        await ChatNotifyService.push_after_commit(ws)
+        await db.refresh(order)
+        return OutsourceOrderResponse.model_validate(order)
+
+    @staticmethod
+    async def get_supplier_orders(db: AsyncSession, supplier_user_id: int):
+        """加工商查看自己的工单列表"""
+        sup_stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
+        supplier = (await db.execute(sup_stmt)).scalar_one_or_none()
+        if not supplier:
+            return []
+
+        orders = (await db.execute(
+            select(EntrustOutsourceOrder).where(
+                EntrustOutsourceOrder.supplier_id == supplier.id,
+                EntrustOutsourceOrder.status.in_(
+                    (*ACTIVE_ORDER_STATUSES, ORDER_STATUS_REJECTED, 'closed')
+                ),
+            ).order_by(EntrustOutsourceOrder.created_at.desc())
+        )).scalars().all()
+
+        results = []
+        for order in orders:
+            item = OutsourceOrderResponse.model_validate(order).model_dump()
+            # 补充供应商联系信息（自己的）
+            item['supplier_name'] = supplier.name
+            item['supplier_contact'] = supplier.contact_name or ''
+            item['supplier_phone'] = supplier.contact_phone or ''
+            addr_parts = [supplier.province, supplier.city, supplier.district, supplier.address]
+            item['supplier_address'] = ''.join(a for a in addr_parts if a) or ''
+            # 补充项目信息
+            if order.project_id:
+                proj = (await db.execute(
+                    select(EntrustProject).where(EntrustProject.id == order.project_id)
+                )).scalar_one_or_none()
+                item['project_name'] = proj.name if proj else ''
+                item['project_no'] = proj.project_no if proj else ''
+                item['outsource_type'] = proj.outsource_type if proj else None
+            # 补充询价单信息
+            if order.request_id:
+                req = (await db.execute(
+                    select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == order.request_id)
+                )).scalar_one_or_none()
+                if req:
+                    item['scope_json'] = req.scope_json
+                    item['delivery_date'] = req.delivery_date.isoformat() if req.delivery_date else None
+                    item['material_preparation'] = req.material_preparation
+                    item['title'] = req.title
+            # 补充报价明细
+            if order.quotation_id:
+                quote = (await db.execute(
+                    select(EntrustQuotation).where(EntrustQuotation.id == order.quotation_id)
+                )).scalar_one_or_none()
+                if quote:
+                    item['lines_json'] = quote.lines_json
+            results.append(item)
+        return results
