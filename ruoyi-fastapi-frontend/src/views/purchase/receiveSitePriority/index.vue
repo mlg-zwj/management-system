@@ -97,7 +97,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { listPartner } from '@/api/system/partner'
+import { listProcureSupplier } from '@/api/master/procureSupplier'
 import { listReceiveSite } from '@/api/purchase/receiveSite'
 import {
   addReceiveSitePriority,
@@ -193,7 +193,7 @@ async function handleSizeChange(value) {
 async function loadOptions() {
   const [siteResponse, supplierResponse] = await Promise.all([
     listReceiveSite({ pageNum: 1, pageSize: 200, status: 'active' }),
-    listPartner({ pageSize: 1000, partnerType: 2 })
+    listProcureSupplier({ pageSize: 1000 })
   ])
   const siteRows = siteResponse?.rows || siteResponse?.data?.rows || siteResponse?.data || siteResponse || []
   const supplierRows = supplierResponse?.rows || supplierResponse?.data?.rows || supplierResponse?.data || supplierResponse || []

@@ -172,7 +172,7 @@ import { computed, getCurrentInstance, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { useRoute, useRouter } from "vue-router";
 import { parseTime } from "@/utils/ruoyi";
-import { listPartner } from "@/api/system/partner";
+import { listProcureSupplier } from "@/api/master/procureSupplier";
 import {
   confirmPurchaseArrival,
   getPurchaseArrivalConfirmDetail,
@@ -290,7 +290,7 @@ function canConfirmArrival(row = {}) {
 }
 
 async function getPartnerOptions() {
-  const response = await listPartner({ pageSize: 1000, partnerType: 2 });
+  const response = await listProcureSupplier({ pageSize: 1000 });
   partnerOptions.value = response.rows || [];
 }
 

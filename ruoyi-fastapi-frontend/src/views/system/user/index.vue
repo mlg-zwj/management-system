@@ -680,7 +680,7 @@ import {
   updateUserWorkTime,
   delUserWorkTime,
 } from "@/api/system/user";
-import { listPartner } from "@/api/system/partner";
+import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
 
@@ -881,7 +881,7 @@ function getPartnerRows(response) {
   return response?.rows || response?.data || [];
 }
 function getSupplierOptions() {
-  return listPartner({ pageSize: 1000, partnerType: 2 }).then((response) => {
+  return listProcureSupplier({ pageSize: 1000 }).then((response) => {
     supplierOptions.value = getPartnerRows(response).map((item) => normalizePartner(item));
     return supplierOptions.value;
   });

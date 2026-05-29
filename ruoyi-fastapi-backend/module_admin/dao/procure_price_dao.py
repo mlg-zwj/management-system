@@ -46,7 +46,9 @@ class ProcurePriceDao:
         query = (
             select(Partner)
             .where(
-                Partner.partner_type == 2,
+                Partner.partner_type == query_object.partner_type
+                if getattr(query_object, 'partner_type', None) not in (None, 0)
+                else True,
                 or_(
                     Partner.partner_code.like(f'%{query_object.keyword}%'),
                     Partner.partner_name.like(f'%{query_object.keyword}%'),

@@ -16,6 +16,7 @@ class ProcureSupplierQueryModel(ProcureBasePageQueryModel):
     keyword: str | None = Field(default=None, description='keyword')
     partner_code: str | None = Field(default=None, description='supplier code')
     partner_name: str | None = Field(default=None, description='supplier name')
+    partner_type: int | None = Field(default=2, description='partner type, 0 means all')
     category_name: str | None = Field(default=None, description='category')
     region_name: str | None = Field(default=None, description='region')
     status: str | None = Field(default=None, description='status')
