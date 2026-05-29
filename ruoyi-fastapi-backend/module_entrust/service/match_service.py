@@ -1,0 +1,325 @@
+"""
+委外加工 — 加工方匹配 Service
+
+两种匹配模式：
+- 工序委外（operation）：同一工序的单子，优先匹配只做该工序的加工商，多工序加工商排后面
+- 零件委外（part）：只匹配能做全部工序的加工商，部分匹配的不展示
+
+匹配逻辑（基于 process_code_id 数字ID）：
+1. 从 upload_lines 表收集项目所有零件行的 accounting_process
+2. 解析英文代码串，映射为 entrust_process_codes.id 集合
+3. 查询所有启用状态的加工方及其能力（supplier_capabilities.process_code_id）
+4. 对每个加工方计算覆盖率：能力ID集合 ∩ 所需ID集合
+5. 根据 outsource_type 选择匹配策略和分组方式
+"""
+from collections import defaultdict
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from module_entrust.entity.do.entrust_do import (
+    EntrustProject,
+    EntrustUploadLine, EntrustUploadBatch,
+    EntrustProcessCode,
+    EntrustSupplier, EntrustSupplierCapability,
+    EntrustOutsourceRequest, EntrustInvitation, EntrustOutsourceOrder,
+)
+from module_entrust.service.process_service import ProcessService
+
+# 本地优先排序参考地区
+LOCAL_PROVINCE = '山东'
+LOCAL_CITY = '青岛'
+
+
+def _location_rank(province: str, city: str) -> int:
+    """地区排序优先级：同城(0) > 同省(1) > 其他(2)"""
+    # 兼容"山东省"/"山东"两种写法
+    p = (province or '').replace('省', '').replace('市', '').strip()
+    c = (city or '').replace('市', '').replace('区', '').strip()
+    if c == LOCAL_CITY and p == LOCAL_PROVINCE:
+        return 0
+    if p == LOCAL_PROVINCE:
+        return 1
+    return 2
+
+
+class MatchService:
+    """加工方匹配服务"""
+
+    @staticmethod
+    async def _get_project_outsource_type(db: AsyncSession, project_id: int) -> str:
+        """获取项目的委外类型：'operation' 或 'part'"""
+        proj = (await db.execute(
+            select(EntrustProject).where(EntrustProject.id == project_id)
+        )).scalar_one_or_none()
+        if proj and proj.outsource_type:
+            return proj.outsource_type
+        return 'part'
+
+    @staticmethod
+    async def get_project_required_code_ids(db: AsyncSession, project_id: int) -> tuple[list[int], list[dict]]:
+        """收集项目所有零件行需要的工序字典ID（去重）。
+        返回 (code_ids, code_details)，details 用于前端展示。"""
+        # 找到项目的上传批次
+        batch_stmt = select(EntrustUploadBatch).where(
+            EntrustUploadBatch.project_id == project_id
+        )
+        batch = (await db.execute(batch_stmt)).scalar_one_or_none()
+        if not batch:
+            return [], []
+
+        # 取所有明细行的 accounting_process
+        line_stmt = select(EntrustUploadLine.accounting_process).where(
+            EntrustUploadLine.batch_id == batch.id,
+            EntrustUploadLine.accounting_process.isnot(None),
+        )
+        rows = (await db.execute(line_stmt)).scalars().all()
+
+        # 解析所有工序代码 → 查 process_codes 拿 ID
+        all_codes = set()
+        for route_str in rows:
+            if route_str and str(route_str).strip():
+                codes = ProcessService.parse_route_codes(route_str)
+                all_codes.update(codes)
+
+        if not all_codes:
+            return [], []
+
+        # 查询这些 code 对应的 id 和 name
+        code_stmt = select(EntrustProcessCode).where(
+            EntrustProcessCode.code.in_(all_codes),
+            EntrustProcessCode.is_active == 1,
+        ).order_by(EntrustProcessCode.sort_no)
+        code_rows = (await db.execute(code_stmt)).scalars().all()
+
+        code_ids = []
+        code_details = []
+        for r in code_rows:
+            code_ids.append(r.id)
+            code_details.append({'id': r.id, 'code': r.code, 'name': r.name})
+
+        return sorted(code_ids), code_details
+
+    @staticmethod
+    async def get_all_active_suppliers_with_capabilities(db: AsyncSession) -> list[dict]:
+        """获取所有启用状态的加工方及其能力（process_code_id 集合），排除模架类加工商"""
+        sup_stmt = select(EntrustSupplier).where(
+            EntrustSupplier.status == 'active',
+            EntrustSupplier.category != '模架',
+        )
+        suppliers = (await db.execute(sup_stmt)).scalars().all()
+
+        cap_stmt = select(EntrustSupplierCapability).where(
+            EntrustSupplierCapability.process_code_id.isnot(None)
+        )
+        all_caps = (await db.execute(cap_stmt)).scalars().all()
+
+        # supplier_id -> set(process_code_id)
+        cap_map = defaultdict(set)
+        for c in all_caps:
+            cap_map[c.supplier_id].add(c.process_code_id)
+
+        result = []
+        for s in suppliers:
+            result.append({
+                'id': s.id,
+                'name': s.name,
+                'category': s.category,
+                'province': s.province or '',
+                'city': s.city or '',
+                'contact_name': s.contact_name or '',
+                'contact_phone': s.contact_phone or '',
+                'rating': float(s.rating) if s.rating else None,
+                'base_price': float(s.base_price) if s.base_price else None,
+                'capability_code_ids': cap_map.get(s.id, set()),
+            })
+        return result
+
+    @staticmethod
+    def _match_operation(required_id_set: set, required_ids: list,
+                         id_to_detail: dict, suppliers: list,
+                         supplier_inquiry_status: dict) -> dict:
+        """
+        工序委外匹配策略：
+        - 所有匹配到的加工商都展示（覆盖率 > 0）
+        - 排序：单工序加工商（能力数==1且匹配）排前面，多工序排后面
+        - 组内再按：有报价 > 地区 > 价格
+        """
+        total = len(required_id_set)
+        matched_suppliers = []
+
+        for s in suppliers:
+            sup_cap_ids = s['capability_code_ids']
+            covered_ids = required_id_set & sup_cap_ids
+            cover_count = len(covered_ids)
+            if cover_count == 0:
+                continue
+
+            coverage_ratio = cover_count / total if total > 0 else 0
+            matched = [id_to_detail[i] for i in required_ids if i in sup_cap_ids]
+            missing = [id_to_detail[i] for i in required_ids if i not in sup_cap_ids]
+            has_price = s['base_price'] is not None
+            # 加工商总能力工序数
+            cap_count = len(sup_cap_ids)
+            is_full_coverage = coverage_ratio >= 1.0
+
+            matched_suppliers.append({
+                'supplier_id': s['id'],
+                'supplier_name': s['name'],
+                'category': s['category'],
+                'province': s['province'],
+                'city': s['city'],
+                'contact_name': s['contact_name'],
+                'contact_phone': s['contact_phone'],
+                'rating': s['rating'],
+                'base_price': s['base_price'],
+                'has_price': has_price,
+                'coverage_ratio': round(coverage_ratio, 2),
+                'covered_count': cover_count,
+                'total_required': total,
+                'matched_processes': matched,
+                'missing_processes': missing,
+                'inquiry_status': supplier_inquiry_status.get(s['id']),
+                'is_single_process': cap_count <= 1,
+                'is_full_coverage': is_full_coverage,
+                'capability_count': cap_count,
+            })
+
+        # 排序：按能力工序数升序（单工序1道排最前，多的排后面）
+        # 组内再按：有报价 → 地区 → 价格
+        matched_suppliers.sort(key=lambda x: (
+            x['capability_count'],
+            0 if x['has_price'] else 1,
+            _location_rank(x['province'], x['city']),
+            x['base_price'] if x['base_price'] is not None else 999999,
+        ))
+
+        # 分组：全部放入 A 组（工序委外不做 A/B/C 区分，都展示）
+        return {'A': matched_suppliers, 'B': [], 'C': []}
+
+    @staticmethod
+    def _match_part(required_id_set: set, required_ids: list,
+                    id_to_detail: dict, suppliers: list,
+                    supplier_inquiry_status: dict) -> dict:
+        """
+        零件委外匹配策略：
+        - 只展示 100% 全覆盖的加工商
+        - 部分匹配的不展示
+        - 排序：有报价 → 地区 → 价格
+        """
+        total = len(required_id_set)
+        group_a = []
+
+        for s in suppliers:
+            sup_cap_ids = s['capability_code_ids']
+            covered_ids = required_id_set & sup_cap_ids
+            cover_count = len(covered_ids)
+            coverage_ratio = cover_count / total if total > 0 else 0
+
+            # 零件委外：只保留全覆盖的加工商
+            if coverage_ratio < 1.0:
+                continue
+
+            matched = [id_to_detail[i] for i in required_ids if i in sup_cap_ids]
+            missing = [id_to_detail[i] for i in required_ids if i not in sup_cap_ids]
+            has_price = s['base_price'] is not None
+
+            group_a.append({
+                'supplier_id': s['id'],
+                'supplier_name': s['name'],
+                'category': s['category'],
+                'province': s['province'],
+                'city': s['city'],
+                'contact_name': s['contact_name'],
+                'contact_phone': s['contact_phone'],
+                'rating': s['rating'],
+                'base_price': s['base_price'],
+                'has_price': has_price,
+                'coverage_ratio': round(coverage_ratio, 2),
+                'covered_count': cover_count,
+                'total_required': total,
+                'matched_processes': matched,
+                'missing_processes': missing,
+                'inquiry_status': supplier_inquiry_status.get(s['id']),
+            })
+
+        # 排序：有报价 → 本地优先 → 价格
+        group_a.sort(key=lambda x: (
+            0 if x['has_price'] else 1,
+            _location_rank(x['province'], x['city']),
+            x['base_price'] if x['base_price'] is not None else 999999,
+        ))
+
+        # 零件委外只有 A 组（全覆盖），B/C 为空
+        return {'A': group_a, 'B': [], 'C': []}
+
+    @staticmethod
+    async def match_suppliers(db: AsyncSession, project_id: int) -> dict:
+        """
+        核心匹配：根据项目 outsource_type 选择匹配策略
+        - operation（工序委外）：优先单工序加工商，所有匹配到的都展示
+        - part（零件委外）：只匹配全覆盖的加工商
+        """
+        # 0. 判断委外类型
+        outsource_type = await MatchService._get_project_outsource_type(db, project_id)
+
+        # 1. 获取项目所需工序字典ID
+        required_ids, code_details = await MatchService.get_project_required_code_ids(db, project_id)
+        if not required_ids:
+            return {
+                'outsource_type': outsource_type,
+                'required_processes': [],
+                'groups': {'A': [], 'B': [], 'C': []},
+            }
+
+        required_id_set = set(required_ids)
+        id_to_detail = {d['id']: d for d in code_details}
+
+        # 2. 获取所有加工方及其能力
+        suppliers = await MatchService.get_all_active_suppliers_with_capabilities(db)
+
+        # 3. 查询该项目已有询价邀请，按 supplier_id 汇总最新状态
+        inv_stmt = (
+            select(EntrustInvitation)
+            .join(EntrustOutsourceRequest, EntrustInvitation.request_id == EntrustOutsourceRequest.id)
+            .where(EntrustOutsourceRequest.project_id == project_id)
+            .order_by(EntrustInvitation.sent_at.desc())
+        )
+        all_invitations = (await db.execute(inv_stmt)).scalars().all()
+        supplier_inquiry_status = {}
+        for inv in all_invitations:
+            sid = inv.supplier_id
+            if sid not in supplier_inquiry_status:
+                supplier_inquiry_status[sid] = inv.status
+            else:
+                existing = supplier_inquiry_status[sid]
+                if existing in ('sent', 'draft_quoted'):
+                    pass
+                else:
+                    supplier_inquiry_status[sid] = inv.status
+
+        # 4. 根据委外类型选择匹配策略
+        if outsource_type == 'operation':
+            groups = MatchService._match_operation(
+                required_id_set, required_ids, id_to_detail,
+                suppliers, supplier_inquiry_status,
+            )
+        else:
+            groups = MatchService._match_part(
+                required_id_set, required_ids, id_to_detail,
+                suppliers, supplier_inquiry_status,
+            )
+
+        has_active_order = (await db.execute(
+            select(EntrustOutsourceOrder.id).where(
+                EntrustOutsourceOrder.project_id == project_id,
+                EntrustOutsourceOrder.status.in_(('open',)),
+            ).limit(1)
+        )).scalar() is not None
+
+        return {
+            'outsource_type': outsource_type,
+            'required_processes': code_details,
+            'groups': groups,
+            'has_active_order': has_active_order,
+        }
