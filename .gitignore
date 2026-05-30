@@ -19,6 +19,7 @@ parts/
 sdist/
 var/
 vf_admin/
+doc/
 wheels/
 share/python-wheels/
 *.egg-info/
@@ -144,6 +145,7 @@ cython_debug/
 .vscode/
 
 # AI Editor
+.codex-temp-venv-reqpg/
 .agent/
 .claude/
 .codebuddy/
@@ -151,6 +153,7 @@ cython_debug/
 .cursor/
 .opencode/
 .qoder/
+.superpowers/
 .trae/
 .worktrees/
 

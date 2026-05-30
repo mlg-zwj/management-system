@@ -1,7 +1,0 @@
-interface:
-  display_name: "Restore Codex Session"
-  short_description: "Restore a local Codex thread by session_id."
-  default_prompt: "Use $restore-codex-session to restore a local Codex thread when the user wants to resume a previous session."
-
-policy:
-  allow_implicit_invocation: true
