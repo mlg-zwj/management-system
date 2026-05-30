@@ -25,6 +25,42 @@ class SupplierService:
     """加工方/供应商管理服务"""
 
     @staticmethod
+    async def resolve_supplier_for_user(
+        db: AsyncSession,
+        user_id: int | None,
+        partner_id: int | None = None,
+    ) -> EntrustSupplier | None:
+        """Resolve the processor supplier linked to a login user.
+
+        Newer processor accounts are linked through sys_user.partner_id, while
+        older data used entrust_suppliers.user_id directly. Prefer the direct
+        relation and fall back to partner_id so imported/stale supplier.user_id
+        values do not hide processor data.
+        """
+        if user_id:
+            supplier = (await db.execute(
+                select(EntrustSupplier).where(EntrustSupplier.user_id == user_id)
+            )).scalar_one_or_none()
+            if supplier:
+                return supplier
+
+        if not partner_id and user_id:
+            user = (await db.execute(
+                select(SysUser).where(SysUser.user_id == user_id)
+            )).scalar_one_or_none()
+            partner_id = user.partner_id if user else None
+
+        if partner_id:
+            return (await db.execute(
+                select(EntrustSupplier).where(
+                    EntrustSupplier.id == partner_id,
+                    EntrustSupplier.status == 'active',
+                )
+            )).scalar_one_or_none()
+
+        return None
+
+    @staticmethod
     async def _load_capability_names_map(db: AsyncSession, supplier_ids: list[int]) -> dict[int, str]:
         """批量查询加工方能力标签名称（用于列表展示）"""
         if not supplier_ids:

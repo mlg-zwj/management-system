@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <el-dialog
     v-model="dialogVisible"
     :title="title"
@@ -33,12 +33,11 @@ function publicFontUrl(name) {
   return new URL(`fonts/${name}`, new URL(base, window.location.origin)).href
 }
 
-/** dxf-viewer 按顺序查找字形：拉丁数字/符号 → TTF 兜底 → 简体中文 */
+/** dxf-viewer 按顺序查找字形：拉丁数字/符号 → CAD 符号 → 简体中文 */
 const PREVIEW_FONTS = [
   notoSansLatin,
-  publicFontUrl('NotoSans-Regular.ttf'),
+  publicFontUrl('seguisym.ttf'),
   notoSansSc,
-  publicFontUrl('NotoSansCJKsc-Regular.otf'),
 ]
 
 const props = defineProps({

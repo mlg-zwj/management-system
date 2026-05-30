@@ -11,7 +11,8 @@ from common.router import APIRouterPro
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from utils.response_util import ResponseUtil
 from module_entrust.service.production_service import ProductionService
-from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder, EntrustSupplier
+from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder
+from module_entrust.service.supplier_service import SupplierService
 
 
 production_controller = APIRouterPro(
@@ -42,9 +43,9 @@ async def get_progress_list(
     order_id: int = Query(default=None, description='工单ID'),
 ):
     user_id = current_user.user.user_id
-    sup = (await query_db.execute(
-        select(EntrustSupplier).where(EntrustSupplier.user_id == user_id)
-    )).scalar_one_or_none()
+    sup = await SupplierService.resolve_supplier_for_user(
+        query_db, user_id, current_user.user.partner_id
+    )
     supplier_user_id = user_id if sup else None
     data = await ProductionService.get_progress_list(
         query_db, supplier_user_id=supplier_user_id, order_id=order_id,
@@ -58,9 +59,9 @@ async def get_orders_for_select(
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ):
     user_id = current_user.user.user_id
-    sup = (await query_db.execute(
-        select(EntrustSupplier).where(EntrustSupplier.user_id == user_id)
-    )).scalar_one_or_none()
+    sup = await SupplierService.resolve_supplier_for_user(
+        query_db, user_id, current_user.user.partner_id
+    )
     stmt = select(EntrustOutsourceOrder).where(
         EntrustOutsourceOrder.status == 'open',
         EntrustOutsourceOrder.stage.in_(['producing', 'shipping']),

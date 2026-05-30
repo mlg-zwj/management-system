@@ -27,6 +27,17 @@ def build_async_sqlalchemy_database_url() -> str:
 ASYNC_SQLALCHEMY_DATABASE_URL = build_async_sqlalchemy_database_url()
 
 
+def build_async_connect_args() -> dict:
+    """
+    构建异步数据库连接参数
+
+    :return: 异步数据库连接参数
+    """
+    if DataBaseConfig.db_type == 'postgresql':
+        return {'prepared_statement_cache_size': 0}
+    return {}
+
+
 def build_sync_sqlalchemy_database_url() -> str:
     """
     构建同步 SQLAlchemy 数据库连接 URL
@@ -62,6 +73,7 @@ def create_async_db_engine(echo: bool | None = None) -> AsyncEngine:
         pool_pre_ping=True,
         pool_recycle=DataBaseConfig.db_pool_recycle,
         pool_timeout=DataBaseConfig.db_pool_timeout,
+        connect_args=build_async_connect_args(),
     )
 
 

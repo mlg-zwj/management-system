@@ -27,6 +27,7 @@ from module_entrust.service.order_fulfillment_constants import (
     ORDER_STATUS_REJECTED,
     ACTIVE_ORDER_STATUSES,
 )
+from module_entrust.service.supplier_service import SupplierService
 
 
 class InquiryService:
@@ -480,7 +481,7 @@ class InquiryService:
     async def _query_project_drawings(db: AsyncSession, project_id: int) -> list[DrawingBrief]:
         """查询项目所有可用的拆图，返回 DrawingBrief 列表"""
         from module_entrust.entity.do.entrust_do import EntrustMold
-        from module_entrust.service.drawing_service import normalize_mold_code
+        from module_entrust.service.drawing_service import latest_drawing_order, normalize_mold_code
 
         # 查项目的模具号
         molds = (await db.execute(
@@ -495,9 +496,8 @@ class InquiryService:
         drawings = (await db.execute(
             select(EntrustDrawing).where(
                 EntrustDrawing.mold_code.in_(mold_codes),
-                EntrustDrawing.is_latest == True,
                 EntrustDrawing.status == 'available',
-            ).order_by(EntrustDrawing.mold_code, EntrustDrawing.part_code)
+            ).order_by(EntrustDrawing.mold_code, EntrustDrawing.part_code, *latest_drawing_order())
         )).scalars().all()
 
         return [
@@ -727,8 +727,7 @@ class InquiryService:
     async def accept_order(db: AsyncSession, order_id: int, supplier_user_id: int):
         """加工商确认接单"""
         # 根据 user_id 找到加工方
-        sup_stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
-        supplier = (await db.execute(sup_stmt)).scalar_one_or_none()
+        supplier = await SupplierService.resolve_supplier_for_user(db, supplier_user_id)
         if not supplier:
             raise ValueError('当前账号未关联加工方信息')
 
@@ -784,8 +783,7 @@ class InquiryService:
     async def reject_order(db: AsyncSession, order_id: int, supplier_user_id: int, reason: str = ''):
         """加工商拒绝接单"""
         # 根据 user_id 找到加工方
-        sup_stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
-        supplier = (await db.execute(sup_stmt)).scalar_one_or_none()
+        supplier = await SupplierService.resolve_supplier_for_user(db, supplier_user_id)
         if not supplier:
             raise ValueError('当前账号未关联加工方信息')
 
@@ -838,8 +836,7 @@ class InquiryService:
     @staticmethod
     async def get_supplier_orders(db: AsyncSession, supplier_user_id: int):
         """加工商查看自己的工单列表"""
-        sup_stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
-        supplier = (await db.execute(sup_stmt)).scalar_one_or_none()
+        supplier = await SupplierService.resolve_supplier_for_user(db, supplier_user_id)
         if not supplier:
             return []
 

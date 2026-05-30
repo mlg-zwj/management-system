@@ -10,7 +10,7 @@ from common.router import APIRouterPro
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from utils.response_util import ResponseUtil
 from module_entrust.service.operation_log_service import OperationLogService
-from module_entrust.entity.do.entrust_do import EntrustSupplier
+from module_entrust.service.supplier_service import SupplierService
 
 
 log_controller = APIRouterPro(
@@ -31,9 +31,9 @@ async def get_log_list(
     page_size: int = Query(default=20, ge=1, le=100),
 ):
     user_id = current_user.user.user_id
-    sup = (await query_db.execute(
-        select(EntrustSupplier).where(EntrustSupplier.user_id == user_id)
-    )).scalar_one_or_none()
+    sup = await SupplierService.resolve_supplier_for_user(
+        query_db, user_id, current_user.user.partner_id
+    )
     supplier_user_id = user_id if sup else None
 
     rows, total = await OperationLogService.get_all_logs(

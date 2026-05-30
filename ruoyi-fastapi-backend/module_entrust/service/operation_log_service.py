@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from module_entrust.entity.do.entrust_do import EntrustOperationLog, EntrustOutsourceOrder, EntrustSupplier
+from module_entrust.service.supplier_service import SupplierService
 
 
 class OperationLogService:
@@ -79,9 +80,7 @@ class OperationLogService:
 
         # 加工商只看自己工单的日志
         if supplier_user_id:
-            sup = (await db.execute(
-                select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
-            )).scalar_one_or_none()
+            sup = await SupplierService.resolve_supplier_for_user(db, supplier_user_id)
             if sup:
                 order_ids = (await db.execute(
                     select(EntrustOutsourceOrder.id).where(EntrustOutsourceOrder.supplier_id == sup.id)

@@ -12,9 +12,32 @@ from module_entrust.entity.do.entrust_do import (
 )
 from module_entrust.entity.vo.entrust_vo import ChatMessageVO, ChatSessionVO
 from module_admin.entity.do.user_do import SysUser
+from module_entrust.service.supplier_service import SupplierService
 
 
 class ChatService:
+
+    @staticmethod
+    async def _supplier_login_user_id(db: AsyncSession, supplier_id: int | None) -> int | None:
+        if not supplier_id:
+            return None
+        uid = (await db.execute(
+            select(EntrustSupplier.user_id).where(EntrustSupplier.id == supplier_id)
+        )).scalar_one_or_none()
+        if uid:
+            exists = (await db.execute(
+                select(SysUser.user_id).where(SysUser.user_id == uid)
+            )).scalar_one_or_none()
+            if exists:
+                return int(uid)
+        uid = (await db.execute(
+            select(SysUser.user_id).where(
+                SysUser.partner_id == supplier_id,
+                SysUser.status == '0',
+                SysUser.del_flag == '0',
+            ).order_by(SysUser.user_id.desc())
+        )).scalar_one_or_none()
+        return int(uid) if uid else None
 
     @staticmethod
     async def resolve_session_participants(
@@ -31,10 +54,19 @@ class ChatService:
             return None, None
 
         if session.our_user_id == sender_user_id:
-            return 'our', session.supplier_user_id
+            receiver_user_id = await ChatService._supplier_login_user_id(db, session.supplier_id)
+            if receiver_user_id and receiver_user_id != session.supplier_user_id:
+                session.supplier_user_id = receiver_user_id
+            return 'our', receiver_user_id
 
         if session.supplier_user_id == sender_user_id:
             return 'supplier', session.our_user_id
+
+        supplier_user_id = await ChatService._supplier_login_user_id(db, session.supplier_id)
+        if supplier_user_id and supplier_user_id != session.supplier_user_id:
+            session.supplier_user_id = supplier_user_id
+            if supplier_user_id == sender_user_id:
+                return 'supplier', session.our_user_id
 
         return None, None
 
@@ -53,14 +85,15 @@ class ChatService:
         )
         session = (await db.execute(stmt)).scalar_one_or_none()
         if session:
+            supplier_user_id = await ChatService._supplier_login_user_id(db, supplier_id)
+            if supplier_user_id and supplier_user_id != session.supplier_user_id:
+                session.supplier_user_id = supplier_user_id
             # Unhide for our side when navigating from supplier list
             if session.our_hidden:
                 session.our_hidden = False
             return session.id
 
-        # Look up supplier_user_id
-        sup_stmt = select(EntrustSupplier.user_id).where(EntrustSupplier.id == supplier_id)
-        supplier_user_id = (await db.execute(sup_stmt)).scalar_one_or_none()
+        supplier_user_id = await ChatService._supplier_login_user_id(db, supplier_id)
 
         new_session = EntrustChatSession(
             our_user_id=our_user_id,
@@ -117,8 +150,7 @@ class ChatService:
 
             # Auto-fill supplier_user_id if missing (session created before supplier was linked)
             if not session_obj.supplier_user_id:
-                sup_stmt = select(EntrustSupplier.user_id).where(EntrustSupplier.id == session_obj.supplier_id)
-                uid = (await db.execute(sup_stmt)).scalar_one_or_none()
+                uid = await ChatService._supplier_login_user_id(db, session_obj.supplier_id)
                 if uid:
                     session_obj.supplier_user_id = uid
 
@@ -341,6 +373,5 @@ class ChatService:
             name = (await db.execute(stmt)).scalar_one_or_none()
             return name or ''
         else:
-            stmt = select(EntrustSupplier.name).where(EntrustSupplier.user_id == sender_id)
-            name = (await db.execute(stmt)).scalar_one_or_none()
-            return name or ''
+            supplier = await SupplierService.resolve_supplier_for_user(db, sender_id)
+            return supplier.name if supplier else ''

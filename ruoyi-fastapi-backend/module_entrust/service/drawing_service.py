@@ -27,6 +27,14 @@ PART_DRAWINGS_DIR = str(Path(__file__).resolve().parent.parent.parent.parent / '
 PART_DRAWINGS_REL = 'uploads/part_drawings'
 
 
+def latest_drawing_order():
+    return (
+        EntrustDrawing.is_latest.desc(),
+        EntrustDrawing.version.desc(),
+        EntrustDrawing.id.desc(),
+    )
+
+
 # ==================== 拆图引擎导入 ====================
 
 try:
@@ -110,9 +118,8 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
     stmt = select(EntrustDrawing).where(
         EntrustDrawing.mold_code == mold_code,
         EntrustDrawing.part_code.like(f'{part_code}%'),
-        EntrustDrawing.is_latest == True,
         EntrustDrawing.status == 'available',
-    ).limit(1)
+    ).order_by(*latest_drawing_order()).limit(1)
     row = (await db.execute(stmt)).scalar_one_or_none()
 
     if row:
@@ -276,9 +283,8 @@ async def _do_full_split(
                 select(EntrustDrawing).where(
                     EntrustDrawing.mold_code == mold_code,
                     EntrustDrawing.part_code == part_name,
-                    EntrustDrawing.is_latest == True,
                     EntrustDrawing.status == 'available',
-                )
+                ).order_by(*latest_drawing_order())
             )).scalar_one_or_none()
 
             if existing:
@@ -340,7 +346,7 @@ async def list_drawings(
     stmt = (
         select(EntrustDrawing)
         .where(*conditions)
-        .order_by(EntrustDrawing.created_at.desc())
+        .order_by(*latest_drawing_order())
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
@@ -363,13 +369,10 @@ async def list_drawings_for_processor(
             db, mold_code=mold_code, part_code=part_code, page=page, page_size=page_size,
         )
 
-    from module_entrust.entity.do.entrust_do import (
-        EntrustSupplier, EntrustInvitation, EntrustOutsourceRequest,
-    )
+    from module_entrust.entity.do.entrust_do import EntrustInvitation, EntrustOutsourceRequest
+    from module_entrust.service.supplier_service import SupplierService
 
-    supplier = (await db.execute(
-        select(EntrustSupplier).where(EntrustSupplier.user_id == user_id)
-    )).scalar_one_or_none()
+    supplier = await SupplierService.resolve_supplier_for_user(db, user_id)
     if not supplier:
         return [], 0
 
@@ -393,7 +396,6 @@ async def list_drawings_for_processor(
 
     conditions = [
         EntrustDrawing.status == 'available',
-        EntrustDrawing.is_latest == True,
         EntrustDrawing.mold_code.in_(list(mold_codes)),
     ]
     if part_code:
@@ -405,7 +407,7 @@ async def list_drawings_for_processor(
     stmt = (
         select(EntrustDrawing)
         .where(*conditions)
-        .order_by(EntrustDrawing.mold_code, EntrustDrawing.part_code)
+        .order_by(EntrustDrawing.mold_code, EntrustDrawing.part_code, *latest_drawing_order())
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
@@ -640,9 +642,8 @@ async def manual_split(
             select(EntrustDrawing).where(
                 EntrustDrawing.mold_code == mold_code,
                 EntrustDrawing.part_code == pc,
-                EntrustDrawing.is_latest == True,
                 EntrustDrawing.status == 'available',
-            ).limit(1)
+            ).order_by(*latest_drawing_order()).limit(1)
         )).scalar_one_or_none()
         results.append({
             'part_code': pc,
@@ -714,7 +715,6 @@ async def ensure_project_drawings(db: AsyncSession, project_id: int) -> dict:
                 select(func.count()).select_from(EntrustDrawing).where(
                     EntrustDrawing.mold_code == mold_code,
                     or_(*like_conditions),
-                    EntrustDrawing.is_latest == True,
                     EntrustDrawing.status == 'available',
                 )
             )).scalar()
@@ -753,7 +753,6 @@ async def ensure_project_drawings(db: AsyncSession, project_id: int) -> dict:
                 select(func.count()).select_from(EntrustDrawing).where(
                     EntrustDrawing.mold_code == mold_code,
                     or_(*like_conditions),
-                    EntrustDrawing.is_latest == True,
                     EntrustDrawing.status == 'available',
                 )
             )).scalar()

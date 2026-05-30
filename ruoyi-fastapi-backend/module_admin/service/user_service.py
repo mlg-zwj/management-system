@@ -289,6 +289,8 @@ class UserService:
         roles = await RoleService.get_role_select_option_services(query_db)
         if user_id != '':
             query_user = await UserDao.get_user_detail_by_id(query_db, user_id=user_id)
+            if not query_user.get('user_basic_info'):
+                raise ServiceException(message='用户不存在')
             post_ids = ','.join([str(row.post_id) for row in query_user.get('user_post_info')])
             post_ids_list = [row.post_id for row in query_user.get('user_post_info')]
             role_ids = ','.join([str(row.role_id) for row in query_user.get('user_role_info')])

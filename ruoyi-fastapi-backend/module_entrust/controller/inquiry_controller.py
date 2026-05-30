@@ -21,6 +21,7 @@ from module_entrust.entity.vo.entrust_vo import (
 )
 from module_entrust.entity.do.entrust_do import EntrustInvitation, EntrustOutsourceRequest, EntrustSupplier, EntrustProject
 from module_entrust.service.inquiry_service import InquiryService
+from module_entrust.service.supplier_service import SupplierService
 from module_entrust.service.contract_service import ContractService
 from utils.response_util import ResponseUtil
 from sqlalchemy import select
@@ -44,8 +45,9 @@ async def get_my_invitations(
     status: str = Query(default=None, description='邀请状态'),
 ):
     """加工方角色：查看自己收到的询价邀请列表（含完整询价单信息）"""
-    sup_stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == current_user.user.user_id)
-    supplier = (await query_db.execute(sup_stmt)).scalar_one_or_none()
+    user_id = current_user.user.user_id if current_user.user else None
+    partner_id = current_user.user.partner_id if current_user.user else None
+    supplier = await SupplierService.resolve_supplier_for_user(query_db, user_id, partner_id)
     if not supplier:
         return ResponseUtil.success(data=[])
     supplier_id = supplier.id
@@ -170,7 +172,7 @@ async def get_inquiry_detail(
         molds = (await query_db.execute(
             select(EntrustMold).where(EntrustMold.project_id == project_id)
         )).scalars().all()
-        from module_entrust.service.drawing_service import normalize_mold_code
+        from module_entrust.service.drawing_service import latest_drawing_order, normalize_mold_code
         mold_codes = list({normalize_mold_code(m.name or '') for m in molds if m.name})
 
         for item in scope_json:
@@ -183,9 +185,8 @@ async def get_inquiry_detail(
                     select(EntrustDrawing).where(
                         EntrustDrawing.mold_code == mc,
                         EntrustDrawing.part_code.like(f'{part_no}%'),
-                        EntrustDrawing.is_latest == True,
                         EntrustDrawing.status == 'available',
-                    ).limit(1)
+                    ).order_by(*latest_drawing_order()).limit(1)
                 )).scalar_one_or_none()
                 if row:
                     drawing_info = {

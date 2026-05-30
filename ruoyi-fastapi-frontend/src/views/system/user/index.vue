@@ -323,8 +323,8 @@
     </el-row>
 
     <!-- 添加或修改用户配置对话框 -->
-    <el-dialog :title="title" v-model="open" width="600px" append-to-body>
-      <el-form :model="form" :rules="rules" ref="userRef" label-width="80px">
+    <el-dialog :title="title" v-model="open" width="760px" append-to-body>
+      <el-form :model="form" :rules="rules" ref="userRef" label-width="96px">
         <el-row>
           <el-col :span="12">
             <el-form-item label="用户昵称" prop="nickName">
@@ -372,7 +372,6 @@
         <el-row>
           <el-col :span="12">
             <el-form-item
-              v-if="form.userId == undefined"
               label="用户名称"
               prop="userName"
             >
@@ -441,7 +440,7 @@
           </el-col>
           <el-col :span="8">
             <el-form-item label="角色">
-              <el-select v-model="form.roleIds" multiple placeholder="请选择">
+              <el-select v-model="form.roleIds" multiple placeholder="请选择" @change="handleRoleChange">
                 <el-option
                   v-for="item in roleOptions"
                   :key="item.roleId"
@@ -453,10 +452,10 @@
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="绑定供应商" prop="partnerId">
+            <el-form-item :label="partnerBindLabel" prop="partnerId">
               <el-select
                 v-model="form.partnerId"
-                placeholder="供应商账号需要绑定"
+                :placeholder="partnerBindPlaceholder"
                 clearable
                 filterable
                 style="width: 100%"
@@ -680,7 +679,8 @@ import {
   updateUserWorkTime,
   delUserWorkTime,
 } from "@/api/system/user";
-import { listProcureSupplier } from "@/api/master/procureSupplier";
+import { listPartner } from "@/api/system/partner";
+import { listSupplier as listEntrustSupplier } from "@/api/entrust/supplier";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
 
@@ -874,14 +874,41 @@ function filterDisabledDept(deptList) {
 function normalizePartner(source = {}) {
   return {
     id: source.id,
-    partnerName: source.partnerName ?? source.partner_name,
+    partnerName: source.partnerName ?? source.partner_name ?? source.name,
   };
 }
 function getPartnerRows(response) {
   return response?.rows || response?.data || [];
 }
+const partnerBindType = computed(() => {
+  const roleIds = (form.value.roleIds || []).map((roleId) => Number(roleId));
+  const selectedRoles = roleOptions.value.filter((role) => roleIds.includes(Number(role.roleId)));
+  if (selectedRoles.some((role) => role.roleKey === "processor" || role.roleName === "加工方")) {
+    return "processor";
+  }
+  if (selectedRoles.some((role) => role.roleKey === "supplier" || role.roleName === "供应商")) {
+    return "supplier";
+  }
+  return "";
+});
+const partnerBindLabel = computed(() =>
+  partnerBindType.value === "processor" ? "绑定加工方" : "绑定供应商"
+);
+const partnerBindPlaceholder = computed(() => {
+  if (partnerBindType.value === "processor") {
+    return "加工方账号需要绑定";
+  }
+  if (partnerBindType.value === "supplier") {
+    return "供应商账号需要绑定";
+  }
+  return "请选择角色后绑定";
+});
 function getSupplierOptions() {
-  return listProcureSupplier({ pageSize: 1000 }).then((response) => {
+  const request =
+    partnerBindType.value === "processor"
+      ? listEntrustSupplier({ page_size: 100, supplier_type: "processor", status: "active" })
+      : listPartner({ pageSize: 1000, partnerType: 2 });
+  return request.then((response) => {
     supplierOptions.value = getPartnerRows(response).map((item) => normalizePartner(item));
     return supplierOptions.value;
   });
@@ -889,6 +916,11 @@ function getSupplierOptions() {
 function handleSupplierChange(partnerId) {
   const supplier = supplierOptions.value.find((item) => Number(item.id) === Number(partnerId));
   form.value.partnerName = partnerId ? supplier?.partnerName : undefined;
+}
+function handleRoleChange() {
+  form.value.partnerId = undefined;
+  form.value.partnerName = undefined;
+  getSupplierOptions();
 }
 /** 节点单击事件 */
 function handleNodeClick(data) {
@@ -1075,9 +1107,10 @@ function cancel() {
 /** 新增按钮操作 */
 function handleAdd() {
   reset();
-  Promise.all([getUser(), getSupplierOptions()]).then(([response]) => {
+  getUser().then((response) => {
     postOptions.value = response.posts;
     roleOptions.value = response.roles;
+    getSupplierOptions();
     open.value = true;
     title.value = "添加用户";
     form.value.password = initPassword.value;
@@ -1087,12 +1120,13 @@ function handleAdd() {
 function handleUpdate(row) {
   reset();
   const userId = row.userId || ids.value;
-  Promise.all([getUser(userId), getSupplierOptions()]).then(([response]) => {
+  getUser(userId).then((response) => {
     form.value = response.data;
     postOptions.value = response.posts;
     roleOptions.value = response.roles;
     form.value.postIds = response.postIds;
     form.value.roleIds = response.roleIds;
+    getSupplierOptions();
     open.value = true;
     title.value = "修改用户";
     form.value.password = undefined;
