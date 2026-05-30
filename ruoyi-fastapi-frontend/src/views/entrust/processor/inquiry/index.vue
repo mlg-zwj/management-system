@@ -286,6 +286,7 @@ import { getMyInvitations, saveDraftQuote as apiSaveDraft, submitQuote, declineI
 import { downloadDrawingsBatchUrl } from '@/api/entrust/drawing'
 import * as XLSX from 'xlsx-js-style'
 import DxfPreview from '@/components/DxfPreview/index.vue'
+import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const router = useRouter()
 const route = useRoute()
@@ -309,7 +310,7 @@ async function loadList() {
 }
 
 function goChat(row) {
-   router.push({ path: '/entrust/chat', query: { our_user_id: row.created_by } })
+   router.push({ path: ENTRUST_CHAT_PATH, query: { our_user_id: row.created_by } })
 }
 
 // ---- 图纸预览 ----

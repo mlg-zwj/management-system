@@ -155,6 +155,7 @@ import { listProject } from '@/api/entrust/project'
 import { listInquiry } from '@/api/entrust/inquiry'
 import { getChatSessions } from '@/api/entrust/chat'
 import { listExceptions } from '@/api/entrust/exception'
+import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -226,7 +227,7 @@ function goTo(page, query) {
    const routeMap = {
       project: '/entrust/project',
       inquiry: '/entrust/inquiry',
-      chat: '/entrust/chat',
+      chat: ENTRUST_CHAT_PATH,
       exception: '/entrust/our-exception',
    }
    const q = query ? { status: query } : {}
