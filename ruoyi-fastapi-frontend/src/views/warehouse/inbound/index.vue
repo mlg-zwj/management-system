@@ -630,7 +630,7 @@ function applyMaterialSnapshot(detail = {}, source = {}) {
     partId: source.partId ?? source.part_id ?? detail.partId ?? material?.partId,
     partName: source.partName ?? source.part_name ?? detail.partName ?? material?.partName,
     materialName: source.materialName ?? source.material_name ?? detail.materialName ?? material?.boardPartName ?? material?.partName ?? material?.materialName,
-    materialMark: source.materialMark ?? source.material_mark ?? detail.materialMark ?? material?.materialName,
+    materialMark: source.materialMark ?? source.material_mark ?? detail.materialMark ?? material?.materialMark,
     ownershipModeSnapshot,
     ownershipModeLabel: source.ownershipModeLabel ?? source.ownership_mode_label ?? detail.ownershipModeLabel ?? labelOwnershipMode(ownershipModeSnapshot, materialCategory)
   };
@@ -708,7 +708,7 @@ function normalizeMaterial(source = {}) {
     id: source.id,
     materialNo: source.materialNo ?? source.material_no,
     materialName: source.materialName ?? source.material_name,
-    materialMark: source.materialMark ?? source.material_mark ?? source.materialName ?? source.material_name,
+    materialMark: source.materialMark ?? source.material_mark,
     boardPartCode: source.boardPartCode ?? source.board_part_code,
     boardPartName: source.boardPartName ?? source.board_part_name,
     moldId: source.moldId ?? source.mold_id,
@@ -1549,7 +1549,7 @@ function handleMaterialChange(row, materialId) {
     materialId: material.id,
     materialNo: material.materialNo,
     materialName: material.boardPartName || material.partName || material.materialName,
-    materialMark: material.materialMark || material.materialName,
+    materialMark: material.materialMark,
     boardPartCode: material.boardPartCode,
     boardPartName: material.boardPartName,
     materialCategory: material.materialCategory,
