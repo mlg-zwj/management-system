@@ -523,6 +523,8 @@ class PurchaseSupplierDeliveryService:
             )
             if not detail_model.mold_no and order_detail is not None:
                 detail_model.mold_no = order_detail.mold_no
+            if not detail_model.material_mark and order_detail is not None:
+                detail_model.material_mark = order_detail.material_mark
             if not detail_model.part_no and order_detail is not None and order_detail.part_id is not None:
                 detail_model.part_no = part_no_map.get(int(order_detail.part_id))
             pending_snapshot = cls._build_delivery_pending_snapshot(detail_model)
