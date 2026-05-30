@@ -44,7 +44,7 @@
                </router-link>
             </el-col>
             <el-col :span="8">
-               <router-link to="/entrust/chat">
+               <router-link :to="ENTRUST_CHAT_PATH">
                   <el-card shadow="hover" class="stat-card stat-danger" style="cursor:pointer">
                      <div class="stat-num">{{ recentSessions.length }}</div>
                      <div class="stat-label">会话</div>
@@ -145,13 +145,13 @@
                   <template #header>
                      <div style="display:flex;justify-content:space-between;align-items:center">
                         <span style="font-weight:bold">最近消息</span>
-                        <router-link to="/entrust/chat">
+                        <router-link :to="ENTRUST_CHAT_PATH">
                            <el-button link type="primary">查看全部</el-button>
                         </router-link>
                      </div>
                   </template>
                   <div v-if="recentSessions.length">
-                     <div v-for="s in recentSessions" :key="s.id" class="msg-item" @click="$router.push('/entrust/chat')">
+                     <div v-for="s in recentSessions" :key="s.id" class="msg-item" @click="$router.push(ENTRUST_CHAT_PATH)">
                         <div class="msg-name">{{ s.ourUserName || '我方联系人' }}</div>
                         <div class="msg-preview">{{ s.lastMessage || '暂无消息' }}</div>
                      </div>
@@ -206,6 +206,7 @@ import { displayOrderStatus, isPendingAccept } from '@/utils/entrustOrder'
 import { getChatSessions } from '@/api/entrust/chat'
 import { listExceptions } from '@/api/entrust/exception'
 import { WarningFilled } from '@element-plus/icons-vue'
+import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const { proxy } = getCurrentInstance()
 const router = useRouter()
@@ -291,7 +292,7 @@ function goQuote(inv) {
 
 function goChat(inv) {
    const q = inv.created_by ? { our_user_id: inv.created_by } : {}
-   router.push({ path: '/entrust/chat', query: q })
+   router.push({ path: ENTRUST_CHAT_PATH, query: q })
 }
 
 function exceptionTypeLabel(type) {

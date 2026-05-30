@@ -140,6 +140,7 @@ import { getGroupedInquiryList, awardInquiry } from "@/api/entrust/inquiry";
 import { useRouter, useRoute } from 'vue-router'
 import { ref, onActivated, onDeactivated, onMounted } from 'vue'
 import * as XLSX from 'xlsx-js-style'
+import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const { proxy } = getCurrentInstance();
 const router = useRouter();
@@ -204,7 +205,7 @@ function doAward(groupRow, supplier) {
 }
 
 function goChat(supplier) {
-   router.push({ path: '/entrust/chat', query: { supplier_id: supplier.supplier_id } })
+   router.push({ path: ENTRUST_CHAT_PATH, query: { supplier_id: supplier.supplier_id } })
 }
 
 // ---- XLSX 样式辅助 ----

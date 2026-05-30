@@ -226,6 +226,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { getMyInvitations, saveDraftQuote as apiSaveDraft, submitQuote, declineInvitation } from '@/api/entrust/inquiry'
 import * as XLSX from 'xlsx-js-style'
 import DxfPreview from '@/components/DxfPreview/index.vue'
+import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const router = useRouter()
 const route = useRoute()
@@ -288,7 +289,7 @@ function stopPolling() {
 // ---- 对话跳转 ----
 function goChat(row) {
    // 传递 created_by（询价发送者 user_id），加工方自动连接到该用户
-   router.push({ path: '/entrust/chat', query: { our_user_id: row.created_by } })
+   router.push({ path: ENTRUST_CHAT_PATH, query: { our_user_id: row.created_by } })
 }
 
 // ---- 图纸收集与批量下载 ----

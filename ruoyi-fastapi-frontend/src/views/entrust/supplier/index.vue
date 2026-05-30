@@ -211,6 +211,7 @@ import {
 } from '@/utils/chinaRegion'
 import useUserStore from '@/store/modules/user'
 import { useRouter } from 'vue-router'
+import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const router = useRouter();
 const { proxy } = getCurrentInstance();
@@ -350,7 +351,7 @@ function handleDelete(row) {
 }
 
 function handleChat(row) {
-   router.push({ path: '/entrust/chat', query: { supplier_id: row.id } });
+   router.push({ path: ENTRUST_CHAT_PATH, query: { supplier_id: row.id } });
 }
 
 onMounted(() => getList())

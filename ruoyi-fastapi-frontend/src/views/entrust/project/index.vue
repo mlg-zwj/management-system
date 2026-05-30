@@ -300,7 +300,7 @@
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
-                              <router-link :to="{ path: '/entrust/chat', query: { supplier_id: scope.row.supplier_id } }">
+                              <router-link :to="{ path: ENTRUST_CHAT_PATH, query: { supplier_id: scope.row.supplier_id } }">
                                  <el-button link type="success" size="small">对话</el-button>
                               </router-link>
                            </template>
@@ -356,7 +356,7 @@
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
-                              <router-link :to="{ path: '/entrust/chat', query: { supplier_id: scope.row.supplier_id } }">
+                              <router-link :to="{ path: ENTRUST_CHAT_PATH, query: { supplier_id: scope.row.supplier_id } }">
                                  <el-button link type="success" size="small">对话</el-button>
                               </router-link>
                            </template>
@@ -410,7 +410,7 @@
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
-                              <router-link :to="{ path: '/entrust/chat', query: { supplier_id: scope.row.supplier_id } }">
+                              <router-link :to="{ path: ENTRUST_CHAT_PATH, query: { supplier_id: scope.row.supplier_id } }">
                                  <el-button link type="success" size="small">对话</el-button>
                               </router-link>
                            </template>
@@ -563,6 +563,7 @@ import { parseUploadExcel } from "@/api/entrust/upload";
 import { addInquiry, sendInquiry, assignOrderBySupplier } from "@/api/entrust/inquiry";
 import useUserStore from '@/store/modules/user'
 import { useRoute } from 'vue-router'
+import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
