@@ -11,7 +11,8 @@ from common.router import APIRouterPro
 from common.vo import DataResponseModel, PageResponseModel
 from utils.response_util import ResponseUtil
 from module_entrust.service.exception_service import ExceptionService
-from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder, EntrustSupplier
+from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder
+from module_entrust.service.supplier_service import SupplierService
 from sqlalchemy import select
 
 
@@ -46,9 +47,9 @@ async def get_orders_for_select(
     """获取当前用户可关联的工单列表（用于异常上报时选择工单）"""
     user_id = current_user.user.user_id
     # 判断角色：加工商看自己的工单，管理员看所有
-    sup = (await query_db.execute(
-        select(EntrustSupplier).where(EntrustSupplier.user_id == user_id)
-    )).scalar_one_or_none()
+    sup = await SupplierService.resolve_supplier_for_user(
+        query_db, user_id, current_user.user.partner_id
+    )
     stmt = select(EntrustOutsourceOrder).where(
         EntrustOutsourceOrder.status.notin_(['rejected', 'cancelled'])
     )
@@ -69,9 +70,9 @@ async def list_exceptions(
     page_size: int = Query(default=20, ge=1, le=100),
 ):
     user_id = current_user.user.user_id
-    sup = (await query_db.execute(
-        select(EntrustSupplier).where(EntrustSupplier.user_id == user_id)
-    )).scalar_one_or_none()
+    sup = await SupplierService.resolve_supplier_for_user(
+        query_db, user_id, current_user.user.partner_id
+    )
     supplier_user_id = user_id if sup else None
     rows, total = await ExceptionService.list_exceptions(
         query_db, order_id=order_id, status=status,

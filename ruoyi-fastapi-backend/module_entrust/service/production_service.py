@@ -10,6 +10,7 @@ from module_entrust.entity.do.entrust_do import (
     EntrustProject,
 )
 from module_entrust.service.production_progress_rules import normalize_part_progress
+from module_entrust.service.supplier_service import SupplierService
 
 
 class ProductionService:
@@ -130,9 +131,7 @@ class ProductionService:
         if order_id:
             order_stmt = order_stmt.where(EntrustOutsourceOrder.id == order_id)
         if supplier_user_id:
-            sup = (await db.execute(
-                select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
-            )).scalar_one_or_none()
+            sup = await SupplierService.resolve_supplier_for_user(db, supplier_user_id)
             if sup:
                 order_stmt = order_stmt.where(EntrustOutsourceOrder.supplier_id == sup.id)
 

@@ -12,6 +12,7 @@ from module_entrust.entity.do.entrust_do import (
 )
 from module_entrust.service.chat_service import ChatService
 from module_entrust.service.ws_manager import WebSocketManager
+from module_admin.entity.do.user_do import SysUser
 from utils.log_util import logger
 
 
@@ -51,12 +52,38 @@ class ChatNotifyService:
             return None
         if actor_side == 'our':
             if session.supplier_user_id:
-                return int(session.supplier_user_id)
-            uid = (await db.execute(
-                select(EntrustSupplier.user_id).where(EntrustSupplier.id == session.supplier_id)
-            )).scalar_one_or_none()
+                exists = (await db.execute(
+                    select(SysUser.user_id).where(SysUser.user_id == session.supplier_user_id)
+                )).scalar_one_or_none()
+                if exists:
+                    return int(session.supplier_user_id)
+            uid = await ChatNotifyService._supplier_login_user_id(db, session.supplier_id)
+            if uid and uid != session.supplier_user_id:
+                session.supplier_user_id = uid
             return int(uid) if uid else None
         return our_user_id
+
+    @staticmethod
+    async def _supplier_login_user_id(db: AsyncSession, supplier_id: int | None) -> int | None:
+        if not supplier_id:
+            return None
+        uid = (await db.execute(
+            select(EntrustSupplier.user_id).where(EntrustSupplier.id == supplier_id)
+        )).scalar_one_or_none()
+        if uid:
+            exists = (await db.execute(
+                select(SysUser.user_id).where(SysUser.user_id == uid)
+            )).scalar_one_or_none()
+            if exists:
+                return int(uid)
+        uid = (await db.execute(
+            select(SysUser.user_id).where(
+                SysUser.partner_id == supplier_id,
+                SysUser.status == '0',
+                SysUser.del_flag == '0',
+            ).order_by(SysUser.user_id.desc())
+        )).scalar_one_or_none()
+        return int(uid) if uid else None
 
     @staticmethod
     def _msg_payload(msg_vo, actor_user_id: int) -> dict:

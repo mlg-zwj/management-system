@@ -14,7 +14,7 @@ from module_admin.entity.vo.user_vo import CurrentUserModel
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, PageResponseModel, ResponseBaseModel
 from module_entrust.entity.vo.entrust_vo import SupplierCreate, SupplierUpdate, SupplierQuery
-from module_entrust.entity.do.entrust_do import EntrustSupplier, EntrustCategoryProcessMapping
+from module_entrust.entity.do.entrust_do import EntrustCategoryProcessMapping
 from module_entrust.service.supplier_service import SupplierService
 from utils.response_util import ResponseUtil
 
@@ -38,8 +38,9 @@ async def get_current_supplier(
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ):
     """根据当前登录用户的 user_id 查询关联的加工方信息"""
-    stmt = select(EntrustSupplier).where(EntrustSupplier.user_id == current_user.user.user_id)
-    supplier = (await query_db.execute(stmt)).scalar_one_or_none()
+    user_id = current_user.user.user_id if current_user.user else None
+    partner_id = current_user.user.partner_id if current_user.user else None
+    supplier = await SupplierService.resolve_supplier_for_user(query_db, user_id, partner_id)
     if not supplier:
         return ResponseUtil.failure(msg='当前用户未关联加工方')
     return ResponseUtil.success(data={

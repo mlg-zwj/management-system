@@ -28,6 +28,7 @@ from module_entrust.service.order_fulfillment_constants import (
     ACTIVE_ORDER_STATUSES,
     QUOTE_META_PART_NO,
 )
+from module_entrust.service.supplier_service import SupplierService
 
 
 class OrderFulfillmentService:
@@ -468,9 +469,7 @@ class OrderFulfillmentService:
         line_receipts: list[dict],
         supplier_user_id: int,
     ):
-        sup = (await db.execute(
-            select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
-        )).scalar_one_or_none()
+        sup = await SupplierService.resolve_supplier_for_user(db, supplier_user_id)
         if not sup:
             raise ValueError('当前账号未关联加工方')
 
@@ -542,9 +541,7 @@ class OrderFulfillmentService:
         remark: str | None,
         supplier_user_id: int,
     ):
-        sup = (await db.execute(
-            select(EntrustSupplier).where(EntrustSupplier.user_id == supplier_user_id)
-        )).scalar_one_or_none()
+        sup = await SupplierService.resolve_supplier_for_user(db, supplier_user_id)
         if not sup:
             raise ValueError('当前账号未关联加工方')
 

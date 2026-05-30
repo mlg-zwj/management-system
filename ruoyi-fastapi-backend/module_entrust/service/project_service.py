@@ -16,6 +16,7 @@ from module_entrust.entity.do.entrust_do import (
 )
 from module_entrust.service.external_cost_service import ExternalCostService
 from module_entrust.service.process_service import ProcessService
+from module_entrust.service.drawing_service import latest_drawing_order
 from module_entrust.utils.spec_lwt import format_spec_lwt, parse_spec_lwt
 from module_entrust.entity.vo.entrust_vo import (
     ProjectCreate, ProjectUpdate, ProjectQuery, ProjectResponse,
@@ -445,8 +446,7 @@ class ProjectService:
             drawing_stmt = select(EntrustDrawing).where(
                 EntrustDrawing.mold_code.in_(mold_names),
                 EntrustDrawing.status == 'available',
-                EntrustDrawing.is_latest == True,
-            )
+            ).order_by(*latest_drawing_order())
             drawings = (await db.execute(drawing_stmt)).scalars().all()
             for i, r in enumerate(parts):
                 if r.part_no:
