@@ -42,6 +42,9 @@ TEMPLATE_MAP: dict[str, str] = {
 }
 DEFAULT_TEMPLATE = "律师修订版_年度采购框架合同（钢料).docx"
 
+# 入驻发合同时无询价单，发送记录 inquiry_id 使用 0 表示
+ONBOARDING_INQUIRY_ID = 0
+
 # sys_config 键名 → CompanyConfig 属性名
 _PARTY_A_CONFIG_MAP = {
     "contract:party_a:name":        "company_name",        # 甲方名称（合同抬头用，非占位符）
@@ -116,28 +119,48 @@ async def _get_party_a_config(db: AsyncSession) -> dict[str, str]:
     return result
 
 
+def _format_contract_amount(amount: Optional[float]) -> str:
+    if amount is None:
+        return "【待填写】"
+    val = float(amount)
+    if val == int(val):
+        return f"{int(val):,}"
+    return f"{val:,.2f}"
+
+
 def _build_field_values(
-    inquiry: EntrustOutsourceRequest,
     supplier: EntrustSupplier,
     party_a: dict[str, str],
+    inquiry: Optional[EntrustOutsourceRequest] = None,
     extra_values: Optional[dict[str, str]] = None,
 ) -> tuple[dict[str, str], list[str]]:
     """
     组装占位符 → 值 映射，同时返回缺失字段列表。
+    inquiry 为空时使用供应商档案中的合同起止日期与额度（入驻场景）。
     Returns: (values_dict, missing_fields)
     """
     today = date.today()
     sign_year, sign_month, sign_day = str(today.year), f"{today.month:02d}", f"{today.day:02d}"
 
-    start_y, start_m, start_d = _format_date(inquiry.inquiry_date or today)
-
-    # 合同止期：缺失时用【待确认】
     missing: list[str] = []
-    if inquiry.delivery_date:
-        end_y, end_m, end_d = _format_date(inquiry.delivery_date)
+    if inquiry is not None:
+        start_y, start_m, start_d = _format_date(inquiry.inquiry_date or today)
+        if inquiry.delivery_date:
+            end_y, end_m, end_d = _format_date(inquiry.delivery_date)
+        else:
+            end_y, end_m, end_d = "【待确认】", "【待确认】", "【待确认】"
+            missing += ["合同期限_止_年", "合同期限_止_月", "合同期限_止_日"]
+        contract_amount = "【待填写】"
     else:
-        end_y, end_m, end_d = "【待确认】", "【待确认】", "【待确认】"
-        missing += ["合同期限_止_年", "合同期限_止_月", "合同期限_止_日"]
+        start_y, start_m, start_d = _format_date(supplier.contract_start or today)
+        if supplier.contract_end:
+            end_y, end_m, end_d = _format_date(supplier.contract_end)
+        else:
+            end_y, end_m, end_d = "【待确认】", "【待确认】", "【待确认】"
+            missing += ["合同期限_止_年", "合同期限_止_月", "合同期限_止_日"]
+        contract_amount = _format_contract_amount(
+            float(supplier.contract_amount) if supplier.contract_amount is not None else None
+        )
 
     values: dict[str, str] = {
         # ── 乙方信息（从供应商档案自动提取）──────────────────────────
@@ -160,8 +183,8 @@ def _build_field_values(
         "签订日期_月": sign_month,
         "签订日期_日": sign_day,
 
-        # ── 金额（询价阶段通常无固定额度）───────────────────────────
-        "合同额度": "【待填写】",
+        # ── 金额 ─────────────────────────────────────────────────────
+        "合同额度": contract_amount,
 
         # ── 乙方签署区（对方填写）────────────────────────────────────
         "乙方印章":        "【待盖章】",
@@ -204,8 +227,9 @@ async def _save_record(
     )
     db.add(record)
     await db.flush()
+    record_id = record.id
     await db.commit()
-    return record.id
+    return record_id
 
 
 def _build_sender() -> EmailSender:
@@ -262,6 +286,8 @@ class ContractService:
             return {"success": False, "message": f"加工方 {supplier_id} 不存在",
                     "smtp_message_id": None, "record_id": None, "missing_fields": []}
 
+        supplier_name = supplier.name or f"supplier_{supplier_id}"
+
         # 2. 确定收件邮箱
         email = recipient_email or supplier.contact_email
         if not email:
@@ -281,10 +307,10 @@ class ContractService:
         # 5. 填充 DOCX
         try:
             filler = DocxFiller(str(template_path))
-            values, missing_fields = _build_field_values(inquiry, supplier, party_a, extra_values)
+            values, missing_fields = _build_field_values(supplier, party_a, inquiry, extra_values)
             docx_bytes = filler.fill(values)
             logger.info(
-                f"[ContractService] 合同填充完成 inquiry={inquiry_id} supplier={supplier.name} "
+                f"[ContractService] 合同填充完成 inquiry={inquiry_id} supplier={supplier_name} "
                 f"template={template_path.name} size={len(docx_bytes)//1024}KB "
                 f"converted={filler.is_converted} missing={missing_fields}"
             )
@@ -297,18 +323,18 @@ class ContractService:
                     "smtp_message_id": None, "record_id": record_id, "missing_fields": []}
 
         # 6. 构建邮件
-        attachment_name = f"年度采购框架合同_{supplier.name}_{inquiry.order_no or inquiry_id}.docx"
+        attachment_name = f"年度采购框架合同_{supplier_name}_{inquiry.order_no or inquiry_id}.docx"
         sender = _build_sender()
         company_name = party_a.get("_raw_company_name") or SmtpConfig.smtp_sender_name
         html = sender.wrap_html(
             title=f"年度采购框架合同确认 — {inquiry.title}",
             body=f"""
-            <p>尊敬的 <strong>{supplier.name}</strong>，您好：</p>
+            <p>尊敬的 <strong>{supplier_name}</strong>，您好：</p>
             <p>请查阅附件中的年度采购框架合同，并在 <strong>72 小时</strong>内回复确认意见。</p>
             <table class="info">
               <tr><td>询价单号</td><td><strong>{inquiry.order_no or '—'}</strong></td></tr>
               <tr><td>询价标题</td><td>{inquiry.title}</td></tr>
-              <tr><td>加工方</td><td>{supplier.name}</td></tr>
+              <tr><td>加工方</td><td>{supplier_name}</td></tr>
               <tr><td>联系人</td><td>{supplier.contact_name or '—'}</td></tr>
               <tr><td>计划交付日期</td><td>{inquiry.delivery_date or '待确认'}</td></tr>
             </table>
@@ -337,13 +363,155 @@ class ContractService:
 
         if send_result["success"]:
             logger.info(
-                f"[ContractService] 发送成功 to={email} supplier={supplier.name} "
+                f"[ContractService] 发送成功 to={email} supplier={supplier_name} "
                 f"record_id={record_id}"
             )
         else:
             logger.error(
                 f"[ContractService] 发送失败 to={email} error={send_result.get('error')} "
                 f"record_id={record_id}"
+            )
+
+        return {
+            "success": send_result["success"],
+            "message": "发送成功" if send_result["success"] else send_result.get("error", "发送失败"),
+            "smtp_message_id": send_result.get("smtp_message_id"),
+            "record_id": record_id,
+            "missing_fields": missing_fields,
+        }
+
+    @staticmethod
+    async def send_onboarding_contract(
+        db: AsyncSession,
+        supplier_id: int,
+        recipient_email: Optional[str] = None,
+        extra_values: Optional[dict[str, str]] = None,
+        created_by: int = 0,
+    ) -> dict:
+        """
+        新增加工方入驻场景：不依赖询价单，填充框架合同并邮件发送。
+
+        Returns:
+            {"success": bool, "message": str, "smtp_message_id": str|None,
+             "record_id": int|None, "missing_fields": list[str]}
+        """
+        supplier = await db.scalar(
+            select(EntrustSupplier).where(EntrustSupplier.id == supplier_id)
+        )
+        if not supplier:
+            return {
+                "success": False,
+                "message": f"加工方 {supplier_id} 不存在",
+                "smtp_message_id": None,
+                "record_id": None,
+                "missing_fields": [],
+            }
+
+        supplier_name = supplier.name or f"supplier_{supplier_id}"
+        supplier_contact_name = supplier.contact_name or "—"
+        contract_amount_text = _format_contract_amount(
+            float(supplier.contract_amount) if supplier.contract_amount is not None else None
+        )
+        period_start = supplier.contract_start or date.today()
+        period_end = supplier.contract_end or "待确认"
+
+        email = recipient_email or supplier.contact_email
+        if not email:
+            return {
+                "success": False,
+                "message": "联系邮箱未配置，无法发送合同",
+                "smtp_message_id": None,
+                "record_id": None,
+                "missing_fields": [],
+            }
+
+        if not SmtpConfig.smtp_host or not SmtpConfig.smtp_user or not SmtpConfig.smtp_password:
+            return {
+                "success": False,
+                "message": "SMTP 未配置，无法发送合同邮件（请在 .env 中配置 SMTP_*）",
+                "smtp_message_id": None,
+                "record_id": None,
+                "missing_fields": [],
+            }
+
+        template_path = _pick_template(supplier.category)
+        if not template_path.exists():
+            return {
+                "success": False,
+                "message": f"合同模板文件不存在：{template_path}",
+                "smtp_message_id": None,
+                "record_id": None,
+                "missing_fields": [],
+            }
+
+        party_a = await _get_party_a_config(db)
+        order_no = f"ONBOARD-{supplier_id}"
+
+        try:
+            filler = DocxFiller(str(template_path))
+            values, missing_fields = _build_field_values(supplier, party_a, None, extra_values)
+            docx_bytes = filler.fill(values)
+            logger.info(
+                f"[ContractService] 入驻合同填充完成 supplier={supplier_name} "
+                f"template={template_path.name} size={len(docx_bytes)//1024}KB "
+                f"missing={missing_fields}"
+            )
+        except Exception as e:
+            logger.error(f"[ContractService] 入驻合同 DOCX 填充失败: {e}")
+            record_id = await _save_record(
+                db, ONBOARDING_INQUIRY_ID, supplier_id, email, "failed", None, f"填充失败: {e}", created_by
+            )
+            return {
+                "success": False,
+                "message": f"合同填充失败：{e}",
+                "smtp_message_id": None,
+                "record_id": record_id,
+                "missing_fields": [],
+            }
+
+        attachment_name = f"年度采购框架合同_{supplier_name}_{order_no}.docx"
+        sender = _build_sender()
+        company_name = party_a.get("_raw_company_name") or SmtpConfig.smtp_sender_name
+        html = sender.wrap_html(
+            title=f"年度采购框架合同确认 — {supplier_name}",
+            body=f"""
+            <p>尊敬的 <strong>{supplier_name}</strong>，您好：</p>
+            <p>欢迎入驻合作。请查阅附件中的<strong>年度采购框架合同</strong>，并在 <strong>72 小时</strong>内回复确认意见。</p>
+            <table class="info">
+              <tr><td>入驻单号</td><td><strong>{order_no}</strong></td></tr>
+              <tr><td>加工方</td><td>{supplier_name}</td></tr>
+              <tr><td>联系人</td><td>{supplier_contact_name}</td></tr>
+              <tr><td>合同期限</td><td>{period_start} 至 {period_end}</td></tr>
+              <tr><td>框架合同额度</td><td>{contract_amount_text}</td></tr>
+            </table>
+            <div class="warn">⚠️ 请核对合同内容，如有异议请及时联系我司（{company_name}）。</div>
+            """,
+            company=company_name,
+        )
+
+        send_result = sender.send(
+            to=email,
+            subject=f"【请确认】年度采购框架合同 — {supplier_name}",
+            html=html,
+            attachment_bytes=docx_bytes,
+            attachment_name=attachment_name,
+        )
+
+        status = "sent" if send_result["success"] else "failed"
+        record_id = await _save_record(
+            db, ONBOARDING_INQUIRY_ID, supplier_id, email, status,
+            send_result.get("smtp_message_id"),
+            None if send_result["success"] else send_result.get("error"),
+            created_by,
+        )
+
+        if send_result["success"]:
+            logger.info(
+                f"[ContractService] 入驻合同发送成功 to={email} supplier={supplier_name} record_id={record_id}"
+            )
+        else:
+            logger.error(
+                f"[ContractService] 入驻合同发送失败 to={email} error={send_result.get('error')} record_id={record_id}"
             )
 
         return {
@@ -475,7 +643,7 @@ class ContractService:
             raise FileNotFoundError(f"合同模板不存在：{template_path}")
 
         filler = DocxFiller(str(template_path))
-        values, _ = _build_field_values(inquiry, supplier, party_a or {}, extra_values)
+        values, _ = _build_field_values(supplier, party_a or {}, inquiry, extra_values)
         docx_bytes = filler.fill(values)
         filename = f"年度采购框架合同_{supplier.name}_{inquiry.order_no or inquiry.id}.docx"
         return docx_bytes, filename

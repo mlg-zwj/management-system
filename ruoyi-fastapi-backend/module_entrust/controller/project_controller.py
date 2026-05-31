@@ -47,18 +47,15 @@ async def _background_match(project_id: int):
 
 
 def _run_background_in_thread(project_id: int):
-    """在独立线程中运行后台匹配任务，使用自己的事件循环，不阻塞主事件循环"""
+    """在独立线程中运行后台匹配任务，不阻塞主事件循环"""
+    from module_entrust.utils.background_async import run_async_in_daemon_thread
+
     _bg_logger.info(f'[后台线程] 启动独立线程匹配项目 {project_id}')
-    try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            loop.run_until_complete(_background_match(project_id))
-        finally:
-            loop.close()
-        _bg_logger.info(f'[后台线程] 项目 {project_id} 匹配完成')
-    except Exception as e:
-        _bg_logger.error(f'[后台线程] 项目 {project_id} 线程异常: {e}', exc_info=True)
+    run_async_in_daemon_thread(
+        _background_match,
+        project_id,
+        thread_name=f'bg-match-{project_id}',
+    )
 
 project_controller = APIRouterPro(
     prefix='/entrust/project',

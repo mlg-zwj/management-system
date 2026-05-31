@@ -165,11 +165,20 @@
                </el-col>
             </el-row>
 
+            <el-form-item v-if="!form.id" label="发送合同">
+               <el-checkbox v-model="form.send_contract">
+                  保存后立即发送框架合同至联系邮箱
+               </el-checkbox>
+               <div v-if="form.send_contract" class="form-tip">
+                  请确保已填写联系邮箱、分类（钢料/全工序/五金）及合同信息；需配置 SMTP 与合同模板。
+               </div>
+            </el-form-item>
+
             <el-divider v-if="isAdmin" content-position="left">登录账号（选填）</el-divider>
             <el-row v-if="isAdmin" :gutter="20">
                <el-col :span="12">
                   <el-form-item label="登录账号" prop="link_username">
-                     <el-input v-if="!form.link_username" v-model="form.link_username" placeholder="如：qd_hexing（留空不创建）" />
+                     <el-input v-if="!form.user_id" v-model="form.link_username" placeholder="如：qd_hexing（留空不创建）" />
                      <el-input v-else :model-value="form.link_username" disabled>
                         <template #suffix>
                            <el-tag type="success" size="small">已创建</el-tag>
@@ -179,7 +188,7 @@
                </el-col>
                <el-col :span="12">
                   <el-form-item label="登录密码" prop="link_password">
-                     <el-input v-if="!form.link_username" v-model="form.link_password" placeholder="默认 admin123" />
+                     <el-input v-if="!form.user_id" v-model="form.link_password" placeholder="默认 admin123" />
                      <el-input v-else model-value="******" disabled />
                   </el-form-item>
                </el-col>
@@ -238,6 +247,16 @@ const data = reactive({
    },
    rules: {
       name: [{ required: true, message: "加工方名称不能为空", trigger: "blur" }],
+      contact_email: [{
+         validator: (_rule, value, callback) => {
+            if (form.value.send_contract && !(value || '').trim()) {
+               callback(new Error('发送合同时联系邮箱不能为空'))
+            } else {
+               callback()
+            }
+         },
+         trigger: ['blur', 'change'],
+      }],
    },
 });
 
@@ -286,6 +305,7 @@ function reset() {
       contract_amount: undefined, contract_start: undefined, contract_end: undefined,
       status: 'active', remark: undefined,
       link_username: undefined, link_password: undefined,
+      send_contract: false,
    };
    proxy.resetForm("supplierRef");
 }
@@ -331,8 +351,8 @@ function submitForm() {
                getList();
             });
          } else {
-            addSupplier(payload).then(() => {
-               proxy.$modal.msgSuccess("新增成功");
+            addSupplier(payload).then((response) => {
+               proxy.$modal.msgSuccess(response.msg || "新增成功");
                open.value = false;
                getList();
             });
@@ -364,5 +384,11 @@ onActivated(() => getList())
 }
 .supplier-table :deep(.col-actions .cell) {
    white-space: nowrap;
+}
+.form-tip {
+   margin-top: 4px;
+   font-size: 12px;
+   color: #909399;
+   line-height: 1.5;
 }
 </style>

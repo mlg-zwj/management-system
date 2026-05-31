@@ -457,12 +457,14 @@ def _dxf_has_content(path: str) -> bool:
 def _normalize_dxf_for_web_preview(src_path: str) -> tuple[Optional[str], str]:
     """
     将 DXF 规范为浏览器 dxf-viewer 可读的 ASCII 格式。
-    同时将 SHX 字体替换为 TrueType，解决预览字体缺失问题。
+    按 SHX 类型映射 TTF 并烘焙字宽补偿，减轻公差表等文字错位。
     """
+    from module_entrust.utils.dxf_preview_fonts import apply_preview_font_normalization, preview_cache_path
+
     if not _dxf_has_content(src_path):
         return None, 'DXF 文件为空或损坏'
 
-    web_path = os.path.splitext(src_path)[0] + '.preview.dxf'
+    web_path = preview_cache_path(src_path)
     try:
         with open(src_path, 'rb') as f:
             head = f.read(32)
@@ -486,13 +488,7 @@ def _normalize_dxf_for_web_preview(src_path: str) -> tuple[Optional[str], str]:
 
         import ezdxf
         doc = ezdxf.readfile(src_path)
-
-        # 将 SHX 字体替换为 TrueType，让浏览器 dxf-viewer 使用系统字体渲染
-        for style in doc.styles:
-            font = getattr(style.dxf, 'font', '') or ''
-            if font.lower().endswith('.shx') or not font:
-                style.dxf.font = 'simsun.ttc'
-
+        apply_preview_font_normalization(doc)
         doc.saveas(web_path)
         if not _dxf_has_content(web_path):
             return None, 'DXF 转为预览格式后仍无效'
@@ -528,7 +524,9 @@ def resolve_preview_dxf_path(drawing: EntrustDrawing) -> tuple[Optional[str], st
         return None, f'暂不支持预览该格式（{ext or "未知"}），请下载后本地查看'
 
     dxf_path = os.path.splitext(abs_path)[0] + '.dxf'
-    preview_path = os.path.splitext(abs_path)[0] + '.preview.dxf'
+    from module_entrust.utils.dxf_preview_fonts import preview_cache_path
+
+    preview_path = preview_cache_path(abs_path)
 
     def _use_cached() -> tuple[Optional[str], str]:
         if os.path.isfile(preview_path) and _dxf_has_content(preview_path):

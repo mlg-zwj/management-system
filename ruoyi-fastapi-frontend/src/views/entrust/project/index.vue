@@ -52,6 +52,7 @@
                <template #default="scope">
                   <el-tag v-if="scope.row.drawing_status === 'splitting'" type="warning">拆图中</el-tag>
                   <el-tag v-else-if="scope.row.drawing_status === 'done'" type="success">已就绪</el-tag>
+                  <el-tag v-else-if="scope.row.drawing_status === 'partial'" type="warning">部分就绪</el-tag>
                   <el-tag v-else-if="scope.row.drawing_status === 'error'" type="danger">拆图失败</el-tag>
                   <el-tag v-else type="info">未拆图</el-tag>
                </template>

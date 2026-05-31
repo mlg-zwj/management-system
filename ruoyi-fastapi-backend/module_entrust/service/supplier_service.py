@@ -170,6 +170,12 @@ class SupplierService:
 
     @staticmethod
     async def create_supplier(db: AsyncSession, data: SupplierCreate, user_id: int):
+        exists = (await db.execute(
+            select(EntrustSupplier.id).where(EntrustSupplier.name == data.name)
+        )).scalar_one_or_none()
+        if exists:
+            raise ServiceException(message=f'加工方名称「{data.name}」已存在，请更换名称或在列表中修改/删除后重试')
+
         link_user_id = None
         if data.link_username:
             pwd = data.link_password or DEFAULT_PASSWORD
