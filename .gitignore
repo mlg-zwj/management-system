@@ -167,3 +167,5 @@ cython_debug/
 *.json
 *.dwg
 *.dxf
+
+!ruoyi-fastapi-frontend/src/config/*.json

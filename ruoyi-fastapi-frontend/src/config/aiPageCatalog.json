@@ -1,0 +1,98 @@
+[
+  {
+    "id": "dashboard",
+    "path": "/scheduling/cockpit/dashboard",
+    "name": "工作台",
+    "aliases": ["首页", "主页", "工作台", "控制台", "仪表盘", "总览", "概况", "dashboard"]
+  },
+  {
+    "id": "aiassistant",
+    "path": "/scheduling/ai/assistant",
+    "name": "AI 助手",
+    "aliases": ["AI助手", "AI 助手", "智能助手", "排产助手", "assistant"]
+  },
+  {
+    "id": "smartscheduling",
+    "path": "/scheduling/planning/smart",
+    "name": "预排产",
+    "aliases": ["预排产", "智能排产", "智能排程", "排产中心", "排产模块", "scheduling"]
+  },
+  {
+    "id": "orderscheduling",
+    "path": "/scheduling/planning/order",
+    "name": "订单排程",
+    "aliases": ["模拟订单排程", "订单排程", "订单排产", "模拟排程"]
+  },
+  {
+    "id": "routeadjustment",
+    "path": "/scheduling/planning/route-adjustment",
+    "name": "工艺调整",
+    "aliases": ["工艺路线调整", "工艺调整", "工艺路线", "路线调整"]
+  },
+  {
+    "id": "gantt",
+    "path": "/scheduling/planning/gantt",
+    "name": "甘特计划",
+    "aliases": ["排产甘特图", "甘特图", "甘特计划"]
+  },
+  {
+    "id": "machineschedule",
+    "path": "/scheduling/planning/machine-schedule",
+    "name": "机台排程",
+    "aliases": ["机台零件排程", "机台排程", "设备排程"]
+  },
+  {
+    "id": "deviceruntimestatus",
+    "path": "/scheduling/production/device-runtime-status",
+    "name": "设备状态",
+    "aliases": ["设备实时状态", "实时设备状态", "设备状态大屏", "设备状态"]
+  },
+  {
+    "id": "deviceworkreport",
+    "path": "/scheduling/production/device-work-report",
+    "name": "设备报工",
+    "aliases": ["设备报工", "设备日报工", "设备完工汇总", "设备报工查询"]
+  },
+  {
+    "id": "projecttrace",
+    "path": "/scheduling/planning/project-trace",
+    "name": "项目进度",
+    "aliases": ["项目进度", "项目进度追溯", "项目进度追踪", "项目追踪"]
+  },
+  {
+    "id": "exception",
+    "path": "/scheduling/planning/exception",
+    "name": "异常管理",
+    "aliases": ["异常管理", "异常中心", "异常模块"]
+  },
+  {
+    "id": "urgentorder",
+    "path": "/scheduling/planning/urgent-order",
+    "name": "紧急插单",
+    "aliases": ["紧急插单", "插单", "急单"]
+  },
+  {
+    "id": "knowledge",
+    "path": "/scheduling/ai/knowledge",
+    "name": "知识库",
+    "aliases": ["RAG知识库", "RAG 知识库", "知识库", "知识中心"]
+  },
+  {
+    "id": "productionmonitor",
+    "path": "/scheduling/cockpit/monitor",
+    "name": "运营看板",
+    "aliases": ["运营看板", "生产监控大屏", "生产监控", "监控大屏"]
+  },
+  {
+    "id": "equipment",
+    "path": "/scheduling/resource/equipment",
+    "name": "设备管理",
+    "aliases": ["设备管理", "设备清单", "设备模块", "设备"]
+  },
+  {
+    "id": "tooling",
+    "path": "/scheduling/resource/tooling",
+    "name": "刀具中心",
+    "aliases": ["刀具中心", "刀具档案", "配刀中心", "刀具模块"]
+  }
+]
