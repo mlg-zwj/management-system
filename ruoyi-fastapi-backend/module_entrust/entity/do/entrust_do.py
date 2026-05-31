@@ -250,6 +250,7 @@ class EntrustOutsourceRequest(Base):
     inquiry_date = Column(Date, comment='询价日期')
     delivery_date = Column(Date, comment='交付日期')
     material_preparation = Column(String(32), default='our_side', comment='备料情况：our_side-我方备料 supplier-加工方备料')
+    merged_drawing_path = Column(String(512), comment='合并图纸文件路径')
 
 
 class EntrustInvitation(Base):

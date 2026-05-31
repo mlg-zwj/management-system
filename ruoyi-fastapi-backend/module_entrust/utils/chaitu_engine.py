@@ -63,7 +63,7 @@ class Config:
             self.z_root = Path(LogConfig.cad_search_root)
         except Exception:
             # 如果无法导入配置，使用默认值
-            self.oda_file_converter_path = r"D:\ODA\ODAFileConverter 26.7.0\ODAFileConverter.exe"
+            self.oda_file_converter_path = r"D:\ODAFileConverter_title 21.5.0\ODAFileConverter.exe"
             self.z_root = Path(r"D:\\")
         self.temp_dir = tempfile.gettempdir()
 

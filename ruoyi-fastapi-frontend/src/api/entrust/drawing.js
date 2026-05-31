@@ -69,3 +69,8 @@ export function deleteDrawing(drawingId) {
     method: 'delete',
   })
 }
+
+/** 下载询价单合并图纸 */
+export function downloadMergedDrawingUrl(inquiryId) {
+  return `/entrust/inquiry/${inquiryId}/merged-drawing`
+}

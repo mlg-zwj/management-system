@@ -130,6 +130,10 @@ class LogSettings(BaseSettings):
     log_service_name: str = 'ruoyi-fastapi-backend'
     log_worker_id: str = 'auto'
 
+    # CAD 工具配置（ODA File Converter + DWG 搜索根目录）
+    oda_file_converter_path: str = r'D:\ODAFileConverter_title 21.5.0\ODAFileConverter.exe'
+    cad_search_root: str = 'D:\\'
+
 
 class ProgramSheetSettings(BaseSettings):
     """
@@ -384,13 +388,15 @@ class GetConfig:
             os.environ['APP_ENV'] = args.env if args.env else 'dev'
         # 读取运行环境
         run_env = os.environ.get('APP_ENV', '')
+        # 基于项目后端根目录解析 .env 文件路径
+        backend_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         # 运行环境未指定时默认加载.env.dev
         env_file = '.env.dev'
         # 运行环境不为空时按命令行参数加载对应.env文件
         if run_env != '':
             env_file = f'.env.{run_env}'
         # 加载配置
-        load_dotenv(env_file)
+        load_dotenv(os.path.join(backend_root, env_file))
 
 
 # 实例化获取配置类
