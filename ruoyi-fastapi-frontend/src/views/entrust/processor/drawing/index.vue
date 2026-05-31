@@ -26,7 +26,12 @@
     <template v-if="searchMode">
       <el-table v-loading="loading" :data="searchResults" border>
         <el-table-column label="模具编号" prop="moldCode" min-width="140" />
-        <el-table-column label="零件编号" prop="partCode" min-width="120" />
+        <el-table-column label="零件编号" prop="partCode" min-width="120">
+          <template #default="{ row }">
+            <el-tag v-if="(row.partCode || '').toUpperCase() === 'MERGED'" type="success" size="small">全部零件合并图</el-tag>
+            <span v-else>{{ row.partCode }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="文件名" prop="fileName" min-width="180" show-overflow-tooltip />
         <el-table-column label="文件大小" width="100" align="center">
           <template #default="{ row }">
@@ -63,7 +68,12 @@
           </template>
           <el-table :data="getInvDrawings(inv)" border size="small" v-loading="inv._loading">
             <el-table-column label="模具编号" prop="moldCode" min-width="140" />
-            <el-table-column label="零件编号" prop="partCode" min-width="120" />
+            <el-table-column label="零件编号" prop="partCode" min-width="120">
+              <template #default="{ row }">
+                <el-tag v-if="(row.partCode || '').toUpperCase() === 'MERGED'" type="success" size="small">全部零件合并图</el-tag>
+                <span v-else>{{ row.partCode }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="文件名" prop="fileName" min-width="180" show-overflow-tooltip />
             <el-table-column label="文件大小" width="100" align="center">
               <template #default="{ row }">
@@ -96,7 +106,7 @@
 import { ref, reactive, computed, onMounted, onActivated } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { listProcessorDrawings } from '@/api/entrust/drawing'
+import { listProcessorDrawings, downloadDrawing } from '@/api/entrust/drawing'
 import { getMyInvitations } from '@/api/entrust/inquiry'
 import { getToken } from '@/utils/auth'
 import DxfPreview from '@/components/DxfPreview/index.vue'
@@ -125,6 +135,15 @@ function handlePreview(row) {
   previewDrawingId.value = row.id
   previewFileName.value = row.fileName || row.partCode || '图纸'
   previewVisible.value = true
+}
+
+function handleDownload(row) {
+  const baseURL = import.meta.env.VITE_APP_BASE_API || ''
+  const url = `${baseURL}${downloadDrawing(row.id)}`
+  const a = document.createElement('a')
+  a.href = url
+  a.download = row.fileName || '图纸.dwg'
+  a.click()
 }
 
 function applyRouteQuery() {
@@ -197,10 +216,12 @@ async function loadInquiryDrawings(inv) {
       allDrawings.push(...rows)
     } catch (e) {}
   }
-  // 过滤：只保留 scope_json 中 part_no 匹配的图纸
+  // 过滤：只保留 scope_json 中 part_no 匹配的图纸 + 合并图纸
   const partNos = scope.map(s => (s.part_no || s.part_code || '').toUpperCase()).filter(Boolean)
   const filtered = allDrawings.filter(d => {
     const pc = (d.partCode || '').toUpperCase()
+    // 合并图纸（全部零件合并图）始终展示
+    if (pc === 'MERGED') return true
     return partNos.some(pn => pc.startsWith(pn) || pn.startsWith(pc))
   })
   inv._drawings = filtered

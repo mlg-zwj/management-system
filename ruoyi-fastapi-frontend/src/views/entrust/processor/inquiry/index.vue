@@ -100,6 +100,7 @@
                   报价合计：<strong class="sum-red">{{ grandTotal }}</strong> 元
                </div>
                <el-button size="small" @click="exportDrawingsFromForm" style="margin-left:auto">导出所有图纸</el-button>
+               <el-button size="small" type="primary" @click="downloadMerged">下载合并图纸</el-button>
             </div>
 
             <div class="quote-table-scroll">
@@ -283,7 +284,7 @@
 import { ref, computed, onMounted, onActivated, onDeactivated } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { getMyInvitations, saveDraftQuote as apiSaveDraft, submitQuote, declineInvitation } from '@/api/entrust/inquiry'
-import { downloadDrawingsBatchUrl } from '@/api/entrust/drawing'
+import { downloadDrawingsBatchUrl, downloadMergedDrawingUrl } from '@/api/entrust/drawing'
 import * as XLSX from 'xlsx-js-style'
 import DxfPreview from '@/components/DxfPreview/index.vue'
 import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
@@ -388,6 +389,37 @@ async function exportDrawingsFromForm() {
       URL.revokeObjectURL(a.href)
    } catch (e) { proxy.$modal.msgWarning(e.message || '导出图纸失败') }
    finally { proxy.$modal.closeLoading() }
+}
+
+async function downloadMerged() {
+   const row = quoteFormInquiry.value
+   if (!row?.inquiry_id) { proxy.$modal.msgWarning('请先选择一个询价单'); return }
+   try {
+      const baseURL = import.meta.env.VITE_APP_BASE_API || ''
+      const url = `${baseURL}${downloadMergedDrawingUrl(row.inquiry_id)}`
+      const res = await fetch(url)
+      if (!res.ok) {
+         try {
+            const err = await res.json()
+            proxy.$modal.msgWarning(err.msg || '暂无合并图纸')
+         } catch (_) {
+            proxy.$modal.msgWarning('暂无合并图纸')
+         }
+         return
+      }
+      const blob = await res.blob()
+      if (blob.size < 100) { proxy.$modal.msgWarning('暂无合并图纸'); return }
+      // 从 Content-Disposition 获取文件名，或使用默认名
+      const disposition = res.headers.get('Content-Disposition') || ''
+      let filename = `合并图纸_${row.title || row.inquiry_id}.dwg`
+      const m = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/)
+      if (m) filename = m[1].replace(/['"]/g, '')
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(a.href)
+   } catch (e) { proxy.$modal.msgWarning('下载合并图纸失败') }
 }
 
 // ---- 填写报价 ----

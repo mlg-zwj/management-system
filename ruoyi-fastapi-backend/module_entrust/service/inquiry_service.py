@@ -171,10 +171,34 @@ class InquiryService:
                 if p:
                     ws_list.append(p)
 
+        # 在 commit 前缓存 scope_json，避免 commit 后 inquiry 对象属性过期触发 greenlet 错误
+        cached_scope_json = list(inquiry.scope_json) if inquiry.scope_json else None
+        cached_inquiry_id = inquiry.id
+
         await db.commit()
         if ws_list:
             from module_entrust.service.chat_notify_service import ChatNotifyService
             await ChatNotifyService.push_all_after_commit(ws_list)
+
+        # ---- 后台异步生成合并图纸（不阻塞发送请求）----
+        if cached_scope_json and len([item for item in cached_scope_json if item.get('drawing_id')]) >= 2:
+            import asyncio
+            from module_entrust.service.drawing_service import merge_scope_drawings
+            from config.database import async_engine
+            from sqlalchemy.ext.asyncio import async_sessionmaker
+
+            _scope = list(cached_scope_json)
+
+            async def _bg_merge():
+                SessionLocal = async_sessionmaker(async_engine, expire_on_commit=False)
+                async with SessionLocal() as bg_db:
+                    try:
+                        await merge_scope_drawings(bg_db, _scope, cached_inquiry_id)
+                    except Exception as e:
+                        logger.error(f'[后台合并图纸] 失败: {e}', exc_info=True)
+
+            asyncio.create_task(_bg_merge())
+
         return {'skipped': skipped}
 
     @staticmethod

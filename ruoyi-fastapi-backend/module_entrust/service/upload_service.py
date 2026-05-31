@@ -555,6 +555,7 @@ class UploadService:
         batch.status = 'inquiry_created'
         batch.updated_at = datetime.now()
         await db.commit()
+        await db.refresh(inquiry)
 
         return inquiry
 

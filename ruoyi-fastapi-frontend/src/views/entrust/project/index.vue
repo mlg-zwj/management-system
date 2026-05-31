@@ -635,8 +635,52 @@ function getList() {
       projectList.value = response.rows;
       total.value = response.total;
       loading.value = false;
+      startPollingIfSplitting();
    });
 }
+
+// ---- 图纸状态轮询 ----
+let pollingTimer = null;
+
+/** 检查是否有拆图中的项目，有则启动轮询 */
+function startPollingIfSplitting() {
+   const hasSplitting = projectList.value.some(p => p.drawing_status === 'splitting');
+   if (hasSplitting && !pollingTimer) {
+      pollingTimer = setInterval(pollDrawingStatus, 5000);
+   }
+}
+
+/** 轮询：只刷新图纸状态，不重载整个列表 */
+function pollDrawingStatus() {
+   const splittingIds = projectList.value
+      .filter(p => p.drawing_status === 'splitting')
+      .map(p => p.id);
+   if (splittingIds.length === 0) {
+      clearInterval(pollingTimer);
+      pollingTimer = null;
+      return;
+   }
+   // 用列表接口轻量刷新（后端按页查询）
+   listProject(queryParams.value).then(response => {
+      const oldMap = new Map(projectList.value.map(p => [p.id, p.drawing_status]));
+      projectList.value = response.rows;
+      total.value = response.total;
+      // 检查是否还有 splitting
+      const stillSplitting = projectList.value.some(p => p.drawing_status === 'splitting');
+      if (!stillSplitting) {
+         clearInterval(pollingTimer);
+         pollingTimer = null;
+      }
+   });
+}
+
+// 组件销毁时清除定时器
+onBeforeUnmount(() => {
+   if (pollingTimer) {
+      clearInterval(pollingTimer);
+      pollingTimer = null;
+   }
+});
 
 function handleQuery() { queryParams.value.page_num = 1; getList(); }
 function resetQuery() { proxy.resetForm("queryRef"); handleQuery(); }
