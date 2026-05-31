@@ -72,7 +72,7 @@ class EntrustProject(Base):
     confirmed_at = Column(DateTime, comment='确认时间')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
-    drawing_status = Column(String(32), default='none', comment='拆图状态：none/splitting/done/error')
+    drawing_status = Column(String(32), default='none', comment='拆图状态：none/splitting/done/partial/error')
     drawing_message = Column(Text, default=None, comment='拆图结果信息')
     outsource_type = Column(String(32), default='part', comment='委外类型：part/operation')
 

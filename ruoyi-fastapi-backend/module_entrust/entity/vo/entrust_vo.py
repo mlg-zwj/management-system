@@ -46,6 +46,7 @@ class SupplierCreate(BaseModel):
     remark: Optional[str] = None
     link_username: Optional[str] = None
     link_password: Optional[str] = None
+    send_contract: bool = Field(default=False, description='创建成功后是否发送框架合同邮件')
 
 
 class SupplierUpdate(BaseModel):

@@ -167,7 +167,7 @@ async def get_inquiry_detail(
 
     # 给 scope_json 中每个零件追加图纸信息
     scope_json = data.get('scope_json') or []
-    if scope_json and drawing_status == 'done':
+    if scope_json and drawing_status in ('done', 'partial'):
         # 查项目下所有模具号
         molds = (await query_db.execute(
             select(EntrustMold).where(EntrustMold.project_id == project_id)
