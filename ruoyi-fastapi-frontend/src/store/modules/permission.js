@@ -1,5 +1,5 @@
 import auth from '@/plugins/auth'
-import router, { constantRoutes, dynamicRoutes } from '@/router'
+import router, { constantRoutes, dynamicRoutes, notFoundRoute } from '@/router'
 import { getRouters } from '@/api/menu'
 import Layout from '@/layout/index'
 import ParentView from '@/components/ParentView'
@@ -44,6 +44,9 @@ const usePermissionStore = defineStore(
             const defaultRoutes = filterAsyncRouter(defaultData)
             const asyncRoutes = filterDynamicRoutes(dynamicRoutes)
             asyncRoutes.forEach(route => { router.addRoute(route) })
+            if (!router.hasRoute('NotFound')) {
+              router.addRoute(notFoundRoute)
+            }
             this.setRoutes(rewriteRoutes)
             this.setSidebarRouters(buildDashboardSidebarRoutes(constantRoutes, sidebarRoutes))
             this.setDefaultRoutes(sidebarRoutes)

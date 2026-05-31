@@ -6,8 +6,11 @@ import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import locale from 'element-plus/es/locale/lang/zh-cn'
+import AntDesignVue from 'ant-design-vue'
+import 'ant-design-vue/dist/reset.css'
 
 import '@/assets/styles/index.scss' // global css
+import '@/styles/scheduling-global.scss'
 
 import App from './App'
 import store from './store'
@@ -80,5 +83,6 @@ app.use(ElementPlus, {
   // 支持 large、default、small
   size: Cookies.get('size') || 'default'
 })
+app.use(AntDesignVue)
 
 app.mount('#app')
