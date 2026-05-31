@@ -54,16 +54,16 @@ export default defineConfig(({ mode, command }) => {
           rewrite: (p) => p.replace(/^\/dev-api/, '')
         },
         '/scheduling/api': {
-          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          target: env.VITE_FREPPLE_API_URL || 'http://192.168.3.111:8010',
           ws: true,
           changeOrigin: true
         },
         '/api/input': {
-          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          target: env.VITE_FREPPLE_API_URL || 'http://192.168.3.111:8010',
           changeOrigin: true
         },
         '/data': {
-          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          target: env.VITE_FREPPLE_API_URL || 'http://192.168.3.111:8010',
           changeOrigin: true
         }
       }
