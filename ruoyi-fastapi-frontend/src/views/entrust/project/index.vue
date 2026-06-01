@@ -948,7 +948,7 @@ function openInquiryForm() {
       ? (typeof currentProject.value.required_receive_date === 'string'
          ? currentProject.value.required_receive_date.slice(0, 10)
          : new Date(currentProject.value.required_receive_date).toISOString().slice(0, 10))
-      : '';
+      : null;
    inquiryForm.value = {
       title: currentProject.value.name + ' - 加工询价',
       customer_name: '青岛瑞利杰金属有限公司',
@@ -987,6 +987,10 @@ function submitInquiryForm() {
       }
       const supplierIds = selectedSuppliers.value.map(s => s.supplier_id);
       const sendData = { ...inquiryForm.value, project_id: currentProject.value.id };
+      // 空字符串日期会导致后端 Pydantic 422，需转为 null 或省略
+      for (const key of ['inquiry_date', 'deadline', 'delivery_date']) {
+         if (sendData[key] === '') sendData[key] = null;
+      }
       addInquiry(sendData).then(res => {
          return sendInquiry(res.data.id, supplierIds);
       }).then(() => {
