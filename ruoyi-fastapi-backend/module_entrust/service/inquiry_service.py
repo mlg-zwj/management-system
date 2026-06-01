@@ -532,6 +532,7 @@ class InquiryService:
                 file_name=d.file_name,
                 file_size_kb=d.file_size_kb,
                 download_url=f'/entrust/drawing/download/{d.id}',
+                file_3d=d.file_3d,
             )
             for d in drawings
         ]

@@ -101,6 +101,7 @@
                </div>
                <el-button size="small" @click="exportDrawingsFromForm" style="margin-left:auto">导出所有图纸</el-button>
                <el-button size="small" type="primary" @click="downloadMerged">下载合并图纸</el-button>
+               <el-button v-for="item in quoteForm3dList" :key="item.moldCode" size="small" type="warning" plain @click="download3dFile(item)">{{ item.moldCode }} 3D</el-button>
             </div>
 
             <div class="quote-table-scroll">
@@ -284,7 +285,7 @@
 import { ref, computed, onMounted, onActivated, onDeactivated } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { getMyInvitations, saveDraftQuote as apiSaveDraft, submitQuote, declineInvitation } from '@/api/entrust/inquiry'
-import { downloadDrawingsBatchUrl, downloadMergedDrawingUrl } from '@/api/entrust/drawing'
+import { downloadDrawingsBatchUrl, downloadMergedDrawingUrl, download3dDrawingUrl } from '@/api/entrust/drawing'
 import * as XLSX from 'xlsx-js-style'
 import DxfPreview from '@/components/DxfPreview/index.vue'
 import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
@@ -348,6 +349,29 @@ function downloadDrawingFile(drawingId) {
       }).catch(() => proxy.$modal.msgWarning('图纸下载失败'))
    })
 }
+
+function download3dFile(item) {
+   const baseURL = import.meta.env.VITE_APP_BASE_API || ''
+   const url = `${baseURL}${download3dDrawingUrl(item.drawingId)}`
+   const a = document.createElement('a')
+   a.href = url
+   a.download = item.moldCode + '.prt'
+   a.click()
+}
+
+// 报价表单中按模具去重的3D下载列表
+const quoteForm3dList = computed(() => {
+   const drawings = quoteFormDrawings.value || []
+   const seen = new Set()
+   const result = []
+   for (const d of drawings) {
+      if (d.file_3d && !seen.has(d.mold_code)) {
+         seen.add(d.mold_code)
+         result.push({ moldCode: d.mold_code, drawingId: d.id })
+      }
+   }
+   return result
+})
 
 async function exportDrawingsFromForm() {
    const drawings = quoteFormDrawings.value

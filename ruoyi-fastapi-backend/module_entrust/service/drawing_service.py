@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 PART_DRAWINGS_DIR = str(Path(__file__).resolve().parent.parent.parent.parent / 'uploads' / 'part_drawings')
 # 数据库中存储的相对路径前缀
 PART_DRAWINGS_REL = 'uploads/part_drawings'
+# 3D 图纸保存根目录
+DRAWINGS_3D_DIR = str(Path(__file__).resolve().parent.parent.parent.parent / 'uploads' / '3D')
+DRAWINGS_3D_REL = 'uploads/3D'
 
 
 def latest_drawing_order():
@@ -87,6 +90,73 @@ def normalize_part_code(mold_code: str, raw: str) -> str:
     return ','.join(cleaned)
 
 
+def find_and_copy_3d_prt(mold_code: str) -> Optional[str]:
+    """
+    根据 mold_code 在 D 盘原始图纸目录中查找 3D PRT 文件，
+    找到则复制到 uploads/3D/ 目录，返回相对路径；未找到返回 None。
+
+    路径规则：.../4.模具图/3D/ 下找文件名包含模具号的 .prt 文件，取最新日期的。
+    """
+    cad_root, _ = _get_cad_config()
+
+    try:
+        from module_entrust.utils.chaitu_engine import (
+            extract_model_base, pick_year_dir, pick_month_dir, pick_model_dir,
+        )
+        model_base = extract_model_base(mold_code)
+        z_root_path = Path(cad_root)
+        year_dir = pick_year_dir(z_root_path, model_base)
+        month_dir = pick_month_dir(year_dir, model_base)
+        model_dir = pick_model_dir(month_dir, model_base)
+    except Exception as e:
+        logger.warning(f'[3D图纸] 定位模具目录失败 {mold_code}: {e}')
+        return None
+
+    # 定位 3D 子目录：.../4.模具图/3D/
+    dir_3d = model_dir / '4.模具图' / '3D'
+    if not dir_3d.exists():
+        # 兜底：找包含"模具图"的目录，再找其下的 3D
+        mold_candidates = [p for p in model_dir.rglob('*模具图') if p.is_dir()]
+        if mold_candidates:
+            mold_candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            dir_3d = mold_candidates[0] / '3D'
+        if not dir_3d.exists():
+            logger.info(f'[3D图纸] 3D目录不存在: {dir_3d}')
+            return None
+
+    # 规范化模具号：M250247.P6 → M250247-P6
+    normalized_mc = re.sub(r'(M\d{6})[.]([Pp]\d+)', r'\1-\2', mold_code)
+
+    # 查找文件名包含模具号的 .prt 文件
+    prt_files = [p for p in dir_3d.glob(f'*{normalized_mc}*.prt') if p.is_file()]
+    if not prt_files:
+        logger.info(f'[3D图纸] 未找到匹配 {normalized_mc} 的 .prt 文件 (目录: {dir_3d})')
+        return None
+
+    # 多个匹配取最新日期（与2D逻辑一致）
+    def _score(p):
+        from module_entrust.utils.chaitu_engine import extract_date_from_name
+        d = extract_date_from_name(p.name)
+        mtime = p.stat().st_mtime
+        return (d is not None, d or (0, 0, 0), mtime)
+
+    prt_files.sort(key=_score, reverse=True)
+    chosen = prt_files[0]
+
+    # 复制到 uploads/3D/
+    os.makedirs(DRAWINGS_3D_DIR, exist_ok=True)
+    dest_name = f'{normalized_mc}.prt'
+    dest_path = os.path.join(DRAWINGS_3D_DIR, dest_name)
+
+    if not os.path.exists(dest_path):
+        shutil.copyfile(str(chosen), dest_path)
+        logger.info(f'[3D图纸] 复制: {chosen} → {dest_path}')
+    else:
+        logger.info(f'[3D图纸] 已存在: {dest_path}')
+
+    return f'{DRAWINGS_3D_REL}/{dest_name}'
+
+
 # ==================== 核心业务 ====================
 
 async def lookup_drawings(
@@ -125,6 +195,20 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
     row = (await db.execute(stmt)).scalar_one_or_none()
 
     if row:
+        # 如果该模具的图纸记录还没有关联 3D 文件，尝试查找
+        if not row.file_3d:
+            file_3d_rel = find_and_copy_3d_prt(mold_code)
+            if file_3d_rel:
+                # 更新该模具所有可用图纸记录
+                all_mold = (await db.execute(
+                    select(EntrustDrawing).where(
+                        EntrustDrawing.mold_code == mold_code,
+                        EntrustDrawing.status == 'available',
+                    )
+                )).scalars().all()
+                for d in all_mold:
+                    d.file_3d = file_3d_rel
+                await db.flush()
         return {
             'part_code': part_code,
             'found': True,
@@ -132,6 +216,7 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
             'download_url': f'/entrust/drawing/download/{row.id}',
             'file_path': row.file_path,
             'drawing_id': row.id,
+            'file_3d': row.file_3d,
         }
 
     # Step2: 检查该模具是否已做过全量拆图（避免重复拆）
@@ -179,6 +264,7 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
                 'download_url': f'/entrust/drawing/download/{drawing.id}',
                 'file_path': drawing.file_path,
                 'drawing_id': drawing.id,
+                'file_3d': drawing.file_3d,
             }
         else:
             return {
@@ -326,6 +412,21 @@ async def _do_full_split(
 
         logger.info(f'[全量拆图] 完成: {mold_code}, 共 {len(dxf_files)} 个子图, '
                      f'目标 {part_code} → {"找到" if matched_drawing else "未找到"}')
+
+        # Step 5: 查找 3D PRT 文件，写入该模具的所有图纸记录
+        file_3d_rel = find_and_copy_3d_prt(mold_code)
+        if file_3d_rel:
+            # 更新该模具所有可用图纸记录的 file_3d 字段
+            all_mold_drawings = (await db.execute(
+                select(EntrustDrawing).where(
+                    EntrustDrawing.mold_code == mold_code,
+                    EntrustDrawing.status == 'available',
+                )
+            )).scalars().all()
+            for d in all_mold_drawings:
+                d.file_3d = file_3d_rel
+            await db.flush()
+            logger.info(f'[全量拆图] 3D图纸已关联: {mold_code} → {file_3d_rel}')
         return matched_drawing
 
     finally:
