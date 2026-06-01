@@ -1,4 +1,5 @@
-﻿import http from '@/api/scheduling'
+import http from '@/api/scheduling'
+import adminRequest from '@/utils/request'
 
 export function fetchOutsourceBatchCandidates(params) {
   return http.get('/scheduling/api/outsource-batch/candidates/', {
@@ -27,6 +28,9 @@ export function fetchDashboardOrders(params) {
 }
 
 export function runDashboardOrderAction(payload) {
-  return http.post('/scheduling/api/dashboard/order-action/', payload)
+  return adminRequest({
+    url: '/scheduling/api/dashboard/order-action/',
+    method: 'post',
+    data: payload,
+  }).then((response) => ({ data: response }))
 }
-
