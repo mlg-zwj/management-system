@@ -8,10 +8,6 @@
             },
         ]"
     >
-        <SchedulingContextNav
-            v-if="showSchedulingContextNav"
-            class="scheduling-context-nav-in-layout"
-        />
         <router-view v-slot="{ Component, route }">
             <transition name="fade-transform" mode="out-in">
                 <keep-alive :include="tagsViewStore.cachedViews">
@@ -31,7 +27,6 @@
 <script setup>
 import copyright from "./Copyright/index";
 import iframeToggle from "./IframeToggle/index";
-import SchedulingContextNav from "@/components/SchedulingContextNav.vue";
 import useTagsViewStore from "@/store/modules/tagsView";
 
 const route = useRoute();
@@ -49,7 +44,6 @@ const isSchedulingModule = computed(
         route.path.startsWith("/scheduling/assets/") ||
         route.path.startsWith("/scheduling/resource/"),
 );
-const showSchedulingContextNav = computed(() => isSchedulingModule.value);
 const showCopyright = computed(() => {
     const routeKeys = [
         route.path,
@@ -106,10 +100,6 @@ function syncRouteState() {
     padding: 16px;
     box-sizing: border-box;
     background: #f5f7fa;
-}
-
-.scheduling-context-nav-in-layout {
-    margin: 0 0 12px;
 }
 
 .fixed-header + .app-main {
