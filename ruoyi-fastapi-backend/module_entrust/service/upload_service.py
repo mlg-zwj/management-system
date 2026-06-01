@@ -534,6 +534,7 @@ class UploadService:
                 'reference_total': float(line.total_amount) if line.total_amount else None,
                 'drawing_id': line.drawing_id,
                 'upload_line_id': line.id,
+                'processes': [p.strip() for p in (line.accounting_process or '').split('→') if p.strip()] if line.accounting_process else [],
             })
         return scope
 

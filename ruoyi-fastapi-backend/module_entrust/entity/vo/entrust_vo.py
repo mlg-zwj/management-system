@@ -510,6 +510,7 @@ class DrawingBrief(BaseModel):
     file_name: str
     file_size_kb: Optional[int] = None
     download_url: str
+    file_3d: Optional[str] = None
 
 
 class InquiryGroupedResponse(BaseModel):

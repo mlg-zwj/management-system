@@ -65,6 +65,7 @@ async def list_drawings(
             'version': r.version,
             'isLatest': r.is_latest,
             'sourceType': r.source_type,
+            'file3d': r.file_3d,
             'splitAt': r.split_at.isoformat() if r.split_at else None,
             'status': r.status,
             'remark': r.remark,
@@ -215,3 +216,33 @@ async def delete_drawing(
     if ok:
         return ResponseUtil.success(msg='删除成功')
     return ResponseUtil.failure(msg='图纸不存在')
+
+
+@drawing_controller.get(
+    '/download-3d/{drawing_id}',
+    summary='下载3D图纸文件（PRT）',
+)
+async def download_3d_drawing(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    drawing_id: int = Path(..., description='图纸ID'),
+):
+    drawing = await drawing_service.get_drawing_by_id(query_db, drawing_id)
+    if not drawing or drawing.status != 'available':
+        return ResponseUtil.failure(msg='图纸不存在或不可用')
+
+    if not drawing.file_3d:
+        return ResponseUtil.failure(msg='该图纸无3D文件')
+
+    abs_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+        drawing.file_3d,
+    )
+    if not os.path.exists(abs_path):
+        return ResponseUtil.failure(msg='3D文件不存在')
+
+    filename = os.path.basename(abs_path)
+    return FileResponse(
+        path=abs_path,
+        filename=filename,
+        media_type='application/octet-stream',
+    )

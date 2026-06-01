@@ -24,6 +24,13 @@
 
     <!-- 搜索模式：平铺展示 -->
     <template v-if="searchMode">
+      <!-- 搜索模式的3D下载 -->
+      <div v-if="searchMode3dList.length" class="download-3d-bar mb8">
+        <span class="download-3d-label">3D图纸：</span>
+        <el-button v-for="item in searchMode3dList" :key="item.moldCode" size="small" type="warning" plain @click="handleDownload3d(item)">
+          {{ item.moldCode }}.prt
+        </el-button>
+      </div>
       <el-table v-loading="loading" :data="searchResults" border>
         <el-table-column label="模具编号" prop="moldCode" min-width="140" />
         <el-table-column label="零件编号" prop="partCode" min-width="120">
@@ -66,6 +73,13 @@
                <span class="inquiry-mold-count">{{ getInvMoldCount(inv) }} 个模具</span>
             </div>
           </template>
+          <!-- 3D图纸下载区（按模具去重，有3D才显示） -->
+          <div v-if="getInv3dList(inv).length" class="download-3d-bar mb8">
+            <span class="download-3d-label">3D图纸：</span>
+            <el-button v-for="item in getInv3dList(inv)" :key="item.moldCode" size="small" type="warning" plain @click="handleDownload3d(item)">
+              {{ item.moldCode }}.prt
+            </el-button>
+          </div>
           <el-table :data="getInvDrawings(inv)" border size="small" v-loading="inv._loading">
             <el-table-column label="模具编号" prop="moldCode" min-width="140" />
             <el-table-column label="零件编号" prop="partCode" min-width="120">
@@ -106,7 +120,7 @@
 import { ref, reactive, computed, onMounted, onActivated } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { listProcessorDrawings, downloadDrawing } from '@/api/entrust/drawing'
+import { listProcessorDrawings, downloadDrawing, download3dDrawingUrl } from '@/api/entrust/drawing'
 import { getMyInvitations } from '@/api/entrust/inquiry'
 import { getToken } from '@/utils/auth'
 import DxfPreview from '@/components/DxfPreview/index.vue'
@@ -144,6 +158,36 @@ function handleDownload(row) {
   a.href = url
   a.download = row.fileName || '图纸.dwg'
   a.click()
+}
+
+function handleDownload3d(item) {
+  const baseURL = import.meta.env.VITE_APP_BASE_API || ''
+  const url = `${baseURL}${download3dDrawingUrl(item.drawingId)}`
+  const a = document.createElement('a')
+  a.href = url
+  a.download = item.moldCode + '.prt'
+  a.click()
+}
+
+// 从图纸列表中提取去重的3D下载项（按模具号去重）
+function extract3dList(drawings) {
+  const seen = new Set()
+  const result = []
+  for (const d of drawings) {
+    if (d.file3d && !seen.has(d.moldCode)) {
+      seen.add(d.moldCode)
+      result.push({ moldCode: d.moldCode, drawingId: d.id })
+    }
+  }
+  return result
+}
+
+// 搜索模式的3D列表
+const searchMode3dList = computed(() => extract3dList(searchResults.value))
+
+// 询价模式的3D列表
+function getInv3dList(inv) {
+  return extract3dList(inv._drawings || [])
 }
 
 function applyRouteQuery() {
@@ -283,5 +327,20 @@ onActivated(() => {
   color: #909399;
   font-size: 12px;
   margin-left: auto;
+}
+.download-3d-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #fdf6ec;
+  border-radius: 4px;
+  border: 1px solid #faecd8;
+}
+.download-3d-label {
+  font-size: 13px;
+  color: #e6a23c;
+  font-weight: 500;
+  white-space: nowrap;
 }
 </style>
