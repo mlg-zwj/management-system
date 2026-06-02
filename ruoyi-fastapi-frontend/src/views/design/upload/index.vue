@@ -83,6 +83,7 @@ async function handleConfirmImport(card) {
       designOrderType: card.designOrderType || "new_model",
       designOrderSubType: card.designOrderSubType || "",
       urgencyLevel: card.urgencyLevel || "normal",
+      expectedDate: card.expectedDate || "",
       previewRows: card.previewRows,
     });
     const data = response.data || response;

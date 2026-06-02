@@ -70,6 +70,21 @@ export function companyConfirmPurchaseDirectDelivery(id, data) {
   })
 }
 
+export function createPurchaseDirectDeliveryVirtualInbound(id) {
+  return request({
+    url: '/purchase/direct-delivery/' + id + '/virtual-inbound',
+    method: 'post'
+  })
+}
+
+export function createPurchaseDirectDeliveryVirtualOutbound(id, data) {
+  return request({
+    url: '/purchase/direct-delivery/' + id + '/virtual-outbound',
+    method: 'post',
+    data
+  })
+}
+
 export function cancelPurchaseDirectDelivery(id) {
   return request({
     url: '/purchase/direct-delivery/' + id + '/cancel',

@@ -15,6 +15,14 @@ export function getSupplierDelivery(id) {
   })
 }
 
+export function updateSupplierDelivery(id, data) {
+  return request({
+    url: '/supplier/delivery/' + id,
+    method: 'put',
+    data
+  })
+}
+
 export function listSupplierDeliveryAvailableDetails(query) {
   return request({
     url: '/supplier/delivery/available-details',

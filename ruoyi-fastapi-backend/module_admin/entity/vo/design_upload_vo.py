@@ -42,6 +42,7 @@ class DesignUploadConfirmImportRequestModel(BaseModel):
     design_order_type: str = Field(default="new_model", description="Design upload business type")
     design_order_sub_type: str | None = Field(default=None, description="Design upload business sub type")
     urgency_level: str = Field(default="normal", description="Urgency level")
+    expected_date: str | None = Field(default=None, description="Designer confirmed expected date")
     import_mode: str = Field(default="new_request", description="Import mode")
     has_existing_purchase_context: bool = Field(default=False, description="Whether purchase context already exists")
     preview_rows: list[dict] = Field(default_factory=list, description="Preview rows")

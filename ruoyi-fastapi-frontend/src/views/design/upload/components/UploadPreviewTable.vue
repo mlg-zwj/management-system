@@ -5,6 +5,7 @@
       <el-table-column prop="spec_raw" label="规格" min-width="180" />
       <el-table-column prop="qty" label="数量" width="90" />
       <el-table-column prop="brand" label="品牌" min-width="120" />
+      <el-table-column prop="drawing_flag" label="图纸" min-width="120" />
       <el-table-column prop="remark" label="备注" min-width="180" />
     </template>
     <template v-else>
