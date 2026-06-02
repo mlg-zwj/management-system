@@ -62,7 +62,10 @@ pydantic_validation_stub.Size = _passthrough_validator
 pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
-from module_admin.entity.vo.production_exception_vo import ProductionExceptionSaveModel
+from module_admin.entity.vo.production_exception_vo import (
+    ProductionExceptionCreateRepairModel,
+    ProductionExceptionSaveModel,
+)
 from module_admin.service.production_exception_service import ProductionExceptionService
 
 
@@ -119,6 +122,18 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.production_exception_service.ProductionExceptionDao.add_production_exception_dao',
                 AsyncMock(return_value=SimpleNamespace(id=32)),
             ) as add_dao,
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionTraceDao.add_trace_dao',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionTraceDao.get_traces_by_exception_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.WorkOrderDao.get_work_order_by_id',
+                AsyncMock(return_value=SimpleNamespace(id=3201, project_no=None, mold_no=None, part_no=None)),
+            ),
             patch(
                 'module_admin.service.production_exception_service.ProductionExceptionDao.get_production_exception_by_id',
                 AsyncMock(return_value=saved_row),
@@ -178,6 +193,14 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=SimpleNamespace(id=33)),
             ) as add_dao,
             patch(
+                'module_admin.service.production_exception_service.ProductionExceptionTraceDao.add_trace_dao',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionTraceDao.get_traces_by_exception_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
                 'module_admin.service.production_exception_service.ProductionExceptionDao.get_production_exception_by_id',
                 AsyncMock(return_value=saved_row),
             ),
@@ -216,6 +239,127 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(auto_reschedule.await_args.kwargs['order_id'], 101)
         self.assertEqual(auto_reschedule.await_args.kwargs['request_reason'], '需要重排')
         self.assertEqual(auto_reschedule.await_args.kwargs['target_part_no'], 'M250238-P5-DIE-01')
+
+
+    async def test_create_repair_order_from_exception_returns_existing_link(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        exception_row = SimpleNamespace(id=88, status='processing', repair_order_id=501)
+        existing_order = SimpleNamespace(id=501, repair_no='RP202606020001')
+
+        with (
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionDao.get_production_exception_by_id',
+                AsyncMock(return_value=exception_row),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.RepairOrderDao.get_repair_order_by_id',
+                AsyncMock(return_value=existing_order),
+            ),
+        ):
+            result = await ProductionExceptionService.create_repair_order_from_exception_services(
+                db,
+                88,
+                ProductionExceptionCreateRepairModel(),
+                'tester',
+                1,
+                1,
+                True,
+            )
+
+        self.assertEqual(result['created'], False)
+        self.assertEqual(result['repairOrderId'], 501)
+        self.assertEqual(result['repairOrderNo'], 'RP202606020001')
+
+    async def test_create_repair_order_from_exception_creates_and_links_repair_order(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        exception_row = SimpleNamespace(
+            id=89,
+            status='open',
+            repair_order_id=None,
+            project_no='PRJ-2026-001',
+            mold_no='M-2408-017',
+            part_id='P-07-21',
+            work_order_id=None,
+            work_id='WO-001',
+            source_type='purchase',
+            type='delivery_delay',
+            need_remold=0,
+            level='important',
+            description='Supplier delay',
+            source_module='purchase',
+            sub_status='purchase_processing',
+            owner_dept='Purchase',
+        )
+        project = SimpleNamespace(id=11, project_no='PRJ-2026-001')
+        mold = SimpleNamespace(id=22, mold_no='M-2408-017', project_id=11)
+        part = SimpleNamespace(id=33, part_no='P-07-21', mold_id=22)
+        source_work_order = SimpleNamespace(id=44)
+        created_order = SimpleNamespace(id=701, repair_no='RP202606020701')
+
+        with (
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionDao.get_production_exception_by_id',
+                AsyncMock(return_value=exception_row),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.RepairOrderDao.get_repair_order_by_id',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.ProjectDao.get_project_by_project_no',
+                AsyncMock(return_value=project),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.MoldDao.get_mold_by_mold_no',
+                AsyncMock(return_value=mold),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.PartDao.get_part_by_mold_and_part_no',
+                AsyncMock(return_value=part),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.PartDao.get_part_by_part_no_any',
+                AsyncMock(return_value=part),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.WorkOrderDao.get_work_order_by_order_no',
+                AsyncMock(return_value=source_work_order),
+            ),
+            patch(
+                'module_admin.service.production_exception_service.RepairOrderService.add_repair_order_services',
+                AsyncMock(return_value=created_order),
+            ) as add_repair_order,
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionDao.edit_production_exception_dao',
+                AsyncMock(),
+            ) as edit_exception,
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionTraceDao.add_trace_dao',
+                AsyncMock(),
+            ),
+        ):
+            result = await ProductionExceptionService.create_repair_order_from_exception_services(
+                db,
+                89,
+                ProductionExceptionCreateRepairModel(),
+                'tester',
+                1,
+                1,
+                False,
+            )
+
+        created_model = add_repair_order.await_args.args[1]
+        self.assertEqual(created_model.project_id, 11)
+        self.assertEqual(created_model.mold_id, 22)
+        self.assertEqual(created_model.part_id, 33)
+        self.assertEqual(created_model.source_type, 'work_order')
+        self.assertEqual(created_model.source_id, 44)
+        self.assertEqual(created_model.abnormal_stage, 2)
+        self.assertEqual(created_model.priority, 2)
+        self.assertEqual(result['created'], True)
+        self.assertEqual(result['repairOrderId'], 701)
+        edit_exception.assert_awaited_once()
+        db.commit.assert_awaited_once()
 
 
 if __name__ == '__main__':

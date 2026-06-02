@@ -11,10 +11,14 @@ from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import DynamicResponseModel, ResponseBaseModel
 from module_admin.entity.vo.production_exception_vo import (
+    ExceptionCenterQueryModel,
+    PartStateQueryModel,
     ProductionExceptionActionModel,
+    ProductionExceptionCreateRepairModel,
     ProductionExceptionListQueryModel,
     ProductionExceptionModel,
     ProductionExceptionSaveModel,
+    ProductionExceptionTraceQueryModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.production_exception_service import ProductionExceptionService
@@ -43,6 +47,70 @@ async def get_production_exception_list(
     rows = await ProductionExceptionService.get_production_exception_list_services(query_db, query)
     logger.info('获取生产异常列表成功')
     return ResponseUtil.success(rows=rows)
+
+
+@production_exception_controller.get(
+    '/center/list',
+    summary='获取统一异常中心列表接口',
+    description='用于获取统一异常中心聚合列表',
+    dependencies=[UserInterfaceAuthDependency('production:exception:list')],
+)
+async def get_exception_center_list(
+    request: Request,
+    query: Annotated[ExceptionCenterQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await ProductionExceptionService.get_exception_center_list_services(query_db, query)
+    logger.info('获取统一异常中心列表成功')
+    return ResponseUtil.success(rows=rows)
+
+
+@production_exception_controller.get(
+    '/center/{exception_id}',
+    summary='获取统一异常中心详情接口',
+    description='用于获取统一异常中心详情',
+    dependencies=[UserInterfaceAuthDependency('production:exception:query')],
+)
+async def get_exception_center_detail(
+    request: Request,
+    exception_id: Annotated[int, Path(description='异常ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    data = await ProductionExceptionService.get_exception_center_detail_services(query_db, exception_id)
+    logger.info('获取统一异常中心详情成功')
+    return ResponseUtil.success(data=data)
+
+
+@production_exception_controller.get(
+    '/trace/list',
+    summary='获取异常留痕列表接口',
+    description='用于按异常、项目、模具、零件或来源查询异常处理留痕',
+    dependencies=[UserInterfaceAuthDependency('production:exception:list')],
+)
+async def get_exception_trace_list(
+    request: Request,
+    query: Annotated[ProductionExceptionTraceQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    rows = await ProductionExceptionService.get_exception_trace_list_services(query_db, query)
+    logger.info('获取异常留痕列表成功')
+    return ResponseUtil.success(rows=rows)
+
+
+@production_exception_controller.get(
+    '/part-state/query',
+    summary='查询零件状态接口',
+    description='根据项目号、模具号、零件号查询当前状态、异常命中与历史轨迹',
+    dependencies=[UserInterfaceAuthDependency('production:exception:list')],
+)
+async def get_part_state(
+    request: Request,
+    query: Annotated[PartStateQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    data = await ProductionExceptionService.get_part_state_services(query_db, query)
+    logger.info('查询零件状态成功')
+    return ResponseUtil.success(data=data)
 
 
 @production_exception_controller.get(
@@ -101,6 +169,34 @@ async def update_production_exception(
     )
     logger.info('处理生产异常记录成功')
     return ResponseUtil.success(msg='处理成功', data=result)
+
+
+@production_exception_controller.post(
+    '/{exception_id}/create-repair-order',
+    summary='Create repair order from exception',
+    description='Create a repair order from a production exception and link them together',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('production:exception:handle')],
+)
+@Log(title='Production exception management', business_type=BusinessType.INSERT)
+async def create_repair_order_from_exception(
+    request: Request,
+    exception_id: Annotated[int, Path(description='Exception ID')],
+    payload: ProductionExceptionCreateRepairModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await ProductionExceptionService.create_repair_order_from_exception_services(
+        query_db,
+        exception_id,
+        payload,
+        current_user.user.nick_name or current_user.user.user_name,
+        current_user.user.user_id,
+        current_user.user.dept_id,
+        bool(current_user.user.admin),
+    )
+    logger.info('Create repair order from exception succeeded')
+    return ResponseUtil.success(msg='Repair order created', data=result)
 
 
 @production_exception_controller.delete(

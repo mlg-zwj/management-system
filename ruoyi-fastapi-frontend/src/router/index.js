@@ -283,6 +283,12 @@ export const constantRoutes = [
         meta: { title: '异常管理', activeMenu: '/scheduling/planning/exception' }
       },
       {
+        path: 'planning/exception-center',
+        component: () => import('@/views/production/exceptionCenter/index.vue'),
+        name: 'ProductionExceptionCenter',
+        meta: { title: '异常中心', activeMenu: '/scheduling/planning/exception-center' }
+      },
+      {
         path: 'planning/urgent-order',
         component: () => import('@/views/scheduling/center/UrgentOrder.vue'),
         name: 'SchedulingUrgentOrderFallback',
