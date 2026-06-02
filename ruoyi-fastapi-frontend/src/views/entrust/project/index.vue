@@ -297,7 +297,7 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
@@ -353,7 +353,7 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
@@ -407,7 +407,7 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
@@ -473,7 +473,7 @@
                </el-col>
                <el-col :span="8">
                   <el-form-item label="交付日期">
-                     <span style="color:#606266">{{ inquiryForm.delivery_date || '未设置' }}</span>
+                     <el-date-picker v-model="inquiryForm.delivery_date" type="date" value-format="YYYY-MM-DD" placeholder="选择交付日期" style="width:100%" />
                   </el-form-item>
                </el-col>
                <el-col :span="8">
@@ -572,6 +572,12 @@ const userStore = useUserStore();
 const isAdmin = computed(() => {
    const roles = userStore.roles || [];
    return roles.includes('admin');
+});
+const canAward = computed(() => {
+   const roles = userStore.roles || [];
+   if (roles.includes('purchase_manager') || roles.includes('admin')) return true;
+   if (roles.includes('purchase_user')) return false;
+   return true;
 });
 
 // ---- 上传委外单 ----
