@@ -150,6 +150,7 @@ class DesignUploadParseService:
                 errors.append(f"duplicate upload: {duplicate_context.get('requestNo')}")
 
         total_quantity = cls._calculate_total_quantity(preview_rows)
+        line_count = cls._calculate_line_count(preview_rows)
         can_import = not errors and bool(preview_rows)
         return DesignUploadParseResultModel(
             session_id=0,
@@ -166,7 +167,7 @@ class DesignUploadParseService:
             duplicate_upload=bool(duplicate_context.get("isDuplicate")),
             duplicate_request_no=duplicate_context.get("requestNo"),
             total_quantity=total_quantity,
-            expected_date=cls._build_default_expected_date(total_quantity),
+            expected_date=cls._build_default_expected_date_by_line_count(line_count),
             has_existing_purchase_context=False,
             existing_orders=None,
         )
@@ -179,9 +180,17 @@ class DesignUploadParseService:
         return round(total, 3)
 
     @classmethod
-    def _build_default_expected_date(cls, total_quantity: float) -> str:
-        days = 3 if total_quantity > 10 else 2
+    def _calculate_line_count(cls, rows: list[dict]) -> int:
+        return len(rows or [])
+
+    @classmethod
+    def _build_default_expected_date_by_line_count(cls, line_count: int) -> str:
+        days = 2 if int(line_count or 0) < 10 else 3
         return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+
+    @classmethod
+    def _build_default_expected_date(cls, line_count: int) -> str:
+        return cls._build_default_expected_date_by_line_count(line_count)
 
     @classmethod
     def _find_missing_density_materials(cls, rows: list[dict], density_map: dict[str, float] | None = None) -> list[str]:
