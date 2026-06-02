@@ -37,3 +37,42 @@ export function delProductionException(id) {
     method: 'delete'
   })
 }
+
+export function listExceptionCenter(query) {
+  return request({
+    url: '/production/exception/center/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function getExceptionCenterDetail(id) {
+  return request({
+    url: '/production/exception/center/' + id,
+    method: 'get'
+  })
+}
+
+export function getPartState(query) {
+  return request({
+    url: '/production/exception/part-state/query',
+    method: 'get',
+    params: query
+  })
+}
+
+export function listExceptionTrace(query) {
+  return request({
+    url: '/production/exception/trace/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function createRepairOrderFromException(id, data) {
+  return request({
+    url: '/production/exception/' + id + '/create-repair-order',
+    method: 'post',
+    data
+  })
+}

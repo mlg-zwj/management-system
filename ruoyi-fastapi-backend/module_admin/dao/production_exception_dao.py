@@ -16,9 +16,26 @@ class ProductionExceptionDao:
     async def ensure_schema(cls, db: AsyncSession) -> None:
         if cls._schema_ready:
             return
-        await db.execute(
-            text("ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS work_order_id BIGINT")
-        )
+        statements = [
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS work_order_id BIGINT",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS project_no VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS mold_no VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS drawing_no VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS drawing_version VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS source_type VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS source_module VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS related_doc_type VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS related_doc_no VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS owner_dept VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS owner_user VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS sub_status VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_repair INTEGER",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_remold INTEGER",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_plan INTEGER",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS repair_order_id BIGINT",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
         cls._schema_ready = True
 
     @classmethod

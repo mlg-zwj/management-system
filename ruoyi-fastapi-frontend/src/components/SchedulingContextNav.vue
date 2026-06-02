@@ -70,7 +70,7 @@ const pageGroups = [
   { path: '/scheduling/planning/machine-schedule', label: '机台排程' },
   { path: '/scheduling/planning/project-trace', label: '项目进度' },
   { path: '/scheduling/planning/route-adjustment', label: '工艺调整' },
-  { path: '/scheduling/planning/exception', label: '异常管理' },
+  { path: '/scheduling/planning/exception-center', label: '异常中心' },
   { path: '/scheduling/planning/urgent-order', label: '紧急插单' },
   { path: '/scheduling/production/device-runtime-status', label: '设备状态' },
   { path: '/scheduling/production/device-work-report', label: '设备报工' },
