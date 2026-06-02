@@ -1,10 +1,12 @@
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.purchase_delivery_plan_dao import PurchaseVirtualStockFlowDao
 from module_admin.dao.purchase_direct_delivery_dao import (
     PurchaseDirectDeliveryConfirmDao,
     PurchaseDirectDeliveryDao,
@@ -15,6 +17,7 @@ from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
+from module_admin.entity.do.purchase_delivery_plan_do import PurchaseVirtualStockFlow
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.vo.purchase_direct_delivery_vo import (
     DeletePurchaseDirectDeliveryModel,
@@ -22,6 +25,7 @@ from module_admin.entity.vo.purchase_direct_delivery_vo import (
     PurchaseDirectDeliveryModel,
     PurchaseDirectDeliveryPageQueryModel,
     PurchaseDirectDeliveryShipModel,
+    PurchaseDirectDeliveryVirtualOutboundModel,
 )
 
 
@@ -32,6 +36,11 @@ class PurchaseDirectDeliveryService:
     PROCESSOR_CONFIRMED = 'processor_confirmed'
     COMPANY_CONFIRMED = 'company_confirmed'
     CANCELLED = 'cancelled'
+    SOURCE_PURCHASE_ORDER_DETAIL = 'purchase_order_detail'
+    SOURCE_MATERIAL_STOCK = 'material_stock'
+    VIRTUAL_PURCHASE_INBOUND = 'virtual_purchase_inbound'
+    VIRTUAL_OUTSOURCE_OUTBOUND = 'virtual_outsource_outbound'
+    _fallback_flow_sequences: dict[str, int] = {}
 
     @staticmethod
     def _clean_text(value: str | None) -> str:
@@ -40,6 +49,38 @@ class PurchaseDirectDeliveryService:
     @classmethod
     def _same_text(cls, left: str | None, right: str | None) -> bool:
         return cls._clean_text(left).upper() == cls._clean_text(right).upper()
+
+    @staticmethod
+    def _money(value) -> Decimal:
+        return Decimal(str(value or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    @staticmethod
+    def _unit_price(value) -> Decimal:
+        return Decimal(str(value or 0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+
+    @classmethod
+    async def _generate_flow_no(cls, db: AsyncSession) -> str:
+        today = datetime.now().strftime('%Y%m%d')
+        prefix = f'VSF{today}'
+        max_no = None
+        if hasattr(db, 'scalar'):
+            max_no = await db.scalar(
+                select(func.max(PurchaseVirtualStockFlow.flow_no)).where(PurchaseVirtualStockFlow.flow_no.like(f'{prefix}%'))
+            )
+        sequence = 1
+        if max_no and len(max_no) >= len(prefix) + 4:
+            try:
+                sequence = int(max_no[-4:]) + 1
+            except ValueError:
+                sequence = 1
+        elif not max_no:
+            cls._fallback_flow_sequences[prefix] = cls._fallback_flow_sequences.get(prefix, 0) + 1
+            sequence = cls._fallback_flow_sequences[prefix]
+        return f'{prefix}{sequence:04d}'
+
+    @classmethod
+    def _source_type(cls, direct_delivery) -> str:
+        return cls._clean_text(getattr(direct_delivery, 'source_type', None)) or cls.SOURCE_PURCHASE_ORDER_DETAIL
 
     @classmethod
     async def _fill_receive_site_snapshot(
@@ -152,6 +193,9 @@ class PurchaseDirectDeliveryService:
     ) -> PurchaseOrderDetail:
         if direct_delivery.purchase_order_detail_id is None:
             raise ValueError('purchase_order_detail_id is required')
+        direct_delivery.source_type = direct_delivery.source_type or cls.SOURCE_PURCHASE_ORDER_DETAIL
+        if direct_delivery.source_type != cls.SOURCE_PURCHASE_ORDER_DETAIL:
+            raise ValueError('Inventory source delivery is not supported by purchase order snapshot')
         order_detail = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(
             db, int(direct_delivery.purchase_order_detail_id)
         )
@@ -316,6 +360,7 @@ class PurchaseDirectDeliveryService:
         direct_delivery.settlement_basis_flag = 0
         direct_delivery.exception_flag = direct_delivery.exception_flag or 0
         direct_delivery.is_deleted = 0
+        direct_delivery.source_type = direct_delivery.source_type or cls.SOURCE_PURCHASE_ORDER_DETAIL
         await PurchaseDirectDeliveryDao.add(db, direct_delivery)
         await db.commit()
 
@@ -337,6 +382,7 @@ class PurchaseDirectDeliveryService:
             direct_delivery.settlement_basis_flag = 0
             direct_delivery.exception_flag = direct_delivery.exception_flag or 0
             direct_delivery.is_deleted = 0
+            direct_delivery.source_type = direct_delivery.source_type or cls.SOURCE_PURCHASE_ORDER_DETAIL
             await PurchaseDirectDeliveryDao.add(db, direct_delivery)
             created_count += 1
 
@@ -521,6 +567,142 @@ class PurchaseDirectDeliveryService:
         )
         await cls._sync_purchase_order_tracking(db, {int(order_detail.id)})
         await db.commit()
+
+    @classmethod
+    async def create_virtual_inbound_services(
+        cls,
+        db: AsyncSession,
+        direct_delivery_id: int,
+        operator_id: int | None,
+        operator_name: str | None,
+    ) -> PurchaseVirtualStockFlow:
+        direct_delivery = await PurchaseDirectDeliveryDao.get_by_id(db, direct_delivery_id)
+        if not direct_delivery:
+            raise ValueError('Direct delivery does not exist')
+        if cls._source_type(direct_delivery) == cls.SOURCE_MATERIAL_STOCK:
+            raise ValueError('Inventory source delivery cannot create virtual inbound')
+        if direct_delivery.status != cls.COMPANY_CONFIRMED:
+            raise ValueError('Only company confirmed delivery can create virtual inbound')
+        if float(direct_delivery.company_confirmed_qty or 0) <= 0:
+            raise ValueError('Company confirmed quantity must be greater than 0')
+        if direct_delivery.virtual_inbound_id is not None:
+            raise ValueError('Virtual inbound has already been created')
+
+        order_detail = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(
+            db, int(direct_delivery.purchase_order_detail_id)
+        )
+        if not order_detail:
+            raise ValueError('Purchase order detail does not exist')
+        quantity = Decimal(str(direct_delivery.company_confirmed_qty or 0)).quantize(Decimal('0.001'))
+        unit_price = cls._unit_price(getattr(order_detail, 'unit_price', None))
+        amount = cls._money(quantity * unit_price)
+        flow = await PurchaseVirtualStockFlowDao.add(
+            db,
+            PurchaseVirtualStockFlow(
+                flow_no=await cls._generate_flow_no(db),
+                flow_type=cls.VIRTUAL_PURCHASE_INBOUND,
+                delivery_plan_id=direct_delivery.id,
+                purchase_order_id=direct_delivery.purchase_order_id,
+                purchase_order_detail_id=direct_delivery.purchase_order_detail_id,
+                supplier_id=direct_delivery.material_supplier_id,
+                supplier_name=direct_delivery.material_supplier_name,
+                processor_id=direct_delivery.outsource_processor_id,
+                processor_name=direct_delivery.outsource_processor_name or direct_delivery.external_receiver_name,
+                material_id=direct_delivery.material_id,
+                material_no=direct_delivery.material_no,
+                material_name=direct_delivery.material_name,
+                specification=direct_delivery.specification,
+                unit=direct_delivery.unit,
+                quantity=quantity,
+                unit_price=unit_price,
+                amount=amount,
+                source_flow_id=None,
+                status='created',
+                remark='purchase direct delivery virtual inbound',
+                created_by=operator_id,
+                created_by_name=operator_name,
+                created_at=datetime.now(),
+            ),
+        )
+        await PurchaseDirectDeliveryDao.edit(
+            db,
+            {
+                'id': direct_delivery_id,
+                'virtual_inbound_id': flow.id,
+                'inbound_unit_price': unit_price,
+                'inbound_amount': amount,
+                'updated_at': datetime.now(),
+                'updated_by': operator_id,
+            },
+        )
+        await db.commit()
+        return flow
+
+    @classmethod
+    async def create_virtual_outbound_services(
+        cls,
+        db: AsyncSession,
+        direct_delivery_id: int,
+        payload: PurchaseDirectDeliveryVirtualOutboundModel,
+        operator_id: int | None,
+        operator_name: str | None,
+    ) -> PurchaseVirtualStockFlow:
+        direct_delivery = await PurchaseDirectDeliveryDao.get_by_id(db, direct_delivery_id)
+        if not direct_delivery:
+            raise ValueError('Direct delivery does not exist')
+        if cls._source_type(direct_delivery) == cls.SOURCE_MATERIAL_STOCK:
+            raise ValueError('Inventory source delivery cannot create virtual outbound')
+        if direct_delivery.virtual_inbound_id is None:
+            raise ValueError('Virtual inbound must be created before virtual outbound')
+        if direct_delivery.virtual_outbound_id is not None:
+            raise ValueError('Virtual outbound has already been created')
+
+        quantity = Decimal(str(direct_delivery.company_confirmed_qty or 0)).quantize(Decimal('0.001'))
+        unit_price = cls._unit_price(payload.outbound_unit_price if payload.outbound_unit_price is not None else direct_delivery.inbound_unit_price)
+        amount = cls._money(quantity * unit_price)
+        inbound_amount = cls._money(direct_delivery.inbound_amount)
+        flow = await PurchaseVirtualStockFlowDao.add(
+            db,
+            PurchaseVirtualStockFlow(
+                flow_no=await cls._generate_flow_no(db),
+                flow_type=cls.VIRTUAL_OUTSOURCE_OUTBOUND,
+                delivery_plan_id=direct_delivery.id,
+                purchase_order_id=direct_delivery.purchase_order_id,
+                purchase_order_detail_id=direct_delivery.purchase_order_detail_id,
+                supplier_id=direct_delivery.material_supplier_id,
+                supplier_name=direct_delivery.material_supplier_name,
+                processor_id=direct_delivery.outsource_processor_id,
+                processor_name=direct_delivery.outsource_processor_name or direct_delivery.external_receiver_name,
+                material_id=direct_delivery.material_id,
+                material_no=direct_delivery.material_no,
+                material_name=direct_delivery.material_name,
+                specification=direct_delivery.specification,
+                unit=direct_delivery.unit,
+                quantity=quantity,
+                unit_price=unit_price,
+                amount=amount,
+                source_flow_id=direct_delivery.virtual_inbound_id,
+                status='created',
+                remark=payload.remark or 'purchase direct delivery virtual outbound',
+                created_by=operator_id,
+                created_by_name=operator_name,
+                created_at=datetime.now(),
+            ),
+        )
+        await PurchaseDirectDeliveryDao.edit(
+            db,
+            {
+                'id': direct_delivery_id,
+                'virtual_outbound_id': flow.id,
+                'outbound_unit_price': unit_price,
+                'outbound_amount': amount,
+                'price_diff_amount': cls._money(amount - inbound_amount),
+                'updated_at': datetime.now(),
+                'updated_by': operator_id,
+            },
+        )
+        await db.commit()
+        return flow
 
     @classmethod
     async def cancel_purchase_direct_delivery_services(

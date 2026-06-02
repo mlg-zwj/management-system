@@ -18,6 +18,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryExceptionModel,
     PurchaseSupplierDeliveryExceptionPageQueryModel,
     PurchaseSupplierDeliveryPageQueryModel,
+    PurchaseSupplierDeliveryUpdateModel,
     SupplierDeliveryAvailableDetailQueryModel,
     SupplierOrderConfirmModel,
     SupplierOrderProgressModel,
@@ -285,6 +286,32 @@ async def get_supplier_delivery_exception_list(
     result = await PurchaseSupplierDeliveryService.get_delivery_exception_list_services(query_db, query, is_page=True)
     logger.info('Get supplier delivery exception list successfully')
     return ResponseUtil.success(model_content=result)
+
+
+@supplier_portal_controller.put(
+    '/delivery/{delivery_id}',
+    summary='Supplier updates delivery',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:edit')],
+)
+@Log(title='Supplier Delivery', business_type=BusinessType.UPDATE)
+async def update_supplier_delivery(
+    request: Request,
+    delivery_id: Annotated[int, Path(description='Delivery ID')],
+    payload: PurchaseSupplierDeliveryUpdateModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseSupplierDeliveryService.update_delivery_services(
+        query_db,
+        delivery_id,
+        payload,
+        _current_partner_id(current_user),
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('Supplier updated delivery successfully')
+    return ResponseUtil.success(msg='淇敼鎴愬姛')
 
 
 @supplier_portal_controller.put(

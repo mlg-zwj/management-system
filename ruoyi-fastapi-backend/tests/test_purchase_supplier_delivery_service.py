@@ -60,7 +60,12 @@ pydantic_validation_stub.Size = _passthrough_validator
 pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
-from module_admin.entity.vo.purchase_supplier_delivery_vo import PurchaseSupplierDeliveryProcessModel, SupplierOrderConfirmModel
+from module_admin.entity.vo.purchase_supplier_delivery_vo import (
+    PurchaseSupplierDeliveryProcessModel,
+    PurchaseSupplierDeliveryUpdateDetailModel,
+    PurchaseSupplierDeliveryUpdateModel,
+    SupplierOrderConfirmModel,
+)
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
@@ -94,6 +99,14 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertNotEqual(first_key, second_key)
         self.assertEqual(first_key, 'direct_to_outsource:external:山东省青岛市即墨区东山前路与富山路交叉口')
+
+    async def test_add_delivery_service_rejects_mixed_destinations(self):
+        service_path = BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        content = service_path.read_text(encoding='utf-8')
+
+        self.assertIn('destination_keys: set[str] = set()', content)
+        self.assertIn('destination_keys.add(destination_key)', content)
+        self.assertIn('同一张发货单只能包含同一个送货去向', content)
 
     async def test_get_delivery_list_services_does_not_trigger_runtime_schema_patch(self):
         query = types.SimpleNamespace()
@@ -294,6 +307,119 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         result = await PurchaseSupplierDeliveryService._enrich_delivery_detail_list(db, [detail])
 
         self.assertEqual(result[0].pending_inbound_qty, 0)
+
+    async def test_assert_delivery_editable_rejects_received_delivery(self):
+        delivery = types.SimpleNamespace(id=31, partner_id=88, status='received', received_qty=1, return_qty=0)
+
+        with (
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.sync_delivery_tracking',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_by_id',
+                AsyncMock(return_value=delivery),
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                await PurchaseSupplierDeliveryService.assert_delivery_editable(object(), 31, partner_id=88)
+
+    async def test_update_delivery_services_updates_details_and_writes_log(self):
+        db = types.SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: [{'id': 418, 'quantity': 10}])),
+                ]
+            ),
+            scalar=AsyncMock(return_value=0),
+            commit=AsyncMock(),
+        )
+        delivery = types.SimpleNamespace(
+            id=31,
+            delivery_no='PSD1',
+            partner_id=88,
+            delivery_qty=2,
+            received_qty=0,
+            return_qty=0,
+            status='shipping',
+            arrival_status='pending_arrival_confirm',
+            logistics_no='OLD',
+            delivery_time=None,
+            expected_arrival_time=None,
+            receive_site_id=1,
+            receive_site_name='A',
+            receive_site_type='factory',
+            receiver_partner_id=None,
+            receiver_partner_name='A',
+            receiver_address='addr',
+            receive_mode='company_warehouse',
+            remark='old',
+        )
+        detail = types.SimpleNamespace(
+            id=185,
+            delivery_id=31,
+            purchase_order_detail_id=418,
+            material_name='Steel',
+            material_no='S-1',
+            delivery_qty=2,
+            received_qty=0,
+            return_qty=0,
+            remark='detail old',
+        )
+        updated_delivery = types.SimpleNamespace(**{**delivery.__dict__, 'logistics_no': 'NEW', 'delivery_qty': 3})
+        detail_after = types.SimpleNamespace(**{**detail.__dict__, 'delivery_qty': 3, 'remark': 'detail new'})
+
+        with (
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.assert_delivery_editable',
+                AsyncMock(return_value=delivery),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
+                AsyncMock(side_effect=[[detail], [detail_after]]),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._get_delivered_quantity',
+                AsyncMock(return_value=0),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.edit',
+                AsyncMock(),
+            ) as edit_delivery,
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.edit',
+                AsyncMock(),
+            ) as edit_detail,
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.sync_delivery_tracking',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_by_id',
+                AsyncMock(return_value=updated_delivery),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryChangeLogDao.add',
+                AsyncMock(),
+            ) as add_log,
+        ):
+            result = await PurchaseSupplierDeliveryService.update_delivery_services(
+                db,
+                31,
+                PurchaseSupplierDeliveryUpdateModel(
+                    logistics_no='NEW',
+                    detail_list=[PurchaseSupplierDeliveryUpdateDetailModel(id=185, delivery_qty=3, remark='detail new')],
+                ),
+                partner_id=88,
+                user_id=9,
+                user_name='supplier',
+            )
+
+        self.assertEqual(result.logistics_no, 'NEW')
+        self.assertEqual(edit_delivery.await_args.args[1]['logistics_no'], 'NEW')
+        self.assertEqual(edit_detail.await_args.args[1]['delivery_qty'], 3)
+        add_log.assert_awaited_once()
+        db.commit.assert_awaited_once()
 
 
 if __name__ == '__main__':

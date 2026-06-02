@@ -18,6 +18,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryExceptionPageQueryModel,
     PurchaseSupplierDeliveryPageQueryModel,
     PurchaseSupplierDeliveryProcessModel,
+    PurchaseSupplierDeliveryUpdateModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
@@ -151,6 +152,32 @@ async def process_purchase_supplier_delivery(
     )
     logger.info('Process purchase supplier delivery successfully')
     return ResponseUtil.success(msg='发货处理入口已停用，请前往到货确认页面处理', dict_content=result)
+
+
+@purchase_supplier_delivery_controller.put(
+    '/{delivery_id}',
+    summary='Update supplier delivery',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:supplierDelivery:edit')],
+)
+@Log(title='Supplier Delivery', business_type=BusinessType.UPDATE)
+async def update_purchase_supplier_delivery(
+    request: Request,
+    delivery_id: Annotated[int, Path(description='Delivery ID')],
+    payload: PurchaseSupplierDeliveryUpdateModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseSupplierDeliveryService.update_delivery_services(
+        query_db,
+        delivery_id,
+        payload,
+        None,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('Update purchase supplier delivery successfully')
+    return ResponseUtil.success(msg='淇敼鎴愬姛')
 
 
 @purchase_supplier_delivery_controller.put(
