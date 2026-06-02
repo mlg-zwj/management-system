@@ -101,3 +101,21 @@ class PurchaseSupplierDeliveryException(Base):
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
     updated_by = Column(BigInteger, nullable=True, comment='updated by')
     updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment='updated at')
+
+
+class PurchaseSupplierDeliveryChangeLog(Base):
+    """Supplier delivery edit audit log."""
+
+    __tablename__ = 'purchase_supplier_delivery_change_log'
+    __table_args__ = {'comment': 'purchase supplier delivery change log'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='primary key')
+    delivery_id = Column(BigInteger, nullable=False, comment='delivery id')
+    delivery_no = Column(String(50), nullable=True, comment='delivery no')
+    change_type = Column(String(30), nullable=True, comment='edit_header/edit_detail/edit_full')
+    before_payload = Column(Text, nullable=True, comment='before payload json')
+    after_payload = Column(Text, nullable=True, comment='after payload json')
+    change_reason = Column(String(500), nullable=True, comment='change reason')
+    changed_by = Column(BigInteger, nullable=True, comment='changed by')
+    changed_by_name = Column(String(100), nullable=True, comment='changed by name')
+    changed_at = Column(DateTime, nullable=True, default=datetime.now, comment='changed at')

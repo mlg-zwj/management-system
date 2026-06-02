@@ -85,6 +85,7 @@ async def confirm_design_upload_import(
         body.design_order_type,
         body.design_order_sub_type,
         body.urgency_level,
+        body.expected_date,
         body.import_mode,
         body.has_existing_purchase_context,
     )

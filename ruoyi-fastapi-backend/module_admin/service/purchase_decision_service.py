@@ -324,6 +324,7 @@ class PurchaseDecisionService:
         source_detail_map = await cls._load_group_detail_source_map(db, details)
         normalized_details: list[dict] = []
         steel_price_cache: dict[str, list] = {}
+        hardware_price_cache: dict[str, list] = {}
         total_amount = 0.0
         biz_type = cls._get_group_value(group, 'biz_type', None)
         supplier_id = preview_supplier_id if preview_supplier_id is not None else cls._get_group_value(group, 'supplier_id', None)
@@ -340,6 +341,9 @@ class PurchaseDecisionService:
             weight = cls._to_number(cls._get_detail_value(source_detail, 'weight', cls._get_detail_value(detail, 'weight', 0)))
             length = cls._get_detail_value(source_detail, 'length', cls._get_detail_value(detail, 'length', None))
             unit_price = cls._get_detail_value(detail, 'unit_price', None)
+            source_material_no = cls._get_detail_value(source_detail, 'material_no', cls._get_detail_value(detail, 'material_no', None))
+            source_material_name = cls._get_detail_value(source_detail, 'material_name', cls._get_detail_value(detail, 'material_name', None))
+            source_brand = cls._get_detail_value(source_detail, 'brand', None)
             steel_base_unit_price = cls._get_detail_value(detail, 'steel_base_unit_price', None)
             steel_long_fee_rule_id = cls._get_detail_value(detail, 'steel_long_fee_rule_id', None)
             steel_long_fee_price = cls._get_detail_value(detail, 'steel_long_fee_price', None)
@@ -383,6 +387,31 @@ class PurchaseDecisionService:
                     )
                     unit_price = steel_base_unit_price
 
+            should_lookup_hardware_price = PurchaseWorkbenchService._is_hardware_biz_type(biz_type) and unit_price is None
+            if should_lookup_hardware_price:
+                material_no = cls._clean_text(source_material_no)
+                material_name = cls._clean_text(source_material_name)
+                cache_key = f"{(material_no or '').upper()}|{(material_name or '').upper()}"
+                if cache_key not in hardware_price_cache:
+                    hardware_price_cache[cache_key] = await PurchaseWorkbenchService._load_active_hardware_price_rows(
+                        db,
+                        material_no=material_no,
+                        material_name=material_name,
+                    )
+                hardware_row = {
+                    'material_no': material_no,
+                    'material_name': material_name,
+                    'specification': specification,
+                    'brand': source_brand,
+                }
+                matched_price = PurchaseWorkbenchService._pick_lowest_hardware_price_row(
+                    hardware_price_cache.get(cache_key, []),
+                    row=hardware_row,
+                    supplier_id=int(supplier_id) if supplier_id is not None else None,
+                )
+                if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
+                    unit_price = float(getattr(matched_price, 'unit_price'))
+
             total_price = PurchaseWorkbenchService._calculate_split_total_price(
                 {
                     'weight': weight,
@@ -414,8 +443,8 @@ class PurchaseDecisionService:
             normalized_details.append(
                 {
                     'request_detail_id': request_detail_id,
-                    'material_no': cls._get_detail_value(detail, 'material_no', None),
-                    'material_name': cls._get_detail_value(detail, 'material_name', None),
+                    'material_no': source_material_no,
+                    'material_name': source_material_name,
                     'specification': specification,
                     'material_mark': material_mark,
                     'part_name': cls._get_detail_value(detail, 'part_name', None),

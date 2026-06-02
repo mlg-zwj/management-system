@@ -9,6 +9,7 @@ class PurchaseDirectDeliveryModel(BaseModel):
 
     id: int | None = Field(default=None, description='Primary key')
     delivery_no: str | None = Field(default=None, description='Direct delivery no')
+    source_type: str | None = Field(default='purchase_order_detail', description='Source type')
     purchase_order_id: int | None = Field(default=None, description='Purchase order ID')
     purchase_order_no: str | None = Field(default=None, description='Purchase order no')
     purchase_order_detail_id: int | None = Field(default=None, description='Purchase order detail ID')
@@ -22,6 +23,12 @@ class PurchaseDirectDeliveryModel(BaseModel):
     external_order_no: str | None = Field(default=None, description='External EO order no')
     external_receiver_name: str | None = Field(default=None, description='External receiver name')
     external_receiver_address: str | None = Field(default=None, description='External receiver address')
+    import_source: str | None = Field(default=None, description='Compatible import source')
+    warehouse_id: int | None = Field(default=None, description='Warehouse ID for material stock source')
+    stock_batch_id: int | None = Field(default=None, description='Stock batch ID for material stock source')
+    inventory_item_id: int | None = Field(default=None, description='Inventory item ID for material stock source')
+    real_outbound_id: int | None = Field(default=None, description='Real outbound order ID for material stock source')
+    real_outbound_detail_id: int | None = Field(default=None, description='Real outbound detail ID for material stock source')
     mold_id: int | None = Field(default=None, description='Mold ID')
     mold_no: str | None = Field(default=None, description='Mold no')
     part_id: int | None = Field(default=None, description='Part ID')
@@ -81,6 +88,13 @@ class PurchaseDirectDeliveryShipModel(BaseModel):
 
     delivery_qty: float | None = Field(default=None, description='Delivered quantity')
     logistics_no: str | None = Field(default=None, description='Logistics no')
+    remark: str | None = Field(default=None, description='Remark')
+
+
+class PurchaseDirectDeliveryVirtualOutboundModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    outbound_unit_price: float | None = Field(default=None, description='Virtual outbound unit price')
     remark: str | None = Field(default=None, description='Remark')
 
 

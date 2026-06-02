@@ -183,6 +183,31 @@ class PurchaseSupplierDeliveryProcessModel(BaseModel):
     detail_list: list[PurchaseSupplierDeliveryProcessDetailModel] = Field(default_factory=list, description='Process details')
 
 
+class PurchaseSupplierDeliveryUpdateDetailModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    id: int = Field(description='Delivery detail ID')
+    delivery_qty: float = Field(description='Delivery quantity')
+    remark: str | None = Field(default=None, description='Remark')
+
+
+class PurchaseSupplierDeliveryUpdateModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    logistics_no: str | None = Field(default=None, description='Logistics no')
+    delivery_time: datetime | None = Field(default=None, description='Delivery time')
+    expected_arrival_time: datetime | None = Field(default=None, description='Expected arrival time')
+    receive_site_id: int | None = Field(default=None, description='Receive site ID snapshot')
+    receive_site_name: str | None = Field(default=None, description='Receive site name snapshot')
+    receive_site_type: str | None = Field(default=None, description='Receive site type snapshot')
+    receiver_partner_id: int | None = Field(default=None, description='Receiver partner ID snapshot')
+    receiver_partner_name: str | None = Field(default=None, description='Receiver partner name snapshot')
+    receiver_address: str | None = Field(default=None, description='Receiver address snapshot')
+    remark: str | None = Field(default=None, description='Remark')
+    change_reason: str | None = Field(default=None, description='Change reason')
+    detail_list: list[PurchaseSupplierDeliveryUpdateDetailModel] = Field(default_factory=list, description='Detail list')
+
+
 class PurchaseSupplierDeliveryExceptionQueryModel(PurchaseSupplierDeliveryExceptionModel):
     begin_time: str | None = Field(default=None, description='Begin time')
     end_time: str | None = Field(default=None, description='End time')
