@@ -322,6 +322,12 @@ async def award_inquiry(
     inquiry_id: int = Path(..., description='询价单ID'),
     quotation_id: int = Path(..., description='报价单ID'),
 ):
+    # 采购人员(purchase_user)无权下单，需采购主管操作
+    roles = current_user.roles or []
+    if 'purchase_user' in roles and not any(
+        r in roles for r in ('purchase_manager', 'admin')
+    ):
+        return ResponseUtil.failure(msg='采购人员无权确认下单，请联系采购主管操作')
     try:
         result = await InquiryService.award_inquiry(
             query_db, inquiry_id, quotation_id, current_user.user.user_id if current_user.user else 0
@@ -331,6 +337,33 @@ async def award_inquiry(
     if not result:
         return ResponseUtil.failure(msg='选标失败')
     return ResponseUtil.success(data=result.model_dump(), msg='确认下单成功，等待加工商接单')
+
+
+@inquiry_controller.put(
+    '/{inquiry_id}/delivery-date',
+    summary='更新询价单交付日期',
+    response_model=ResponseBaseModel,
+)
+async def update_delivery_date(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    inquiry_id: int = Path(..., description='询价单ID'),
+    delivery_date: str = Query(..., description='交付日期 YYYY-MM-DD'),
+):
+    from module_entrust.entity.do.entrust_do import EntrustOutsourceRequest
+    from datetime import date as date_type
+    stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == inquiry_id)
+    req = (await query_db.execute(stmt)).scalar_one_or_none()
+    if not req:
+        return ResponseUtil.failure(msg='询价单不存在')
+    try:
+        parts = delivery_date.split('-')
+        req.delivery_date = date_type(int(parts[0]), int(parts[1]), int(parts[2]))
+    except Exception:
+        return ResponseUtil.failure(msg='日期格式错误，需要 YYYY-MM-DD')
+    await query_db.flush()
+    await query_db.commit()
+    return ResponseUtil.success(msg='交付日期已更新')
 
 
 @inquiry_controller.post(
@@ -344,6 +377,12 @@ async def assign_order_by_supplier(
     data: AssignOrderBySupplier,
     project_id: int = Path(..., description='项目ID'),
 ):
+    # 采购人员(purchase_user)无权下单，需采购主管操作
+    roles = current_user.roles or []
+    if 'purchase_user' in roles and not any(
+        r in roles for r in ('purchase_manager', 'admin')
+    ):
+        return ResponseUtil.failure(msg='采购人员无权确认下单，请联系采购主管操作')
     try:
         result = await InquiryService.assign_order_by_supplier(
             query_db,

@@ -350,6 +350,49 @@ class InquiryService:
         if ws:
             from module_entrust.service.chat_notify_service import ChatNotifyService
             await ChatNotifyService.push_after_commit(ws)
+            # 额外通知所有采购主管（确保即使不是询价创建者也能收到报价提醒）
+            try:
+                from module_admin.entity.do.user_do import SysUser, SysUserRole, SysRole
+                manager_uids = (await db.execute(
+                    select(SysUser.user_id).join(SysUserRole, SysUser.user_id == SysUserRole.user_id)
+                    .join(SysRole, SysUserRole.role_id == SysRole.role_id)
+                    .where(SysRole.role_key == 'purchase_manager', SysUser.status == '0', SysUser.del_flag == '0')
+                )).scalars().all()
+                creator_id = int(our_uid) if our_uid else 0
+                extra_payloads = []
+                for uid in manager_uids:
+                    uid = int(uid)
+                    if uid == creator_id:
+                        continue  # 询价创建者已收到通知
+                    p = await ChatNotifyService.notify_inquiry_supplier(
+                        db,
+                        inquiry_id=inquiry.id,
+                        project_id=inquiry.project_id,
+                        supplier_id=invitation.supplier_id,
+                        our_user_id=uid,
+                        actor_user_id=user_id,
+                        actor_side='supplier',
+                        content=(
+                            f'【系统】加工方已提交报价：单价 ¥{data.unit_price}，'
+                            f'交期 {delivery_label}'
+                        ),
+                        event='quote_submitted',
+                        extra={
+                            'quotation_id': quote.id,
+                            'unit_price': data.unit_price,
+                            'project_id': inquiry.project_id,
+                            'inquiry_id': inquiry.id,
+                            'delivery_date': delivery_label if delivery_label != '未设置' else None,
+                        },
+                    )
+                    if p:
+                        extra_payloads.append(p)
+                if extra_payloads:
+                    await db.commit()
+                for p in extra_payloads:
+                    await ChatNotifyService.push_after_commit(p)
+            except Exception as e:
+                logger.warning(f'[报价通知] 推送给采购主管失败: {e}')
         await db.refresh(quote)
         return QuoteResponse.model_validate(quote)
 
