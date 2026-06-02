@@ -27,6 +27,15 @@ class PartInventoryDao:
         ).scalars().first()
 
     @classmethod
+    async def get_part_inventory_by_callback_ref(
+        cls, db: AsyncSession, callback_ref: str, source_type: str | None = None
+    ) -> PartInventory | None:
+        conditions = [PartInventory.callback_ref == callback_ref]
+        if source_type:
+            conditions.append(PartInventory.source_type == source_type)
+        return (await db.execute(select(PartInventory).where(*conditions).order_by(PartInventory.id.desc()))).scalars().first()
+
+    @classmethod
     async def get_part_inventory_list_by_ids(
         cls, db: AsyncSession, part_inventory_ids: list[int]
     ) -> list[PartInventory]:
@@ -73,6 +82,13 @@ class PartInventoryDao:
                 PartInventory.source_type == query_object.source_type if query_object.source_type else True,
                 PartInventory.source_no.like(f'%{query_object.source_no}%') if query_object.source_no else True,
                 PartInventory.status == query_object.status if query_object.status else True,
+                PartInventory.inventory_status == query_object.inventory_status if query_object.inventory_status else True,
+                PartInventory.quality_status == query_object.quality_status if query_object.quality_status else True,
+                PartInventory.callback_ref == query_object.callback_ref if query_object.callback_ref else True,
+                PartInventory.source_system == query_object.source_system if query_object.source_system else True,
+                PartInventory.source_order_no.like(f'%{query_object.source_order_no}%')
+                if query_object.source_order_no
+                else True,
                 PartInventory.created_at >= query_object.begin_time if query_object.begin_time else True,
                 PartInventory.created_at <= query_object.end_time if query_object.end_time else True,
             )
@@ -118,6 +134,24 @@ class PartInventoryDao:
         allowed_columns = cls._column_names()
         payload = {key: value for key, value in part_inventory.items() if key in allowed_columns and key != 'id'}
         await db.execute(update(PartInventory).where(PartInventory.id == part_inventory.get('id')).values(**payload))
+
+    @classmethod
+    async def update_quantity_and_status(
+        cls,
+        db: AsyncSession,
+        inventory_id: int,
+        *,
+        quantity,
+        inventory_status: str | None = None,
+        quality_status: str | None = None,
+    ) -> None:
+        payload = {'quantity': quantity}
+        if inventory_status is not None:
+            payload['inventory_status'] = inventory_status
+        if quality_status is not None:
+            payload['quality_status'] = quality_status
+            payload['status'] = quality_status
+        await db.execute(update(PartInventory).where(PartInventory.id == inventory_id).values(**payload))
 
     @classmethod
     async def delete_part_inventory_dao(

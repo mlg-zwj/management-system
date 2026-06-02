@@ -3104,7 +3104,14 @@ function applyReportQuantityDefaults() {
 }
 
 async function loadFinishedWarehouseOptions() {
-  const response = await listWarehouse({ pageNum: 1, pageSize: 200, warehouseType: 5, status: 1 })
+  const response = await listWarehouse({
+    pageNum: 1,
+    pageSize: 200,
+    warehouseKind: "physical",
+    businessScope: "part",
+    defaultInventoryType: "finished",
+    status: 1
+  })
   finishedWarehouseOptions.value = response.rows || []
   if (!reportForm.value.finishedInventoryWarehouseId && finishedWarehouseOptions.value.length === 1) {
     reportForm.value.finishedInventoryWarehouseId = finishedWarehouseOptions.value[0].id
