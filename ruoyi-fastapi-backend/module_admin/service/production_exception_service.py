@@ -314,6 +314,7 @@ class ProductionExceptionService:
     async def add_production_exception_services(
         cls, db: AsyncSession, payload: ProductionExceptionSaveModel
     ) -> dict[str, Any]:
+        await ProductionExceptionDao.ensure_schema(db)
         exception_type = cls._clean_text(payload.type)
         if not exception_type:
             raise ServiceException(message='异常类型不能为空')
