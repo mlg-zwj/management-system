@@ -119,6 +119,10 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
+                'module_admin.service.production_exception_service.ProductionExceptionDao.ensure_schema',
+                AsyncMock(),
+            ),
+            patch(
                 'module_admin.service.production_exception_service.ProductionExceptionDao.add_production_exception_dao',
                 AsyncMock(return_value=SimpleNamespace(id=32)),
             ) as add_dao,
@@ -188,6 +192,10 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         source_work_order = SimpleNamespace(id=101, order_no='WO202604290006')
 
         with (
+            patch(
+                'module_admin.service.production_exception_service.ProductionExceptionDao.ensure_schema',
+                AsyncMock(),
+            ),
             patch(
                 'module_admin.service.production_exception_service.ProductionExceptionDao.add_production_exception_dao',
                 AsyncMock(return_value=SimpleNamespace(id=33)),

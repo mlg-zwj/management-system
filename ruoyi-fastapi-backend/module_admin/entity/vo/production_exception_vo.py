@@ -73,6 +73,9 @@ class ProductionExceptionListQueryModel(BaseModel):
     type: str | None = Field(default=None, description='Exception type')
     level: str | None = Field(default=None, description='Severity level')
     status: str | None = Field(default=None, description='Status')
+    source_type: str | None = Field(default=None, description='Unified source type')
+    mold_no: str | None = Field(default=None, description='Mold no')
+    part_no: str | None = Field(default=None, description='Part no')
     active_only: int = Field(default=0, description='Only active rows')
     limit: int = Field(default=200, description='Row limit')
 

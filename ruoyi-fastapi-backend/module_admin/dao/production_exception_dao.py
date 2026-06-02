@@ -97,6 +97,8 @@ class ProductionExceptionDao:
     ) -> list[ProductionException]:
         await cls.ensure_schema(db)
         keyword = (query.keyword or '').strip()
+        mold_no = (query.mold_no or '').strip()
+        part_no = (query.part_no or '').strip()
         limit = max(1, min(int(query.limit or 200), 500))
 
         statement = (
@@ -105,9 +107,13 @@ class ProductionExceptionDao:
                 ProductionException.type == query.type if query.type else True,
                 ProductionException.level == query.level if query.level else True,
                 ProductionException.status == query.status if query.status else True,
+                ProductionException.source_type == query.source_type if query.source_type else True,
+                ProductionException.mold_no.like(f'%{mold_no}%') if mold_no else True,
+                ProductionException.part_id.like(f'%{part_no}%') if part_no else True,
                 ProductionException.status.in_(('open', 'processing')) if int(query.active_only or 0) else True,
                 or_(
                     ProductionException.work_id.like(f'%{keyword}%'),
+                    ProductionException.mold_no.like(f'%{keyword}%'),
                     ProductionException.part_id.like(f'%{keyword}%'),
                     ProductionException.affected_resource.like(f'%{keyword}%'),
                     ProductionException.description.like(f'%{keyword}%'),

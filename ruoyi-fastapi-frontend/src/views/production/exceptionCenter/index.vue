@@ -4,8 +4,8 @@
       <div>
         <h1>零件状态查看</h1>
         <p>
-          这版只做状态查看和异常留痕展示，不作为业务操作台。输入或定位到项目号、模具号、零件号后，
-          页面展示当前状态、异常来源、关联单据、历史轨迹和处理留痕，后续动作交给 Agent 或业务流程执行。
+          这版只做状态查看，不作为业务操作台。输入或定位到项目号、模具号、零件号后，
+          页面展示当前状态、异常来源、关联单据和历史轨迹，后续处理在统一异常记录中跟进。
         </p>
       </div>
       <div class="readonly-area">
@@ -64,24 +64,9 @@
               <span>未确认整修、返修或占用生产资源前，不自动进入排产。</span>
             </div>
             <div class="status-row">
-              <b>Agent 建议：先查证据</b>
+              <b>处理建议：先查证据</b>
               <span>{{ firstSuggestion }}</span>
             </div>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2>Agent 后续定位</h2>
-              <p>页面只展示结果，自动化在后台完成</p>
-            </div>
-            <span class="pill violet">未启航</span>
-          </div>
-          <div class="panel-body todo-list">
-            <div>自动汇总证据：模具号、零件号、版本、单据号</div>
-            <div>自动识别来源：采购、仓库、生产、试模、整修</div>
-            <div>自动生成建议：是否需要整修、修模、改模或排产</div>
           </div>
         </div>
       </aside>
@@ -201,95 +186,20 @@
       </aside>
     </section>
 
-    <section class="panel trace-panel">
-      <div class="panel-head">
-        <div>
-          <h2>异常留痕</h2>
-          <p>来自专门的异常留痕表，记录异常发生、受理、分流、处理和关闭</p>
-        </div>
-        <div class="trace-actions">
-          <el-input
-            v-model="traceKeyword"
-            placeholder="搜索留痕内容 / 单据 / 操作人"
-            clearable
-            @clear="loadTraces"
-            @keyup.enter="loadTraces"
-          />
-          <el-button :loading="loadingTraces" @click="loadTraces">刷新留痕</el-button>
-        </div>
-      </div>
-      <div class="panel-body">
-        <el-table :data="traceRows" v-loading="loadingTraces" row-key="id" size="small" class="trace-table">
-          <el-table-column label="时间" prop="eventTime" width="160" />
-          <el-table-column label="事件" width="130">
-            <template #default="{ row }">
-              <span class="pill blue">{{ traceEventLabel(row) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="对象" min-width="190">
-            <template #default="{ row }">{{ [row.projectNo, row.moldNo, row.partNo].filter(Boolean).join(' / ') || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="状态变化" width="150">
-            <template #default="{ row }">{{ row.beforeStatus || '-' }} → {{ row.afterStatus || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="关联单据" width="160">
-            <template #default="{ row }">{{ row.relatedDocType || '-' }} / {{ row.relatedDocNo || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="操作人" prop="operator" width="110" />
-          <el-table-column label="内容" prop="content" min-width="260" show-overflow-tooltip />
-          <el-table-column label="查看" width="90">
-            <template #default="{ row }">
-              <el-button v-if="row.exceptionId" link type="primary" @click="openExceptionDetail({ id: row.exceptionId })">详情</el-button>
-              <span v-else>-</span>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-    </section>
-
-    <el-dialog v-model="detailVisible" title="异常详情与留痕" width="860px" append-to-body>
-      <el-descriptions v-if="detailRow" :column="2" border size="small">
-        <el-descriptions-item label="异常来源">{{ detailRow.sourceTypeLabel || detailRow.sourceType || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ detailRow.statusLabel || detailRow.status || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="项目号">{{ detailRow.projectNo || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="模具号">{{ detailRow.moldNo || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="零件号">{{ detailRow.partNo || detailRow.partId || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="责任部门">{{ detailRow.ownerDept || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="责任人">{{ detailRow.ownerUser || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="关联单据">{{ detailRow.relatedDocType || '-' }} / {{ detailRow.relatedDocNo || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="是否整修">{{ detailRow.needRepair ? '是' : '否' }}</el-descriptions-item>
-        <el-descriptions-item label="是否修模改模">{{ detailRow.needRemold ? '是' : '否' }}</el-descriptions-item>
-        <el-descriptions-item label="是否排产">{{ detailRow.needPlan ? '是' : '否' }}</el-descriptions-item>
-        <el-descriptions-item label="Agent建议">{{ detailRow.agentSuggestion || '-' }}</el-descriptions-item>
-      </el-descriptions>
-      <el-divider>异常留痕</el-divider>
-      <el-timeline v-if="detailRow?.history?.length">
-        <el-timeline-item v-for="item in detailRow.history" :key="item.id || `${item.eventType}-${item.eventTime}`" :timestamp="item.eventTime || '-'" :type="timelineType(item.eventType)">
-          <b>{{ item.eventName || traceEventLabel(item) }}</b>
-          <p class="timeline-desc">{{ item.content || item.description || '-' }}</p>
-        </el-timeline-item>
-      </el-timeline>
-      <el-empty v-else description="暂无留痕" />
-    </el-dialog>
   </div>
 </template>
 
 <script setup name="ExceptionCenter">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getExceptionCenterDetail, getPartState, listExceptionCenter, listExceptionTrace } from '@/api/production/exception'
+import { getPartState, listExceptionCenter } from '@/api/production/exception'
 
 const loadingExceptions = ref(false)
 const loadingPartState = ref(false)
-const loadingTraces = ref(false)
 const exceptions = ref([])
-const traceRows = ref([])
-const detailVisible = ref(false)
-const detailRow = ref(null)
 const exceptionKeyword = ref('')
 const exceptionStatus = ref('')
 const exceptionSource = ref('')
-const traceKeyword = ref('')
 const partQuery = reactive({
   projectNo: '',
   moldNo: '',
@@ -327,7 +237,7 @@ const sourceDefinitions = [
   { key: 'assembly', title: '装配异常', desc: '装配失败、缺件、返修' },
   { key: 'trial', title: '试模异常', desc: '试模失败、整修、改模评估' },
   { key: 'scrap_rework', title: '零件报废 / 返修', desc: '重下达、返修插单、资源校验' },
-  { key: 'manual', title: '人工跟进', desc: '沟通、扣费、延期统计、留痕' }
+  { key: 'manual', title: '人工跟进', desc: '沟通、扣费、延期统计' }
 ]
 
 const currentException = computed(() => partState.exceptionHits?.[0] || null)
@@ -370,8 +280,7 @@ const sourceCards = computed(() => {
 })
 const mergedHistory = computed(() => {
   const history = partState.history || []
-  const traces = traceRows.value || []
-  return [...history, ...traces].slice(0, 30).sort((a, b) => String(a.eventTime || '').localeCompare(String(b.eventTime || '')))
+  return [...history].slice(0, 30).sort((a, b) => String(a.eventTime || '').localeCompare(String(b.eventTime || '')))
 })
 
 function timelineType(eventType) {
@@ -416,22 +325,6 @@ async function loadExceptions() {
   }
 }
 
-async function loadTraces() {
-  loadingTraces.value = true
-  try {
-    const response = await listExceptionTrace({
-      projectNo: partQuery.projectNo || undefined,
-      moldNo: partQuery.moldNo || undefined,
-      partNo: partQuery.partNo || undefined,
-      keyword: traceKeyword.value || undefined,
-      limit: 120
-    })
-    traceRows.value = response.rows || []
-  } finally {
-    loadingTraces.value = false
-  }
-}
-
 async function loadPartState() {
   if (!partQuery.moldNo && !partQuery.partNo) {
     ElMessage.warning('请至少输入模具号或零件号')
@@ -445,21 +338,14 @@ async function loadPartState() {
       partNo: partQuery.partNo || undefined
     })
     Object.assign(partState, response.data || {})
-    await Promise.all([loadExceptions(), loadTraces()])
+    await loadExceptions()
   } finally {
     loadingPartState.value = false
   }
 }
 
-async function openExceptionDetail(row) {
-  const response = await getExceptionCenterDetail(row.id)
-  detailRow.value = response.data || null
-  detailVisible.value = true
-}
-
 onMounted(() => {
   loadExceptions()
-  loadTraces()
 })
 </script>
 
@@ -863,32 +749,6 @@ onMounted(() => {
   }
 }
 
-.trace-panel {
-  margin-top: 14px;
-}
-
-.trace-actions {
-  display: flex;
-  gap: 8px;
-  width: min(520px, 100%);
-
-  .el-input {
-    flex: 1;
-  }
-}
-
-.trace-table {
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.timeline-desc {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
 :deep(.el-input__wrapper),
 :deep(.el-button) {
   border-radius: 10px;
@@ -960,8 +820,5 @@ onMounted(() => {
     grid-template-columns: 1fr 1fr;
   }
 
-  .trace-actions {
-    flex-direction: column;
-  }
 }
 </style>
