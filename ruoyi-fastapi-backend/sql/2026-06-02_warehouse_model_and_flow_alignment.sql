@@ -181,6 +181,8 @@ ALTER TABLE part_inventory_flow
         CHECK (business_type IN (
             'virtual_to_semi_finished',
             'outsource_outbound',
+            'material_outbound',
+            'supplier_direct_outbound',
             'outsource_inbound',
             'finished_inbound',
             'semi_finished_to_production',
