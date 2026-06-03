@@ -148,6 +148,11 @@
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
+              <el-table-column label="会话" width="90" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openCandidateConversation(row)">聊天</el-button>
+                </template>
+              </el-table-column>
             </el-table>
             <el-empty v-if="!detail.candidates.length" description="暂无组级候选供应商" :image-size="72" />
           </section>
@@ -180,6 +185,13 @@
         </template>
       </div>
     </el-drawer>
+    <ProcurementConversationDialog
+      v-model="conversationOpen"
+      mode="purchase"
+      title="采购供应商会话"
+      :resolve-payload="conversationResolvePayload"
+      :list-params="conversationListParams"
+    />
   </div>
 </template>
 
@@ -195,6 +207,7 @@ import {
   getPurchaseDecisionDetail,
   listPurchaseDecisionGroups,
 } from "@/api/purchase/decision";
+import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -208,6 +221,9 @@ const rows = ref([]);
 const activeRow = ref(null);
 const detail = ref(null);
 const form = ref(createEmptyForm());
+const conversationOpen = ref(false);
+const conversationResolvePayload = ref(null);
+const conversationListParams = ref({});
 
 function createEmptyForm() {
   return {
@@ -248,6 +264,8 @@ function normalizeDetail(source = {}) {
   return {
     groupId: Number(source.groupId ?? source.group_id ?? 0),
     groupNo: source.groupNo ?? source.group_no ?? "",
+    orderId: source.orderId ?? source.order_id,
+    orderNo: source.orderNo ?? source.order_no ?? "",
     requestId: Number(source.requestId ?? source.request_id ?? 0),
     requestNo: source.requestNo ?? source.request_no ?? "",
     bizType: source.bizType ?? source.biz_type ?? "",
@@ -492,6 +510,23 @@ async function handleSupplierChange(supplierId) {
   } finally {
     drawerLoading.value = false;
   }
+}
+
+function openCandidateConversation(candidate = {}) {
+  if (!detail.value?.groupId || !candidate.partnerId) {
+    ElMessage.warning("缺少采购分组或供应商信息");
+    return;
+  }
+  conversationResolvePayload.value = {
+    bizStage: detail.value.orderId ? "order" : "decision",
+    groupId: detail.value.groupId,
+    orderId: detail.value.orderId || undefined,
+    supplierId: candidate.partnerId,
+  };
+  conversationListParams.value = detail.value.orderId
+    ? { orderId: detail.value.orderId }
+    : { groupId: detail.value.groupId };
+  conversationOpen.value = true;
 }
 
 async function submitDecision() {
