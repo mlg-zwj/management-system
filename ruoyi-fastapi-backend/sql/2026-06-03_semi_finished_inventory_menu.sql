@@ -46,9 +46,9 @@ BEGIN
          is_frame, is_cache, menu_type, visible, status, perms, icon,
          create_by, create_time, update_by, update_time, remark)
     VALUES
-        (v_menu_id, '半成品库', v_parent_id, 11, 'semiFinishedInventory',
+        (v_menu_id, '半成品库存', v_parent_id, 11, 'semiFinishedInventory',
          'warehouse/partInventory/index', '{"fixedInventoryType":"semi_finished"}', 'SemiFinishedInventory',
-         1, 0, 'C', '0', '0', 'warehouse:partInventory:list', 'box',
+         1, 0, 'C', '0', '0', 'warehouse:partInventory:list', 'table',
          'admin', now(), 'admin', now(), '半成品库存菜单，复用零件库存页面并固定半成品库存')
     ON CONFLICT (menu_id) DO UPDATE
        SET menu_name = EXCLUDED.menu_name,

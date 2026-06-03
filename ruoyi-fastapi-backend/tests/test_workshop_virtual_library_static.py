@@ -55,3 +55,54 @@ def test_workshop_virtual_library_frontend_page_is_wired():
     assert '/api/workshop/virtual-library/flow/list' in api
     assert 'listWorkshopVirtualInventory' in page
     assert '临时库详情' in page
+
+
+def test_workshop_virtual_inventory_model_accepts_numeric_operation_ids():
+    from module_admin.entity.vo.workshop_virtual_library_vo import (
+        WorkshopVirtualFlowModel,
+        WorkshopVirtualInboundModel,
+        WorkshopVirtualInventoryModel,
+        WorkshopVirtualOutboundModel,
+    )
+
+    inbound = WorkshopVirtualInboundModel.model_validate(
+        {
+            'bizEventId': 'evt-in',
+            'workOrderNo': 'WO1',
+            'partNo': 'P1',
+            'operationId': 920661,
+            'quantity': 1,
+        }
+    )
+    outbound = WorkshopVirtualOutboundModel.model_validate(
+        {
+            'bizEventId': 'evt-out',
+            'workOrderNo': 'WO1',
+            'partNo': 'P1',
+            'sourceOperationId': 920661,
+            'targetOperationId': 920662,
+            'quantity': 1,
+        }
+    )
+    inventory = WorkshopVirtualInventoryModel.model_validate(
+        {
+            'operationId': 920661,
+            'sourceOperationId': 920661,
+            'targetOperationId': 920662,
+        }
+    )
+    flow = WorkshopVirtualFlowModel.model_validate(
+        {
+            'sourceOperationId': 920661,
+            'targetOperationId': 920662,
+        }
+    )
+
+    assert inbound.operation_id == '920661'
+    assert outbound.source_operation_id == '920661'
+    assert outbound.target_operation_id == '920662'
+    assert inventory.operation_id == '920661'
+    assert inventory.source_operation_id == '920661'
+    assert inventory.target_operation_id == '920662'
+    assert flow.source_operation_id == '920661'
+    assert flow.target_operation_id == '920662'
