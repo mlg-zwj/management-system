@@ -90,6 +90,28 @@
                 <span class="pill green">排产结论：{{ partState.needPlan ? '待确认' : '暂不进入' }}</span>
               </div>
             </div>
+            <div class="quantity-grid">
+              <div>
+                <span>异常数量</span>
+                <b>{{ quantityText(partState.quantitySummary?.abnormalQty, partState.quantitySummary?.unit) }}</b>
+              </div>
+              <div>
+                <span>未确认数量</span>
+                <b>{{ quantityText(partState.quantitySummary?.unknownQty, '条') }}</b>
+              </div>
+              <div>
+                <span>来源明细</span>
+                <b>{{ partState.sourceBuckets?.length || 0 }} 条</b>
+              </div>
+            </div>
+            <div v-if="partState.sourceBuckets?.length" class="bucket-list">
+              <div v-for="item in partState.sourceBuckets" :key="`${item.exceptionId}-${item.relatedDocLineId || item.relatedDocNo || ''}`">
+                <b>{{ item.sourceTypeLabel || item.sourceType }}</b>
+                <span>{{ item.relatedDocNo || '未绑定源单' }}</span>
+                <em>{{ quantityText(item.qty, item.unit) }}</em>
+                <i>{{ item.statusLabel || statusText(item.status) }}</i>
+              </div>
+            </div>
             <div class="node-grid">
               <div v-for="node in statusNodes" :key="node.key" class="state-node" :class="node.active ? 'active' : ''">
                 <b>{{ node.title }}</b>
@@ -222,6 +244,8 @@ const partState = reactive({
   history: [],
   relatedDocs: [],
   exceptionHits: [],
+  quantitySummary: {},
+  sourceBuckets: [],
   agentSuggestions: []
 })
 
@@ -262,19 +286,26 @@ const statusNodes = computed(() => {
     { key: 'purchase', title: '采购下单', desc: partState.latestPurchaseStatus || '待查采购单', active: hasDoc('purchase_order') },
     { key: 'delivery', title: '物流在途', desc: partState.latestDeliveryNo || '待查到货通知', active: hasDoc('supplier_delivery') },
     { key: 'exception', title: '异常核验', desc: currentException.value?.subStatus || '检查异常命中', active: Boolean(currentException.value) },
-    { key: 'stock', title: '入库复核', desc: partState.latestDeliveryArrivalStatus || '等待异常结论', active: partState.currentBusinessStage === '仓库' },
+    { key: 'stock', title: '入库复核', desc: statusText(partState.latestDeliveryArrivalStatus) || '等待异常结论', active: partState.currentBusinessStage === '仓库' },
     { key: 'schedule', title: '排产执行', desc: partState.workOrderNo || '未形成资源任务', active: hasDoc('work_order') },
   ]
 })
 const sourceCards = computed(() => {
   const counts = {}
-  exceptions.value.forEach((item) => {
+  const qtyMap = {}
+  ;(partState.sourceBuckets || []).forEach((item) => {
     const key = item.sourceType || 'manual'
     counts[key] = (counts[key] || 0) + 1
+    const qty = Number(item.qty)
+    if (Number.isFinite(qty)) qtyMap[key] = (qtyMap[key] || 0) + qty
+  })
+  exceptions.value.forEach((item) => {
+    const key = item.sourceType || 'manual'
+    if (!counts[key]) counts[key] = 1
   })
   return sourceDefinitions.map((item) => ({
     ...item,
-    count: counts[item.key] || 0,
+    count: qtyMap[item.key] ? `${Number(qtyMap[item.key].toFixed(3))}件` : counts[item.key] || 0,
     hit: Boolean(counts[item.key]) || currentException.value?.sourceType === item.key
   }))
 })
@@ -304,6 +335,38 @@ function traceEventLabel(row) {
     work_order: '生产工单',
     repair_order: '整修单',
   }[row?.eventType] || row?.eventName || '状态记录'
+}
+
+function statusText(value) {
+  return {
+    open: '待处理',
+    processing: '处理中',
+    closed: '已关闭',
+    pending_arrival_confirm: '待到货确认',
+    partial_arrival_confirmed: '部分到货确认',
+    arrival_confirmed: '已到货确认',
+    pending_ship: '待发货',
+    shipping: '运输中',
+    partial_received: '部分收货',
+    received: '已收货',
+    pending_inbound: '待入库',
+    pending_quality: '待质检',
+    qualified: '合格',
+    unqualified: '不合格',
+    in_purchase: '采购中',
+    in_outsource: '委外中',
+    in_production: '加工中',
+    completed: '已完成',
+    cancelled: '已取消',
+    abnormal: '异常中'
+  }[value] || value || ''
+}
+
+function quantityText(value, unit = '件') {
+  if (value === null || value === undefined || value === '') return '-'
+  const number = Number(value)
+  if (!Number.isFinite(number)) return `${value}${unit || ''}`
+  return `${Number(number.toFixed(3))}${unit || ''}`
 }
 
 function buildQueryKeyword() {
@@ -353,8 +416,12 @@ onMounted(() => {
 
 <style lang="scss" scoped>
 .exception-center-page {
-  min-height: calc(100vh - 84px);
-  padding: 6px 6px 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 4px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   color: #1d1f23;
   background: #fff;
   box-sizing: border-box;
@@ -379,20 +446,21 @@ onMounted(() => {
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--paper);
-  box-shadow: 0 14px 36px rgba(48, 42, 32, 0.08);
+  box-shadow: none;
 }
 
 .hero-panel {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 16px;
+  gap: 12px;
+  flex: none;
   align-items: start;
-  margin: 0 12px;
-  padding: 14px;
+  margin: 2px 6px 6px;
+  padding: 10px 12px;
 
   h1 {
-    margin: 0 0 6px;
-    font-size: 26px;
+    margin: 0 0 4px;
+    font-size: 24px;
     line-height: 1.2;
   }
 
@@ -401,7 +469,7 @@ onMounted(() => {
     margin: 0;
     color: var(--muted);
     font-size: 13px;
-    line-height: 1.7;
+    line-height: 1.55;
   }
 }
 
@@ -419,21 +487,26 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 380px minmax(0, 1fr) 380px;
   gap: 12px !important;
+  flex: 1;
+  min-height: 0;
   width: auto;
-  margin: 10px 12px 0;
+  margin: 0 6px;
   padding: 0;
-  align-items: start;
+  align-items: stretch;
   box-sizing: border-box;
 }
 
 .stack {
   display: grid;
-  gap: 8px;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
   background: transparent;
   width: 100%;
   min-width: 0;
   justify-self: stretch;
-  align-content: start;
+  align-content: stretch;
+  height: 100%;
+  overflow: hidden;
 }
 
 .left-stack,
@@ -467,6 +540,20 @@ onMounted(() => {
 .panel {
   overflow: hidden;
   width: 100%;
+  min-height: 0;
+}
+
+.stack > .panel:last-child {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.stack > .panel:last-child > .panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .panel-head {
@@ -496,12 +583,12 @@ onMounted(() => {
 }
 
 .history-empty {
-  min-height: 210px;
-  padding: 22px 0;
+  min-height: 160px;
+  padding: 14px 0;
 }
 
 .history-empty :deep(.el-empty__image) {
-  width: 120px;
+  width: 96px;
 }
 
 .pill {
@@ -545,6 +632,7 @@ onMounted(() => {
 .todo-list {
   display: grid;
   gap: 10px;
+  align-content: start;
 }
 
 .status-row,
@@ -590,6 +678,78 @@ onMounted(() => {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.quantity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+
+  div {
+    display: grid;
+    gap: 7px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    padding: 10px 11px;
+  }
+
+  span {
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  b {
+    font-size: 16px;
+  }
+}
+
+.bucket-list {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  max-height: 150px;
+  overflow: auto;
+  padding-right: 2px;
+
+  div {
+    display: grid;
+    grid-template-columns: minmax(72px, 1fr) minmax(0, 1.4fr) auto auto;
+    gap: 8px;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    padding: 9px 10px;
+    min-width: 0;
+  }
+
+  b,
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  b {
+    font-size: 13px;
+  }
+
+  span,
+  i {
+    color: var(--muted);
+    font-size: 12px;
+    font-style: normal;
+  }
+
+  em {
+    color: var(--red);
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 700;
+  }
 }
 
 .node-grid {
@@ -731,6 +891,7 @@ onMounted(() => {
 .doc-list {
   display: grid;
   gap: 9px;
+  align-content: start;
 
   div {
     display: grid;
@@ -749,6 +910,18 @@ onMounted(() => {
     font-size: 12px;
     font-style: normal;
   }
+}
+
+.doc-list :deep(.el-empty) {
+  padding: 12px 0;
+}
+
+.doc-list :deep(.el-empty__image) {
+  width: 96px;
+}
+
+.doc-list :deep(.el-empty__description) {
+  margin-top: 8px;
 }
 
 :deep(.el-input__wrapper),
@@ -818,8 +991,14 @@ onMounted(() => {
   }
 
   .node-grid,
-  .source-grid {
+  .source-grid,
+  .quantity-grid,
+  .bucket-list div {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .bucket-list div {
+    align-items: start;
   }
 
 }

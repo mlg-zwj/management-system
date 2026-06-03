@@ -2,7 +2,8 @@ import json
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import desc, or_, select
+from sqlalchemy import desc, or_, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
@@ -33,6 +34,7 @@ from module_admin.entity.vo.production_exception_vo import (
     ProductionExceptionMachineFaultModel,
     ProductionExceptionModel,
     ProductionExceptionSaveModel,
+    ProductionExceptionSourceLineQueryModel,
     ProductionExceptionTraceQueryModel,
 )
 from module_admin.entity.vo.repair_order_vo import RepairOrderModel
@@ -66,6 +68,24 @@ class ProductionExceptionService:
         'open': '待处理',
         'processing': '处理中',
         'closed': '已关闭',
+        'pending_arrival_confirm': '待到货确认',
+        'partial_arrival_confirmed': '部分到货确认',
+        'arrival_confirmed': '已到货确认',
+        'pending_ship': '待发货',
+        'shipping': '运输中',
+        'partial_received': '部分收货',
+        'received': '已收货',
+        'pending_inbound': '待入库',
+        'pending_quality': '待质检',
+        'qualified': '合格',
+        'unqualified': '不合格',
+        'in_purchase': '采购中',
+        'in_outsource': '委外中',
+        'in_production': '加工中',
+        'completed': '已完成',
+        'cancelled': '已取消',
+        'abnormal': '异常中',
+        'created': '已创建',
     }
 
     WORK_ORDER_STATUS_LABELS = {
@@ -112,6 +132,19 @@ class ProductionExceptionService:
     @classmethod
     def _status_label(cls, value: str | None) -> str:
         return cls.STATUS_LABELS.get(cls._clean_text(value), value or '-')
+
+    @classmethod
+    def _part_no(cls, row: Any) -> str | None:
+        return cls._clean_text(getattr(row, 'part_no', None)) or cls._clean_text(getattr(row, 'part_id', None)) or None
+
+    @staticmethod
+    def _number(value: Any) -> float | None:
+        if value in (None, ''):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
 
     @classmethod
     def _repair_status_label(cls, value: Any) -> str:
@@ -174,6 +207,8 @@ class ProductionExceptionService:
         cls, row: Any, machine_fault_detail: ProductionExceptionMachineFaultModel | None = None
     ) -> dict[str, Any]:
         result = ProductionExceptionModel.model_validate(row).model_dump(by_alias=True)
+        if not result.get('partNo'):
+            result['partNo'] = result.get('partId')
         if machine_fault_detail is not None:
             result['machineFaultDetail'] = machine_fault_detail.model_dump(by_alias=True)
         return result
@@ -213,6 +248,13 @@ class ProductionExceptionService:
             'partNo': getattr(row, 'part_no', None),
             'relatedDocType': getattr(row, 'related_doc_type', None),
             'relatedDocNo': getattr(row, 'related_doc_no', None),
+            'relatedDocId': getattr(row, 'related_doc_id', None),
+            'relatedDocLineId': getattr(row, 'related_doc_line_id', None),
+            'affectedQty': cls._number(getattr(row, 'affected_qty', None)),
+            'unit': getattr(row, 'unit', None),
+            'batchNo': getattr(row, 'batch_no', None),
+            'objectType': getattr(row, 'object_type', None),
+            'objectNo': getattr(row, 'object_no', None),
             'beforeStatus': getattr(row, 'before_status', None),
             'afterStatus': getattr(row, 'after_status', None),
             'beforeSubStatus': getattr(row, 'before_sub_status', None),
@@ -248,6 +290,13 @@ class ProductionExceptionService:
                 part_no=payload.get('part_no'),
                 related_doc_type=payload.get('related_doc_type'),
                 related_doc_no=payload.get('related_doc_no'),
+                related_doc_id=payload.get('related_doc_id'),
+                related_doc_line_id=payload.get('related_doc_line_id'),
+                affected_qty=payload.get('affected_qty'),
+                unit=payload.get('unit'),
+                batch_no=payload.get('batch_no'),
+                object_type=payload.get('object_type'),
+                object_no=payload.get('object_no'),
                 before_status=payload.get('before_status'),
                 after_status=payload.get('after_status'),
                 before_sub_status=payload.get('before_sub_status'),
@@ -330,7 +379,8 @@ class ProductionExceptionService:
         handle_type = cls._normalize_handle_type(payload.handle_type)
         work_order_id = cls._parse_int(payload.work_order_id)
         work_id = cls._clean_text(payload.work_id) or None
-        part_id = cls._clean_text(payload.part_id) or None
+        part_no = cls._clean_text(payload.part_no) or cls._clean_text(payload.part_id) or None
+        part_id = part_no
         project_no = cls._clean_text(payload.project_no) or None
         mold_no = cls._clean_text(payload.mold_no) or None
         affected_resource = cls._clean_text(payload.affected_resource) or None
@@ -358,23 +408,35 @@ class ProductionExceptionService:
         if source_work_order is not None:
             project_no = project_no or cls._clean_text(getattr(source_work_order, 'project_no', None)) or None
             mold_no = mold_no or cls._clean_text(getattr(source_work_order, 'mold_no', None)) or None
-            part_id = part_id or cls._clean_text(getattr(source_work_order, 'part_no', None)) or None
+            part_no = part_no or cls._clean_text(getattr(source_work_order, 'part_no', None)) or None
+            part_id = part_no
 
         now = datetime.now()
+        related_doc_type = cls._clean_text(payload.related_doc_type) or ('work_order' if work_id else None)
+        related_doc_no = cls._clean_text(payload.related_doc_no) or work_id
+        unit = cls._clean_text(payload.unit) or ('件' if payload.affected_qty is not None else None)
         model = ProductionExceptionModel(
             type=exception_type,
             level=level,
             work_order_id=work_order_id,
             work_id=work_id,
             part_id=part_id,
+            part_no=part_no,
             project_no=project_no,
             mold_no=mold_no,
             drawing_no=cls._clean_text(payload.drawing_no) or None,
             drawing_version=cls._clean_text(payload.drawing_version) or None,
             source_type=source_type,
             source_module=cls._clean_text(payload.source_module) or source_type,
-            related_doc_type=cls._clean_text(payload.related_doc_type) or ('work_order' if work_id else None),
-            related_doc_no=cls._clean_text(payload.related_doc_no) or work_id,
+            related_doc_type=related_doc_type,
+            related_doc_no=related_doc_no,
+            related_doc_id=cls._parse_int(payload.related_doc_id),
+            related_doc_line_id=cls._parse_int(payload.related_doc_line_id),
+            affected_qty=payload.affected_qty,
+            unit=unit,
+            batch_no=cls._clean_text(payload.batch_no) or None,
+            object_type=cls._clean_text(payload.object_type) or ('part' if (mold_no or part_no) else None),
+            object_no=cls._clean_text(payload.object_no) or part_no or mold_no,
             owner_dept=cls._clean_text(payload.owner_dept) or None,
             owner_user=cls._clean_text(payload.owner_user) or None,
             sub_status=cls._clean_text(payload.sub_status) or cls._business_sub_status(source_type, None),
@@ -404,9 +466,16 @@ class ProductionExceptionService:
                 'source_module': model.source_module,
                 'project_no': project_no,
                 'mold_no': mold_no,
-                'part_no': part_id,
+                'part_no': part_no,
                 'related_doc_type': model.related_doc_type,
                 'related_doc_no': model.related_doc_no,
+                'related_doc_id': model.related_doc_id,
+                'related_doc_line_id': model.related_doc_line_id,
+                'affected_qty': model.affected_qty,
+                'unit': model.unit,
+                'batch_no': model.batch_no,
+                'object_type': model.object_type,
+                'object_no': model.object_no,
                 'before_status': None,
                 'after_status': model.status,
                 'before_sub_status': None,
@@ -440,7 +509,7 @@ class ProductionExceptionService:
                 db,
                 order_id=int(source_work_order.id),
                 request_reason=description,
-                target_part_no=part_id,
+                target_part_no=part_no,
             )
 
         await cls._write_exception_trace(
@@ -453,9 +522,16 @@ class ProductionExceptionService:
                 'source_module': model.source_module,
                 'project_no': project_no,
                 'mold_no': mold_no,
-                'part_no': part_id,
+                'part_no': part_no,
                 'related_doc_type': model.related_doc_type,
                 'related_doc_no': model.related_doc_no,
+                'related_doc_id': model.related_doc_id,
+                'related_doc_line_id': model.related_doc_line_id,
+                'affected_qty': model.affected_qty,
+                'unit': model.unit,
+                'batch_no': model.batch_no,
+                'object_type': model.object_type,
+                'object_no': model.object_no,
                 'before_status': 'open',
                 'after_status': model.status,
                 'before_sub_status': None,
@@ -525,9 +601,16 @@ class ProductionExceptionService:
                 'source_module': getattr(row, 'source_module', None),
                 'project_no': getattr(row, 'project_no', None),
                 'mold_no': getattr(row, 'mold_no', None),
-                'part_no': getattr(row, 'part_id', None),
+                'part_no': cls._part_no(row),
                 'related_doc_type': getattr(row, 'related_doc_type', None),
                 'related_doc_no': getattr(row, 'related_doc_no', None),
+                'related_doc_id': getattr(row, 'related_doc_id', None),
+                'related_doc_line_id': getattr(row, 'related_doc_line_id', None),
+                'affected_qty': getattr(row, 'affected_qty', None),
+                'unit': getattr(row, 'unit', None),
+                'batch_no': getattr(row, 'batch_no', None),
+                'object_type': getattr(row, 'object_type', None),
+                'object_no': getattr(row, 'object_no', None),
                 'before_status': before_status,
                 'after_status': update_payload['status'],
                 'before_sub_status': before_sub_status,
@@ -570,7 +653,8 @@ class ProductionExceptionService:
         handle_type = cls._normalize_handle_type(payload.handle_type)
         work_order_id = cls._parse_int(payload.work_order_id)
         work_id = cls._clean_text(payload.work_id) or None
-        part_id = cls._clean_text(payload.part_id) or None
+        part_no = cls._clean_text(payload.part_no) or cls._clean_text(payload.part_id) or None
+        part_id = part_no
         project_no = cls._clean_text(payload.project_no) or None
         mold_no = cls._clean_text(payload.mold_no) or None
         affected_resource = cls._clean_text(payload.affected_resource) or None
@@ -592,7 +676,12 @@ class ProductionExceptionService:
             work_id = cls._clean_text(getattr(source_work_order, 'order_no', None)) or work_id
             project_no = project_no or cls._clean_text(getattr(source_work_order, 'project_no', None)) or None
             mold_no = mold_no or cls._clean_text(getattr(source_work_order, 'mold_no', None)) or None
-            part_id = part_id or cls._clean_text(getattr(source_work_order, 'part_no', None)) or None
+            part_no = part_no or cls._clean_text(getattr(source_work_order, 'part_no', None)) or None
+            part_id = part_no
+
+        related_doc_type = cls._clean_text(payload.related_doc_type) or ('work_order' if work_id else None)
+        related_doc_no = cls._clean_text(payload.related_doc_no) or work_id
+        unit = cls._clean_text(payload.unit) or ('件' if payload.affected_qty is not None else None)
 
         update_payload = {
             'type': exception_type,
@@ -600,14 +689,22 @@ class ProductionExceptionService:
             'work_order_id': work_order_id,
             'work_id': work_id,
             'part_id': part_id,
+            'part_no': part_no,
             'project_no': project_no,
             'mold_no': mold_no,
             'drawing_no': cls._clean_text(payload.drawing_no) or None,
             'drawing_version': cls._clean_text(payload.drawing_version) or None,
             'source_type': source_type,
             'source_module': cls._clean_text(payload.source_module) or source_type,
-            'related_doc_type': cls._clean_text(payload.related_doc_type) or ('work_order' if work_id else None),
-            'related_doc_no': cls._clean_text(payload.related_doc_no) or work_id,
+            'related_doc_type': related_doc_type,
+            'related_doc_no': related_doc_no,
+            'related_doc_id': cls._parse_int(payload.related_doc_id),
+            'related_doc_line_id': cls._parse_int(payload.related_doc_line_id),
+            'affected_qty': payload.affected_qty,
+            'unit': unit,
+            'batch_no': cls._clean_text(payload.batch_no) or None,
+            'object_type': cls._clean_text(payload.object_type) or ('part' if (mold_no or part_no) else None),
+            'object_no': cls._clean_text(payload.object_no) or part_no or mold_no,
             'owner_dept': cls._clean_text(payload.owner_dept) or None,
             'owner_user': cls._clean_text(payload.owner_user) or None,
             'sub_status': cls._clean_text(payload.sub_status) or getattr(row, 'sub_status', None) or cls._business_sub_status(source_type, getattr(row, 'status', None)),
@@ -650,9 +747,16 @@ class ProductionExceptionService:
                 'source_module': update_payload['source_module'],
                 'project_no': project_no,
                 'mold_no': mold_no,
-                'part_no': part_id,
+                'part_no': part_no,
                 'related_doc_type': update_payload['related_doc_type'],
                 'related_doc_no': update_payload['related_doc_no'],
+                'related_doc_id': update_payload['related_doc_id'],
+                'related_doc_line_id': update_payload['related_doc_line_id'],
+                'affected_qty': update_payload['affected_qty'],
+                'unit': update_payload['unit'],
+                'batch_no': update_payload['batch_no'],
+                'object_type': update_payload['object_type'],
+                'object_no': update_payload['object_no'],
                 'before_status': before_status,
                 'after_status': before_status,
                 'before_sub_status': before_sub_status,
@@ -716,9 +820,16 @@ class ProductionExceptionService:
                 'sourceModule': getattr(row, 'source_module', None) or source_type,
                 'projectNo': getattr(row, 'project_no', None),
                 'moldNo': getattr(row, 'mold_no', None),
-                'partNo': getattr(row, 'part_id', None),
+                'partNo': cls._part_no(row),
                 'relatedDocType': getattr(row, 'related_doc_type', None) or ('work_order' if getattr(row, 'work_id', None) else None),
                 'relatedDocNo': getattr(row, 'related_doc_no', None) or getattr(row, 'work_id', None),
+                'relatedDocId': getattr(row, 'related_doc_id', None),
+                'relatedDocLineId': getattr(row, 'related_doc_line_id', None),
+                'affectedQty': cls._number(getattr(row, 'affected_qty', None)),
+                'unit': getattr(row, 'unit', None),
+                'batchNo': getattr(row, 'batch_no', None),
+                'objectType': getattr(row, 'object_type', None),
+                'objectNo': getattr(row, 'object_no', None),
                 'ownerDept': getattr(row, 'owner_dept', None) or cls._default_owner_dept(source_type),
                 'ownerUser': getattr(row, 'owner_user', None) or getattr(row, 'handler', None),
                 'statusLabel': cls._status_label(getattr(row, 'status', None)),
@@ -778,7 +889,7 @@ class ProductionExceptionService:
         if mold_no:
             conditions.append(ProductionException.mold_no.like(f'%{mold_no}%'))
         if part_no:
-            conditions.append(ProductionException.part_id.like(f'%{part_no}%'))
+            conditions.append(or_(ProductionException.part_no.like(f'%{part_no}%'), ProductionException.part_id.like(f'%{part_no}%')))
         if query.need_repair is not None:
             conditions.append(ProductionException.need_repair == int(query.need_repair))
         if query.need_plan is not None:
@@ -789,6 +900,7 @@ class ProductionExceptionService:
                 or_(
                     ProductionException.project_no.like(like),
                     ProductionException.mold_no.like(like),
+                    ProductionException.part_no.like(like),
                     ProductionException.part_id.like(like),
                     ProductionException.work_id.like(like),
                     ProductionException.related_doc_no.like(like),
@@ -818,7 +930,7 @@ class ProductionExceptionService:
             PartStateQueryModel(
                 project_no=getattr(row, 'project_no', None),
                 mold_no=getattr(row, 'mold_no', None),
-                part_no=getattr(row, 'part_id', None),
+                part_no=cls._part_no(row),
             ),
         )
         return item
@@ -875,6 +987,7 @@ class ProductionExceptionService:
         related_docs = cls._build_part_related_docs(work_order, delivery, current_exception, repair_order)
         history = cls._build_part_history(part, work_order, delivery, exception_rows, repair_order)
         exception_hits = [cls._build_center_item(row) for row in exception_rows[:10]]
+        quantity_summary, source_buckets = cls._build_quantity_summary(exception_rows)
 
         return {
             'projectNo': project_no or getattr(work_order, 'project_no', None),
@@ -905,6 +1018,8 @@ class ProductionExceptionService:
             'history': history,
             'relatedDocs': related_docs,
             'exceptionHits': exception_hits,
+            'quantitySummary': quantity_summary,
+            'sourceBuckets': source_buckets,
             'agentSuggestions': cls._build_part_agent_suggestions(current_exception, work_order, delivery, repair_order),
         }
 
@@ -923,6 +1038,283 @@ class ProductionExceptionService:
             limit=query.limit,
         )
         return [cls._build_trace_item(row) for row in rows]
+
+    @classmethod
+    def _normalize_related_doc_type(cls, value: str | None) -> str:
+        raw = cls._clean_text(value).lower()
+        return {
+            'supplier_delivery': 'purchase_supplier_delivery',
+            'delivery': 'purchase_supplier_delivery',
+            'arrival_confirm': 'purchase_supplier_arrival_confirm',
+            'outsourcing_order': 'outsource_order',
+            'outsourcing_batch': 'outsource_batch',
+            'warehouse_doc': 'part_inventory',
+            'inventory': 'part_inventory',
+        }.get(raw, raw)
+
+    @classmethod
+    def _source_line_sql(cls, doc_type: str) -> str | None:
+        if doc_type == 'purchase_order':
+            return """
+                SELECT
+                    d.order_id AS doc_id,
+                    d.id AS line_id,
+                    d.order_no AS doc_no,
+                    d.mold_no AS mold_no,
+                    COALESCE(p.part_no, d.material_no, d.part_name) AS part_no,
+                    COALESCE(d.part_name, p.part_name, d.material_name) AS part_name,
+                    d.quantity AS qty,
+                    COALESCE(d.unit, '件') AS unit,
+                    CAST(d.status AS VARCHAR) AS status,
+                    NULL AS batch_no,
+                    d.material_name AS extra_text
+                FROM purchase_order_detail d
+                LEFT JOIN part p ON p.id = d.part_id
+                WHERE d.order_no = :doc_no
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (
+                    :part_no = ''
+                    OR COALESCE(p.part_no, '') = :part_no
+                    OR COALESCE(d.material_no, '') = :part_no
+                    OR COALESCE(d.part_name, '') = :part_no
+                  )
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'purchase_delivery_plan':
+            return """
+                SELECT
+                    d.id AS doc_id,
+                    d.id AS line_id,
+                    d.plan_no AS doc_no,
+                    d.mold_no AS mold_no,
+                    d.part_no AS part_no,
+                    d.part_name AS part_name,
+                    d.planned_quantity AS qty,
+                    COALESCE(d.unit, '件') AS unit,
+                    d.status AS status,
+                    NULL AS batch_no,
+                    d.supplier_name AS extra_text
+                FROM purchase_delivery_plan d
+                WHERE d.plan_no = :doc_no
+                  AND COALESCE(d.is_deleted, 0) = 0
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(d.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'purchase_supplier_delivery':
+            return """
+                SELECT
+                    h.id AS doc_id,
+                    d.id AS line_id,
+                    d.delivery_no AS doc_no,
+                    d.mold_no AS mold_no,
+                    d.part_no AS part_no,
+                    COALESCE(p.part_name, d.material_name) AS part_name,
+                    d.delivery_qty AS qty,
+                    COALESCE(d.unit, '件') AS unit,
+                    COALESCE(h.arrival_status, h.status) AS status,
+                    NULL AS batch_no,
+                    h.partner_name AS extra_text
+                FROM purchase_supplier_delivery_detail d
+                JOIN purchase_supplier_delivery h ON h.id = d.delivery_id
+                LEFT JOIN part p ON p.part_no = d.part_no AND (p.mold_no = d.mold_no OR d.mold_no IS NULL)
+                WHERE d.delivery_no = :doc_no
+                  AND COALESCE(h.is_deleted, 0) = 0
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(d.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'purchase_supplier_arrival_confirm':
+            return """
+                SELECT
+                    h.id AS doc_id,
+                    d.id AS line_id,
+                    h.arrival_confirm_no AS doc_no,
+                    sd.mold_no AS mold_no,
+                    sd.part_no AS part_no,
+                    COALESCE(p.part_name, sd.material_name) AS part_name,
+                    d.shipped_qty AS qty,
+                    COALESCE(sd.unit, '件') AS unit,
+                    h.arrival_status AS status,
+                    NULL AS batch_no,
+                    h.delivery_no AS extra_text
+                FROM purchase_supplier_arrival_confirm_detail d
+                JOIN purchase_supplier_arrival_confirm h ON h.id = d.arrival_confirm_id
+                JOIN purchase_supplier_delivery_detail sd ON sd.id = d.delivery_detail_id
+                LEFT JOIN part p ON p.part_no = sd.part_no AND (p.mold_no = sd.mold_no OR sd.mold_no IS NULL)
+                WHERE h.arrival_confirm_no = :doc_no
+                  AND COALESCE(h.is_deleted, 0) = 0
+                  AND (:mold_no = '' OR COALESCE(sd.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(sd.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'outsource_order':
+            return """
+                SELECT
+                    d.id AS doc_id,
+                    d.id AS line_id,
+                    d.order_no AS doc_no,
+                    d.mold_no AS mold_no,
+                    d.part_no AS part_no,
+                    d.part_name AS part_name,
+                    d.quantity AS qty,
+                    '件' AS unit,
+                    CAST(d.status AS VARCHAR) AS status,
+                    NULL AS batch_no,
+                    d.supplier_name AS extra_text
+                FROM outsource_order d
+                WHERE d.order_no = :doc_no
+                  AND COALESCE(d.is_deleted, 0) = 0
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(d.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'outsource_batch':
+            return """
+                SELECT
+                    h.id AS doc_id,
+                    d.id AS line_id,
+                    COALESCE(d.order_no, h.batch_no) AS doc_no,
+                    d.mold_no AS mold_no,
+                    d.part_no AS part_no,
+                    d.part_name AS part_name,
+                    d.quantity AS qty,
+                    '件' AS unit,
+                    CAST(h.status AS VARCHAR) AS status,
+                    h.batch_no AS batch_no,
+                    d.supplier_name AS extra_text
+                FROM outsource_batch_item d
+                JOIN outsource_batch h ON h.id = d.batch_id
+                WHERE (h.batch_no = :doc_no OR d.order_no = :doc_no)
+                  AND COALESCE(d.is_deleted, 0) = 0
+                  AND COALESCE(h.is_deleted, 0) = 0
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(d.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'work_order':
+            return """
+                SELECT
+                    d.id AS doc_id,
+                    d.id AS line_id,
+                    d.order_no AS doc_no,
+                    d.mold_no AS mold_no,
+                    d.part_no AS part_no,
+                    d.part_name AS part_name,
+                    d.plan_quantity AS qty,
+                    '件' AS unit,
+                    CAST(d.status AS VARCHAR) AS status,
+                    NULL AS batch_no,
+                    d.operation_name AS extra_text
+                FROM work_order d
+                WHERE d.order_no = :doc_no
+                  AND COALESCE(d.is_deleted, 0) = 0
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(d.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'work_report':
+            return """
+                SELECT
+                    d.order_id AS doc_id,
+                    d.id AS line_id,
+                    d.order_no AS doc_no,
+                    d.mold_no AS mold_no,
+                    d.part_no AS part_no,
+                    d.part_name AS part_name,
+                    d.report_quantity AS qty,
+                    '件' AS unit,
+                    CAST(d.report_type AS VARCHAR) AS status,
+                    NULL AS batch_no,
+                    d.worker_name AS extra_text
+                FROM work_report d
+                WHERE d.order_no = :doc_no
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(d.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        if doc_type == 'part_inventory':
+            return """
+                SELECT
+                    d.id AS doc_id,
+                    d.id AS line_id,
+                    d.inventory_no AS doc_no,
+                    d.mold_no AS mold_no,
+                    d.part_no AS part_no,
+                    d.part_name AS part_name,
+                    d.quantity AS qty,
+                    COALESCE(d.unit, '件') AS unit,
+                    d.status AS status,
+                    NULL AS batch_no,
+                    COALESCE(d.warehouse_name, d.source_no, d.delivery_no) AS extra_text
+                FROM part_inventory d
+                WHERE (d.inventory_no = :doc_no OR d.source_no = :doc_no OR d.delivery_no = :doc_no)
+                  AND (:mold_no = '' OR COALESCE(d.mold_no, '') = :mold_no)
+                  AND (:part_no = '' OR COALESCE(d.part_no, '') = :part_no)
+                ORDER BY d.id DESC
+                LIMIT :limit
+            """
+        return None
+
+    @classmethod
+    def _build_source_line_item(cls, row: Any, doc_type: str) -> dict[str, Any]:
+        mapping = dict(row)
+        status = cls._clean_text(mapping.get('status'))
+        return {
+            'docId': mapping.get('doc_id'),
+            'lineId': mapping.get('line_id'),
+            'docType': doc_type,
+            'docNo': mapping.get('doc_no'),
+            'moldNo': mapping.get('mold_no'),
+            'partNo': mapping.get('part_no'),
+            'partName': mapping.get('part_name'),
+            'qty': cls._number(mapping.get('qty')),
+            'unit': mapping.get('unit') or '件',
+            'status': status or None,
+            'statusLabel': cls._status_label(status),
+            'batchNo': mapping.get('batch_no'),
+            'extra': {'text': mapping.get('extra_text')} if mapping.get('extra_text') else {},
+        }
+
+    @classmethod
+    async def get_source_lines_services(
+        cls, db: AsyncSession, query: ProductionExceptionSourceLineQueryModel
+    ) -> dict[str, Any]:
+        doc_type = cls._normalize_related_doc_type(query.related_doc_type)
+        doc_no = cls._clean_text(query.related_doc_no)
+        if not doc_type or not doc_no:
+            return {'docType': doc_type, 'docNo': doc_no, 'docId': None, 'lines': []}
+
+        sql = cls._source_line_sql(doc_type)
+        if not sql:
+            return {'docType': doc_type, 'docNo': doc_no, 'docId': None, 'lines': []}
+
+        params = {
+            'doc_no': doc_no,
+            'mold_no': cls._clean_text(query.mold_no),
+            'part_no': cls._clean_text(query.part_no),
+            'limit': max(1, min(int(query.limit or 50), 100)),
+        }
+        try:
+            result = await db.execute(text(sql), params)
+            lines = [cls._build_source_line_item(row, doc_type) for row in result.mappings().all()]
+        except SQLAlchemyError:
+            lines = []
+
+        return {
+            'docType': doc_type,
+            'docNo': doc_no,
+            'docId': lines[0]['docId'] if lines else None,
+            'lines': lines,
+        }
 
     @classmethod
     def _map_exception_source_to_repair_stage(cls, source_type: str) -> int:
@@ -953,7 +1345,7 @@ class ProductionExceptionService:
 
         project_no = cls._clean_text(getattr(row, 'project_no', None))
         mold_no = cls._clean_text(getattr(row, 'mold_no', None))
-        part_no = cls._clean_text(getattr(row, 'part_id', None))
+        part_no = cls._part_no(row)
 
         if project_no:
             project = await ProjectDao.get_project_by_project_no(db, project_no)
@@ -1062,7 +1454,7 @@ class ProductionExceptionService:
                 'source_module': getattr(row, 'source_module', None),
                 'project_no': getattr(row, 'project_no', None) or getattr(project, 'project_no', None),
                 'mold_no': getattr(row, 'mold_no', None) or (getattr(mold, 'mold_no', None) if mold else None),
-                'part_no': getattr(row, 'part_id', None) or (getattr(part, 'part_no', None) if part else None),
+                'part_no': cls._part_no(row) or (getattr(part, 'part_no', None) if part else None),
                 'related_doc_type': 'repair_order',
                 'related_doc_no': repair_order_no,
                 'before_status': getattr(row, 'status', None),
@@ -1146,7 +1538,7 @@ class ProductionExceptionService:
         if mold_no:
             conditions.append(ProductionException.mold_no == mold_no)
         if part_no:
-            conditions.append(ProductionException.part_id == part_no)
+            conditions.append(or_(ProductionException.part_no == part_no, ProductionException.part_id == part_no))
         if work_order is not None and getattr(work_order, 'order_no', None):
             conditions.append(ProductionException.work_id == work_order.order_no)
         if not conditions:
@@ -1158,6 +1550,52 @@ class ProductionExceptionService:
             .limit(20)
         )
         return list((await db.execute(statement)).scalars().all())
+
+    @classmethod
+    def _build_quantity_summary(cls, exceptions: list[ProductionException]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        active_rows = [row for row in exceptions if getattr(row, 'status', None) in {'open', 'processing'}]
+        buckets: list[dict[str, Any]] = []
+        abnormal_qty = 0.0
+        unknown_count = 0
+        unit = '件'
+        for row in active_rows:
+            qty = cls._number(getattr(row, 'affected_qty', None))
+            row_unit = cls._clean_text(getattr(row, 'unit', None)) or unit
+            if qty is None:
+                unknown_count += 1
+            else:
+                abnormal_qty += qty
+                unit = row_unit
+            source_type = cls._normalize_source_type(getattr(row, 'source_type', None), getattr(row, 'type', None))
+            buckets.append(
+                {
+                    'sourceType': source_type,
+                    'sourceTypeLabel': cls._source_label(source_type),
+                    'sourceModule': getattr(row, 'source_module', None) or source_type,
+                    'status': getattr(row, 'status', None),
+                    'statusLabel': cls._status_label(getattr(row, 'status', None)),
+                    'qty': qty,
+                    'unit': row_unit,
+                    'relatedDocType': getattr(row, 'related_doc_type', None),
+                    'relatedDocNo': getattr(row, 'related_doc_no', None),
+                    'relatedDocId': getattr(row, 'related_doc_id', None),
+                    'relatedDocLineId': getattr(row, 'related_doc_line_id', None),
+                    'batchNo': getattr(row, 'batch_no', None),
+                    'exceptionId': getattr(row, 'id', None),
+                    'ownerDept': getattr(row, 'owner_dept', None),
+                    'description': getattr(row, 'description', None),
+                }
+            )
+        return (
+            {
+                'totalQty': abnormal_qty if abnormal_qty > 0 else None,
+                'abnormalQty': abnormal_qty if abnormal_qty > 0 else None,
+                'normalQty': None,
+                'unknownQty': unknown_count if unknown_count else None,
+                'unit': unit,
+            },
+            buckets,
+        )
 
     @classmethod
     async def _find_related_repair_order(cls, db: AsyncSession, *, part: Any, work_order: Any, exceptions: list[ProductionException]):
@@ -1209,7 +1647,8 @@ class ProductionExceptionService:
         if work_order is not None:
             docs.append({'docType': 'work_order', 'docTypeLabel': '工单', 'docNo': getattr(work_order, 'order_no', None), 'statusLabel': cls._work_order_status_label(getattr(work_order, 'status', None))})
         if delivery is not None:
-            docs.append({'docType': 'supplier_delivery', 'docTypeLabel': '到货通知', 'docNo': getattr(delivery, 'delivery_no', None), 'statusLabel': getattr(delivery, 'arrival_status', None) or getattr(delivery, 'status', None)})
+            delivery_status = getattr(delivery, 'arrival_status', None) or getattr(delivery, 'status', None)
+            docs.append({'docType': 'supplier_delivery', 'docTypeLabel': '到货通知', 'docNo': getattr(delivery, 'delivery_no', None), 'statusLabel': cls._status_label(delivery_status)})
             if getattr(delivery, 'purchase_order_no', None):
                 docs.append({'docType': 'purchase_order', 'docTypeLabel': '采购单', 'docNo': getattr(delivery, 'purchase_order_no', None), 'statusLabel': '已下单'})
         return docs
@@ -1220,7 +1659,7 @@ class ProductionExceptionService:
         if part is not None:
             events.append({'eventType': 'part_created', 'eventName': '零件建立', 'eventTime': cls._dt(getattr(part, 'created_at', None)), 'statusLabel': '设计清单', 'description': getattr(part, 'part_name', None) or getattr(part, 'part_no', None)})
         if delivery is not None:
-            events.append({'eventType': 'purchase_transit', 'eventName': '采购到货通知', 'eventTime': cls._dt(getattr(delivery, 'delivery_time', None) or getattr(delivery, 'created_at', None)), 'statusLabel': getattr(delivery, 'arrival_status', None) or '在途', 'description': getattr(delivery, 'delivery_no', None)})
+            events.append({'eventType': 'purchase_transit', 'eventName': '采购到货通知', 'eventTime': cls._dt(getattr(delivery, 'delivery_time', None) or getattr(delivery, 'created_at', None)), 'statusLabel': cls._status_label(getattr(delivery, 'arrival_status', None)) or '在途', 'description': getattr(delivery, 'delivery_no', None)})
         if work_order is not None:
             events.append({'eventType': 'work_order', 'eventName': '生产工单', 'eventTime': cls._dt(getattr(work_order, 'created_at', None)), 'statusLabel': cls._work_order_status_label(getattr(work_order, 'status', None)), 'description': getattr(work_order, 'order_no', None)})
         if repair_order is not None:

@@ -5,6 +5,7 @@
             {
                 'is-production-drive': route.name === 'ProductionDrive',
                 'is-scheduling-module': isSchedulingModule,
+                'is-exception-center': isExceptionCenter,
             },
         ]"
     >
@@ -44,6 +45,9 @@ const isSchedulingModule = computed(
         route.path.startsWith("/scheduling/assets/") ||
         route.path.startsWith("/scheduling/resource/"),
 );
+const isExceptionCenter = computed(
+    () => route.path === "/scheduling/planning/exception-center",
+);
 const showCopyright = computed(() => {
     const routeKeys = [
         route.path,
@@ -58,7 +62,7 @@ const showCopyright = computed(() => {
                 String(item).includes("/visualScreen") ||
                 item === "ProductionVisualScreen",
         );
-    return route.name !== "ProductionDrive" && !isVisualScreen;
+    return route.name !== "ProductionDrive" && !isExceptionCenter.value && !isVisualScreen;
 });
 
 watch(
@@ -96,6 +100,14 @@ function syncRouteState() {
     background: #fff;
 }
 
+.app-main.is-exception-center {
+    min-height: calc(100dvh - 50px);
+    height: calc(100dvh - 50px);
+    padding: 0 !important;
+    overflow: hidden !important;
+    background: #fff;
+}
+
 .app-main.is-scheduling-module {
     padding: 16px;
     box-sizing: border-box;
@@ -119,6 +131,16 @@ function syncRouteState() {
     background: #fff;
 }
 
+.fixed-header + .app-main.is-exception-center {
+    margin-top: 50px;
+    min-height: calc(100dvh - 50px);
+    height: calc(100dvh - 50px);
+    padding: 0 !important;
+    overflow: hidden !important;
+    scrollbar-gutter: auto;
+    background: #fff;
+}
+
 .app-main:has(.copyright) {
     padding-bottom: 36px;
 }
@@ -138,6 +160,11 @@ function syncRouteState() {
         height: calc(100dvh - 84px);
     }
 
+    .app-main.is-exception-center {
+        min-height: calc(100dvh - 84px);
+        height: calc(100dvh - 84px);
+    }
+
     .fixed-header + .app-main {
         margin-top: 84px;
         height: calc(100vh - 84px);
@@ -145,6 +172,12 @@ function syncRouteState() {
     }
 
     .fixed-header + .app-main.is-production-drive {
+        margin-top: 84px;
+        min-height: calc(100dvh - 84px);
+        height: calc(100dvh - 84px);
+    }
+
+    .fixed-header + .app-main.is-exception-center {
         margin-top: 84px;
         min-height: calc(100dvh - 84px);
         height: calc(100dvh - 84px);

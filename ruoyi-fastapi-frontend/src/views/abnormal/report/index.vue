@@ -26,22 +26,30 @@
           <el-select v-model="filterSource" placeholder="异常来源" clearable style="width: 156px">
             <el-option v-for="item in sourceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
-          <el-input
+          <el-select
             v-model="filterMoldNo"
             clearable
+            filterable
+            :loading="filterMoldLoading"
             placeholder="模具号"
-            style="width: 136px"
-            @clear="loadData"
-            @keyup.enter="loadData"
-          />
-          <el-input
+            style="width: 148px"
+            @change="handleFilterMoldNoChange"
+            @clear="handleFilterMoldNoClear"
+          >
+            <el-option v-for="item in filterMoldOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <el-select
             v-model="filterPartNo"
             clearable
+            filterable
+            :disabled="!filterMoldNo"
+            :loading="filterPartLoading"
             placeholder="零件号"
-            style="width: 136px"
-            @clear="loadData"
-            @keyup.enter="loadData"
-          />
+            style="width: 148px"
+            @clear="handleFilterPartNoClear"
+          >
+            <el-option v-for="item in filterPartOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
           <el-button @click="loadData">刷新</el-button>
           <el-button type="primary" @click="openAddDialog" v-hasPermi="['production:exception:add']">上报异常</el-button>
         </div>
@@ -51,7 +59,7 @@
     <el-row :gutter="12" class="stat-row">
       <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="never" class="stat-card">
-          <div class="stat-label">待处理总数</div>
+          <div class="stat-label">未关闭总数</div>
           <div class="stat-value primary">{{ activeCount }}</div>
         </el-card>
       </el-col>
@@ -69,41 +77,46 @@
       </el-col>
       <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="never" class="stat-card">
-          <div class="stat-label">紧急异常</div>
-          <div class="stat-value success">{{ urgentCount }}</div>
+          <div class="stat-label">已关闭</div>
+          <div class="stat-value success">{{ closedCount }}</div>
         </el-card>
       </el-col>
     </el-row>
 
     <el-card shadow="never" class="content-card">
       <el-table v-loading="loading" :data="filteredRows" row-key="id">
-        <el-table-column label="编号" prop="displayNo" width="70" align="center" />
-        <el-table-column label="来源" min-width="110" align="center">
+        <el-table-column label="编号" prop="displayNo" width="56" align="center" />
+        <el-table-column label="来源" width="88" align="center">
           <template #default="{ row }">
             <el-tag effect="plain" type="info">{{ sourceTypeLabel(row.sourceType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="异常类型" min-width="110" align="center">
+        <el-table-column label="异常类型" min-width="104" align="center">
           <template #default="{ row }">
             <el-tag effect="plain">{{ typeLabel(row.type) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="严重程度" min-width="100" align="center">
+        <el-table-column label="严重程度" width="86" align="center">
           <template #default="{ row }">
             <el-tag :type="levelTagType(row.level)">{{ levelLabel(row.level) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="源单" min-width="170" show-overflow-tooltip align="center">
-          <template #default="{ row }">{{ formatSourceDoc(row) }}</template>
+        <el-table-column label="源单" min-width="260" align="left">
+          <template #default="{ row }">
+            <span class="source-doc-cell">{{ formatSourceDoc(row) }}</span>
+          </template>
         </el-table-column>
-        <el-table-column label="模具号" min-width="130" show-overflow-tooltip align="center">
+        <el-table-column label="模具号" min-width="116" show-overflow-tooltip align="center">
           <template #default="{ row }">{{ formatExceptionMoldNo(row) }}</template>
         </el-table-column>
-        <el-table-column label="零件号" min-width="120" show-overflow-tooltip align="center">
+        <el-table-column label="零件号" min-width="104" show-overflow-tooltip align="center">
           <template #default="{ row }">{{ formatExceptionPartNo(row) }}</template>
         </el-table-column>
-        <el-table-column label="责任部门" prop="ownerDept" min-width="110" show-overflow-tooltip align="center" />
-        <el-table-column label="判断" min-width="160" align="center">
+        <el-table-column label="影响数量" width="86" align="center">
+          <template #default="{ row }">{{ formatAffectedQty(row) }}</template>
+        </el-table-column>
+        <el-table-column label="责任部门" prop="ownerDept" width="96" show-overflow-tooltip align="center" />
+        <el-table-column label="判断" width="124" align="center">
           <template #default="{ row }">
             <div class="decision-tags">
               <el-tag v-if="row.needRepair === 1 || row.needRepair === '1'" size="small" type="warning" effect="plain">整修</el-tag>
@@ -113,15 +126,15 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" min-width="100" align="center">
+        <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="statusTagType(row.status)">{{ statusLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="上报时间" min-width="170" align="center">
+        <el-table-column label="上报时间" width="150" align="center">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" min-width="170" align="center">
+        <el-table-column label="操作" width="120" align="center" class-name="operation-cell">
           <template #default="{ row }">
             <el-button link type="primary" @click="showDetail(row)">详情</el-button>
             <el-button
@@ -251,7 +264,7 @@
               >
                 <el-option v-for="item in purchaseOrderOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
-              <el-input v-else v-model="addForm.relatedDocNo" placeholder="采购单、送货单、委外单、工单等" />
+              <el-input v-else v-model="addForm.relatedDocNo" placeholder="采购单、送货单、委外单、工单等" @change="handleRelatedDocNoChange" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -301,6 +314,45 @@
               >
                 <el-option v-for="item in partOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="10">
+            <el-form-item label="源单明细">
+              <el-select
+                v-model="addForm.relatedDocLineId"
+                filterable
+                clearable
+                :loading="sourceLineLoading"
+                placeholder="选择源单后自动匹配"
+                style="width: 100%"
+                @change="handleSourceLineChange"
+              >
+                <el-option
+                  v-for="item in sourceLineRows"
+                  :key="item.lineId"
+                  :label="sourceLineLabel(item)"
+                  :value="item.lineId"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="9">
+            <el-form-item label="影响数量">
+              <el-input-number
+                v-model="addForm.affectedQty"
+                :min="0"
+                :precision="3"
+                :step="1"
+                controls-position="right"
+                class="affected-qty-input"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="5">
+            <el-form-item label="单位">
+              <el-input v-model="addForm.unit" placeholder="件" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -493,6 +545,8 @@
         <el-descriptions-item label="项目号">{{ detailRow.projectNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="模具号">{{ detailRow.moldNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="零件">{{ formatPartIdDisplay(detailRow.partId) }}</el-descriptions-item>
+        <el-descriptions-item label="源单明细">{{ detailRow.relatedDocLineId || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="影响数量">{{ formatAffectedQty(detailRow) }}</el-descriptions-item>
         <el-descriptions-item v-if="detailRow.workId" label="关联工单">{{ detailRow.workId }}</el-descriptions-item>
         <el-descriptions-item label="责任部门">{{ detailRow.ownerDept || '-' }}</el-descriptions-item>
         <el-descriptions-item label="责任人">{{ detailRow.ownerUser || '-' }}</el-descriptions-item>
@@ -594,6 +648,7 @@ import { listWorkOrder } from '@/api/production/workOrder'
 import {
   addProductionException,
   delProductionException,
+  getExceptionSourceLines,
   getProductionException,
   listProductionException,
   updateProductionException
@@ -610,7 +665,10 @@ const saving = ref(false)
 const projectLoading = ref(false)
 const moldLoading = ref(false)
 const partLoading = ref(false)
+const filterMoldLoading = ref(false)
+const filterPartLoading = ref(false)
 const purchaseOrderLoading = ref(false)
+const sourceLineLoading = ref(false)
 const ownerUserLoading = ref(false)
 const equipmentLoading = ref(false)
 const workOrderLoading = ref(false)
@@ -618,8 +676,11 @@ const rows = ref([])
 const projectRows = ref([])
 const moldRows = ref([])
 const partRows = ref([])
+const filterMoldRows = ref([])
+const filterPartRows = ref([])
 const purchaseOrderRows = ref([])
 const purchasePartRows = ref([])
+const sourceLineRows = ref([])
 const deptRows = ref([])
 const deptOptions = ref([])
 const ownerUserOptions = ref([])
@@ -748,11 +809,15 @@ const sourceModuleMap = {
 
 const relatedDocTypeOptions = [
   { label: '采购单', value: 'purchase_order' },
+  { label: '采购交付计划', value: 'purchase_delivery_plan' },
   { label: '送货单', value: 'supplier_delivery' },
   { label: '到货签收', value: 'arrival_confirm' },
   { label: '委外单', value: 'outsourcing_order' },
+  { label: '委外批次', value: 'outsource_batch' },
   { label: '仓库单据', value: 'warehouse_doc' },
+  { label: '零件库存', value: 'part_inventory' },
   { label: '生产工单', value: 'work_order' },
+  { label: '报工记录', value: 'work_report' },
   { label: '整修单', value: 'repair_order' },
   { label: '设变单', value: 'design_change' },
   { label: '试模单', value: 'trial_order' },
@@ -835,6 +900,23 @@ const moldOptions = computed(() => {
     addForm.moldNo
   )
 })
+const filterMoldOptions = computed(() => {
+  return ensureSelectedOption(
+    filterMoldRows.value.map((item) => {
+      const moldNo = cleanText(item.moldNo ?? item.mold_no)
+      const moldName = cleanText(item.moldName ?? item.mold_name)
+      return {
+        value: moldNo,
+        label: [moldNo, moldName].filter(Boolean).join(' / ') || `ID:${item.id}`,
+        id: item.id
+      }
+    }),
+    filterMoldNo.value
+  )
+})
+const filterPartOptions = computed(() => {
+  return ensureSelectedOption(uniqueOptions(buildPartOptionsFromRows(filterPartRows.value)), filterPartNo.value)
+})
 const purchaseOrderOptions = computed(() => {
   return ensureSelectedOption(
     purchaseOrderRows.value.map((item) => {
@@ -884,7 +966,7 @@ const actionRules = {
 const activeCount = computed(() => rows.value.filter((item) => item.status !== 'closed').length)
 const openCount = computed(() => rows.value.filter((item) => item.status === 'open').length)
 const processingCount = computed(() => rows.value.filter((item) => item.status === 'processing').length)
-const urgentCount = computed(() => rows.value.filter((item) => item.level === 'urgent' && item.status !== 'closed').length)
+const closedCount = computed(() => rows.value.filter((item) => item.status === 'closed').length)
 
 const filteredRows = computed(() => {
   let list = [...rows.value]
@@ -988,6 +1070,11 @@ function findMoldByNo(moldNo) {
   return moldRows.value.find((item) => cleanText(item.moldNo ?? item.mold_no) === normalized)
 }
 
+function findFilterMoldByNo(moldNo) {
+  const normalized = cleanText(moldNo)
+  return filterMoldRows.value.find((item) => cleanText(item.moldNo ?? item.mold_no) === normalized)
+}
+
 function findPurchaseOrderByNo(orderNo) {
   const normalized = cleanText(orderNo)
   return purchaseOrderRows.value.find((item) => cleanText(item.orderNo ?? item.order_no ?? item.purchaseOrderNo ?? item.purchase_order_no) === normalized)
@@ -1069,6 +1156,13 @@ function createEmptyAddForm() {
     drawingVersion: queryText('drawingVersion', 'drawing_version'),
     relatedDocType: queryText('relatedDocType', 'related_doc_type'),
     relatedDocNo: queryText('relatedDocNo', 'related_doc_no'),
+    relatedDocId: undefined,
+    relatedDocLineId: undefined,
+    affectedQty: undefined,
+    unit: queryText('unit') || '件',
+    batchNo: queryText('batchNo', 'batch_no'),
+    objectType: queryText('objectType', 'object_type'),
+    objectNo: queryText('objectNo', 'object_no'),
     ownerDept: queryText('ownerDept', 'owner_dept') || defaultOwnerDept(sourceType),
     ownerUser: queryText('ownerUser', 'owner_user'),
     subStatus: queryText('subStatus', 'sub_status'),
@@ -1126,6 +1220,13 @@ function normalizeRow(row) {
     drawingVersion: row.drawingVersion ?? row.drawing_version ?? '',
     relatedDocType: row.relatedDocType ?? row.related_doc_type ?? '',
     relatedDocNo: row.relatedDocNo ?? row.related_doc_no ?? '',
+    relatedDocId: row.relatedDocId ?? row.related_doc_id,
+    relatedDocLineId: row.relatedDocLineId ?? row.related_doc_line_id,
+    affectedQty: row.affectedQty ?? row.affected_qty,
+    unit: row.unit ?? '件',
+    batchNo: row.batchNo ?? row.batch_no ?? '',
+    objectType: row.objectType ?? row.object_type ?? '',
+    objectNo: row.objectNo ?? row.object_no ?? '',
     ownerDept: row.ownerDept ?? row.owner_dept ?? '',
     ownerUser: row.ownerUser ?? row.owner_user ?? '',
     subStatus: row.subStatus ?? row.sub_status ?? '',
@@ -1134,7 +1235,7 @@ function normalizeRow(row) {
     needPlan: row.needPlan ?? row.need_plan,
     workOrderId: row.workOrderId ?? row.work_order_id,
     workId: row.workId ?? row.work_id ?? '',
-    partId: row.partId ?? row.part_id ?? '',
+    partId: row.partNo ?? row.part_no ?? row.partId ?? row.part_id ?? '',
     affectedResource: row.affectedResource ?? row.affected_resource ?? '',
     description: row.description || '',
     estHours: row.estHours ?? row.est_hours,
@@ -1269,6 +1370,19 @@ function formatExceptionPartNo(row = {}) {
   return formatPartIdDisplay(row.partId)
 }
 
+function formatAffectedQty(row = {}) {
+  const value = row.affectedQty
+  if (value === null || value === undefined || value === '') return '-'
+  const number = Number(value)
+  const text = Number.isFinite(number) ? String(Number(number.toFixed(3))) : String(value)
+  return `${text}${row.unit || '件'}`
+}
+
+function sourceLineLabel(item = {}) {
+  const qtyText = item.qty === null || item.qty === undefined ? '数量未确认' : `${item.qty}${item.unit || '件'}`
+  return [item.docNo, item.moldNo, item.partNo, item.partName, qtyText, item.statusLabel].filter(Boolean).join(' / ')
+}
+
 function formatExceptionObject(row = {}) {
   const partNo = formatPartIdDisplay(row.partId)
   const parts = [
@@ -1387,6 +1501,16 @@ async function loadMoldOptions(projectId = addForm.projectId) {
   }
 }
 
+async function loadFilterMoldOptions() {
+  filterMoldLoading.value = true
+  try {
+    const response = await listMold({ pageNum: 1, pageSize: 1000 })
+    filterMoldRows.value = response.rows || []
+  } finally {
+    filterMoldLoading.value = false
+  }
+}
+
 async function loadPartOptionsByMold(moldId = addForm.moldId) {
   if (!moldId) {
     partRows.value = []
@@ -1401,6 +1525,21 @@ async function loadPartOptionsByMold(moldId = addForm.moldId) {
   }
 }
 
+async function loadFilterPartOptionsByMoldNo(moldNo = filterMoldNo.value) {
+  const mold = findFilterMoldByNo(moldNo)
+  if (!mold?.id) {
+    filterPartRows.value = []
+    return
+  }
+  filterPartLoading.value = true
+  try {
+    const response = await listPart({ pageNum: 1, pageSize: 1000, moldId: mold.id })
+    filterPartRows.value = response.rows || []
+  } finally {
+    filterPartLoading.value = false
+  }
+}
+
 async function loadPurchaseOrderOptions() {
   purchaseOrderLoading.value = true
   try {
@@ -1408,6 +1547,61 @@ async function loadPurchaseOrderOptions() {
     purchaseOrderRows.value = response.rows || []
   } finally {
     purchaseOrderLoading.value = false
+  }
+}
+
+function clearSourceLineBinding() {
+  addForm.relatedDocId = undefined
+  addForm.relatedDocLineId = undefined
+  sourceLineRows.value = []
+}
+
+function applySourceLineToForm(line) {
+  if (!line) return
+  addForm.relatedDocId = line.docId ?? undefined
+  addForm.relatedDocLineId = line.lineId ?? undefined
+  if (line.moldNo) addForm.moldNo = line.moldNo
+  if (line.partNo) addForm.partId = line.partNo
+  if (addForm.affectedQty === undefined || addForm.affectedQty === null || addForm.affectedQty === '') {
+    addForm.affectedQty = line.qty ?? undefined
+  }
+  addForm.unit = line.unit || addForm.unit || '件'
+  addForm.batchNo = line.batchNo || addForm.batchNo || ''
+  addForm.objectType = addForm.objectType || 'part'
+  addForm.objectNo = addForm.objectNo || addForm.partId || addForm.moldNo || ''
+}
+
+async function refreshSourceLines(autoPick = true) {
+  const relatedDocType = cleanText(addForm.relatedDocType)
+  const relatedDocNo = cleanText(addForm.relatedDocNo)
+  if (!relatedDocType || !relatedDocNo) {
+    clearSourceLineBinding()
+    return
+  }
+  sourceLineLoading.value = true
+  try {
+    const response = await getExceptionSourceLines({
+      sourceType: addForm.sourceType || undefined,
+      sourceModule: addForm.sourceModule || undefined,
+      relatedDocType,
+      relatedDocNo,
+      moldNo: addForm.moldNo || undefined,
+      partNo: addForm.partId || undefined
+    })
+    sourceLineRows.value = response.data?.lines || []
+    const current = sourceLineRows.value.find((item) => item.lineId === addForm.relatedDocLineId)
+    if (current) {
+      applySourceLineToForm(current)
+      return
+    }
+    if (autoPick && sourceLineRows.value.length === 1) {
+      applySourceLineToForm(sourceLineRows.value[0])
+    } else if (!sourceLineRows.value.length) {
+      addForm.relatedDocId = undefined
+      addForm.relatedDocLineId = undefined
+    }
+  } finally {
+    sourceLineLoading.value = false
   }
 }
 
@@ -1420,6 +1614,7 @@ async function hydrateSelectedContext() {
     addForm.moldId = findMoldByNo(addForm.moldNo)?.id
   }
   await Promise.all([loadPartOptionsByMold(addForm.moldId), loadOwnerUserOptions(addForm.ownerDept)])
+  await refreshSourceLines(false)
 }
 
 async function handleProjectNoChange(value) {
@@ -1431,6 +1626,24 @@ async function handleProjectNoChange(value) {
   addForm.partId = ''
   partRows.value = []
   await loadMoldOptions(addForm.projectId)
+}
+
+async function handleFilterMoldNoChange(value) {
+  filterMoldNo.value = cleanText(value)
+  filterPartNo.value = ''
+  await loadFilterPartOptionsByMoldNo(filterMoldNo.value)
+}
+
+async function handleFilterMoldNoClear() {
+  filterMoldNo.value = ''
+  filterPartNo.value = ''
+  filterPartRows.value = []
+  await loadData()
+}
+
+async function handleFilterPartNoClear() {
+  filterPartNo.value = ''
+  await loadData()
 }
 
 async function handleMoldNoChange(value) {
@@ -1446,18 +1659,32 @@ async function handleMoldNoChange(value) {
 
   addForm.partId = ''
   await loadPartOptionsByMold(addForm.moldId)
+  await refreshSourceLines(false)
 }
 
-function handlePartNoChange(value) {
+async function handlePartNoChange(value) {
   addForm.partId = cleanText(value)
+  addForm.objectNo = addForm.partId || addForm.objectNo
+  await refreshSourceLines()
 }
 
 async function handleRelatedDocTypeChange(value) {
+  clearSourceLineBinding()
   if (value === 'purchase_order') {
     await loadPurchaseOrderOptions()
-    return
   }
   purchasePartRows.value = []
+  await refreshSourceLines(false)
+}
+
+async function handleRelatedDocNoChange(value) {
+  addForm.relatedDocNo = cleanText(value)
+  await refreshSourceLines()
+}
+
+function handleSourceLineChange(value) {
+  const selected = sourceLineRows.value.find((item) => item.lineId === value)
+  applySourceLineToForm(selected)
 }
 
 async function handleOwnerDeptChange(value) {
@@ -1503,6 +1730,7 @@ async function handlePurchaseOrderChange(value) {
       const onlyPartNo = buildPartOptionsFromRows(purchasePartRows.value)[0]?.value
       addForm.partId = onlyPartNo || ''
     }
+    await refreshSourceLines()
   } finally {
     purchaseOrderLoading.value = false
   }
@@ -1534,9 +1762,11 @@ async function handleWorkOrderChange(value) {
   }
   const matchedPartOptions = buildPartOptionsByWorkOrder(workOrderRows.value, normalized)
   if (matchedPartOptions.some((item) => item.value === addForm.partId)) {
+    await refreshSourceLines()
     return
   }
   addForm.partId = matchedPartOptions.length === 1 ? matchedPartOptions[0].value : ''
+  await refreshSourceLines()
 }
 
 function handleMachineFaultEquipmentChange(value) {
@@ -1585,6 +1815,7 @@ async function loadData() {
 
 function resetAddForm() {
   Object.assign(addForm, createEmptyAddForm())
+  sourceLineRows.value = []
   addFormRef.value?.clearValidate?.()
 }
 
@@ -1601,6 +1832,13 @@ function buildExceptionPayload() {
     drawingVersion: addForm.drawingVersion || undefined,
     relatedDocType: addForm.relatedDocType || undefined,
     relatedDocNo: addForm.relatedDocNo || undefined,
+    relatedDocId: addForm.relatedDocId || undefined,
+    relatedDocLineId: addForm.relatedDocLineId || undefined,
+    affectedQty: addForm.affectedQty ?? undefined,
+    unit: addForm.unit || undefined,
+    batchNo: addForm.batchNo || undefined,
+    objectType: addForm.objectType || undefined,
+    objectNo: addForm.objectNo || undefined,
     ownerDept: addForm.ownerDept || undefined,
     ownerUser: addForm.ownerUser || undefined,
     subStatus: addForm.subStatus || undefined,
@@ -1610,6 +1848,7 @@ function buildExceptionPayload() {
     workOrderId: addForm.workOrderId || undefined,
     workId: addForm.workId || undefined,
     partId: addForm.partId || undefined,
+    partNo: addForm.partId || undefined,
     affectedResource: addForm.affectedResource || undefined,
     machineFaultDetail:
       addForm.type === 'machine_fault'
@@ -1638,6 +1877,13 @@ function fillAddFormFromRow(row = {}) {
     drawingVersion: row.drawingVersion || '',
     relatedDocType: row.relatedDocType || '',
     relatedDocNo: row.relatedDocNo || '',
+    relatedDocId: row.relatedDocId || undefined,
+    relatedDocLineId: row.relatedDocLineId || undefined,
+    affectedQty: row.affectedQty ?? undefined,
+    unit: row.unit || '件',
+    batchNo: row.batchNo || '',
+    objectType: row.objectType || '',
+    objectNo: row.objectNo || '',
     ownerDept: row.ownerDept || defaultOwnerDept(row.sourceType || 'manual'),
     ownerUser: row.ownerUser || '',
     subStatus: row.subStatus || '',
@@ -1807,6 +2053,7 @@ function handleDelete(row) {
 
 onMounted(() => {
   loadWorkOrderOptions()
+  loadFilterMoldOptions()
   loadData()
 })
 </script>
@@ -1898,6 +2145,36 @@ onMounted(() => {
 
   .content-card {
     margin-top: 12px;
+  }
+
+  .source-doc-cell {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-all;
+    line-height: 1.45;
+  }
+
+  :deep(.operation-cell .cell) {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 0 4px;
+  }
+
+  :deep(.operation-cell .el-button) {
+    margin-left: 0;
+  }
+
+  .affected-qty-input {
+    width: 100%;
+    min-width: 150px;
+  }
+
+  .affected-qty-input :deep(.el-input__inner) {
+    text-align: left;
   }
 
   .decision-tags {
