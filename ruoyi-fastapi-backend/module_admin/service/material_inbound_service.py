@@ -80,6 +80,72 @@ class MaterialInboundService:
         return normalized
 
     @classmethod
+    def _normalize_outsource_scope(cls, value: str | None) -> str | None:
+        normalized = str(value or '').strip().lower()
+        return normalized if normalized in {'part', 'operation'} else None
+
+    @classmethod
+    def _normalize_last_operation_flag(cls, value) -> bool | None:
+        if value in (None, ''):
+            return None
+        if isinstance(value, bool):
+            return value
+        normalized = str(value).strip().lower()
+        if normalized in {'1', 'true', 'yes', 'y', '是'}:
+            return True
+        if normalized in {'0', 'false', 'no', 'n', '否'}:
+            return False
+        return None
+
+    @classmethod
+    def _processor_detail_expected_target(cls, detail: MaterialInboundDetailModel) -> str | None:
+        scope = cls._normalize_outsource_scope(getattr(detail, 'outsource_scope', None))
+        if scope == 'part':
+            return 'finished'
+        if scope != 'operation':
+            return None
+        is_last_operation = cls._normalize_last_operation_flag(getattr(detail, 'is_last_operation', None))
+        if is_last_operation is None:
+            raise ValueError('工序委外必须标识是否最后一道工序')
+        return 'finished' if is_last_operation else 'semi_finished'
+
+    @classmethod
+    def _infer_processor_target_from_details(cls, detail_list: list[MaterialInboundDetailModel] | None) -> str | None:
+        targets = {
+            target
+            for detail in detail_list or []
+            if (target := cls._processor_detail_expected_target(detail))
+        }
+        if len(targets) != 1:
+            return None
+        return next(iter(targets))
+
+    @classmethod
+    def _validate_processor_target_against_details(
+        cls,
+        material_inbound: MaterialInboundModel,
+        processor_inbound_target: str | None,
+    ) -> None:
+        if int(material_inbound.inbound_type or 0) != 3:
+            return
+        expected_targets = [
+            target
+            for detail in material_inbound.detail_list or []
+            if (target := cls._processor_detail_expected_target(detail))
+        ]
+        targets = set(expected_targets)
+        if len(targets) > 1:
+            raise ValueError('同一张加工商入库单不能同时包含成品入库和半成品入库明细')
+        if not processor_inbound_target or not targets:
+            return
+        expected_target = next(iter(targets))
+        if processor_inbound_target == expected_target:
+            return
+        if expected_target == 'finished':
+            raise ValueError('最后一道工序或零件委外回厂必须选择成品入库')
+        raise ValueError('非最后一道工序委外回厂必须选择半成品入库')
+
+    @classmethod
     def _format_identity_segment(cls, value) -> str:
         if value in (None, ''):
             return '-'
@@ -459,6 +525,113 @@ class MaterialInboundService:
                     'source_order_id': material_inbound.id,
                     'source_order_no': material_inbound.order_no or material_inbound.inbound_no,
                     'callback_ref': part_inventory.callback_ref,
+                    'created_by': user_id,
+                },
+            )
+
+    @classmethod
+    async def _sync_processor_semi_finished_part_inventory(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInboundModel,
+        user_id: int | None = None,
+    ) -> None:
+        warehouse = await cls._resolve_processor_part_warehouse(db, 'semi_finished', material_inbound.warehouse)
+        for detail in material_inbound.detail_list or []:
+            quantity = cls._to_decimal(detail.qualified_quantity)
+            if quantity <= 0:
+                quantity = cls._to_decimal(detail.inbound_quantity)
+            if quantity <= 0:
+                raise ValueError('半成品入库数量必须大于0')
+
+            part_no = str(detail.board_part_code or detail.material_no or '').strip()
+            part_name = str(detail.part_name or detail.board_part_name or detail.material_name or '').strip()
+            if not part_no:
+                raise ValueError('半成品入库明细缺少零件编号')
+            if not part_name:
+                raise ValueError('半成品入库明细缺少零件名称')
+
+            operation_id = str(detail.operation_id or '').strip() or None
+            operation_name = str(detail.operation_name or '').strip() or None
+            completed_operations = []
+            if operation_id or operation_name:
+                completed_operations.append(
+                    {
+                        'operationId': operation_id,
+                        'operationName': operation_name,
+                        'operationMode': 'outsource',
+                    }
+                )
+            completed_operation_text = operation_name or '委外工序回厂'
+
+            part_inventory = PartInventoryModel(
+                inventory_no=await PartInventoryService.generate_inventory_no(db),
+                inventory_type='semi_finished',
+                warehouse_id=int(warehouse.id),
+                warehouse_no=warehouse.warehouse_no,
+                warehouse_name=warehouse.warehouse_name,
+                mold_id=detail.mold_id,
+                mold_no=detail.mold_no,
+                part_id=detail.part_id,
+                part_no=part_no,
+                part_name=part_name,
+                quantity=float(quantity),
+                unit=detail.unit or '件',
+                completed_operation_text=completed_operation_text,
+                completed_operation_json=completed_operations,
+                pending_operation_json=[],
+                outsource_operation_json=completed_operations,
+                source_type='outsource_inbound',
+                source_no=material_inbound.inbound_no,
+                source_system='management-system',
+                source_order_id=material_inbound.id,
+                source_order_no=material_inbound.order_no or material_inbound.inbound_no,
+                callback_ref=f'material_inbound:{material_inbound.id}:{detail.id or detail.batch_no}:semi_finished',
+                batch_no=detail.batch_no,
+                source_operation_id=operation_id,
+                source_operation_name=operation_name,
+                status='qualified',
+                quality_status='qualified',
+                inventory_status='available',
+                remark=detail.remark or material_inbound.remark,
+                created_by=user_id,
+                created_at=datetime.now(),
+            )
+            PartInventoryService._normalize_part_inventory(part_inventory, is_create=True)
+            row = await PartInventoryDao.add_part_inventory_dao(db, part_inventory)
+            await PartInventoryService._add_flow(
+                db,
+                {
+                    'flow_type': 'inbound',
+                    'business_type': 'outsource_inbound',
+                    'source_event_key': f'material_inbound_semi_finished:{material_inbound.id}:{detail.id or detail.batch_no}',
+                    'callback_ref': part_inventory.callback_ref,
+                    'inventory_type': 'semi_finished',
+                    'inventory_id': row.id,
+                    'inventory_no': row.inventory_no,
+                    'target_inventory_type': 'semi_finished',
+                    'target_inventory_id': row.id,
+                    'target_inventory_no': row.inventory_no,
+                    'target_warehouse_id': warehouse.id,
+                    'target_warehouse_no': warehouse.warehouse_no,
+                    'target_warehouse_name': warehouse.warehouse_name,
+                    'mold_id': detail.mold_id,
+                    'mold_no': detail.mold_no,
+                    'part_id': detail.part_id,
+                    'part_no': part_no,
+                    'part_name': part_name,
+                    'quantity': quantity,
+                    'after_quantity': quantity,
+                    'source_system': 'management-system',
+                    'source_order_id': material_inbound.id,
+                    'source_order_no': material_inbound.order_no or material_inbound.inbound_no,
+                    'source_operation_id': operation_id,
+                    'source_operation_name': operation_name,
+                    'operation_snapshot_json': {
+                        'completedOperations': completed_operations,
+                        'pendingOperations': [],
+                        'outsourceOperations': completed_operations,
+                    },
                     'created_by': user_id,
                 },
             )
@@ -1447,8 +1620,9 @@ class MaterialInboundService:
             MaterialInboundDetailModel.model_validate(detail, from_attributes=True) for detail in detail_list
         ]
         processor_inbound_target = await cls._resolve_processor_inbound_target(db, inbound_model)
-        if processor_inbound_target == 'semi_finished':
-            raise ValueError('加工商半成品入库确认暂未实现，请先选择成品入库')
+        if processor_inbound_target is None:
+            processor_inbound_target = cls._infer_processor_target_from_details(inbound_model.detail_list)
+        cls._validate_processor_target_against_details(inbound_model, processor_inbound_target)
         inbound_model.processor_inbound_target = processor_inbound_target
         await cls._validate_inbound_business_rules(db, inbound_model)
         await cls._validate_detail_quantities(db, inbound_model)
@@ -1504,6 +1678,8 @@ class MaterialInboundService:
         inbound_model.inspector_name = update_dict.get('inspector_name') or material_inbound.inspector_name
         if processor_inbound_target == 'finished':
             await cls._sync_processor_finished_part_inventory(db, inbound_model, user_id)
+        elif processor_inbound_target == 'semi_finished':
+            await cls._sync_processor_semi_finished_part_inventory(db, inbound_model, user_id)
         else:
             affected_material_ids = await cls._sync_material_batch_and_stock(db, inbound_model, detail_list)
             await cls._create_auto_direct_assign_allocations(db, inbound_model, user_id)
