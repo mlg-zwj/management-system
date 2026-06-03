@@ -2,8 +2,8 @@
   <el-dialog
     v-model="visible"
     :title="dialogTitle"
-    width="92vw"
-    top="5vh"
+    width="min(1380px, calc(100vw - 48px))"
+    top="24px"
     append-to-body
     class="procurement-conversation-dialog"
     @opened="handleOpened"
@@ -340,11 +340,27 @@ function roleLabel(role) {
 </script>
 
 <style scoped>
+:deep(.procurement-conversation-dialog) {
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:deep(.procurement-conversation-dialog .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  padding: 0 16px 16px;
+  overflow: hidden;
+}
+
 .proc-chat-shell {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
-  height: 72vh;
-  min-height: 560px;
+  height: min(72vh, calc(100vh - 150px));
+  min-height: 420px;
+  max-height: calc(100vh - 150px);
+  min-width: 0;
   background: #f3f4f6;
   border: 1px solid #e5e7eb;
 }
@@ -445,6 +461,7 @@ function roleLabel(role) {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   background: #eef0f3;
 }
 
@@ -564,9 +581,19 @@ function roleLabel(role) {
 }
 
 @media (max-width: 960px) {
+  :deep(.procurement-conversation-dialog) {
+    width: calc(100vw - 24px) !important;
+    max-height: calc(100vh - 24px);
+  }
+
+  :deep(.procurement-conversation-dialog .el-dialog__body) {
+    padding: 0 10px 10px;
+  }
+
   .proc-chat-shell {
     grid-template-columns: 1fr;
-    height: 78vh;
+    height: calc(100vh - 120px);
+    min-height: 0;
   }
 
   .proc-chat-sidebar {

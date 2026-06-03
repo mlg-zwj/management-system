@@ -7,7 +7,7 @@ from pydantic.alias_generators import to_camel
 class PurchaseSupplierAiConversationResolveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    biz_stage: str = Field(default='order', description='Business stage: decision/order')
+    biz_stage: str = Field(default='order', description='Business stage: decision/order/direct_order')
     group_id: int | None = Field(default=None, description='Purchase decision split group ID')
     order_id: int | None = Field(default=None, description='Purchase order ID')
     supplier_id: int | None = Field(default=None, description='Supplier partner ID')
