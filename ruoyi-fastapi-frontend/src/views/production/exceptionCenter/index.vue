@@ -307,7 +307,7 @@ function traceEventLabel(row) {
 }
 
 function buildQueryKeyword() {
-  return exceptionKeyword.value || [partQuery.projectNo, partQuery.moldNo, partQuery.partNo].filter(Boolean).join(' ')
+  return exceptionKeyword.value || partQuery.projectNo
 }
 
 async function loadExceptions() {
@@ -317,6 +317,8 @@ async function loadExceptions() {
       keyword: buildQueryKeyword() || undefined,
       status: exceptionStatus.value || undefined,
       sourceType: exceptionSource.value || undefined,
+      moldNo: partQuery.moldNo || undefined,
+      partNo: partQuery.partNo || undefined,
       limit: 200
     })
     exceptions.value = response.rows || []

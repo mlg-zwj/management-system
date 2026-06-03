@@ -63,6 +63,7 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.entity.vo.production_exception_vo import (
+    ExceptionCenterQueryModel,
     ProductionExceptionCreateRepairModel,
     ProductionExceptionSaveModel,
 )
@@ -248,6 +249,25 @@ class ProductionExceptionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(auto_reschedule.await_args.kwargs['request_reason'], '需要重排')
         self.assertEqual(auto_reschedule.await_args.kwargs['target_part_no'], 'M250238-P5-DIE-01')
 
+    async def test_exception_center_list_filters_by_mold_and_part_no(self):
+        execute_result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+        db = SimpleNamespace(execute=AsyncMock(return_value=execute_result))
+
+        with patch(
+            'module_admin.service.production_exception_service.ProductionExceptionDao.ensure_schema',
+            AsyncMock(),
+        ):
+            result = await ProductionExceptionService.get_exception_center_list_services(
+                db,
+                ExceptionCenterQueryModel(mold_no='M-2408-017', part_no='P-07-21'),
+            )
+
+        statement = db.execute.await_args.args[0]
+        compiled_sql = str(statement.compile(compile_kwargs={'literal_binds': True}))
+
+        self.assertEqual(result, [])
+        self.assertIn("production_exception.mold_no LIKE '%M-2408-017%'", compiled_sql)
+        self.assertIn("production_exception.part_id LIKE '%P-07-21%'", compiled_sql)
 
     async def test_create_repair_order_from_exception_returns_existing_link(self):
         db = SimpleNamespace(commit=AsyncMock())
