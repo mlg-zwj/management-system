@@ -452,6 +452,13 @@ class InquiryService:
             stage='pending_accept',
             created_by=user_id,
         )
+        # 从项目继承委外类型
+        if inquiry.project_id:
+            proj = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+            )).scalar_one_or_none()
+            if proj and proj.outsource_type:
+                order.outsource_type = proj.outsource_type
         db.add(order)
 
         inquiry.status = 'awarded'
@@ -522,6 +529,13 @@ class InquiryService:
             stage='pending_accept',
             created_by=user_id,
         )
+        # 从项目继承委外类型
+        if project_id:
+            proj = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == project_id)
+            )).scalar_one_or_none()
+            if proj and proj.outsource_type:
+                order.outsource_type = proj.outsource_type
         db.add(order)
         inquiry.status = 'awarded'
         inquiry.closed_at = datetime.now()

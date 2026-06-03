@@ -128,7 +128,7 @@ async def submit_project(
     project = (await query_db.execute(proj_stmt)).scalar_one_or_none()
     if not project:
         return ResponseUtil.failure(msg='项目不存在')
-    if project.status not in ('drafted',):
+    if project.status not in ('drafted', 'pending_decision'):
         return ResponseUtil.failure(msg='当前状态不允许操作')
 
     # 直接确认项目（无需审批）

@@ -64,10 +64,11 @@
                {{ scope.row.created_at ? scope.row.created_at.replace('T', ' ').substring(0, 19) : '-' }}
             </template>
          </el-table-column>
-         <el-table-column label="操作" align="center" width="200">
+         <el-table-column label="操作" align="center" width="280">
             <template #default="scope">
                <el-button link type="primary" icon="View" @click="openPreview(scope.row)">预览</el-button>
                <el-button link type="primary" icon="Download" @click="exportOrderPdf(scope.row)">导出工单</el-button>
+               <el-button v-if="canShowSupplyBtn(scope.row)" link type="warning" icon="Box" @click="openSupplyDialog(scope.row)">供料处理</el-button>
             </template>
          </el-table-column>
       </el-table>
@@ -82,13 +83,141 @@
             <el-button type="primary" icon="Download" @click="exportFromPreview">导出 PDF</el-button>
          </template>
       </el-dialog>
+
+      <!-- 供料处理对话框 -->
+      <el-dialog title="供料处理" v-model="supplyOpen" width="1100px" append-to-body destroy-on-close top="3vh">
+         <div v-loading="supplyLoading">
+            <!-- 基本信息 -->
+            <el-descriptions :column="3" border class="mb8" v-if="supplyData.order">
+               <el-descriptions-item label="工单号">{{ supplyData.order.order_no }}</el-descriptions-item>
+               <el-descriptions-item label="委外类型">
+                  <el-tag v-if="supplyData.order.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
+                  <el-tag v-else type="primary" size="small">零件委外</el-tag>
+               </el-descriptions-item>
+               <el-descriptions-item label="阶段">{{ displayStatus(supplyData.order) }}</el-descriptions-item>
+            </el-descriptions>
+
+            <!-- 加工商收货地址 -->
+            <el-descriptions :column="2" border class="mb8" v-if="supplyData.supplier">
+               <el-descriptions-item label="加工商">{{ supplyData.supplier.name }}</el-descriptions-item>
+               <el-descriptions-item label="联系人">{{ supplyData.supplier.contact_name || '-' }} {{ supplyData.supplier.contact_phone || '' }}</el-descriptions-item>
+               <el-descriptions-item label="收货地址" :span="2">{{ [supplyData.supplier.province, supplyData.supplier.city, supplyData.supplier.district, supplyData.supplier.address].filter(Boolean).join(' ') || '-' }}</el-descriptions-item>
+            </el-descriptions>
+
+            <!-- 零件列表 + 供料发货 -->
+            <h4 style="margin:12px 0 8px">零件供料状态</h4>
+            <el-table :data="supplyData.parts || []" border size="small" class="mb8">
+               <el-table-column label="零件号" prop="part_no" width="130" show-overflow-tooltip />
+               <el-table-column label="零件名称" prop="part_name" width="120" show-overflow-tooltip />
+               <el-table-column label="需求量" prop="order_qty" width="70" align="center" />
+               <el-table-column label="已发货" prop="shipped_qty" width="70" align="center" />
+               <el-table-column label="待发货" width="70" align="center">
+                  <template #default="scope">{{ scope.row.remaining_qty }}</template>
+               </el-table-column>
+               <el-table-column label="第一道工序" width="90" align="center">
+                  <template #default="scope">
+                     <el-tag v-if="scope.row.is_first_operation === true" type="success" size="small">是</el-tag>
+                     <el-tag v-else-if="scope.row.is_first_operation === false" type="info" size="small">否</el-tag>
+                     <span v-else>-</span>
+                  </template>
+               </el-table-column>
+               <el-table-column label="供料来源" width="110" align="center">
+                  <template #default="scope">
+                     <el-tag v-if="scope.row.default_source_type === 'material_stock'" type="primary" size="small">物料库</el-tag>
+                     <el-tag v-else-if="scope.row.default_source_type === 'semi_finished_stock'" type="warning" size="small">半成品库</el-tag>
+                     <span v-else>-</span>
+                  </template>
+               </el-table-column>
+               <el-table-column label="发货状态" width="90" align="center">
+                  <template #default="scope">
+                     <el-tag v-if="scope.row.ship_status === 'shipped'" type="success" size="small">已发货</el-tag>
+                     <el-tag v-else-if="scope.row.ship_status === 'partial'" type="warning" size="small">部分发货</el-tag>
+                     <el-tag v-else-if="scope.row.ship_status === 'not_shipped'" type="info" size="small">未发货</el-tag>
+                     <span v-else>-</span>
+                  </template>
+               </el-table-column>
+               <el-table-column label="本次发货量" width="120" align="center">
+                  <template #default="scope">
+                     <el-input-number
+                        v-if="scope.row.remaining_qty > 0 && scope.row.material_required"
+                        v-model="scope.row._ship_qty"
+                        :min="0"
+                        :max="scope.row.remaining_qty"
+                        :controls="false"
+                        size="small"
+                        style="width:80px"
+                     />
+                     <span v-else>-</span>
+                  </template>
+               </el-table-column>
+            </el-table>
+
+            <!-- 发货信息 -->
+            <el-divider content-position="left">发货信息</el-divider>
+            <el-form :inline="true" size="small">
+               <el-form-item label="供料来源">
+                  <el-select v-model="supplySourceType" style="width:160px">
+                     <el-option label="物料库" value="material_stock" />
+                     <el-option label="半成品库" value="semi_finished_stock" />
+                     <el-option label="采购直发" value="purchase_direct" />
+                  </el-select>
+               </el-form-item>
+               <el-form-item label="物流公司">
+                  <el-input v-model="supplyLogistics" placeholder="可选" style="width:140px" />
+               </el-form-item>
+               <el-form-item label="运单号">
+                  <el-input v-model="supplyTrackingNo" placeholder="可选" style="width:160px" />
+               </el-form-item>
+               <el-form-item label="备注">
+                  <el-input v-model="supplyRemark" placeholder="可选" style="width:180px" />
+               </el-form-item>
+            </el-form>
+
+            <!-- 已发货记录 -->
+            <div v-if="supplyData.shipments && supplyData.shipments.length">
+               <h4 style="margin:12px 0 8px">发货记录</h4>
+               <el-table :data="supplyData.shipments" border size="small" max-height="200">
+                  <el-table-column label="发货单号" prop="shipment_no" width="160" />
+                  <el-table-column label="来源" width="100" align="center">
+                     <template #default="scope">
+                        <el-tag v-if="scope.row.source_type === 'material_stock'" type="primary" size="small">物料库</el-tag>
+                        <el-tag v-else-if="scope.row.source_type === 'semi_finished_stock'" type="warning" size="small">半成品库</el-tag>
+                        <el-tag v-else-if="scope.row.source_type === 'purchase_direct'" size="small">采购直发</el-tag>
+                     </template>
+                  </el-table-column>
+                  <el-table-column label="物流" width="200">
+                     <template #default="scope">{{ scope.row.logistics_company }} {{ scope.row.tracking_no }}</template>
+                  </el-table-column>
+                  <el-table-column label="明细">
+                     <template #default="scope">
+                        <span v-for="(ln, idx) in scope.row.lines" :key="idx">
+                           {{ ln.part_no }}×{{ ln.qty }}
+                           <el-tag v-if="ln.receipt_status === 'received'" type="success" size="small" style="margin-left:2px">已收</el-tag>
+                           <el-tag v-else-if="ln.receipt_status === 'partial'" type="warning" size="small" style="margin-left:2px">部分收</el-tag>
+                           <span v-if="idx < scope.row.lines.length - 1">；</span>
+                        </span>
+                     </template>
+                  </el-table-column>
+                  <el-table-column label="发货时间" width="140">
+                     <template #default="scope">{{ (scope.row.shipped_at || '').substring(0, 16) }}</template>
+                  </el-table-column>
+               </el-table>
+            </div>
+         </div>
+
+         <template #footer>
+            <el-button @click="supplyOpen = false">关闭</el-button>
+            <el-button type="primary" :loading="supplySubmitting" :disabled="!hasShipLines" @click="submitSupply">确认发货</el-button>
+         </template>
+      </el-dialog>
    </div>
 </template>
 
 <script setup name="Order">
-import { ref, getCurrentInstance, onMounted } from 'vue'
+import { ref, computed, getCurrentInstance, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { listOrder } from '@/api/entrust/order'
+import { getSupplyInfo, createSupplyShipment } from '@/api/entrust/materialSupply'
 import { displayOrderStatus } from '@/utils/entrustOrder'
 
 const { proxy } = getCurrentInstance()
@@ -325,6 +454,83 @@ function exportFromPreview() {
 function exportOrderPdf(row) {
    previewRow.value = row
    exportFromPreview()
+}
+
+// ---- 供料处理 ----
+const supplyOpen = ref(false)
+const supplyLoading = ref(false)
+const supplySubmitting = ref(false)
+const supplyData = ref({})
+const supplySourceType = ref('material_stock')
+const supplyLogistics = ref('')
+const supplyTrackingNo = ref('')
+const supplyRemark = ref('')
+
+const hasShipLines = computed(() => {
+   const parts = supplyData.value.parts || []
+   return parts.some(p => p._ship_qty > 0)
+})
+
+function canShowSupplyBtn(row) {
+   if (row.status !== 'open') return false
+   return ['accepted', 'material_receiving', 'producing'].includes(row.stage)
+}
+
+async function openSupplyDialog(row) {
+   supplyOpen.value = true
+   supplyLoading.value = true
+   supplySourceType.value = 'material_stock'
+   supplyLogistics.value = ''
+   supplyTrackingNo.value = ''
+   supplyRemark.value = ''
+   try {
+      const res = await getSupplyInfo(row.id)
+      supplyData.value = res.data || {}
+      // 初始化发货数量
+      const parts = supplyData.value.parts || []
+      parts.forEach(p => { p._ship_qty = 0 })
+      // 自动设置默认来源
+      if (parts.length && parts[0].default_source_type) {
+         supplySourceType.value = parts[0].default_source_type
+      }
+   } catch (e) {
+      proxy.$modal.msgError('加载供料数据失败')
+   } finally {
+      supplyLoading.value = false
+   }
+}
+
+async function submitSupply() {
+   const parts = supplyData.value.parts || []
+   const lines = parts.filter(p => p._ship_qty > 0).map(p => ({
+      order_part_id: p.id,
+      qty: p._ship_qty,
+   }))
+   if (!lines.length) {
+      proxy.$modal.msgWarning('请填写发货数量')
+      return
+   }
+   supplySubmitting.value = true
+   try {
+      await createSupplyShipment(supplyData.value.order.id, {
+         lines,
+         source_type: supplySourceType.value,
+         logistics_company: supplyLogistics.value || undefined,
+         tracking_no: supplyTrackingNo.value || undefined,
+         remark: supplyRemark.value || undefined,
+      })
+      proxy.$modal.msgSuccess('发货成功')
+      // 刷新数据
+      const res = await getSupplyInfo(supplyData.value.order.id)
+      supplyData.value = res.data || {}
+      const newParts = supplyData.value.parts || []
+      newParts.forEach(p => { p._ship_qty = 0 })
+      getList()
+   } catch (e) {
+      // error handled by interceptor
+   } finally {
+      supplySubmitting.value = false
+   }
 }
 
 onMounted(() => getList().then(() => applyRouteQuery()))
