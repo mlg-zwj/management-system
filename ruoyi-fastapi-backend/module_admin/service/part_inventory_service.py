@@ -489,6 +489,8 @@ class PartInventoryService:
             raise ServiceException(message='callbackRef不能为空')
         if request.source_system != 'mold-scheduling':
             raise ServiceException(message='sourceSystem必须是mold-scheduling')
+        if request.source_inventory_id is None:
+            raise ServiceException(message='sourceInventoryId不能为空')
 
         existing = await PartInventoryDao.get_part_inventory_by_callback_ref(db, request.callback_ref, 'outsource_start')
         if existing:

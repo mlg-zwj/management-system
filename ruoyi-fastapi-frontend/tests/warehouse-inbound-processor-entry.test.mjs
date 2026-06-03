@@ -28,3 +28,28 @@ assert.match(
   /processorInboundTarget:\s*submittingAsProcessorInbound\s*\?\s*form\.value\.processorInboundTarget\s*:\s*undefined/,
   "non-processor inbound submissions should not carry processor inbound target",
 );
+assert.match(
+  source,
+  /delivery\?\.outsourceScope === "operation"[\s\S]*processorInboundTarget = "semi_finished"/,
+  "operation outsource batches should switch processor inbound target to semi-finished",
+);
+assert.match(
+  source,
+  /return isLastOperation === 1 \? "finished" : "semi_finished"/,
+  "operation outsource target should depend on the last-operation flag",
+);
+assert.match(
+  source,
+  /resolveProcessorTargetFromDetails\(mappedDetails\)/,
+  "processor inbound target should be inferred from detail-level outsource context",
+);
+assert.match(
+  source,
+  /isLastOperation:\s*normalizeLastOperationFlag\(source\.isLastOperation \?\? source\.is_last_operation/,
+  "processor inbound details should keep the last-operation flag",
+);
+assert.match(source, /operationId:\s*source\.operationId \?\? source\.operation_id/, "processor inbound details should keep operation id");
+assert.match(source, /operationName:\s*source\.operationName \?\? source\.operation_name/, "processor inbound details should keep operation name");
+assert.match(source, /isLastOperation:\s*normalizeLastOperationFlag\(item\.isLastOperation\)/, "processor inbound submit payload should include last-operation flag");
+assert.match(source, /operationId:\s*item\.operationId/, "processor inbound submit payload should include operation id");
+assert.match(source, /operationName:\s*item\.operationName/, "processor inbound submit payload should include operation name");
