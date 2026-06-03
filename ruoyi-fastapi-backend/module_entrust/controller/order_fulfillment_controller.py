@@ -183,7 +183,7 @@ async def list_product_shipments(
 
 @order_fulfillment_controller.post(
     '/product-shipment/{shipment_id}/confirm-receipt',
-    summary='我方确认成品收货',
+    summary='我方确认成品到货（兼容旧接口，仅做到货确认）',
 )
 async def confirm_product_receipt(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
@@ -198,7 +198,7 @@ async def confirm_product_receipt(
         )
     except ValueError as e:
         return ResponseUtil.failure(msg=str(e))
-    return ResponseUtil.success(msg='成品收货已确认')
+    return ResponseUtil.success(msg='到货确认已提交')
 
 
 @order_fulfillment_controller.put('/order/{order_id}/stage', summary='管理员强制改阶段')

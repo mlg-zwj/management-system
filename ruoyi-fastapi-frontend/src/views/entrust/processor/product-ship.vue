@@ -13,6 +13,11 @@
 
     <el-table v-loading="loading" :data="shipments" border>
       <el-table-column label="发货单号" prop="shipment_no" width="180" />
+      <el-table-column label="委外类型" width="100" align="center">
+        <template #default="scope">
+          {{ scope.row.outsource_type === 'operation' ? '工序委外' : '零件委外' }}
+        </template>
+      </el-table-column>
       <el-table-column label="物流" prop="logistics_company" width="120" show-overflow-tooltip />
       <el-table-column label="状态" width="100" align="center">
         <template #default="scope">
