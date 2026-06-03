@@ -32,9 +32,10 @@
         </template>
       </el-table-column>
       <el-table-column label="备注" align="center" prop="supplierConfirmRemark" min-width="160" show-overflow-tooltip />
-      <el-table-column label="操作" align="center" width="260" fixed="right">
+      <el-table-column label="操作" align="center" width="310" fixed="right">
         <template #default="scope">
           <el-button link type="primary" @click="openDetail(scope.row)">详情/进度</el-button>
+          <el-button link type="primary" @click="openOrderConversation(scope.row)">会话</el-button>
           <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
           <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
         </template>
@@ -111,6 +112,13 @@
         <el-button @click="progressOpen = false">取消</el-button>
       </template>
     </el-dialog>
+    <ProcurementConversationDialog
+      v-model="conversationOpen"
+      mode="supplier"
+      title="采购订单会话"
+      :resolve-payload="conversationResolvePayload"
+      :list-params="conversationListParams"
+    />
   </div>
 </template>
 
@@ -118,6 +126,7 @@
 import { getCurrentInstance, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
+import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 import {
   acceptSupplierPurchaseOrder,
   getSupplierPurchaseOrder,
@@ -138,6 +147,9 @@ const progressOpen = ref(false);
 const detailForm = ref({});
 const progressForm = ref({});
 const currentDetailId = ref(undefined);
+const conversationOpen = ref(false);
+const conversationResolvePayload = ref(null);
+const conversationListParams = ref({});
 const queryParams = ref({ pageNum: 1, pageSize: 10, orderNo: undefined, supplierConfirmStatus: undefined });
 
 function normalizeDetail(source = {}) {
@@ -172,6 +184,20 @@ async function openDetail(row) {
   detailForm.value = response.data || {};
   detailList.value = (detailForm.value.detailList || detailForm.value.detail_list || []).map(item => normalizeDetail(item));
   detailOpen.value = true;
+}
+
+function openOrderConversation(row = {}) {
+  const orderId = row.id ?? row.orderId ?? row.order_id;
+  if (!orderId) {
+    ElMessage.warning("缺少采购订单信息");
+    return;
+  }
+  conversationResolvePayload.value = {
+    bizStage: "order",
+    orderId,
+  };
+  conversationListParams.value = { orderId };
+  conversationOpen.value = true;
 }
 
 async function handleAccept(row) {
