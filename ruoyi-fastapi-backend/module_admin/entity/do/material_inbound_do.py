@@ -19,6 +19,7 @@ class MaterialInbound(Base):
     partner_id = Column(BigInteger, nullable=True, comment='供应商ID')
     partner_name = Column(String(200), nullable=True, comment='供应商名称')
     inbound_type = Column(SmallInteger, nullable=True, default=1, comment='入库类型：1-采购入库，2-退货入库，3-其他入库')
+    processor_inbound_target = Column(String(30), nullable=True, comment='加工商入库目标：finished-成品，semi_finished-半成品')
     total_quantity = Column(Numeric(10, 3), nullable=True, default=0, comment='入库总数量')
     total_amount = Column(Numeric(12, 2), nullable=True, default=0, comment='入库总金额')
     status = Column(SmallInteger, nullable=True, default=0, comment='状态：0-待入库，1-已入库，2-已取消')

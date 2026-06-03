@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
 from common.aspect.db_seesion import DBSessionDependency
+from common.aspect.collaboration_auth import CollaborationAuthDependency, CollaborationCurrentUserDependency
 from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
@@ -45,7 +46,7 @@ part_inventory_collaboration_controller = APIRouterPro(
     prefix='/warehouse/partInventory',
     order_num=24,
     tags=['Warehouse Management - Part Inventory Collaboration'],
-    dependencies=[PreAuthDependency()],
+    dependencies=[CollaborationAuthDependency()],
 )
 
 
@@ -164,7 +165,7 @@ async def outsource_start_transfer(
     request: Request,
     data: OutsourceStartModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.outsource_start_services(
         query_db,
@@ -183,7 +184,7 @@ async def outsource_outbound_task(
     request: Request,
     data: OutsourceOutboundTaskModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.outsource_outbound_task_services(
         query_db,
@@ -202,7 +203,7 @@ async def outsource_complete_inbound(
     request: Request,
     data: OutsourceCompleteInboundModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.outsource_complete_inbound_services(
         query_db,
@@ -221,7 +222,7 @@ async def semi_finished_start_production(
     request: Request,
     data: SemiFinishedStartProductionModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.semi_finished_start_production_services(
         query_db,
@@ -268,7 +269,7 @@ async def create_semi_finished_outbound(
     request: Request,
     data: PartInventoryOutboundModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.create_outbound_services(
         query_db,
@@ -287,7 +288,7 @@ async def confirm_semi_finished_outbound(
     request: Request,
     outbound_id: Annotated[int, Path(description='Outbound order ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.confirm_outbound_services(
         query_db,
@@ -306,7 +307,7 @@ async def retry_semi_finished_outbound_callback(
     request: Request,
     outbound_id: Annotated[int, Path(description='Outbound order ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.retry_outbound_callback_services(
         query_db,
@@ -325,7 +326,7 @@ async def retry_flow_callback(
     request: Request,
     flow_id: Annotated[int, Path(description='Part inventory flow ID')],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
-    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.retry_flow_callback_services(
         query_db,
