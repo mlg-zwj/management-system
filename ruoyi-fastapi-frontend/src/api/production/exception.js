@@ -61,6 +61,14 @@ export function getPartState(query) {
   })
 }
 
+export function getExceptionSourceLines(query) {
+  return request({
+    url: '/production/exception/source-lines',
+    method: 'get',
+    params: query
+  })
+}
+
 export function listExceptionTrace(query) {
   return request({
     url: '/production/exception/trace/list',

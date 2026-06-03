@@ -6,10 +6,12 @@ from module_admin.entity.do.production_exception_trace_do import ProductionExcep
 
 class ProductionExceptionTraceDao:
     _schema_ready = False
+    _schema_ready_version = 0
+    _required_schema_version = 2
 
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
-        if cls._schema_ready:
+        if cls._schema_ready and cls._schema_ready_version >= cls._required_schema_version:
             return
         await db.execute(
             text(
@@ -26,6 +28,13 @@ class ProductionExceptionTraceDao:
                 part_no VARCHAR(100),
                 related_doc_type VARCHAR(50),
                 related_doc_no VARCHAR(100),
+                related_doc_id BIGINT,
+                related_doc_line_id BIGINT,
+                affected_qty NUMERIC(12, 3),
+                unit VARCHAR(20),
+                batch_no VARCHAR(100),
+                object_type VARCHAR(50),
+                object_no VARCHAR(100),
                 before_status VARCHAR(50),
                 after_status VARCHAR(50),
                 before_sub_status VARCHAR(50),
@@ -37,6 +46,20 @@ class ProductionExceptionTraceDao:
                 evidence TEXT,
                 created_at TIMESTAMP
             )
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+            ALTER TABLE production_exception_trace
+                ADD COLUMN IF NOT EXISTS related_doc_id BIGINT,
+                ADD COLUMN IF NOT EXISTS related_doc_line_id BIGINT,
+                ADD COLUMN IF NOT EXISTS affected_qty NUMERIC(12, 3),
+                ADD COLUMN IF NOT EXISTS unit VARCHAR(20),
+                ADD COLUMN IF NOT EXISTS batch_no VARCHAR(100),
+                ADD COLUMN IF NOT EXISTS object_type VARCHAR(50),
+                ADD COLUMN IF NOT EXISTS object_no VARCHAR(100)
                 """
             )
         )
@@ -56,7 +79,24 @@ class ProductionExceptionTraceDao:
                 """
             )
         )
+        await db.execute(
+            text(
+                """
+            CREATE INDEX IF NOT EXISTS idx_pet_mold_part
+            ON production_exception_trace (mold_no, part_no)
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+            CREATE INDEX IF NOT EXISTS idx_pet_source_line
+            ON production_exception_trace (related_doc_type, related_doc_id, related_doc_line_id)
+                """
+            )
+        )
         cls._schema_ready = True
+        cls._schema_ready_version = cls._required_schema_version
 
     @classmethod
     async def add_trace_dao(cls, db: AsyncSession, trace: ProductionExceptionTrace) -> ProductionExceptionTrace:

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, Integer, String, Text
+from sqlalchemy import BigInteger, Column, DateTime, Integer, Numeric, String, Text
 
 from config.database import Base
 
@@ -22,6 +22,13 @@ class ProductionExceptionTrace(Base):
     part_no = Column(String(100), nullable=True, comment='part no')
     related_doc_type = Column(String(50), nullable=True, comment='related document type')
     related_doc_no = Column(String(100), nullable=True, comment='related document no')
+    related_doc_id = Column(BigInteger, nullable=True, comment='related document id')
+    related_doc_line_id = Column(BigInteger, nullable=True, comment='related document line id')
+    affected_qty = Column(Numeric(12, 3), nullable=True, comment='affected quantity')
+    unit = Column(String(20), nullable=True, comment='unit')
+    batch_no = Column(String(100), nullable=True, comment='batch no')
+    object_type = Column(String(50), nullable=True, comment='object type')
+    object_no = Column(String(100), nullable=True, comment='object no')
     before_status = Column(String(50), nullable=True, comment='before status')
     after_status = Column(String(50), nullable=True, comment='after status')
     before_sub_status = Column(String(50), nullable=True, comment='before sub status')

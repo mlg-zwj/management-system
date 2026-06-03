@@ -18,6 +18,7 @@ from module_admin.entity.vo.production_exception_vo import (
     ProductionExceptionListQueryModel,
     ProductionExceptionModel,
     ProductionExceptionSaveModel,
+    ProductionExceptionSourceLineQueryModel,
     ProductionExceptionTraceQueryModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
@@ -110,6 +111,22 @@ async def get_part_state(
 ) -> Response:
     data = await ProductionExceptionService.get_part_state_services(query_db, query)
     logger.info('查询零件状态成功')
+    return ResponseUtil.success(data=data)
+
+
+@production_exception_controller.get(
+    '/source-lines',
+    summary='查询异常源单明细接口',
+    description='根据源单号、模具号、零件号查询可绑定的业务明细行',
+    dependencies=[UserInterfaceAuthDependency('production:exception:list')],
+)
+async def get_exception_source_lines(
+    request: Request,
+    query: Annotated[ProductionExceptionSourceLineQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    data = await ProductionExceptionService.get_source_lines_services(query_db, query)
+    logger.info('查询异常源单明细成功')
     return ResponseUtil.success(data=data)
 
 
