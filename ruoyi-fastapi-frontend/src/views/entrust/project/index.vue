@@ -226,6 +226,14 @@
                      <el-tag v-for="p in matchResult.required_processes" :key="p.id" size="small" class="mr4">{{ p.name }}</el-tag>
                   </div>
 
+                  <el-alert
+                     v-if="matchResult.required_processes && matchResult.required_processes.length"
+                     type="info"
+                     :closable="false"
+                     class="mb8"
+                     :title="matchSummaryText"
+                  />
+
                   <!-- A组 -->
                   <div v-if="matchResult.groups && matchResult.groups.A && matchResult.groups.A.length">
                      <h4 v-if="matchResult.outsource_type === 'operation'" style="color:#67C23A">匹配的加工商（单工序优先）</h4>
@@ -630,12 +638,9 @@ function handleSubmit(row) {
    const actionText = row.status === 'pending_decision' ? '决策' : '确认';
    proxy.$modal.confirm(`${actionText}项目"${row.name}"？${actionText}后将自动拆图、核算价格、匹配加工商。`).then(() => {
       return submitProject(row.id);
-   }).then(res => {
-      proxy.$modal.msgSuccess("项目已确认，候选加工方已生成");
+   }).then(() => {
+      proxy.$modal.msgSuccess("项目已确认，拆图与匹配进行中");
       getList();
-      row.status = 'confirmed';
-      openDetail(row);
-      activeTab.value = 'match';
    }).catch(() => {});
 }
 
@@ -800,6 +805,19 @@ function submitPart() {
 
 // 匹配结果
 const matchResult = ref({ outsource_type: 'part', required_processes: [], groups: { A: [], B: [], C: [] } });
+
+const matchSummaryText = computed(() => {
+   const matched = matchResult.value.matched_count
+      ?? ((matchResult.value.groups?.A?.length || 0)
+         + (matchResult.value.groups?.B?.length || 0)
+         + (matchResult.value.groups?.C?.length || 0));
+   const total = matchResult.value.total_active_suppliers;
+   const processNames = (matchResult.value.required_processes || []).map(p => p.name).join('、') || '所需工艺';
+   if (total != null) {
+      return `共 ${matched} 家加工商具备「${processNames}」能力（启用加工方 ${total} 家，按分类/能力表匹配）`;
+   }
+   return `共 ${matched} 家加工商具备「${processNames}」能力`;
+});
 
 const noPriceSuppliers = computed(() => {
    const all = [];

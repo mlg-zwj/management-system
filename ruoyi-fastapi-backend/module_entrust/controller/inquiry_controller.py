@@ -22,6 +22,7 @@ from module_entrust.entity.vo.entrust_vo import (
 from module_entrust.entity.do.entrust_do import EntrustInvitation, EntrustOutsourceRequest, EntrustSupplier, EntrustProject
 from module_entrust.service.inquiry_service import InquiryService
 from module_entrust.service.supplier_service import SupplierService
+from module_entrust.service.process_service import ProcessService
 from module_entrust.service.contract_service import ContractService
 from utils.response_util import ResponseUtil
 from sqlalchemy import select
@@ -76,11 +77,15 @@ async def get_my_invitations(
             proj = (await query_db.execute(select(EntrustProject).where(EntrustProject.id == project_id))).scalar_one_or_none()
             outsource_type = proj.outsource_type if proj else None
 
+            scope_json = await ProcessService.enrich_scope_json(
+                query_db, req.scope_json, req.project_id,
+            )
+
             result.append({
                 'invitation_id': inv.id,
                 'inquiry_id': req.id,
                 'title': req.title,
-                'scope_json': req.scope_json,
+                'scope_json': scope_json,
                 'deadline': req.deadline.isoformat() if req.deadline else None,
                 'inquiry_status': req.status,
                 'invitation_status': inv.status,
@@ -153,6 +158,11 @@ async def get_inquiry_detail(
         return ResponseUtil.failure(msg='询价单不存在')
 
     data = result.model_dump()
+
+    # 补全 scope_json 中的所需工艺
+    data['scope_json'] = await ProcessService.enrich_scope_json(
+        query_db, data.get('scope_json'), result.project_id,
+    )
 
     # 查询项目图纸拆图状态
     project_id = result.project_id

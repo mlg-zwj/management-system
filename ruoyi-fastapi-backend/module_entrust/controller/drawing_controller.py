@@ -37,6 +37,7 @@ async def list_drawings(
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
     mold_code: Optional[str] = Query(default=None, description='模具编号'),
     part_code: Optional[str] = Query(default=None, description='零件编号'),
+    project_no: Optional[str] = Query(default=None, description='项目编号'),
     page_num: int = Query(default=1, description='页码'),
     page_size: int = Query(default=20, description='每页条数'),
     for_processor: bool = Query(default=False, description='加工方视角：默认仅相关询价模具'),
@@ -45,13 +46,17 @@ async def list_drawings(
     if for_processor:
         rows, total = await drawing_service.list_drawings_for_processor(
             query_db, user_id=uid,
-            mold_code=mold_code, part_code=part_code,
+            mold_code=mold_code, part_code=part_code, project_no=project_no,
             page=page_num, page_size=page_size,
         )
     else:
         rows, total = await drawing_service.list_drawings(
-            query_db, mold_code=mold_code, part_code=part_code,
-            page=page_num, page_size=page_size,
+            query_db,
+            mold_code=mold_code,
+            part_code=part_code,
+            project_no=project_no,
+            page=page_num,
+            page_size=page_size,
         )
     data = []
     for r in rows:
@@ -73,6 +78,47 @@ async def list_drawings(
         }
         data.append(item)
     return ResponseUtil.success(data=data, dict_content={'total': total, 'page_num': page_num, 'page_size': page_size})
+
+
+@drawing_controller.get(
+    '/mold-codes',
+    summary='图纸库模具编号列表',
+    response_model=DataResponseModel,
+)
+async def get_drawing_mold_codes(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    project_no: Optional[str] = Query(default=None, description='项目编号，可选'),
+):
+    mold_codes = await drawing_service.list_mold_codes(query_db, project_no=project_no)
+    return ResponseUtil.success(data=mold_codes)
+
+
+@drawing_controller.get(
+    '/project-options',
+    summary='图纸查看-委外项目下拉',
+    response_model=DataResponseModel,
+)
+async def get_drawing_project_options(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+):
+    options = await drawing_service.list_project_options(query_db)
+    return ResponseUtil.success(data=options)
+
+
+@drawing_controller.get(
+    '/part-codes',
+    summary='图纸库零件编号列表',
+    response_model=DataResponseModel,
+)
+async def get_drawing_part_codes(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    mold_code: Optional[str] = Query(default=None, description='模具编号，可选'),
+    project_no: Optional[str] = Query(default=None, description='项目编号，可选'),
+):
+    part_codes = await drawing_service.list_part_codes(
+        query_db, mold_code=mold_code, project_no=project_no,
+    )
+    return ResponseUtil.success(data=part_codes)
 
 
 @drawing_controller.post(
@@ -132,7 +178,11 @@ async def preview_drawing_file(
     if not drawing or drawing.status != 'available':
         raise HTTPException(status_code=404, detail='图纸不存在或不可用')
 
-    dxf_path, err = drawing_service.resolve_preview_dxf_path(drawing)
+    abs_path, file_err = await drawing_service.ensure_drawing_file(query_db, drawing)
+    if file_err or not abs_path:
+        raise HTTPException(status_code=400, detail=file_err or '图纸文件不存在')
+
+    dxf_path, err = drawing_service.resolve_preview_dxf_path(drawing, abs_path)
     if err or not dxf_path:
         raise HTTPException(status_code=400, detail=err or '无法生成预览文件')
 
@@ -192,9 +242,9 @@ async def download_drawing(
     if not drawing or drawing.status != 'available':
         return ResponseUtil.failure(msg='图纸不存在或不可用')
 
-    abs_path = drawing_service._drawing_abs_path(drawing)
-    if not os.path.exists(abs_path):
-        return ResponseUtil.failure(msg='图纸文件不存在')
+    abs_path, file_err = await drawing_service.ensure_drawing_file(query_db, drawing)
+    if file_err or not abs_path:
+        return ResponseUtil.failure(msg=file_err or '图纸文件不存在')
 
     return FileResponse(
         path=abs_path,

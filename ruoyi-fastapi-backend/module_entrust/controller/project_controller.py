@@ -1,8 +1,6 @@
 """
 委外加工 — 项目管理 Controller
 """
-import asyncio
-import threading
 from datetime import datetime
 from typing import Annotated
 
@@ -15,7 +13,11 @@ from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, PageResponseModel, ResponseBaseModel
-from module_entrust.entity.do.entrust_do import EntrustProcessMethod, EntrustProcessCode, EntrustMold, EntrustPart, EntrustProject, EntrustOutsourceRequest, EntrustInvitation, EntrustOutsourceOrder
+from module_entrust.entity.do.entrust_do import (
+    EntrustProcessMethod, EntrustProcessCode, EntrustMold, EntrustPart, EntrustProject,
+    EntrustOutsourceRequest, EntrustInvitation, EntrustOutsourceOrder, EntrustUploadBatch,
+)
+from module_entrust.service.upload_service import UploadService
 from module_entrust.entity.vo.entrust_vo import (
     ProjectCreate, ProjectUpdate, ProjectQuery, ProjectResponse,
     MoldCreate, MoldResponse, PartCreate, PartUpdate, PartResponse,
@@ -131,21 +133,34 @@ async def submit_project(
     if project.status not in ('drafted', 'pending_decision'):
         return ResponseUtil.failure(msg='当前状态不允许操作')
 
-    # 直接确认项目（无需审批）
+    batch = (await query_db.execute(
+        select(EntrustUploadBatch).where(EntrustUploadBatch.project_id == project_id)
+    )).scalar_one_or_none()
+
     project.status = 'confirmed'
     project.confirmed_at = datetime.now()
+    project.drawing_status = 'splitting'
     await query_db.flush()
+
+    if batch:
+        await UploadService.background_ensure_drawings(batch.id, project_id)
+        try:
+            await UploadService.refresh_batch_prices(query_db, batch.id)
+        except Exception as e:
+            _bg_logger.error(f'[决策] 项目 {project_id} 核算价格异常: {e}', exc_info=True)
+    else:
+        await UploadService.background_ensure_project_drawings(project_id)
+
     await query_db.commit()
 
-    # 匹配 + 拆图在独立线程中执行，不阻塞主事件循环
-    t = threading.Thread(target=_run_background_in_thread, args=(project_id,), daemon=True)
-    t.start()
-    _bg_logger.info(f'[决策] 项目 {project_id} 已确认，后台线程已启动 (thread={t.name})')
+    _run_background_in_thread(project_id)
+    _bg_logger.info(f'[决策] 项目 {project_id} 已确认，拆图与匹配后台进行中')
 
     return ResponseUtil.success(data={
         'project_id': project_id,
         'status': 'confirmed',
-    }, msg='项目已确认，供应商匹配后台进行中')
+        'drawing_status': 'splitting',
+    }, msg='项目已确认，拆图、核算价格与匹配加工商后台进行中')
 
 
 @project_controller.post(

@@ -116,6 +116,11 @@ class InquiryService:
         # ---- 发送前自动查找/拆图，将 drawing_id 写入 scope_json ----
         await InquiryService._ensure_drawings(db, inquiry)
 
+        from module_entrust.service.process_service import ProcessService
+        inquiry.scope_json = await ProcessService.enrich_scope_json(
+            db, inquiry.scope_json, inquiry.project_id,
+        )
+
         # 查询该供应商在该项目中已有的待回复邀请
         project_id = inquiry.project_id
         existing_stmt = (
