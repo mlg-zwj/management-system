@@ -11,9 +11,11 @@ from module_admin.dao.material_inbound_dao import MaterialInboundDao
 from module_admin.dao.material_inbound_detail_dao import MaterialInboundDetailDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.part_inventory_dao import PartInventoryDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.warehouse_dao import WarehouseDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
 from module_admin.entity.do.material_batch_do import MaterialBatch
 from module_admin.entity.do.material_inbound_do import MaterialInbound
@@ -27,8 +29,10 @@ from module_admin.entity.vo.material_inbound_vo import (
     DeleteMaterialInboundModel,
 )
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
+from module_admin.entity.vo.part_inventory_vo import PartInventoryModel
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.material_service import MaterialService
+from module_admin.service.part_inventory_service import PartInventoryService
 from module_admin.service.schedule_trigger_event_service import ScheduleTriggerEventService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
@@ -44,6 +48,7 @@ class MaterialInboundService:
     ASSIGNMENT_STATUS_FULL = 'fully_allocated'
     ASSIGNMENT_STATUS_AUTO = 'auto_assigned'
     ASSIGNMENT_STATUS_MIXED = 'mixed_assignment'
+    PROCESSOR_INBOUND_TARGETS = {'finished', 'semi_finished'}
 
     ASSIGNMENT_STATUS_LABELS = {
         ASSIGNMENT_STATUS_PENDING: '未分配',
@@ -64,6 +69,15 @@ class MaterialInboundService:
     @classmethod
     def _normalize_warehouse(cls, value: str | None) -> str:
         return str(value or '').strip() or cls.DEFAULT_WAREHOUSE
+
+    @classmethod
+    def _normalize_processor_inbound_target(cls, value: str | None) -> str | None:
+        normalized = str(value or '').strip()
+        if not normalized:
+            return None
+        if normalized not in cls.PROCESSOR_INBOUND_TARGETS:
+            raise ValueError('加工商入库目标只能是成品或半成品')
+        return normalized
 
     @classmethod
     def _format_identity_segment(cls, value) -> str:
@@ -336,6 +350,118 @@ class MaterialInboundService:
                 total_amount += detail.total_price
         material_inbound.total_quantity = total_quantity
         material_inbound.total_amount = total_amount
+
+    @classmethod
+    async def _resolve_processor_inbound_target(
+        cls, db: AsyncSession, material_inbound: MaterialInboundModel
+    ) -> str | None:
+        if int(material_inbound.inbound_type or 0) != 3:
+            return None
+        target = cls._normalize_processor_inbound_target(material_inbound.processor_inbound_target)
+        if target:
+            return target
+        warehouse_name = str(material_inbound.warehouse or '').strip()
+        if not warehouse_name:
+            return None
+        warehouse = await WarehouseDao.get_by_name(db, warehouse_name)
+        default_inventory_type = str(getattr(warehouse, 'default_inventory_type', '') or '').strip() if warehouse else ''
+        return default_inventory_type if default_inventory_type in cls.PROCESSOR_INBOUND_TARGETS else None
+
+    @classmethod
+    async def _resolve_processor_part_warehouse(cls, db: AsyncSession, inventory_type: str, warehouse_name: str | None):
+        warehouse = await WarehouseDao.get_by_name(db, str(warehouse_name or '').strip()) if warehouse_name else None
+        if warehouse is not None:
+            default_inventory_type = str(getattr(warehouse, 'default_inventory_type', '') or '').strip()
+            if default_inventory_type and default_inventory_type != inventory_type:
+                raise ValueError('加工商入库仓库与入库类型不一致')
+        return await PartInventoryService._resolve_part_warehouse(
+            db,
+            inventory_type,
+            int(warehouse.id) if warehouse is not None else None,
+        )
+
+    @classmethod
+    async def _sync_processor_finished_part_inventory(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInboundModel,
+        user_id: int | None = None,
+    ) -> None:
+        warehouse = await cls._resolve_processor_part_warehouse(db, 'finished', material_inbound.warehouse)
+        for detail in material_inbound.detail_list or []:
+            quantity = cls._to_decimal(detail.qualified_quantity)
+            if quantity <= 0:
+                quantity = cls._to_decimal(detail.inbound_quantity)
+            if quantity <= 0:
+                raise ValueError('成品入库数量必须大于0')
+
+            part_no = str(detail.board_part_code or detail.material_no or '').strip()
+            part_name = str(detail.part_name or detail.board_part_name or detail.material_name or '').strip()
+            if not part_no:
+                raise ValueError('成品入库明细缺少零件编号')
+            if not part_name:
+                raise ValueError('成品入库明细缺少零件名称')
+
+            part_inventory = PartInventoryModel(
+                inventory_no=await PartInventoryService.generate_inventory_no(db),
+                inventory_type='finished',
+                warehouse_id=int(warehouse.id),
+                warehouse_no=warehouse.warehouse_no,
+                warehouse_name=warehouse.warehouse_name,
+                mold_id=detail.mold_id,
+                mold_no=detail.mold_no,
+                part_id=detail.part_id,
+                part_no=part_no,
+                part_name=part_name,
+                quantity=float(quantity),
+                unit=detail.unit or '件',
+                completed_operation_text='全部工序完成',
+                delivery_no=detail.batch_no or material_inbound.order_no or material_inbound.inbound_no,
+                source_type='outsource',
+                source_no=material_inbound.inbound_no,
+                source_system='management-system',
+                source_order_id=material_inbound.id,
+                source_order_no=material_inbound.order_no or material_inbound.inbound_no,
+                callback_ref=f'material_inbound:{material_inbound.id}:{detail.id or detail.batch_no}',
+                batch_no=detail.batch_no,
+                status='qualified',
+                quality_status='qualified',
+                inventory_status='available',
+                remark=detail.remark or material_inbound.remark,
+                created_by=user_id,
+                created_at=datetime.now(),
+            )
+            PartInventoryService._normalize_part_inventory(part_inventory, is_create=True)
+            row = await PartInventoryDao.add_part_inventory_dao(db, part_inventory)
+            await PartInventoryService._add_flow(
+                db,
+                {
+                    'flow_type': 'inbound',
+                    'business_type': 'finished_inbound',
+                    'source_event_key': f'material_inbound_finished:{material_inbound.id}:{detail.id or detail.batch_no}',
+                    'inventory_type': 'finished',
+                    'inventory_id': row.id,
+                    'inventory_no': row.inventory_no,
+                    'target_inventory_type': 'finished',
+                    'target_inventory_id': row.id,
+                    'target_inventory_no': row.inventory_no,
+                    'target_warehouse_id': warehouse.id,
+                    'target_warehouse_no': warehouse.warehouse_no,
+                    'target_warehouse_name': warehouse.warehouse_name,
+                    'mold_id': detail.mold_id,
+                    'mold_no': detail.mold_no,
+                    'part_id': detail.part_id,
+                    'part_no': part_no,
+                    'part_name': part_name,
+                    'quantity': quantity,
+                    'after_quantity': quantity,
+                    'source_system': 'management-system',
+                    'source_order_id': material_inbound.id,
+                    'source_order_no': material_inbound.order_no or material_inbound.inbound_no,
+                    'callback_ref': part_inventory.callback_ref,
+                    'created_by': user_id,
+                },
+            )
 
     @staticmethod
     async def _fill_detail_snapshot(
@@ -1146,6 +1272,11 @@ class MaterialInboundService:
         if material_inbound.inbound_date is None:
             material_inbound.inbound_date = datetime.now()
         material_inbound.warehouse = cls._normalize_warehouse(material_inbound.warehouse)
+        material_inbound.processor_inbound_target = cls._normalize_processor_inbound_target(
+            material_inbound.processor_inbound_target
+        )
+        if int(material_inbound.inbound_type or 0) != 3:
+            material_inbound.processor_inbound_target = None
         await cls._fill_purchase_order_snapshot(db, material_inbound)
         await cls._validate_inbound_business_rules(db, material_inbound)
         await cls._fill_partner_snapshot(db, material_inbound)
@@ -1213,6 +1344,11 @@ class MaterialInboundService:
         if int(db_material_inbound.status or 0) != 0:
             raise ValueError('只有待入库状态的入库单才能修改')
         material_inbound.warehouse = cls._normalize_warehouse(material_inbound.warehouse)
+        material_inbound.processor_inbound_target = cls._normalize_processor_inbound_target(
+            material_inbound.processor_inbound_target
+        )
+        if int(material_inbound.inbound_type or 0) != 3:
+            material_inbound.processor_inbound_target = None
         await cls._fill_purchase_order_snapshot(db, material_inbound)
         await cls._validate_inbound_business_rules(db, material_inbound)
         await cls._fill_partner_snapshot(db, material_inbound)
@@ -1310,6 +1446,10 @@ class MaterialInboundService:
         inbound_model.detail_list = [
             MaterialInboundDetailModel.model_validate(detail, from_attributes=True) for detail in detail_list
         ]
+        processor_inbound_target = await cls._resolve_processor_inbound_target(db, inbound_model)
+        if processor_inbound_target == 'semi_finished':
+            raise ValueError('加工商半成品入库确认暂未实现，请先选择成品入库')
+        inbound_model.processor_inbound_target = processor_inbound_target
         await cls._validate_inbound_business_rules(db, inbound_model)
         await cls._validate_detail_quantities(db, inbound_model)
         for index, detail in enumerate(inbound_model.detail_list):
@@ -1345,6 +1485,8 @@ class MaterialInboundService:
             'warehouse': inbound_model.warehouse,
             'updated_at': datetime.now(),
         }
+        if processor_inbound_target:
+            update_dict['processor_inbound_target'] = processor_inbound_target
         if material_inbound.inspect_time is None:
             update_dict['inspect_time'] = datetime.now()
         if user_id is not None:
@@ -1360,44 +1502,47 @@ class MaterialInboundService:
         inbound_model.inspect_time = update_dict.get('inspect_time') or material_inbound.inspect_time
         inbound_model.inspector_id = update_dict.get('inspector_id') or material_inbound.inspector_id
         inbound_model.inspector_name = update_dict.get('inspector_name') or material_inbound.inspector_name
-        affected_material_ids = await cls._sync_material_batch_and_stock(db, inbound_model, detail_list)
-        await cls._create_auto_direct_assign_allocations(db, inbound_model, user_id)
-        await cls.sync_inbound_detail_assignment_states(
-            db,
-            [int(detail.id) for detail in inbound_model.detail_list if detail.id is not None],
-        )
-        affected_mold_ids = await BomService.sync_bom_shortage_by_material_ids(
-            db, affected_material_ids, updated_by=user_id
-        )
-        before_complete_map = await cls._get_mold_material_complete_map(db, affected_mold_ids)
-        await BomService.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids, updated_by=user_id)
-        await cls._create_material_complete_events(
-            db,
-            affected_mold_ids,
-            before_complete_map,
-            material_inbound,
-            user_id=user_id,
-        )
-        await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
-        supplier_delivery_ids = {
-            int(detail.supplier_delivery_id) for detail in inbound_model.detail_list if detail.supplier_delivery_id is not None
-        }
-        if supplier_delivery_ids:
-            from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
+        if processor_inbound_target == 'finished':
+            await cls._sync_processor_finished_part_inventory(db, inbound_model, user_id)
+        else:
+            affected_material_ids = await cls._sync_material_batch_and_stock(db, inbound_model, detail_list)
+            await cls._create_auto_direct_assign_allocations(db, inbound_model, user_id)
+            await cls.sync_inbound_detail_assignment_states(
+                db,
+                [int(detail.id) for detail in inbound_model.detail_list if detail.id is not None],
+            )
+            affected_mold_ids = await BomService.sync_bom_shortage_by_material_ids(
+                db, affected_material_ids, updated_by=user_id
+            )
+            before_complete_map = await cls._get_mold_material_complete_map(db, affected_mold_ids)
+            await BomService.sync_mold_material_complete_by_mold_ids(db, affected_mold_ids, updated_by=user_id)
+            await cls._create_material_complete_events(
+                db,
+                affected_mold_ids,
+                before_complete_map,
+                material_inbound,
+                user_id=user_id,
+            )
+            await cls._sync_purchase_order_tracking(db, synced_order_detail_ids)
+            supplier_delivery_ids = {
+                int(detail.supplier_delivery_id) for detail in inbound_model.detail_list if detail.supplier_delivery_id is not None
+            }
+            if supplier_delivery_ids:
+                from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
-            await PurchaseSupplierDeliveryService.sync_delivery_tracking(db, supplier_delivery_ids)
-        if getattr(material_inbound, 'order_id', None) is not None:
-            order_row = (
-                await db.execute(
-                    select(PurchaseOrder.request_id.label('request_id')).where(
-                        PurchaseOrder.id == int(material_inbound.order_id)
+                await PurchaseSupplierDeliveryService.sync_delivery_tracking(db, supplier_delivery_ids)
+            if getattr(material_inbound, 'order_id', None) is not None:
+                order_row = (
+                    await db.execute(
+                        select(PurchaseOrder.request_id.label('request_id')).where(
+                            PurchaseOrder.id == int(material_inbound.order_id)
+                        )
                     )
-                )
-            ).mappings().first()
-            request_id = order_row.get('request_id') if order_row else None
-            if request_id is not None:
-                await PurchaseRequestService.sync_status_by_detail_services(db, {int(request_id)})
-                await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
+                ).mappings().first()
+                request_id = order_row.get('request_id') if order_row else None
+                if request_id is not None:
+                    await PurchaseRequestService.sync_status_by_detail_services(db, {int(request_id)})
+                    await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
         operator_name = user_name or str(user_id or '系统')
         await MessageCenterService.create_business_trace(
             db,
