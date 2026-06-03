@@ -8,7 +8,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from module_entrust.entity.do.entrust_do import EntrustProcessCode, EntrustProcessMethod, EntrustProcessRoute
+from module_entrust.entity.do.entrust_do import EntrustProcessCode, EntrustProcessMethod, EntrustProcessRoute, EntrustPart
 
 # 路线分隔：M-WC-QC；兼容中文破折号
 _ROUTE_SPLIT = re.compile(r'[-－—]')
@@ -132,3 +132,78 @@ class ProcessService:
             if info and info['id'] not in ids:
                 ids.append(info['id'])
         return ids
+
+    @staticmethod
+    async def route_to_process_names(db: AsyncSession, route_str: str | None) -> list[str]:
+        """将核算工艺路线转为工序名称列表（支持 SS / M-WC-QC 及 开粗→精铣 两种格式）"""
+        if not route_str or not str(route_str).strip():
+            return []
+
+        raw = str(route_str).strip()
+        tokens: list[str] = []
+        if '→' in raw or '->' in raw:
+            tokens = [p.strip() for p in re.split(r'→|->', raw) if p.strip()]
+        else:
+            tokens = ProcessService.parse_route_codes(raw)
+            if len(tokens) == 1 and tokens[0] == raw and ('-' in raw or '－' in raw or '—' in raw):
+                tokens = [p.strip() for p in _ROUTE_SPLIT.split(raw) if p.strip()]
+
+        if not tokens:
+            return []
+
+        code_map = await ProcessService.get_code_map(db)
+        names: list[str] = []
+        for token in tokens:
+            info = code_map.get(token)
+            name = info['name'] if info else token
+            if name and name not in names:
+                names.append(name)
+        return names
+
+    @staticmethod
+    async def enrich_scope_json(
+        db: AsyncSession,
+        scope_json: list | None,
+        project_id: int | None = None,
+    ) -> list:
+        """补全 scope_json 中每行的 processes（兼容历史询价单）"""
+        if not scope_json or not isinstance(scope_json, list):
+            return []
+
+        pm_rows = (await db.execute(select(EntrustProcessMethod))).scalars().all()
+        pm_map = {r.id: r.name for r in pm_rows}
+
+        parts_map: dict[str, EntrustPart] = {}
+        if project_id:
+            parts = (await db.execute(
+                select(EntrustPart).where(EntrustPart.project_id == project_id)
+            )).scalars().all()
+            parts_map = {p.part_no: p for p in parts if p.part_no}
+
+        enriched: list[dict] = []
+        for raw in scope_json:
+            item = dict(raw) if isinstance(raw, dict) else {}
+            processes = item.get('processes') or []
+            if isinstance(processes, list) and processes:
+                enriched.append(item)
+                continue
+
+            part = parts_map.get(item.get('part_no') or '')
+
+            if part and part.processes_json and isinstance(part.processes_json, list) and part.processes_json:
+                item['processes'] = [str(p) for p in part.processes_json if p]
+            elif part and part.process_method_ids:
+                item['processes'] = [
+                    pm_map.get(int(pid), '')
+                    for pid in part.process_method_ids
+                    if pm_map.get(int(pid))
+                ]
+
+            if not item.get('processes'):
+                route = item.get('accounting_process') or (part.accounting_process if part else None)
+                if route:
+                    item['processes'] = await ProcessService.route_to_process_names(db, route)
+
+            item['processes'] = item.get('processes') or []
+            enriched.append(item)
+        return enriched
