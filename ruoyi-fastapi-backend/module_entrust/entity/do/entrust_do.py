@@ -317,6 +317,7 @@ class EntrustOutsourceOrder(Base):
     created_by = Column(BigInteger, comment='创建人')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
+    outsource_type = Column(String(20), default='part', comment='委外类型：part-零件委外 operation-工序委外')
 
 
 class EntrustOrderPart(Base):
@@ -352,6 +353,7 @@ class EntrustMaterialShipment(Base):
     remark = Column(Text)
     created_by = Column(BigInteger)
     created_at = Column(DateTime, default=datetime.now)
+    source_type = Column(String(32), nullable=False, default='material_stock', comment='供料来源：material_stock/semi_finished_stock/purchase_direct')
 
 
 class EntrustMaterialShipmentLine(Base):
@@ -520,6 +522,7 @@ class EntrustUploadBatch(Base):
     status = Column(String(32), nullable=False, default='draft')
     project_id = Column(Integer)
     inquiry_id = Column(Integer)
+    source_system = Column(String(32), comment='来源系统：mold-scheduling / excel_upload')
     remark = Column(Text)
     created_by = Column(BigInteger)
     created_at = Column(DateTime, default=datetime.now)
@@ -557,9 +560,18 @@ class EntrustUploadLine(Base):
     required_receive_date = Column(Date)
     drawing_id = Column(Integer)
     excel_json = Column(JSONB)
+    # 排产直推字段
+    callback_ref = Column(String(128), comment='排产侧关联键（幂等去重）')
+    is_first_operation = Column(Boolean, comment='是否第一道工序')
+    is_end_operation = Column(Boolean, comment='是否最后一道工序')
+    outbound_source_type = Column(String(32), comment='material/semi_finished')
+    completed_operations = Column(JSONB, comment='已完成工序')
+    pending_operations = Column(JSONB, comment='待加工工序')
+    outsource_operations = Column(JSONB, comment='委外工序')
     remark = Column(Text)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
 
 
 class EntrustException(Base):
