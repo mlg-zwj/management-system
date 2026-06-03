@@ -423,10 +423,30 @@ function isSteelPricingGroup(row = {}) {
   return ["steel", "steel_plate"].includes(String(row.bizType || row.biz_type || "").trim());
 }
 
+function hasCandidatePrice(candidate = {}) {
+  if (candidate.price === undefined || candidate.price === null || candidate.price === "") {
+    return false;
+  }
+  return Number(candidate.price) > 0;
+}
+
+function defaultSupplierId(detail = {}) {
+  return detail.supplierId ?? detail.candidates?.find(item => hasCandidatePrice(item))?.partnerId;
+}
+
+function defaultConfirmedPrice(detail = {}, supplierId) {
+  const candidate = detail.candidates?.find(item => String(item.partnerId) === String(supplierId));
+  if (hasCandidatePrice(candidate)) {
+    return Number(candidate.price);
+  }
+  return isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
+}
+
 function createDecisionFormDefaults(detail = {}) {
-  const defaultDecisionPrice = isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
+  const supplierId = defaultSupplierId(detail);
+  const defaultDecisionPrice = defaultConfirmedPrice(detail, supplierId);
   return {
-    supplierId: detail.supplierId ?? detail.candidates?.[0]?.partnerId,
+    supplierId,
     deliveryDate: detail.deliveryDate || "",
     pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : ""),
     suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
@@ -436,10 +456,11 @@ function createDecisionFormDefaults(detail = {}) {
 }
 
 function preserveDecisionFormSelection(nextDetail, previousForm = form.value) {
-  const defaultDecisionPrice = isSteelPricingGroup(nextDetail) && nextDetail.totalAmount > 0 ? nextDetail.totalAmount : undefined;
+  const supplierId = nextDetail.supplierId ?? previousForm.supplierId;
+  const defaultDecisionPrice = defaultConfirmedPrice(nextDetail, supplierId);
   return {
     ...previousForm,
-    supplierId: nextDetail.supplierId ?? previousForm.supplierId,
+    supplierId,
     suggestedPrice: nextDetail.suggestedPrice ?? defaultDecisionPrice,
     finalConfirmedPrice: nextDetail.finalConfirmedPrice ?? defaultDecisionPrice,
   };
@@ -518,14 +539,11 @@ function openCandidateConversation(candidate = {}) {
     return;
   }
   conversationResolvePayload.value = {
-    bizStage: detail.value.orderId ? "order" : "decision",
+    bizStage: hasCandidatePrice(candidate) ? "direct_order" : "decision",
     groupId: detail.value.groupId,
-    orderId: detail.value.orderId || undefined,
     supplierId: candidate.partnerId,
   };
-  conversationListParams.value = detail.value.orderId
-    ? { orderId: detail.value.orderId }
-    : { groupId: detail.value.groupId };
+  conversationListParams.value = { groupId: detail.value.groupId };
   conversationOpen.value = true;
 }
 

@@ -25,11 +25,12 @@ from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
     PurchaseSupplierAiConversationResolveModel,
     PurchaseSupplierAiConversationStatusModel,
 )
+from module_admin.service.purchase_decision_service import PurchaseDecisionService
 from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
 
 
 class PurchaseSupplierAiConversationService:
-    VALID_STAGES = {'decision', 'order'}
+    VALID_STAGES = {'decision', 'order', 'direct_order'}
 
     @classmethod
     def _normalize_stage(cls, stage: str | None) -> str:
@@ -81,6 +82,13 @@ class PurchaseSupplierAiConversationService:
         )
         if candidate.scalar_one_or_none() is None:
             group = await cls._get_group(db, group_id)
+            if int(group.supplier_id or 0) == int(supplier_id):
+                return
+            candidates = await PurchaseDecisionService._get_or_rebuild_group_candidates(db, int(group_id), group)
+            for item in candidates:
+                partner_id = getattr(item, 'partner_id', None)
+                if partner_id is not None and int(partner_id) == int(supplier_id):
+                    return
             if int(group.supplier_id or 0) != int(supplier_id):
                 raise ServiceException(message='该供应商不属于当前采购决策分组')
 
@@ -95,16 +103,28 @@ class PurchaseSupplierAiConversationService:
         del operator_id
         stage = cls._normalize_stage(payload.biz_stage)
         context = await cls._build_context(db, payload, stage)
-        external_order = await ProcurementAiAdapter.resolve_order_session(
-            supplier_code=context['supplier_code'],
-            supplier_name=context['supplier_name'],
-            request_key=context['request_key'],
-            external_inquiry_id=context['external_inquiry_id'],
-            category=context['category'],
-            contact_phone=context.get('contact_phone'),
-            delivery_due_at=context.get('delivery_due_at'),
-            items=context['items'],
-        )
+        if stage == 'direct_order':
+            external_order = await ProcurementAiAdapter.resolve_direct_order_session(
+                supplier_code=context['supplier_code'],
+                supplier_name=context['supplier_name'],
+                request_key=context['request_key'],
+                external_inquiry_id=context['external_inquiry_id'],
+                category=context['category'],
+                contact_phone=context.get('contact_phone'),
+                delivery_due_at=context.get('delivery_due_at'),
+                items=context['items'],
+            )
+        else:
+            external_order = await ProcurementAiAdapter.resolve_order_session(
+                supplier_code=context['supplier_code'],
+                supplier_name=context['supplier_name'],
+                request_key=context['request_key'],
+                external_inquiry_id=context['external_inquiry_id'],
+                category=context['category'],
+                contact_phone=context.get('contact_phone'),
+                delivery_due_at=context.get('delivery_due_at'),
+                items=context['items'],
+            )
         return cls._map_external_order(external_order, context)
 
     @classmethod
@@ -285,8 +305,13 @@ class PurchaseSupplierAiConversationService:
         supplier_id = int(payload.supplier_id)
         await cls._assert_group_supplier(db, int(group.id), supplier_id)
         partner = await cls._get_partner(db, supplier_id)
+        items = (
+            await cls._build_group_priced_items(db, group, supplier_id)
+            if stage == 'direct_order'
+            else await cls._build_group_items(db, int(group.id))
+        )
         return {
-            'biz_stage': 'decision',
+            'biz_stage': stage if stage == 'direct_order' else 'decision',
             'group_id': int(group.id),
             'group_no': group.group_no,
             'order_id': int(group.order_id) if group.order_id else None,
@@ -295,11 +320,13 @@ class PurchaseSupplierAiConversationService:
             'supplier_code': partner.partner_code,
             'supplier_name': partner.partner_name,
             'external_inquiry_id': group.group_no,
-            'request_key': f'{group.group_no}-{partner.partner_code}',
+            'request_key': f'{group.group_no}-{partner.partner_code}-direct'
+            if stage == 'direct_order'
+            else f'{group.group_no}-{partner.partner_code}',
             'category': group.category_name or partner.category_name or 'hardware',
             'contact_phone': partner.contact_phone,
             'delivery_due_at': group.delivery_date,
-            'items': await cls._build_group_items(db, int(group.id)),
+            'items': items,
         }
 
     @classmethod
@@ -335,6 +362,35 @@ class PurchaseSupplierAiConversationService:
         ] or [{'lineNo': '1', 'partName': '采购物料', 'spec': '', 'quantity': 1, 'unit': '件'}]
 
     @classmethod
+    async def _build_group_priced_items(
+        cls, db: AsyncSession, group: PurchaseRequestSplitGroup, supplier_id: int
+    ) -> list[dict[str, Any]]:
+        result = await db.execute(
+            select(PurchaseRequestSplitGroupDetail).where(PurchaseRequestSplitGroupDetail.group_id == int(group.id))
+        )
+        details = result.scalars().all()
+        pricing_payload = await PurchaseDecisionService._resolve_group_pricing(
+            db,
+            group,
+            details,
+            preview_supplier_id=int(supplier_id),
+        )
+        priced_rows = pricing_payload.get('detail_rows', [])
+        if not priced_rows or any(item.get('unit_price') is None for item in priced_rows):
+            raise ServiceException(message='该供应商当前没有完整价格，请先走询价流程')
+        return [
+            {
+                'lineNo': str(index + 1),
+                'partName': item.get('material_name') or item.get('part_name') or item.get('material_no') or f'物料{index + 1}',
+                'spec': item.get('specification') or item.get('material_mark') or '',
+                'quantity': cls._number(item.get('group_quantity'), default=1),
+                'unit': '件',
+                'unitPrice': cls._number(item.get('unit_price'), default=0),
+            }
+            for index, item in enumerate(priced_rows)
+        ]
+
+    @classmethod
     def _map_external_order(
         cls, external_order: dict[str, Any], context: dict[str, Any] | None = None
     ) -> PurchaseSupplierAiConversationModel:
@@ -348,7 +404,7 @@ class PurchaseSupplierAiConversationService:
             id=str(session_id) if session_id else None,
             biz_stage=context.get('biz_stage') or 'order',
             group_id=context.get('group_id'),
-            group_no=context.get('group_no') if context.get('biz_stage') == 'decision' else None,
+            group_no=context.get('group_no') if context.get('biz_stage') in {'decision', 'direct_order'} else None,
             order_id=context.get('order_id'),
             order_no=context.get('order_no') or external_inquiry_id,
             supplier_id=context.get('supplier_id'),
