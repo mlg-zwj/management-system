@@ -42,7 +42,7 @@ from module_admin.service.work_order_service import WorkOrderService
 
 class ProductionExceptionService:
     LEVELS = {'urgent', 'important', 'normal'}
-    ACTIONS = {'process', 'progress', 'close'}
+    ACTIONS = {'edit', 'process', 'progress', 'close'}
     HANDLE_TYPES = {'manual_followup', 'auto_schedule', 'work_order_reschedule'}
     AUTO_PROCESSING_HANDLE_TYPES = {'work_order_reschedule'}
     AUTO_PROCESSING_RESOLUTION = '已自动触发工单重排，待人工确认关闭'
@@ -485,11 +485,15 @@ class ProductionExceptionService:
     ) -> dict[str, Any]:
         action = cls._clean_text(payload.action).lower()
         if action not in cls.ACTIONS:
-            raise ServiceException(message='动作仅支持 process、progress、close')
+            raise ServiceException(message='动作仅支持 edit、process、progress、close')
 
         row = await ProductionExceptionDao.get_production_exception_by_id(db, payload.id)
         if not row:
             raise ServiceException(message='生产异常记录不存在')
+
+        if action == 'edit':
+            latest = await cls._edit_production_exception_info_services(db, row, payload, current_user_name)
+            return await cls._build_detail_result(db, latest)
 
         handler = cls._clean_text(payload.handler) or row.handler or cls._clean_text(current_user_name) or '系统'
         resolution = cls._clean_text(payload.resolution)
@@ -542,6 +546,138 @@ class ProductionExceptionService:
         if not latest:
             raise ServiceException(message='生产异常记录不存在')
         return await cls._build_detail_result(db, latest)
+
+    @classmethod
+    async def _edit_production_exception_info_services(
+        cls,
+        db: AsyncSession,
+        row: ProductionException,
+        payload: ProductionExceptionActionModel,
+        current_user_name: str | None = None,
+    ) -> ProductionException:
+        exception_type = cls._clean_text(payload.type)
+        if not exception_type:
+            raise ServiceException(message='异常类型不能为空')
+
+        description = cls._clean_text(payload.description)
+        if not description:
+            raise ServiceException(message='异常描述不能为空')
+
+        level = cls._clean_text(payload.level).lower() or 'normal'
+        if level not in cls.LEVELS:
+            raise ServiceException(message='异常等级不合法')
+
+        handle_type = cls._normalize_handle_type(payload.handle_type)
+        work_order_id = cls._parse_int(payload.work_order_id)
+        work_id = cls._clean_text(payload.work_id) or None
+        part_id = cls._clean_text(payload.part_id) or None
+        project_no = cls._clean_text(payload.project_no) or None
+        mold_no = cls._clean_text(payload.mold_no) or None
+        affected_resource = cls._clean_text(payload.affected_resource) or None
+        source_type = cls._normalize_source_type(payload.source_type, exception_type)
+        source_work_order = None
+        machine_fault_detail_payload: dict[str, Any] | None = None
+
+        if exception_type == 'machine_fault':
+            machine_fault_detail_payload = await cls._prepare_machine_fault_detail(db, payload)
+            affected_resource = machine_fault_detail_payload['affected_resource']
+
+        if work_order_id is not None:
+            source_work_order = await WorkOrderDao.get_work_order_by_id(db, work_order_id)
+        elif work_id:
+            source_work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_id)
+
+        if source_work_order is not None:
+            work_order_id = int(getattr(source_work_order, 'id'))
+            work_id = cls._clean_text(getattr(source_work_order, 'order_no', None)) or work_id
+            project_no = project_no or cls._clean_text(getattr(source_work_order, 'project_no', None)) or None
+            mold_no = mold_no or cls._clean_text(getattr(source_work_order, 'mold_no', None)) or None
+            part_id = part_id or cls._clean_text(getattr(source_work_order, 'part_no', None)) or None
+
+        update_payload = {
+            'type': exception_type,
+            'level': level,
+            'work_order_id': work_order_id,
+            'work_id': work_id,
+            'part_id': part_id,
+            'project_no': project_no,
+            'mold_no': mold_no,
+            'drawing_no': cls._clean_text(payload.drawing_no) or None,
+            'drawing_version': cls._clean_text(payload.drawing_version) or None,
+            'source_type': source_type,
+            'source_module': cls._clean_text(payload.source_module) or source_type,
+            'related_doc_type': cls._clean_text(payload.related_doc_type) or ('work_order' if work_id else None),
+            'related_doc_no': cls._clean_text(payload.related_doc_no) or work_id,
+            'owner_dept': cls._clean_text(payload.owner_dept) or None,
+            'owner_user': cls._clean_text(payload.owner_user) or None,
+            'sub_status': cls._clean_text(payload.sub_status) or getattr(row, 'sub_status', None) or cls._business_sub_status(source_type, getattr(row, 'status', None)),
+            'need_repair': payload.need_repair,
+            'need_remold': payload.need_remold,
+            'need_plan': payload.need_plan,
+            'affected_resource': affected_resource,
+            'description': description,
+            'est_hours': payload.est_hours,
+            'handle_type': handle_type,
+        }
+
+        before_status = getattr(row, 'status', None)
+        before_sub_status = getattr(row, 'sub_status', None)
+        operator = cls._clean_text(payload.handler) or cls._clean_text(current_user_name) or update_payload['owner_user'] or '系统'
+
+        await ProductionExceptionDao.edit_production_exception_dao(db, payload.id, update_payload)
+        await ProductionExceptionMachineFaultDao.delete_machine_fault_by_exception_ids(db, [payload.id])
+        if machine_fault_detail_payload:
+            await ProductionExceptionMachineFaultDao.add_machine_fault_dao(
+                db,
+                ProductionExceptionMachineFaultModel(
+                    exception_id=payload.id,
+                    resource_id=machine_fault_detail_payload['resource_id'],
+                    resource_name=machine_fault_detail_payload['resource_name'],
+                    fault_start_time=machine_fault_detail_payload['fault_start_time'],
+                    fault_end_time=machine_fault_detail_payload['fault_end_time'],
+                    downtime_minutes=machine_fault_detail_payload['downtime_minutes'],
+                    remark=machine_fault_detail_payload['remark'],
+                ),
+            )
+
+        await cls._write_exception_trace(
+            db,
+            exception_id=payload.id,
+            event_type='edit',
+            event_name='异常信息修改',
+            payload={
+                'source_type': source_type,
+                'source_module': update_payload['source_module'],
+                'project_no': project_no,
+                'mold_no': mold_no,
+                'part_no': part_id,
+                'related_doc_type': update_payload['related_doc_type'],
+                'related_doc_no': update_payload['related_doc_no'],
+                'before_status': before_status,
+                'after_status': before_status,
+                'before_sub_status': before_sub_status,
+                'after_sub_status': update_payload['sub_status'],
+                'owner_dept': update_payload['owner_dept'],
+                'owner_user': update_payload['owner_user'],
+                'content': description,
+                'evidence': {
+                    'action': 'edit',
+                    'type': exception_type,
+                    'level': level,
+                    'needRepair': payload.need_repair,
+                    'needRemold': payload.need_remold,
+                    'needPlan': payload.need_plan,
+                },
+                'created_at': datetime.now(),
+            },
+            operator=operator,
+        )
+        await db.commit()
+
+        latest = await ProductionExceptionDao.get_production_exception_by_id(db, payload.id)
+        if not latest:
+            raise ServiceException(message='生产异常记录不存在')
+        return latest
 
     @classmethod
     async def delete_production_exception_services(cls, db: AsyncSession, exception_ids: str) -> None:
@@ -631,12 +767,18 @@ class ProductionExceptionService:
         await ProductionExceptionDao.ensure_schema(db)
         keyword = cls._clean_text(query.keyword)
         source_type = cls._clean_text(query.source_type)
+        mold_no = cls._clean_text(query.mold_no)
+        part_no = cls._clean_text(query.part_no)
         limit = max(1, min(int(query.limit or 200), 500))
         conditions = []
         if query.status:
             conditions.append(ProductionException.status == query.status)
         if source_type:
             conditions.append(ProductionException.source_type == source_type)
+        if mold_no:
+            conditions.append(ProductionException.mold_no.like(f'%{mold_no}%'))
+        if part_no:
+            conditions.append(ProductionException.part_id.like(f'%{part_no}%'))
         if query.need_repair is not None:
             conditions.append(ProductionException.need_repair == int(query.need_repair))
         if query.need_plan is not None:

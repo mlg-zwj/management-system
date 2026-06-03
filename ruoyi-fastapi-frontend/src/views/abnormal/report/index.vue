@@ -125,6 +125,14 @@
           <template #default="{ row }">
             <el-button link type="primary" @click="showDetail(row)">详情</el-button>
             <el-button
+              link
+              type="primary"
+              @click="openEditDialog(row)"
+              v-hasPermi="['production:exception:handle']"
+            >
+              修改
+            </el-button>
+            <el-button
               v-if="row.status === 'open'"
               link
               type="warning"
@@ -155,46 +163,7 @@
       </el-table>
     </el-card>
 
-    <el-card shadow="never" class="trace-card">
-      <div class="trace-toolbar">
-        <div>
-          <div class="trace-title">异常留痕</div>
-          <div class="trace-subtitle">记录统一异常的发生、受理、处理和关闭，可按内容、单据或操作人检索。</div>
-        </div>
-        <div class="trace-actions">
-          <el-input
-            v-model="traceKeyword"
-            clearable
-            placeholder="搜索留痕内容 / 单据 / 操作人"
-            @clear="loadTraces"
-            @keyup.enter="loadTraces"
-          />
-          <el-button :loading="loadingTraces" @click="loadTraces">刷新留痕</el-button>
-        </div>
-      </div>
-      <el-table :data="traceRows" v-loading="loadingTraces" row-key="id" size="small" class="trace-table">
-        <el-table-column label="时间" prop="eventTime" width="160" />
-        <el-table-column label="事件" width="130">
-          <template #default="{ row }">
-            <el-tag effect="plain" type="info">{{ traceEventLabel(row) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="对象" min-width="190">
-          <template #default="{ row }">{{ formatTraceObject(row) }}</template>
-        </el-table-column>
-        <el-table-column label="状态变化" width="150">
-          <template #default="{ row }">{{ row.beforeStatus || '-' }} -> {{ row.afterStatus || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="关联单据" width="170">
-          <template #default="{ row }">{{ formatTraceDoc(row) }}</template>
-        </el-table-column>
-        <el-table-column label="责任部门" prop="ownerDept" width="110" show-overflow-tooltip />
-        <el-table-column label="操作人" prop="operator" width="110" show-overflow-tooltip />
-        <el-table-column label="内容" prop="content" min-width="260" show-overflow-tooltip />
-      </el-table>
-    </el-card>
-
-    <el-dialog v-model="addDialogVisible" title="上报异常" width="760px" append-to-body destroy-on-close>
+    <el-dialog v-model="addDialogVisible" :title="addDialogTitle" width="760px" append-to-body destroy-on-close>
       <el-form ref="addFormRef" :model="addForm" :rules="addRules" label-width="100px">
         <el-divider content-position="left">来源与对象</el-divider>
         <el-row :gutter="16">
@@ -222,7 +191,7 @@
           </el-col>
         </el-row>
         <el-row :gutter="16">
-          <el-col :span="8">
+          <el-col :span="12">
             <el-form-item label="项目号">
               <el-select
                 v-model="addForm.projectNo"
@@ -237,7 +206,7 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :span="12">
             <el-form-item label="模具号">
               <el-select
                 v-model="addForm.moldNo"
@@ -252,7 +221,9 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="12">
             <el-form-item label="图纸版本">
               <el-input v-model="addForm.drawingVersion" placeholder="版本" />
             </el-form-item>
@@ -463,8 +434,13 @@
       <template #footer>
         <div class="dialog-footer">
           <el-button @click="addDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="submitAdd" v-hasPermi="['production:exception:add']">
-            提交
+          <el-button
+            type="primary"
+            :loading="saving"
+            @click="submitAdd"
+            v-hasPermi="[addDialogMode === 'edit' ? 'production:exception:handle' : 'production:exception:add']"
+          >
+            {{ addDialogSubmitText }}
           </el-button>
         </div>
       </template>
@@ -619,7 +595,6 @@ import {
   addProductionException,
   delProductionException,
   getProductionException,
-  listExceptionTrace,
   listProductionException,
   updateProductionException
 } from '@/api/production/exception'
@@ -632,7 +607,6 @@ const userStore = useUserStore()
 
 const loading = ref(false)
 const saving = ref(false)
-const loadingTraces = ref(false)
 const projectLoading = ref(false)
 const moldLoading = ref(false)
 const partLoading = ref(false)
@@ -641,7 +615,6 @@ const ownerUserLoading = ref(false)
 const equipmentLoading = ref(false)
 const workOrderLoading = ref(false)
 const rows = ref([])
-const traceRows = ref([])
 const projectRows = ref([])
 const moldRows = ref([])
 const partRows = ref([])
@@ -660,8 +633,9 @@ const filterType = ref('')
 const filterSource = ref('')
 const filterMoldNo = ref('')
 const filterPartNo = ref('')
-const traceKeyword = ref('')
 const addDialogVisible = ref(false)
+const addDialogMode = ref('create')
+const editingExceptionId = ref()
 const actionDialogVisible = ref(false)
 const detailVisible = ref(false)
 const actionMode = ref('process')
@@ -962,6 +936,8 @@ const filteredRows = computed(() => {
 })
 
 const actionDialogTitle = computed(() => (actionMode.value === 'close' ? '关闭异常' : '处理异常'))
+const addDialogTitle = computed(() => (addDialogMode.value === 'edit' ? '修改异常' : '上报异常'))
+const addDialogSubmitText = computed(() => (addDialogMode.value === 'edit' ? '保存修改' : '提交'))
 
 function cleanText(value) {
   return String(value ?? '').trim()
@@ -1302,20 +1278,6 @@ function formatExceptionObject(row = {}) {
   return parts.join(' / ') || row.affectedResource || '-'
 }
 
-function formatTraceObject(row = {}) {
-  const parsedPart = parseMoldPartNo(row.partNo)
-  const moldNo = cleanText(row.moldNo) || parsedPart.moldNo
-  const partNo = parsedPart.partNo || formatPartIdDisplay(row.partNo)
-  return [moldNo, partNo === '-' ? '' : partNo].filter(Boolean).join(' / ') || row.projectNo || '-'
-}
-
-function formatTraceDoc(row = {}) {
-  const docNo = row.relatedDocNo || ''
-  if (!docNo) return '-'
-  const label = relatedDocTypeLabel(row.relatedDocType) || row.relatedDocType || ''
-  return [label, docNo].filter(Boolean).join(' / ')
-}
-
 function boolLabel(value) {
   if (value === 1 || value === true || value === '1') return '是'
   if (value === 0 || value === false || value === '0') return '否'
@@ -1336,23 +1298,6 @@ function formatFaultDevice(row = {}) {
     row.affectedResource ||
     '-'
   )
-}
-
-function traceEventLabel(row) {
-  return {
-    created: '异常建立',
-    accepted: '异常受理',
-    route: '异常分流',
-    assign: '责任指派',
-    process: '处理记录',
-    progress: '处理进展',
-    close: '异常关闭',
-    create_repair_order: '转整修单',
-    auto_schedule: '自动排产通知',
-    exception: '异常命中',
-    work_order: '生产工单',
-    repair_order: '整修单'
-  }[row?.eventType] || row?.eventName || '状态记录'
 }
 
 async function loadEquipmentOptions() {
@@ -1643,6 +1588,77 @@ function resetAddForm() {
   addFormRef.value?.clearValidate?.()
 }
 
+function buildExceptionPayload() {
+  return {
+    sourceType: addForm.sourceType,
+    sourceModule: addForm.sourceModule || undefined,
+    type: addForm.type,
+    level: addForm.level,
+    handleType: addForm.handleType,
+    projectNo: addForm.projectNo || undefined,
+    moldNo: addForm.moldNo || undefined,
+    drawingNo: addForm.drawingNo || undefined,
+    drawingVersion: addForm.drawingVersion || undefined,
+    relatedDocType: addForm.relatedDocType || undefined,
+    relatedDocNo: addForm.relatedDocNo || undefined,
+    ownerDept: addForm.ownerDept || undefined,
+    ownerUser: addForm.ownerUser || undefined,
+    subStatus: addForm.subStatus || undefined,
+    needRepair: addForm.needRepair,
+    needRemold: addForm.needRemold,
+    needPlan: addForm.needPlan,
+    workOrderId: addForm.workOrderId || undefined,
+    workId: addForm.workId || undefined,
+    partId: addForm.partId || undefined,
+    affectedResource: addForm.affectedResource || undefined,
+    machineFaultDetail:
+      addForm.type === 'machine_fault'
+        ? {
+            resourceId: addForm.machineFaultDetail.resourceId,
+            faultStartTime: addForm.machineFaultDetail.faultStartTime,
+            faultEndTime: addForm.machineFaultDetail.faultEndTime,
+            remark: addForm.machineFaultDetail.remark || undefined
+          }
+        : undefined,
+    description: addForm.description,
+    estHours: addForm.estHours
+  }
+}
+
+function fillAddFormFromRow(row = {}) {
+  Object.assign(addForm, createEmptyAddForm(), {
+    sourceType: row.sourceType || 'manual',
+    sourceModule: row.sourceModule || '',
+    type: row.type || '',
+    level: row.level || 'normal',
+    handleType: row.handleType || 'manual_followup',
+    projectNo: row.projectNo || '',
+    moldNo: row.moldNo || '',
+    drawingNo: row.drawingNo || '',
+    drawingVersion: row.drawingVersion || '',
+    relatedDocType: row.relatedDocType || '',
+    relatedDocNo: row.relatedDocNo || '',
+    ownerDept: row.ownerDept || defaultOwnerDept(row.sourceType || 'manual'),
+    ownerUser: row.ownerUser || '',
+    subStatus: row.subStatus || '',
+    needRepair: row.needRepair,
+    needRemold: row.needRemold,
+    needPlan: row.needPlan,
+    workOrderId: row.workOrderId || undefined,
+    workId: row.workId || '',
+    partId: formatPartIdDisplay(row.partId) === '-' ? '' : formatPartIdDisplay(row.partId),
+    affectedResource: row.affectedResource || '',
+    machineFaultDetail: {
+      resourceId: row.machineFaultDetail?.resourceId || '',
+      faultStartTime: row.machineFaultDetail?.faultStartTime || '',
+      faultEndTime: row.machineFaultDetail?.faultEndTime || '',
+      remark: row.machineFaultDetail?.remark || ''
+    },
+    description: row.description || '',
+    estHours: row.estHours
+  })
+}
+
 function replaceResourceQuery(resource) {
   const nextQuery = { ...route.query }
   if (resource) {
@@ -1669,23 +1685,24 @@ function resetActionForm(row = null) {
 }
 
 async function openAddDialog() {
+  addDialogMode.value = 'create'
+  editingExceptionId.value = undefined
   resetAddForm()
   await Promise.all([loadDeptOptions(), loadProjectOptions(), loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions()])
   await hydrateSelectedContext()
   addDialogVisible.value = true
 }
 
-async function loadTraces() {
-  loadingTraces.value = true
-  try {
-    const response = await listExceptionTrace({
-      keyword: traceKeyword.value || undefined,
-      limit: 120
-    })
-    traceRows.value = response.rows || []
-  } finally {
-    loadingTraces.value = false
-  }
+async function openEditDialog(row) {
+  addDialogMode.value = 'edit'
+  editingExceptionId.value = row.id
+  const response = await getProductionException(row.id)
+  const detail = normalizeRow(response.data || row)
+  await Promise.all([loadDeptOptions(), loadProjectOptions(), loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions()])
+  fillAddFormFromRow(detail)
+  await hydrateSelectedContext()
+  addFormRef.value?.clearValidate?.()
+  addDialogVisible.value = true
 }
 
 async function submitAdd() {
@@ -1698,43 +1715,20 @@ async function submitAdd() {
 
   saving.value = true
   try {
-    await addProductionException({
-      sourceType: addForm.sourceType,
-      sourceModule: addForm.sourceModule || undefined,
-      type: addForm.type,
-      level: addForm.level,
-      handleType: addForm.handleType,
-      projectNo: addForm.projectNo || undefined,
-      moldNo: addForm.moldNo || undefined,
-      drawingNo: addForm.drawingNo || undefined,
-      drawingVersion: addForm.drawingVersion || undefined,
-      relatedDocType: addForm.relatedDocType || undefined,
-      relatedDocNo: addForm.relatedDocNo || undefined,
-      ownerDept: addForm.ownerDept || undefined,
-      ownerUser: addForm.ownerUser || undefined,
-      subStatus: addForm.subStatus || undefined,
-      needRepair: addForm.needRepair,
-      needRemold: addForm.needRemold,
-      needPlan: addForm.needPlan,
-      workOrderId: addForm.workOrderId || undefined,
-      workId: addForm.workId || undefined,
-      partId: addForm.partId || undefined,
-      affectedResource: addForm.affectedResource || undefined,
-      machineFaultDetail:
-        addForm.type === 'machine_fault'
-          ? {
-              resourceId: addForm.machineFaultDetail.resourceId,
-              faultStartTime: addForm.machineFaultDetail.faultStartTime,
-              faultEndTime: addForm.machineFaultDetail.faultEndTime,
-              remark: addForm.machineFaultDetail.remark || undefined
-            }
-          : undefined,
-      description: addForm.description,
-      estHours: addForm.estHours
-    })
-    ElMessage.success('异常上报成功')
+    const payload = buildExceptionPayload()
+    if (addDialogMode.value === 'edit') {
+      await updateProductionException({
+        id: editingExceptionId.value,
+        action: 'edit',
+        ...payload
+      })
+      ElMessage.success('异常信息已修改')
+    } else {
+      await addProductionException(payload)
+      ElMessage.success('异常上报成功')
+    }
     addDialogVisible.value = false
-    await Promise.all([loadData(), loadTraces()])
+    await loadData()
   } finally {
     saving.value = false
   }
@@ -1785,7 +1779,7 @@ async function submitAction() {
     })
     ElMessage.success(actionMode.value === 'close' ? '异常已关闭' : '异常处理已更新')
     actionDialogVisible.value = false
-    await Promise.all([loadData(), loadTraces()])
+    await loadData()
   } finally {
     saving.value = false
   }
@@ -1805,7 +1799,7 @@ function handleDelete(row) {
         detailVisible.value = false
         detailRow.value = null
       }
-      await Promise.all([loadData(), loadTraces()])
+      await loadData()
       ElMessage.success('删除成功')
     })
     .catch(() => {})
@@ -1814,7 +1808,6 @@ function handleDelete(row) {
 onMounted(() => {
   loadWorkOrderOptions()
   loadData()
-  loadTraces()
 })
 </script>
 
@@ -1830,7 +1823,6 @@ onMounted(() => {
 
   .toolbar-card,
   .content-card,
-  .trace-card,
   .stat-card {
     border-radius: 16px;
   }
@@ -1918,47 +1910,6 @@ onMounted(() => {
   .muted-text {
     color: #9ca3af;
     font-size: 12px;
-  }
-
-  .trace-card {
-    margin-top: 12px;
-  }
-
-  .trace-toolbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 16px;
-    flex-wrap: wrap;
-    margin-bottom: 12px;
-  }
-
-  .trace-title {
-    font-size: 16px;
-    font-weight: 700;
-    color: #172033;
-  }
-
-  .trace-subtitle {
-    margin-top: 4px;
-    color: #6b7280;
-    font-size: 12px;
-    line-height: 1.5;
-  }
-
-  .trace-actions {
-    display: flex;
-    gap: 8px;
-    width: min(520px, 100%);
-
-    .el-input {
-      flex: 1;
-    }
-  }
-
-  .trace-table {
-    border-radius: 10px;
-    overflow: hidden;
   }
 
   .action-alert {
