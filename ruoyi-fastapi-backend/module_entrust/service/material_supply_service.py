@@ -23,6 +23,13 @@ from module_entrust.entity.do.entrust_do import (
 from module_entrust.service.order_fulfillment_constants import (
     ORDER_STATUS_OPEN,
 )
+from module_admin.dao.material_dao import MaterialDao
+from module_admin.entity.do.material_do import Material
+from module_admin.entity.do.part_inventory_do import PartInventory
+from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
+from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.part_do import Part
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +142,29 @@ class MaterialSupplyService:
                 if ul.part_no and ul.is_first_operation is not None:
                     first_op_map[ul.part_no] = ul.is_first_operation
 
+        # 批量查询采购数量：按项目+零件号关联已确认的采购订单明细
+        purchase_map: dict[str, float] = {}
+        if project:
+            pod_rows = (await db.execute(
+                select(
+                    Part.part_no,
+                    func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('total_qty'),
+                )
+                .select_from(PurchaseOrderDetail)
+                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+                .join(Part, (Part.id == PurchaseOrderDetail.part_id) & (Part.is_deleted == 0))
+                .where(
+                    PurchaseOrder.project_id == project.id,
+                    PurchaseOrder.status.in_([1, 2, 3]),
+                    PurchaseOrder.is_deleted == 0,
+                    Part.part_no.isnot(None),
+                )
+                .group_by(Part.part_no)
+            )).all()
+            for row in pod_rows:
+                key = (row.part_no or '').strip().upper()
+                purchase_map[key] = float(row.total_qty or 0)
+
         parts_data = []
         for p in parts:
             # 已发货数量（从 shipment lines 汇总）
@@ -158,6 +188,30 @@ class MaterialSupplyService:
             else:
                 ship_status = 'shipped'
 
+            # 按允许的供料来源查询对应库存
+            inventory_qty = 0
+            semi_finished_qty = 0
+            purchase_qty = 0
+
+            if 'material_stock' in allowed_sources and p.mold_code and p.part_no:
+                material_rows = await MaterialDao.get_stock_by_mold_part_no(db, p.mold_code, p.part_no)
+                if material_rows:
+                    inventory_qty = sum(float(r.get('stock_quantity') or 0) for r in material_rows)
+
+            if 'semi_finished_stock' in allowed_sources and p.mold_code and p.part_no:
+                semi_rows = (await db.execute(
+                    select(func.coalesce(func.sum(PartInventory.quantity), 0)).where(
+                        PartInventory.inventory_type == 'semi_finished',
+                        PartInventory.inventory_status == 'available',
+                        func.upper(func.trim(PartInventory.mold_no)) == func.upper(func.trim(p.mold_code)),
+                        func.upper(func.trim(PartInventory.part_no)) == func.upper(func.trim(p.part_no)),
+                    )
+                )).scalar() or 0
+                semi_finished_qty = float(semi_rows)
+
+            if 'purchase_direct' in allowed_sources:
+                purchase_qty = purchase_map.get((p.part_no or '').strip().upper(), 0)
+
             parts_data.append({
                 'id': p.id,
                 'part_no': p.part_no,
@@ -171,6 +225,9 @@ class MaterialSupplyService:
                 'default_source_type': default_source,
                 'allowed_sources': allowed_sources,
                 'ship_status': ship_status,
+                'inventory_qty': inventory_qty,
+                'semi_finished_qty': semi_finished_qty,
+                'purchase_qty': purchase_qty,
             })
 
         # 已有发货记录
@@ -242,8 +299,29 @@ class MaterialSupplyService:
         from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
         await OrderFulfillmentService.ensure_order_parts(db, order)
 
+        # 查询加工商信息（用于采购直发地址填充）
+        supplier = (await db.execute(
+            select(EntrustSupplier).where(EntrustSupplier.id == order.supplier_id)
+        )).scalar_one_or_none()
+
         # 创建发货单头
         shipment_no = f'SU-{order_id}-{int(time.time()) % 100000:05d}'
+
+        # 采购直发：填充加工商地址信息
+        ship_to_name = None
+        ship_to_address = None
+        ship_to_contact = None
+        ship_to_phone = None
+        delivery_status = 'shipped'
+
+        if source_type == 'purchase_direct' and supplier:
+            ship_to_name = supplier.name
+            ship_to_contact = supplier.contact_name
+            ship_to_phone = supplier.contact_phone
+            parts_addr = [getattr(supplier, k, '') or '' for k in ('province', 'city', 'district', 'address')]
+            ship_to_address = ''.join(parts_addr).strip() or None
+            delivery_status = 'pending'  # 采购直发需要等待供应商实际发货
+
         shipment = EntrustMaterialShipment(
             order_id=order_id,
             shipment_no=shipment_no,
@@ -253,6 +331,11 @@ class MaterialSupplyService:
             remark=remark,
             created_by=user_id,
             source_type=source_type,
+            ship_to_name=ship_to_name,
+            ship_to_address=ship_to_address,
+            ship_to_contact=ship_to_contact,
+            ship_to_phone=ship_to_phone,
+            delivery_status=delivery_status,
         )
         db.add(shipment)
         await db.flush()
@@ -306,6 +389,77 @@ class MaterialSupplyService:
                     f'已发 {shipped_qty}，本次 {qty}，需求 {part.order_qty}'
                 )
 
+            # 库存校验与扣减
+            if source_type == 'material_stock' and part.mold_code and part.part_no:
+                material_rows = await MaterialDao.get_stock_by_mold_part_no(db, part.mold_code, part.part_no)
+                total_stock = sum(float(r.get('stock_quantity') or 0) for r in material_rows)
+                if total_stock < qty:
+                    raise ValueError(
+                        f'零件 {part.part_no} 物料库存不足：'
+                        f'库存 {total_stock}，本次发货 {qty}'
+                    )
+                # 扣减物料库存（按记录依次扣减）
+                remaining = qty
+                for mr in material_rows:
+                    if remaining <= 0:
+                        break
+                    mat_obj = (await db.execute(
+                        select(Material).where(Material.id == mr['id'])
+                    )).scalar_one_or_none()
+                    if not mat_obj:
+                        continue
+                    deduct = min(remaining, float(mat_obj.stock_quantity or 0))
+                    mat_obj.stock_quantity = float(mat_obj.stock_quantity or 0) - deduct
+                    remaining -= deduct
+
+            elif source_type == 'semi_finished_stock' and part.mold_code and part.part_no:
+                semi_rows = (await db.execute(
+                    select(PartInventory).where(
+                        PartInventory.inventory_type == 'semi_finished',
+                        PartInventory.inventory_status == 'available',
+                        func.upper(func.trim(PartInventory.mold_no)) == func.upper(func.trim(part.mold_code)),
+                        func.upper(func.trim(PartInventory.part_no)) == func.upper(func.trim(part.part_no)),
+                        PartInventory.quantity > 0,
+                    ).order_by(PartInventory.id.asc())
+                )).scalars().all()
+                total_sf = sum(float(inv.quantity or 0) for inv in semi_rows)
+                if total_sf < qty:
+                    raise ValueError(
+                        f'零件 {part.part_no} 半成品库存不足：'
+                        f'库存 {total_sf}，本次发货 {qty}'
+                    )
+                remaining = qty
+                for inv in semi_rows:
+                    if remaining <= 0:
+                        break
+                    deduct = min(remaining, float(inv.quantity or 0))
+                    inv.quantity = float(inv.quantity or 0) - deduct
+                    if float(inv.quantity) <= 0:
+                        inv.inventory_status = 'depleted'
+                    remaining -= deduct
+
+            # 采购直发：校验采购数量
+            elif source_type == 'purchase_direct':
+                purchase_avail = 0
+                if part.mold_code and part.part_no:
+                    pod_row = (await db.execute(
+                        select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0))
+                        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+                        .join(Part, (Part.id == PurchaseOrderDetail.part_id) & (Part.is_deleted == 0))
+                        .where(
+                            PurchaseOrder.project_id == (project.id if project else None),
+                            PurchaseOrder.status.in_([1, 2, 3]),
+                            PurchaseOrder.is_deleted == 0,
+                            func.upper(func.trim(Part.part_no)) == func.upper(func.trim(part.part_no)),
+                        )
+                    )).scalar() or 0
+                    purchase_avail = float(pod_row)
+                if purchase_avail < qty:
+                    raise ValueError(
+                        f'零件 {part.part_no} 采购数量不足：'
+                        f'已采购 {purchase_avail}，本次发货 {qty}'
+                    )
+
             db.add(EntrustMaterialShipmentLine(
                 shipment_id=shipment.id,
                 order_part_id=part_id,
@@ -319,6 +473,71 @@ class MaterialSupplyService:
 
         if not created_lines:
             raise ValueError('没有有效的发货明细')
+
+        # 采购直发：为每个零件创建 PurchaseDirectDelivery 记录，关联采购订单
+        if source_type == 'purchase_direct' and supplier:
+            for cl in created_lines:
+                part_obj = (await db.execute(
+                    select(EntrustOrderPart).where(EntrustOrderPart.id == cl['order_part_id'])
+                )).scalar_one_or_none()
+                if not part_obj or not part_obj.part_no:
+                    continue
+
+                # 查找匹配的采购订单明细（取最近一条）
+                pod_row = (await db.execute(
+                    select(
+                        PurchaseOrderDetail,
+                        PurchaseOrder.partner_id,
+                        PurchaseOrder.partner_name,
+                        PurchaseOrder.order_no,
+                    )
+                    .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+                    .join(Part, (Part.id == PurchaseOrderDetail.part_id) & (Part.is_deleted == 0))
+                    .where(
+                        PurchaseOrder.project_id == (project.id if project else None),
+                        PurchaseOrder.status.in_([1, 2, 3]),
+                        PurchaseOrder.is_deleted == 0,
+                        func.upper(func.trim(Part.part_no)) == func.upper(func.trim(part_obj.part_no)),
+                    )
+                    .order_by(PurchaseOrderDetail.id.desc())
+                    .limit(1)
+                )).first()
+
+                if not pod_row:
+                    raise ValueError(
+                        f'零件 {part_obj.part_no} 未找到已确认的采购订单，无法采购直发'
+                    )
+
+                pod = pod_row[0]
+                direct_delivery_no = f'ED-ENT-{shipment.id}-{cl["order_part_id"]}'
+                direct = PurchaseDirectDelivery(
+                    delivery_no=direct_delivery_no,
+                    source_type='entrust_outsource',
+                    purchase_order_id=pod.order_id,
+                    purchase_order_no=pod_row.order_no,
+                    purchase_order_detail_id=pod.id,
+                    material_supplier_id=pod_row.partner_id,
+                    material_supplier_name=pod_row.partner_name,
+                    outsource_processor_id=order.supplier_id,
+                    outsource_processor_name=supplier.name,
+                    receive_site_id=None,
+                    receive_site_name='委外加工商',
+                    receive_site_type='outsource',
+                    external_receiver_name=supplier.contact_name or supplier.name,
+                    external_receiver_address=ship_to_address or '',
+                    material_id=pod.material_id,
+                    material_no=pod.material_no,
+                    material_name=pod.material_name,
+                    specification=pod.specification,
+                    unit=pod.unit,
+                    mold_no=part_obj.mold_code,
+                    part_name=part_obj.part_name,
+                    delivery_qty=cl['qty'],
+                    status='shipping',
+                    remark=f'委外采购直发 - {order.order_no}',
+                    created_by=user_id,
+                )
+                db.add(direct)
 
         # 更新工单阶段
         if order.stage == 'accepted':
@@ -390,11 +609,16 @@ class MaterialSupplyService:
                 'id': s.id,
                 'shipment_no': s.shipment_no,
                 'source_type': s.source_type or 'material_stock',
+                'delivery_status': s.delivery_status or 'shipped',
                 'logistics_company': s.logistics_company,
                 'tracking_no': s.tracking_no,
                 'shipped_at': s.shipped_at.isoformat() if s.shipped_at else None,
                 'remark': s.remark,
                 'created_at': s.created_at.isoformat() if s.created_at else None,
+                'ship_to_name': s.ship_to_name,
+                'ship_to_address': s.ship_to_address,
+                'ship_to_contact': s.ship_to_contact,
+                'ship_to_phone': s.ship_to_phone,
                 'lines': [{
                     'id': ln.id,
                     'order_part_id': ln.order_part_id,

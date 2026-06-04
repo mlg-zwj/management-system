@@ -61,6 +61,35 @@ async def list_entrust_arrival_suppliers(
 
 
 @entrust_arrival_confirm_controller.get(
+    '/inbound-pending',
+    summary='待入库发货单列表（供仓储使用）',
+    dependencies=[UserInterfaceAuthDependency('material:inbound:add')],
+)
+async def list_pending_inbound_shipments(
+    supplier_id: Annotated[int | None, Query(description='加工商ID')] = None,
+    query_db: Annotated[AsyncSession, DBSessionDependency()] = None,
+) -> Response:
+    rows = await EntrustArrivalConfirmService.list_pending_inbound_shipments(query_db, supplier_id)
+    return ResponseUtil.success(rows=rows, dict_content={'total': len(rows)})
+
+
+@entrust_arrival_confirm_controller.get(
+    '/inbound-pending/{shipment_id}/lines',
+    summary='待入库发货明细行（供仓储使用）',
+    dependencies=[UserInterfaceAuthDependency('material:inbound:add')],
+)
+async def get_pending_inbound_lines(
+    shipment_id: Annotated[int, Path(description='发货单ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    try:
+        rows = await EntrustArrivalConfirmService.get_pending_inbound_lines(query_db, shipment_id)
+    except ValueError as e:
+        return ResponseUtil.failure(msg=str(e))
+    return ResponseUtil.success(rows=rows, dict_content={'total': len(rows)})
+
+
+@entrust_arrival_confirm_controller.get(
     '/{shipment_id}',
     summary='委外成品到货确认详情',
     response_model=DynamicResponseModel[EntrustArrivalConfirmDetailModel],
@@ -83,6 +112,7 @@ async def get_entrust_arrival_confirm_detail(
 )
 @Log(title='委外到货确认', business_type=BusinessType.INSERT)
 async def confirm_entrust_arrival(
+    request: Request,
     shipment_id: Annotated[int, Path(description='发货单ID')],
     payload: EntrustArrivalConfirmSubmitModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
@@ -109,6 +139,7 @@ async def confirm_entrust_arrival(
 )
 @Log(title='委外仓储入库', business_type=BusinessType.INSERT)
 async def confirm_entrust_inbound(
+    request: Request,
     shipment_id: Annotated[int, Path(description='发货单ID')],
     payload: EntrustInboundConfirmModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
