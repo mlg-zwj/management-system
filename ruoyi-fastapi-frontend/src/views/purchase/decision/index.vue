@@ -158,7 +158,12 @@
           </section>
 
           <section class="drawer-section">
-            <div class="drawer-section__title">组内明细</div>
+            <div class="drawer-section__header">
+              <div class="drawer-section__title">组内明细</div>
+              <el-button type="primary" plain icon="Download" :disabled="!detail.details.length" @click="exportGroupDetailsExcel">
+                导出 Excel
+              </el-button>
+            </div>
             <div class="detail-list">
               <div v-for="item in detail.details" :key="item.requestDetailId" class="detail-card">
                 <div class="detail-card__title">{{ item.materialName || "-" }}</div>
@@ -199,6 +204,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import * as XLSX from "xlsx-js-style";
 import { PURCHASE_GROUP_STATUS, decisionGroupTagType, isDecisionConfirmed, isDecisionFinalized } from "@/utils/purchaseFlow";
 import { parseTime } from "@/utils/ruoyi";
 import {
@@ -224,6 +230,19 @@ const form = ref(createEmptyForm());
 const conversationOpen = ref(false);
 const conversationResolvePayload = ref(null);
 const conversationListParams = ref({});
+
+const detailExportColumns = [
+  { label: "名称", key: "materialName", width: 22 },
+  { label: "规格/型号", key: "specification", width: 24 },
+  { label: "零件", key: "partName", width: 18 },
+  { label: "材质", key: "materialMark", width: 14 },
+  { label: "分组总重", key: "splitWeight", width: 14 },
+  { label: "分组数量", key: "groupQuantity", width: 12 },
+  { label: "单价", key: "unitPrice", width: 12 },
+  { label: "基础价", key: "steelBaseAmount", width: 12 },
+  { label: "长条费", key: "steelLongFeeAmount", width: 12 },
+  { label: "价格", key: "totalPrice", width: 12 },
+];
 
 function createEmptyForm() {
   return {
@@ -417,6 +436,47 @@ function formatNumber(value) {
   }
   const number = Number(value || 0);
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
+}
+
+function normalizeExportCell(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  return value;
+}
+
+function buildGroupDetailsExportRows(items = []) {
+  return items.map(item => detailExportColumns.map(column => normalizeExportCell(item[column.key])));
+}
+
+function buildGroupDetailsExportFilename(currentDetail = {}) {
+  const groupNo = currentDetail.groupNo || "未命名拆单组";
+  return `采购决策组内明细_${groupNo}_${parseTime(new Date(), "{y}{m}{d}{h}{i}")}.xlsx`;
+}
+
+function exportGroupDetailsExcel() {
+  if (!detail.value?.details?.length) {
+    ElMessage.warning("当前拆单组没有可导出的组内明细");
+    return;
+  }
+  const data = [
+    [`拆单组号：${detail.value.groupNo || "-"}  来源申请：${detail.value.requestNo || "-"}`],
+    detailExportColumns.map(column => column.label),
+    ...buildGroupDetailsExportRows(detail.value.details),
+  ];
+  const worksheet = XLSX.utils.aoa_to_sheet(data);
+  worksheet["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: detailExportColumns.length - 1 } }];
+  worksheet["!cols"] = detailExportColumns.map(column => ({ wch: column.width }));
+  const headerStyle = { font: { bold: true }, alignment: { horizontal: "center", vertical: "center" } };
+  detailExportColumns.forEach((_, columnIndex) => {
+    const headerCell = worksheet[XLSX.utils.encode_cell({ r: 1, c: columnIndex })];
+    if (headerCell) {
+      headerCell.s = headerStyle;
+    }
+  });
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "组内明细");
+  XLSX.writeFile(workbook, buildGroupDetailsExportFilename(detail.value));
 }
 
 function isSteelPricingGroup(row = {}) {
@@ -729,6 +789,18 @@ onMounted(async () => {
   font-size: 16px;
   font-weight: 700;
   color: #111827;
+}
+
+.drawer-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.drawer-section__header .drawer-section__title {
+  margin-bottom: 0;
 }
 
 .summary-list__row {

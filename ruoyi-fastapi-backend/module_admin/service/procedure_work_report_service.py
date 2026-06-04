@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -601,6 +602,151 @@ class ProcedureWorkReportService:
         )
 
     @classmethod
+    async def _is_last_operation_group_complete(
+        cls,
+        db: AsyncSession,
+        *,
+        work_order_no: str,
+        order_ref: str,
+    ) -> bool:
+        rows = await ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no(db, work_order_no)
+        if not rows:
+            return False
+
+        grouped_rows: list[dict[str, Any]] = []
+        current_group_index: int | None = None
+        for row in rows:
+            group_key = cls._operation_group_key(row)
+            if not grouped_rows or grouped_rows[-1]['key'] != group_key:
+                grouped_rows.append({'key': group_key, 'rows': []})
+            grouped_rows[-1]['rows'].append(row)
+            if cls._clean_text(row.get('reference')) == order_ref:
+                current_group_index = len(grouped_rows) - 1
+
+        if current_group_index is None or current_group_index != len(grouped_rows) - 1:
+            return False
+
+        return all(cls._is_operation_report_complete(row) for row in grouped_rows[current_group_index]['rows'])
+
+    @classmethod
+    async def _sync_work_order_complete_from_last_operation(
+        cls,
+        db: AsyncSession,
+        *,
+        snapshot: dict[str, Any],
+        report: ProcedureWorkReportModel,
+        user_id: int | None,
+        operator_name: str | None,
+    ) -> None:
+        work_order_no = cls._clean_text(snapshot.get('work_order_no'))
+        order_ref = cls._clean_text(report.order_ref)
+        if not work_order_no or not order_ref:
+            return
+
+        if not await cls._is_last_operation_group_complete(
+            db,
+            work_order_no=work_order_no,
+            order_ref=order_ref,
+        ):
+            return
+
+        work_order = await WorkOrderDao.get_work_order_by_order_no(db, work_order_no)
+        if not work_order or int(getattr(work_order, 'is_deleted', 0) or 0) == 1:
+            return
+        if int(work_order.status or 0) in [3, 4]:
+            return
+
+        plan_quantity = Decimal(str(work_order.plan_quantity or 0))
+        if plan_quantity <= 0:
+            return
+
+        current_completed = Decimal(str(work_order.completed_quantity or 0))
+        current_qualified = Decimal(str(work_order.qualified_quantity or 0))
+        current_unqualified = Decimal(str(work_order.unqualified_quantity or 0))
+        current_actual_hours = Decimal(str(work_order.actual_hours or 0))
+        report_hours = Decimal(str(report.actual_hours or 0))
+        finish_quantity = max(plan_quantity - current_completed, Decimal('0'))
+        completed_after_finish = current_completed + finish_quantity
+        pending_quality_quantity = max(
+            completed_after_finish - current_qualified - current_unqualified,
+            Decimal('0'),
+        )
+        if finish_quantity <= 0 and pending_quality_quantity <= 0:
+            return
+
+        report_time = report.report_time or datetime.now()
+        worker_name = cls._clean_text(operator_name) or cls._clean_text(report.operator) or None
+
+        if finish_quantity > 0 and int(work_order.status or 0) != 5:
+            await WorkReportDao.add_work_report_dao(
+                db,
+                WorkReportModel(
+                    order_id=work_order.id,
+                    order_no=work_order.order_no,
+                    mold_no=work_order.mold_no,
+                    part_no=work_order.part_no,
+                    part_name=work_order.part_name,
+                    worker_id=user_id,
+                    worker_name=worker_name,
+                    report_type=3,
+                    report_quantity=float(finish_quantity),
+                    qualified_quantity=0,
+                    unqualified_quantity=0,
+                    work_hours=float(report_hours),
+                    start_time=work_order.actual_start_time or report_time,
+                    end_time=report_time,
+                    equipment_name=report.resource,
+                    remark='last operation complete auto sync',
+                    created_at=report_time,
+                    created_by=user_id,
+                ),
+            )
+
+        if pending_quality_quantity > 0:
+            await WorkReportDao.add_work_report_dao(
+                db,
+                WorkReportModel(
+                    order_id=work_order.id,
+                    order_no=work_order.order_no,
+                    mold_no=work_order.mold_no,
+                    part_no=work_order.part_no,
+                    part_name=work_order.part_name,
+                    worker_id=user_id,
+                    worker_name=worker_name,
+                    report_type=5,
+                    report_quantity=float(pending_quality_quantity),
+                    qualified_quantity=float(pending_quality_quantity),
+                    unqualified_quantity=0,
+                    start_time=report_time,
+                    end_time=report_time,
+                    equipment_name=report.resource,
+                    remark='last operation quality pass auto sync',
+                    created_at=report_time,
+                    created_by=user_id,
+                ),
+            )
+
+        await WorkOrderDao.edit_work_order_dao(
+            db,
+            {
+                'id': work_order.id,
+                'status': 3,
+                'actual_start_time': work_order.actual_start_time or report_time,
+                'actual_end_time': report_time,
+                'completed_quantity': max(completed_after_finish, current_completed),
+                'qualified_quantity': current_qualified + pending_quality_quantity,
+                'unqualified_quantity': current_unqualified,
+                'actual_hours': current_actual_hours + report_hours,
+                'progress': 100,
+            },
+        )
+
+        from module_admin.service.work_report_service import WorkReportService
+
+        await WorkReportService._refresh_part_and_mold_status(db, work_order.part_id, work_order.mold_id)
+        await WorkReportService._refresh_parent_work_order_by_rework(db, work_order)
+
+    @classmethod
     async def get_dashboard_orders_services(
         cls,
         db: AsyncSession,
@@ -861,6 +1007,14 @@ class ProcedureWorkReportService:
         )
         if report_type == 'start':
             await cls._sync_work_order_start_from_first_operation(
+                db,
+                snapshot=snapshot,
+                report=report_model,
+                user_id=user_id,
+                operator_name=operator_name,
+            )
+        if report_type == 'complete':
+            await cls._sync_work_order_complete_from_last_operation(
                 db,
                 snapshot=snapshot,
                 report=report_model,
