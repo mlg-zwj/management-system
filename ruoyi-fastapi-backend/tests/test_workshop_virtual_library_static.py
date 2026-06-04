@@ -118,3 +118,6 @@ def test_workshop_virtual_inbound_keeps_operation_id_as_text_for_asyncpg():
 
     assert "'operation_id': operation_id" in source
     assert "'operation_id': cls._numeric_id_or_none(operation_id)" not in source
+    assert "'source_operation_id': operation_id" in source
+    assert ':source_operation_id, :source_operation_name,' in source
+    assert '_numeric_id_or_none(operation_id)' not in source
