@@ -141,20 +141,45 @@ class PurchaseDecisionService:
             return payloads
 
         sorted_configs = cls._sort_supplier_category_configs(config_rows)
-        allowed_supplier_ids = {int(getattr(item, 'supplier_id')) for item in sorted_configs if getattr(item, 'supplier_id', None) is not None}
+        raw_config_supplier_ids = [
+            int(getattr(item, 'supplier_id'))
+            for item in sorted_configs
+            if getattr(item, 'supplier_id', None) is not None
+        ]
+        if not raw_config_supplier_ids:
+            return []
+
+        payload_supplier_ids = {int(item.get('partner_id')) for item in payloads if item.get('partner_id') is not None}
+        if set(raw_config_supplier_ids).issubset(payload_supplier_ids):
+            supplier_partner_ref_map = {
+                supplier_id: {'partner_id': supplier_id}
+                for supplier_id in raw_config_supplier_ids
+            }
+        else:
+            supplier_partner_ref_map = await PurchaseGroupSupplierCandidateService.resolve_supplier_partner_refs(
+                db,
+                raw_config_supplier_ids,
+            )
+        allowed_supplier_ids = {
+            int(item['partner_id'])
+            for item in supplier_partner_ref_map.values()
+            if item.get('partner_id') is not None
+        }
         if not allowed_supplier_ids:
             return []
 
-        config_order_map = {
-            int(getattr(item, 'supplier_id')): index
-            for index, item in enumerate(sorted_configs, start=1)
-            if getattr(item, 'supplier_id', None) is not None
-        }
-        config_priority_map = {
-            int(getattr(item, 'supplier_id')): getattr(item, 'priority_no', None)
-            for item in sorted_configs
-            if getattr(item, 'supplier_id', None) is not None
-        }
+        config_order_map = {}
+        config_priority_map = {}
+        for index, item in enumerate(sorted_configs, start=1):
+            raw_supplier_id = getattr(item, 'supplier_id', None)
+            if raw_supplier_id is None:
+                continue
+            supplier_ref = supplier_partner_ref_map.get(int(raw_supplier_id))
+            if supplier_ref is None or supplier_ref.get('partner_id') is None:
+                continue
+            partner_id = int(supplier_ref['partner_id'])
+            config_order_map.setdefault(partner_id, index)
+            config_priority_map.setdefault(partner_id, getattr(item, 'priority_no', None))
 
         filtered_payloads = []
         for item in payloads:
@@ -698,7 +723,7 @@ class PurchaseDecisionService:
                 else []
             )
             payloads = [cls._candidate_row_to_payload(item) for item in candidates]
-            payloads = await cls._filter_candidate_payloads_by_existing_partners(db, payloads)
+            payloads = await cls._normalize_candidate_payload_partner_refs(db, payloads)
             payloads = await cls._apply_receive_site_priority(db, group, payloads)
             payloads = await cls._apply_supplier_price_priority(db, group, details, payloads)
             payloads = await cls._apply_supplier_category_config_priority(db, group, payloads)
@@ -767,7 +792,7 @@ class PurchaseDecisionService:
         }
 
     @classmethod
-    async def _filter_candidate_payloads_by_existing_partners(cls, db: AsyncSession, payloads: list[dict]) -> list[dict]:
+    async def _normalize_candidate_payload_partner_refs(cls, db: AsyncSession, payloads: list[dict]) -> list[dict]:
         if not payloads or not hasattr(db, 'execute'):
             return payloads
 
@@ -779,17 +804,20 @@ class PurchaseDecisionService:
         if not supplier_ids:
             return []
 
-        partners = await PartnerDao.list_partners_by_ids(db, supplier_ids)
-        existing_supplier_ids = {
-            int(item.id)
-            for item in partners
-            if getattr(item, 'id', None) is not None
-        }
-        return [
-            item
-            for item in payloads
-            if item.get('partner_id') is not None and int(item.get('partner_id')) in existing_supplier_ids
-        ]
+        supplier_ref_map = await PurchaseGroupSupplierCandidateService.resolve_supplier_partner_refs(db, supplier_ids)
+        normalized_payloads = []
+        for item in payloads:
+            partner_id = item.get('partner_id')
+            if partner_id is None:
+                continue
+            supplier_ref = supplier_ref_map.get(int(partner_id))
+            if supplier_ref is None or supplier_ref.get('partner_id') is None:
+                continue
+            normalized_partner_id = int(supplier_ref['partner_id'])
+            item['partner_id'] = normalized_partner_id
+            item['partner_name'] = supplier_ref.get('partner_name') or item.get('partner_name')
+            normalized_payloads.append(item)
+        return normalized_payloads
 
     @staticmethod
     def _candidate_payload_to_object(payload: dict):

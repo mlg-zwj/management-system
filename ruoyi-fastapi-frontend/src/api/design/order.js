@@ -15,6 +15,13 @@ export function getDesignOrderDetail(requestId) {
   });
 }
 
+export function approveDesignOrder(requestId) {
+  return request({
+    url: `/design/order/${requestId}/approve`,
+    method: "post",
+  });
+}
+
 export function updateDesignOrderItem(detailId, data) {
   return request({
     url: `/design/order/item/${detailId}`,

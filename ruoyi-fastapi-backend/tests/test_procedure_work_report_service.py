@@ -138,7 +138,8 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 db,
                 snapshot={
                     'work_order_no': 'WO202606040001',
-                    'part_code': 'P1',
+                    'part_code': 'UP-02',
+                    'part_name': '上模座',
                     'process_name': 'rough',
                     'operation_sequence': 10,
                     'quantity': 2,
@@ -160,9 +161,87 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         payload = inbound.await_args.args[1]
         self.assertEqual(payload.biz_event_id, 'procedure-finish-op-10')
         self.assertEqual(payload.work_order_no, 'WO202606040001')
-        self.assertEqual(payload.part_no, 'P1')
+        self.assertEqual(payload.part_no, 'UP-02')
+        self.assertEqual(payload.part_name, '上模座')
         self.assertEqual(payload.operation_id, '10')
         self.assertEqual(payload.quantity, 2)
+
+    async def test_non_first_operation_start_outbounds_previous_virtual_inventory(self):
+        db = SimpleNamespace()
+        rows = [
+            {
+                'reference': 'op-10',
+                'operationplan_status': 'completed',
+                'operation_name': 'P1 rough',
+                'process_name': 'rough',
+                'quantity': 2,
+                'quantity_completed': 2,
+                'operation_sequence': 10,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20',
+                'operationplan_status': 'confirmed',
+                'operation_name': 'P1 finish',
+                'process_name': 'finish',
+                'quantity': 2,
+                'quantity_completed': 0,
+                'operation_sequence': 20,
+                'latest_report_type': None,
+            },
+        ]
+
+        with (
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no',
+                AsyncMock(return_value=rows),
+            ),
+            patch(
+                'module_admin.service.procedure_work_report_service.WorkshopVirtualLibraryService.outbound_services',
+                AsyncMock(),
+            ) as outbound,
+        ):
+            await ProcedureWorkReportService._sync_virtual_inventory_outbound_from_started_operation(
+                db,
+                snapshot={
+                    'work_order_no': 'WO202606040001',
+                    'part_code': 'UP-02',
+                    'part_name': '上模座',
+                    'quantity': 2,
+                    'scheduled_resource': 'CNC03',
+                },
+                report=ProcedureWorkReportModel(
+                    order_ref='op-20',
+                    report_type='start',
+                    resource='CNC03',
+                    operator='Operator A',
+                    report_time=datetime(2026, 6, 4, 14, 10, 0),
+                ),
+                user_id=7,
+                operator_name='Operator A',
+            )
+
+        outbound.assert_awaited_once()
+        payload = outbound.await_args.args[1]
+        self.assertEqual(payload.biz_event_id, 'procedure-start-op-20')
+        self.assertEqual(payload.work_order_no, 'WO202606040001')
+        self.assertEqual(payload.part_no, 'UP-02')
+        self.assertEqual(payload.part_name, '上模座')
+        self.assertEqual(payload.source_operation_id, '10')
+        self.assertEqual(payload.target_operation_id, '20')
+        self.assertEqual(payload.quantity, 2)
+
+    def test_operation_snapshot_prefers_work_order_part_fields(self):
+        source = (
+            BACKEND_ROOT
+            / 'module_admin'
+            / 'dao'
+            / 'procedure_work_report_dao.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('LEFT JOIN work_order wo', source)
+        self.assertIn('nullif(wo.part_no', source)
+        self.assertIn('nullif(wo.part_name', source)
 
     async def test_dashboard_outsource_generates_shared_outsource_id(self):
         db = SimpleNamespace()
@@ -209,6 +288,23 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['outsource_order_synced'])
         ensure_order.assert_awaited_once()
         self.assertEqual(add_report.await_args.kwargs['outsource_id'], 'OS-20260604101010-ABCD')
+
+    async def test_dashboard_order_action_returns_virtual_sync_messages(self):
+        db = SimpleNamespace()
+
+        with patch(
+            'module_admin.service.procedure_work_report_service.ProcedureWorkReportService.add_procedure_work_report_services',
+            AsyncMock(return_value={'syncMessages': ['已入临时库：TMP1，数量 1']}),
+        ):
+            result = await ProcedureWorkReportService.run_dashboard_order_action_services(
+                db,
+                reference='op-10',
+                action='finish',
+                user_id=7,
+                operator_name='Operator A',
+            )
+
+        self.assertEqual(result['syncMessages'], ['已入临时库：TMP1，数量 1'])
 
     async def test_last_operation_complete_syncs_work_order_finish_and_quality_pass(self):
         db = SimpleNamespace()

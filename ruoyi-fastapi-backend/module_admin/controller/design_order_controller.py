@@ -64,6 +64,28 @@ async def get_design_order_detail(
 
 
 @design_order_controller.post(
+    "/{request_id}/approve",
+    summary="设计主管确认设计订单并转采购审批",
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="设计订单转采购审批", business_type=BusinessType.UPDATE)
+async def approve_design_order(
+    request: Request,
+    request_id: int,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.approve_design_order_services(
+        query_db,
+        request_id,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("设计订单转采购审批成功")
+    return ResponseUtil.success(data=result, msg="已转采购审批")
+
+
+@design_order_controller.post(
     "/item/{detail_id}/scrap-decision",
     summary="保存设计订单明细闲置料决策",
     response_model=DataResponseModel[dict],

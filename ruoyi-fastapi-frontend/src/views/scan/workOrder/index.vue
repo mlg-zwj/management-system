@@ -900,6 +900,13 @@ const currentMaterialActionType = ref('issue')
 const abnormalActionOpen = ref(false)
 const abnormalActionType = ref('reschedule')
 const previewOpen = ref(false)
+
+function showVirtualSyncMessages(data) {
+  const syncMessages = Array.isArray(data?.syncMessages) ? data.syncMessages : []
+  syncMessages.filter(Boolean).forEach((item) => {
+    ElMessage.success(item)
+  })
+}
 const previewTitle = ref('')
 const previewSrc = ref('')
 const previewLoading = ref(false)
@@ -2541,7 +2548,7 @@ async function submitProcedureReport() {
         ? procedureForm.qualifiedQuantity
         : (procedureForm.qualityDisposition === 'rework' ? procedureForm.reworkQuantity : procedureForm.scrapQuantity))
       : procedureForm.actualQuantity
-    await runDashboardOrderAction({
+    const { data } = await runDashboardOrderAction({
       reference: procedureForm.reference,
       action: dashboardAction,
       faceDetail: procedureForm.faceDetail || undefined,
@@ -2557,6 +2564,7 @@ async function submitProcedureReport() {
       remark: procedureForm.remark || undefined,
     })
     ElMessage.success(`${procedureActionLabelMap[procedureForm.action] || '操作'}成功`)
+    showVirtualSyncMessages(data)
     procedureOpen.value = false
     procedureRowsWorkOrderNo.value = ''
     await loadScanDetail()

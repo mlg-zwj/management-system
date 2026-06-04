@@ -31,6 +31,22 @@ sys.modules["utils.common_util"] = common_util_stub
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 
 
+class _FakeScalarResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows
+
+
+class _FakeDbResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def scalars(self):
+        return _FakeScalarResult(self._rows)
+
+
 class PurchaseGroupSupplierCandidateServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_build_payloads_uses_category_config_as_primary_source(self):
         group = {
@@ -77,6 +93,45 @@ class PurchaseGroupSupplierCandidateServiceTestCase(unittest.IsolatedAsyncioTest
         self.assertEqual([item["partner_id"] for item in payloads], [920208, 920209])
         self.assertEqual(payloads[0]["source_type"], "category_config")
         self.assertEqual(payloads[0]["metadata"]["detailIds"], [1044, 1045])
+
+    async def test_build_payloads_resolves_category_config_user_id_to_bound_partner(self):
+        group = {
+            "id": 98,
+            "request_id": 78,
+            "group_uid": "MS-78-98",
+            "biz_type": "steel_plate",
+            "category_name": "mold-base",
+        }
+        details = [{"request_detail_id": 1044, "material_id": None, "material_name": "upper plate"}]
+        config_rows = [
+            SimpleNamespace(supplier_id=920208, supplier_name="Kebo user", enabled=1, priority_no=1),
+        ]
+        user_rows = [
+            SimpleNamespace(user_id=920208, partner_id=208, partner_name="Kebo from user"),
+        ]
+        partner = SimpleNamespace(id=208, partner_name="Kebo partner", status="active", is_deleted=0, partner_type=2)
+        db = SimpleNamespace(execute=AsyncMock(return_value=_FakeDbResult(user_rows)))
+
+        with (
+            patch(
+                "module_admin.service.purchase_group_supplier_candidate_service.SupplierSplitCategoryConfigDao.list_by_category",
+                AsyncMock(return_value=config_rows),
+            ),
+            patch(
+                "module_admin.service.purchase_group_supplier_candidate_service.PartnerDao.list_partners_by_ids",
+                AsyncMock(side_effect=[[], [partner]]),
+            ),
+        ):
+            payloads = await PurchaseGroupSupplierCandidateService.build_payloads(
+                db,
+                group=group,
+                details=details,
+                operator_id=1,
+            )
+
+        self.assertEqual([item["partner_id"] for item in payloads], [208])
+        self.assertEqual(payloads[0]["partner_name"], "Kebo partner")
+        self.assertEqual(payloads[0]["source_type"], "category_config")
 
     async def test_build_payloads_skips_category_config_with_missing_partner(self):
         group = {
