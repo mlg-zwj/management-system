@@ -393,6 +393,7 @@ import {
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
 import { listPurchaseSupplierDelivery, getPurchaseSupplierDelivery } from "@/api/purchase/supplierDelivery";
 import { listOutsourceBatch, listOutsourceBatchItems } from "@/api/production/outsourceBatch";
+import { listEntrustPendingInbound, getEntrustPendingInboundLines } from "@/api/entrust/arrivalConfirm";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { listMaterial } from "@/api/master/material";
 import { listWarehouse } from "@/api/master/warehouse";
@@ -1464,14 +1465,10 @@ async function loadProcessorDeliveryOptions(partnerId, currentDetails = [], show
   if (!partnerId) {
     return;
   }
-  const response = await listOutsourceBatch({
-    pageNum: 1,
-    pageSize: 1000,
-    supplierId: partnerId
-  });
+  const response = await listEntrustPendingInbound({ supplierId: partnerId });
   processorDeliveryOptions.value = (response.rows || [])
     .map(item => normalizeProcessorDelivery(item))
-    .filter(item => Number(item.status) !== 4 && Number(item.itemCount || 0) > 0);
+    .filter(item => Number(item.itemCount || 0) > 0);
   if (showTips && !processorDeliveryOptions.value.length) {
     ElMessage.warning("该加工商暂无可入库发货单");
   }
@@ -1488,7 +1485,7 @@ async function loadProcessorDeliveryDetailList(deliveryId, currentDetails = [], 
     return;
   }
   const delivery = processorDeliveryOptions.value.find(item => Number(item.id) === Number(deliveryId));
-  const response = await listOutsourceBatchItems(deliveryId, { pageNum: 1, pageSize: 1000 });
+  const response = await getEntrustPendingInboundLines(deliveryId);
   const rows = response.rows || response.data || [];
   const currentDetailMap = new Map(
     currentDetails

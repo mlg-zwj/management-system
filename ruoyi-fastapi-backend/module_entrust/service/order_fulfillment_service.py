@@ -317,15 +317,36 @@ class OrderFulfillmentService:
         await OrderFulfillmentService.ensure_order_parts(db, order)
         await db.commit()
 
+        # 获取委外类型
+        project = (await db.execute(
+            select(EntrustProject).where(EntrustProject.id == order.project_id)
+        )).scalar_one_or_none() if order.project_id else None
+        outsource_type = order.outsource_type or (project.outsource_type if project else 'part')
+
         parts = (await db.execute(
             select(EntrustOrderPart).where(EntrustOrderPart.order_id == order_id).order_by(EntrustOrderPart.id)
         )).scalars().all()
+
+        # 批量查询 is_end_operation 标志
+        from module_entrust.utils.upload_line_lookup import build_end_operation_map
+        end_op_map = {}
+        if project and outsource_type == 'operation':
+            lookup_pairs = [(p.mold_code, p.part_no) for p in parts if p.mold_code and p.part_no]
+            end_op_map = await build_end_operation_map(db, project_id=project.id, parts=lookup_pairs)
+
         result = []
         for p in parts:
             shipped = await OrderFulfillmentService._material_shipped_qty(db, p.id)
             received = await OrderFulfillmentService._material_received_qty(db, p.id)
             prod_shipped = await OrderFulfillmentService._product_shipped_qty(db, p.id)
             prod_received = await OrderFulfillmentService._product_received_qty(db, p.id)
+
+            is_end_op = end_op_map.get(((p.mold_code or '').strip().upper(), (p.part_no or '').strip().upper())) if end_op_map else None
+            if outsource_type == 'part' or is_end_op is True:
+                target_warehouse = '成品库'
+            else:
+                target_warehouse = '半成品库'
+
             result.append({
                 'id': p.id,
                 'part_no': p.part_no,
@@ -338,6 +359,9 @@ class OrderFulfillmentService:
                 'material_received_qty': received,
                 'product_shipped_qty': prod_shipped,
                 'product_received_qty': prod_received,
+                'outsource_type': outsource_type,
+                'is_end_operation': is_end_op,
+                'target_warehouse': target_warehouse,
             })
         return result
 

@@ -37,3 +37,18 @@ export function confirmEntrustInbound(shipmentId, data) {
     data
   })
 }
+
+export function listEntrustPendingInbound(query) {
+  return request({
+    url: '/entrust/arrival-confirm/inbound-pending',
+    method: 'get',
+    params: query
+  })
+}
+
+export function getEntrustPendingInboundLines(shipmentId) {
+  return request({
+    url: '/entrust/arrival-confirm/inbound-pending/' + shipmentId + '/lines',
+    method: 'get'
+  })
+}
