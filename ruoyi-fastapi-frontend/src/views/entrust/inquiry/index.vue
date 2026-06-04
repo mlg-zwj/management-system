@@ -10,7 +10,39 @@
             <template #default="scope">
                <div style="padding: 12px 20px">
                   <div style="font-weight:bold;margin-bottom:8px">加工方报价排名</div>
-                  <el-table :data="scope.row.suppliers" border size="small">
+                  <el-table :data="scope.row.suppliers" border size="small" row-key="supplier_id">
+                     <el-table-column type="expand" width="40">
+                        <template #default="s">
+                           <div v-if="s.row.quote_history && s.row.quote_history.length" style="padding:8px 12px 8px 48px">
+                              <div style="font-weight:600;margin-bottom:6px;color:#606266">历史报价</div>
+                              <el-table :data="s.row.quote_history" border size="small">
+                                 <el-table-column label="报价时间" width="160" align="center">
+                                    <template #default="h">
+                                       {{ h.row.quoted_at ? String(h.row.quoted_at).replace('T',' ').substring(0,16) : '-' }}
+                                    </template>
+                                 </el-table-column>
+                                 <el-table-column label="报价总额" width="120" align="center">
+                                    <template #default="h">
+                                       <span v-if="h.row.unit_price" style="color:#909399">¥{{ h.row.unit_price }}</span>
+                                       <span v-else>-</span>
+                                    </template>
+                                 </el-table-column>
+                                 <el-table-column label="备注" prop="note" min-width="120" :show-overflow-tooltip="true" />
+                                 <el-table-column label="报价明细" min-width="200">
+                                    <template #default="h">
+                                       <template v-if="h.row.lines_json && h.row.lines_json.length">
+                                          <span v-for="(line, idx) in h.row.lines_json" :key="idx" style="margin-right:12px">
+                                             {{ line.part_name || line.part_no }}：¥{{ line.total_price || 0 }}
+                                          </span>
+                                       </template>
+                                       <span v-else style="color:#999">-</span>
+                                    </template>
+                                 </el-table-column>
+                              </el-table>
+                           </div>
+                           <div v-else style="padding:8px 48px;color:#999;font-size:13px">暂无历史报价</div>
+                        </template>
+                     </el-table-column>
                      <el-table-column label="排名" width="70" align="center">
                         <template #default="s">
                            <span v-if="s.row.rank" style="font-weight:bold;color:#409EFF">#{{ s.row.rank }}</span>
@@ -76,10 +108,21 @@
                      <el-table-column label="备注" width="140" :show-overflow-tooltip="true">
                         <template #default="s">{{ s.row.note || '-' }}</template>
                      </el-table-column>
-                     <el-table-column label="操作" width="250" align="center">
+                     <el-table-column label="操作" width="300" align="center">
                         <template #default="s">
-                           <el-button link type="primary" @click="doAward(scope.row, s.row)" v-if="canAward && s.row.unit_price && !scope.row.has_order">确认下单</el-button>
-                           <el-tag v-if="scope.row.has_order" type="success" size="small" style="margin-right:8px">已下单</el-tag>
+                           <el-button
+                              link type="primary"
+                              @click="doAward(scope.row, s.row)"
+                              v-if="canAward && s.row.unit_price && !s.row.has_effective_order"
+                           >确认下单</el-button>
+                           <el-tooltip
+                              v-else-if="canAward && s.row.unit_price && s.row.has_effective_order"
+                              :content="s.row.award_blocked_reason || '已存在有效订单，暂不可重复下单'"
+                              placement="top"
+                           >
+                              <span class="award-disabled-tip">不可下单</span>
+                           </el-tooltip>
+                           <el-tag v-if="s.row.has_effective_order" type="warning" size="small" style="margin-right:8px">已有有效订单</el-tag>
                            <el-button link type="warning" @click="goChat(s.row)">对话</el-button>
                            <el-button link type="primary" @click="exportQuotationForSupplier(scope.row, s.row)" v-if="s.row.lines_json && s.row.lines_json.length">导出报价单</el-button>
                         </template>
@@ -127,7 +170,10 @@
          </el-table-column>
          <el-table-column label="操作" align="center" width="280" class-name="small-padding fixed-width">
             <template #default="scope">
-               <el-button link type="primary" icon="Trophy" @click="handleAward(scope.row)" v-if="canAward && !scope.row.has_order">确认下单</el-button>
+               <el-button link type="primary" icon="Trophy" @click="handleAward(scope.row)" v-if="canAward && !scope.row.has_order">展开比价下单</el-button>
+               <el-tooltip v-else-if="canAward && scope.row.has_order" content="该项目已有加工方存在有效订单，请在列表中查看各加工方状态" placement="top">
+                  <span class="award-disabled-tip">已有有效订单</span>
+               </el-tooltip>
                <el-button link type="primary" icon="Refresh" @click="refreshGroup(scope.row)">刷新</el-button>
                <el-button link type="primary" icon="Download" @click="exportInquiryXlsx(scope.row)">导出询价单</el-button>
                <el-button link type="warning" icon="Picture" @click="openDrawingPanel(scope.row)">图纸</el-button>
@@ -241,6 +287,10 @@ function refreshGroup(row) {
 }
 
 function doAward(groupRow, supplier) {
+   if (supplier.has_effective_order) {
+      proxy.$modal.msgWarning(supplier.award_blocked_reason || '已存在有效订单，暂不可重复下单');
+      return;
+   }
    const inquiryId = supplier.request_id
    const quotationId = supplier.quotation_id
    if (!inquiryId || !quotationId) {
@@ -490,6 +540,12 @@ startPolling();
 <style scoped>
 .mr4 { margin-right: 4px; }
 .mb8 { margin-bottom: 8px; }
+.award-disabled-tip {
+  color: #c0c4cc;
+  font-size: 12px;
+  cursor: not-allowed;
+  margin-right: 8px;
+}
 </style>
 
 <style>
