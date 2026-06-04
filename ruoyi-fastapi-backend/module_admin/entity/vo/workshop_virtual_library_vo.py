@@ -1,8 +1,14 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
+
+
+def _coerce_operation_text(value: Any) -> Any:
+    if value is None:
+        return None
+    return str(value).strip()
 
 
 class WorkshopVirtualInboundModel(BaseModel):
@@ -28,6 +34,11 @@ class WorkshopVirtualInboundModel(BaseModel):
     event_time: datetime | None = Field(default=None, description='event time')
     remark: str | None = Field(default=None, description='remark')
 
+    @field_validator('operation_id', mode='before')
+    @classmethod
+    def validate_operation_id(cls, value: Any) -> Any:
+        return _coerce_operation_text(value)
+
 
 class WorkshopVirtualOutboundModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -52,6 +63,11 @@ class WorkshopVirtualOutboundModel(BaseModel):
     event_time: datetime | None = Field(default=None, description='event time')
     remark: str | None = Field(default=None, description='remark')
 
+    @field_validator('source_operation_id', 'target_operation_id', mode='before')
+    @classmethod
+    def validate_operation_ids(cls, value: Any) -> Any:
+        return _coerce_operation_text(value)
+
 
 class WorkshopVirtualInventoryQueryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -71,6 +87,11 @@ class WorkshopVirtualInventoryQueryModel(BaseModel):
     biz_event_id: str | None = Field(default=None, description='business event id')
     begin_time: datetime | None = Field(default=None, description='begin time')
     end_time: datetime | None = Field(default=None, description='end time')
+
+    @field_validator('operation_id', 'source_operation_id', 'target_operation_id', mode='before')
+    @classmethod
+    def validate_operation_filters(cls, value: Any) -> Any:
+        return _coerce_operation_text(value)
 
 
 class WorkshopVirtualFlowQueryModel(BaseModel):
@@ -122,6 +143,11 @@ class WorkshopVirtualInventoryModel(BaseModel):
     remark: str | None = None
     created_at: datetime | None = None
 
+    @field_validator('operation_id', 'source_operation_id', 'target_operation_id', mode='before')
+    @classmethod
+    def validate_operation_ids(cls, value: Any) -> Any:
+        return _coerce_operation_text(value)
+
 
 class WorkshopVirtualFlowModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -150,3 +176,8 @@ class WorkshopVirtualFlowModel(BaseModel):
     callback_error: str | None = None
     remark: str | None = None
     created_at: datetime | None = None
+
+    @field_validator('source_operation_id', 'target_operation_id', mode='before')
+    @classmethod
+    def validate_operation_ids(cls, value: Any) -> Any:
+        return _coerce_operation_text(value)

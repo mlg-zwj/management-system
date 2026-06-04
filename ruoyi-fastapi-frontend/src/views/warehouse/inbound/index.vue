@@ -574,6 +574,11 @@ function createDefaultDetail() {
     processorDeliveryDetailId: undefined,
     outsourceOrderId: undefined,
     outsourceScope: undefined,
+    isLastOperation: undefined,
+    processId: undefined,
+    processName: undefined,
+    operationId: undefined,
+    operationName: undefined,
     deliveryNo: undefined,
     batchNo: undefined,
     bomId: undefined,
@@ -620,6 +625,46 @@ function toNumber(value, precision = 3) {
     return 0;
   }
   return Number(numberValue.toFixed(precision));
+}
+
+function normalizeLastOperationFlag(value) {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (value === true || value === 1 || value === "1") {
+    return 1;
+  }
+  if (value === false || value === 0 || value === "0") {
+    return 0;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (["true", "yes", "y"].includes(normalized)) {
+    return 1;
+  }
+  if (["false", "no", "n"].includes(normalized)) {
+    return 0;
+  }
+  return undefined;
+}
+
+function resolveProcessorDetailTarget(detail = {}) {
+  const scope = String(detail.outsourceScope ?? detail.outsource_scope ?? "").trim().toLowerCase();
+  if (scope === "part") {
+    return "finished";
+  }
+  if (scope !== "operation") {
+    return undefined;
+  }
+  const isLastOperation = normalizeLastOperationFlag(detail.isLastOperation ?? detail.is_last_operation);
+  if (isLastOperation === undefined) {
+    return undefined;
+  }
+  return isLastOperation === 1 ? "finished" : "semi_finished";
+}
+
+function resolveProcessorTargetFromDetails(details = []) {
+  const targets = [...new Set(details.map(resolveProcessorDetailTarget).filter(Boolean))];
+  return targets.length === 1 ? targets[0] : undefined;
 }
 
 function withDetailUiState(detail = {}) {
@@ -911,6 +956,11 @@ function normalizeInboundDetail(source = {}) {
     processorDeliveryDetailId: source.processorDeliveryDetailId ?? source.processor_delivery_detail_id,
     outsourceOrderId: source.outsourceOrderId ?? source.outsource_order_id,
     outsourceScope: source.outsourceScope ?? source.outsource_scope,
+    isLastOperation: normalizeLastOperationFlag(source.isLastOperation ?? source.is_last_operation),
+    processId: source.processId ?? source.process_id,
+    processName: source.processName ?? source.process_name,
+    operationId: source.operationId ?? source.operation_id,
+    operationName: source.operationName ?? source.operation_name,
     deliveryNo: source.deliveryNo ?? source.delivery_no,
     batchNo: source.batchNo ?? source.batch_no,
     bomId: source.bomId ?? source.bom_id,
@@ -971,6 +1021,13 @@ function normalizeProcessorDeliveryDetail(source = {}, currentDetail = undefined
     processorDeliveryDetailId: source.id,
     outsourceOrderId: source.outsourceOrderId ?? source.outsource_order_id,
     outsourceScope: source.outsourceScope ?? source.outsource_scope ?? delivery?.outsourceScope,
+    isLastOperation: normalizeLastOperationFlag(
+      source.isLastOperation ?? source.is_last_operation ?? delivery?.isLastOperation ?? delivery?.is_last_operation
+    ),
+    processId: source.processId ?? source.process_id,
+    processName: source.processName ?? source.process_name,
+    operationId: source.operationId ?? source.operation_id,
+    operationName: source.operationName ?? source.operation_name,
     deliveryNo: source.batchNo ?? source.batch_no ?? delivery?.batchNo,
     batchNo: source.batchNo ?? source.batch_no ?? delivery?.batchNo,
     materialId: source.materialId ?? source.material_id,
@@ -1455,6 +1512,15 @@ async function loadProcessorDeliveryDetailList(deliveryId, currentDetails = [], 
   form.value.deliveryNo = delivery?.batchNo;
   form.value.orderId = undefined;
   form.value.orderNo = delivery?.batchNo;
+  const inferredProcessorTarget = resolveProcessorTargetFromDetails(mappedDetails);
+  if (inferredProcessorTarget) {
+    form.value.processorInboundTarget = inferredProcessorTarget;
+  } else if (delivery?.outsourceScope === "operation") {
+    form.value.processorInboundTarget = "semi_finished";
+  } else if (delivery?.outsourceScope === "part") {
+    form.value.processorInboundTarget = "finished";
+  }
+  ensureDefaultWarehouse();
   calculateTotal();
   if (!showTips) {
     return;
@@ -2173,6 +2239,11 @@ async function submitForm() {
       processorDeliveryDetailId: item.processorDeliveryDetailId,
       outsourceOrderId: item.outsourceOrderId,
       outsourceScope: item.outsourceScope,
+      isLastOperation: normalizeLastOperationFlag(item.isLastOperation),
+      processId: item.processId,
+      processName: item.processName,
+      operationId: item.operationId,
+      operationName: item.operationName,
       bomId: submittingAsOtherInbound ? undefined : item.bomId,
       materialRequirementId: item.materialRequirementId,
       materialId: item.materialId,
