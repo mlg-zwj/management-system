@@ -13,6 +13,7 @@ from module_admin.service.design_upload_parse_service import DesignUploadParseSe
 from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class DesignUploadImportService:
@@ -215,6 +216,7 @@ class DesignUploadImportService:
         normalized_design_order_type = cls._normalize_design_order_type(raw_design_order_type)
         normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
         is_legacy_process_abnormal = raw_design_order_type == "process_abnormal"
+        design_pending_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=1,
@@ -227,6 +229,9 @@ class DesignUploadImportService:
             change_reason_sub_type=normalized_design_order_sub_type if is_legacy_process_abnormal else None,
             urgency_level=urgency_level,
             expected_date=resolved_expected_date,
+            approval_status="design_pending",
+            current_stage_code="approval_confirm",
+            stage_snapshot=design_pending_snapshot,
             source_system="design_upload",
             source_type=source_type,
             source_file_name=session.file_name,

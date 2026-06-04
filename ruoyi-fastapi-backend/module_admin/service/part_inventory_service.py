@@ -26,6 +26,7 @@ from module_admin.entity.vo.part_inventory_vo import (
     PartInventoryOutboundItemModel,
     PartInventoryOutboundModel,
     PartInventoryOutboundPageQueryModel,
+    ProductionFinishedInboundModel,
     SemiFinishedStartProductionModel,
     PartInventoryPageQueryModel,
 )
@@ -1058,6 +1059,126 @@ class PartInventoryService:
             'callbackStatus': callback_status,
             'callbackError': callback_error,
             'message': 'outsource inbound created',
+        }
+
+    @classmethod
+    async def production_finished_inbound_services(
+        cls, db: AsyncSession, request: ProductionFinishedInboundModel, created_by: int | None = None
+    ) -> dict:
+        if request.source_system != 'mold-scheduling':
+            raise ServiceException(message='sourceSystem必须是mold-scheduling')
+        biz_event_id = cls._clean_text(request.biz_event_id)
+        if not biz_event_id:
+            raise ServiceException(message='bizEventId不能为空')
+        work_order_no = cls._clean_text(request.work_order_no)
+        if not work_order_no:
+            raise ServiceException(message='workOrderNo不能为空')
+        part_no = cls._clean_text(request.part_no)
+        if not part_no:
+            raise ServiceException(message='partNo不能为空')
+        quantity = cls._to_decimal(request.quantity)
+        if quantity <= 0:
+            raise ServiceException(message='成品入库数量必须大于0')
+
+        callback_ref = cls._clean_text(request.callback_ref) or f'production-finished:{biz_event_id}'
+        event_key = f'mold-scheduling:{biz_event_id}:production_finished_inbound'
+        exists_flow = await PartInventoryFlowDao.get_by_source_event_key(db, event_key)
+        if exists_flow:
+            return {
+                'success': True,
+                'duplicate': True,
+                'inventoryId': exists_flow.inventory_id,
+                'inventoryNo': exists_flow.inventory_no,
+                'inventoryType': 'finished',
+                'quantity': float(exists_flow.quantity or 0),
+                'flowNo': exists_flow.flow_no,
+                'bizEventId': biz_event_id,
+                'message': 'idempotent result',
+            }
+
+        warehouse = await cls._resolve_part_warehouse(db, 'finished', request.warehouse_id)
+        inventory = PartInventoryModel(
+            inventory_type='finished',
+            warehouse_id=int(warehouse.id),
+            warehouse_no=warehouse.warehouse_no,
+            warehouse_name=warehouse.warehouse_name,
+            mold_id=request.mold_id,
+            mold_no=request.mold_no,
+            part_id=request.part_id,
+            part_no=part_no,
+            part_name=cls._clean_text(request.part_name) or part_no,
+            quantity=float(quantity),
+            unit='件',
+            completed_operation_text=cls._completed_text(request.completed_operations) or '全部工序完成',
+            completed_operation_json=request.completed_operations or [],
+            pending_operation_json=[],
+            source_type='production',
+            source_no=cls._clean_text(request.source_order_no) or work_order_no,
+            source_system=request.source_system,
+            source_order_id=request.source_order_id,
+            source_order_no=cls._clean_text(request.source_order_no) or work_order_no,
+            callback_ref=callback_ref,
+            inventory_status='available',
+            quality_status='qualified',
+            status='qualified',
+            remark=cls._clean_text(request.remark) or 'mold-scheduling最后一道工序完成自动入成品库',
+            created_by=created_by,
+            created_at=request.event_time or datetime.now(),
+        )
+        inventory.inventory_no = await cls.generate_inventory_no(db)
+        cls._normalize_part_inventory(inventory, is_create=True)
+        row = await PartInventoryDao.add_part_inventory_dao(db, inventory)
+        flow_no = await cls.generate_flow_no(db)
+        await cls._add_flow(
+            db,
+            {
+                'flow_no': flow_no,
+                'flow_type': 'inbound',
+                'business_type': 'finished_inbound',
+                'source_event_key': event_key,
+                'callback_ref': callback_ref,
+                'inventory_type': 'finished',
+                'inventory_id': row.id,
+                'inventory_no': row.inventory_no,
+                'target_inventory_type': 'finished',
+                'target_inventory_id': row.id,
+                'target_inventory_no': row.inventory_no,
+                'target_warehouse_id': warehouse.id,
+                'target_warehouse_no': warehouse.warehouse_no,
+                'target_warehouse_name': warehouse.warehouse_name,
+                'mold_id': request.mold_id,
+                'mold_no': request.mold_no,
+                'part_id': request.part_id,
+                'part_no': part_no,
+                'part_name': cls._clean_text(request.part_name) or part_no,
+                'quantity': quantity,
+                'after_quantity': quantity,
+                'source_system': request.source_system,
+                'source_order_id': request.source_order_id,
+                'source_order_no': cls._clean_text(request.source_order_no) or work_order_no,
+                'source_operation_id': cls._clean_text(request.operation_ref) or None,
+                'operation_snapshot_json': {
+                    'bizEventId': biz_event_id,
+                    'operationRef': request.operation_ref,
+                    'operatorName': request.operator_name,
+                    'completedOperations': request.completed_operations or [],
+                },
+                'remark': cls._clean_text(request.remark) or 'production finished inbound from mold-scheduling',
+                'created_by': created_by,
+                'created_at': request.event_time or datetime.now(),
+            },
+        )
+        await db.commit()
+        return {
+            'success': True,
+            'duplicate': False,
+            'inventoryId': row.id,
+            'inventoryNo': row.inventory_no,
+            'inventoryType': 'finished',
+            'quantity': float(quantity),
+            'flowNo': flow_no,
+            'bizEventId': biz_event_id,
+            'message': 'production finished inbound created',
         }
 
     @classmethod

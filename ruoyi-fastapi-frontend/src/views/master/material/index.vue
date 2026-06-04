@@ -1,6 +1,16 @@
 <template>
   <div class="app-container">
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch" class="query-form">
+      <el-form-item label="物料种类" prop="materialCategory">
+        <el-select v-model="queryParams.materialCategory" placeholder="请选择物料种类" clearable style="width: 150px">
+          <el-option
+            v-for="item in materialCategoryFilterOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+      </el-form-item>
       <el-form-item label="需求类型" prop="demandType">
         <el-select v-model="queryParams.demandType" placeholder="请选择需求类型" clearable style="width: 160px">
           <el-option
@@ -786,6 +796,9 @@ const currentPartOptions = ref([]);
 
 const materialTypeOptions = MATERIAL_TYPE_OPTIONS;
 const materialCategoryOptions = MATERIAL_CATEGORY_OPTIONS;
+const materialCategoryFilterOptions = MATERIAL_CATEGORY_OPTIONS.filter((item) =>
+  ["steel_plate", "hardware_standard"].includes(item.value)
+);
 const inventoryModeOptions = INVENTORY_MODE_OPTIONS;
 const ownershipModeOptions = OWNERSHIP_MODE_OPTIONS;
 const dimensionControlModeOptions = DIMENSION_CONTROL_MODE_OPTIONS;
@@ -804,6 +817,7 @@ const materialStatusOptions = [
 const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
+  materialCategory: undefined,
   demandType: undefined,
   objectKeyword: undefined,
   ownershipMode: undefined,
@@ -1272,6 +1286,9 @@ const filteredRows = computed(() =>
         return false;
       }
     }
+    if (queryParams.value.materialCategory && row.materialCategory !== queryParams.value.materialCategory) {
+      return false;
+    }
     if (!containsKeyword([row.moldNo, row.moldName, row.boardPartCode, row.boardPartName], queryParams.value.objectKeyword)) {
       return false;
     }
@@ -1666,6 +1683,7 @@ async function loadMaterialList() {
   const response = await listMaterial({
     pageNum: 1,
     pageSize: 1000,
+    materialCategory: queryParams.value.materialCategory,
     ownershipMode: queryParams.value.ownershipMode,
     status: queryParams.value.status,
   });
@@ -1674,6 +1692,7 @@ async function loadMaterialList() {
 
 async function loadRequirementList() {
   const response = await listMaterialRequirement({
+    materialCategory: queryParams.value.materialCategory,
     scopeType: queryParams.value.demandType && queryParams.value.demandType !== "standard" ? queryParams.value.demandType : undefined,
   });
   requirementList.value = (response?.data ?? []).map((item) => normalizeRequirement(item));

@@ -25,6 +25,13 @@ class MaterialBatchDao:
         return material_batch_info
 
     @classmethod
+    async def get_material_batch_by_id_for_update(cls, db: AsyncSession, material_batch_id: int) -> MaterialBatch | None:
+        material_batch_info = (
+            await db.execute(select(MaterialBatch).where(MaterialBatch.id == material_batch_id).with_for_update())
+        ).scalars().first()
+        return material_batch_info
+
+    @classmethod
     async def get_material_batch_list_by_ids(cls, db: AsyncSession, material_batch_ids: list[int]) -> list[MaterialBatch]:
         if not material_batch_ids:
             return []
@@ -75,6 +82,10 @@ class MaterialBatchDao:
         await db.execute(
             update(MaterialBatch).where(MaterialBatch.id == material_batch.get('id')).values(**material_batch)
         )
+
+    @classmethod
+    async def update_material_batch_values(cls, db: AsyncSession, material_batch_id: int, payload: dict[str, Any]) -> None:
+        await db.execute(update(MaterialBatch).where(MaterialBatch.id == material_batch_id).values(**payload))
 
     @classmethod
     async def delete_material_batch_dao(cls, db: AsyncSession, material_batch_ids: list[int]) -> None:

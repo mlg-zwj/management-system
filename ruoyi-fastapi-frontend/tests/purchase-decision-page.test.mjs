@@ -30,6 +30,7 @@ assert.match(pageSource, /isHardwarePricingGroup/, "purchase decision page shoul
 assert.match(pageSource, /createDecisionFormDefaults/, "purchase decision page should centralize decision form defaults");
 assert.match(pageSource, /if \(isHardwarePricingGroup\(detail\)\) \{\s*return detail\.candidates\?\.\[0\]\?\.partnerId;\s*\}/, "hardware decision form should default to the first ranked candidate supplier");
 assert.match(pageSource, /detail\.candidates\?\.find\(item => hasCandidatePrice\(item\)\)\?\.partnerId/, "non-hardware decision form should default supplier to a priced candidate");
+assert.match(pageSource, /detail\.supplierId \?\? detail\.candidates\?\.find\(item => hasCandidatePrice\(item\)\)\?\.partnerId/, "purchase decision page should default supplier to a priced candidate");
 assert.match(pageSource, /deliveryDate: detail\.deliveryDate \|\| ""/, "purchase decision page should default delivery date from split group delivery date");
 assert.match(pageSource, /isSteelPricingGroup\(detail\) \? "weight_based" : \(isHardwarePricingGroup\(detail\) \? "detail_sum" : ""\)/, "decision form should default steel to weight-based and hardware to detail-sum pricing");
 assert.match(pageSource, /<el-input-number v-model="form\.suggestedPrice"[^>]*disabled/, "purchase decision page should make suggested price read-only");
@@ -60,6 +61,19 @@ assert.match(
   /formatMoney\(item\.steelBaseAmount\)[\s\S]*formatMoney\(item\.steelLongFeeAmount\)/,
   "purchase decision detail should display base amount and long fee amount",
 );
+assert.match(pageSource, /import \* as XLSX from "xlsx-js-style"/, "purchase decision page should use the existing xlsx-js-style dependency for detail export");
+assert.match(pageSource, /<el-button[^>]*icon="Download"[^>]*@click="exportGroupDetailsExcel"/, "purchase decision detail section should expose an Excel export action");
+assert.match(pageSource, /const detailExportColumns = \[/, "purchase decision page should define explicit group detail export columns");
+["名称", "规格/型号", "零件", "材质", "分组总重", "分组数量", "单价", "基础价", "长条费", "价格"].forEach((label) => {
+  assert.match(pageSource, new RegExp(`label: "${label}"`), `purchase decision export should include ${label}`);
+});
+assert.match(
+  pageSource,
+  /\{ label: "长条费", key: "steelLongFeeAmount"[\s\S]*\{ label: "价格", key: "totalPrice"[\s\S]*\];/,
+  "purchase decision export should keep price as the last exported column",
+);
+assert.match(pageSource, /XLSX\.utils\.aoa_to_sheet/, "purchase decision page should build the Excel worksheet locally");
+assert.match(pageSource, /XLSX\.writeFile\(workbook, buildGroupDetailsExportFilename\(detail\.value\)\)/, "purchase decision page should write the group detail workbook");
 assert.doesNotMatch(
   pageSource,
   /金额：\{\{ formatMoney\(item\.totalPrice\) \}\}/,

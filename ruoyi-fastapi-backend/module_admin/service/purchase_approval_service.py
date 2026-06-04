@@ -75,6 +75,14 @@ class PurchaseApprovalService:
         }
 
     @classmethod
+    def _is_purchase_approval_ready_request(cls, purchase_request) -> bool:
+        if not purchase_request:
+            return True
+        if cls._value(purchase_request, 'source_system') != 'design_upload':
+            return True
+        return cls._value(purchase_request, 'approval_status') == 'pending'
+
+    @classmethod
     def _build_legacy_todo_row(cls, purchase_request: dict) -> dict:
         request_payload = cls._build_request_payload(purchase_request)
         return {
@@ -162,6 +170,9 @@ class PurchaseApprovalService:
         if not request_row:
             raise ValueError('采购申请不存在')
 
+        if not cls._is_purchase_approval_ready_request(request_row):
+            raise ValueError('设计上传单需要先由设计主管确认后，才能进入采购审批')
+
         instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', int(action_model.request_id))
         if not instance:
             start_data = StartProcessModel(
@@ -241,6 +252,8 @@ class PurchaseApprovalService:
         for item in rows:
             business_id = int(getattr(item, 'business_id', 0) or 0)
             purchase_request = request_map.get(business_id)
+            if not cls._is_purchase_approval_ready_request(purchase_request):
+                continue
             workflow_rows.append(cls._build_workflow_todo_row(item, purchase_request))
 
         if query.request_no:

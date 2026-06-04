@@ -193,7 +193,7 @@ class WorkshopVirtualLibraryService:
                 'mold_no': cls._clean_text(request.mold_no) or None,
                 'part_no': part_no,
                 'part_name': cls._clean_text(request.part_name) or part_no,
-                'operation_id': cls._numeric_id_or_none(operation_id),
+                'operation_id': operation_id,
                 'operation_no': cls._clean_text(request.operation_no) or None,
                 'operation_name': cls._clean_text(request.operation_name) or None,
                 'equipment_id': request.equipment_id,
