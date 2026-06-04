@@ -43,7 +43,13 @@
          <el-table-column label="阶段" width="110" align="center">
             <template #default="scope">
                <el-tag v-if="scope.row.status === 'rejected'" type="danger" size="small">已拒绝</el-tag>
-               <el-tag v-else :type="scope.row.stage === 'delivered' ? 'success' : 'warning'" size="small">
+               <el-tag
+                  v-else
+                  :type="shouldShowMaterialSupplyStatus(scope.row)
+                     ? materialSupplyStatusTagType(scope.row)
+                     : (scope.row.stage === 'delivered' ? 'success' : 'warning')"
+                  size="small"
+               >
                   {{ displayStatus(scope.row) }}
                </el-tag>
             </template>
@@ -76,7 +82,12 @@
 import { ref, computed, onMounted, onActivated, getCurrentInstance } from 'vue'
 import { useRoute } from 'vue-router'
 import { getMyOrders, acceptOrder, rejectOrder } from '@/api/entrust/inquiry'
-import { displayOrderStatus, isPendingAccept } from '@/utils/entrustOrder'
+import {
+   displayOrderStatus,
+   isPendingAccept,
+   shouldShowMaterialSupplyStatus,
+   materialSupplyStatusTagType,
+} from '@/utils/entrustOrder'
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()

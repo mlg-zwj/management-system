@@ -1087,5 +1087,12 @@ class InquiryService:
                 )).scalar_one_or_none()
                 if quote:
                     item['lines_json'] = quote.lines_json
+            from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
+            if item.get('material_preparation') != 'supplier':
+                item['material_supply_status'] = await OrderFulfillmentService.calc_material_supply_ship_status(
+                    db, order.id,
+                )
+            else:
+                item['material_supply_status'] = 'not_required'
             results.append(item)
         return results
