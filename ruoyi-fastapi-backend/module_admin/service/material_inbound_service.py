@@ -67,6 +67,10 @@ class MaterialInboundService:
             return value
         return Decimal(str(value))
 
+    @staticmethod
+    def _to_int(value) -> int:
+        return int(MaterialInboundService._to_decimal(value))
+
     @classmethod
     def _normalize_warehouse(cls, value: str | None) -> str:
         return str(value or '').strip() or cls.DEFAULT_WAREHOUSE
@@ -612,6 +616,114 @@ class MaterialInboundService:
                 str(task.get('path') or ''),
                 task.get('payload') or {},
             )
+
+    @classmethod
+    async def _sync_entrust_product_shipment_from_material_inbound(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInboundModel,
+        operator_id: int | None = None,
+    ) -> None:
+        """仓储确认入库后，回写委外成品发货明细入库量并重算工单阶段。"""
+        from module_entrust.entity.do.entrust_do import (
+            EntrustOutsourceOrder,
+            EntrustProductShipment,
+            EntrustProductShipmentLine,
+        )
+        from module_entrust.service.entrust_arrival_confirm_service import EntrustArrivalConfirmService
+        from module_entrust.service.operation_log_service import OperationLogService
+        from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
+
+        linked_details = [
+            detail
+            for detail in (material_inbound.detail_list or [])
+            if getattr(detail, 'processor_delivery_id', None) and getattr(detail, 'processor_delivery_detail_id', None)
+        ]
+        if not linked_details:
+            return
+
+        now = datetime.now()
+        touched_shipment_ids: set[int] = set()
+        orders_by_id: dict[int, EntrustOutsourceOrder] = {}
+
+        for detail in linked_details:
+            shipment_id = int(detail.processor_delivery_id)
+            line_id = int(detail.processor_delivery_detail_id)
+            inbound_qty = cls._to_int(
+                detail.qualified_quantity
+                if cls._to_decimal(detail.qualified_quantity) > 0
+                else detail.inbound_quantity
+            )
+            if inbound_qty <= 0:
+                continue
+
+            line = (await db.execute(
+                select(EntrustProductShipmentLine).where(
+                    EntrustProductShipmentLine.id == line_id,
+                    EntrustProductShipmentLine.shipment_id == shipment_id,
+                )
+            )).scalar_one_or_none()
+            if line is None:
+                raise ValueError(f'委外发货明细不存在或不属于发货单: {line_id}')
+
+            snap = EntrustArrivalConfirmService._build_line_snapshot(line)
+            pending = snap['pending_inbound_qty']
+            if inbound_qty > pending:
+                shortfall = inbound_qty - pending
+                max_arrival = max(snap['delivery_qty'] - snap['arrival_exception_qty'], 0)
+                if shortfall > 0 and snap['arrival_confirmed_qty'] < max_arrival:
+                    line.arrival_confirmed_qty = min(snap['arrival_confirmed_qty'] + shortfall, max_arrival)
+                    snap = EntrustArrivalConfirmService._build_line_snapshot(line)
+                    pending = snap['pending_inbound_qty']
+            if inbound_qty > pending:
+                raise ValueError(
+                    f'零件 {line.part_no} 入库数量不能超过委外待入库数量 {pending}'
+                )
+
+            line.inbound_received_qty = snap['inbound_received_qty'] + inbound_qty
+            snap_after = EntrustArrivalConfirmService._build_line_snapshot(line)
+            if snap_after['inbound_received_qty'] >= snap_after['delivery_qty']:
+                line.receipt_status = 'received'
+                line.received_qty = snap_after['inbound_received_qty']
+                line.received_at = now
+            touched_shipment_ids.add(shipment_id)
+
+        if not touched_shipment_ids:
+            return
+
+        for shipment_id in touched_shipment_ids:
+            shipment = (await db.execute(
+                select(EntrustProductShipment).where(EntrustProductShipment.id == shipment_id)
+            )).scalar_one_or_none()
+            if shipment is None:
+                continue
+            lines = await EntrustArrivalConfirmService._load_shipment_lines(db, shipment_id)
+            totals = EntrustArrivalConfirmService._aggregate_lines(lines)
+            shipment.inbound_received_qty = totals['inbound_received_qty']
+            shipment.arrival_confirmed_qty = totals['arrival_confirmed_qty']
+            shipment.arrival_exception_qty = totals['arrival_exception_qty']
+            shipment.arrival_status = totals['arrival_status']
+
+            order = (await db.execute(
+                select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == shipment.order_id)
+            )).scalar_one_or_none()
+            if order is None:
+                continue
+            order.updated_at = now
+            orders_by_id[order.id] = order
+            await OperationLogService.add_log(
+                db,
+                order_id=order.id,
+                action='inbound_confirm',
+                target_type='shipment',
+                target_id=shipment_id,
+                detail=f'仓储入库确认联动 {material_inbound.inbound_no} → {shipment.shipment_no}',
+                operator_id=operator_id,
+            )
+
+        for order in orders_by_id.values():
+            await OrderFulfillmentService.recalc_stage(db, order)
+        await db.flush()
 
     @classmethod
     async def _processor_returned_operation_details(cls, db: AsyncSession, outsource_order_id: int) -> list[dict]:
@@ -2053,6 +2165,7 @@ class MaterialInboundService:
                 if request_id is not None:
                     await PurchaseRequestService.sync_status_by_detail_services(db, {int(request_id)})
                     await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
+        await cls._sync_entrust_product_shipment_from_material_inbound(db, inbound_model, user_id)
         operator_name = user_name or str(user_id or '系统')
         await MessageCenterService.create_business_trace(
             db,
