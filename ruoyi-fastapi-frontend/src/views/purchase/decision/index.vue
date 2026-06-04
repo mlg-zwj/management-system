@@ -148,6 +148,11 @@
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
+              <el-table-column label="会话" width="90" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openCandidateConversation(row)">聊天</el-button>
+                </template>
+              </el-table-column>
             </el-table>
             <el-empty v-if="!detail.candidates.length" description="暂无组级候选供应商" :image-size="72" />
           </section>
@@ -180,6 +185,13 @@
         </template>
       </div>
     </el-drawer>
+    <ProcurementConversationDialog
+      v-model="conversationOpen"
+      mode="purchase"
+      title="采购供应商会话"
+      :resolve-payload="conversationResolvePayload"
+      :list-params="conversationListParams"
+    />
   </div>
 </template>
 
@@ -195,6 +207,7 @@ import {
   getPurchaseDecisionDetail,
   listPurchaseDecisionGroups,
 } from "@/api/purchase/decision";
+import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -208,6 +221,9 @@ const rows = ref([]);
 const activeRow = ref(null);
 const detail = ref(null);
 const form = ref(createEmptyForm());
+const conversationOpen = ref(false);
+const conversationResolvePayload = ref(null);
+const conversationListParams = ref({});
 
 function createEmptyForm() {
   return {
@@ -248,6 +264,8 @@ function normalizeDetail(source = {}) {
   return {
     groupId: Number(source.groupId ?? source.group_id ?? 0),
     groupNo: source.groupNo ?? source.group_no ?? "",
+    orderId: source.orderId ?? source.order_id,
+    orderNo: source.orderNo ?? source.order_no ?? "",
     requestId: Number(source.requestId ?? source.request_id ?? 0),
     requestNo: source.requestNo ?? source.request_no ?? "",
     bizType: source.bizType ?? source.biz_type ?? "",
@@ -405,10 +423,30 @@ function isSteelPricingGroup(row = {}) {
   return ["steel", "steel_plate"].includes(String(row.bizType || row.biz_type || "").trim());
 }
 
+function hasCandidatePrice(candidate = {}) {
+  if (candidate.price === undefined || candidate.price === null || candidate.price === "") {
+    return false;
+  }
+  return Number(candidate.price) > 0;
+}
+
+function defaultSupplierId(detail = {}) {
+  return detail.supplierId ?? detail.candidates?.find(item => hasCandidatePrice(item))?.partnerId;
+}
+
+function defaultConfirmedPrice(detail = {}, supplierId) {
+  const candidate = detail.candidates?.find(item => String(item.partnerId) === String(supplierId));
+  if (hasCandidatePrice(candidate)) {
+    return Number(candidate.price);
+  }
+  return isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
+}
+
 function createDecisionFormDefaults(detail = {}) {
-  const defaultDecisionPrice = isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
+  const supplierId = defaultSupplierId(detail);
+  const defaultDecisionPrice = defaultConfirmedPrice(detail, supplierId);
   return {
-    supplierId: detail.supplierId ?? detail.candidates?.[0]?.partnerId,
+    supplierId,
     deliveryDate: detail.deliveryDate || "",
     pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : ""),
     suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
@@ -418,10 +456,11 @@ function createDecisionFormDefaults(detail = {}) {
 }
 
 function preserveDecisionFormSelection(nextDetail, previousForm = form.value) {
-  const defaultDecisionPrice = isSteelPricingGroup(nextDetail) && nextDetail.totalAmount > 0 ? nextDetail.totalAmount : undefined;
+  const supplierId = nextDetail.supplierId ?? previousForm.supplierId;
+  const defaultDecisionPrice = defaultConfirmedPrice(nextDetail, supplierId);
   return {
     ...previousForm,
-    supplierId: nextDetail.supplierId ?? previousForm.supplierId,
+    supplierId,
     suggestedPrice: nextDetail.suggestedPrice ?? defaultDecisionPrice,
     finalConfirmedPrice: nextDetail.finalConfirmedPrice ?? defaultDecisionPrice,
   };
@@ -492,6 +531,20 @@ async function handleSupplierChange(supplierId) {
   } finally {
     drawerLoading.value = false;
   }
+}
+
+function openCandidateConversation(candidate = {}) {
+  if (!detail.value?.groupId || !candidate.partnerId) {
+    ElMessage.warning("缺少采购分组或供应商信息");
+    return;
+  }
+  conversationResolvePayload.value = {
+    bizStage: hasCandidatePrice(candidate) ? "direct_order" : "decision",
+    groupId: detail.value.groupId,
+    supplierId: candidate.partnerId,
+  };
+  conversationListParams.value = { groupId: detail.value.groupId };
+  conversationOpen.value = true;
 }
 
 async function submitDecision() {

@@ -1,5 +1,5 @@
 import auth from '@/plugins/auth'
-import router, { constantRoutes, dynamicRoutes } from '@/router'
+import router, { constantRoutes, dynamicRoutes, notFoundRoute } from '@/router'
 import { getRouters } from '@/api/menu'
 import Layout from '@/layout/index'
 import ParentView from '@/components/ParentView'
@@ -44,6 +44,9 @@ const usePermissionStore = defineStore(
             const defaultRoutes = filterAsyncRouter(defaultData)
             const asyncRoutes = filterDynamicRoutes(dynamicRoutes)
             asyncRoutes.forEach(route => { router.addRoute(route) })
+            if (!router.hasRoute('NotFound')) {
+              router.addRoute(notFoundRoute)
+            }
             this.setRoutes(rewriteRoutes)
             this.setSidebarRouters(buildDashboardSidebarRoutes(constantRoutes, sidebarRoutes))
             this.setDefaultRoutes(sidebarRoutes)
@@ -101,6 +104,16 @@ function buildDashboardSidebarRoutes(constantRouteList, sidebarRouteList) {
       return
     }
 
+    const schedulingMonitorRoute = normalizeSchedulingMonitorRoute(route)
+    if (schedulingMonitorRoute) {
+      dashboardChildren.push(schedulingMonitorRoute)
+      const prunedRoute = pruneRoute(route, isSchedulingMonitorRoute)
+      if (prunedRoute) {
+        restRoutes.push(prunedRoute)
+      }
+      return
+    }
+
     restRoutes.push(route)
   })
 
@@ -150,10 +163,75 @@ function normalizeVisualScreenRoute(route) {
     path: '/visualScreen/index',
     meta: {
       ...(firstChild.meta || {}),
-      title: '运营看板',
+      title: '工单运营看板',
       icon: firstChild.meta?.icon || route.meta?.icon || 'monitor',
     },
   }
+}
+
+function normalizeSchedulingMonitorRoute(route) {
+  const matched = findRoute(route, isSchedulingMonitorRoute)
+  if (!matched) {
+    return null
+  }
+  return {
+    ...matched.route,
+    path: matched.path,
+    meta: {
+      ...(matched.route.meta || {}),
+      title: '排产运营看板',
+      icon: matched.route.meta?.icon || 'monitor',
+    },
+  }
+}
+
+function findRoute(route, predicate, basePath = '') {
+  const currentPath = resolveRoutePath(basePath, route.path)
+  if (predicate(route)) {
+    return { route, path: currentPath }
+  }
+  for (const child of route.children || []) {
+    const matched = findRoute(child, predicate, currentPath)
+    if (matched) {
+      return matched
+    }
+  }
+  return null
+}
+
+function isSchedulingMonitorRoute(route) {
+  return route.name === 'SchedulingProductionMonitor' || route.meta?.title === '排产运营看板'
+}
+
+function pruneRoute(route, predicate) {
+  if (predicate(route)) {
+    return null
+  }
+  if (!route.children?.length) {
+    return route
+  }
+  const children = route.children
+    .map(child => pruneRoute(child, predicate))
+    .filter(Boolean)
+
+  if (!children.length) {
+    return null
+  }
+  return {
+    ...route,
+    children,
+  }
+}
+
+function resolveRoutePath(basePath, routePath = '') {
+  if (!routePath) {
+    return basePath || ''
+  }
+  if (routePath.startsWith('/')) {
+    return routePath
+  }
+  const normalizedBase = basePath && basePath !== '/' ? basePath.replace(/\/+$/, '') : ''
+  return `${normalizedBase}/${routePath}`.replace(/\/+/g, '/')
 }
 
 function filterChildren(childrenMap, lastRouter = false) {

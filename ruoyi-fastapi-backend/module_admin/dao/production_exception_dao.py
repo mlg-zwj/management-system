@@ -11,15 +11,53 @@ class ProductionExceptionDao:
     """Production exception data access."""
 
     _schema_ready = False
+    _schema_ready_version = 0
+    _required_schema_version = 2
 
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
-        if cls._schema_ready:
+        if cls._schema_ready and cls._schema_ready_version >= cls._required_schema_version:
             return
-        await db.execute(
-            text("ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS work_order_id BIGINT")
-        )
+        statements = [
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS work_order_id BIGINT",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS project_no VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS mold_no VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS part_no VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS drawing_no VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS drawing_version VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS source_type VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS source_module VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS related_doc_type VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS related_doc_no VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS related_doc_id BIGINT",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS related_doc_line_id BIGINT",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS affected_qty NUMERIC(12, 3)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS unit VARCHAR(20)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS batch_no VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS object_type VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS object_no VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS owner_dept VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS owner_user VARCHAR(100)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS sub_status VARCHAR(50)",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_repair INTEGER",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_remold INTEGER",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_plan INTEGER",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS repair_order_id BIGINT",
+            """
+            UPDATE production_exception
+            SET part_no = part_id
+            WHERE COALESCE(part_no, '') = ''
+              AND COALESCE(part_id, '') <> ''
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_prod_exception_mold_part ON production_exception (mold_no, part_no)",
+            "CREATE INDEX IF NOT EXISTS idx_prod_exception_source_doc ON production_exception (related_doc_type, related_doc_no)",
+            "CREATE INDEX IF NOT EXISTS idx_prod_exception_source_line ON production_exception (related_doc_type, related_doc_id, related_doc_line_id)",
+            "CREATE INDEX IF NOT EXISTS idx_prod_exception_status_source ON production_exception (status, source_type)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
         cls._schema_ready = True
+        cls._schema_ready_version = cls._required_schema_version
 
     @classmethod
     async def get_production_exception_by_id(cls, db: AsyncSession, exception_id: int) -> ProductionException | None:
@@ -80,6 +118,8 @@ class ProductionExceptionDao:
     ) -> list[ProductionException]:
         await cls.ensure_schema(db)
         keyword = (query.keyword or '').strip()
+        mold_no = (query.mold_no or '').strip()
+        part_no = (query.part_no or '').strip()
         limit = max(1, min(int(query.limit or 200), 500))
 
         statement = (
@@ -88,9 +128,14 @@ class ProductionExceptionDao:
                 ProductionException.type == query.type if query.type else True,
                 ProductionException.level == query.level if query.level else True,
                 ProductionException.status == query.status if query.status else True,
+                ProductionException.source_type == query.source_type if query.source_type else True,
+                ProductionException.mold_no.like(f'%{mold_no}%') if mold_no else True,
+                or_(ProductionException.part_no.like(f'%{part_no}%'), ProductionException.part_id.like(f'%{part_no}%')) if part_no else True,
                 ProductionException.status.in_(('open', 'processing')) if int(query.active_only or 0) else True,
                 or_(
                     ProductionException.work_id.like(f'%{keyword}%'),
+                    ProductionException.mold_no.like(f'%{keyword}%'),
+                    ProductionException.part_no.like(f'%{keyword}%'),
                     ProductionException.part_id.like(f'%{keyword}%'),
                     ProductionException.affected_resource.like(f'%{keyword}%'),
                     ProductionException.description.like(f'%{keyword}%'),

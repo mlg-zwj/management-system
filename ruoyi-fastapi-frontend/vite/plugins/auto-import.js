@@ -5,7 +5,14 @@ export default function createAutoImport() {
         imports: [
             'vue',
             'vue-router',
-            'pinia'
+            'pinia',
+            {
+                'ant-design-vue': [
+                    'message',
+                    'notification',
+                    'Modal'
+                ]
+            }
         ],
         dts: false
     })

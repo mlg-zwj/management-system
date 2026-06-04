@@ -18,7 +18,9 @@ export default defineConfig(({ mode, command }) => {
         // 设置路径
         '~': path.resolve(__dirname, './'),
         // 设置别名
-        '@': path.resolve(__dirname, './src')
+        '@': path.resolve(__dirname, './src'),
+        'monaco-editor/esm/vs/editor/editor.worker': path.resolve(__dirname, './node_modules/monaco-editor/esm/vs/editor/editor.worker.js'),
+        'opentype.js': path.resolve(__dirname, './node_modules/opentype.js/dist/opentype.js')
       },
       // https://cn.vitejs.dev/config/#resolve-extensions
       extensions: ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json', '.vue']
@@ -50,6 +52,19 @@ export default defineConfig(({ mode, command }) => {
           ws: true,
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/dev-api/, '')
+        },
+        '/scheduling/api': {
+          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          ws: true,
+          changeOrigin: true
+        },
+        '/api/input': {
+          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          changeOrigin: true
+        },
+        '/data': {
+          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          changeOrigin: true
         }
       }
     },

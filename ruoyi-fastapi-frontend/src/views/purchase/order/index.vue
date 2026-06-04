@@ -67,10 +67,13 @@
       </el-table-column>
       <el-table-column label="采购员" align="center" prop="buyerName" width="100" />
       <el-table-column label="联系方式" align="center" prop="buyerPhone" width="140" />
-      <el-table-column label="操作" align="center" width="240" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="290" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click="openDetail(scope.row)" v-hasPermi="['purchase:order:list']" />
+          </el-tooltip>
+          <el-tooltip content="供应商会话" placement="top">
+            <el-button link type="primary" icon="ChatDotRound" @click="openOrderConversation(scope.row)" />
           </el-tooltip>
           <el-tooltip v-if="canHandleRejectTransfer(scope.row)" content="处理拒单" placement="top">
             <el-button link type="danger" icon="Switch" @click="openRejectTransfer(scope.row)" v-hasPermi="['purchase:order:edit']" />
@@ -186,6 +189,13 @@
         </template>
       </el-skeleton>
     </el-dialog>
+    <ProcurementConversationDialog
+      v-model="conversationOpen"
+      mode="purchase"
+      title="采购订单供应商会话"
+      :resolve-payload="conversationResolvePayload"
+      :list-params="conversationListParams"
+    />
   </div>
 </template>
 
@@ -197,6 +207,7 @@ import { parseTime } from "@/utils/ruoyi";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder } from "@/api/purchase/order";
 import { confirmRejectTransfer, getRejectTransferTask, listRejectTransferTask } from "@/api/purchase/rejectTransfer";
+import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -214,6 +225,9 @@ const detailForm = ref({});
 const rejectTransferOpen = ref(false);
 const rejectTransferForm = ref({});
 const rejectTransferSubmit = ref({ supplierId: undefined, remark: undefined });
+const conversationOpen = ref(false);
+const conversationResolvePayload = ref(null);
+const conversationListParams = ref({});
 const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
@@ -367,6 +381,22 @@ function normalizeDetailForm(source = {}) {
 async function getPartnerOptions() {
   const response = await listProcureSupplier({ pageSize: 1000 });
   partnerOptions.value = response.rows || [];
+}
+
+function openOrderConversation(row = {}) {
+  const orderId = row.id ?? row.orderId ?? row.order_id;
+  const supplierId = row.partnerId ?? row.partner_id;
+  if (!orderId || !supplierId) {
+    ElMessage.warning("缺少采购订单或供应商信息");
+    return;
+  }
+  conversationResolvePayload.value = {
+    bizStage: "order",
+    orderId,
+    supplierId,
+  };
+  conversationListParams.value = { orderId };
+  conversationOpen.value = true;
 }
 
 async function getList() {
