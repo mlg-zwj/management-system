@@ -121,6 +121,24 @@
       <el-form ref="inboundRef" :model="form" :rules="rules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
+            <el-form-item :label="partnerSelectLabel" prop="partnerId">
+              <el-select
+                v-model="form.partnerId"
+                :placeholder="partnerSelectPlaceholder"
+                style="width: 100%"
+                clearable
+                filterable
+                :disabled="isPartnerSelectDisabled"
+                @change="handlePartnerChange"
+              >
+                <el-option v-for="item in formPartnerOptions" :key="item.id" :label="getPartnerOptionLabel(item)" :value="item.id" />
+              </el-select>
+              <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商和发货单后，系统会自动带出该发货单下全部待入库明细。</div>
+              <div v-else-if="showProcessorInboundHint" class="inbound-field-hint">选择加工商和发货单后，系统会带出该委外发货单下的待入库零件明细。</div>
+              <div v-else-if="showPurchaseInboundHint" class="inbound-field-hint">采购订单入库按所选采购订单逐次追加明细，供应商信息由订单自动带出。</div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item :label="sourceSelectLabel" :prop="sourceSelectProp">
               <el-select
                 v-if="isSupplierEntryMode"
@@ -168,24 +186,6 @@
               >
                 <el-option v-for="item in filteredPurchaseOrderOptions" :key="item.id" :label="item.orderNo" :value="item.id" />
               </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item :label="partnerSelectLabel" prop="partnerId">
-              <el-select
-                v-model="form.partnerId"
-                :placeholder="partnerSelectPlaceholder"
-                style="width: 100%"
-                clearable
-                filterable
-                :disabled="isPartnerSelectDisabled"
-                @change="handlePartnerChange"
-              >
-                <el-option v-for="item in formPartnerOptions" :key="item.id" :label="getPartnerOptionLabel(item)" :value="item.id" />
-              </el-select>
-              <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商和发货单后，系统会自动带出该发货单下全部待入库明细。</div>
-              <div v-else-if="showProcessorInboundHint" class="inbound-field-hint">选择加工商和发货单后，系统会带出该委外发货单下的待入库零件明细。</div>
-              <div v-else-if="showPurchaseInboundHint" class="inbound-field-hint">采购订单入库按所选采购订单逐次追加明细，供应商信息由订单自动带出。</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -254,7 +254,7 @@
             <el-table-column label="物料名称" align="center" width="220">
               <template #default="scope">
                 <el-select
-                  v-if="!isReadOnly && !isOrderLinkedDetail(scope.row)"
+                  v-if="!isReadOnly && !isLinkedInboundDetail(scope.row)"
                   v-model="scope.row.materialId"
                   placeholder="请选择物料"
                   style="width: 100%"
@@ -718,6 +718,10 @@ function isSupplierDeliveryLinkedDetail(detail = {}) {
 
 function isProcessorDeliveryLinkedDetail(detail = {}) {
   return detail.processorDeliveryDetailId !== undefined && detail.processorDeliveryDetailId !== null && detail.processorDeliveryDetailId !== "";
+}
+
+function isLinkedInboundDetail(detail = {}) {
+  return isOrderLinkedDetail(detail) || isSupplierDeliveryLinkedDetail(detail) || isProcessorDeliveryLinkedDetail(detail);
 }
 
 function keepManualDetails(details = []) {
