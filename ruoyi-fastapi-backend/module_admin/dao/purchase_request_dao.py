@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel

@@ -98,7 +98,12 @@ async def get_purchase_approval_task_detail(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    data = await PurchaseApprovalService.get_task_detail_services(query_db, task_id, current_user.user.user_id)
+    data = await PurchaseApprovalService.get_task_detail_services(
+        query_db,
+        task_id,
+        current_user.user.user_id,
+        bool(current_user.user.admin),
+    )
     return ResponseUtil.success(data=data)
 
 
