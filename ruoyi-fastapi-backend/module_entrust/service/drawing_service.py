@@ -130,6 +130,54 @@ def _iter_attached_order_preview_candidates(cad_root: str | None, mold_code: str
     return matches
 
 
+def _split_attached_order_dwg_to_preview_images(cad_root: str, mold_code: str) -> list[Path]:
+    if not CAD_AVAILABLE:
+        logger.warning('[drawing lookup] attached-order split skipped, CAD engine unavailable')
+        return []
+
+    try:
+        source_dwg = find_latest_dwg_path(mold_code, z_root=cad_root)
+    except Exception as exc:
+        logger.warning('[drawing lookup] attached-order source DWG not found: %s/%s (%s)', cad_root, mold_code, exc)
+        return []
+
+    if not source_dwg or not os.path.exists(source_dwg):
+        return []
+
+    source_path = Path(source_dwg)
+    output_dir = source_path.with_name(f'{source_path.stem}_preview_images')
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    temp_dir = tempfile.mkdtemp(prefix='attached_order_split_')
+    try:
+        config = Config()
+        _, oda_path = _get_cad_config()
+        config.oda_file_converter_path = oda_path
+        converter = DWGConverter(config)
+
+        dxf_path = os.path.join(temp_dir, 'source.dxf')
+        logger.info('[drawing lookup] attached-order DWG -> DXF: %s', source_dwg)
+        if not converter.convert_dwg_to_dxf(source_dwg, dxf_path):
+            logger.warning('[drawing lookup] attached-order DWG -> DXF failed: %s', source_dwg)
+            return []
+
+        logger.info('[drawing lookup] attached-order split to preview dir: %s', output_dir)
+        exported_dir = split_dxf_file_with_output(dxf_path, str(output_dir))
+        if not exported_dir or not os.path.isdir(exported_dir):
+            return []
+
+        return [
+            path
+            for path in Path(exported_dir).rglob('*')
+            if path.is_file() and path.suffix.lower() in PREVIEW_IMAGE_EXTENSIONS
+        ]
+    except Exception as exc:
+        logger.warning('[drawing lookup] attached-order split failed: %s/%s (%s)', mold_code, source_dwg, exc)
+        return []
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
 async def _register_existing_preview_image(
     db: AsyncSession,
     mold_code: str,
@@ -335,6 +383,31 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str, cad_r
         }
 
     if cad_root:
+        generated_images = _split_attached_order_dwg_to_preview_images(cad_root, mold_code)
+        generated_candidates = [
+            path
+            for path in generated_images
+            if _normalize_lookup_token(part_code) in _normalize_lookup_token(path.stem)
+        ]
+        if generated_candidates:
+            generated_candidates.sort(key=lambda p: (p.stat().st_mtime, len(str(p))), reverse=True)
+            drawing = await _register_existing_preview_image(db, mold_code, part_code, generated_candidates[0])
+            logger.info(
+                '[drawing lookup] generated attached-order preview image: %s/%s -> %s',
+                mold_code,
+                part_code,
+                generated_candidates[0],
+            )
+            return {
+                'part_code': part_code,
+                'found': True,
+                'source': 'preview_image',
+                'download_url': f'/entrust/drawing/download/{drawing.id}',
+                'file_path': drawing.file_path,
+                'drawing_id': drawing.id,
+                'file_3d': drawing.file_3d,
+            }
+
         return {
             'part_code': part_code,
             'found': False,

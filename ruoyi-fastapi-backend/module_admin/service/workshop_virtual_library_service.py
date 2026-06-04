@@ -40,11 +40,6 @@ class WorkshopVirtualLibraryService:
         return str(value or '').strip()
 
     @classmethod
-    def _numeric_id_or_none(cls, value: Any) -> int | None:
-        text_value = cls._clean_text(value)
-        return int(text_value) if text_value.isdigit() else None
-
-    @classmethod
     def _event_time(cls, value: datetime | None) -> datetime:
         return value or datetime.now()
 
@@ -179,7 +174,7 @@ class WorkshopVirtualLibraryService:
                     :operation_id, :operation_no, :operation_name,
                     :equipment_id, :equipment_code, :equipment_name,
                     :batch_no, :callback_ref, :source_system, :biz_event_id,
-                    :operation_id, :operation_name,
+                    :source_operation_id, :source_operation_name,
                     CAST(:operation_snapshot_json AS jsonb), :event_time, 'available', :remark, now()
                 )
                 RETURNING id
@@ -203,6 +198,8 @@ class WorkshopVirtualLibraryService:
                 'callback_ref': cls._clean_text(request.callback_ref) or biz_event_id,
                 'source_system': source_system,
                 'biz_event_id': biz_event_id,
+                'source_operation_id': operation_id,
+                'source_operation_name': cls._clean_text(request.operation_name) or None,
                 'operation_snapshot_json': __import__('json').dumps(request.model_dump(mode='json', by_alias=True)),
                 'event_time': event_time,
                 'remark': cls._clean_text(request.remark) or None,

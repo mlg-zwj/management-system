@@ -258,6 +258,7 @@ class EntrustArrivalConfirmService:
                     part_name=line.part_name,
                     is_end_operation=line.is_end_operation,
                     is_end_operation_label=cls._end_operation_label(line.is_end_operation),
+                    target_warehouse='成品库' if (outsource_type == 'part' or line.is_end_operation is True) else '半成品库',
                     **cls._build_line_snapshot(line),
                 )
                 for line in lines
@@ -446,7 +447,132 @@ class EntrustArrivalConfirmService:
     async def list_supplier_options(cls, db: AsyncSession) -> list[dict]:
         rows = (await db.execute(
             select(EntrustSupplier.id, EntrustSupplier.name)
-            .where(EntrustSupplier.status == 'active')
+            .where(
+                EntrustSupplier.status == 'active',
+                EntrustSupplier.supplier_type == 'processor',
+            )
             .order_by(EntrustSupplier.name)
         )).all()
         return [{'id': r.id, 'name': r.name} for r in rows]
+
+    @classmethod
+    async def list_pending_inbound_shipments(cls, db: AsyncSession, supplier_id: int | None = None) -> list[dict]:
+        """查询已到货确认、尚有待入库数量的成品发货单（供仓储入库使用）"""
+        filters = [
+            EntrustProductShipment.status != 'cancelled',
+            or_(
+                EntrustProductShipment.arrival_status == cls.ARRIVAL_CONFIRMED,
+                EntrustProductShipment.arrival_status == cls.ARRIVAL_PARTIAL,
+            ),
+        ]
+        if supplier_id:
+            filters.append(EntrustOutsourceOrder.supplier_id == supplier_id)
+
+        stmt = (
+            select(
+                EntrustProductShipment,
+                EntrustOutsourceOrder.order_no,
+                EntrustOutsourceOrder.supplier_id,
+                EntrustSupplier.name.label('supplier_name'),
+            )
+            .join(EntrustOutsourceOrder, EntrustOutsourceOrder.id == EntrustProductShipment.order_id)
+            .outerjoin(EntrustSupplier, EntrustSupplier.id == EntrustOutsourceOrder.supplier_id)
+            .where(*filters)
+            .order_by(EntrustProductShipment.shipped_at.desc().nullslast())
+        )
+        rows = (await db.execute(stmt)).mappings().all()
+        result = []
+        for row in rows:
+            shipment = row['EntrustProductShipment']
+            lines = await cls._load_shipment_lines(db, int(shipment.id))
+            totals = cls._aggregate_lines(lines)
+            pending = totals['pending_inbound_qty']
+            if pending <= 0:
+                continue
+            outsource_type = shipment.outsource_type
+            result.append({
+                'id': int(shipment.id),
+                'batchNo': shipment.shipment_no,
+                'batch_no': shipment.shipment_no,
+                'outsourceScope': outsource_type,
+                'outsource_scope': outsource_type,
+                'status': 1,
+                'supplierId': row.get('supplier_id'),
+                'supplier_id': row.get('supplier_id'),
+                'supplierName': row.get('supplier_name'),
+                'supplier_name': row.get('supplier_name'),
+                'itemCount': len([l for l in lines if cls._to_int(l.qty) > 0]),
+                'item_count': len([l for l in lines if cls._to_int(l.qty) > 0]),
+                'totalQuantity': totals['delivery_qty'],
+                'total_quantity': totals['delivery_qty'],
+                'moldNo': lines[0].mold_no if lines else None,
+                'mold_no': lines[0].mold_no if lines else None,
+                'pendingInboundQty': pending,
+                'pending_inbound_qty': pending,
+                'orderNo': row.get('order_no'),
+                'order_no': row.get('order_no'),
+            })
+        return result
+
+    @classmethod
+    async def get_pending_inbound_lines(cls, db: AsyncSession, shipment_id: int) -> list[dict]:
+        """查询指定发货单中待入库的明细行（供仓储入库使用）"""
+        shipment = (await db.execute(
+            select(EntrustProductShipment).where(EntrustProductShipment.id == shipment_id)
+        )).scalar_one_or_none()
+        if not shipment:
+            raise ValueError('成品发货单不存在')
+
+        order = (await db.execute(
+            select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == shipment.order_id)
+        )).scalar_one_or_none()
+
+        lines = await cls._load_shipment_lines(db, shipment_id)
+        outsource_type = shipment.outsource_type
+        result = []
+        for line in lines:
+            snap = cls._build_line_snapshot(line)
+            remaining = snap['pending_inbound_qty']
+            if remaining <= 0:
+                continue
+            is_last = line.is_end_operation
+            result.append({
+                'id': int(line.id),
+                'batchId': shipment_id,
+                'batch_id': shipment_id,
+                'batchNo': shipment.shipment_no,
+                'batch_no': shipment.shipment_no,
+                'outsourceOrderId': order.id if order else None,
+                'outsource_order_id': order.id if order else None,
+                'outsourceScope': outsource_type,
+                'outsource_scope': outsource_type,
+                'isLastOperation': is_last,
+                'is_last_operation': is_last,
+                'processId': None,
+                'process_id': None,
+                'processName': None,
+                'process_name': None,
+                'operationId': None,
+                'operation_id': None,
+                'operationName': None,
+                'operation_name': None,
+                'partNo': line.part_no,
+                'part_no': line.part_no,
+                'partName': line.part_name,
+                'part_name': line.part_name,
+                'materialNo': line.part_no,
+                'material_no': line.part_no,
+                'materialName': line.part_name,
+                'material_name': line.part_name,
+                'moldNo': line.mold_no,
+                'mold_no': line.mold_no,
+                'quantity': remaining,
+                'totalQuantity': remaining,
+                'total_quantity': remaining,
+                'unit': '件',
+                'unitPrice': None,
+                'unit_price': None,
+                'orderNo': order.order_no if order else None,
+                'order_no': order.order_no if order else None,
+            })
+        return result

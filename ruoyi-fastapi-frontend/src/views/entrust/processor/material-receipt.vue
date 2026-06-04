@@ -103,6 +103,7 @@
 <script setup name="MaterialReceipt">
 import { ref, onMounted, getCurrentInstance } from 'vue'
 import { getMyOrders } from '@/api/entrust/inquiry'
+import { displayOrderStatus } from '@/utils/entrustOrder'
 import { listMaterialShipments, confirmMaterialReceipt } from '@/api/entrust/fulfillment'
 
 const { proxy } = getCurrentInstance()
@@ -119,7 +120,6 @@ const batchOpen = ref(false)
 const batchLines = ref([])
 const batchGroupId = ref(null)
 
-const stageLabels = { pending_accept: '待接单', accepted: '已接单', material_receiving: '原料收货中', producing: '生产中', shipping: '发货中', delivered: '已交付' }
 function receiptStatusLabel(s) { return { pending: '未收货', received: '已收货', partial: '部分收货', problem: '异常' }[s] || s }
 function receiptStatusType(s) { return { pending: 'info', received: 'success', partial: 'warning', problem: 'danger' }[s] || 'info' }
 function getSelected(orderId) { return selectedMap.value[orderId] || [] }
@@ -148,7 +148,7 @@ function loadData() {
         result.push({
           order_id: o.id,
           order_no: o.order_no,
-          stage_label: stageLabels[o.stage] || o.stage,
+          stage_label: displayOrderStatus(o),
           lines: allLines,
           total_count: allLines.length,
           received_count: received,

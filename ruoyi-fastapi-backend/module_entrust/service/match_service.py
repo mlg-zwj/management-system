@@ -373,10 +373,24 @@ class MatchService:
                 suppliers, supplier_inquiry_status,
             )
 
+        from module_entrust.service.order_fulfillment_constants import EFFECTIVE_ORDER_STATUSES
+
+        effective_supplier_ids = {
+            int(sid) for sid in (await db.execute(
+                select(EntrustOutsourceOrder.supplier_id).where(
+                    EntrustOutsourceOrder.project_id == project_id,
+                    EntrustOutsourceOrder.status.in_(EFFECTIVE_ORDER_STATUSES),
+                )
+            )).scalars().all() if sid is not None
+        }
+        for group_key in ('A', 'B', 'C'):
+            for row in groups.get(group_key, []):
+                row['has_effective_order'] = row['supplier_id'] in effective_supplier_ids
+
         has_active_order = (await db.execute(
             select(EntrustOutsourceOrder.id).where(
                 EntrustOutsourceOrder.project_id == project_id,
-                EntrustOutsourceOrder.status.in_(('open',)),
+                EntrustOutsourceOrder.status.in_(EFFECTIVE_ORDER_STATUSES),
             ).limit(1)
         )).scalar() is not None
 

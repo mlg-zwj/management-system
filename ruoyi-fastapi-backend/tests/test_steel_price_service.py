@@ -305,6 +305,86 @@ class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replace_bindings.await_args.kwargs['price_id'], 88)
         self.assertEqual(replace_bindings.await_args.kwargs['supplier_ids'], [920202, 920111])
 
+    async def test_approve_hardware_quote_price_updates_split_group_ready_for_order(self):
+        db = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
+        approval = SimpleNamespace(id=8001, price_type='hardware', price_id=9001)
+        price = SimpleNamespace(
+            id=9001,
+            unit_price=Decimal('12.50'),
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            effective_status='active',
+            source_ref='split_group:41:detail:7101',
+        )
+        original_detail = SimpleNamespace(
+            request_detail_id=7101,
+            group_quantity=2,
+            unit_price=None,
+            total_price=0,
+        )
+        refreshed_detail = SimpleNamespace(
+            request_detail_id=7101,
+            group_quantity=2,
+            unit_price=12.5,
+            total_price=25.0,
+            snapshot_supplier_id=920208,
+            snapshot_supplier_name='Hardware Supplier',
+        )
+        group = SimpleNamespace(id=41, group_no='PG20260513041')
+
+        with (
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.get_price_approval_by_id',
+                AsyncMock(return_value=approval),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.edit_price_approval',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.get_hardware_price_by_id',
+                AsyncMock(return_value=price),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.edit_hardware_price',
+                AsyncMock(),
+            ) as edit_hardware_price,
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(side_effect=[[original_detail], [refreshed_detail]]),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.update_group_detail_price_snapshot',
+                AsyncMock(),
+            ) as update_detail_price,
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+        ):
+            await ProcurePriceService.set_price_approval_status(db, 8001, 'approved', 'ok', user_id=7)
+
+        hardware_update = edit_hardware_price.await_args.args[1]
+        self.assertEqual(hardware_update['approval_status'], 'approved')
+        update_detail_price.assert_awaited_once_with(
+            db,
+            group_id=41,
+            request_detail_id=7101,
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            unit_price=12.5,
+            total_price=25.0,
+        )
+        group_update = update_group.await_args.args[2]
+        self.assertEqual(group_update['group_status'], 'decision_confirmed')
+        self.assertEqual(group_update['split_status'], 'ready_order')
+        self.assertEqual(group_update['final_confirmed_price'], 25.0)
+        db.commit.assert_awaited_once()
+
 
 if __name__ == '__main__':
     unittest.main()

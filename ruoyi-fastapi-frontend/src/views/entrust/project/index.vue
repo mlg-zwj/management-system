@@ -285,10 +285,17 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !scope.row.has_effective_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
+                              <el-tooltip
+                                 v-else-if="canAward && scope.row.inquiry_status && scope.row.has_effective_order"
+                                 content="已存在有效订单，暂不可重复下单"
+                                 placement="top"
+                              >
+                                 <span class="award-disabled-tip">不可发工单</span>
+                              </el-tooltip>
                               <router-link :to="{ path: ENTRUST_CHAT_PATH, query: { supplier_id: scope.row.supplier_id } }">
                                  <el-button link type="success" size="small">对话</el-button>
                               </router-link>
@@ -341,10 +348,17 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !scope.row.has_effective_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
+                              <el-tooltip
+                                 v-else-if="canAward && scope.row.inquiry_status && scope.row.has_effective_order"
+                                 content="已存在有效订单，暂不可重复下单"
+                                 placement="top"
+                              >
+                                 <span class="award-disabled-tip">不可发工单</span>
+                              </el-tooltip>
                               <router-link :to="{ path: ENTRUST_CHAT_PATH, query: { supplier_id: scope.row.supplier_id } }">
                                  <el-button link type="success" size="small">对话</el-button>
                               </router-link>
@@ -395,10 +409,17 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !scope.row.has_effective_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
+                              <el-tooltip
+                                 v-else-if="canAward && scope.row.inquiry_status && scope.row.has_effective_order"
+                                 content="已存在有效订单，暂不可重复下单"
+                                 placement="top"
+                              >
+                                 <span class="award-disabled-tip">不可发工单</span>
+                              </el-tooltip>
                               <router-link :to="{ path: ENTRUST_CHAT_PATH, query: { supplier_id: scope.row.supplier_id } }">
                                  <el-button link type="success" size="small">对话</el-button>
                               </router-link>
@@ -911,6 +932,10 @@ function openInquiryForm() {
 function handleSupplierSelect(selection) { selectedSuppliers.value = selection; }
 
 function doAssignOrder(row) {
+   if (row.has_effective_order) {
+      proxy.$modal.msgWarning('已存在有效订单，暂不可重复下单')
+      return
+   }
    const price = row.has_price ? row.base_price : null
    proxy.$modal.confirm(`向「${row.supplier_name}」发出委外工单？${price ? ' 金额 ¥' + price : ''}`).then(() => {
       return assignOrderBySupplier(currentProject.value.id, {
@@ -1015,6 +1040,12 @@ openProjectFromQuery();
   color: #303133;
   line-height: 1.65;
   word-break: break-all;
+}
+.award-disabled-tip {
+  color: #c0c4cc;
+  font-size: 12px;
+  cursor: not-allowed;
+  margin-right: 8px;
 }
 .process-empty {
   font-size: 14px;

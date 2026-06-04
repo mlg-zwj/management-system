@@ -351,6 +351,60 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(candidates[0]['abnormal_flag'])
         self.assertEqual(candidates[0]['abnormal_reason'], 'hardware_price_missing')
 
+    def test_build_split_groups_separates_hardware_priced_and_unpriced(self):
+        candidates = PurchaseWorkbenchService._build_split_candidates_from_workbench_rows(
+            [
+                {
+                    'detail_id': 601,
+                    'request_id': 9601,
+                    'request_no': 'PR9601',
+                    'quantity': 2,
+                    'ordered_quantity': 0,
+                    'remaining_quantity': 2,
+                    'weight': 0,
+                    'unit_price': Decimal('12.5'),
+                    'supplier_id': 88,
+                    'supplier_name': 'Hardware Supplier',
+                    'mold_id': None,
+                    'mold_no': 'M-9601',
+                    'material_no': 'GP-20-120',
+                    'material_name': 'Guide Pin',
+                    'material_category': 'hardware_standard',
+                    'receive_mode': 'company_warehouse',
+                },
+                {
+                    'detail_id': 602,
+                    'request_id': 9601,
+                    'request_no': 'PR9601',
+                    'quantity': 1,
+                    'ordered_quantity': 0,
+                    'remaining_quantity': 1,
+                    'weight': 0,
+                    'unit_price': None,
+                    'supplier_id': None,
+                    'supplier_name': None,
+                    'mold_id': None,
+                    'mold_no': 'M-9601',
+                    'material_no': 'UNKNOWN-HW',
+                    'material_name': 'Unknown Hardware',
+                    'material_category': 'hardware_standard',
+                    'receive_mode': 'company_warehouse',
+                },
+            ]
+        )
+
+        groups = PurchaseWorkbenchService._build_workbench_split_groups(candidates)
+        grouped_by_price = {group['price_status']: group for group in groups}
+
+        self.assertEqual(set(grouped_by_price.keys()), {'priced', 'unpriced'})
+        self.assertEqual(grouped_by_price['priced']['supplier_id'], 88)
+        self.assertEqual(grouped_by_price['priced']['total_amount'], 25.0)
+        self.assertEqual(grouped_by_price['priced']['final_confirmed_price'], 25.0)
+        self.assertEqual(grouped_by_price['priced']['group_status'], 'decision_confirmed')
+        self.assertEqual(grouped_by_price['priced']['split_status'], 'ready_order')
+        self.assertEqual(grouped_by_price['unpriced']['group_status'], 'pending_pricing_confirm')
+        self.assertTrue(grouped_by_price['unpriced']['abnormal_flag'])
+
     def test_pick_lowest_steel_price_row_ignores_specification(self):
         price_rows = [
             SimpleNamespace(id=1, unit_price=Decimal('5.80'), specification='100*200*30'),

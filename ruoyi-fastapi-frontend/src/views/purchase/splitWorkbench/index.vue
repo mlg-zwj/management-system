@@ -25,14 +25,21 @@
         </el-table-column>
         <el-table-column prop="quantity" label="请购数量" min-width="100" />
         <el-table-column prop="pendingDetailCount" label="待拆明细数" min-width="110" />
+        <el-table-column prop="priceSummary" label="价格状态" min-width="120">
+          <template #default="{ row }">
+            <el-tag v-if="row.priceSummary" :type="priceStatusTagType(row.actionType)">{{ row.priceSummary }}</el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="processSummary" label="处理方式" min-width="130" />
         <el-table-column prop="splitStatusLabel" label="拆单状态" min-width="100">
           <template #default="{ row }">
-            <el-tag type="warning">{{ row.splitStatusLabel }}</el-tag>
+            <el-tag :type="splitStatusTagType(row.actionType)">{{ row.splitStatusLabel }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="250">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openSplitDrawer(row)">拆单处理</el-button>
+            <el-button link type="primary" @click="openSplitDrawer(row)">{{ row.actionLabel || "拆单处理" }}</el-button>
             <el-button link type="primary" @click="openRequestDetail(row)">查看详情</el-button>
             <el-button link type="primary" @click="openGeneratedOrders(row)">查看已生成订单</el-button>
           </template>
@@ -131,6 +138,14 @@
                     <span class="group-card__supplier">{{ formatGroupTypeLabel(group) }}</span>
                     <span class="group-card__count">{{ group.detailIds.length }} 条</span>
                   </div>
+                  <div v-if="group.priceStatusLabel || group.processTypeLabel" class="group-card__tags">
+                    <el-tag v-if="group.priceStatusLabel" size="small" :type="group.processType === 'direct_order' ? 'success' : 'warning'">
+                      {{ group.priceStatusLabel }}
+                    </el-tag>
+                    <el-tag v-if="group.processTypeLabel" size="small" effect="plain">
+                      {{ group.processTypeLabel }}
+                    </el-tag>
+                  </div>
                   <div class="group-card__meta">模具：{{ group.moldNo || "-" }}</div>
                   <div class="group-card__meta">收货点：{{ group.receiveSiteName || "未选择" }}</div>
                   <div class="group-card__meta">数量：{{ group.totalQuantity }}</div>
@@ -149,6 +164,8 @@
               <template v-if="activeGroup">
                 <div class="preview-card">
                   <div class="preview-card__row"><span>分组类型</span><strong>{{ formatGroupTypeLabel(activeGroup) }}</strong></div>
+                  <div class="preview-card__row"><span>价格状态</span><strong>{{ activeGroup.priceStatusLabel || "-" }}</strong></div>
+                  <div class="preview-card__row"><span>处理方式</span><strong>{{ activeGroup.processTypeLabel || "-" }}</strong></div>
                   <div class="preview-card__row"><span>模具</span><strong>{{ activeGroup.moldNo || "-" }}</strong></div>
 <div class="preview-card__row"><span>收货方式</span><strong>{{ receiveModeDisplayLabel(activeGroup.receiveMode) }}</strong></div>
                   <div class="preview-card__row"><span>收货点</span><strong>{{ activeGroup.receiveSiteName || "-" }}</strong></div>
@@ -186,7 +203,7 @@
 
                 <div class="preview-actions">
                   <el-button type="primary" :loading="confirming" :disabled="!activeGroup.detailIds.length" @click="confirmSplitAndCreateOrders">
-                    确认拆单
+                    {{ confirmButtonLabel }}
                   </el-button>
                 </div>
               </template>
@@ -242,6 +259,10 @@ function normalizeSplitRow(item = {}) {
     quantity: Number(item.quantity || 0),
     pendingDetailCount: Number(item.pendingDetailCount ?? item.pending_detail_count ?? 0),
     splitStatusLabel: item.splitStatusLabel ?? item.split_status_label ?? "待拆单",
+    priceSummary: item.priceSummary ?? item.price_summary ?? "",
+    processSummary: item.processSummary ?? item.process_summary ?? "",
+    actionType: item.actionType ?? item.action_type ?? "split",
+    actionLabel: item.actionLabel ?? item.action_label ?? "拆单处理",
   };
 }
 
@@ -255,6 +276,11 @@ function normalizePendingDetail(item = {}) {
     specification: item.specification ?? "",
     moldId: item.moldId ?? item.mold_id,
     moldNo: item.moldNo ?? item.mold_no ?? "",
+    bizType: item.bizType ?? item.biz_type ?? "",
+    priceStatus: item.priceStatus ?? item.price_status ?? "",
+    priceStatusLabel: item.priceStatusLabel ?? item.price_status_label ?? "",
+    processType: item.processType ?? item.process_type ?? "",
+    processTypeLabel: item.processTypeLabel ?? item.process_type_label ?? "",
     quantity: Number(item.quantity || 0),
     orderedQuantity: Number(item.orderedQuantity ?? item.ordered_quantity ?? 0),
     remainingQuantity: Number(item.remainingQuantity ?? item.remaining_quantity ?? 0),
@@ -271,6 +297,15 @@ function normalizeGroup(item = {}) {
     moldNo: item.moldNo ?? item.mold_no ?? "",
     bizType: item.bizType ?? item.biz_type ?? "",
     categoryName: item.categoryName ?? item.category_name ?? "",
+    splitStatus: item.splitStatus ?? item.split_status ?? "",
+    splitStatusLabel: item.splitStatusLabel ?? item.split_status_label ?? "",
+    groupStatus: item.groupStatus ?? item.group_status ?? "",
+    priceStatus: item.priceStatus ?? item.price_status ?? "",
+    priceStatusLabel: item.priceStatusLabel ?? item.price_status_label ?? "",
+    processType: item.processType ?? item.process_type ?? "",
+    processTypeLabel: item.processTypeLabel ?? item.process_type_label ?? "",
+    actionType: item.actionType ?? item.action_type ?? "",
+    actionLabel: item.actionLabel ?? item.action_label ?? "",
     receiveMode: item.receiveMode ?? item.receive_mode ?? "company_warehouse",
     receiveSiteId: receiveSiteId === undefined || receiveSiteId === null || receiveSiteId === "" ? null : Number(receiveSiteId),
     receiveSiteName: item.receiveSiteName ?? item.receive_site_name ?? "",
@@ -335,6 +370,16 @@ const derivedGroups = computed(() => {
 
 const activeGroup = computed(() => derivedGroups.value.find(item => item.groupKey === activeGroupKey.value) || null);
 
+const confirmButtonLabel = computed(() => {
+  if (activeGroup.value?.processType === "direct_order") {
+    return "确认下单分组";
+  }
+  if (activeGroup.value?.processType === "inquiry_required") {
+    return "确认询价分组";
+  }
+  return "确认拆单";
+});
+
 const activeGroupReceiveSiteId = computed({
   get() {
     return activeGroup.value?.receiveSiteId ?? null;
@@ -347,6 +392,26 @@ const activeGroupReceiveSiteId = computed({
 function formatNumber(value) {
   const number = Number(value || 0);
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
+}
+
+function priceStatusTagType(actionType) {
+  if (actionType === "order") {
+    return "success";
+  }
+  if (actionType === "inquiry") {
+    return "warning";
+  }
+  return "info";
+}
+
+function splitStatusTagType(actionType) {
+  if (actionType === "order") {
+    return "success";
+  }
+  if (actionType === "inquiry") {
+    return "warning";
+  }
+  return "warning";
 }
 
 function receiveModeLabel(receiveMode) {
@@ -782,6 +847,13 @@ onMounted(async () => {
 .group-card__meta {
   color: #4b5563;
   font-size: 13px;
+}
+
+.group-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .group-card__meta {

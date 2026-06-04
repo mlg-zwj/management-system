@@ -462,6 +462,19 @@ class BatchInquiryRequest(BaseModel):
 # 按项目分组的询价汇总
 # ============================================================================
 
+class QuoteHistoryBrief(BaseModel):
+    """供应商报价历史条目"""
+    quotation_id: Optional[int] = None
+    invitation_id: Optional[int] = None
+    request_id: Optional[int] = None
+    unit_price: Optional[float] = None
+    lead_time_days: Optional[int] = None
+    lines_json: Optional[Any] = None
+    note: Optional[str] = None
+    quoted_at: Optional[datetime] = None
+    is_current: bool = False
+
+
 class GroupedSupplierQuote(BaseModel):
     """分组后每个加工方的报价信息"""
     supplier_id: int
@@ -481,6 +494,9 @@ class GroupedSupplierQuote(BaseModel):
     sent_at: Optional[datetime] = None
     rank: Optional[int] = None
     rank_description: Optional[str] = None
+    has_effective_order: bool = False
+    award_blocked_reason: Optional[str] = None
+    quote_history: list[QuoteHistoryBrief] = Field(default_factory=list)
 
 
 class GroupedInquiryBrief(BaseModel):

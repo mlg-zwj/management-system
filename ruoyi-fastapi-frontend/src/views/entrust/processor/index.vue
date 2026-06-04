@@ -28,7 +28,7 @@
          <!-- 统计卡片 -->
          <el-row :gutter="16" class="mb16">
             <el-col :span="8">
-               <router-link to="/entrust/my-order">
+               <router-link :to="ENTRUST_MY_ORDER_PATH">
                   <el-card shadow="hover" class="stat-card stat-warning" style="cursor:pointer">
                      <div class="stat-num">{{ pendingOrders }}</div>
                      <div class="stat-label">待接单</div>
@@ -36,7 +36,7 @@
                </router-link>
             </el-col>
             <el-col :span="8">
-               <router-link to="/entrust/my-order">
+               <router-link :to="ENTRUST_MY_ORDER_PATH">
                   <el-card shadow="hover" class="stat-card stat-primary" style="cursor:pointer">
                      <div class="stat-num">{{ activeOrderCount }}</div>
                      <div class="stat-label">进行中工单</div>
@@ -89,7 +89,7 @@
                   <template #header>
                      <div style="display:flex;justify-content:space-between;align-items:center">
                         <span style="font-weight:bold">待接单工单</span>
-                        <router-link to="/entrust/my-order">
+                        <router-link :to="ENTRUST_MY_ORDER_PATH">
                            <el-button link type="primary">全部工单</el-button>
                         </router-link>
                      </div>
@@ -165,7 +165,7 @@
                   <template #header>
                      <div style="display:flex;justify-content:space-between;align-items:center">
                         <span style="font-weight:bold">最近异常</span>
-                        <router-link to="/entrust/processor-exception">
+                        <router-link :to="ENTRUST_PROCESSOR_EXCEPTION_PATH">
                            <el-button link type="primary">查看全部</el-button>
                         </router-link>
                      </div>
@@ -206,7 +206,13 @@ import { displayOrderStatus, isPendingAccept } from '@/utils/entrustOrder'
 import { getChatSessions } from '@/api/entrust/chat'
 import { listExceptions } from '@/api/entrust/exception'
 import { WarningFilled } from '@element-plus/icons-vue'
-import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
+import {
+   ENTRUST_CHAT_PATH,
+   ENTRUST_MY_ORDER_PATH,
+   ENTRUST_PROCESSOR_DRAWING_PATH,
+   ENTRUST_PROCESSOR_EXCEPTION_PATH,
+   ENTRUST_PROCESSOR_INQUIRY_PATH,
+} from '@/utils/entrustRoutes'
 
 const { proxy } = getCurrentInstance()
 const router = useRouter()
@@ -276,7 +282,7 @@ function firstPartFromScope(scope) {
 
 function goDrawings(inv) {
    const { mold_code, part_code } = firstPartFromScope(inv.scope_json)
-   router.push({ path: '/entrust/processor-drawing', query: { mold_code, part_code } })
+   router.push({ path: ENTRUST_PROCESSOR_DRAWING_PATH, query: { mold_code, part_code } })
 }
 
 function canFillQuote(inv) {
@@ -285,7 +291,7 @@ function canFillQuote(inv) {
 
 function goQuote(inv) {
    router.push({
-      path: '/entrust/processor-inquiry',
+      path: ENTRUST_PROCESSOR_INQUIRY_PATH,
       query: { invitation_id: inv.invitation_id, action: 'quote' },
    })
 }
@@ -322,7 +328,7 @@ function formatDateTime(val) {
 }
 
 function goExceptionDetail(ex) {
-   router.push({ path: '/entrust/processor-exception', query: { highlight_id: ex.id } })
+   router.push({ path: ENTRUST_PROCESSOR_EXCEPTION_PATH, query: { highlight_id: ex.id } })
 }
 
 async function loadWorkbench() {

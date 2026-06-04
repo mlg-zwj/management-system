@@ -903,10 +903,21 @@ class DesignUploadParseService:
                 .order_by(PurchaseRequest.id.desc())
             )
         ).all()
-        for request_row in request_rows:
+        request_ids = [int(request_row.id) for request_row in request_rows if getattr(request_row, "id", None) is not None]
+        detail_rows_by_request_id: dict[int, list[PurchaseRequestDetail]] = defaultdict(list)
+        if request_ids:
             detail_rows = (
-                await execute(select(PurchaseRequestDetail).where(PurchaseRequestDetail.request_id == int(request_row.id)))
+                await execute(
+                    select(PurchaseRequestDetail).where(PurchaseRequestDetail.request_id.in_(request_ids))
+                )
             ).scalars().all()
+            for detail_row in detail_rows:
+                request_id = int(getattr(detail_row, "request_id", 0) or 0)
+                if request_id:
+                    detail_rows_by_request_id[request_id].append(detail_row)
+
+        for request_row in request_rows:
+            detail_rows = detail_rows_by_request_id.get(int(request_row.id), [])
             historical_mold_code = next(
                 (cls._normalize_text(getattr(row, "mold_no", None) or "") for row in detail_rows if getattr(row, "mold_no", None)),
                 cls._normalize_text(mold_code or ""),
@@ -1398,6 +1409,14 @@ class DesignUploadParseService:
         if mold_match:
             seq = mold_match.group("seq")
             phase = mold_match.group("phase")
+            part_before_mold_pattern = re.compile(
+                rf"(?P<part>[A-Z0-9][A-Z0-9_.-]*?)[-.\s_]*M?\d{{3}}{re.escape(seq)}[-.]?{re.escape(phase)}(?:\b|$)",
+                re.IGNORECASE,
+            )
+            match = part_before_mold_pattern.search(compact_text)
+            if match:
+                return cls._clean_attached_order_part_code(match.group("part"))
+
             short_pattern = re.compile(
                 rf"{re.escape(seq)}[-.]?{re.escape(phase)}[-.\s_]*(?P<part>[A-Z0-9][A-Z0-9_.-]*)",
                 re.IGNORECASE,
