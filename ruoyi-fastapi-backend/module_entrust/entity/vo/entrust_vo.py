@@ -659,3 +659,95 @@ class DrawingPreviewResponse(BaseModel):
     sub_drawings: Optional[list] = None
     total: Optional[int] = None
     message: Optional[str] = None
+
+
+# ============================================================================
+# 排产直推 — 接收/查询/决策
+# ============================================================================
+
+class SchedulingLineItem(BaseModel):
+    """排产推送明细行 — 字段与 mold-scheduling 推送的 camelCase 键完全对齐"""
+    callback_ref: str = Field(..., alias='callbackRef', description='排产侧主关联键')
+    source_system: Optional[str] = Field(default=None, alias='sourceSystem')
+    source_order_no: Optional[str] = Field(default=None, alias='sourceOrderNo')
+    mold_id: Optional[str] = Field(default=None, alias='moldId')
+    mold_no: str = Field(..., alias='moldNo')
+    part_id: Optional[str] = Field(default=None, alias='partId')
+    part_no: str = Field(..., alias='partNo')
+    part_name: Optional[str] = Field(default=None, alias='partName')
+    material: Optional[str] = None
+    length: Optional[float] = None
+    width: Optional[float] = None
+    height: Optional[float] = None
+    qty: float = Field(default=1, alias='quantity')
+    weight_kg: Optional[float] = Field(default=None, alias='weightKg')
+    heat_treatment: Optional[str] = Field(default=None, alias='heatTreatment')
+    accounting_process: Optional[str] = Field(default=None, alias='accountingProcess')
+    outsource_scope: Optional[str] = Field(default=None, alias='outsourceScope')
+    is_first_operation: Optional[bool] = Field(default=None, alias='isFirstOperationOutsource')
+    is_end_operation: Optional[bool] = Field(default=None, alias='isEndOperationOutsource')
+    outbound_source_type: Optional[str] = Field(default=None, alias='outboundSourceType')
+    completed_operations: Optional[list] = Field(default=None, alias='completedOperations')
+    pending_operations: Optional[list] = Field(default=None, alias='pendingOperations')
+    outsource_operations: Optional[list] = Field(default=None, alias='outsourceOperations')
+    required_ship_date: Optional[str] = Field(default=None, alias='requiredShipDate')
+    required_receive_date: Optional[str] = Field(default=None, alias='requiredReceiveDate')
+    unit_price: Optional[float] = Field(default=None, alias='unitPrice')
+    processing_fee: Optional[float] = Field(default=None, alias='processingFee')
+    heat_treatment_fee: Optional[float] = Field(default=None, alias='heatTreatmentFee')
+    total_amount: Optional[float] = Field(default=None, alias='totalAmount')
+    # 物料出库相关（第一道工序委外时 outboundSourceType=material）
+    material_outbound_mode: Optional[str] = Field(default=None, alias='materialOutboundMode')
+    material_id: Optional[str] = Field(default=None, alias='materialId')
+    material_no: Optional[str] = Field(default=None, alias='materialNo')
+    material_name: Optional[str] = Field(default=None, alias='materialName')
+    material_quantity: Optional[float] = Field(default=None, alias='materialQuantity')
+    # 库存来源信息
+    current_inventory_type: Optional[str] = Field(default=None, alias='currentInventoryType')
+    current_inventory_id: Optional[str] = Field(default=None, alias='currentInventoryId')
+    current_inventory_no: Optional[str] = Field(default=None, alias='currentInventoryNo')
+    source_inventory_type: Optional[str] = Field(default=None, alias='sourceInventoryType')
+    source_inventory_id: Optional[str] = Field(default=None, alias='sourceInventoryId')
+    source_inventory_no: Optional[str] = Field(default=None, alias='sourceInventoryNo')
+    remark: Optional[str] = None
+
+    model_config = {'populate_by_name': True, 'extra': 'allow'}
+
+
+class SchedulingImportRequest(BaseModel):
+    """排产推送导入请求"""
+    batch_no: str = Field(..., alias='batchNo')
+    outsource_type: str = Field(default='part', alias='outsourceType')
+    source_system: str = Field(default='mold-scheduling', alias='sourceSystem')
+    remark: Optional[str] = None
+    lines: list[SchedulingLineItem]
+
+    model_config = {'populate_by_name': True}
+
+
+class SchedulingImportResponse(BaseModel):
+    """排产推送导入响应"""
+    batch_id: int
+    batch_no: str
+    total_lines: int
+    created_lines: int
+    skipped_lines: int
+
+
+class SchedulingBatchQuery(PageQuery):
+    """排产批次查询"""
+    status: Optional[str] = None
+    batch_no: Optional[str] = None
+
+
+class SchedulingDecideRequest(BaseModel):
+    """决策创建项目请求"""
+    title: Optional[str] = Field(default=None, description='项目标题（默认按批次号生成）')
+
+
+class SchedulingDecideResponse(BaseModel):
+    """决策创建项目响应"""
+    project_id: int
+    project_no: str
+    upload_batch_id: int
+    total_lines: int

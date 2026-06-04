@@ -14,14 +14,17 @@
 """
 from collections import defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_entrust.entity.do.entrust_do import (
     EntrustProject,
     EntrustUploadLine, EntrustUploadBatch,
     EntrustProcessCode,
+    EntrustProcessMethod,
+    EntrustPart,
     EntrustSupplier, EntrustSupplierCapability,
+    EntrustCategoryProcessMapping,
     EntrustOutsourceRequest, EntrustInvitation, EntrustOutsourceOrder,
 )
 from module_entrust.service.process_service import ProcessService
@@ -59,35 +62,52 @@ class MatchService:
     @staticmethod
     async def get_project_required_code_ids(db: AsyncSession, project_id: int) -> tuple[list[int], list[dict]]:
         """收集项目所有零件行需要的工序字典ID（去重）。
+        来源：上传批次 accounting_process + 项目零件 accounting_process / process_method_ids。
         返回 (code_ids, code_details)，details 用于前端展示。"""
-        # 找到项目的上传批次
+        code_id_set: set[int] = set()
+
         batch_stmt = select(EntrustUploadBatch).where(
             EntrustUploadBatch.project_id == project_id
         )
         batch = (await db.execute(batch_stmt)).scalar_one_or_none()
-        if not batch:
+        if batch:
+            line_stmt = select(EntrustUploadLine.accounting_process).where(
+                EntrustUploadLine.batch_id == batch.id,
+                EntrustUploadLine.accounting_process.isnot(None),
+            )
+            rows = (await db.execute(line_stmt)).scalars().all()
+            for route_str in rows:
+                if route_str and str(route_str).strip():
+                    ids = await ProcessService.map_route_to_code_ids(db, route_str)
+                    code_id_set.update(ids)
+
+        part_stmt = select(
+            EntrustPart.accounting_process,
+            EntrustPart.process_method_ids,
+        ).where(EntrustPart.project_id == project_id)
+        part_rows = (await db.execute(part_stmt)).all()
+        if part_rows:
+            pm_rows = (await db.execute(select(EntrustProcessMethod))).scalars().all()
+            pm_map = {r.id: r.name for r in pm_rows}
+            code_rows = (await db.execute(
+                select(EntrustProcessCode).where(EntrustProcessCode.is_active == 1)
+            )).scalars().all()
+            name_to_code_id = {r.name: r.id for r in code_rows}
+
+            for accounting_process, process_method_ids in part_rows:
+                if accounting_process and str(accounting_process).strip():
+                    ids = await ProcessService.map_route_to_code_ids(db, accounting_process)
+                    code_id_set.update(ids)
+                for pid in (process_method_ids or []):
+                    pm_name = pm_map.get(pid)
+                    if pm_name and pm_name in name_to_code_id:
+                        code_id_set.add(name_to_code_id[pm_name])
+
+        if not code_id_set:
             return [], []
 
-        # 取所有明细行的 accounting_process
-        line_stmt = select(EntrustUploadLine.accounting_process).where(
-            EntrustUploadLine.batch_id == batch.id,
-            EntrustUploadLine.accounting_process.isnot(None),
-        )
-        rows = (await db.execute(line_stmt)).scalars().all()
-
-        # 解析所有工序代码 → 查 process_codes 拿 ID
-        all_codes = set()
-        for route_str in rows:
-            if route_str and str(route_str).strip():
-                codes = ProcessService.parse_route_codes(route_str)
-                all_codes.update(codes)
-
-        if not all_codes:
-            return [], []
-
-        # 查询这些 code 对应的 id 和 name
         code_stmt = select(EntrustProcessCode).where(
-            EntrustProcessCode.code.in_(all_codes),
+            EntrustProcessCode.id.in_(sorted(code_id_set)),
             EntrustProcessCode.is_active == 1,
         ).order_by(EntrustProcessCode.sort_no)
         code_rows = (await db.execute(code_stmt)).scalars().all()
@@ -101,26 +121,69 @@ class MatchService:
         return sorted(code_ids), code_details
 
     @staticmethod
+    def _parse_category_parts(category_str: str | None) -> list[str]:
+        from module_entrust.utils.category_mapping_util import split_supplier_category
+        return split_supplier_category(category_str)
+
+    @staticmethod
+    async def _load_category_process_map(db: AsyncSession) -> dict[str, set[int]]:
+        rows = (await db.execute(
+            select(EntrustCategoryProcessMapping).where(
+                EntrustCategoryProcessMapping.is_active == 1,
+            )
+        )).scalars().all()
+        mapping: dict[str, set[int]] = {}
+        for row in rows:
+            ids = {int(i) for i in (row.process_code_ids or []) if i is not None}
+            if ids:
+                mapping[row.category_name] = ids
+        return mapping
+
+    @staticmethod
+    def _resolve_supplier_category_ids(category_str: str | None, category_map: dict[str, set[int]]) -> set[int]:
+        from module_entrust.utils.category_mapping_util import resolve_category_part
+        result: set[int] = set()
+        for part in MatchService._parse_category_parts(category_str):
+            result.update(resolve_category_part(part, category_map))
+        return result
+
+    @staticmethod
     async def get_all_active_suppliers_with_capabilities(db: AsyncSession) -> list[dict]:
-        """获取所有启用状态的加工方及其能力（process_code_id 集合），排除模架类加工商"""
+        """获取所有启用加工方及其能力（process_code_id 集合），排除模架类"""
         sup_stmt = select(EntrustSupplier).where(
             EntrustSupplier.status == 'active',
             EntrustSupplier.category != '模架',
+            or_(
+                EntrustSupplier.supplier_type == 'processor',
+                EntrustSupplier.supplier_type.is_(None),
+                EntrustSupplier.supplier_type == '',
+            ),
         )
         suppliers = (await db.execute(sup_stmt)).scalars().all()
 
-        cap_stmt = select(EntrustSupplierCapability).where(
-            EntrustSupplierCapability.process_code_id.isnot(None)
-        )
+        cap_stmt = select(EntrustSupplierCapability)
         all_caps = (await db.execute(cap_stmt)).scalars().all()
 
-        # supplier_id -> set(process_code_id)
-        cap_map = defaultdict(set)
-        for c in all_caps:
-            cap_map[c.supplier_id].add(c.process_code_id)
+        code_rows = (await db.execute(
+            select(EntrustProcessCode).where(EntrustProcessCode.is_active == 1)
+        )).scalars().all()
+        name_to_code_id = {r.name: r.id for r in code_rows}
+        category_map = await MatchService._load_category_process_map(db)
+
+        cap_map: dict[int, set[int]] = defaultdict(set)
+        for cap in all_caps:
+            if cap.process_code_id:
+                cap_map[cap.supplier_id].add(cap.process_code_id)
+            elif cap.process_name:
+                code_id = name_to_code_id.get(str(cap.process_name).strip())
+                if code_id:
+                    cap_map[cap.supplier_id].add(code_id)
 
         result = []
         for s in suppliers:
+            capability_ids = set(cap_map.get(s.id, set()))
+            capability_ids.update(MatchService._resolve_supplier_category_ids(s.category, category_map))
+
             result.append({
                 'id': s.id,
                 'name': s.name,
@@ -131,7 +194,7 @@ class MatchService:
                 'contact_phone': s.contact_phone or '',
                 'rating': float(s.rating) if s.rating else None,
                 'base_price': float(s.base_price) if s.base_price else None,
-                'capability_code_ids': cap_map.get(s.id, set()),
+                'capability_code_ids': capability_ids,
             })
         return result
 
@@ -322,4 +385,6 @@ class MatchService:
             'required_processes': code_details,
             'groups': groups,
             'has_active_order': has_active_order,
+            'total_active_suppliers': len(suppliers),
+            'matched_count': sum(len(groups.get(g, [])) for g in ('A', 'B', 'C')),
         }

@@ -21,6 +21,18 @@ class WarehouseDao:
         return result
 
     @classmethod
+    async def get_by_name(cls, db: AsyncSession, warehouse_name: str) -> Warehouse | None:
+        result = (
+            await db.execute(
+                select(Warehouse).where(
+                    Warehouse.warehouse_name == warehouse_name,
+                    Warehouse.is_deleted == 0,
+                )
+            )
+        ).scalars().first()
+        return result
+
+    @classmethod
     async def get_list(
         cls, db: AsyncSession, query_object: WarehousePageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
