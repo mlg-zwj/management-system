@@ -160,7 +160,7 @@
                   </template>
                 </el-table-column>
                 <el-table-column label="数量" width="80" align="center" prop="quantity" />
-                <el-table-column label="废料匹配" width="120" align="center">
+                <el-table-column label="闲置匹配" width="150" align="center">
                   <template #default="{ row }">
                     <el-popover
                       v-if="row.scrapMatchAvailable"
@@ -180,13 +180,45 @@
                           </div>
                           <div>{{ formatScrapCandidate(candidate) }}</div>
                           <div class="scrap-match-popover__note">{{ candidate.matchNote || "" }}</div>
+                          <div class="scrap-match-popover__actions">
+                            <el-button
+                              type="primary"
+                              link
+                              :disabled="Number(candidate.availableQuantity || 0) < Number(row.quantity || 0)"
+                              @click="saveIdleDecision(row, candidate, 'use')"
+                            >
+                              使用
+                            </el-button>
+                            <el-button type="primary" link @click="saveIdleDecision(row, candidate, 'partial')">
+                              部分使用
+                            </el-button>
+                          </div>
+                        </div>
+                        <div class="scrap-match-popover__footer">
+                          <el-button type="info" link @click="skipIdleDecision(row)">不使用闲置料</el-button>
                         </div>
                       </div>
                       <template #reference>
-                        <el-tag type="warning" effect="light">有废料</el-tag>
+                        <el-tag type="warning" effect="light">
+                          {{ row.scrapDecisionLabel || "有闲置" }}
+                        </el-tag>
                       </template>
                     </el-popover>
+                    <div v-else-if="row.scrapDecisionLabel" class="idle-decision-state">
+                      <el-tag :type="row.scrapDecision === 'skip' ? 'info' : 'success'" effect="light">
+                        {{ row.scrapDecisionLabel }}
+                      </el-tag>
+                    </div>
                     <span v-else>-</span>
+                    <el-button
+                      v-if="row.scrapDecisionStatus === 'active'"
+                      type="primary"
+                      link
+                      class="idle-release-link"
+                      @click="releaseIdleDecision(row)"
+                    >
+                      释放
+                    </el-button>
                   </template>
                 </el-table-column>
                 <el-table-column label="状态" width="110" align="center">
@@ -253,8 +285,14 @@
 <script setup name="DesignOrder">
 import { ChatDotRound, Search } from "@element-plus/icons-vue";
 import { onMounted, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
-import { getDesignOrderDetail, listDesignOrder, updateDesignOrderItem } from "@/api/design/order";
+import { ElMessage, ElMessageBox } from "element-plus";
+import {
+  getDesignOrderDetail,
+  listDesignOrder,
+  releaseDesignOrderItemScrapDecision,
+  saveDesignOrderItemScrapDecision,
+  updateDesignOrderItem
+} from "@/api/design/order";
 
 const loading = ref(false);
 const detailLoading = ref(false);
@@ -340,6 +378,13 @@ function normalizeDetail(source = {}) {
       scrapMatchAvailable: Boolean(item.scrapMatchAvailable ?? item.scrap_match_available),
       scrapMatchSummary: item.scrapMatchSummary ?? item.scrap_match_summary ?? "",
       scrapMatchCandidates: item.scrapMatchCandidates ?? item.scrap_match_candidates ?? [],
+      scrapDecisionId: item.scrapDecisionId ?? item.scrap_decision_id,
+      scrapDecision: item.scrapDecision ?? item.scrap_decision ?? "",
+      scrapDecisionStatus: item.scrapDecisionStatus ?? item.scrap_decision_status ?? "",
+      scrapDecisionLabel: item.scrapDecisionLabel ?? item.scrap_decision_label ?? "",
+      scrapInventoryId: item.scrapInventoryId ?? item.scrap_inventory_id,
+      scrapReservedQuantity: item.scrapReservedQuantity ?? item.scrap_reserved_quantity ?? 0,
+      purchaseQuantityAfterDeduction: item.purchaseQuantityAfterDeduction ?? item.purchase_quantity_after_deduction,
     })),
   };
 }
@@ -400,6 +445,11 @@ function formatScrapCandidate(candidate = {}) {
     candidate.specification,
     candidate.size && candidate.size !== "-" ? `尺寸 ${candidate.size}` : "",
   ].filter(Boolean).join(" / ") || "-";
+}
+
+function toNumber(value) {
+  const numberValue = Number(value ?? 0);
+  return Number.isFinite(numberValue) ? numberValue : 0;
 }
 
 function resetEditDraft() {
@@ -465,6 +515,17 @@ async function loadDetail(requestId) {
   detailData.value = normalizeDetail(response.data || response || {});
 }
 
+async function refreshCurrentDetail() {
+  if (currentDetailRequestId.value) {
+    detailLoading.value = true;
+    try {
+      await loadDetail(currentDetailRequestId.value);
+    } finally {
+      detailLoading.value = false;
+    }
+  }
+}
+
 async function openDetail(row = {}) {
   const requestId = row.requestId ?? row.id;
   if (!requestId) return;
@@ -511,6 +572,104 @@ async function saveRowEdit(row = {}) {
     ElMessage.error(error?.message || "修改失败");
   } finally {
     savingItemId.value = null;
+  }
+}
+
+async function saveIdleDecision(row = {}, candidate = {}, decision = "use") {
+  const detailId = row.id;
+  const scrapInventoryId = candidate.id;
+  if (!detailId || !scrapInventoryId) return;
+
+  const demandQuantity = toNumber(row.quantity);
+  const availableQuantity = toNumber(candidate.availableQuantity);
+  if (demandQuantity <= 0) {
+    ElMessage.warning("明细数量必须大于0");
+    return;
+  }
+  if (availableQuantity <= 0) {
+    ElMessage.warning("当前闲置库存可用数量不足");
+    return;
+  }
+
+  let usedQuantity = demandQuantity;
+  if (decision === "partial") {
+    const defaultQuantity = Math.min(
+      toNumber(candidate.suggestedQuantity || candidate.availableQuantity),
+      demandQuantity,
+      availableQuantity
+    );
+    try {
+      const { value } = await ElMessageBox.prompt("请输入本次使用的闲置料数量", "部分使用闲置料", {
+        confirmButtonText: "确定",
+        cancelButtonText: "取消",
+        inputValue: defaultQuantity > 0 ? String(defaultQuantity) : "",
+        inputType: "number",
+        inputValidator: (value) => {
+          const numberValue = toNumber(value);
+          if (numberValue <= 0) return "使用数量必须大于0";
+          if (numberValue > demandQuantity) return "使用数量不能超过需求数量";
+          if (numberValue > availableQuantity) return "使用数量不能超过闲置库存可用数量";
+          return true;
+        }
+      });
+      usedQuantity = toNumber(value);
+    } catch (error) {
+      if (error === "cancel" || error === "close") return;
+      throw error;
+    }
+  } else if (availableQuantity < demandQuantity) {
+    ElMessage.warning("闲置库存数量不足，不能完全使用");
+    return;
+  }
+
+  try {
+    await saveDesignOrderItemScrapDecision(detailId, {
+      decision,
+      scrapInventoryId,
+      usedQuantity,
+      matchNote: candidate.matchNote || ""
+    });
+    ElMessage.success(decision === "partial" ? "已部分使用闲置料" : "已使用闲置料");
+    await refreshCurrentDetail();
+  } catch (error) {
+    ElMessage.error(error?.message || "保存闲置料决策失败");
+  }
+}
+
+async function skipIdleDecision(row = {}) {
+  if (!row.id) return;
+  try {
+    await ElMessageBox.confirm("确认本明细不使用闲置料，继续正常下单？", "不使用闲置料", {
+      type: "warning",
+      confirmButtonText: "确定",
+      cancelButtonText: "取消"
+    });
+    await saveDesignOrderItemScrapDecision(row.id, {
+      decision: "skip",
+      matchNote: "不使用闲置料"
+    });
+    ElMessage.success("已标记不使用闲置料");
+    await refreshCurrentDetail();
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    ElMessage.error(error?.message || "保存闲置料决策失败");
+  }
+}
+
+async function releaseIdleDecision(row = {}) {
+  if (!row.id) return;
+  try {
+    await ElMessageBox.confirm("确认释放当前明细占用的闲置料？", "释放闲置料", {
+      type: "warning",
+      confirmButtonText: "确定",
+      cancelButtonText: "取消"
+    });
+    await releaseDesignOrderItemScrapDecision(row.id);
+    ElMessage.success("已释放闲置料");
+    await refreshCurrentDetail();
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    ElMessage.error(error?.message || "释放闲置料失败");
   }
 }
 
@@ -797,6 +956,29 @@ onMounted(() => {
 .scrap-match-popover__note {
   margin-top: 4px;
   color: #6b7280;
+}
+
+.scrap-match-popover__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.scrap-match-popover__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid #ebeef5;
+}
+
+.idle-decision-state {
+  display: inline-flex;
+  align-items: center;
+}
+
+.idle-release-link {
+  margin-left: 4px;
 }
 
 .detail-footer {

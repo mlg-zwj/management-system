@@ -54,7 +54,7 @@
           @click="handleTransfer()"
           v-hasPermi="['material:scrap:transfer']"
         >
-          转废料
+          转闲置
         </el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
@@ -124,7 +124,7 @@
               v-hasPermi="['material:batch:query']"
             />
           </el-tooltip>
-          <el-tooltip content="转废料" placement="top">
+          <el-tooltip content="转闲置" placement="top">
             <el-button
               link
               type="primary"
@@ -155,7 +155,7 @@
       @pagination="getList"
     />
 
-    <el-dialog title="转入废料库存" v-model="transferOpen" width="560px" append-to-body>
+    <el-dialog title="转入闲置库存" v-model="transferOpen" width="560px" append-to-body>
       <el-form ref="transferRef" :model="transferForm" :rules="transferRules" label-width="110px">
         <el-form-item label="来源批次">
           <el-input v-model="transferForm.batchNo" disabled />
@@ -166,7 +166,7 @@
         <el-form-item label="可转数量">
           <el-input :model-value="transferForm.maxQuantity" disabled />
         </el-form-item>
-        <el-form-item label="转废料数量" prop="transferQuantity">
+        <el-form-item label="转闲置数量" prop="transferQuantity">
           <el-input-number
             v-model="transferForm.transferQuantity"
             :min="0"
@@ -176,7 +176,7 @@
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="废料类型">
+        <el-form-item label="闲置类型">
           <el-input :model-value="getScrapCategoryLabel(transferForm.materialCategory)" disabled />
         </el-form-item>
         <el-form-item label="仓库" prop="warehouse">
@@ -268,7 +268,7 @@ const transferForm = ref({
 });
 
 const transferRules = {
-  transferQuantity: [{ required: true, message: "请输入转废料数量", trigger: "change" }]
+  transferQuantity: [{ required: true, message: "请输入转闲置数量", trigger: "change" }]
 };
 
 const data = reactive({
@@ -311,7 +311,7 @@ function canTransfer(row = {}) {
 }
 
 function getScrapCategoryLabel(materialCategory) {
-  return materialCategory === "steel_plate" ? "钢料废料" : "五金废料";
+  return materialCategory === "steel_plate" ? "钢料闲置" : "五金闲置";
 }
 
 function getList() {
@@ -354,11 +354,11 @@ function handleDetail(row) {
 function handleTransfer(row) {
   const target = row || selectedRows.value[0];
   if (!target?.id) {
-    ElMessage.warning("请选择要转废料的物料批次");
+    ElMessage.warning("请选择要转闲置的物料批次");
     return;
   }
   if (!canTransfer(target)) {
-    ElMessage.warning("当前批次不可转废料");
+    ElMessage.warning("当前批次不可转闲置");
     return;
   }
   const maxQuantity = getBatchAvailableQuantity(target);
@@ -381,7 +381,7 @@ async function submitTransfer() {
   await proxy.$refs["transferRef"].validate();
   const quantity = toNumber(transferForm.value.transferQuantity);
   if (quantity <= 0 || quantity > transferForm.value.maxQuantity) {
-    ElMessage.warning("请检查转废料数量");
+    ElMessage.warning("请检查转闲置数量");
     return;
   }
   await transferScrapInventory({
@@ -391,7 +391,7 @@ async function submitTransfer() {
     location: transferForm.value.location,
     remark: transferForm.value.remark
   });
-  ElMessage.success("转废料成功");
+  ElMessage.success("转闲置成功");
   transferOpen.value = false;
   getList();
 }

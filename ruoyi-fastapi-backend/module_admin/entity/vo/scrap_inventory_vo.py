@@ -50,6 +50,7 @@ class ScrapInventoryQueryModel(BaseModel):
     material_no: str | None = Field(default=None, description='Material no')
     material_name: str | None = Field(default=None, description='Material name')
     material_mark: str | None = Field(default=None, description='Material mark')
+    material_keyword: str | None = Field(default=None, description='Material no/name/mark keyword')
     specification: str | None = Field(default=None, description='Specification')
     warehouse: str | None = Field(default=None, description='Warehouse')
     status: str | None = Field(default=None, description='Status')

@@ -59,9 +59,9 @@ class ScrapInventoryService:
             return cls.SCRAP_CATEGORY_STEEL
         if material_category_value == MaterialService.MATERIAL_CATEGORY_HARDWARE:
             return cls.SCRAP_CATEGORY_HARDWARE
-        if normalized in {'steel', 'steel_plate', '钢料', '钢料废料'}:
+        if normalized in {'steel', 'steel_plate', '钢料', '钢料废料', '钢料闲置'}:
             return cls.SCRAP_CATEGORY_STEEL
-        if normalized in {'hardware', 'hardware_standard', '五金', '五金废料'}:
+        if normalized in {'hardware', 'hardware_standard', '五金', '五金废料', '五金闲置'}:
             return cls.SCRAP_CATEGORY_HARDWARE
         return cls.SCRAP_CATEGORY_HARDWARE
 
@@ -109,7 +109,7 @@ class ScrapInventoryService:
     def _normalize_status(cls, status_value: str | None, available_quantity: Decimal) -> str:
         normalized = cls._clean_text(status_value).lower()
         if normalized and normalized not in cls.VALID_STATUSES:
-            raise ServiceException(message='废料库存状态不正确')
+            raise ServiceException(message='闲置库存状态不正确')
         if normalized:
             return normalized
         return cls.STATUS_DEPLETED if available_quantity <= 0 else cls.STATUS_AVAILABLE
@@ -162,11 +162,11 @@ class ScrapInventoryService:
         scrap_category = cls.normalize_scrap_category(model.scrap_category, material_category)
         material_name = cls._clean_text(model.material_name)
         if not material_name:
-            raise ServiceException(message='废料名称不能为空')
+            raise ServiceException(message='闲置料名称不能为空')
 
         quantity = cls._to_decimal(model.quantity)
         if quantity <= 0:
-            raise ServiceException(message='废料数量必须大于0')
+            raise ServiceException(message='闲置料数量必须大于0')
         reserved_quantity = cls._to_decimal(model.reserved_quantity)
         used_quantity = cls._to_decimal(model.used_quantity)
         available_quantity = (
@@ -223,11 +223,11 @@ class ScrapInventoryService:
 
         batch_status = cls._clean_text(getattr(batch, 'status', None)).lower()
         if batch_status not in {'', cls.STATUS_AVAILABLE}:
-            raise ServiceException(message='仅可用状态的物料批次允许转废料')
+            raise ServiceException(message='仅可用状态的物料批次允许转闲置')
 
         transfer_quantity = cls._to_decimal(model.transfer_quantity)
         if transfer_quantity <= 0:
-            raise ServiceException(message='转废料数量必须大于0')
+            raise ServiceException(message='转闲置数量必须大于0')
 
         available_batch = (
             await MaterialBatchService._apply_active_reservations(
@@ -237,7 +237,7 @@ class ScrapInventoryService:
         )[0]
         available_quantity = cls._to_decimal(available_batch.remaining_quantity)
         if transfer_quantity > available_quantity:
-            raise ServiceException(message=f'转废料数量不能超过当前可用数量{available_quantity:g}')
+            raise ServiceException(message=f'转闲置数量不能超过当前可用数量{available_quantity:g}')
 
         raw_unassigned_quantity = (
             cls._to_decimal(getattr(batch, 'unassigned_quantity', None))
@@ -245,13 +245,13 @@ class ScrapInventoryService:
             else None
         )
         if raw_unassigned_quantity is not None and transfer_quantity > raw_unassigned_quantity:
-            raise ServiceException(message=f'转废料数量不能超过当前未分配数量{raw_unassigned_quantity:g}')
+            raise ServiceException(message=f'转闲置数量不能超过当前未分配数量{raw_unassigned_quantity:g}')
 
         material_category = cls.normalize_material_category(getattr(batch, 'material_category', None), None)
         scrap_category = cls.normalize_scrap_category(None, material_category)
         material_name = cls._clean_text(getattr(batch, 'material_name', None))
         if not material_name:
-            raise ServiceException(message='来源批次缺少物料名称，不能转废料')
+            raise ServiceException(message='来源批次缺少物料名称，不能转闲置')
 
         before_batch_quantity = cls._to_decimal(getattr(batch, 'quantity', None))
         before_remaining_quantity = cls._to_decimal(getattr(batch, 'remaining_quantity', None))
@@ -312,7 +312,7 @@ class ScrapInventoryService:
                 business_type=cls.BUSINESS_TYPE_MATERIAL_BATCH,
                 business_id=getattr(batch, 'id', None),
                 remark=cls._clean_text(model.remark)
-                or f'由物料批次{getattr(batch, "batch_no", "")}转入废料库',
+                or f'由物料批次{getattr(batch, "batch_no", "")}转入闲置库',
                 created_by=user_id,
                 created_at=datetime.now(),
             ),
@@ -355,16 +355,16 @@ class ScrapInventoryService:
     ) -> None:
         current = await ScrapInventoryDao.get_by_id(db, scrap_id)
         if not current:
-            raise ServiceException(message='废料库存不存在')
+            raise ServiceException(message='闲置库存不存在')
         material_category = cls.normalize_material_category(model.material_category, model.scrap_category)
         scrap_category = cls.normalize_scrap_category(model.scrap_category, material_category)
         material_name = cls._clean_text(model.material_name)
         if not material_name:
-            raise ServiceException(message='废料名称不能为空')
+            raise ServiceException(message='闲置料名称不能为空')
 
         quantity = cls._to_decimal(model.quantity)
         if quantity <= 0:
-            raise ServiceException(message='废料数量必须大于0')
+            raise ServiceException(message='闲置料数量必须大于0')
         reserved_quantity = cls._to_decimal(model.reserved_quantity, default=cls._to_decimal(current.reserved_quantity))
         used_quantity = cls._to_decimal(model.used_quantity, default=cls._to_decimal(current.used_quantity))
         available_quantity = (
@@ -412,10 +412,10 @@ class ScrapInventoryService:
     async def delete_services(cls, db: AsyncSession, delete_model: DeleteScrapInventoryModel, user_id: int | None) -> None:
         id_list = [int(item) for item in str(delete_model.ids or '').split(',') if str(item).strip()]
         if not id_list:
-            raise ServiceException(message='请选择需要删除的废料库存')
+            raise ServiceException(message='请选择需要删除的闲置库存')
         active_count = await ScrapInventoryDao.count_active_by_ids(db, id_list)
         if active_count != len(id_list):
-            raise ServiceException(message='部分废料库存不存在或已删除')
+            raise ServiceException(message='部分闲置库存不存在或已删除')
         await ScrapInventoryDao.soft_delete(
             db,
             id_list,

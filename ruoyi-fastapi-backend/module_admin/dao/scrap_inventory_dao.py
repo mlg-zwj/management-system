@@ -51,6 +51,15 @@ class ScrapInventoryDao:
         return result.scalars().first()
 
     @classmethod
+    async def get_by_id_for_update(cls, db: AsyncSession, scrap_id: int) -> ScrapInventory | None:
+        result = await db.execute(
+            select(ScrapInventory)
+            .where(ScrapInventory.id == scrap_id, ScrapInventory.is_deleted == 0)
+            .with_for_update()
+        )
+        return result.scalars().first()
+
+    @classmethod
     async def get_latest_scrap_no_by_prefix(cls, db: AsyncSession, prefix: str) -> str | None:
         result = await db.execute(
             select(ScrapInventory.scrap_no)
