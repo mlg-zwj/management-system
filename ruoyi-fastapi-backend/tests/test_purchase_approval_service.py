@@ -85,6 +85,80 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[0]['sourceMode'], 'workflow')
         self.assertEqual(result.rows[0]['requestId'], 301)
 
+    async def test_get_todo_list_accepts_camel_case_dict_workflow_rows(self):
+        todo = {
+            'id': 105,
+            'instanceId': 205,
+            'businessType': 'purchase_request',
+            'businessId': 305,
+            'businessNo': 'PR305',
+            'title': 'dict todo row',
+            'nodeName': 'purchase approval',
+            'createdAt': '2026-05-08 17:00:00',
+        }
+        page = PageModel(rows=[todo], pageNum=1, pageSize=10, total=1, hasNext=False)
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_todo_task_list',
+                AsyncMock(return_value=page),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_map_by_ids',
+                AsyncMock(return_value={305: SimpleNamespace(approval_status='pending')}),
+            ) as get_purchase_request_map_by_ids,
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseApprovalService.get_todo_list_services(
+                SimpleNamespace(),
+                PurchaseApprovalTodoQueryModel(page_num=1, page_size=10),
+                7,
+            )
+
+        get_purchase_request_map_by_ids.assert_awaited_once_with(SimpleNamespace(), [305])
+        self.assertEqual(result.rows[0]['taskId'], 105)
+        self.assertEqual(result.rows[0]['instanceId'], 205)
+        self.assertEqual(result.rows[0]['requestId'], 305)
+        self.assertEqual(result.rows[0]['businessNo'], 'PR305')
+
+    async def test_get_todo_list_skips_workflow_rows_without_purchase_request(self):
+        todo = SimpleNamespace(
+            id=106,
+            instance_id=206,
+            business_type='purchase_request',
+            business_id=306,
+            business_no='PR306',
+            title='orphan workflow todo',
+            node_name='purchase approval',
+            created_at='2026-05-08 18:00:00',
+        )
+        page = PageModel(rows=[todo], pageNum=1, pageSize=10, total=1, hasNext=False)
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_todo_task_list',
+                AsyncMock(return_value=page),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_map_by_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseApprovalService.get_todo_list_services(
+                SimpleNamespace(),
+                PurchaseApprovalTodoQueryModel(page_num=1, page_size=10),
+                7,
+            )
+
+        self.assertEqual(result.total, 0)
+
     async def test_get_todo_list_includes_legacy_pending_requests(self):
         workflow_page = PageModel(rows=[], pageNum=1, pageSize=10, total=0, hasNext=False)
         legacy_page = PageModel(
@@ -338,6 +412,45 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['task']['sourceMode'], 'legacy_pending')
         self.assertIsNone(result['task']['taskId'])
         self.assertEqual(result['request']['requestNo'], 'PR66')
+
+    async def test_admin_can_view_task_detail_owned_by_other_user(self):
+        db = SimpleNamespace()
+        task = SimpleNamespace(id=807, instance_id=9007, business_id=77, assignee_id=9, node_name='purchase approval')
+        instance = SimpleNamespace(id=9007)
+        purchase_request = SimpleNamespace(
+            id=77,
+            request_no='PR77',
+            title='admin detail',
+            applicant_name='applicant',
+            approval_status='pending',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_todo_task_by_id',
+                AsyncMock(return_value=task),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_id',
+                AsyncMock(return_value=instance),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=purchase_request),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_approval_records_by_instance_id',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseApprovalService.get_task_detail_services(db, 807, 1, is_admin=True)
+
+        self.assertEqual(result['task']['taskId'], 807)
+        self.assertEqual(result['request']['requestNo'], 'PR77')
 
     async def test_admin_request_detail_returns_pending_task_owned_by_other_user(self):
         db = SimpleNamespace()

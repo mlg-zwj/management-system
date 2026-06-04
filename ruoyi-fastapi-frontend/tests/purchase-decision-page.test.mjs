@@ -15,6 +15,7 @@ assert.match(pageSource, /route\.query\.groupId/, "purchase decision page should
 assert.match(pageSource, /openDecisionDrawer\(matched\)/, "purchase decision page should auto-open matched decision group");
 assert.match(pageSource, /router\.replace/, "purchase decision page should clear deep-link query after auto-open");
 assert.match(pageSource, /delete nextQuery\.groupId/, "purchase decision page should remove groupId after auto-open");
+assert.doesNotMatch(pageSource, /router\.push\(\{\s*path:\s*"\/purchase\/order"/, "purchase decision page should stay on the decision page after creating an order");
 assert.match(pageSource, /v-model="form\.supplierId"/, "purchase decision page should allow confirming supplier");
 assert.match(pageSource, /@change="handleSupplierChange"/, "purchase decision page should reload pricing when supplier changes");
 assert.match(pageSource, /candidate\.partnerId/, "purchase decision page should use group candidate suppliers as options");
@@ -30,7 +31,8 @@ assert.match(pageSource, /isHardwarePricingGroup/, "purchase decision page shoul
 assert.match(pageSource, /createDecisionFormDefaults/, "purchase decision page should centralize decision form defaults");
 assert.match(pageSource, /if \(isHardwarePricingGroup\(detail\)\) \{\s*return detail\.candidates\?\.\[0\]\?\.partnerId;\s*\}/, "hardware decision form should default to the first ranked candidate supplier");
 assert.match(pageSource, /detail\.candidates\?\.find\(item => hasCandidatePrice\(item\)\)\?\.partnerId/, "non-hardware decision form should default supplier to a priced candidate");
-assert.match(pageSource, /detail\.supplierId \?\? detail\.candidates\?\.find\(item => hasCandidatePrice\(item\)\)\?\.partnerId/, "purchase decision page should default supplier to a priced candidate");
+assert.match(pageSource, /if \(detail\.supplierId !== undefined && detail\.supplierId !== null\) \{\s*return detail\.supplierId;\s*\}/, "purchase decision page should prefer an existing confirmed supplier");
+assert.match(pageSource, /return detail\.candidates\?\.find\(item => hasCandidatePrice\(item\)\)\?\.partnerId;/, "purchase decision page should default supplier to a priced candidate");
 assert.match(pageSource, /deliveryDate: detail\.deliveryDate \|\| ""/, "purchase decision page should default delivery date from split group delivery date");
 assert.match(pageSource, /isSteelPricingGroup\(detail\) \? "weight_based" : \(isHardwarePricingGroup\(detail\) \? "detail_sum" : ""\)/, "decision form should default steel to weight-based and hardware to detail-sum pricing");
 assert.match(pageSource, /<el-input-number v-model="form\.suggestedPrice"[^>]*disabled/, "purchase decision page should make suggested price read-only");
@@ -92,5 +94,11 @@ assert.doesNotMatch(pageSource, /openSelectedSupplierInquiry/, "purchase decisio
 assert.match(pageSource, /ProcurementConversationDialog/, "candidate supplier inquiry should still open the conversation dialog");
 assert.match(pageSource, /hasCandidatePrice\(row\) \? "聊天" : "询价"/, "unpriced candidate action should be labeled as inquiry");
 assert.match(pageSource, /openCandidateConversation\(row\)/, "candidate supplier action should open the supplier conversation");
+assert.match(pageSource, /询价测试/, "hardware candidate action should show inquiry test entry");
+assert.match(pageSource, /下单测试/, "hardware and steel candidate action should show order test entry");
+assert.match(pageSource, /v-if="isHardwarePricingGroup\(detail\)"/, "inquiry test entry should only show for hardware groups");
+assert.match(pageSource, /v-if="isHardwarePricingGroup\(detail\) \|\| isSteelPricingGroup\(detail\)"/, "order test entry should show for hardware and steel groups");
+assert.match(pageSource, /openCandidateTestConversation\(row, 'inquiry'\)/, "inquiry test entry should force inquiry conversation");
+assert.match(pageSource, /openCandidateTestConversation\(row, 'direct_order'\)/, "order test entry should force direct order conversation");
 assert.match(pageSource, /五金报价审批/, "purchase decision page should show hardware quote approval dialog");
 assert.match(pageSource, /无价五金需要先提交报价审批/, "hardware without price should be blocked from direct decision confirmation");

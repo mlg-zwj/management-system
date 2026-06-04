@@ -1224,6 +1224,7 @@ class PurchaseDecisionService:
             approval_count=len(approval_ids),
             approval_ids=approval_ids,
         )
+    @classmethod
     async def _load_active_idle_decision_map(
         cls,
         db: AsyncSession,

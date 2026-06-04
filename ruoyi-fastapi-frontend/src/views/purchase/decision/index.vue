@@ -148,9 +148,27 @@
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="100" fixed="right">
+              <el-table-column label="操作" width="230" fixed="right">
                 <template #default="{ row }">
-                  <el-button link type="primary" @click="openCandidateConversation(row)">{{ hasCandidatePrice(row) ? "聊天" : "询价" }}</el-button>
+                  <div class="candidate-actions">
+                    <el-button link type="primary" @click="openCandidateConversation(row)">{{ hasCandidatePrice(row) ? "聊天" : "询价" }}</el-button>
+                    <el-button
+                      v-if="isHardwarePricingGroup(detail)"
+                      link
+                      type="warning"
+                      @click="openCandidateTestConversation(row, 'inquiry')"
+                    >
+                      询价测试
+                    </el-button>
+                    <el-button
+                      v-if="isHardwarePricingGroup(detail) || isSteelPricingGroup(detail)"
+                      link
+                      type="success"
+                      @click="openCandidateTestConversation(row, 'direct_order')"
+                    >
+                      下单测试
+                    </el-button>
+                  </div>
                 </template>
               </el-table-column>
             </el-table>
@@ -258,6 +276,7 @@
       v-model="conversationOpen"
       mode="purchase"
       title="采购供应商会话"
+      :hide-session-list="true"
       :resolve-payload="conversationResolvePayload"
       :context-form="conversationContextForm"
       :list-params="conversationListParams"
@@ -778,18 +797,26 @@ async function submitHardwareQuote() {
 }
 
 function openCandidateConversation(candidate = {}) {
+  openCandidateConversationByType(candidate, hasCandidatePrice(candidate) ? "direct_order" : "inquiry");
+}
+
+function openCandidateTestConversation(candidate = {}, type = "inquiry") {
+  openCandidateConversationByType(candidate, type === "direct_order" ? "direct_order" : "inquiry");
+}
+
+function openCandidateConversationByType(candidate = {}, type = "inquiry") {
   if (!detail.value?.groupId || !candidate.partnerId) {
     ElMessage.warning("缺少采购分组或供应商信息");
     return;
   }
-  const hasPrice = hasCandidatePrice(candidate);
+  const isDirectOrder = type === "direct_order";
   conversationResolvePayload.value = {
-    bizStage: hasPrice ? "direct_order" : "decision",
+    bizStage: isDirectOrder ? "direct_order" : "decision",
     groupId: detail.value.groupId,
     supplierId: candidate.partnerId,
   };
-  conversationContextForm.value = buildConversationContextForm(candidate, hasPrice);
-  conversationListParams.value = { groupId: detail.value.groupId };
+  conversationContextForm.value = buildConversationContextForm(candidate, isDirectOrder);
+  conversationListParams.value = { groupId: detail.value.groupId, supplierId: candidate.partnerId };
   conversationOpen.value = true;
 }
 
@@ -797,7 +824,7 @@ function buildConversationContextForm(candidate = {}, hasPrice = false) {
   const currentDetail = detail.value || {};
   return {
     type: hasPrice ? "direct_order" : "inquiry",
-    title: hasPrice ? "接单确认信息" : "采购询价信息",
+    title: hasPrice ? "供应商接单确认通知" : "采购询价信息",
     groupNo: currentDetail.groupNo || "",
     orderNo: currentDetail.orderNo || "",
     requestNo: currentDetail.requestNo || "",
@@ -858,9 +885,6 @@ async function createOrder(rowLike) {
     await loadRows();
     if (detail.value && detail.value.groupId === groupId) {
       await openDecisionDrawer(normalizeRow({ ...activeRow.value, groupId }));
-    }
-    if (orderNo) {
-      await router.push({ path: "/purchase/order", query: { orderNo } });
     }
   } catch (error) {
     ElMessage.error(error?.message || "生成采购订单失败");
@@ -960,6 +984,17 @@ onMounted(async () => {
 
 .decision-drawer__body {
   min-height: 100%;
+}
+
+.candidate-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.candidate-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .summary-grid {

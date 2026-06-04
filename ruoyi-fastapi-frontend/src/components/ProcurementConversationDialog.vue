@@ -8,8 +8,8 @@
     class="procurement-conversation-dialog"
     @opened="handleOpened"
   >
-    <div class="proc-chat-shell">
-      <aside class="proc-chat-sidebar">
+    <div :class="['proc-chat-shell', { 'is-single-session': hideSessionList }]">
+      <aside v-if="!hideSessionList" class="proc-chat-sidebar">
         <div class="proc-chat-sidebar__header">
           <div class="proc-chat-sidebar__title">{{ sidebarTitle }}</div>
           <el-button icon="Refresh" circle @click="loadSessions()" />
@@ -55,7 +55,7 @@
               <div class="proc-chat-main__title">{{ launchForm.title }}</div>
               <div class="proc-chat-main__subtitle">{{ launchForm.supplierName || "待选择供应商" }}</div>
             </div>
-            <el-tag type="primary">{{ launchForm.type === "direct_order" ? "接单确认" : "询价" }}</el-tag>
+            <el-tag type="primary">{{ launchForm.type === "direct_order" ? "待供应商确认" : "询价" }}</el-tag>
           </header>
           <div class="proc-chat-form-panel">
             <el-form :model="launchForm" label-width="96px">
@@ -90,7 +90,7 @@
               <div class="proc-chat-form-actions">
                 <el-button @click="launchFormOpen = false">取消</el-button>
                 <el-button type="primary" :loading="launchSubmitting" @click="submitLaunchForm">
-                  {{ launchForm.type === "direct_order" ? "发送接单信息" : "发送询价表单" }}
+                  {{ launchForm.type === "direct_order" ? "通知供应商确认" : "发送询价表单" }}
                 </el-button>
               </div>
             </el-form>
@@ -235,6 +235,7 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   mode: { type: String, default: "purchase" },
   title: { type: String, default: "" },
+  hideSessionList: { type: Boolean, default: false },
   resolvePayload: { type: Object, default: null },
   contextForm: { type: Object, default: null },
   listParams: { type: Object, default: () => ({}) },
@@ -316,8 +317,8 @@ watch(
 async function handleOpened() {
   if (shouldOpenLaunchForm()) {
     launchForm.value = createLaunchFormFromContext(props.contextForm);
-    launchFormOpen.value = true;
-    await loadSessions();
+    const target = await loadSessions();
+    launchFormOpen.value = !target;
   } else if (props.resolvePayload && currentApi.value.resolve) {
     await resolveCurrentConversation();
   } else {
@@ -358,7 +359,7 @@ async function submitLaunchForm() {
     }
     launchFormOpen.value = false;
     await loadSessions(resolved?.id);
-    ElMessage.success(launchForm.value.type === "direct_order" ? "接单信息已发送" : "询价表单已发送");
+    ElMessage.success(launchForm.value.type === "direct_order" ? "接单确认通知已发送" : "询价表单已发送");
   } catch (error) {
     ElMessage.error(error?.message || "发送采购会话表单失败");
   } finally {
@@ -388,8 +389,10 @@ async function loadSessions(preferredId) {
       currentSession.value = null;
       messages.value = [];
     }
+    return target;
   } catch (error) {
     ElMessage.error(error?.message || "加载采购会话失败");
+    return null;
   } finally {
     sessionLoading.value = false;
   }
@@ -552,7 +555,7 @@ function createEmptyLaunchForm() {
 function createLaunchFormFromContext(context = {}) {
   const form = { ...createEmptyLaunchForm(), ...(context || {}) };
   form.type = form.type || "inquiry";
-  form.title = form.title || (form.type === "direct_order" ? "接单确认信息" : "采购询价信息");
+  form.title = form.title || (form.type === "direct_order" ? "供应商接单确认通知" : "采购询价信息");
   form.items = Array.isArray(form.items) ? form.items.map((item, index) => ({
     lineNo: item.lineNo || String(index + 1),
     materialNo: item.materialNo || "",
@@ -567,7 +570,7 @@ function createLaunchFormFromContext(context = {}) {
 }
 
 function buildLaunchMessage(form) {
-  const title = form.type === "direct_order" ? "【接单确认信息】" : "【采购询价表单】";
+  const title = form.type === "direct_order" ? "【请供应商确认接单】" : "【采购询价表单】";
   const lines = [
     title,
     `分组号：${form.groupNo || "-"}`,
@@ -655,6 +658,10 @@ function formatMoney(value) {
   min-width: 0;
   background: #f3f4f6;
   border: 1px solid #e5e7eb;
+}
+
+.proc-chat-shell.is-single-session {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .proc-chat-sidebar {
