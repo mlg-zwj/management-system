@@ -1373,6 +1373,14 @@ class DesignUploadParseService:
         if mold_match:
             seq = mold_match.group("seq")
             phase = mold_match.group("phase")
+            part_before_mold_pattern = re.compile(
+                rf"(?P<part>[A-Z0-9][A-Z0-9_.-]*?)[-.\s_]*M?\d{{3}}{re.escape(seq)}[-.]?{re.escape(phase)}(?:\b|$)",
+                re.IGNORECASE,
+            )
+            match = part_before_mold_pattern.search(compact_text)
+            if match:
+                return cls._clean_attached_order_part_code(match.group("part"))
+
             short_pattern = re.compile(
                 rf"{re.escape(seq)}[-.]?{re.escape(phase)}[-.\s_]*(?P<part>[A-Z0-9][A-Z0-9_.-]*)",
                 re.IGNORECASE,

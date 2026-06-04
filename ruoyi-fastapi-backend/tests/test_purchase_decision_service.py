@@ -63,7 +63,10 @@ pydantic_validation_stub.Size = _passthrough_validator
 pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
-from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionConfirmModel
+from module_admin.entity.vo.purchase_decision_vo import (
+    PurchaseDecisionConfirmModel,
+    PurchaseDecisionHardwareQuoteSubmitModel,
+)
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
@@ -406,6 +409,84 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         update_group.assert_not_awaited()
         db.commit.assert_not_awaited()
+
+    async def test_submit_hardware_quote_for_approval_creates_pending_price_approvals(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=41,
+            group_no='PG20260513041',
+            request_id=71,
+            request_no='PR202605130041',
+            biz_type='hardware_standard',
+            group_status='pending_pricing_confirm',
+        )
+        detail = SimpleNamespace(
+            request_detail_id=7101,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            specification='20x120',
+        )
+        supplier = SimpleNamespace(id=920208, partner_code='S920208', partner_name='Hardware Supplier')
+        created_price = SimpleNamespace(
+            id=9001,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            unit_price=12.5,
+        )
+        created_approval = SimpleNamespace(id=8001)
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.get_supplier_by_id',
+                AsyncMock(return_value=supplier),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.add_hardware_price',
+                AsyncMock(return_value=created_price),
+            ) as add_hardware_price,
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.add_price_approval',
+                AsyncMock(return_value=created_approval),
+            ) as add_price_approval,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+        ):
+            result = await PurchaseDecisionService.submit_hardware_quote_for_approval_services(
+                db,
+                group_id=41,
+                payload=PurchaseDecisionHardwareQuoteSubmitModel(
+                    supplierId=920208,
+                    remark='五金询价报价',
+                    lines=[{'requestDetailId': 7101, 'unitPrice': 12.5}],
+                ),
+                operator_id=7,
+            )
+
+        self.assertEqual(result.approval_count, 1)
+        self.assertEqual(result.approval_ids, [8001])
+        price_model = add_hardware_price.await_args.args[1]
+        self.assertEqual(price_model.approval_status, 'pending')
+        self.assertEqual(price_model.source_type, 'split_group_quote')
+        self.assertEqual(price_model.source_ref, 'split_group:41:detail:7101')
+        approval_model = add_price_approval.await_args.args[1]
+        self.assertEqual(approval_model.price_type, 'hardware')
+        self.assertEqual(approval_model.status, 'pending')
+        update_dict = update_group.await_args.args[2]
+        self.assertEqual(update_dict['group_status'], 'pending_pricing_confirm')
+        self.assertEqual(update_dict['pricing_mode'], 'hardware_quote')
+        db.commit.assert_awaited_once()
 
     async def test_confirm_group_decision_selects_group_candidate_supplier(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())

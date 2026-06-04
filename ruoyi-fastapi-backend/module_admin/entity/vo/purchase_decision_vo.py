@@ -138,6 +138,29 @@ class PurchaseDecisionConfirmModel(BaseModel):
     pricing_remark: str | None = Field(default=None, description='Pricing remark')
 
 
+class PurchaseDecisionHardwareQuoteLineModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    request_detail_id: int = Field(description='Purchase request detail ID')
+    unit_price: float = Field(description='Quoted unit price')
+
+
+class PurchaseDecisionHardwareQuoteSubmitModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    supplier_id: int = Field(description='Quoted supplier ID')
+    remark: str | None = Field(default=None, description='Quote remark')
+    lines: list[PurchaseDecisionHardwareQuoteLineModel] = Field(default_factory=list, description='Quote lines')
+
+
+class PurchaseDecisionHardwareQuoteSubmitResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    approval_count: int = Field(default=0, description='Created approval count')
+    approval_ids: list[int] = Field(default_factory=list, description='Created approval IDs')
+
+
 class PurchaseDecisionConfirmResultModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 

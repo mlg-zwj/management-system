@@ -13,6 +13,8 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
     PurchaseDecisionDetailModel,
+    PurchaseDecisionHardwareQuoteSubmitModel,
+    PurchaseDecisionHardwareQuoteSubmitResultModel,
     PurchaseDecisionRowModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
@@ -83,6 +85,29 @@ async def confirm_purchase_decision_group(
     )
     logger.info('Confirm purchase decision group successfully')
     return ResponseUtil.success(data=result, msg='采购决策已确认')
+
+
+@purchase_decision_controller.post(
+    '/{group_id}/hardware-quote',
+    summary='Submit hardware quote for price approval',
+    response_model=DataResponseModel[PurchaseDecisionHardwareQuoteSubmitResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:priceApproval:list')],
+)
+async def submit_hardware_quote_for_approval(
+    request: Request,
+    group_id: Annotated[int, Path(description='Split group ID')],
+    body: PurchaseDecisionHardwareQuoteSubmitModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseDecisionService.submit_hardware_quote_for_approval_services(
+        query_db,
+        group_id=group_id,
+        payload=body,
+        operator_id=current_user.user.user_id,
+    )
+    logger.info('Submit hardware quote approval successfully')
+    return ResponseUtil.success(data=result, msg='五金报价已提交审批')
 
 
 @purchase_decision_controller.post(

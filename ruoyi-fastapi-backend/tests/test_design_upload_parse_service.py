@@ -325,6 +325,22 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(DesignUploadParseService._extract_attached_order_part_code(row, "M250239-P1"), "C01")
 
+    def test_extract_attached_order_part_code_supports_part_before_mold(self):
+        self.assertEqual(
+            DesignUploadParseService._extract_attached_order_part_code(
+                {"item_name": "ejector", "spec_raw": "A01-M250238-P4", "remark": ""},
+                "M250238-P4",
+            ),
+            "A01",
+        )
+        self.assertEqual(
+            DesignUploadParseService._extract_attached_order_part_code(
+                {"item_name": "spacer", "spec_raw": "U2-02-M250238-P4", "remark": ""},
+                "M250238-P4",
+            ),
+            "U2-02",
+        )
+
     async def test_build_parse_result_matches_standard_hardware_drawing_by_spec(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             standard_dir = Path(temp_dir)

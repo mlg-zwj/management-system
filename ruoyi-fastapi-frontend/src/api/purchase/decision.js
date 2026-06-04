@@ -23,6 +23,14 @@ export function confirmPurchaseDecision(groupId, data) {
   })
 }
 
+export function submitHardwareQuoteApproval(groupId, data) {
+  return request({
+    url: '/purchase/decision/' + groupId + '/hardware-quote',
+    method: 'post',
+    data
+  })
+}
+
 export function createPurchaseDecisionOrder(groupId) {
   return request({
     url: '/purchase/decision/' + groupId + '/create-order',
