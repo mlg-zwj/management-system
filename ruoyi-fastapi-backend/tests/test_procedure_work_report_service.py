@@ -139,7 +139,7 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 snapshot={
                     'work_order_no': 'WO202606040001',
                     'part_code': 'UP-02',
-                    'part_name': '上模座',
+                    'part_name': 'Part A',
                     'process_name': 'rough',
                     'operation_sequence': 10,
                     'quantity': 2,
@@ -162,7 +162,7 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload.biz_event_id, 'procedure-finish-op-10')
         self.assertEqual(payload.work_order_no, 'WO202606040001')
         self.assertEqual(payload.part_no, 'UP-02')
-        self.assertEqual(payload.part_name, '上模座')
+        self.assertEqual(payload.part_name, 'Part A')
         self.assertEqual(payload.operation_id, '10')
         self.assertEqual(payload.quantity, 2)
 
@@ -206,7 +206,7 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 snapshot={
                     'work_order_no': 'WO202606040001',
                     'part_code': 'UP-02',
-                    'part_name': '上模座',
+                    'part_name': 'Part A',
                     'quantity': 2,
                     'scheduled_resource': 'CNC03',
                 },
@@ -226,10 +226,240 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload.biz_event_id, 'procedure-start-op-20')
         self.assertEqual(payload.work_order_no, 'WO202606040001')
         self.assertEqual(payload.part_no, 'UP-02')
-        self.assertEqual(payload.part_name, '上模座')
+        self.assertEqual(payload.part_name, 'Part A')
         self.assertEqual(payload.source_operation_id, '10')
         self.assertEqual(payload.target_operation_id, '20')
         self.assertEqual(payload.quantity, 2)
+
+    async def test_same_operation_group_second_face_start_does_not_outbound_again(self):
+        db = SimpleNamespace()
+        rows = [
+            {
+                'reference': 'op-10',
+                'operationplan_status': 'completed',
+                'operation_name': 'P1 rough',
+                'process_name': 'rough',
+                'quantity': 1,
+                'quantity_completed': 1,
+                'operation_sequence': 10,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20-a',
+                'operationplan_status': 'completed',
+                'operation_name': 'P2 drill',
+                'process_name': 'drill',
+                'quantity': 1,
+                'quantity_completed': 1,
+                'operation_sequence': 20,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20-b',
+                'operationplan_status': 'running',
+                'operation_name': 'P2 drill',
+                'process_name': 'drill',
+                'quantity': 1,
+                'quantity_completed': 0,
+                'operation_sequence': 20,
+                'latest_report_type': 'start',
+            },
+        ]
+
+        with (
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no',
+                AsyncMock(return_value=rows),
+            ),
+            patch(
+                'module_admin.service.procedure_work_report_service.WorkshopVirtualLibraryService.outbound_services',
+                AsyncMock(),
+            ) as outbound,
+        ):
+            result = await ProcedureWorkReportService._sync_virtual_inventory_outbound_from_started_operation(
+                db,
+                snapshot={
+                    'work_order_no': 'WO202606040001',
+                    'part_code': 'UP-02',
+                    'part_name': 'Part A',
+                    'quantity': 1,
+                    'scheduled_resource': 'CNC05',
+                },
+                report=ProcedureWorkReportModel(
+                    order_ref='op-20-b',
+                    report_type='start',
+                    resource='CNC05',
+                    operator='Operator A',
+                    report_time=datetime(2026, 6, 4, 14, 10, 0),
+                ),
+                user_id=7,
+                operator_name='Operator A',
+            )
+
+        self.assertIsNone(result)
+        outbound.assert_not_awaited()
+
+    async def test_operation_group_inbounds_only_after_all_faces_complete(self):
+        db = SimpleNamespace()
+        rows = [
+            {
+                'reference': 'op-10',
+                'operationplan_status': 'completed',
+                'operation_name': 'P1 rough',
+                'process_name': 'rough',
+                'quantity': 1,
+                'quantity_completed': 1,
+                'operation_sequence': 10,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20-a',
+                'operationplan_status': 'completed',
+                'operation_name': 'P2 drill',
+                'process_name': 'drill',
+                'quantity': 1,
+                'quantity_completed': 1,
+                'operation_sequence': 20,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20-b',
+                'operationplan_status': 'confirmed',
+                'operation_name': 'P2 drill',
+                'process_name': 'drill',
+                'quantity': 1,
+                'quantity_completed': 0,
+                'operation_sequence': 20,
+                'latest_report_type': None,
+            },
+            {
+                'reference': 'op-30',
+                'operationplan_status': 'confirmed',
+                'operation_name': 'P3 finish',
+                'process_name': 'finish',
+                'quantity': 1,
+                'quantity_completed': 0,
+                'operation_sequence': 30,
+                'latest_report_type': None,
+            },
+        ]
+
+        with (
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no',
+                AsyncMock(return_value=rows),
+            ),
+            patch(
+                'module_admin.service.procedure_work_report_service.WorkshopVirtualLibraryService.inbound_services',
+                AsyncMock(),
+            ) as inbound,
+        ):
+            result = await ProcedureWorkReportService._sync_virtual_inventory_from_completed_operation(
+                db,
+                snapshot={
+                    'work_order_no': 'WO202606040001',
+                    'part_code': 'UP-02',
+                    'part_name': 'Part A',
+                    'process_name': 'drill',
+                    'operation_sequence': 20,
+                    'quantity': 1,
+                    'mold_code': 'M250238-P7',
+                },
+                report=ProcedureWorkReportModel(
+                    order_ref='op-20-a',
+                    report_type='complete',
+                    actual_quantity=1,
+                    resource='CNC05',
+                    operator='Operator A',
+                    report_time=datetime(2026, 6, 4, 15, 0, 0),
+                ),
+                user_id=7,
+                operator_name='Operator A',
+            )
+
+        self.assertIsNone(result)
+        inbound.assert_not_awaited()
+
+    async def test_operation_group_last_face_complete_inbounds_virtual_inventory(self):
+        db = SimpleNamespace()
+        rows = [
+            {
+                'reference': 'op-10',
+                'operationplan_status': 'completed',
+                'operation_name': 'P1 rough',
+                'process_name': 'rough',
+                'quantity': 1,
+                'quantity_completed': 1,
+                'operation_sequence': 10,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20-a',
+                'operationplan_status': 'completed',
+                'operation_name': 'P2 drill',
+                'process_name': 'drill',
+                'quantity': 1,
+                'quantity_completed': 1,
+                'operation_sequence': 20,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20-b',
+                'operationplan_status': 'completed',
+                'operation_name': 'P2 drill',
+                'process_name': 'drill',
+                'quantity': 1,
+                'quantity_completed': 1,
+                'operation_sequence': 20,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-30',
+                'operationplan_status': 'confirmed',
+                'operation_name': 'P3 finish',
+                'process_name': 'finish',
+                'quantity': 1,
+                'quantity_completed': 0,
+                'operation_sequence': 30,
+                'latest_report_type': None,
+            },
+        ]
+
+        with (
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no',
+                AsyncMock(return_value=rows),
+            ),
+            patch(
+                'module_admin.service.procedure_work_report_service.WorkshopVirtualLibraryService.inbound_services',
+                AsyncMock(return_value={'inventoryNo': 'TMP1', 'quantity': 1}),
+            ) as inbound,
+        ):
+            result = await ProcedureWorkReportService._sync_virtual_inventory_from_completed_operation(
+                db,
+                snapshot={
+                    'work_order_no': 'WO202606040001',
+                    'part_code': 'UP-02',
+                    'part_name': 'Part A',
+                    'process_name': 'drill',
+                    'operation_sequence': 20,
+                    'quantity': 1,
+                    'mold_code': 'M250238-P7',
+                },
+                report=ProcedureWorkReportModel(
+                    order_ref='op-20-b',
+                    report_type='complete',
+                    actual_quantity=1,
+                    resource='CNC05',
+                    operator='Operator A',
+                    report_time=datetime(2026, 6, 4, 15, 0, 0),
+                ),
+                user_id=7,
+                operator_name='Operator A',
+            )
+
+        self.assertEqual(result, {'inventoryNo': 'TMP1', 'quantity': 1})
+        inbound.assert_awaited_once()
 
     def test_operation_snapshot_prefers_work_order_part_fields(self):
         source = (
@@ -294,7 +524,7 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with patch(
             'module_admin.service.procedure_work_report_service.ProcedureWorkReportService.add_procedure_work_report_services',
-            AsyncMock(return_value={'syncMessages': ['已入临时库：TMP1，数量 1']}),
+            AsyncMock(return_value={'syncMessages': ['virtual inbound TMP1 quantity 1']}),
         ):
             result = await ProcedureWorkReportService.run_dashboard_order_action_services(
                 db,
@@ -304,7 +534,7 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 operator_name='Operator A',
             )
 
-        self.assertEqual(result['syncMessages'], ['已入临时库：TMP1，数量 1'])
+        self.assertEqual(result['syncMessages'], ['virtual inbound TMP1 quantity 1'])
 
     async def test_last_operation_complete_syncs_work_order_finish_and_quality_pass(self):
         db = SimpleNamespace()

@@ -54,3 +54,17 @@ def test_production_procedure_report_shows_virtual_sync_messages():
     assert 'ElMessage.success(item)' in source
     assert 'const { data } = await runDashboardOrderAction(payload)' in source
     assert 'showVirtualSyncMessages(data)' in source
+
+
+def test_production_dashboard_action_api_wraps_top_level_response():
+    source = (
+        ROOT
+        / 'ruoyi-fastapi-frontend'
+        / 'src'
+        / 'api'
+        / 'production'
+        / 'procedureWorkReport.js'
+    ).read_text(encoding='utf-8')
+
+    assert "url: '/scheduling/api/dashboard/order-action/'" in source
+    assert '}).then((response) => ({ data: response }))' in source

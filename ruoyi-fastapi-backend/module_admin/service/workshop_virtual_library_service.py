@@ -528,3 +528,56 @@ class WorkshopVirtualLibraryService:
             total=int(total),
             hasNext=query.page_num * query.page_size < int(total),
         )
+
+    @classmethod
+    async def delete_inventory_services(cls, db: AsyncSession, ids: str) -> int:
+        inventory_ids = [int(item) for item in str(ids or '').split(',') if item.strip().isdigit()]
+        if not inventory_ids:
+            raise ServiceException(message='请选择需要删除的临时库记录')
+
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT id, inventory_no
+                    FROM virtual_inventory
+                    WHERE id = ANY(:ids)
+                    """
+                ),
+                {'ids': inventory_ids},
+            )
+        ).mappings().all()
+        if not rows:
+            raise ServiceException(message='临时库记录不存在')
+
+        existing_ids = [int(row.get('id')) for row in rows]
+        inventory_nos = [cls._clean_text(row.get('inventory_no')) for row in rows if cls._clean_text(row.get('inventory_no'))]
+
+        await db.execute(
+            text(
+                """
+                DELETE FROM part_inventory_flow
+                WHERE inventory_type = 'virtual'
+                  AND (
+                        inventory_id = ANY(:ids)
+                     OR source_inventory_id = ANY(:ids)
+                     OR target_inventory_id = ANY(:ids)
+                     OR inventory_no = ANY(:inventory_nos)
+                     OR source_inventory_no = ANY(:inventory_nos)
+                     OR target_inventory_no = ANY(:inventory_nos)
+                  )
+                """
+            ),
+            {'ids': existing_ids, 'inventory_nos': inventory_nos},
+        )
+        await db.execute(
+            text(
+                """
+                DELETE FROM virtual_inventory
+                WHERE id = ANY(:ids)
+                """
+            ),
+            {'ids': existing_ids},
+        )
+        await db.commit()
+        return len(existing_ids)

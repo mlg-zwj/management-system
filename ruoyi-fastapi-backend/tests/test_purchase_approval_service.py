@@ -72,6 +72,10 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
                 AsyncMock(return_value=None),
             ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseApprovalService._load_purchase_approval_details',
+                AsyncMock(return_value=[{'id': 1}, {'id': 2}]),
+            ),
         ):
             result = await PurchaseApprovalService.get_todo_list_services(
                 SimpleNamespace(),
@@ -84,6 +88,7 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[0]['approvalStatus'], 'pending')
         self.assertEqual(result.rows[0]['sourceMode'], 'workflow')
         self.assertEqual(result.rows[0]['requestId'], 301)
+        self.assertEqual(result.rows[0]['itemCount'], 2)
 
     async def test_get_todo_list_includes_legacy_pending_requests(self):
         workflow_page = PageModel(rows=[], pageNum=1, pageSize=10, total=0, hasNext=False)
@@ -126,6 +131,10 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
                 AsyncMock(return_value=None),
             ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseApprovalService._load_purchase_approval_details',
+                AsyncMock(return_value=[{'id': 3}]),
+            ),
         ):
             result = await PurchaseApprovalService.get_todo_list_services(
                 SimpleNamespace(),
@@ -137,6 +146,43 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[0]['sourceMode'], 'legacy_pending')
         self.assertEqual(result.rows[0]['requestId'], 302)
         self.assertIsNone(result.rows[0]['taskId'])
+        self.assertEqual(result.rows[0]['itemCount'], 1)
+
+    async def test_get_todo_list_filters_orphan_workflow_task(self):
+        todo = SimpleNamespace(
+            id=105,
+            instance_id=205,
+            business_type='purchase_request',
+            business_id=305,
+            business_no='PR305',
+            title='orphan task',
+            node_name='purchase approval',
+            created_at='2026-05-08 17:00:00',
+        )
+        page = PageModel(rows=[todo], pageNum=1, pageSize=10, total=1, hasNext=False)
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_todo_task_list',
+                AsyncMock(return_value=page),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_map_by_ids',
+                AsyncMock(return_value={}),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseApprovalService.get_todo_list_services(
+                SimpleNamespace(),
+                PurchaseApprovalTodoQueryModel(page_num=1, page_size=10),
+                7,
+            )
+
+        self.assertEqual(result.total, 0)
+        self.assertEqual(result.rows, [])
 
     async def test_approve_legacy_pending_request_bootstraps_workflow_and_approves_task(self):
         db = SimpleNamespace(commit=AsyncMock())
@@ -332,6 +378,10 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
                 AsyncMock(return_value=None),
             ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids',
+                AsyncMock(return_value=[]),
+            ),
         ):
             result = await PurchaseApprovalService.get_request_detail_services(db, 66, 7)
 
@@ -407,6 +457,10 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
                 AsyncMock(return_value=[]),
             ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseApprovalService._load_purchase_approval_details',
+                AsyncMock(return_value=[]),
+            ),
         ):
             result = await PurchaseApprovalService.get_todo_list_services(
                 SimpleNamespace(),
@@ -451,6 +505,10 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
                 AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids',
+                AsyncMock(return_value=[]),
             ),
         ):
             result = await PurchaseApprovalService.get_request_detail_services(db, 88, 7)

@@ -22,6 +22,13 @@ export function approveDesignOrder(requestId) {
   });
 }
 
+export function deleteDesignOrder(requestId) {
+  return request({
+    url: `/design/order/${requestId}`,
+    method: "delete",
+  });
+}
+
 export function updateDesignOrderItem(detailId, data) {
   return request({
     url: `/design/order/item/${detailId}`,

@@ -63,6 +63,28 @@ async def get_design_order_detail(
     return ResponseUtil.success(data=result)
 
 
+@design_order_controller.delete(
+    "/{request_id}",
+    summary="删除设计订单",
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="设计订单删除", business_type=BusinessType.DELETE)
+async def delete_design_order(
+    request: Request,
+    request_id: int,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.delete_design_order_services(
+        query_db,
+        request_id,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("删除设计订单成功")
+    return ResponseUtil.success(data=result, msg="删除成功")
+
+
 @design_order_controller.post(
     "/{request_id}/approve",
     summary="设计主管确认设计订单并转采购审批",

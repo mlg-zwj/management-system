@@ -15,3 +15,10 @@ export function listWorkshopVirtualFlow(query) {
     params: query
   })
 }
+
+export function delWorkshopVirtualInventory(ids) {
+  return request({
+    url: '/api/workshop/virtual-library/' + ids,
+    method: 'delete'
+  })
+}

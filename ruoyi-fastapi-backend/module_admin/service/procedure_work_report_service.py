@@ -510,6 +510,24 @@ class ProcedureWorkReportService:
         return grouped_rows, current_group_index
 
     @classmethod
+    def _is_operation_group_started(cls, row: dict[str, Any]) -> bool:
+        status = cls._clean_text(row.get('operationplan_status')).lower()
+        latest_report_type = cls._clean_text(row.get('latest_report_type')).lower()
+        if status in {'running', 'completed', 'closed', 'outsourced'}:
+            return True
+        if latest_report_type in {'start', 'progress', 'complete', 'quality', 'outsource'}:
+            return True
+        return (cls._to_float(row.get('quantity_completed')) or 0) > 0
+
+    @classmethod
+    def _has_other_started_row_in_group(cls, rows: list[dict[str, Any]], order_ref: str) -> bool:
+        normalized_ref = cls._clean_text(order_ref)
+        return any(
+            cls._clean_text(row.get('reference')) != normalized_ref and cls._is_operation_group_started(row)
+            for row in rows
+        )
+
+    @classmethod
     async def _ensure_previous_operation_groups_completed(cls, db: AsyncSession, snapshot: dict[str, Any]) -> None:
         work_order_no = cls._clean_text(snapshot.get('work_order_no'))
         order_ref = cls._clean_text(snapshot.get('reference'))
@@ -697,6 +715,9 @@ class ProcedureWorkReportService:
 
         previous_group = grouped_rows[current_group_index - 1]
         current_group = grouped_rows[current_group_index]
+        if cls._has_other_started_row_in_group(current_group.get('rows') or [], order_ref):
+            return None
+
         previous_row = previous_group['rows'][-1] if previous_group.get('rows') else {}
         current_row = current_group['rows'][0] if current_group.get('rows') else {}
         source_operation_id = cls._clean_text(previous_row.get('operation_sequence')) or cls._operation_group_key(previous_row)
@@ -800,7 +821,14 @@ class ProcedureWorkReportService:
         order_ref = cls._clean_text(report.order_ref)
         if not work_order_no or not order_ref:
             return None
-        if await cls._is_last_operation_group(db, work_order_no=work_order_no, order_ref=order_ref):
+
+        grouped_rows, current_group_index = await cls._operation_groups_for_work_order(db, work_order_no, order_ref)
+        if current_group_index is None:
+            return None
+        if current_group_index == len(grouped_rows) - 1:
+            return None
+        current_group = grouped_rows[current_group_index]
+        if not all(cls._is_operation_report_complete(row) for row in current_group.get('rows') or []):
             return None
 
         quantity = cls._to_float(report.actual_quantity) or cls._to_float(snapshot.get('quantity')) or 0
