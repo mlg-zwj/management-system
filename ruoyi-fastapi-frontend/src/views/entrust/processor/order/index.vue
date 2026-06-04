@@ -53,15 +53,12 @@
                {{ scope.row.created_at ? scope.row.created_at.replace('T', ' ').substring(0, 19) : '-' }}
             </template>
          </el-table-column>
-         <el-table-column label="操作" align="center" width="280" fixed="right">
+         <el-table-column label="操作" align="center" width="160" fixed="right">
             <template #default="scope">
                <template v-if="isPending(scope.row)">
                   <el-button link type="success" @click="doAcceptOrder(scope.row)">确认接单</el-button>
                   <el-button link type="danger" @click="doRejectOrder(scope.row)">拒绝</el-button>
                </template>
-               <el-button v-if="scope.row.stage === 'material_receiving'" link type="warning" @click="goMaterialReceipt">原料收货</el-button>
-               <el-button v-if="['producing','shipping','material_receiving'].includes(scope.row.stage)" link type="success" @click="goProductShip">成品发货</el-button>
-               <el-button link type="primary" @click="goDrawings(scope.row)">图纸</el-button>
             </template>
          </el-table-column>
       </el-table>
@@ -77,12 +74,11 @@
 
 <script setup name="ProcessorOrder">
 import { ref, computed, onMounted, onActivated, getCurrentInstance } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { getMyOrders, acceptOrder, rejectOrder } from '@/api/entrust/inquiry'
 import { displayOrderStatus, isPendingAccept } from '@/utils/entrustOrder'
 
 const { proxy } = getCurrentInstance()
-const router = useRouter()
 const route = useRoute()
 
 const loading = ref(false)
@@ -106,12 +102,6 @@ function displayStatus(row) {
 }
 function isPending(row) {
    return isPendingAccept(row)
-}
-function goMaterialReceipt() {
-   router.push('/entrust/material-receipt')
-}
-function goProductShip() {
-   router.push('/entrust/product-ship')
 }
 
 const pagedList = computed(() => {
@@ -162,14 +152,6 @@ function firstPartFromOrder(row) {
       mold_code: p.mold_code || '',
       part_code: p.part_no || p.part_code || '',
    }
-}
-
-function goDrawings(row) {
-   const { mold_code, part_code } = firstPartFromOrder(row)
-   router.push({
-      path: '/entrust/processor-drawing',
-      query: { mold_code, part_code },
-   })
 }
 
 function applyRouteQuery() {
