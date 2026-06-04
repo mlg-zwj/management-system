@@ -238,7 +238,10 @@ function formatFlowOperation(row, type) {
 }
 
 function formatEquipment(row) {
-  return [row.equipmentCode, row.equipmentName].filter(Boolean).join(' ') || '-'
+  const values = [row.equipmentCode, row.equipmentName]
+    .map((item) => String(item || '').trim())
+    .filter(Boolean)
+  return Array.from(new Set(values)).join(' ') || '-'
 }
 
 async function getList() {

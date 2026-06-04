@@ -251,6 +251,13 @@ const queryParams = reactive({
   keyword: ''
 })
 
+function showVirtualSyncMessages(data) {
+  const syncMessages = Array.isArray(data?.syncMessages) ? data.syncMessages : []
+  syncMessages.filter(Boolean).forEach((item) => {
+    ElMessage.success(item)
+  })
+}
+
 const qualityForm = reactive({
   reference: '',
   processName: '',
@@ -619,8 +626,9 @@ async function runRowAction(row, actionType) {
   setActionLoading(row.reference, actionType)
   try {
     const payload = buildActionPayload(row, actionType)
-    await runDashboardOrderAction(payload)
+    const { data } = await runDashboardOrderAction(payload)
     ElMessage.success(`${ACTION_LABEL_MAP[actionType] || '操作'}成功`)
+    showVirtualSyncMessages(data)
     await loadOrders()
   } catch (error) {
     ElMessage.error(error?.message || `${ACTION_LABEL_MAP[actionType] || '操作'}失败`)

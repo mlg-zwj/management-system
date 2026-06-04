@@ -609,7 +609,18 @@ class ProcedureWorkReportDao:
                     op.reference,
                     coalesce(op.status, '') AS operationplan_status,
                     coalesce(op.operation_id, '') AS operation_name,
-                    regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '') AS part_code,
+                    coalesce(
+                        nullif(wo.part_no, ''),
+                        nullif(i.part_code, ''),
+                        regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')
+                    ) AS part_code,
+                    coalesce(
+                        nullif(wo.part_name, ''),
+                        nullif(i.description, ''),
+                        nullif(wo.part_no, ''),
+                        nullif(i.part_code, ''),
+                        regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')
+                    ) AS part_name,
                     regexp_replace(
                         regexp_replace(trim(coalesce(op.operation_id, '')), '^.*\\s', ''),
                         '-U[0-9A-Fa-f]{8}$',
@@ -648,6 +659,9 @@ class ProcedureWorkReportDao:
                   ON op.operation_id = op_meta.name
                 LEFT JOIN item i
                   ON i.name = regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')
+                LEFT JOIN work_order wo
+                  ON wo.order_no = op.gongdan_id
+                 AND coalesce(wo.is_deleted, 0) = 0
                 LEFT JOIN LATERAL (
                     SELECT resource_id
                     FROM operationplanresource opr

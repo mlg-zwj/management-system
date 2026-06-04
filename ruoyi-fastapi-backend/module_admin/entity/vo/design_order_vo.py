@@ -106,6 +106,8 @@ class DesignOrderDetailModel(BaseModel):
     current_status_label: str | None = Field(default=None, description="Current status label")
     current_stage_code: str | None = Field(default=None, description="Current stage code")
     current_stage_label: str | None = Field(default=None, description="Current stage label")
+    approval_status: str | None = Field(default=None, description="Purchase approval status")
+    can_design_approve: bool = Field(default=False, description="Whether design supervisor can confirm")
     abnormal_flag: bool = Field(default=False, description="Whether abnormal")
     abnormal_reason: str | None = Field(default=None, description="Abnormal reason")
     created_at: datetime | None = Field(default=None, description="Created at")

@@ -1033,6 +1033,7 @@ export function useDashboardWorkspace() {
       const { data } = await runDashboardOrderAction(payload)
       ingestSchedulingLink(data?.link)
       message.success(data?.message || '质检提交成功')
+      showVirtualSyncMessages(data)
       qualityModalVisible.value = false
       qualityPendingRow.value = null
       qualityFailureDisposition.value = ''
@@ -1053,6 +1054,13 @@ export function useDashboardWorkspace() {
 
   function getOrderPageSize() {
     return ORDER_PAGE_SIZE
+  }
+
+  function showVirtualSyncMessages(data) {
+    const syncMessages = Array.isArray(data?.syncMessages) ? data.syncMessages : []
+    syncMessages.filter(Boolean).forEach((item) => {
+      message.success(item)
+    })
   }
 
   function changeOrderFilter(filterValue) {
@@ -1100,6 +1108,7 @@ export function useDashboardWorkspace() {
       })
       ingestSchedulingLink(data?.link)
       message.success(data.message || `工单 ${record.reference} 已${orderActionText[action]}`)
+      showVirtualSyncMessages(data)
       await Promise.all([
         fetchDashboardOverview(),
         fetchDashboardOrders(orderPagination.value.current),

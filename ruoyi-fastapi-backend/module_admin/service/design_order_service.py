@@ -146,6 +146,12 @@ class DesignOrderService:
         return bool((detail_name and scrap_name) or (detail_spec and scrap_spec) or (detail_mark and scrap_mark))
 
     @classmethod
+    def _steel_material_mark_match(cls, detail: dict, scrap: ScrapInventory) -> bool:
+        detail_mark = cls._match_text(detail.get("material_mark"))
+        scrap_mark = cls._match_text(getattr(scrap, "material_mark", None))
+        return bool(detail_mark and scrap_mark and detail_mark == scrap_mark)
+
+    @classmethod
     def _steel_size_covers(cls, detail: dict, scrap: ScrapInventory) -> bool:
         for field in ("length", "width", "height"):
             required_value = cls._to_decimal(detail.get(field))
@@ -165,9 +171,12 @@ class DesignOrderService:
                 continue
             if MaterialService.normalize_material_category(getattr(scrap, "material_category", None)) != material_category:
                 continue
-            if not cls._identity_fields_match(detail, scrap):
-                continue
-            if material_category == MaterialService.MATERIAL_CATEGORY_STEEL and not cls._steel_size_covers(detail, scrap):
+            if material_category == MaterialService.MATERIAL_CATEGORY_STEEL:
+                if not cls._steel_material_mark_match(detail, scrap):
+                    continue
+                if not cls._steel_size_covers(detail, scrap):
+                    continue
+            elif not cls._identity_fields_match(detail, scrap):
                 continue
 
             available_quantity = cls._to_decimal(getattr(scrap, "available_quantity", None))
@@ -431,6 +440,17 @@ class DesignOrderService:
         )
 
     @classmethod
+    def _can_design_approve(cls, row: dict) -> bool:
+        if int(row.get("status") or 0) != 0:
+            return False
+        approval_status = str(row.get("approval_status") or "").strip()
+        if approval_status in {"pending", "approved"}:
+            return False
+        if int(row.get("purchase_order_count") or 0) > 0:
+            return False
+        return True
+
+    @classmethod
     def _build_order_status_label(
         cls,
         *,
@@ -538,6 +558,13 @@ class DesignOrderService:
         if (
             scrap_decision
             and getattr(scrap_decision, "status", None) == "used"
+            and cls._to_number(row.get("ordered_quantity")) <= 0
+        ):
+            status_label = "已用闲置"
+        if (
+            scrap_decision
+            and getattr(scrap_decision, "status", None) == "active"
+            and cls._to_number(getattr(scrap_decision, "purchase_quantity_after_deduction", None)) <= 0
             and cls._to_number(row.get("ordered_quantity")) <= 0
         ):
             status_label = "已用闲置"
@@ -722,6 +749,7 @@ class DesignOrderService:
                 PurchaseRequest.id,
                 PurchaseRequest.request_no,
                 PurchaseRequest.status,
+                PurchaseRequest.approval_status,
                 PurchaseRequest.source_type,
                 PurchaseRequest.change_reason_type,
                 PurchaseRequest.change_reason_sub_type,
@@ -908,6 +936,7 @@ class DesignOrderService:
                 PurchaseRequest.id,
                 PurchaseRequest.request_no,
                 PurchaseRequest.status,
+                PurchaseRequest.approval_status,
                 PurchaseRequest.source_type,
                 PurchaseRequest.change_reason_type,
                 PurchaseRequest.change_reason_sub_type,
@@ -1113,6 +1142,8 @@ class DesignOrderService:
             current_status_label=cls._resolve_order_status_label(header, progress_payload),
             current_stage_code=progress_payload.get("currentStageCode"),
             current_stage_label=progress_payload.get("currentStageLabel"),
+            approval_status=header.get("approval_status"),
+            can_design_approve=cls._can_design_approve(header),
             abnormal_flag=bool(header.get("abnormal_flag")),
             abnormal_reason=header.get("abnormal_reason"),
             created_at=header.get("created_at"),
@@ -1121,6 +1152,55 @@ class DesignOrderService:
             items=[DesignOrderItemDetailModel.model_validate(item) for item in serialized_items],
         )
         return detail_model.model_dump(by_alias=True)
+
+    @classmethod
+    async def approve_design_order_services(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int | None,
+    ) -> dict:
+        header = await cls._query_design_order_detail_header(db, request_id)
+        if not header:
+            raise ServiceException(message="设计订单不存在")
+        if not cls._can_design_approve(header):
+            raise ServiceException(message="当前设计订单不能重复转采购审批")
+
+        detail_rows = await cls._query_design_order_detail_rows(db, request_id)
+        available_scraps = await cls._load_available_scraps_for_detail_rows(db, detail_rows)
+        detail_ids = [int(row["id"]) for row in detail_rows if row.get("id") is not None]
+        latest_decisions = await PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids(db, detail_ids)
+        decision_map = {
+            int(item.request_detail_id): item
+            for item in latest_decisions
+            if getattr(item, "status", None) in {"active", "skipped"}
+        }
+
+        unresolved_rows: list[str] = []
+        for index, row in enumerate(detail_rows, start=1):
+            detail_id = int(row.get("id") or 0)
+            if detail_id in decision_map:
+                continue
+            if cls._to_number(row.get("ordered_quantity")) > 0:
+                continue
+            match_payload = cls._build_scrap_match_payload(row, available_scraps)
+            if match_payload.get("scrap_match_available"):
+                unresolved_rows.append(str(index))
+
+        if unresolved_rows:
+            raise ServiceException(message=f"第{', '.join(unresolved_rows)}行存在可用闲置料，请先选择使用、部分使用或不使用")
+
+        request = await db.get(PurchaseRequest, request_id)
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ServiceException(message="设计订单不存在")
+        now = datetime.now()
+        request.approval_status = "pending"
+        request.current_stage_code = "approval_confirm"
+        request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
+        request.updated_by = user_id
+        request.updated_at = now
+        await db.commit()
+        return {"requestId": request_id, "approvalStatus": "pending"}
 
     @classmethod
     def _build_detail_match_row_from_entity(cls, detail: PurchaseRequestDetail) -> dict:

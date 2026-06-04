@@ -90,7 +90,7 @@
 
     <el-dialog
       v-model="detailOpen"
-      width="980px"
+      width="min(1560px, 96vw)"
       destroy-on-close
       align-center
       class="design-order-detail-dialog"
@@ -135,11 +135,11 @@
           <section class="detail-section">
             <div class="detail-section__title">物料明细</div>
             <div class="detail-table-wrap">
-              <el-table :data="detailData.items" max-height="420">
-                <el-table-column label="序号" width="70" align="center" prop="seq" />
-                <el-table-column label="编码" min-width="110" prop="materialNo" />
+              <el-table :data="detailData.items" max-height="520" fit>
+                <el-table-column label="序号" width="64" align="center" prop="seq" />
+                <el-table-column label="编码" min-width="110" prop="materialNo" show-overflow-tooltip />
                 <el-table-column label="名称" min-width="120" prop="materialName" show-overflow-tooltip />
-                <el-table-column label="材质" width="140">
+                <el-table-column label="材质" width="110">
                   <template #default="{ row }">
                     <el-input
                       v-if="isEditingRow(row)"
@@ -149,7 +149,7 @@
                     <span v-else>{{ row.materialMark || "-" }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="规格" min-width="180" show-overflow-tooltip>
+                <el-table-column label="规格" min-width="220" show-overflow-tooltip>
                   <template #default="{ row }">
                     <el-input
                       v-if="isEditingRow(row)"
@@ -159,8 +159,8 @@
                     <span v-else>{{ row.specification || "-" }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="数量" width="80" align="center" prop="quantity" />
-                <el-table-column label="闲置匹配" width="150" align="center">
+                <el-table-column label="数量" width="72" align="center" prop="quantity" />
+                <el-table-column label="闲置匹配" width="130" align="center">
                   <template #default="{ row }">
                     <el-popover
                       v-if="row.scrapMatchAvailable"
@@ -221,15 +221,15 @@
                     </el-button>
                   </template>
                 </el-table-column>
-                <el-table-column label="状态" width="110" align="center">
+                <el-table-column label="状态" width="100" align="center">
                   <template #default="{ row }">
                     <span :class="['detail-item-status', itemStatusClassName(row.statusLabel)]">
                       {{ row.statusLabel || "-" }}
                     </span>
                   </template>
                 </el-table-column>
-                <el-table-column label="供应商" min-width="110" prop="supplierName" show-overflow-tooltip />
-                <el-table-column label="修改原因" min-width="220" show-overflow-tooltip>
+                <el-table-column label="供应商" width="120" prop="supplierName" show-overflow-tooltip />
+                <el-table-column label="修改原因" min-width="150" show-overflow-tooltip>
                   <template #default="{ row }">
                     <el-input
                       v-if="isEditingRow(row)"
@@ -241,7 +241,7 @@
                     <span v-else>{{ row.modifyReason || "-" }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="操作" width="150" fixed="right" align="center">
+                <el-table-column label="操作" width="110" align="center">
                   <template #default="{ row }">
                     <div class="detail-actions">
                       <template v-if="isEditingRow(row)">
@@ -274,7 +274,15 @@
           </section>
 
           <div class="detail-footer">
-            创建：{{ formatFullTime(detailData.createdAt) }}
+            <span>创建：{{ formatFullTime(detailData.createdAt) }}</span>
+            <el-button
+              v-if="detailData.canDesignApprove"
+              type="primary"
+              :loading="approvingDesign"
+              @click="approveCurrentDesignOrder"
+            >
+              转采购审批
+            </el-button>
           </div>
         </template>
       </div>
@@ -287,6 +295,7 @@ import { ChatDotRound, Search } from "@element-plus/icons-vue";
 import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
+  approveDesignOrder,
   getDesignOrderDetail,
   listDesignOrder,
   releaseDesignOrderItemScrapDecision,
@@ -296,6 +305,7 @@ import {
 
 const loading = ref(false);
 const detailLoading = ref(false);
+const approvingDesign = ref(false);
 const detailOpen = ref(false);
 const total = ref(0);
 const orderList = ref([]);
@@ -341,6 +351,8 @@ function normalizeDetail(source = {}) {
     currentStatusLabel: source.currentStatusLabel ?? source.current_status_label ?? "",
     currentStageCode: source.currentStageCode ?? source.current_stage_code ?? "",
     currentStageLabel: source.currentStageLabel ?? source.current_stage_label ?? "",
+    approvalStatus: source.approvalStatus ?? source.approval_status ?? "",
+    canDesignApprove: Boolean(source.canDesignApprove ?? source.can_design_approve),
     createdAt: source.createdAt ?? source.created_at ?? "",
     summary: {
       completedCount: Number(source.summary?.completedCount ?? source.summary?.completed_count ?? 0),
@@ -403,6 +415,7 @@ function statusClassName(statusLabel = "") {
   if (["跟单催货", "跟单中"].includes(value)) return "is-tracking";
   if (["完工入库", "已入库"].includes(value)) return "is-completed";
   if (value === "已取消") return "is-cancelled";
+  if (value === "已用闲置") return "is-completed";
   return "is-pending";
 }
 
@@ -673,6 +686,37 @@ async function releaseIdleDecision(row = {}) {
   }
 }
 
+function getUnresolvedIdleRows() {
+  return (detailData.value?.items || []).filter((item) => (
+    item.scrapMatchAvailable && !["active", "skipped"].includes(String(item.scrapDecisionStatus || ""))
+  ));
+}
+
+async function approveCurrentDesignOrder() {
+  if (!detailData.value?.requestId || approvingDesign.value) return;
+  const unresolvedRows = getUnresolvedIdleRows();
+  if (unresolvedRows.length > 0) {
+    ElMessage.warning(`还有 ${unresolvedRows.length} 行可匹配闲置料，请先选择使用、部分使用或不使用`);
+    return;
+  }
+  try {
+    await ElMessageBox.confirm("确认已完成闲置料决策，并转入采购审批？", "转采购审批", {
+      type: "warning",
+      confirmButtonText: "确认转交",
+      cancelButtonText: "取消"
+    });
+    approvingDesign.value = true;
+    await approveDesignOrder(detailData.value.requestId);
+    ElMessage.success("已转采购审批");
+    await Promise.all([refreshCurrentDetail(), getList()]);
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    ElMessage.error(error?.message || "转采购审批失败");
+  } finally {
+    approvingDesign.value = false;
+  }
+}
+
 onMounted(() => {
   getList();
 });
@@ -810,6 +854,15 @@ onMounted(() => {
   font-weight: 600;
 }
 
+:deep(.design-order-detail-dialog) {
+  max-width: calc(100vw - 32px);
+}
+
+:deep(.design-order-detail-dialog .el-dialog__body) {
+  max-height: calc(100vh - 132px);
+  overflow: hidden;
+}
+
 .detail-body {
   padding-top: 4px;
 }
@@ -918,6 +971,15 @@ onMounted(() => {
   overflow: hidden;
 }
 
+.detail-table-wrap :deep(.el-table__cell) {
+  padding: 8px 0;
+}
+
+.detail-table-wrap :deep(.cell) {
+  padding: 0 8px;
+  line-height: 20px;
+}
+
 .detail-actions {
   display: flex;
   align-items: center;
@@ -983,9 +1045,12 @@ onMounted(() => {
 
 .detail-footer {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   color: #909399;
   font-size: 13px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 768px) {

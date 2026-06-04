@@ -115,7 +115,7 @@ class PurchaseSupplierAiConversationService:
         if role is None:
             role = await RoleDao.get_role_by_id(db, cls.DEFAULT_SUPPLIER_ROLE_ID)
         if role is None:
-            raise ServiceException(message='供应商角色不存在，无法自动创建供应商用户')
+            raise ServiceException(message='Supplier role not found; cannot auto-create supplier user')
         return role
 
     @classmethod
@@ -147,7 +147,7 @@ class PurchaseSupplierAiConversationService:
         if existing is None or int(getattr(existing, 'partner_id', 0) or 0) == int(partner.id):
             return candidate
 
-        raise ServiceException(message='自动创建供应商用户失败：登录账号已存在')
+        raise ServiceException(message='Auto-create supplier user failed: login account already exists')
 
     @classmethod
     async def _ensure_supplier_user(cls, db: AsyncSession, partner: Partner, *, operator_id: int | None) -> SysUser:
@@ -159,8 +159,8 @@ class PurchaseSupplierAiConversationService:
         role = await cls._resolve_supplier_role(db)
         user_name = await cls._resolve_unique_supplier_user_name(db, partner)
         dept_id = await cls._resolve_supplier_dept_id(db)
-        supplier_name = partner.partner_name or partner.partner_code or f'供应商{partner.id}'
-        contact_name = partner.contact_name or f'{supplier_name}联系人'
+        supplier_name = partner.partner_name or partner.partner_code or f'Supplier{partner.id}'
+        contact_name = partner.contact_name or f'{supplier_name} contact'
         nick_name = str(contact_name)[:30]
         phone = str(partner.contact_phone or '')[:11] or None
         created_by = str(operator_id or 'admin')
@@ -185,7 +185,7 @@ class PurchaseSupplierAiConversationService:
                 createTime=now,
                 updateBy=created_by,
                 updateTime=now,
-                remark='供应商聊天自动创建，初始密码123456',
+                remark='Auto-created for supplier chat, initial password 123456',
             ),
         )
         await UserDao.add_user_role_dao(db, UserRoleModel(userId=user.user_id, roleId=role.role_id))
