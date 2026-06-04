@@ -31,7 +31,7 @@
       <div class="list-card__header">
         <div>
           <div class="list-card__title">委外成品到货确认</div>
-          <div class="list-card__desc">采购人员先确认到货数量，再由仓储人员入库确认（与采购到货确认流程一致）。</div>
+          <div class="list-card__desc">采购人员确认到货数量及异常情况，实际入库由仓储人员在「仓储管理-入库确认」中处理。</div>
         </div>
       </div>
 
@@ -53,10 +53,9 @@
             <el-tag :type="arrivalTagType(row.arrivalStatus)">{{ row.arrivalStatusLabel }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="220">
+        <el-table-column label="操作" fixed="right" width="120">
           <template #default="{ row }">
             <el-button link type="primary" :disabled="!canConfirmArrival(row)" @click="openDrawer(row)">到货确认</el-button>
-            <el-button link type="primary" :disabled="Number(row.pendingInboundQty || 0) <= 0" @click="openInbound(row)">进入入库</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -132,6 +131,13 @@
             <el-table-column prop="partNo" label="零件编号" min-width="120" show-overflow-tooltip />
             <el-table-column prop="partName" label="零件名称" min-width="160" show-overflow-tooltip />
             <el-table-column prop="isEndOperationLabel" label="末道工序" width="90" />
+            <el-table-column prop="targetWarehouse" label="应入仓库" width="100" align="center">
+              <template #default="scope">
+                <el-tag v-if="scope.row.targetWarehouse === '成品库'" type="success" size="small">成品库</el-tag>
+                <el-tag v-else-if="scope.row.targetWarehouse === '半成品库'" type="warning" size="small">半成品库</el-tag>
+                <span v-else>{{ scope.row.targetWarehouse || '-' }}</span>
+              </template>
+            </el-table-column>
             <el-table-column prop="deliveryQty" label="发货数量" width="100" />
             <el-table-column prop="arrivalConfirmedQty" label="累计收货" width="100" />
             <el-table-column prop="pendingArrivalQty" label="待确认" width="100" />
@@ -161,50 +167,11 @@
 
           <div class="drawer-actions">
             <el-button type="primary" :loading="confirming" :disabled="!canConfirmArrival(detail)" @click="submitArrival">提交到货确认</el-button>
-            <el-button :disabled="Number(detail.pendingInboundQty || 0) <= 0" @click="openInbound(detail)">进入入库</el-button>
           </div>
         </template>
       </div>
     </el-drawer>
 
-    <el-drawer v-model="inboundOpen" :title="inboundTitle" size="68%" destroy-on-close @closed="resetInbound">
-      <div v-loading="inboundLoading" class="drawer-body">
-        <template v-if="inboundDetail">
-          <section class="summary-grid">
-            <div class="summary-item">
-              <span class="summary-item__label">发货单号</span>
-              <span class="summary-item__value">{{ inboundDetail.shipmentNo }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-item__label">委外类型</span>
-              <span class="summary-item__value">{{ inboundDetail.outsourceTypeLabel || "-" }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-item__label">待入库总量</span>
-              <span class="summary-item__value">{{ inboundDetail.pendingInboundQty }}</span>
-            </div>
-          </section>
-
-          <el-table :data="inboundForm.inboundDetails" border max-height="520">
-            <el-table-column prop="partNo" label="零件编号" min-width="120" />
-            <el-table-column prop="partName" label="零件名称" min-width="160" />
-            <el-table-column prop="isEndOperationLabel" label="末道工序" width="90" />
-            <el-table-column prop="arrivalConfirmedQty" label="已确认到货" width="110" />
-            <el-table-column prop="inboundReceivedQty" label="已入库" width="90" />
-            <el-table-column prop="pendingInboundQty" label="待入库" width="90" />
-            <el-table-column label="本次入库" width="120">
-              <template #default="{ row }">
-                <el-input-number v-model="row.inboundQty" :min="0" :max="Number(row.pendingInboundQty || 0)" style="width: 100%" />
-              </template>
-            </el-table-column>
-          </el-table>
-
-          <div class="drawer-actions">
-            <el-button type="primary" :loading="inboundConfirming" @click="submitInbound">提交入库确认</el-button>
-          </div>
-        </template>
-      </div>
-    </el-drawer>
   </div>
 </template>
 
@@ -215,7 +182,6 @@ import { useRoute } from "vue-router";
 import { parseTime } from "@/utils/ruoyi";
 import {
   confirmEntrustArrival,
-  confirmEntrustInbound,
   getEntrustArrivalConfirmDetail,
   listEntrustArrivalConfirm,
   listEntrustArrivalSuppliers,
@@ -234,12 +200,6 @@ const confirming = ref(false);
 const activeRow = ref(null);
 const detail = ref(null);
 const form = ref(createEmptyForm());
-
-const inboundOpen = ref(false);
-const inboundLoading = ref(false);
-const inboundConfirming = ref(false);
-const inboundDetail = ref(null);
-const inboundForm = ref({ inboundDetails: [] });
 
 const queryParams = ref({
   pageNum: 1,
@@ -297,6 +257,7 @@ function normalizeDetail(source = {}) {
       partNo: item.partNo ?? item.part_no ?? "",
       partName: item.partName ?? item.part_name ?? "",
       isEndOperationLabel: item.isEndOperationLabel ?? item.is_end_operation_label ?? "-",
+      targetWarehouse: item.targetWarehouse ?? item.target_warehouse ?? "-",
       deliveryQty: Number(item.deliveryQty ?? item.delivery_qty ?? 0),
       arrivalConfirmedQty: Number(item.arrivalConfirmedQty ?? item.arrival_confirmed_qty ?? 0),
       arrivalExceptionQty: Number(item.arrivalExceptionQty ?? item.arrival_exception_qty ?? 0),
@@ -313,7 +274,6 @@ function normalizeDetail(source = {}) {
 }
 
 const drawerTitle = computed(() => activeRow.value?.shipmentNo ? `到货确认 · ${activeRow.value.shipmentNo}` : "到货确认");
-const inboundTitle = computed(() => inboundDetail.value?.shipmentNo ? `仓储入库 · ${inboundDetail.value.shipmentNo}` : "仓储入库");
 
 function arrivalTagType(status) {
   const map = {
@@ -358,11 +318,6 @@ function resetDrawer() {
   activeRow.value = null;
   detail.value = null;
   form.value = createEmptyForm();
-}
-
-function resetInbound() {
-  inboundDetail.value = null;
-  inboundForm.value = { inboundDetails: [] };
 }
 
 async function openDrawer(row) {
@@ -415,67 +370,6 @@ async function submitArrival() {
   }
 }
 
-async function openInbound(row = {}) {
-  const shipmentId = row.id ?? activeRow.value?.id;
-  if (!shipmentId) {
-    ElMessage.warning("缺少发货单ID");
-    return;
-  }
-  inboundOpen.value = true;
-  inboundLoading.value = true;
-  try {
-    const response = await getEntrustArrivalConfirmDetail(shipmentId);
-    inboundDetail.value = normalizeDetail(response.data || response || {});
-    inboundForm.value = {
-      inboundDetails: inboundDetail.value.details
-        .filter(item => Number(item.pendingInboundQty || 0) > 0)
-        .map(item => ({
-          shipmentLineId: item.shipmentLineId,
-          partNo: item.partNo,
-          partName: item.partName,
-          isEndOperationLabel: item.isEndOperationLabel,
-          arrivalConfirmedQty: item.arrivalConfirmedQty,
-          inboundReceivedQty: item.inboundReceivedQty,
-          pendingInboundQty: item.pendingInboundQty,
-          inboundQty: 0,
-        })),
-    };
-  } catch (error) {
-    inboundOpen.value = false;
-    ElMessage.error(error?.message || "加载入库详情失败");
-  } finally {
-    inboundLoading.value = false;
-  }
-}
-
-async function submitInbound() {
-  const shipmentId = inboundDetail.value?.id;
-  const inboundDetails = (inboundForm.value.inboundDetails || []).filter(item => Number(item.inboundQty || 0) > 0);
-  if (!shipmentId || !inboundDetails.length) {
-    ElMessage.warning("请至少填写一条入库数量");
-    return;
-  }
-  inboundConfirming.value = true;
-  try {
-    const response = await confirmEntrustInbound(shipmentId, {
-      inboundDetails: inboundDetails.map(item => ({
-        shipmentLineId: item.shipmentLineId,
-        inboundQty: Number(item.inboundQty || 0),
-      })),
-    });
-    ElMessage.success(response?.msg || "入库确认成功");
-    inboundOpen.value = false;
-    await getList();
-    if (drawerOpen.value && activeRow.value) {
-      await openDrawer(activeRow.value);
-    }
-  } catch (error) {
-    ElMessage.error(error?.message || "提交入库确认失败");
-  } finally {
-    inboundConfirming.value = false;
-  }
-}
-
 onMounted(async () => {
   await getSupplierOptions();
   if (route.query.shipmentNo) {
@@ -486,11 +380,7 @@ onMounted(async () => {
   if (shipmentId) {
     const matched = arrivalList.value.find(item => item.id === shipmentId);
     if (matched) {
-      if (route.query.mode === "inbound") {
-        await openInbound(matched);
-      } else {
-        await openDrawer(matched);
-      }
+      await openDrawer(matched);
     }
   }
 });

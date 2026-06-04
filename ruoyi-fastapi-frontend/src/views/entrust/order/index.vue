@@ -114,20 +114,6 @@
                <el-table-column label="待发货" width="70" align="center">
                   <template #default="scope">{{ scope.row.remaining_qty }}</template>
                </el-table-column>
-               <el-table-column label="第一道工序" width="90" align="center">
-                  <template #default="scope">
-                     <el-tag v-if="scope.row.is_first_operation === true" type="success" size="small">是</el-tag>
-                     <el-tag v-else-if="scope.row.is_first_operation === false" type="info" size="small">否</el-tag>
-                     <span v-else>-</span>
-                  </template>
-               </el-table-column>
-               <el-table-column label="供料来源" width="110" align="center">
-                  <template #default="scope">
-                     <el-tag v-if="scope.row.default_source_type === 'material_stock'" type="primary" size="small">物料库</el-tag>
-                     <el-tag v-else-if="scope.row.default_source_type === 'semi_finished_stock'" type="warning" size="small">半成品库</el-tag>
-                     <span v-else>-</span>
-                  </template>
-               </el-table-column>
                <el-table-column label="发货状态" width="90" align="center">
                   <template #default="scope">
                      <el-tag v-if="scope.row.ship_status === 'shipped'" type="success" size="small">已发货</el-tag>
@@ -136,17 +122,38 @@
                      <span v-else>-</span>
                   </template>
                </el-table-column>
+               <el-table-column v-if="showSupplyColumn('material_stock')" label="物料库存" width="90" align="center">
+                  <template #default="scope">
+                     <span v-if="scope.row.inventory_qty > 0" style="color:#67C23A;font-weight:600">{{ scope.row.inventory_qty }}</span>
+                     <span v-else style="color:#909399">0</span>
+                  </template>
+               </el-table-column>
+               <el-table-column v-if="showSupplyColumn('semi_finished_stock')" label="半成品库存" width="100" align="center">
+                  <template #default="scope">
+                     <span v-if="scope.row.semi_finished_qty > 0" style="color:#E6A23C;font-weight:600">{{ scope.row.semi_finished_qty }}</span>
+                     <span v-else style="color:#909399">0</span>
+                  </template>
+               </el-table-column>
+               <el-table-column v-if="showSupplyColumn('purchase_direct')" label="采购数量" width="90" align="center">
+                  <template #default="scope">
+                     <span v-if="scope.row.purchase_qty > 0" style="color:#409EFF;font-weight:600">{{ scope.row.purchase_qty }}</span>
+                     <span v-else style="color:#909399">0</span>
+                  </template>
+               </el-table-column>
                <el-table-column label="本次发货量" width="120" align="center">
                   <template #default="scope">
                      <el-input-number
-                        v-if="scope.row.remaining_qty > 0 && scope.row.material_required"
+                        v-if="scope.row.remaining_qty > 0 && scope.row.material_required && supplyMaxQty(scope.row) > 0"
                         v-model="scope.row._ship_qty"
                         :min="0"
-                        :max="scope.row.remaining_qty"
+                        :max="supplyMaxQty(scope.row)"
                         :controls="false"
                         size="small"
                         style="width:80px"
                      />
+                     <span v-else-if="supplyMaxQty(scope.row) <= 0 && scope.row.remaining_qty > 0">
+                        <el-tag type="danger" size="small">来源不足</el-tag>
+                     </span>
                      <span v-else>-</span>
                   </template>
                </el-table-column>
@@ -157,9 +164,9 @@
             <el-form :inline="true" size="small">
                <el-form-item label="供料来源">
                   <el-select v-model="supplySourceType" style="width:160px">
-                     <el-option label="物料库" value="material_stock" />
-                     <el-option label="半成品库" value="semi_finished_stock" />
-                     <el-option label="采购直发" value="purchase_direct" />
+                     <el-option v-if="showSupplyColumn('material_stock')" label="物料库" value="material_stock" />
+                     <el-option v-if="showSupplyColumn('semi_finished_stock')" label="半成品库" value="semi_finished_stock" />
+                     <el-option v-if="showSupplyColumn('purchase_direct')" label="采购直发" value="purchase_direct" />
                   </el-select>
                </el-form-item>
                <el-form-item label="物流公司">
@@ -183,6 +190,12 @@
                         <el-tag v-if="scope.row.source_type === 'material_stock'" type="primary" size="small">物料库</el-tag>
                         <el-tag v-else-if="scope.row.source_type === 'semi_finished_stock'" type="warning" size="small">半成品库</el-tag>
                         <el-tag v-else-if="scope.row.source_type === 'purchase_direct'" size="small">采购直发</el-tag>
+                     </template>
+                  </el-table-column>
+                  <el-table-column label="发货状态" width="110" align="center">
+                     <template #default="scope">
+                        <el-tag v-if="scope.row.delivery_status === 'shipped'" type="success" size="small">已发货</el-tag>
+                        <el-tag v-else-if="scope.row.delivery_status === 'pending'" type="warning" size="small">待供应商发货</el-tag>
                      </template>
                   </el-table-column>
                   <el-table-column label="物流" width="200">
@@ -471,9 +484,25 @@ const hasShipLines = computed(() => {
    return parts.some(p => p._ship_qty > 0)
 })
 
+function supplyMaxQty(part) {
+   const remaining = part.remaining_qty || 0
+   if (supplySourceType.value === 'purchase_direct') {
+      return Math.min(remaining, part.purchase_qty || 0)
+   }
+   if (supplySourceType.value === 'semi_finished_stock') {
+      return Math.min(remaining, part.semi_finished_qty || 0)
+   }
+   return Math.min(remaining, part.inventory_qty || 0)
+}
+
 function canShowSupplyBtn(row) {
    if (row.status !== 'open') return false
    return ['accepted', 'material_receiving', 'producing'].includes(row.stage)
+}
+
+function showSupplyColumn(source) {
+   const parts = supplyData.value.parts || []
+   return parts.some(p => (p.allowed_sources || []).includes(source))
 }
 
 async function openSupplyDialog(row) {

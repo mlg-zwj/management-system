@@ -354,6 +354,11 @@ class EntrustMaterialShipment(Base):
     created_by = Column(BigInteger)
     created_at = Column(DateTime, default=datetime.now)
     source_type = Column(String(32), nullable=False, default='material_stock', comment='供料来源：material_stock/semi_finished_stock/purchase_direct')
+    ship_to_name = Column(String(255), comment='送货目标-公司名（采购直发时为加工商）')
+    ship_to_address = Column(Text, comment='送货目标-完整地址')
+    ship_to_contact = Column(String(64), comment='送货目标-联系人')
+    ship_to_phone = Column(String(32), comment='送货目标-电话')
+    delivery_status = Column(String(32), default='shipped', comment='发货状态：shipped=已发货/pending=待供应商发货')
 
 
 class EntrustMaterialShipmentLine(Base):
