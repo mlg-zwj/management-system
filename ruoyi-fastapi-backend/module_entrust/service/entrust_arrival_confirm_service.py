@@ -447,7 +447,10 @@ class EntrustArrivalConfirmService:
     async def list_supplier_options(cls, db: AsyncSession) -> list[dict]:
         rows = (await db.execute(
             select(EntrustSupplier.id, EntrustSupplier.name)
-            .where(EntrustSupplier.status == 'active')
+            .where(
+                EntrustSupplier.status == 'active',
+                EntrustSupplier.supplier_type == 'processor',
+            )
             .order_by(EntrustSupplier.name)
         )).all()
         return [{'id': r.id, 'name': r.name} for r in rows]

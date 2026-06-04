@@ -181,7 +181,7 @@
                 :disabled="isPartnerSelectDisabled"
                 @change="handlePartnerChange"
               >
-                <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
+                <el-option v-for="item in formPartnerOptions" :key="item.id" :label="getPartnerOptionLabel(item)" :value="item.id" />
               </el-select>
               <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商和发货单后，系统会自动带出该发货单下全部待入库明细。</div>
               <div v-else-if="showProcessorInboundHint" class="inbound-field-hint">选择加工商和发货单后，系统会带出该委外发货单下的待入库零件明细。</div>
@@ -393,7 +393,7 @@ import {
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
 import { listPurchaseSupplierDelivery, getPurchaseSupplierDelivery } from "@/api/purchase/supplierDelivery";
 import { listOutsourceBatch, listOutsourceBatchItems } from "@/api/production/outsourceBatch";
-import { listEntrustPendingInbound, getEntrustPendingInboundLines } from "@/api/entrust/arrivalConfirm";
+import { listEntrustPendingInbound, getEntrustPendingInboundLines, listEntrustArrivalSuppliers } from "@/api/entrust/arrivalConfirm";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { listMaterial } from "@/api/master/material";
 import { listWarehouse } from "@/api/master/warehouse";
@@ -405,6 +405,7 @@ const router = useRouter();
 
 const inboundList = ref([]);
 const partnerOptions = ref([]);
+const processorPartnerOptions = ref([]);
 const materialOptions = ref([]);
 const purchaseOrderOptions = ref([]);
 const supplierDeliveryOptions = ref([]);
@@ -503,6 +504,9 @@ const isPurchaseInboundType = computed(() => Number(form.value?.inboundType) ===
 const isProcessorEntryMode = computed(() => createEntryMode.value === "processor");
 const isOtherInboundType = computed(() => Number(form.value?.inboundType) === 3 && !isProcessorEntryMode.value);
 const isSupplierEntryMode = computed(() => createEntryMode.value === "supplier");
+const formPartnerOptions = computed(() =>
+  isProcessorEntryMode.value ? processorPartnerOptions.value : partnerOptions.value
+);
 const isOrderSelectDisabled = computed(() =>
   isReadOnly.value || isOtherInboundType.value || isProcessorEntryMode.value || (isPurchaseInboundType.value && isSupplierEntryMode.value)
 );
@@ -735,8 +739,13 @@ function getPurchaseOrderById(orderId) {
   return purchaseOrderOptions.value.find(item => Number(item.id) === Number(orderId));
 }
 
+function getPartnerOptionLabel(item = {}) {
+  return item.partnerName ?? item.name ?? "";
+}
+
 function getPartnerById(partnerId) {
-  return partnerOptions.value.find(item => Number(item.id) === Number(partnerId));
+  const options = isProcessorEntryMode.value ? processorPartnerOptions.value : partnerOptions.value;
+  return options.find(item => Number(item.id) === Number(partnerId));
 }
 
 function getMaterialOptionById(materialId) {
@@ -1770,8 +1779,16 @@ function connectMaterialInboundSocket(candidateIndex = 0) {
 }
 
 async function getPartnerOptions() {
-  const response = await listProcureSupplier({ pageSize: 1000 });
-  partnerOptions.value = response.rows || [];
+  const [procureResponse, processorResponse] = await Promise.all([
+    listProcureSupplier({ pageSize: 1000 }),
+    listEntrustArrivalSuppliers(),
+  ]);
+  partnerOptions.value = procureResponse.rows || [];
+  processorPartnerOptions.value = (processorResponse.data || []).map(item => ({
+    id: item.id,
+    name: item.name,
+    partnerName: item.name,
+  }));
 }
 
 async function getMaterialOptions() {
@@ -1920,7 +1937,7 @@ function handleMaterialChange(row, materialId) {
 
 async function handlePartnerChange(partnerId) {
   const partner = getPartnerById(partnerId);
-  form.value.partnerName = partnerId ? partner?.partnerName : undefined;
+  form.value.partnerName = partnerId ? getPartnerOptionLabel(partner) : undefined;
   if (isProcessorEntryMode.value) {
     const currentDetails = [...detailList.value];
     await loadProcessorDeliveryOptions(partnerId, currentDetails, true);
