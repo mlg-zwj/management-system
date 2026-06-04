@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_entrust.entity.do.entrust_do import (
@@ -74,9 +74,150 @@ class MaterialSupplyService:
             return ['semi_finished_stock']
         return ['material_stock', 'purchase_direct']
 
-    # ------------------------------------------------------------------
-    # 查询供料处理数据（工单维度）
-    # ------------------------------------------------------------------
+    @staticmethod
+    def _normalize_mold_key(mold_no: str | None) -> str:
+        from module_entrust.service.drawing_service import normalize_mold_code
+
+        raw = str(mold_no or '').strip()
+        if not raw:
+            return ''
+        return normalize_mold_code(raw).strip().upper()
+
+    @staticmethod
+    def _normalize_part_key(part_no: str | None) -> str:
+        return str(part_no or '').strip().upper()
+
+    @staticmethod
+    def _purchase_mold_match_clause(mold_key: str):
+        return or_(
+            func.upper(func.trim(PurchaseOrder.mold_no)) == mold_key,
+            func.upper(func.trim(PurchaseOrderDetail.mold_no)) == mold_key,
+        )
+
+    @staticmethod
+    def _purchase_part_match_clause(part_key: str):
+        return or_(
+            func.upper(func.trim(PurchaseOrderDetail.material_no)) == part_key,
+            func.upper(func.trim(Part.part_no)) == part_key,
+        )
+
+    @classmethod
+    async def _sum_purchase_qty_by_mold_part(
+        cls,
+        db: AsyncSession,
+        mold_code: str | None,
+        part_no: str | None,
+    ) -> float:
+        """汇总采购订单明细订购数量：模具号 + 物料编码(或零件主数据编号)。"""
+        mold_key = cls._normalize_mold_key(mold_code)
+        part_key = cls._normalize_part_key(part_no)
+        if not mold_key or not part_key:
+            return 0.0
+        total = (await db.execute(
+            select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0))
+            .select_from(PurchaseOrderDetail)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+            .outerjoin(
+                Part,
+                and_(Part.id == PurchaseOrderDetail.part_id, Part.is_deleted == 0),
+            )
+            .where(
+                PurchaseOrder.status.in_([1, 2, 3]),
+                func.coalesce(PurchaseOrder.is_deleted, 0) == 0,
+                cls._purchase_mold_match_clause(mold_key),
+                cls._purchase_part_match_clause(part_key),
+            )
+        )).scalar() or 0
+        return float(total)
+
+    @classmethod
+    async def _find_latest_purchase_order_detail_row(
+        cls,
+        db: AsyncSession,
+        mold_code: str | None,
+        part_no: str | None,
+    ):
+        """按模具号 + 物料编码/零件号查找最近一条已确认采购订单明细。"""
+        mold_key = cls._normalize_mold_key(mold_code)
+        part_key = cls._normalize_part_key(part_no)
+        if not mold_key or not part_key:
+            return None
+        return (await db.execute(
+            select(
+                PurchaseOrderDetail,
+                PurchaseOrder.partner_id.label('partner_id'),
+                PurchaseOrder.partner_name.label('partner_name'),
+                PurchaseOrder.order_no.label('order_no'),
+            )
+            .select_from(PurchaseOrderDetail)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+            .outerjoin(
+                Part,
+                and_(Part.id == PurchaseOrderDetail.part_id, Part.is_deleted == 0),
+            )
+            .where(
+                PurchaseOrder.status.in_([1, 2, 3]),
+                func.coalesce(PurchaseOrder.is_deleted, 0) == 0,
+                cls._purchase_mold_match_clause(mold_key),
+                cls._purchase_part_match_clause(part_key),
+            )
+            .order_by(PurchaseOrderDetail.id.desc())
+            .limit(1)
+        )).first()
+
+    @classmethod
+    async def _build_purchase_qty_map(
+        cls,
+        db: AsyncSession,
+        parts: list[EntrustOrderPart],
+    ) -> dict[tuple[str, str], float]:
+        """批量构建 (模具号, 零件号) -> 采购订购数量 映射。"""
+        wanted_keys: set[tuple[str, str]] = set()
+        mold_keys: set[str] = set()
+        for part in parts:
+            mold_key = cls._normalize_mold_key(part.mold_code)
+            part_key = cls._normalize_part_key(part.part_no)
+            if mold_key and part_key:
+                wanted_keys.add((mold_key, part_key))
+                mold_keys.add(mold_key)
+        if not wanted_keys:
+            return {}
+
+        mold_filters = [cls._purchase_mold_match_clause(mk) for mk in mold_keys]
+        rows = (await db.execute(
+            select(
+                PurchaseOrder.mold_no.label('order_mold_no'),
+                PurchaseOrderDetail.mold_no.label('detail_mold_no'),
+                PurchaseOrderDetail.material_no,
+                Part.part_no,
+                PurchaseOrderDetail.quantity,
+            )
+            .select_from(PurchaseOrderDetail)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+            .outerjoin(
+                Part,
+                and_(Part.id == PurchaseOrderDetail.part_id, Part.is_deleted == 0),
+            )
+            .where(
+                PurchaseOrder.status.in_([1, 2, 3]),
+                func.coalesce(PurchaseOrder.is_deleted, 0) == 0,
+                or_(*mold_filters),
+            )
+        )).all()
+
+        purchase_map: dict[tuple[str, str], float] = {}
+        for row in rows:
+            row_mold = cls._normalize_mold_key(row.order_mold_no or row.detail_mold_no)
+            part_key = cls._normalize_part_key(row.material_no)
+            if not part_key:
+                part_key = cls._normalize_part_key(row.part_no)
+            if not row_mold or not part_key:
+                continue
+            key = (row_mold, part_key)
+            if key in wanted_keys:
+                purchase_map[key] = purchase_map.get(key, 0) + float(row.quantity or 0)
+        return purchase_map
+
     @staticmethod
     async def get_supply_info(db: AsyncSession, order_id: int) -> dict:
         """
@@ -142,28 +283,8 @@ class MaterialSupplyService:
                 if ul.part_no and ul.is_first_operation is not None:
                     first_op_map[ul.part_no] = ul.is_first_operation
 
-        # 批量查询采购数量：按项目+零件号关联已确认的采购订单明细
-        purchase_map: dict[str, float] = {}
-        if project:
-            pod_rows = (await db.execute(
-                select(
-                    Part.part_no,
-                    func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('total_qty'),
-                )
-                .select_from(PurchaseOrderDetail)
-                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
-                .join(Part, (Part.id == PurchaseOrderDetail.part_id) & (Part.is_deleted == 0))
-                .where(
-                    PurchaseOrder.project_id == project.id,
-                    PurchaseOrder.status.in_([1, 2, 3]),
-                    PurchaseOrder.is_deleted == 0,
-                    Part.part_no.isnot(None),
-                )
-                .group_by(Part.part_no)
-            )).all()
-            for row in pod_rows:
-                key = (row.part_no or '').strip().upper()
-                purchase_map[key] = float(row.total_qty or 0)
+        # 批量查询采购数量：按采购订单模具号 + 明细物料编码/零件号（与采购订单页一致）
+        purchase_map = await MaterialSupplyService._build_purchase_qty_map(db, parts)
 
         parts_data = []
         for p in parts:
@@ -210,7 +331,9 @@ class MaterialSupplyService:
                 semi_finished_qty = float(semi_rows)
 
             if 'purchase_direct' in allowed_sources:
-                purchase_qty = purchase_map.get((p.part_no or '').strip().upper(), 0)
+                mold_key = MaterialSupplyService._normalize_mold_key(p.mold_code)
+                part_key = MaterialSupplyService._normalize_part_key(p.part_no)
+                purchase_qty = purchase_map.get((mold_key, part_key), 0)
 
             parts_data.append({
                 'id': p.id,
@@ -438,22 +561,11 @@ class MaterialSupplyService:
                         inv.inventory_status = 'depleted'
                     remaining -= deduct
 
-            # 采购直发：校验采购数量
+            # 采购直发：校验采购数量（模具号 + 物料编码/零件号）
             elif source_type == 'purchase_direct':
-                purchase_avail = 0
-                if part.mold_code and part.part_no:
-                    pod_row = (await db.execute(
-                        select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0))
-                        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
-                        .join(Part, (Part.id == PurchaseOrderDetail.part_id) & (Part.is_deleted == 0))
-                        .where(
-                            PurchaseOrder.project_id == (project.id if project else None),
-                            PurchaseOrder.status.in_([1, 2, 3]),
-                            PurchaseOrder.is_deleted == 0,
-                            func.upper(func.trim(Part.part_no)) == func.upper(func.trim(part.part_no)),
-                        )
-                    )).scalar() or 0
-                    purchase_avail = float(pod_row)
+                purchase_avail = await MaterialSupplyService._sum_purchase_qty_by_mold_part(
+                    db, part.mold_code, part.part_no,
+                )
                 if purchase_avail < qty:
                     raise ValueError(
                         f'零件 {part.part_no} 采购数量不足：'
@@ -483,25 +595,9 @@ class MaterialSupplyService:
                 if not part_obj or not part_obj.part_no:
                     continue
 
-                # 查找匹配的采购订单明细（取最近一条）
-                pod_row = (await db.execute(
-                    select(
-                        PurchaseOrderDetail,
-                        PurchaseOrder.partner_id,
-                        PurchaseOrder.partner_name,
-                        PurchaseOrder.order_no,
-                    )
-                    .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
-                    .join(Part, (Part.id == PurchaseOrderDetail.part_id) & (Part.is_deleted == 0))
-                    .where(
-                        PurchaseOrder.project_id == (project.id if project else None),
-                        PurchaseOrder.status.in_([1, 2, 3]),
-                        PurchaseOrder.is_deleted == 0,
-                        func.upper(func.trim(Part.part_no)) == func.upper(func.trim(part_obj.part_no)),
-                    )
-                    .order_by(PurchaseOrderDetail.id.desc())
-                    .limit(1)
-                )).first()
+                pod_row = await MaterialSupplyService._find_latest_purchase_order_detail_row(
+                    db, part_obj.mold_code, part_obj.part_no,
+                )
 
                 if not pod_row:
                     raise ValueError(
@@ -516,6 +612,7 @@ class MaterialSupplyService:
                     purchase_order_id=pod.order_id,
                     purchase_order_no=pod_row.order_no,
                     purchase_order_detail_id=pod.id,
+                    external_order_no=order.order_no,
                     material_supplier_id=pod_row.partner_id,
                     material_supplier_name=pod_row.partner_name,
                     outsource_processor_id=order.supplier_id,
@@ -526,7 +623,7 @@ class MaterialSupplyService:
                     external_receiver_name=supplier.contact_name or supplier.name,
                     external_receiver_address=ship_to_address or '',
                     material_id=pod.material_id,
-                    material_no=pod.material_no,
+                    material_no=pod.material_no or part_obj.part_no,
                     material_name=pod.material_name,
                     specification=pod.specification,
                     unit=pod.unit,

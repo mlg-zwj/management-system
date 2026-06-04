@@ -134,6 +134,37 @@ class OrderFulfillmentService:
         )).scalar() or 0
 
     @staticmethod
+    async def calc_material_supply_ship_status(db: AsyncSession, order_id: int) -> str:
+        """
+        工单级委外方原料供料发货状态（加工商视角）：
+        not_required / not_shipped / partial / shipped
+        """
+        parts = (await db.execute(
+            select(EntrustOrderPart).where(
+                EntrustOrderPart.order_id == order_id,
+                EntrustOrderPart.material_required == 1,
+            )
+        )).scalars().all()
+        if not parts:
+            return 'not_required'
+
+        any_shipped = False
+        all_shipped = True
+        for part in parts:
+            shipped = int(await OrderFulfillmentService._material_shipped_qty(db, part.id) or 0)
+            order_qty = int(part.order_qty or 0)
+            if shipped > 0:
+                any_shipped = True
+            if shipped < order_qty:
+                all_shipped = False
+
+        if not any_shipped:
+            return 'not_shipped'
+        if all_shipped:
+            return 'shipped'
+        return 'partial'
+
+    @staticmethod
     async def _material_received_qty(db: AsyncSession, order_part_id: int) -> int:
         return (await db.execute(
             select(func.coalesce(func.sum(EntrustMaterialShipmentLine.received_qty), 0)).where(
