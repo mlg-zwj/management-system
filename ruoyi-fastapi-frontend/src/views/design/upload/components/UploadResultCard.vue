@@ -19,20 +19,20 @@
           <el-option v-for="item in designOrderTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if='localCard.designOrderType === "process_abnormal"' label="异常类型">
-        <el-radio-group v-model="localCard.designOrderSubType" class="abnormal-subtype-group">
-          <el-radio-button v-for="item in designOrderSubTypeOptions" :key="item.value" :label="item.value">
-            {{ item.label }}
-          </el-radio-button>
-        </el-radio-group>
-      </el-form-item>
       <el-form-item label="加急状态">
         <el-select v-model="localCard.urgencyLevel">
           <el-option v-for="item in urgencyLevelOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
       <el-form-item label="默认交期">
-        <el-input :model-value="localCard.expectedDate || '-'" readonly />
+        <el-date-picker
+          v-model="localCard.expectedDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          format="YYYY-MM-DD"
+          placeholder="请选择交期"
+          style="width: 100%"
+        />
       </el-form-item>
       <el-form-item label="总数量">
         <el-input :model-value="String(localCard.totalQuantity ?? 0)" readonly />
@@ -77,10 +77,14 @@ defineEmits(["confirm-import", "cancel"]);
 
 function normalizeLocalCard(card) {
   const value = { ...card };
-  if (value.designOrderType === "process_abnormal" && !value.designOrderSubType) {
-    value.designOrderSubType = "design";
+  const legacyRepairTypes = ["customer_change", "process_abnormal", "process_improve", "repair", "other"];
+  if (legacyRepairTypes.includes(value.designOrderType)) {
+    value.designOrderType = "repair_other";
   }
-  if (value.designOrderType !== "process_abnormal") {
+  if (!["new_model", "repair_other"].includes(value.designOrderType)) {
+    value.designOrderType = "new_model";
+  }
+  if (value.designOrderType !== "repair_other") {
     value.designOrderSubType = "";
   }
   return value;
@@ -99,29 +103,16 @@ watch(
 watch(
   () => localCard.value.designOrderType,
   (value) => {
-    if (value === "process_abnormal" && !localCard.value.designOrderSubType) {
-      localCard.value.designOrderSubType = "design";
+    if (!["new_model", "repair_other"].includes(value)) {
+      localCard.value.designOrderType = "repair_other";
     }
-    if (value !== "process_abnormal") {
-      localCard.value.designOrderSubType = "";
-    }
+    localCard.value.designOrderSubType = "";
   },
 );
 
 const designOrderTypeOptions = [
   { label: "新模", value: "new_model" },
-  { label: "客户设变", value: "customer_change" },
-  { label: "过程异常", value: "process_abnormal" },
-  { label: "制程改善", value: "process_improve" },
-];
-
-const designOrderSubTypeOptions = [
-  { label: "设计异常", value: "design" },
-  { label: "加工异常", value: "machining" },
-  { label: "外协异常", value: "outsource" },
-  { label: "组立异常", value: "assembly" },
-  { label: "试模异常", value: "trial" },
-  { label: "其他异常", value: "other" },
+  { label: "修模及其他", value: "repair_other" },
 ];
 
 const urgencyLevelOptions = [
@@ -198,13 +189,4 @@ const cardStatusText = computed(() => {
   font-weight: 600;
 }
 
-.abnormal-subtype-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.abnormal-subtype-group :deep(.el-radio-button__inner) {
-  border-radius: 4px;
-}
 </style>

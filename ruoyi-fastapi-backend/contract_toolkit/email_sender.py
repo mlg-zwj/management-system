@@ -53,9 +53,11 @@ from __future__ import annotations
 import logging
 import smtplib
 import uuid
+from email.header import Header
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formataddr, make_msgid
 from pathlib import Path
 from typing import Optional
 
@@ -89,9 +91,17 @@ class EmailSender:
         self.port = port
         self.user = user
         self.password = password
-        self.from_addr = from_addr or user
-        self.sender_name = sender_name
+        self.from_addr = (from_addr or user or "").strip()
+        self.sender_name = (sender_name or "").strip()
         self.debug = debug
+
+    def _build_from_header(self) -> str:
+        """Build RFC5322-compliant From header (required by QQ/163 SMTP)."""
+        if not self.from_addr:
+            raise ValueError("发件邮箱地址不能为空")
+        if self.sender_name:
+            return formataddr((str(Header(self.sender_name, "utf-8")), self.from_addr))
+        return self.from_addr
 
     # ──────────────────────────────────────────────────────────────────
     # 核心发送方法
@@ -129,10 +139,10 @@ class EmailSender:
 
         # ── 构建邮件 ──────────────────────────────────────────────────
         msg = MIMEMultipart("mixed")
-        from_header = f"{self.sender_name} <{self.from_addr}>" if self.sender_name else self.from_addr
-        msg["From"] = from_header
+        msg["From"] = self._build_from_header()
         msg["To"] = ", ".join(recipients)
-        msg["Subject"] = subject
+        msg["Subject"] = str(Header(subject, "utf-8"))
+        msg["Message-ID"] = make_msgid(domain=self.from_addr.split("@")[-1])
         msg.attach(MIMEText(html, "html", "utf-8"))
 
         # 文件路径附件

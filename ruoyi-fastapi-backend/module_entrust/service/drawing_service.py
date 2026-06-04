@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 PART_DRAWINGS_DIR = str(Path(__file__).resolve().parent.parent.parent.parent / 'uploads' / 'part_drawings')
 # 数据库中存储的相对路径前缀
 PART_DRAWINGS_REL = 'uploads/part_drawings'
+# 3D 图纸保存根目录
+DRAWINGS_3D_DIR = str(Path(__file__).resolve().parent.parent.parent.parent / 'uploads' / '3D')
+DRAWINGS_3D_REL = 'uploads/3D'
 
 
 def latest_drawing_order():
@@ -40,11 +43,13 @@ def latest_drawing_order():
 try:
     from module_entrust.utils.chaitu_engine import find_latest_dwg_path, DWGConverter, Config
     from module_entrust.utils.dxf_split import split_dxf_file_with_output, EZDXF_AVAILABLE
+    import ezdxf
     CAD_AVAILABLE = EZDXF_AVAILABLE
     logger.info('[图纸模块] 拆图引擎加载成功')
 except Exception as e:
     CAD_AVAILABLE = False
     EZDXF_AVAILABLE = False
+    ezdxf = None
     find_latest_dwg_path = None
     DWGConverter = None
     Config = None
@@ -58,7 +63,7 @@ def _get_cad_config():
         from config.env import LogConfig
         return LogConfig.cad_search_root, LogConfig.oda_file_converter_path
     except Exception:
-        return 'D:\\', r'D:\ODA\ODAFileConverter 26.7.0\ODAFileConverter.exe'
+        return 'D:\\', r'D:\ODAFileConverter_title 21.5.0\ODAFileConverter.exe'
 
 
 # ==================== 参数规范化 ====================
@@ -83,6 +88,73 @@ def normalize_part_code(mold_code: str, raw: str) -> str:
             result = re.sub(r'^M\d{6}[.\-]?P\d+[.\-]', '', p, flags=re.IGNORECASE)
         cleaned.append(result)
     return ','.join(cleaned)
+
+
+def find_and_copy_3d_prt(mold_code: str) -> Optional[str]:
+    """
+    根据 mold_code 在 D 盘原始图纸目录中查找 3D PRT 文件，
+    找到则复制到 uploads/3D/ 目录，返回相对路径；未找到返回 None。
+
+    路径规则：.../4.模具图/3D/ 下找文件名包含模具号的 .prt 文件，取最新日期的。
+    """
+    cad_root, _ = _get_cad_config()
+
+    try:
+        from module_entrust.utils.chaitu_engine import (
+            extract_model_base, pick_year_dir, pick_month_dir, pick_model_dir,
+        )
+        model_base = extract_model_base(mold_code)
+        z_root_path = Path(cad_root)
+        year_dir = pick_year_dir(z_root_path, model_base)
+        month_dir = pick_month_dir(year_dir, model_base)
+        model_dir = pick_model_dir(month_dir, model_base)
+    except Exception as e:
+        logger.warning(f'[3D图纸] 定位模具目录失败 {mold_code}: {e}')
+        return None
+
+    # 定位 3D 子目录：.../4.模具图/3D/
+    dir_3d = model_dir / '4.模具图' / '3D'
+    if not dir_3d.exists():
+        # 兜底：找包含"模具图"的目录，再找其下的 3D
+        mold_candidates = [p for p in model_dir.rglob('*模具图') if p.is_dir()]
+        if mold_candidates:
+            mold_candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            dir_3d = mold_candidates[0] / '3D'
+        if not dir_3d.exists():
+            logger.info(f'[3D图纸] 3D目录不存在: {dir_3d}')
+            return None
+
+    # 规范化模具号：M250247.P6 → M250247-P6
+    normalized_mc = re.sub(r'(M\d{6})[.]([Pp]\d+)', r'\1-\2', mold_code)
+
+    # 查找文件名包含模具号的 .prt 文件
+    prt_files = [p for p in dir_3d.glob(f'*{normalized_mc}*.prt') if p.is_file()]
+    if not prt_files:
+        logger.info(f'[3D图纸] 未找到匹配 {normalized_mc} 的 .prt 文件 (目录: {dir_3d})')
+        return None
+
+    # 多个匹配取最新日期（与2D逻辑一致）
+    def _score(p):
+        from module_entrust.utils.chaitu_engine import extract_date_from_name
+        d = extract_date_from_name(p.name)
+        mtime = p.stat().st_mtime
+        return (d is not None, d or (0, 0, 0), mtime)
+
+    prt_files.sort(key=_score, reverse=True)
+    chosen = prt_files[0]
+
+    # 复制到 uploads/3D/
+    os.makedirs(DRAWINGS_3D_DIR, exist_ok=True)
+    dest_name = f'{normalized_mc}.prt'
+    dest_path = os.path.join(DRAWINGS_3D_DIR, dest_name)
+
+    if not os.path.exists(dest_path):
+        shutil.copyfile(str(chosen), dest_path)
+        logger.info(f'[3D图纸] 复制: {chosen} → {dest_path}')
+    else:
+        logger.info(f'[3D图纸] 已存在: {dest_path}')
+
+    return f'{DRAWINGS_3D_REL}/{dest_name}'
 
 
 # ==================== 核心业务 ====================
@@ -123,6 +195,20 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
     row = (await db.execute(stmt)).scalar_one_or_none()
 
     if row:
+        # 如果该模具的图纸记录还没有关联 3D 文件，尝试查找
+        if not row.file_3d:
+            file_3d_rel = find_and_copy_3d_prt(mold_code)
+            if file_3d_rel:
+                # 更新该模具所有可用图纸记录
+                all_mold = (await db.execute(
+                    select(EntrustDrawing).where(
+                        EntrustDrawing.mold_code == mold_code,
+                        EntrustDrawing.status == 'available',
+                    )
+                )).scalars().all()
+                for d in all_mold:
+                    d.file_3d = file_3d_rel
+                await db.flush()
         return {
             'part_code': part_code,
             'found': True,
@@ -130,6 +216,7 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
             'download_url': f'/entrust/drawing/download/{row.id}',
             'file_path': row.file_path,
             'drawing_id': row.id,
+            'file_3d': row.file_3d,
         }
 
     # Step2: 检查该模具是否已做过全量拆图（避免重复拆）
@@ -177,6 +264,7 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
                 'download_url': f'/entrust/drawing/download/{drawing.id}',
                 'file_path': drawing.file_path,
                 'drawing_id': drawing.id,
+                'file_3d': drawing.file_3d,
             }
         else:
             return {
@@ -242,9 +330,11 @@ async def _do_full_split(
         if os.path.exists(oda_path):
             try:
                 logger.info('[全量拆图] 批量 DXF → DWG 转换...')
-                subprocess.run(
-                    [oda_path, exported_dir, dwg_output_dir, 'ACAD2004', 'DWG', '0', '1'],
-                    check=True, capture_output=True, timeout=300,
+                from module_entrust.utils.chaitu_engine import _run_oda_converter_hidden
+                _run_oda_converter_hidden(
+                    oda_path,
+                    [exported_dir, dwg_output_dir, 'ACAD2004', 'DWG', '0', '1'],
+                    timeout=300,
                 )
                 logger.info('[全量拆图] DXF → DWG 转换完成')
             except Exception as e:
@@ -275,6 +365,11 @@ async def _do_full_split(
             # 跳过磁盘上已有的（避免覆盖）
             if not save_path.exists():
                 shutil.copyfile(src_file, save_path)
+
+            # 同时保留 DXF（供合并和预览使用，避免后续反向转换）
+            dxf_save_path = save_dir / f'{part_name}.dxf'
+            if not dxf_save_path.exists() and os.path.exists(dxf_full):
+                shutil.copyfile(dxf_full, dxf_save_path)
 
             file_size_kb = int(os.path.getsize(save_path) / 1024) if save_path.exists() else 0
 
@@ -317,6 +412,21 @@ async def _do_full_split(
 
         logger.info(f'[全量拆图] 完成: {mold_code}, 共 {len(dxf_files)} 个子图, '
                      f'目标 {part_code} → {"找到" if matched_drawing else "未找到"}')
+
+        # Step 5: 查找 3D PRT 文件，写入该模具的所有图纸记录
+        file_3d_rel = find_and_copy_3d_prt(mold_code)
+        if file_3d_rel:
+            # 更新该模具所有可用图纸记录的 file_3d 字段
+            all_mold_drawings = (await db.execute(
+                select(EntrustDrawing).where(
+                    EntrustDrawing.mold_code == mold_code,
+                    EntrustDrawing.status == 'available',
+                )
+            )).scalars().all()
+            for d in all_mold_drawings:
+                d.file_3d = file_3d_rel
+            await db.flush()
+            logger.info(f'[全量拆图] 3D图纸已关联: {mold_code} → {file_3d_rel}')
         return matched_drawing
 
     finally:
@@ -448,28 +558,38 @@ def _dxf_has_content(path: str) -> bool:
 def _normalize_dxf_for_web_preview(src_path: str) -> tuple[Optional[str], str]:
     """
     将 DXF 规范为浏览器 dxf-viewer 可读的 ASCII 格式。
-    二进制 DXF 通过 ezdxf 转为 .preview.dxf。
+    按 SHX 类型映射 TTF 并烘焙字宽补偿，减轻公差表等文字错位。
     """
+    from module_entrust.utils.dxf_preview_fonts import apply_preview_font_normalization, preview_cache_path
+
     if not _dxf_has_content(src_path):
         return None, 'DXF 文件为空或损坏'
 
-    web_path = os.path.splitext(src_path)[0] + '.preview.dxf'
+    web_path = preview_cache_path(src_path)
     try:
         with open(src_path, 'rb') as f:
             head = f.read(32)
         is_binary = head.startswith(b'AutoCAD Binary DXF')
         with open(src_path, 'r', encoding='utf-8', errors='ignore') as f:
             ascii_sample = f.read(4096)
-        needs_convert = is_binary or 'SECTION' not in ascii_sample
+        needs_format_convert = is_binary or 'SECTION' not in ascii_sample
 
-        if not needs_convert:
-            return src_path, ''
+        # 如果已经是 ASCII 格式且已有预览缓存，直接返回
+        if not needs_format_convert and os.path.isfile(web_path) and _dxf_has_content(web_path):
+            try:
+                if os.path.getmtime(web_path) >= os.path.getmtime(src_path):
+                    return web_path, ''
+            except OSError:
+                pass
 
         if not EZDXF_AVAILABLE:
+            if not needs_format_convert:
+                return src_path, ''
             return None, 'DXF 为二进制格式，服务端缺少 ezdxf，无法转为可预览格式'
 
         import ezdxf
         doc = ezdxf.readfile(src_path)
+        apply_preview_font_normalization(doc)
         doc.saveas(web_path)
         if not _dxf_has_content(web_path):
             return None, 'DXF 转为预览格式后仍无效'
@@ -505,7 +625,9 @@ def resolve_preview_dxf_path(drawing: EntrustDrawing) -> tuple[Optional[str], st
         return None, f'暂不支持预览该格式（{ext or "未知"}），请下载后本地查看'
 
     dxf_path = os.path.splitext(abs_path)[0] + '.dxf'
-    preview_path = os.path.splitext(abs_path)[0] + '.preview.dxf'
+    from module_entrust.utils.dxf_preview_fonts import preview_cache_path
+
+    preview_path = preview_cache_path(abs_path)
 
     def _use_cached() -> tuple[Optional[str], str]:
         if os.path.isfile(preview_path) and _dxf_has_content(preview_path):
@@ -809,3 +931,485 @@ async def preview_assembly(mold_code: str) -> dict:
     except Exception as e:
         logger.error(f'[预览] 异常: {e}', exc_info=True)
         return {'success': False, 'message': str(e)}
+
+
+# ==================== 合并图纸（询价发送后调用）====================
+
+def _prepare_dxf_paths(abs_paths: list, oda_path: str, work_dir: str) -> list[str]:
+    """
+    准备合并用的 DXF 文件路径列表。
+    - 已经是 DXF 的直接用
+    - DWG 文件通过 ODA 批量转换为 DXF 到 work_dir 临时目录
+    """
+    dxf_paths = []
+    dwg_paths = []
+
+    for p in abs_paths:
+        if not p or not os.path.exists(p):
+            continue
+        if p.lower().endswith('.dxf'):
+            dxf_paths.append(p)
+        elif p.lower().endswith('.dwg'):
+            # 同目录下有同名 DXF 则直接用
+            dxf = p[:-4] + '.dxf'
+            if os.path.exists(dxf):
+                dxf_paths.append(dxf)
+            else:
+                dwg_paths.append(p)
+
+    if dwg_paths and os.path.exists(oda_path):
+        input_dir = os.path.join(work_dir, 'dwg_in')
+        output_dir = os.path.join(work_dir, 'dxf_out')
+        os.makedirs(input_dir, exist_ok=True)
+        os.makedirs(output_dir, exist_ok=True)
+
+        for dwg in dwg_paths:
+            shutil.copyfile(dwg, os.path.join(input_dir, os.path.basename(dwg)))
+
+        try:
+            from module_entrust.utils.chaitu_engine import _run_oda_converter_hidden
+            _run_oda_converter_hidden(
+                oda_path,
+                [input_dir, output_dir, 'ACAD2004', 'DXF', '0', '1'],
+                timeout=300,
+            )
+        except Exception as e:
+            logger.warning(f'[合并图纸] ODA 批量 DWG→DXF 失败: {e}')
+
+        for dwg in dwg_paths:
+            name = os.path.splitext(os.path.basename(dwg))[0] + '.dxf'
+            dxf_out = os.path.join(output_dir, name)
+            if os.path.exists(dxf_out):
+                dxf_paths.append(dxf_out)
+            else:
+                logger.warning(f'[合并图纸] DWG→DXF 转换缺失: {os.path.basename(dwg)}')
+
+    logger.info(f'[合并图纸] DXF 文件准备完成: {len(dxf_paths)} 个（含 ODA 转换 {len(dwg_paths)} 个 DWG）')
+    return dxf_paths
+
+
+def _copy_styles_and_blocks(src_doc, dst_doc, src_idx: int = 0) -> dict:
+    """
+    复制源文档的图层、文字样式、块定义（含块内实体）到目标文档。
+    匿名块（*D、*U 等）加 src_idx 前缀避免不同子图之间的重名冲突。
+    返回 rename_map: {原始块名 → 目标块名}。
+    """
+    for layer in src_doc.layers:
+        name = layer.dxf.name
+        if name not in dst_doc.layers:
+            try:
+                dst_doc.layers.new(name, dxfattribs={
+                    'color': layer.dxf.color,
+                    'linetype': layer.dxf.linetype,
+                })
+            except Exception:
+                pass
+    for style in src_doc.styles:
+        name = style.dxf.name
+        if name not in dst_doc.styles:
+            try:
+                dst_doc.styles.new(name, dxfattribs={
+                    'font': getattr(style.dxf, 'font', ''),
+                })
+            except Exception:
+                pass
+
+    rename_map: dict[str, str] = {}
+    prefix = f'_S{src_idx}_'
+
+    for block in src_doc.blocks:
+        bname = block.dxf.name
+        if bname in ('*Model_Space', '*Paper_Space', '*Paper_Space0'):
+            continue
+
+        # 命名块：来自同一原图，内容相同，不重命名
+        if not bname.startswith('*'):
+            rename_map[bname] = bname
+            if bname not in dst_doc.blocks:
+                try:
+                    new_block = dst_doc.blocks.new(name=bname)
+                    for be in block:
+                        try:
+                            new_block.add_entity(be.copy())
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            continue
+
+        # 匿名块（*D、*U 等）：加前缀避免冲突，去掉 * 字符（ezdxf 不允许块名含 *）
+        target = f'{prefix}{bname.replace("*", "_")}'
+        rename_map[bname] = target
+
+        if target not in dst_doc.blocks:
+            try:
+                new_block = dst_doc.blocks.new(name=target)
+                for be in block:
+                    try:
+                        new_be = be.copy()
+                        # 块内实体可能引用其他匿名块，更新引用
+                        if new_be.dxftype() == 'INSERT':
+                            ref = new_be.dxf.name
+                            if ref in rename_map:
+                                new_be.dxf.name = rename_map[ref]
+                        new_block.add_entity(new_be)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+    return rename_map
+
+
+def _get_entity_bbox(entity):
+    """计算单个 DXF 实体的 bounding box → (min_x, min_y, max_x, max_y) 或 None。"""
+    try:
+        etype = entity.dxftype()
+        if etype == 'LINE':
+            s, e = entity.dxf.start, entity.dxf.end
+            return (min(s.x, e.x), min(s.y, e.y), max(s.x, e.x), max(s.y, e.y))
+        elif etype == 'CIRCLE':
+            c = entity.dxf.center
+            r = entity.dxf.radius
+            return (c.x - r, c.y - r, c.x + r, c.y + r)
+        elif etype == 'ARC':
+            from math import cos, sin, radians as _rad
+            c = entity.dxf.center
+            r = entity.dxf.radius
+            sa = _rad(entity.dxf.start_angle)
+            ea = _rad(entity.dxf.end_angle)
+            import numpy as np
+            pts = [(c.x + r * cos(a), c.y + r * sin(a)) for a in np.linspace(sa, ea, 36)]
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            return (min(xs), min(ys), max(xs), max(ys))
+        elif etype == 'LWPOLYLINE':
+            with entity.get_points('xy') as pts:
+                xs = [p[0] for p in pts]
+                ys = [p[1] for p in pts]
+            return (min(xs), min(ys), max(xs), max(ys))
+        elif etype in ('TEXT', 'MTEXT'):
+            p = entity.dxf.insert
+            return (p.x, p.y, p.x, p.y)
+        elif etype == 'INSERT':
+            p = entity.dxf.insert
+            # 尝试计算块定义内所有实体的真实边界
+            try:
+                block = entity.doc.blocks.get(entity.dxf.name)
+                if block is not None:
+                    sx = getattr(entity.dxf, 'xscale', 1.0) or 1.0
+                    sy = getattr(entity.dxf, 'yscale', 1.0) or 1.0
+                    child_bboxes = []
+                    for be in block:
+                        bb = _get_entity_bbox(be)
+                        if bb:
+                            child_bboxes.append(bb)
+                    if child_bboxes:
+                        bx0 = min(b[0] for b in child_bboxes) * sx + p.x
+                        by0 = min(b[1] for b in child_bboxes) * sy + p.y
+                        bx1 = max(b[2] for b in child_bboxes) * sx + p.x
+                        by1 = max(b[3] for b in child_bboxes) * sy + p.y
+                        return (min(bx0, bx1), min(by0, by1), max(bx0, bx1), max(by0, by1))
+            except Exception:
+                pass
+            return (p.x, p.y, p.x, p.y)
+        elif etype == 'ELLIPSE':
+            c = entity.dxf.center
+            return (c.x, c.y, c.x, c.y)
+    except Exception:
+        pass
+    return None
+
+
+def _merge_one_group(dxf_paths: list, output_path: str) -> Optional[str]:
+    """
+    将同一模具的多个子图 DXF 合并为一个 DXF（网格排列 4 列 × N 行，间距 20mm）。
+    使用 entity.copy() + translate()，简单可靠。
+    返回输出路径，失败返回 None。
+    """
+    if not EZDXF_AVAILABLE:
+        logger.error('[合并图纸] ezdxf 不可用')
+        return None
+
+    valid = []
+    for p in dxf_paths:
+        if not p or not os.path.exists(p) or not p.lower().endswith('.dxf'):
+            continue
+        try:
+            doc = ezdxf.readfile(p)
+            msp = doc.modelspace()
+            entities = list(msp)
+            if not entities:
+                continue
+            bboxes = [_get_entity_bbox(e) for e in entities]
+            bboxes = [b for b in bboxes if b is not None]
+            if not bboxes:
+                continue
+            min_x = min(b[0] for b in bboxes)
+            min_y = min(b[1] for b in bboxes)
+            max_x = max(b[2] for b in bboxes)
+            max_y = max(b[3] for b in bboxes)
+            w, h = max_x - min_x, max_y - min_y
+            if w < 1 or h < 1:
+                continue
+            valid.append((p, doc, entities, min_x, min_y, w, h))
+        except Exception as e:
+            logger.warning(f'[合并图纸] 读取 {p} 失败: {e}')
+            continue
+
+    if not valid:
+        logger.info('[合并图纸] 没有有效的子图')
+        return None
+
+    logger.info(f'[合并图纸] 准备合并 {len(valid)} 个子图')
+
+    merged_doc = ezdxf.new(dxfversion='AC1015')
+    merged_msp = merged_doc.modelspace()
+
+    # 先复制所有源文档的图层、样式、块定义（含块内实体）
+    # 收集每个子图的匿名块重命名映射
+    all_rename_maps: list[dict] = []
+    for src_idx, (_, doc, _, _, _, _, _) in enumerate(valid):
+        rename_map = _copy_styles_and_blocks(doc, merged_doc, src_idx)
+        all_rename_maps.append(rename_map)
+
+    # ---- 流式布局：每个子图占自身尺寸 + 独立边距，按行排列放不下就换行 ----
+    max_dim = max(max(w, h) for _, _, _, _, _, w, h in valid)
+    # 每个子图周围的最小间距：自身最大尺寸的 20%，至少 100mm
+    def _margin(ww, hh):
+        return max(max(ww, hh) * 0.2, 100.0)
+
+    # 每行最多放 COLS 个子图，均匀分布
+    COLS = min(len(valid), 4)
+    if COLS < 1:
+        COLS = 1
+
+    # 按行分组
+    rows: list[list[tuple]] = []
+    current_row: list[tuple] = []
+    for i, (p, doc, entities, min_x, min_y, w, h) in enumerate(valid):
+        m = _margin(w, h)
+        if len(current_row) >= COLS:
+            rows.append(current_row)
+            current_row = []
+        current_row.append((i, p, doc, entities, min_x, min_y, w, h, m))
+    if current_row:
+        rows.append(current_row)
+
+    # 逐行逐个放置
+    current_y = 0.0
+    for row_items in rows:
+        row_max_h = max(h for _, _, _, _, _, _, w, h, m in row_items)
+        current_x = 0.0
+        for src_idx, p, doc, entities, min_x, min_y, w, h, m in row_items:
+            offset_x = current_x - min_x
+            offset_y = current_y - min_y
+            rename_map = all_rename_maps[src_idx]
+
+            for e in entities:
+                try:
+                    new_e = e.copy()
+                    etype = new_e.dxftype()
+                    # 更新 INSERT 实体的匿名块引用
+                    if etype == 'INSERT':
+                        ref = new_e.dxf.name
+                        if ref in rename_map:
+                            new_e.dxf.name = rename_map[ref]
+                    # 更新 DIMENSION 实体的匿名块引用
+                    elif etype == 'DIMENSION':
+                        # DIMENSION 通过 geometry 属性引用 *D 块
+                        pass  # ezdxf 会在渲染时自动处理
+                    if hasattr(new_e, 'translate'):
+                        new_e.translate(offset_x, offset_y, 0)
+                    merged_msp.add_entity(new_e)
+                except Exception:
+                    pass
+
+            current_x += w + m
+        current_y += row_max_h + max(m for _, _, _, _, _, _, w, h, m in row_items)
+
+    # 保存
+    os.makedirs(os.path.dirname(output_path) or '.', exist_ok=True)
+    merged_doc.saveas(output_path)
+    size_kb = int(os.path.getsize(output_path) / 1024)
+    logger.info(f'[合并图纸] 合并完成: {output_path}（{len(valid)} 个子图，{size_kb}KB）')
+    return output_path
+
+
+async def _background_dxf_to_dwg(oda_path: str, dxf_path: str):
+    """后台异步将合并的 DXF 转为 DWG（同一目录下）。"""
+    if not os.path.exists(oda_path) or not os.path.exists(dxf_path):
+        return
+
+    import asyncio
+    dwg_path = os.path.splitext(dxf_path)[0] + '.dwg'
+
+    def _do_convert():
+        try:
+            tmp_dir = tempfile.mkdtemp(prefix='merged_dwg_')
+            try:
+                from module_entrust.utils.chaitu_engine import _run_oda_converter_hidden
+                input_dir = os.path.dirname(dxf_path)
+                input_name = os.path.basename(dxf_path)
+                _run_oda_converter_hidden(
+                    oda_path,
+                    [input_dir, tmp_dir, 'ACAD2004', 'DWG', '0', '1', input_name],
+                    timeout=300,
+                )
+                tmp_dwg = os.path.join(tmp_dir, os.path.splitext(input_name)[0] + '.dwg')
+                if os.path.exists(tmp_dwg):
+                    shutil.move(tmp_dwg, dwg_path)
+                    logger.info(f'[合并图纸] DXF → DWG 转换成功: {dwg_path}')
+                else:
+                    logger.warning('[合并图纸] DXF → DWG 转换后文件不存在')
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        except Exception as e:
+            logger.warning(f'[合并图纸] DXF → DWG 转换失败: {e}')
+
+    await asyncio.to_thread(_do_convert)
+
+
+async def merge_scope_drawings(db: AsyncSession, scope_json: list, inquiry_id: int = 0) -> list[dict]:
+    """
+    发送询价后调用：按 mold_code 分组，将本次询价关联的零件子图合并为一张图纸。
+    复用逻辑：同一 mold_code + 相同零件集合（part_no）→ 直接复用已有合并图纸，不重复合并。
+    零件集合不同时才重新合并。零件指纹存储在 remark 字段（格式 "parts:P1,P2,P3"）。
+    合并结果存为 EntrustDrawing 记录（part_code='merged', source_type='merged'）。
+    返回 [{mold_code, drawing_id, file_path}]。
+    """
+    if not scope_json or not isinstance(scope_json, list):
+        return []
+
+    # 收集所有有 drawing_id 的条目
+    items_with_drawing = [item for item in scope_json if item.get('drawing_id')]
+    if len(items_with_drawing) < 2:
+        logger.info('[合并图纸] 关联图纸不足 2 个，跳过合并')
+        return []
+
+    # 按 mold_code 分组，同时收集 part_no 列表
+    # groups: {mold_code: {'drawing_ids': [...], 'part_nos': [...]}}
+    groups: dict[str, dict] = {}
+    for item in items_with_drawing:
+        mc = normalize_mold_code(item.get('mold_code', ''))
+        did = item['drawing_id']
+        pn = (item.get('part_no') or item.get('part_code') or '').strip().upper()
+        if mc not in groups:
+            groups[mc] = {'drawing_ids': [], 'part_nos': set()}
+        groups[mc]['drawing_ids'].append(did)
+        if pn:
+            groups[mc]['part_nos'].add(pn)
+
+    results = []
+    _, oda_path = _get_cad_config()
+
+    for mold_code, group_info in groups.items():
+        drawing_ids = group_info['drawing_ids']
+        current_parts = group_info['part_nos']
+
+        if len(drawing_ids) < 2:
+            continue
+
+        # 当前零件集合的指纹（排序后逗号连接）
+        current_fingerprint = ','.join(sorted(current_parts))
+
+        # ---- 复用检查：同一 mold_code + 相同零件集合 → 直接复用 ----
+        exist_stmt = select(EntrustDrawing).where(
+            EntrustDrawing.mold_code == mold_code,
+            EntrustDrawing.part_code == 'merged',
+            EntrustDrawing.status == 'available',
+        ).order_by(EntrustDrawing.id.desc())
+        existing_rows = (await db.execute(exist_stmt)).scalars().all()
+
+        reused = None
+        for ex in existing_rows:
+            # 从 remark 解析零件指纹：格式 "parts:P1,P2,P3"
+            remark = getattr(ex, 'remark', '') or ''
+            if not remark.startswith('parts:'):
+                continue
+            stored_fingerprint = remark[6:]  # 去掉 "parts:" 前缀
+            if stored_fingerprint == current_fingerprint:
+                reused = ex
+                break
+
+        if reused:
+            logger.info(f'[合并图纸] {mold_code} 零件集合匹配，复用已有合并图纸 (id={reused.id})')
+            results.append({
+                'mold_code': mold_code,
+                'drawing_id': reused.id,
+                'file_path': reused.file_path,
+            })
+            continue
+
+        # ---- 零件集合不匹配或首次合并 ----
+        # 查询图纸记录
+        stmt = select(EntrustDrawing).where(
+            EntrustDrawing.id.in_(drawing_ids),
+            EntrustDrawing.status == 'available',
+        )
+        drawings = (await db.execute(stmt)).scalars().all()
+
+        # 收集绝对路径（DWG 或 DXF）
+        abs_paths = []
+        for d in drawings:
+            p = _drawing_abs_path(d)
+            if p and os.path.exists(p):
+                abs_paths.append(p)
+
+        if len(abs_paths) < 2:
+            logger.info(f'[合并图纸] {mold_code} 仅 {len(abs_paths)} 个文件存在，跳过')
+            continue
+
+        # 临时目录：用于 DWG→DXF 转换
+        work_dir = tempfile.mkdtemp(prefix='merge_prep_')
+        try:
+            # 准备 DXF 文件（DWG 通过 ODA 转换）
+            dxf_paths = _prepare_dxf_paths(abs_paths, oda_path, work_dir)
+
+            if len(dxf_paths) < 2:
+                logger.info(f'[合并图纸] {mold_code} 仅 {len(dxf_paths)} 个 DXF 可用，跳过')
+                continue
+
+            # 输出路径
+            merged_dir = os.path.join(PART_DRAWINGS_DIR, mold_code, 'merged')
+            os.makedirs(merged_dir, exist_ok=True)
+            merged_dxf = os.path.join(merged_dir, f'{mold_code}_merged.dxf')
+
+            # 在线程池中执行 CPU 密集的合并操作
+            import asyncio
+            result_path = await asyncio.to_thread(_merge_one_group, dxf_paths, merged_dxf)
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+        if not result_path:
+            continue
+
+        # 新建合并图纸记录，remark 存零件指纹用于后续比对
+        file_size_kb = int(os.path.getsize(result_path) / 1024)
+        merged_drawing = EntrustDrawing(
+            mold_code=mold_code,
+            part_code='merged',
+            file_name=f'{mold_code}_merged.dxf',
+            file_path=f'{PART_DRAWINGS_REL}/{mold_code}/merged/{mold_code}_merged.dxf',
+            file_size_kb=file_size_kb,
+            version=1,
+            is_latest=True,
+            source_type='merged',
+            split_at=datetime.now(),
+            status='available',
+            remark=f'parts:{current_fingerprint}',
+        )
+        db.add(merged_drawing)
+        await db.flush()
+        results.append({
+            'mold_code': mold_code,
+            'drawing_id': merged_drawing.id,
+            'file_path': merged_drawing.file_path,
+        })
+
+        # 后台 DXF → DWG 转换
+        if os.path.exists(oda_path):
+            await _background_dxf_to_dwg(oda_path, merged_dxf)
+
+    await db.commit()
+    logger.info(f'[合并图纸] 全部完成: {len(results)} 组合并 (inquiry_id={inquiry_id})')
+    return results

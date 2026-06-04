@@ -19,6 +19,7 @@ class MaterialInboundModel(BaseModel):
     partner_id: int | None = Field(default=None, description='Supplier ID')
     partner_name: str | None = Field(default=None, description='Supplier name')
     inbound_type: int | None = Field(default=None, description='Inbound type')
+    processor_inbound_target: str | None = Field(default=None, description='Processor inbound target')
     total_quantity: float | None = Field(default=None, description='Total quantity')
     total_amount: float | None = Field(default=None, description='Total amount')
     status: int | None = Field(default=None, description='Status')

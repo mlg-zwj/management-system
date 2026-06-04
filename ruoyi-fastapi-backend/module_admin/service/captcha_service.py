@@ -1,9 +1,12 @@
 import base64
 import io
+import os
 import random
 
-import anyio
 from PIL import Image, ImageDraw, ImageFont
+
+# 后端项目根目录
+_BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 class CaptchaService:
@@ -20,7 +23,7 @@ class CaptchaService:
         draw = ImageDraw.Draw(image)
 
         # 设置字体
-        font_path = (await anyio.Path.cwd()) / 'assets' / 'font' / 'Arial.ttf'
+        font_path = os.path.join(_BACKEND_ROOT, 'assets', 'font', 'Arial.ttf')
         font = ImageFont.truetype(font_path, size=30)
 
         # 生成两个0-9之间的随机整数

@@ -16,6 +16,7 @@ from common.vo import DataResponseModel, PageResponseModel, ResponseBaseModel
 from module_entrust.entity.vo.entrust_vo import SupplierCreate, SupplierUpdate, SupplierQuery
 from module_entrust.entity.do.entrust_do import EntrustCategoryProcessMapping
 from module_entrust.service.supplier_service import SupplierService
+from module_entrust.service.contract_service import ContractService
 from utils.response_util import ResponseUtil
 
 supplier_controller = APIRouterPro(
@@ -103,8 +104,35 @@ async def create_supplier(
     if 'admin' not in (current_user.roles or []):
         data.link_username = None
         data.link_password = None
-    result = await SupplierService.create_supplier(query_db, data, current_user.user.user_id if current_user.user else 0)
-    return ResponseUtil.success(data=result.model_dump(), msg='创建成功')
+
+    if data.send_contract and not (data.contact_email or '').strip():
+        return ResponseUtil.failure(msg='勾选发送合同时必须填写联系邮箱')
+
+    send_contract = data.send_contract
+    user_id = current_user.user.user_id if current_user.user else 0
+    result = await SupplierService.create_supplier(query_db, data, user_id)
+
+    response_data = result.model_dump()
+    if not send_contract:
+        return ResponseUtil.success(data=response_data, msg='创建成功')
+
+    contract_result = await ContractService.send_onboarding_contract(
+        db=query_db,
+        supplier_id=result.id,
+        created_by=user_id,
+    )
+    response_data['contract_send'] = contract_result
+
+    if contract_result['success']:
+        msg = '创建成功，框架合同已发送至 ' + (data.contact_email or '')
+        if contract_result.get('missing_fields'):
+            msg += f"（合同中有 {len(contract_result['missing_fields'])} 项待确认字段）"
+        return ResponseUtil.success(data=response_data, msg=msg)
+
+    return ResponseUtil.success(
+        data=response_data,
+        msg=f"加工方已创建，但合同发送失败：{contract_result['message']}",
+    )
 
 
 @supplier_controller.put(

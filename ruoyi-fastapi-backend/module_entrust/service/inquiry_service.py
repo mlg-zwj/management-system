@@ -171,10 +171,34 @@ class InquiryService:
                 if p:
                     ws_list.append(p)
 
+        # 在 commit 前缓存 scope_json，避免 commit 后 inquiry 对象属性过期触发 greenlet 错误
+        cached_scope_json = list(inquiry.scope_json) if inquiry.scope_json else None
+        cached_inquiry_id = inquiry.id
+
         await db.commit()
         if ws_list:
             from module_entrust.service.chat_notify_service import ChatNotifyService
             await ChatNotifyService.push_all_after_commit(ws_list)
+
+        # ---- 后台异步生成合并图纸（不阻塞发送请求）----
+        if cached_scope_json and len([item for item in cached_scope_json if item.get('drawing_id')]) >= 2:
+            import asyncio
+            from module_entrust.service.drawing_service import merge_scope_drawings
+            from config.database import async_engine
+            from sqlalchemy.ext.asyncio import async_sessionmaker
+
+            _scope = list(cached_scope_json)
+
+            async def _bg_merge():
+                SessionLocal = async_sessionmaker(async_engine, expire_on_commit=False)
+                async with SessionLocal() as bg_db:
+                    try:
+                        await merge_scope_drawings(bg_db, _scope, cached_inquiry_id)
+                    except Exception as e:
+                        logger.error(f'[后台合并图纸] 失败: {e}', exc_info=True)
+
+            asyncio.create_task(_bg_merge())
+
         return {'skipped': skipped}
 
     @staticmethod
@@ -326,6 +350,49 @@ class InquiryService:
         if ws:
             from module_entrust.service.chat_notify_service import ChatNotifyService
             await ChatNotifyService.push_after_commit(ws)
+            # 额外通知所有采购主管（确保即使不是询价创建者也能收到报价提醒）
+            try:
+                from module_admin.entity.do.user_do import SysUser, SysUserRole, SysRole
+                manager_uids = (await db.execute(
+                    select(SysUser.user_id).join(SysUserRole, SysUser.user_id == SysUserRole.user_id)
+                    .join(SysRole, SysUserRole.role_id == SysRole.role_id)
+                    .where(SysRole.role_key == 'purchase_manager', SysUser.status == '0', SysUser.del_flag == '0')
+                )).scalars().all()
+                creator_id = int(our_uid) if our_uid else 0
+                extra_payloads = []
+                for uid in manager_uids:
+                    uid = int(uid)
+                    if uid == creator_id:
+                        continue  # 询价创建者已收到通知
+                    p = await ChatNotifyService.notify_inquiry_supplier(
+                        db,
+                        inquiry_id=inquiry.id,
+                        project_id=inquiry.project_id,
+                        supplier_id=invitation.supplier_id,
+                        our_user_id=uid,
+                        actor_user_id=user_id,
+                        actor_side='supplier',
+                        content=(
+                            f'【系统】加工方已提交报价：单价 ¥{data.unit_price}，'
+                            f'交期 {delivery_label}'
+                        ),
+                        event='quote_submitted',
+                        extra={
+                            'quotation_id': quote.id,
+                            'unit_price': data.unit_price,
+                            'project_id': inquiry.project_id,
+                            'inquiry_id': inquiry.id,
+                            'delivery_date': delivery_label if delivery_label != '未设置' else None,
+                        },
+                    )
+                    if p:
+                        extra_payloads.append(p)
+                if extra_payloads:
+                    await db.commit()
+                for p in extra_payloads:
+                    await ChatNotifyService.push_after_commit(p)
+            except Exception as e:
+                logger.warning(f'[报价通知] 推送给采购主管失败: {e}')
         await db.refresh(quote)
         return QuoteResponse.model_validate(quote)
 
@@ -508,6 +575,7 @@ class InquiryService:
                 file_name=d.file_name,
                 file_size_kb=d.file_size_kb,
                 download_url=f'/entrust/drawing/download/{d.id}',
+                file_3d=d.file_3d,
             )
             for d in drawings
         ]

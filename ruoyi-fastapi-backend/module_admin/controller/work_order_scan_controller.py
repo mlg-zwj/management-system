@@ -45,6 +45,9 @@ def build_scan_warehouse_option(item: dict | object) -> dict:
             'warehouseNo': item.get('warehouseNo') or item.get('warehouse_no'),
             'warehouseName': item.get('warehouseName') or item.get('warehouse_name'),
             'warehouseType': item.get('warehouseType') or item.get('warehouse_type'),
+            'warehouseKind': item.get('warehouseKind') or item.get('warehouse_kind'),
+            'businessScope': item.get('businessScope') or item.get('business_scope'),
+            'defaultInventoryType': item.get('defaultInventoryType') or item.get('default_inventory_type'),
         }
 
     return {
@@ -52,6 +55,9 @@ def build_scan_warehouse_option(item: dict | object) -> dict:
         'warehouseNo': item.warehouse_no,
         'warehouseName': item.warehouse_name,
         'warehouseType': item.warehouse_type,
+        'warehouseKind': item.warehouse_kind,
+        'businessScope': item.business_scope,
+        'defaultInventoryType': item.default_inventory_type,
     }
 
 
@@ -86,7 +92,14 @@ async def get_scan_finished_warehouses(
 ) -> Response:
     rows = await WarehouseDao.get_list(
         query_db,
-        WarehousePageQueryModel(pageNum=1, pageSize=200, warehouseType=5, status=1),
+        WarehousePageQueryModel(
+            pageNum=1,
+            pageSize=200,
+            warehouseKind='physical',
+            businessScope='part',
+            defaultInventoryType='finished',
+            status=1,
+        ),
         is_page=False,
     )
     result = [build_scan_warehouse_option(item) for item in rows]

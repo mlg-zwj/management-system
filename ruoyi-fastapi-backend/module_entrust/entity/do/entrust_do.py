@@ -72,7 +72,7 @@ class EntrustProject(Base):
     confirmed_at = Column(DateTime, comment='确认时间')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
-    drawing_status = Column(String(32), default='none', comment='拆图状态：none/splitting/done/error')
+    drawing_status = Column(String(32), default='none', comment='拆图状态：none/splitting/done/partial/error')
     drawing_message = Column(Text, default=None, comment='拆图结果信息')
     outsource_type = Column(String(32), default='part', comment='委外类型：part/operation')
 
@@ -250,6 +250,7 @@ class EntrustOutsourceRequest(Base):
     inquiry_date = Column(Date, comment='询价日期')
     delivery_date = Column(Date, comment='交付日期')
     material_preparation = Column(String(32), default='our_side', comment='备料情况：our_side-我方备料 supplier-加工方备料')
+    merged_drawing_path = Column(String(512), comment='合并图纸文件路径')
 
 
 class EntrustInvitation(Base):
@@ -436,6 +437,7 @@ class EntrustDrawing(Base):
     is_latest = Column(Boolean, nullable=False, default=True, comment='是否最新版')
     source_type = Column(String(32), default='auto_split', comment='来源：auto_split/manual')
     split_at = Column(DateTime, comment='拆分/上传时间')
+    file_3d = Column(String(512), comment='3D图纸相对路径（如 3D/M250238-P2.prt）')
     status = Column(String(32), default='available', comment='状态：available/unavailable')
     remark = Column(Text, comment='备注')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
@@ -567,6 +569,7 @@ class EntrustException(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     order_id = Column(Integer, nullable=False, comment='关联工单ID')
+    mold_code = Column(String(64), comment='模具编号')
     part_no = Column(String(64), comment='关联零件编号')
     exception_type = Column(String(32), nullable=False, comment='异常类型')
     severity = Column(String(16), nullable=False, default='normal', comment='严重程度')

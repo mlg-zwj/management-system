@@ -52,6 +52,7 @@
                <template #default="scope">
                   <el-tag v-if="scope.row.drawing_status === 'splitting'" type="warning">拆图中</el-tag>
                   <el-tag v-else-if="scope.row.drawing_status === 'done'" type="success">已就绪</el-tag>
+                  <el-tag v-else-if="scope.row.drawing_status === 'partial'" type="warning">部分就绪</el-tag>
                   <el-tag v-else-if="scope.row.drawing_status === 'error'" type="danger">拆图失败</el-tag>
                   <el-tag v-else type="info">未拆图</el-tag>
                </template>
@@ -296,7 +297,7 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
@@ -352,7 +353,7 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
@@ -406,7 +407,7 @@
                         <el-table-column label="操作" width="150" align="center">
                            <template #default="scope">
                               <el-button
-                                 v-if="scope.row.inquiry_status && !matchResult.has_active_order"
+                                 v-if="canAward && scope.row.inquiry_status && !matchResult.has_active_order"
                                  link type="primary" size="small"
                                  @click="doAssignOrder(scope.row)"
                               >发工单</el-button>
@@ -472,7 +473,7 @@
                </el-col>
                <el-col :span="8">
                   <el-form-item label="交付日期">
-                     <span style="color:#606266">{{ inquiryForm.delivery_date || '未设置' }}</span>
+                     <el-date-picker v-model="inquiryForm.delivery_date" type="date" value-format="YYYY-MM-DD" placeholder="选择交付日期" style="width:100%" />
                   </el-form-item>
                </el-col>
                <el-col :span="8">
@@ -572,6 +573,12 @@ const isAdmin = computed(() => {
    const roles = userStore.roles || [];
    return roles.includes('admin');
 });
+const canAward = computed(() => {
+   const roles = userStore.roles || [];
+   if (roles.includes('purchase_manager') || roles.includes('admin')) return true;
+   if (roles.includes('purchase_user')) return false;
+   return true;
+});
 
 // ---- 上传委外单 ----
 const uploadOpen = ref(false);
@@ -635,8 +642,52 @@ function getList() {
       projectList.value = response.rows;
       total.value = response.total;
       loading.value = false;
+      startPollingIfSplitting();
    });
 }
+
+// ---- 图纸状态轮询 ----
+let pollingTimer = null;
+
+/** 检查是否有拆图中的项目，有则启动轮询 */
+function startPollingIfSplitting() {
+   const hasSplitting = projectList.value.some(p => p.drawing_status === 'splitting');
+   if (hasSplitting && !pollingTimer) {
+      pollingTimer = setInterval(pollDrawingStatus, 5000);
+   }
+}
+
+/** 轮询：只刷新图纸状态，不重载整个列表 */
+function pollDrawingStatus() {
+   const splittingIds = projectList.value
+      .filter(p => p.drawing_status === 'splitting')
+      .map(p => p.id);
+   if (splittingIds.length === 0) {
+      clearInterval(pollingTimer);
+      pollingTimer = null;
+      return;
+   }
+   // 用列表接口轻量刷新（后端按页查询）
+   listProject(queryParams.value).then(response => {
+      const oldMap = new Map(projectList.value.map(p => [p.id, p.drawing_status]));
+      projectList.value = response.rows;
+      total.value = response.total;
+      // 检查是否还有 splitting
+      const stillSplitting = projectList.value.some(p => p.drawing_status === 'splitting');
+      if (!stillSplitting) {
+         clearInterval(pollingTimer);
+         pollingTimer = null;
+      }
+   });
+}
+
+// 组件销毁时清除定时器
+onBeforeUnmount(() => {
+   if (pollingTimer) {
+      clearInterval(pollingTimer);
+      pollingTimer = null;
+   }
+});
 
 function handleQuery() { queryParams.value.page_num = 1; getList(); }
 function resetQuery() { proxy.resetForm("queryRef"); handleQuery(); }
@@ -903,7 +954,7 @@ function openInquiryForm() {
       ? (typeof currentProject.value.required_receive_date === 'string'
          ? currentProject.value.required_receive_date.slice(0, 10)
          : new Date(currentProject.value.required_receive_date).toISOString().slice(0, 10))
-      : '';
+      : null;
    inquiryForm.value = {
       title: currentProject.value.name + ' - 加工询价',
       customer_name: '青岛瑞利杰金属有限公司',
@@ -942,6 +993,10 @@ function submitInquiryForm() {
       }
       const supplierIds = selectedSuppliers.value.map(s => s.supplier_id);
       const sendData = { ...inquiryForm.value, project_id: currentProject.value.id };
+      // 空字符串日期会导致后端 Pydantic 422，需转为 null 或省略
+      for (const key of ['inquiry_date', 'deadline', 'delivery_date']) {
+         if (sendData[key] === '') sendData[key] = null;
+      }
       addInquiry(sendData).then(res => {
          return sendInquiry(res.data.id, supplierIds);
       }).then(() => {

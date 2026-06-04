@@ -34,7 +34,7 @@
 
       <div class="search-toolbar">
         <div class="search-toolbar__actions">
-          <el-button type="primary" @click="openImportDrawer" v-hasPermi="['purchase:directDelivery:add']">上传 JSON</el-button>
+          <el-button type="primary" @click="openImportDrawer" v-hasPermi="['purchase:directDelivery:add']">EO 兼容导入</el-button>
           <el-button @click="downloadSample">下载示例</el-button>
         </div>
       </div>
@@ -44,7 +44,7 @@
       <div class="list-card__header">
         <div>
           <div class="list-card__title">采购外发记录</div>
-          <div class="list-card__desc">`order_no` 仅作为 EO 单号展示，导入匹配按模具号和零件号对应采购物料明细。</div>
+          <div class="list-card__desc">采购外发由结构化业务请求创建；EO JSON 仅保留为兼容导入。</div>
         </div>
         <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
       </div>
@@ -64,6 +64,12 @@
         <el-table-column label="发货数量" prop="deliveryQty" width="100" />
         <el-table-column label="外部确认" prop="processorConfirmedQty" width="100" />
         <el-table-column label="公司确认" prop="companyConfirmedQty" width="100" />
+        <el-table-column label="虚拟入库" width="100">
+          <template #default="{ row }">{{ row.virtualInboundId ? "已生成" : "-" }}</template>
+        </el-table-column>
+        <el-table-column label="虚拟出库" width="100">
+          <template #default="{ row }">{{ row.virtualOutboundId ? "已生成" : "-" }}</template>
+        </el-table-column>
         <el-table-column label="发货时间" min-width="160">
           <template #default="{ row }">{{ parseTime(row.supplierDeliveryTime, "{y}-{m}-{d} {h}:{i}") || "-" }}</template>
         </el-table-column>
@@ -103,6 +109,24 @@
               本公司确认
             </el-button>
             <el-button
+              v-if="row.status === 'company_confirmed' && !row.virtualInboundId"
+              link
+              type="primary"
+              @click="handleVirtualInbound(row)"
+              v-hasPermi="['purchase:directDelivery:edit']"
+            >
+              虚拟入库
+            </el-button>
+            <el-button
+              v-if="row.virtualInboundId && !row.virtualOutboundId"
+              link
+              type="primary"
+              @click="openVirtualOutbound(row)"
+              v-hasPermi="['purchase:directDelivery:edit']"
+            >
+              虚拟出库
+            </el-button>
+            <el-button
               v-if="row.status !== 'company_confirmed' && row.status !== 'cancelled'"
               link
               type="danger"
@@ -133,7 +157,7 @@
       />
     </section>
 
-    <el-drawer v-model="importDrawerOpen" title="上传 EO 解析采购外发" size="76%" destroy-on-close>
+    <el-drawer v-model="importDrawerOpen" title="EO 兼容导入" size="76%" destroy-on-close>
       <div class="drawer-body">
         <section class="import-panel">
           <div class="import-panel__title">文件上传</div>
@@ -300,6 +324,23 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-dialog title="生成虚拟出库" v-model="virtualOutboundOpen" width="520px" append-to-body>
+      <el-form ref="virtualOutboundRef" :model="virtualOutboundForm" label-width="110px">
+        <el-form-item label="出库单价">
+          <el-input-number v-model="virtualOutboundForm.outboundUnitPrice" :precision="4" :min="0" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="virtualOutboundForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" @click="submitVirtualOutbound">确定</el-button>
+          <el-button @click="virtualOutboundOpen = false">取消</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -315,6 +356,8 @@ import {
   addPurchaseDirectDeliveryBatch,
   cancelPurchaseDirectDelivery,
   companyConfirmPurchaseDirectDelivery,
+  createPurchaseDirectDeliveryVirtualInbound,
+  createPurchaseDirectDeliveryVirtualOutbound,
   delPurchaseDirectDelivery,
   listPurchaseDirectDelivery,
   processorConfirmPurchaseDirectDelivery,
@@ -336,6 +379,7 @@ const orderDetailMap = ref(new Map());
 const importDrawerOpen = ref(false);
 const confirmOpen = ref(false);
 const shipOpen = ref(false);
+const virtualOutboundOpen = ref(false);
 const detailOpen = ref(false);
 const currentConfirmType = ref("");
 const currentDelivery = ref(null);
@@ -363,6 +407,11 @@ const confirmForm = ref({
 const shipForm = ref({
   deliveryQty: 0,
   logisticsNo: "",
+  remark: "",
+});
+
+const virtualOutboundForm = ref({
+  outboundUnitPrice: 0,
   remark: "",
 });
 
@@ -516,6 +565,10 @@ function normalizeDelivery(source = {}) {
     deliveryQty: numberValue(source.deliveryQty ?? source.delivery_qty),
     processorConfirmedQty: numberValue(source.processorConfirmedQty ?? source.processor_confirmed_qty),
     companyConfirmedQty: numberValue(source.companyConfirmedQty ?? source.company_confirmed_qty),
+    virtualInboundId: Number(source.virtualInboundId ?? source.virtual_inbound_id ?? 0),
+    virtualOutboundId: Number(source.virtualOutboundId ?? source.virtual_outbound_id ?? 0),
+    inboundUnitPrice: numberValue(source.inboundUnitPrice ?? source.inbound_unit_price),
+    outboundUnitPrice: numberValue(source.outboundUnitPrice ?? source.outbound_unit_price),
     supplierDeliveryTime: source.supplierDeliveryTime ?? source.supplier_delivery_time,
     status: source.status ?? "",
     exceptionRemark: source.exceptionRemark ?? source.exception_remark ?? "",
@@ -850,6 +903,8 @@ async function submitImport() {
         externalOrderNo: row.outsourceOrderNo,
         externalReceiverName: row.externalReceiverName,
         externalReceiverAddress: importPreview.value.header.supplierAddress,
+        importSource: "eo_json",
+        sourceType: "purchase_order_detail",
         remark: [row.moldNo, row.materialNo, row.materialName].filter(Boolean).join(" / "),
       })),
     );
@@ -935,6 +990,33 @@ async function submitShip() {
   });
   ElMessage.success("供应商发货登记成功");
   shipOpen.value = false;
+  await getList();
+}
+
+async function handleVirtualInbound(row) {
+  await ElMessageBox.confirm(`是否为外发单 "${row.deliveryNo}" 生成虚拟入库？`, "提示", { type: "warning" });
+  await createPurchaseDirectDeliveryVirtualInbound(row.id);
+  ElMessage.success("虚拟入库生成成功");
+  await getList();
+}
+
+function openVirtualOutbound(row) {
+  currentDelivery.value = row;
+  virtualOutboundForm.value = {
+    outboundUnitPrice: numberValue(row.outboundUnitPrice || row.inboundUnitPrice),
+    remark: "",
+  };
+  virtualOutboundOpen.value = true;
+}
+
+async function submitVirtualOutbound() {
+  if (!currentDelivery.value?.id) return;
+  await createPurchaseDirectDeliveryVirtualOutbound(currentDelivery.value.id, {
+    outboundUnitPrice: virtualOutboundForm.value.outboundUnitPrice,
+    remark: virtualOutboundForm.value.remark,
+  });
+  ElMessage.success("虚拟出库生成成功");
+  virtualOutboundOpen.value = false;
   await getList();
 }
 

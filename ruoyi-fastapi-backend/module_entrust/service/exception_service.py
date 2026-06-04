@@ -13,12 +13,13 @@ class ExceptionService:
         """新建异常上报"""
         exc = EntrustException(
             order_id=data['order_id'],
+            mold_code=data.get('mold_code'),
             part_no=data.get('part_no'),
-            exception_type=data['exception_type'],
-            severity=data.get('severity', 'normal'),
-            title=data['title'],
+            exception_type='delay' if data.get('is_delay') == 'yes' else 'other',
+            severity='normal',
+            title=data.get('description', '')[:255] if data.get('description') else '异常上报',
             description=data.get('description'),
-            stage=data.get('stage'),
+            stage=None,
             reporter_name=data.get('reporter_name'),
             reporter_contact=data.get('reporter_contact'),
             images=data.get('images', []),
@@ -32,7 +33,7 @@ class ExceptionService:
         from module_entrust.service.operation_log_service import OperationLogService
         await OperationLogService.add_log(
             db, order_id=data['order_id'], action='create_exception', target_type='exception',
-            target_id=exc.id, detail=f'新建异常: {data["title"]}', operator_id=user_id,
+            target_id=exc.id, detail=f'新建异常: {exc.title}', operator_id=user_id,
         )
         order = (await db.execute(
             select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == data['order_id'])
@@ -46,7 +47,7 @@ class ExceptionService:
                 db, order,
                 actor_user_id=user_id,
                 actor_side=actor_side,
-                content=f'【系统】异常上报：{data["title"]}',
+                content=f'【系统】异常上报：{exc.title}',
                 event='exception_create',
                 extra={'exception_id': exc.id, 'severity': data.get('severity')},
             )

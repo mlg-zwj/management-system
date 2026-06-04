@@ -2578,6 +2578,102 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detail_payload['unit_price'], 5.9)
         self.assertEqual(detail_payload['total_price'], 119.24)
 
+    async def test_create_purchase_order_from_group_recalculates_hardware_detail_price(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
+        group = SimpleNamespace(
+            id=23,
+            request_id=52,
+            request_no='PR202605130003',
+            supplier_id=9,
+            supplier_name='Supplier A',
+            mold_id=None,
+            mold_no='M260013-P3',
+            receive_mode='company_warehouse',
+            total_quantity=2,
+            total_amount=0,
+            delivery_date=datetime(2026, 5, 1, 8, 0, 0),
+            final_confirmed_price=25.0,
+            pricing_remark='hardware decision price',
+            group_status='decision_confirmed',
+            abnormal_flag=False,
+            abnormal_reason=None,
+            biz_type='hardware_standard',
+        )
+        detail = SimpleNamespace(
+            request_detail_id=5602,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            specification='20x120',
+            part_name='Guide',
+            group_quantity=2,
+            unit_price=None,
+            total_price=0,
+        )
+        request_detail = SimpleNamespace(
+            id=5602,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            specification='20x120',
+            brand='MISUMI',
+            quantity=2,
+        )
+        hardware_price = SimpleNamespace(
+            id=901,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            specification='20x120',
+            brand='MISUMI',
+            unit_price=12.5,
+            supplier_id=920208,
+            supplier_name='MISUMI Supplier',
+        )
+        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7003, order_no='PO202605130003')])
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=SimpleNamespace(id=52, request_no='PR202605130003')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_ids',
+                AsyncMock(return_value=[request_detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.MoldDao.get_mold_by_mold_no',
+                AsyncMock(return_value=SimpleNamespace(id=921259, mold_no='M260013-P3')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseWorkbenchService._load_active_hardware_price_rows',
+                AsyncMock(return_value=[hardware_price]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.mark_group_ordered',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(return_value=order_result),
+            ) as create_orders,
+        ):
+            await PurchaseDecisionService.create_purchase_order_from_group_services(
+                db,
+                group_id=23,
+                operator_id=7,
+                operator_name='tester',
+            )
+
+        detail_payload = create_orders.await_args.args[1][0]['details'][0]
+        self.assertEqual(detail_payload['unit_price'], 12.5)
+        self.assertEqual(detail_payload['total_price'], 25.0)
+
     async def test_get_group_detail_reorders_group_candidates_by_receive_site_priority(self):
         db = SimpleNamespace(commit=AsyncMock())
         group = SimpleNamespace(
