@@ -281,6 +281,7 @@ class OrderFulfillmentService:
             change_before=order.stage, change_after=stage,
         )
         await db.commit()
+        await db.refresh(order)
         return order
 
     @staticmethod

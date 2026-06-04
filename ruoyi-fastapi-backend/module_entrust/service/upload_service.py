@@ -29,65 +29,96 @@ logger = logging.getLogger(__name__)
 # 模块级后台拆图函数（与 project_controller 中 _run_background_in_thread 同模式）
 # ---------------------------------------------------------------------------
 import asyncio as _asyncio
-import threading as _threading
+
+
+def _resolve_drawing_status(success: int, failed: int) -> str:
+    """根据拆图成功/失败数量确定项目图纸状态。"""
+    total = success + failed
+    if total == 0:
+        return 'none'
+    if failed == 0:
+        return 'done'
+    if success == 0:
+        return 'error'
+    return 'partial'
 
 
 async def _do_background_split(batch_id: int, project_id: int):
     """独立事件循环中执行：查找/拆图，更新 drawing_status"""
     from config.database import create_async_db_engine, create_async_session_local
-    engine = create_async_db_engine(echo=False)
-    session_local = create_async_session_local(engine)
-    try:
-        async with session_local() as db:
-            from module_entrust.entity.do.entrust_do import EntrustProject
-            proj = (await db.execute(
-                select(EntrustProject).where(EntrustProject.id == project_id)
-            )).scalar_one_or_none()
-            if proj:
-                proj.drawing_status = 'splitting'
-                await db.commit()
+    from module_entrust.utils.background_async import (
+        is_transient_db_error,
+        sync_update_project_drawing_status,
+    )
 
-            result = await UploadService.ensure_drawings_for_batch(db, batch_id)
-            logger.info(f'[后台拆图] batch={batch_id} 完成: 成功 {result["success"]}，失败 {result["failed"]}')
+    max_retries = 3
+    last_err: Exception | None = None
 
-            proj = (await db.execute(
-                select(EntrustProject).where(EntrustProject.id == project_id)
-            )).scalar_one_or_none()
-            if proj:
-                proj.drawing_status = 'done'
-                proj.drawing_message = f'成功 {result["success"]}，失败 {result["failed"]}'
-                await db.commit()
-    except Exception as e:
-        logger.error(f'[后台拆图] batch={batch_id} 异常: {e}', exc_info=True)
+    for attempt in range(max_retries):
+        engine = create_async_db_engine(echo=False)
+        session_local = create_async_session_local(engine)
         try:
             async with session_local() as db:
                 from module_entrust.entity.do.entrust_do import EntrustProject
+
+                proj = (await db.execute(
+                    select(EntrustProject).where(EntrustProject.id == project_id)
+                )).scalar_one_or_none()
+                if proj and proj.drawing_status != 'splitting':
+                    proj.drawing_status = 'splitting'
+                    await db.commit()
+
+                result = await UploadService.ensure_drawings_for_batch(db, batch_id)
+                logger.info(
+                    f'[后台拆图] batch={batch_id} 完成: 成功 {result["success"]}，失败 {result["failed"]}'
+                )
+
                 proj = (await db.execute(
                     select(EntrustProject).where(EntrustProject.id == project_id)
                 )).scalar_one_or_none()
                 if proj:
-                    proj.drawing_status = 'error'
-                    proj.drawing_message = str(e)[:500]
+                    success = result['success']
+                    failed = result['failed']
+                    proj.drawing_status = _resolve_drawing_status(success, failed)
+                    proj.drawing_message = f'成功 {success}，失败 {failed}'
                     await db.commit()
-        except Exception:
-            pass
-    finally:
-        await engine.dispose()
+            return
+        except Exception as exc:
+            last_err = exc
+            if is_transient_db_error(exc) and attempt < max_retries - 1:
+                wait_s = 0.5 * (attempt + 1)
+                logger.warning(
+                    '[后台拆图] batch=%s DB 连接失败，%ss 后重试 (%s/%s): %s',
+                    batch_id,
+                    wait_s,
+                    attempt + 1,
+                    max_retries,
+                    exc,
+                )
+                await _asyncio.sleep(wait_s)
+                continue
+            logger.error(f'[后台拆图] batch={batch_id} 异常: {exc}', exc_info=True)
+            sync_update_project_drawing_status(project_id, 'error', str(exc)[:500])
+            return
+        finally:
+            await engine.dispose()
+
+    if last_err is not None:
+        logger.error(f'[后台拆图] batch={batch_id} 重试耗尽: {last_err}', exc_info=True)
+        sync_update_project_drawing_status(project_id, 'error', str(last_err)[:500])
 
 
 def _run_background_split(batch_id: int, project_id: int):
     """在独立线程中运行拆图，使用自己的事件循环"""
+    from module_entrust.utils.background_async import run_async_in_daemon_thread
+
     logger.info(f'[后台拆图线程] 启动 batch={batch_id} project={project_id}')
-    try:
-        loop = _asyncio.new_event_loop()
-        _asyncio.set_event_loop(loop)
-        try:
-            loop.run_until_complete(_do_background_split(batch_id, project_id))
-        finally:
-            loop.close()
-        logger.info(f'[后台拆图线程] 完成 batch={batch_id}')
-    except Exception as e:
-        logger.error(f'[后台拆图线程] batch={batch_id} 异常: {e}', exc_info=True)
+    run_async_in_daemon_thread(
+        _do_background_split,
+        batch_id,
+        project_id,
+        thread_name=f'bg-split-{batch_id}',
+    )
 
 
 def _gen_batch_no() -> str:
@@ -393,10 +424,9 @@ class UploadService:
 
     @staticmethod
     async def background_ensure_drawings(batch_id: int, project_id: int) -> None:
-        """启动后台线程拆图（与 project_controller 中 _run_background_in_thread 同模式）"""
-        t = _threading.Thread(target=_run_background_split, args=(batch_id, project_id), daemon=True)
-        t.start()
-        logger.info(f'[后台拆图] batch={batch_id} 线程已启动 (thread={t.name})')
+        """启动后台线程拆图（Windows 使用 SelectorEventLoop + DB 重试）"""
+        _run_background_split(batch_id, project_id)
+        logger.info(f'[后台拆图] batch={batch_id} 线程已启动')
 
     @staticmethod
     async def create_project_from_batch(db: AsyncSession, batch_id: int, user_id: int) -> int:
@@ -423,6 +453,7 @@ class UploadService:
             name=batch.title or batch.batch_no,
             customer='',
             status='drafted',
+            drawing_status='splitting',
             created_by=user_id,
             outsource_type=batch.outsource_type or 'part',
         )
@@ -503,6 +534,7 @@ class UploadService:
                 'reference_total': float(line.total_amount) if line.total_amount else None,
                 'drawing_id': line.drawing_id,
                 'upload_line_id': line.id,
+                'processes': [p.strip() for p in (line.accounting_process or '').split('→') if p.strip()] if line.accounting_process else [],
             })
         return scope
 
@@ -555,6 +587,7 @@ class UploadService:
         batch.status = 'inquiry_created'
         batch.updated_at = datetime.now()
         await db.commit()
+        await db.refresh(inquiry)
 
         return inquiry
 

@@ -760,11 +760,9 @@ if EZDXF_AVAILABLE:
                         if factory_model_handle and handle == factory_model_handle:
                             continue
 
-                        # 使用handle精确匹配当前区域的图框块,避免误伤同名内部块
+                        # 使用handle精确匹配当前区域的图框块
+                        # 注意：图框块（外框）需要保留，不再过滤，以便子图保留边框
                         entity_type = entity_types_cache.get(handle)  # 使用缓存的类型
-                        if entity_type == 'INSERT' and current_frame_handle:
-                            if handle == current_frame_handle:
-                                continue
 
                         ent_bounds = entity_bounds_cache.get(handle)  # 使用缓存的边界
                         if not ent_bounds:
@@ -2273,6 +2271,166 @@ def split_dxf_file_with_output(input_dxf: str, output_dir: str):
     import gc
     gc.collect()
     return result
+
+
+def merge_drawings(drawing_paths: list, output_path: str, gap_ratio: float = 0.05) -> str | None:
+    """
+    将多个子图 DXF 紧凑合并到一个 DXF 文件中。
+
+    Args:
+        drawing_paths: 子图 DXF 文件路径列表
+        output_path:   合并后的输出 DXF 文件路径
+        gap_ratio:     子图之间的水平间距占子图高度的比例（默认 5%）
+
+    Returns:
+        输出文件路径，失败返回 None
+    """
+    if not EZDXF_AVAILABLE:
+        print("错误: ezdxf 库未安装，无法合并图纸")
+        return None
+
+    valid_paths = [p for p in drawing_paths if os.path.exists(p) and p.lower().endswith('.dxf')]
+    if not valid_paths:
+        print("[合并图纸] 没有有效的 DXF 文件可合并")
+        return None
+
+    print(f"[合并图纸] 准备合并 {len(valid_paths)} 个子图")
+
+    merged_doc = ezdxf.new(dxfversion='AC1015')
+    merged_msp = merged_doc.modelspace()
+
+    # 收集每个子图的 bounding box 和内容
+    sub_items = []  # (doc, msp_entities_list, min_x, min_y, width, height)
+    for path in valid_paths:
+        try:
+            doc = ezdxf.readfile(path)
+            msp = doc.modelspace()
+            entities = list(msp)
+
+            if not entities:
+                continue
+
+            # 计算该子图的 bounding box
+            all_points = []
+            for e in entities:
+                try:
+                    if hasattr(e, 'dxf'):
+                        etype = e.dxftype()
+                        if etype == 'LINE':
+                            all_points.append((e.dxf.start.x, e.dxf.start.y))
+                            all_points.append((e.dxf.end.x, e.dxf.end.y))
+                        elif etype in ('CIRCLE',):
+                            c = e.dxf.center
+                            r = e.dxf.radius
+                            all_points.append((c.x - r, c.y - r))
+                            all_points.append((c.x + r, c.y + r))
+                        elif etype in ('ARC',):
+                            from math import cos as _cos, sin as _sin
+                            c = e.dxf.center
+                            r = e.dxf.radius
+                            sa = radians(e.dxf.start_angle)
+                            ea = radians(e.dxf.end_angle)
+                            all_points.append((c.x - r, c.y - r))
+                            all_points.append((c.x + r, c.y + r))
+                            import numpy as _np
+                            for a in _np.linspace(sa, ea, 36):
+                                all_points.append((c.x + r * _cos(a), c.y + r * _sin(a)))
+                        elif etype == 'LWPOLYLINE':
+                            with e.get_points('xy') as pts:
+                                for px, py in pts:
+                                    all_points.append((px, py))
+                        elif etype == 'TEXT':
+                            p = e.dxf.insert
+                            all_points.append((p.x, p.y))
+                        elif etype == 'MTEXT':
+                            p = e.dxf.insert
+                            all_points.append((p.x, p.y))
+                        elif etype == 'INSERT':
+                            p = e.dxf.insert
+                            all_points.append((p.x, p.y))
+                        elif etype == 'ELLIPSE':
+                            c = e.dxf.center
+                            all_points.append((c.x, c.y))
+                except Exception:
+                    continue
+
+            if not all_points:
+                continue
+
+            xs = [p[0] for p in all_points]
+            ys = [p[1] for p in all_points]
+            min_x, max_x = min(xs), max(xs)
+            min_y, max_y = min(ys), max(ys)
+            width = max_x - min_x
+            height = max_y - min_y
+
+            if width < 1 or height < 1:
+                continue
+
+            sub_items.append((doc, entities, min_x, min_y, width, height))
+        except Exception as e:
+            print(f"[合并图纸] 读取 {path} 失败: {e}")
+            continue
+
+    if not sub_items:
+        print("[合并图纸] 没有有效的子图内容")
+        return None
+
+    # 复制图层、文字样式、块定义到合并文档
+    for doc, _, _, _, _, _ in sub_items:
+        for layer in doc.layers:
+            if layer.dxf.name not in merged_doc.layers:
+                merged_doc.layers.new(layer.dxf.name, dxfattribs={
+                    'color': layer.dxf.color,
+                    'linetype': layer.dxf.linetype,
+                })
+        for style in doc.styles:
+            if style.dxf.name not in merged_doc.styles:
+                merged_doc.styles.new(style.dxf.name, dxfattribs={
+                    'font': getattr(style.dxf, 'font', ''),
+                })
+        for block in doc.blocks:
+            bname = block.dxf.name
+            if bname.startswith('*'):
+                continue
+            if bname not in merged_doc.blocks:
+                try:
+                    new_block = merged_doc.blocks.new(name=bname)
+                    for be in block:
+                        try:
+                            new_block.add_entity(be.copy())
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+
+    # 紧凑水平排列
+    max_height = max(item[5] for item in sub_items)
+    gap = max_height * gap_ratio
+
+    current_x = 0.0
+    for doc, entities, min_x, min_y, width, height in sub_items:
+        # 平移量：将子图移到 (current_x, 0)，底部对齐
+        offset_x = current_x - min_x
+        offset_y = -min_y
+
+        for e in entities:
+            try:
+                new_e = e.copy()
+                # 平移
+                if hasattr(new_e, 'translate'):
+                    new_e.translate(offset_x, offset_y, 0)
+                merged_msp.add_entity(new_e)
+            except Exception:
+                pass
+
+        current_x += width + gap
+
+    # 保存合并文件
+    os.makedirs(os.path.dirname(output_path) or '.', exist_ok=True)
+    merged_doc.saveas(output_path)
+    print(f"[合并图纸] 合并完成: {output_path}（{len(sub_items)} 个子图）")
+    return output_path
 
 def main():
     """独立运行入口"""

@@ -5,7 +5,7 @@
       </el-row>
 
       <!-- 主表：按项目分组 -->
-      <el-table ref="groupedTableRef" v-loading="loading" :data="groupedList" @expand-change="handleExpandChange">
+      <el-table ref="groupedTableRef" v-loading="loading" :data="groupedList" @expand-change="handleExpandChange" :row-class-name="rowClassName">
          <el-table-column type="expand">
             <template #default="scope">
                <div style="padding: 12px 20px">
@@ -31,10 +31,18 @@
                            <span v-else style="color:#999">-</span>
                         </template>
                      </el-table-column>
-                     <el-table-column label="交付日期" width="120" align="center">
+                     <el-table-column label="交付日期" width="160" align="center">
                         <template #default="s">
-                           <span v-if="s.row.delivery_date">{{ s.row.delivery_date }}</span>
-                           <span v-else style="color:#999">-</span>
+                           <el-date-picker
+                              v-model="s.row.delivery_date"
+                              type="date"
+                              value-format="YYYY-MM-DD"
+                              placeholder="选择日期"
+                              size="small"
+                              style="width:130px"
+                              :clearable="true"
+                              @change="onDeliveryDateChange(s.row)"
+                           />
                         </template>
                      </el-table-column>
                      <el-table-column label="状态" width="110" align="center">
@@ -70,7 +78,7 @@
                      </el-table-column>
                      <el-table-column label="操作" width="250" align="center">
                         <template #default="s">
-                           <el-button link type="primary" @click="doAward(scope.row, s.row)" v-if="s.row.unit_price && !scope.row.has_order">确认下单</el-button>
+                           <el-button link type="primary" @click="doAward(scope.row, s.row)" v-if="canAward && s.row.unit_price && !scope.row.has_order">确认下单</el-button>
                            <el-tag v-if="scope.row.has_order" type="success" size="small" style="margin-right:8px">已下单</el-tag>
                            <el-button link type="warning" @click="goChat(s.row)">对话</el-button>
                            <el-button link type="primary" @click="exportQuotationForSupplier(scope.row, s.row)" v-if="s.row.lines_json && s.row.lines_json.length">导出报价单</el-button>
@@ -95,6 +103,13 @@
                <span> / {{ scope.row.total_supplier_count }}</span>
             </template>
          </el-table-column>
+         <el-table-column label="下单状态" width="120" align="center">
+            <template #default="scope">
+               <el-tag v-if="scope.row.has_order" type="success" size="large" effect="dark">已下单</el-tag>
+               <el-tag v-else-if="scope.row.quoted_supplier_count > 0" type="warning" size="large" effect="dark">待下单</el-tag>
+               <el-tag v-else type="info" size="large">未报价</el-tag>
+            </template>
+         </el-table-column>
          <el-table-column label="最近询价时间" prop="latest_inquiry_at" width="180" align="center">
             <template #default="scope">
                {{ scope.row.latest_inquiry_at ? scope.row.latest_inquiry_at.replace('T', ' ').substring(0, 19) : '-' }}
@@ -102,7 +117,7 @@
          </el-table-column>
          <el-table-column label="操作" align="center" width="280" class-name="small-padding fixed-width">
             <template #default="scope">
-               <el-button link type="primary" icon="Trophy" @click="handleAward(scope.row)" v-if="!scope.row.has_order">确认下单</el-button>
+               <el-button link type="primary" icon="Trophy" @click="handleAward(scope.row)" v-if="canAward && !scope.row.has_order">确认下单</el-button>
                <el-button link type="primary" icon="Refresh" @click="refreshGroup(scope.row)">刷新</el-button>
                <el-button link type="primary" icon="Download" @click="exportInquiryXlsx(scope.row)">导出询价单</el-button>
                <el-button link type="warning" icon="Picture" @click="openDrawingPanel(scope.row)">图纸</el-button>
@@ -136,15 +151,25 @@
 </template>
 
 <script setup name="Inquiry">
-import { getGroupedInquiryList, awardInquiry } from "@/api/entrust/inquiry";
+import { getGroupedInquiryList, awardInquiry, updateDeliveryDate } from "@/api/entrust/inquiry";
 import { useRouter, useRoute } from 'vue-router'
-import { ref, onActivated, onDeactivated, onMounted } from 'vue'
+import { ref, computed, onActivated, onDeactivated, onMounted } from 'vue'
 import * as XLSX from 'xlsx-js-style'
 import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
+import useUserStore from '@/store/modules/user'
 
 const { proxy } = getCurrentInstance();
 const router = useRouter();
 const route = useRoute();
+const userStore = useUserStore();
+
+// 只有采购主管（及admin等）可以确认下单，采购人员无权下单
+const canAward = computed(() => {
+   const roles = userStore.roles || [];
+   if (roles.includes('purchase_manager') || roles.includes('admin')) return true;
+   if (roles.includes('purchase_user')) return false;
+   return true; // 其他角色默认允许
+});
 
 const groupedList = ref([]);
 const loading = ref(true);
@@ -177,7 +202,27 @@ function expandProjectFromQuery() {
    }
 }
 
+function rowClassName({ row }) {
+   if (row.has_order) return 'ordered-row'
+   if (row.quoted_supplier_count > 0) return 'pending-order-row'
+   return ''
+}
+
 function handleExpandChange(row, expandedRows) {}
+
+function onDeliveryDateChange(supplierRow) {
+   const requestId = supplierRow.request_id
+   if (!requestId) {
+      proxy.$modal.msgWarning('无法更新：缺少询价单信息')
+      return
+   }
+   const dateVal = supplierRow.delivery_date || ''
+   updateDeliveryDate(requestId, dateVal).then(() => {
+      proxy.$modal.msgSuccess('交付日期已更新')
+   }).catch(() => {
+      proxy.$modal.msgWarning('更新失败')
+   })
+}
 
 function handleAward(row) {
    if (groupedTableRef.value) {
@@ -477,4 +522,13 @@ startPolling();
 <style scoped>
 .mr4 { margin-right: 4px; }
 .mb8 { margin-bottom: 8px; }
+</style>
+
+<style>
+.el-table .ordered-row {
+   background-color: #f0f9eb !important;
+}
+.el-table .pending-order-row {
+   background-color: #fdf6ec !important;
+}
 </style>

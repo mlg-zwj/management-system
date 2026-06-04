@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDelivery,
+    PurchaseSupplierDeliveryChangeLog,
     PurchaseSupplierDeliveryDetail,
     PurchaseSupplierDeliveryException,
 )
@@ -222,3 +223,14 @@ class PurchaseSupplierDeliveryExceptionDao:
     @classmethod
     async def delete_by_delivery_id(cls, db: AsyncSession, delivery_id: int) -> None:
         await db.execute(delete(PurchaseSupplierDeliveryException).where(PurchaseSupplierDeliveryException.delivery_id == delivery_id))
+
+
+class PurchaseSupplierDeliveryChangeLogDao:
+    """Data access for supplier delivery edit audit logs."""
+
+    @classmethod
+    async def add(cls, db: AsyncSession, data: dict) -> PurchaseSupplierDeliveryChangeLog:
+        db_log = PurchaseSupplierDeliveryChangeLog(**data)
+        db.add(db_log)
+        await db.flush()
+        return db_log

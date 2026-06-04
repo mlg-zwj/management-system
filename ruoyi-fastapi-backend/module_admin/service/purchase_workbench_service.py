@@ -2,7 +2,7 @@ from datetime import datetime
 import inspect
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.delivery_change_do import DeliveryChange
@@ -10,7 +10,12 @@ from module_admin.entity.do.design_change_do import DesignChange
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.mold_do import Mold
-from module_admin.entity.do.procure_price_do import ProcureSteelLongFeeRule, ProcureSteelPrice, ProcureSteelPriceSupplier
+from module_admin.entity.do.procure_price_do import (
+    ProcureHardwarePrice,
+    ProcureSteelLongFeeRule,
+    ProcureSteelPrice,
+    ProcureSteelPriceSupplier,
+)
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -131,6 +136,7 @@ class PurchaseWorkbenchService:
                     PurchaseRequestDetail.material_name.label('material_name'),
                     PurchaseRequestDetail.specification.label('specification'),
                     PurchaseRequestDetail.material_mark.label('material_mark'),
+                    PurchaseRequestDetail.brand.label('brand'),
                     PurchaseRequestDetail.length.label('length'),
                     PurchaseRequestDetail.quantity.label('quantity'),
                     PurchaseRequestDetail.weight.label('weight'),
@@ -344,6 +350,11 @@ class PurchaseWorkbenchService:
         return normalized in {'steel', 'steel_plate'}
 
     @classmethod
+    def _is_hardware_biz_type(cls, biz_type: str | None) -> bool:
+        normalized = (cls._clean_text(biz_type) or '').lower()
+        return normalized in {'hardware', 'hardware_standard'}
+
+    @classmethod
     def _calculate_remaining_weight(cls, row: dict) -> float:
         total_weight = cls._to_number(row.get('weight'))
         if total_weight <= 0:
@@ -417,6 +428,99 @@ class PurchaseWorkbenchService:
         if inspect.isawaitable(rows):
             rows = await rows
         return await cls._attach_steel_price_supplier_ids(db, list(rows))
+
+    @classmethod
+    async def _load_active_hardware_price_rows(
+        cls,
+        db: AsyncSession,
+        *,
+        material_no: str | None,
+        material_name: str | None,
+    ) -> list[ProcureHardwarePrice]:
+        normalized_no = cls._clean_text(material_no)
+        normalized_name = cls._clean_text(material_name)
+        if not (normalized_no or normalized_name) or not hasattr(db, 'execute'):
+            return []
+        conditions = [
+            ProcureHardwarePrice.effective_status == 'active',
+            ProcureHardwarePrice.approval_status == 'approved',
+            ProcureHardwarePrice.is_deleted == 0,
+        ]
+        if normalized_no and normalized_name:
+            conditions.append(
+                or_(
+                    func.upper(ProcureHardwarePrice.material_no) == func.upper(normalized_no),
+                    func.upper(ProcureHardwarePrice.material_name) == func.upper(normalized_name),
+                )
+            )
+        elif normalized_no:
+            conditions.append(func.upper(ProcureHardwarePrice.material_no) == func.upper(normalized_no))
+        else:
+            conditions.append(func.upper(ProcureHardwarePrice.material_name) == func.upper(normalized_name))
+        result = await db.execute(
+            select(ProcureHardwarePrice)
+            .where(*conditions)
+            .order_by(ProcureHardwarePrice.unit_price.asc(), ProcureHardwarePrice.id.asc())
+        )
+        scalars_result = result.scalars()
+        if inspect.isawaitable(scalars_result):
+            scalars_result = await scalars_result
+        if not hasattr(scalars_result, 'all'):
+            return []
+        rows = scalars_result.all()
+        if inspect.isawaitable(rows):
+            rows = await rows
+        return list(rows)
+
+    @classmethod
+    def _hardware_price_matches(cls, price_row: ProcureHardwarePrice, row: dict) -> bool:
+        row_no = cls._clean_text(row.get('material_no'))
+        price_no = cls._clean_text(getattr(price_row, 'material_no', None))
+        if row_no and price_no and row_no.lower() != price_no.lower():
+            return False
+        row_name = cls._clean_text(row.get('material_name'))
+        price_name = cls._clean_text(getattr(price_row, 'material_name', None))
+        if row_name and price_name and row_name.lower() != price_name.lower():
+            return False
+        row_spec = cls._clean_text(row.get('specification'))
+        price_spec = cls._clean_text(getattr(price_row, 'specification', None))
+        if row_spec and price_spec and row_spec.lower() != price_spec.lower():
+            return False
+        row_brand = cls._clean_text(row.get('brand'))
+        price_brand = cls._clean_text(getattr(price_row, 'brand', None))
+        if row_brand and price_brand and row_brand.lower() != price_brand.lower():
+            return False
+        return True
+
+    @classmethod
+    def _pick_lowest_hardware_price_row(
+        cls,
+        price_rows: list[ProcureHardwarePrice],
+        *,
+        row: dict,
+        supplier_id: int | None = None,
+    ):
+        scoped_rows = [
+            price_row
+            for price_row in price_rows
+            if cls._hardware_price_matches(price_row, row)
+            and (
+                supplier_id is None
+                or getattr(price_row, 'supplier_id', None) is None
+                or int(getattr(price_row, 'supplier_id')) == int(supplier_id)
+            )
+        ]
+        if not scoped_rows and supplier_id is not None:
+            scoped_rows = [price_row for price_row in price_rows if cls._hardware_price_matches(price_row, row)]
+        if not scoped_rows:
+            return None
+        return min(
+            scoped_rows,
+            key=lambda item: (
+                float(getattr(item, 'unit_price', 0) or 0),
+                int(getattr(item, 'id', 0) or 0),
+            ),
+        )
 
     @classmethod
     async def _attach_steel_price_supplier_ids(cls, db: AsyncSession, rows: list[ProcureSteelPrice]) -> list[ProcureSteelPrice]:
@@ -568,6 +672,7 @@ class PurchaseWorkbenchService:
         if not rows:
             return []
         steel_price_cache: dict[str, list[ProcureSteelPrice]] = {}
+        hardware_price_cache: dict[str, list[ProcureHardwarePrice]] = {}
         enriched_rows: list[dict] = []
         for row in rows:
             enriched_row = dict(row)
@@ -613,6 +718,27 @@ class PurchaseWorkbenchService:
                             int(getattr(selected_fee_rule, 'id')) if selected_fee_rule is not None else None
                         )
                         enriched_row['steel_long_fee_price'] = long_fee_price if long_fee_price else None
+            if unit_price is None and cls._is_hardware_biz_type(biz_type):
+                material_no = cls._clean_text(enriched_row.get('material_no'))
+                material_name = cls._clean_text(enriched_row.get('material_name'))
+                cache_key = f"{(material_no or '').upper()}|{(material_name or '').upper()}"
+                if cache_key not in hardware_price_cache:
+                    hardware_price_cache[cache_key] = await cls._load_active_hardware_price_rows(
+                        db,
+                        material_no=material_no,
+                        material_name=material_name,
+                    )
+                matched_price = cls._pick_lowest_hardware_price_row(
+                    hardware_price_cache.get(cache_key, []),
+                    row=enriched_row,
+                    supplier_id=cls._optional_int(enriched_row.get('supplier_id')),
+                )
+                if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
+                    unit_price = float(getattr(matched_price, 'unit_price'))
+                    final_price_source = final_price_source or f"hardware_price:{getattr(matched_price, 'id', '')}"
+                    if enriched_row.get('supplier_id') is None and getattr(matched_price, 'supplier_id', None) is not None:
+                        enriched_row['supplier_id'] = int(getattr(matched_price, 'supplier_id'))
+                        enriched_row['supplier_name'] = cls._clean_text(getattr(matched_price, 'supplier_name', None))
             enriched_row['unit_price'] = unit_price
             enriched_row['final_price_source'] = final_price_source
             enriched_row['total_price'] = cls._calculate_split_total_price(
@@ -829,7 +955,15 @@ class PurchaseWorkbenchService:
             category_name = cls._derive_category_name(row)
             unit_price = None
             total_price = 0.0
-            split_status, abnormal_flag, abnormal_reason, abnormal_note = 'grouped', False, None, None
+            split_status = 'grouped'
+            abnormal_flag = False
+            abnormal_reason = None
+            abnormal_note = None
+            if cls._is_hardware_biz_type(biz_type) and unit_price is None:
+                split_status = 'pending_pricing_confirm'
+                abnormal_flag = True
+                abnormal_reason = 'hardware_price_missing'
+                abnormal_note = 'No approved hardware price matched'
             group_key = cls._build_group_key(
                 supplier_id=None,
                 mold_id=normalized_mold_id,

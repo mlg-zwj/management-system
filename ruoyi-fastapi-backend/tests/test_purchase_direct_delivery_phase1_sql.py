@@ -25,6 +25,16 @@ class PurchaseDirectDeliveryPhase1SqlTestCase(unittest.TestCase):
         self.assertIn('virtual_outbound_id', content)
         self.assertIn('price_diff_amount', content)
 
+    def test_virtual_source_sql_contains_source_and_stock_fields(self):
+        sql_path = BACKEND_ROOT / 'sql' / '2026-05-31_purchase_direct_delivery_virtual_source.sql'
+        content = sql_path.read_text(encoding='utf-8')
+
+        self.assertIn('source_type', content)
+        self.assertIn('purchase_order_detail', content)
+        self.assertIn('material_stock', content)
+        self.assertIn('warehouse_id', content)
+        self.assertIn('stock_batch_id', content)
+
 
 if __name__ == '__main__':
     unittest.main()

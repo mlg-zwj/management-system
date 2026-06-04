@@ -220,8 +220,10 @@ class WorkReportService:
         warehouse = await WarehouseDao.get_by_id(db, int(warehouse_id))
         if not warehouse or int(warehouse.is_deleted or 0) == 1 or int(warehouse.status or 0) != 1:
             raise ServiceException(message='成品入库仓库不存在或未启用')
-        if int(warehouse.warehouse_type or 0) != 5:
-            raise ServiceException(message='成品入库只能选择成品库')
+        if str(getattr(warehouse, 'warehouse_kind', 'physical') or 'physical') != 'physical':
+            raise ServiceException(message='成品入库只能选择实体仓库')
+        if str(getattr(warehouse, 'business_scope', 'general') or 'general') not in ['part', 'general']:
+            raise ServiceException(message='成品入库仓库业务用途必须允许零件库存')
 
         inventory_quantity = Decimal(str(work_report.finished_inventory_quantity or qualified_quantity))
         if inventory_quantity <= 0:
@@ -254,6 +256,8 @@ class WorkReportService:
             source_type='production',
             source_no=getattr(work_order, 'order_no', None),
             status='qualified',
+            inventory_status='available',
+            quality_status='qualified',
             remark='工单最终质检合格入库',
             created_by=work_report.created_by,
             created_at=datetime.now(),

@@ -15,6 +15,14 @@ export function getPurchaseSupplierDelivery(id) {
   })
 }
 
+export function updatePurchaseSupplierDelivery(id, data) {
+  return request({
+    url: '/purchase/supplier-delivery/' + id,
+    method: 'put',
+    data
+  })
+}
+
 export function listPurchaseSupplierDeliveryException(query) {
   return request({
     url: '/purchase/supplier-delivery/exception/list',

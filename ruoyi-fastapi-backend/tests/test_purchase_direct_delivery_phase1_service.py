@@ -28,7 +28,11 @@ common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=
 common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
-from module_admin.entity.vo.purchase_direct_delivery_vo import PurchaseDirectDeliveryConfirmModel, PurchaseDirectDeliveryModel
+from module_admin.entity.vo.purchase_direct_delivery_vo import (
+    PurchaseDirectDeliveryConfirmModel,
+    PurchaseDirectDeliveryModel,
+    PurchaseDirectDeliveryVirtualOutboundModel,
+)
 from module_admin.service.purchase_direct_delivery_service import PurchaseDirectDeliveryService
 
 
@@ -228,6 +232,76 @@ class PurchaseDirectDeliveryPhase1ServiceTestCase(unittest.IsolatedAsyncioTestCa
         self.assertEqual(direct_delivery.receive_site_id, 9)
         self.assertEqual(direct_delivery.receive_site_name, '江苏')
         self.assertEqual(direct_delivery.receive_site_type, 'outsource')
+
+    async def test_virtual_inbound_rejects_material_stock_source(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        direct_delivery = SimpleNamespace(id=77, source_type='material_stock')
+
+        with patch(
+            'module_admin.service.purchase_direct_delivery_service.PurchaseDirectDeliveryDao.get_by_id',
+            AsyncMock(return_value=direct_delivery),
+        ):
+            with self.assertRaisesRegex(ValueError, 'Inventory source delivery cannot create virtual inbound'):
+                await PurchaseDirectDeliveryService.create_virtual_inbound_services(db, 77, operator_id=1, operator_name='tester')
+
+        db.commit.assert_not_awaited()
+
+    async def test_virtual_outbound_records_price_diff(self):
+        db = SimpleNamespace(
+            scalar=AsyncMock(return_value=None),
+            commit=AsyncMock(),
+        )
+        direct_delivery = SimpleNamespace(
+            id=77,
+            source_type='purchase_order_detail',
+            status=PurchaseDirectDeliveryService.COMPANY_CONFIRMED,
+            virtual_inbound_id=90,
+            virtual_outbound_id=None,
+            inbound_amount=20,
+            inbound_unit_price=10,
+            company_confirmed_qty=2,
+            purchase_order_id=22,
+            purchase_order_detail_id=11,
+            material_supplier_id=501,
+            material_supplier_name='供应商A',
+            outsource_processor_id=None,
+            outsource_processor_name=None,
+            external_receiver_name='外部收货方',
+            material_id=303,
+            material_no='UP-02',
+            material_name='上模座料',
+            specification='760*715*37',
+            unit='件',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_direct_delivery_service.PurchaseDirectDeliveryDao.get_by_id',
+                AsyncMock(return_value=direct_delivery),
+            ),
+            patch(
+                'module_admin.service.purchase_direct_delivery_service.PurchaseVirtualStockFlowDao.add',
+                AsyncMock(side_effect=lambda _db, flow: setattr(flow, 'id', 91) or flow),
+            ) as add_flow,
+            patch(
+                'module_admin.service.purchase_direct_delivery_service.PurchaseDirectDeliveryDao.edit',
+                AsyncMock(),
+            ) as edit_delivery,
+        ):
+            flow = await PurchaseDirectDeliveryService.create_virtual_outbound_services(
+                db,
+                77,
+                PurchaseDirectDeliveryVirtualOutboundModel(outbound_unit_price=12),
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        self.assertEqual(flow.flow_type, PurchaseDirectDeliveryService.VIRTUAL_OUTSOURCE_OUTBOUND)
+        self.assertEqual(add_flow.await_count, 1)
+        update_dict = edit_delivery.await_args.args[1]
+        self.assertEqual(update_dict['virtual_outbound_id'], 91)
+        self.assertEqual(float(update_dict['price_diff_amount']), 4.0)
+        db.commit.assert_awaited_once()
 
 if __name__ == '__main__':
     unittest.main()
