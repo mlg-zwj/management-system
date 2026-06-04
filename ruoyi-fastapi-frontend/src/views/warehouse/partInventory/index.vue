@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-    <div class="inventory-type-bar">
+    <div v-if="!fixedInventoryType" class="inventory-type-bar">
       <el-tabs v-model="activeInventoryType" class="inventory-type-tabs" @tab-change="handleInventoryTabChange">
         <el-tab-pane
           v-for="item in inventoryTabs"
@@ -370,7 +370,8 @@
 </template>
 
 <script setup name="PartInventory">
-import { computed, getCurrentInstance, onMounted, reactive, ref, toRefs } from "vue";
+import { computed, getCurrentInstance, onMounted, reactive, ref, toRefs, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   addPartInventory,
@@ -385,12 +386,24 @@ import { listPart } from "@/api/system/part";
 import { parseTime } from "@/utils/ruoyi";
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 
 const inventoryList = ref([]);
 const warehouseOptions = ref([]);
 const moldOptions = ref([]);
 const partOptions = ref([]);
-const activeInventoryType = ref("semi_finished");
+const allowedInventoryTypes = ["semi_finished", "finished"];
+const fixedInventoryType = computed(() => {
+  const rawValue = route.query.fixedInventoryType ?? route.meta?.fixedInventoryType;
+  const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+  return allowedInventoryTypes.includes(value) ? value : "";
+});
+const routeInventoryType = computed(() => {
+  const rawValue = fixedInventoryType.value || route.query.inventoryType;
+  const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+  return allowedInventoryTypes.includes(value) ? value : "semi_finished";
+});
+const activeInventoryType = ref(routeInventoryType.value);
 const open = ref(false);
 const formOpen = ref(false);
 const loading = ref(false);
@@ -685,6 +698,9 @@ async function loadPartOptions(moldId) {
 
 function getList() {
   loading.value = true;
+  if (fixedInventoryType.value) {
+    activeInventoryType.value = fixedInventoryType.value;
+  }
   queryParams.value.inventoryType = activeInventoryType.value;
   listPartInventory(queryParams.value)
     .then(response => {
@@ -726,6 +742,11 @@ function resetForm() {
 }
 
 function handleInventoryTabChange(name) {
+  if (fixedInventoryType.value) {
+    activeInventoryType.value = fixedInventoryType.value;
+    queryParams.value.inventoryType = fixedInventoryType.value;
+    return;
+  }
   activeInventoryType.value = name;
   queryParams.value.inventoryType = name;
   queryParams.value.warehouseId = undefined;
@@ -877,6 +898,17 @@ async function handleDelete(row) {
   ElMessage.success("删除成功");
   getList();
 }
+
+watch(
+  () => routeInventoryType.value,
+  value => {
+    activeInventoryType.value = value;
+    queryParams.value.inventoryType = value;
+    queryParams.value.warehouseId = undefined;
+    queryParams.value.pageNum = 1;
+    getList();
+  }
+);
 
 onMounted(() => {
   loadWarehouseOptions();

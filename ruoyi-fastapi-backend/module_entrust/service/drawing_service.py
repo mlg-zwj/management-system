@@ -17,7 +17,7 @@ from typing import Optional, List
 from sqlalchemy import select, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from module_entrust.entity.do.entrust_do import EntrustDrawing
+from module_entrust.entity.do.entrust_do import EntrustDrawing, EntrustProject, EntrustMold
 
 logger = logging.getLogger(__name__)
 
@@ -561,21 +561,53 @@ async def _do_full_split(
 
 # ==================== 图纸管理 ====================
 
+async def resolve_project_mold_codes(db: AsyncSession, project_no: str) -> list[str]:
+    """根据项目编号解析该项目下所有模具号（规范化）。"""
+    project_no = (project_no or '').strip()
+    if not project_no:
+        return []
+
+    project = (await db.execute(
+        select(EntrustProject).where(EntrustProject.project_no == project_no)
+    )).scalar_one_or_none()
+    if not project:
+        return []
+
+    molds = (await db.execute(
+        select(EntrustMold).where(EntrustMold.project_id == project.id)
+    )).scalars().all()
+    return list({normalize_mold_code(m.name or '') for m in molds if m.name})
+
+
+def _apply_project_mold_filter(conditions: list, mold_codes: list[str]) -> bool:
+    """将项目模具范围写入查询条件；无模具时返回 False。"""
+    if not mold_codes:
+        return False
+    conditions.append(EntrustDrawing.mold_code.in_(mold_codes))
+    return True
+
+
 async def list_drawings(
     db: AsyncSession,
     mold_code: Optional[str] = None,
     part_code: Optional[str] = None,
+    project_no: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list, int]:
     """图纸列表"""
-    conditions = [EntrustDrawing.status == 'available']
-    if mold_code:
-        conditions.append(EntrustDrawing.mold_code.ilike(f'%{mold_code}%'))
-    if part_code:
-        conditions.append(EntrustDrawing.part_code.ilike(f'%{part_code}%'))
-
     from sqlalchemy import func
+
+    conditions = [EntrustDrawing.status == 'available']
+    if project_no:
+        project_molds = await resolve_project_mold_codes(db, project_no)
+        if not _apply_project_mold_filter(conditions, project_molds):
+            return [], 0
+    if mold_code:
+        conditions.append(EntrustDrawing.mold_code.ilike(f'%{mold_code.strip()}%'))
+    if part_code:
+        conditions.append(EntrustDrawing.part_code.ilike(f'%{part_code.strip()}%'))
+
     count_stmt = select(func.count()).select_from(EntrustDrawing).where(*conditions)
     total = (await db.execute(count_stmt)).scalar()
 
@@ -591,18 +623,90 @@ async def list_drawings(
     return rows, total
 
 
+async def list_mold_codes(db: AsyncSession, project_no: Optional[str] = None) -> list[str]:
+    """返回图纸库中可用模具编号；可按项目编号限定范围。"""
+    conditions = [
+        EntrustDrawing.status == 'available',
+        EntrustDrawing.mold_code.isnot(None),
+        EntrustDrawing.mold_code != '',
+    ]
+    if project_no:
+        project_molds = await resolve_project_mold_codes(db, project_no)
+        if not project_molds:
+            return []
+        conditions.append(EntrustDrawing.mold_code.in_(project_molds))
+
+    stmt = (
+        select(EntrustDrawing.mold_code)
+        .where(*conditions)
+        .distinct()
+        .order_by(EntrustDrawing.mold_code)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return [str(r).strip() for r in rows if r and str(r).strip()]
+
+
+async def list_part_codes(
+    db: AsyncSession,
+    mold_code: Optional[str] = None,
+    project_no: Optional[str] = None,
+) -> list[str]:
+    """返回图纸库中的零件编号；可按模具/项目筛选。"""
+    conditions = [
+        EntrustDrawing.status == 'available',
+        EntrustDrawing.part_code.isnot(None),
+        EntrustDrawing.part_code != '',
+    ]
+    if project_no:
+        project_molds = await resolve_project_mold_codes(db, project_no)
+        if not project_molds:
+            return []
+        conditions.append(EntrustDrawing.mold_code.in_(project_molds))
+    if mold_code:
+        conditions.append(EntrustDrawing.mold_code.ilike(f'%{mold_code.strip()}%'))
+
+    stmt = (
+        select(EntrustDrawing.part_code)
+        .where(*conditions)
+        .distinct()
+        .order_by(EntrustDrawing.part_code)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return [str(r).strip() for r in rows if r and str(r).strip()]
+
+
+async def list_project_options(db: AsyncSession) -> list[dict]:
+    """委外项目下拉：项目编号 + 名称。"""
+    stmt = select(EntrustProject).order_by(EntrustProject.id.desc())
+    rows = (await db.execute(stmt)).scalars().all()
+    return [
+        {
+            'projectNo': p.project_no,
+            'projectName': p.name,
+            'drawingStatus': p.drawing_status,
+        }
+        for p in rows
+    ]
+
+
 async def list_drawings_for_processor(
     db: AsyncSession,
     user_id: int,
     mold_code: Optional[str] = None,
     part_code: Optional[str] = None,
+    project_no: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list, int]:
     """加工方图纸列表：未填筛选时，仅展示其收到的询价单涉及模具的图纸"""
-    if mold_code or part_code:
+    if mold_code or part_code or project_no:
         return await list_drawings(
-            db, mold_code=mold_code, part_code=part_code, page=page, page_size=page_size,
+            db,
+            mold_code=mold_code,
+            part_code=part_code,
+            project_no=project_no,
+            page=page,
+            page_size=page_size,
         )
 
     from module_entrust.entity.do.entrust_do import EntrustInvitation, EntrustOutsourceRequest
@@ -665,6 +769,105 @@ def _drawing_abs_path(drawing: EntrustDrawing) -> str:
     if rel_path.startswith(PART_DRAWINGS_REL):
         rel_path = rel_path[len(PART_DRAWINGS_REL) + 1:]
     return os.path.join(PART_DRAWINGS_DIR, rel_path)
+
+
+def _resolve_existing_drawing_file(drawing: EntrustDrawing) -> Optional[str]:
+    """查找磁盘上已存在的图纸文件，兼容 dxf/dwg 互换"""
+    candidates = []
+    abs_path = _drawing_abs_path(drawing)
+    candidates.append(abs_path)
+    base, ext = os.path.splitext(abs_path)
+    if ext.lower() == '.dxf':
+        candidates.append(base + '.dwg')
+    elif ext.lower() == '.dwg':
+        candidates.append(base + '.dxf')
+    else:
+        candidates.extend([base + '.dxf', base + '.dwg'])
+
+    seen: set[str] = set()
+    for path in candidates:
+        if path in seen:
+            continue
+        seen.add(path)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _is_merged_drawing(drawing: EntrustDrawing) -> bool:
+    return (drawing.part_code or '').strip().lower() == 'merged'
+
+
+async def _regenerate_merged_drawing_file(db: AsyncSession, drawing: EntrustDrawing) -> Optional[str]:
+    """合并图文件缺失时，按模具下全部最新子图重新生成"""
+    mold_code = normalize_mold_code(drawing.mold_code or '')
+    if not mold_code:
+        return None
+
+    stmt = (
+        select(EntrustDrawing)
+        .where(
+            EntrustDrawing.mold_code == mold_code,
+            EntrustDrawing.status == 'available',
+            EntrustDrawing.is_latest.is_(True),
+            func.lower(EntrustDrawing.part_code) != 'merged',
+        )
+        .order_by(EntrustDrawing.part_code)
+    )
+    sub_drawings = (await db.execute(stmt)).scalars().all()
+
+    abs_paths: list[str] = []
+    for sub in sub_drawings:
+        if (sub.source_type or '').lower() == 'merged':
+            continue
+        path = _resolve_existing_drawing_file(sub)
+        if path:
+            abs_paths.append(path)
+
+    if len(abs_paths) < 2:
+        logger.warning('[合并图纸] %s 可合并子图不足 (%d)，无法重建', mold_code, len(abs_paths))
+        return None
+
+    _, oda_path = _get_cad_config()
+    work_dir = tempfile.mkdtemp(prefix='merge_regen_')
+    try:
+        dxf_paths = _prepare_dxf_paths(abs_paths, oda_path, work_dir)
+        if len(dxf_paths) < 2:
+            logger.warning('[合并图纸] %s 可用 DXF 不足 (%d)，无法重建', mold_code, len(dxf_paths))
+            return None
+
+        merged_dir = os.path.join(PART_DRAWINGS_DIR, mold_code, 'merged')
+        os.makedirs(merged_dir, exist_ok=True)
+        merged_dxf = os.path.join(merged_dir, f'{mold_code}_merged.dxf')
+
+        import asyncio
+        result_path = await asyncio.to_thread(_merge_one_group, dxf_paths, merged_dxf)
+        if not result_path or not os.path.isfile(result_path):
+            return None
+
+        rel_path = f'{PART_DRAWINGS_REL}/{mold_code}/merged/{mold_code}_merged.dxf'
+        drawing.file_name = f'{mold_code}_merged.dxf'
+        drawing.file_path = rel_path
+        drawing.file_size_kb = int(os.path.getsize(result_path) / 1024)
+        await db.flush()
+        logger.info('[合并图纸] 已重建 %s → %s', mold_code, result_path)
+        return result_path
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+async def ensure_drawing_file(db: AsyncSession, drawing: EntrustDrawing) -> tuple[Optional[str], str]:
+    """确保图纸文件存在；合并图缺失时尝试自动重建"""
+    path = _resolve_existing_drawing_file(drawing)
+    if path:
+        return path, ''
+
+    if _is_merged_drawing(drawing):
+        path = await _regenerate_merged_drawing_file(db, drawing)
+        if path:
+            return path, ''
+
+    return None, '图纸文件不存在'
 
 
 def _dxf_has_content(path: str) -> bool:
@@ -735,14 +938,15 @@ def _remove_if_exists(path: str) -> None:
         pass
 
 
-def resolve_preview_dxf_path(drawing: EntrustDrawing) -> tuple[Optional[str], str]:
+def resolve_preview_dxf_path(drawing: EntrustDrawing, abs_path: Optional[str] = None) -> tuple[Optional[str], str]:
     """
     解析用于浏览器预览的 DXF 文件路径。
     DWG 会按需转换为同目录下的 .dxf 并缓存，再规范为 ASCII。
     返回 (绝对路径, 错误信息)
     """
-    abs_path = _drawing_abs_path(drawing)
-    if not os.path.isfile(abs_path):
+    if abs_path is None:
+        abs_path = _resolve_existing_drawing_file(drawing)
+    if not abs_path or not os.path.isfile(abs_path):
         return None, '图纸文件不存在'
 
     ext = os.path.splitext(abs_path)[1].lower()

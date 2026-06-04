@@ -3,6 +3,7 @@
 
       <!-- ========== 项目列表视图 ========== -->
       <div v-if="!detailVisible">
+
          <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="68px">
             <el-form-item label="类型" prop="outsource_type">
                <el-select v-model="queryParams.outsource_type" placeholder="全部" clearable style="width: 140px">
@@ -13,6 +14,7 @@
             <el-form-item label="状态" prop="status">
                <el-select v-model="queryParams.status" placeholder="全部" clearable style="width: 140px">
                   <el-option label="草稿" value="drafted" />
+                  <el-option label="待决策" value="pending_decision" />
                   <el-option label="已确认" value="confirmed" />
                   <el-option label="进行中" value="in_progress" />
                   <el-option label="已完成" value="completed" />
@@ -25,9 +27,6 @@
          </el-form>
 
          <el-row :gutter="10" class="mb8">
-            <el-col :span="1.5">
-               <el-button type="primary" plain icon="Upload" @click="openUpload">上传委外单</el-button>
-            </el-col>
             <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
          </el-row>
 
@@ -43,6 +42,7 @@
             <el-table-column label="状态" align="center" prop="status" width="100">
                <template #default="scope">
                   <el-tag v-if="scope.row.status === 'drafted'" type="info">草稿</el-tag>
+                  <el-tag v-else-if="scope.row.status === 'pending_decision'" type="warning">待决策</el-tag>
                   <el-tag v-else-if="scope.row.status === 'confirmed'" type="success">已确认</el-tag>
                   <el-tag v-else-if="scope.row.status === 'in_progress'">进行中</el-tag>
                   <el-tag v-else-if="scope.row.status === 'completed'" type="success">已完成</el-tag>
@@ -60,38 +60,17 @@
             <el-table-column label="创建时间" align="center" prop="created_at" width="160">
                <template #default="scope">{{ formatDateTimeMinute(scope.row.created_at) }}</template>
             </el-table-column>
-            <el-table-column label="操作" align="center" width="250" class-name="small-padding fixed-width">
+            <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
                <template #default="scope">
                   <el-button link type="primary" icon="View" @click="openDetail(scope.row)">详情</el-button>
-                  <el-button v-if="scope.row.status === 'drafted'" link type="success" icon="Position" @click="handleSubmit(scope.row)">决策</el-button>
-                  <el-button v-if="scope.row.status === 'drafted' || isAdmin" link type="danger" icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
+                  <el-button v-if="scope.row.status === 'drafted' || scope.row.status === 'pending_decision'" link type="success" icon="Position" @click="handleSubmit(scope.row)">{{ scope.row.status === 'pending_decision' ? '决策' : '确认' }}</el-button>
+                  <el-button v-if="scope.row.status === 'drafted' || scope.row.status === 'pending_decision' || isAdmin" link type="danger" icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
                </template>
             </el-table-column>
          </el-table>
 
          <pagination v-show="total > 0" :total="total" v-model:page="queryParams.page_num" v-model:limit="queryParams.page_size" @pagination="getList" />
 
-         <!-- 上传委外单对话框 -->
-         <el-dialog title="上传委外采购单" v-model="uploadOpen" width="520px" append-to-body destroy-on-close>
-            <el-form label-width="120px">
-               <el-form-item label="Excel 文件" required>
-                  <el-upload
-                     ref="uploadRef"
-                     v-model:file-list="uploadFileList"
-                     :auto-upload="false"
-                     :limit="1"
-                     accept=".xlsx,.xls"
-                     :on-exceed="onUploadExceed"
-                  >
-                     <el-button type="primary">选择文件</el-button>
-                  </el-upload>
-               </el-form-item>
-            </el-form>
-            <template #footer>
-               <el-button @click="uploadOpen = false">取消</el-button>
-               <el-button type="primary" :loading="uploading" @click="submitUpload">解析并导入</el-button>
-            </template>
-         </el-dialog>
       </div>
 
       <!-- ========== 项目详情视图 ========== -->
@@ -104,6 +83,7 @@
             <el-descriptions-item label="项目名称">{{ currentProject.name }}</el-descriptions-item>
             <el-descriptions-item label="状态">
                <el-tag v-if="currentProject.status === 'drafted'" type="info">草稿</el-tag>
+               <el-tag v-else-if="currentProject.status === 'pending_decision'" type="warning">待决策</el-tag>
                <el-tag v-else-if="currentProject.status === 'confirmed'" type="success">已确认</el-tag>
                <el-tag v-else-if="currentProject.status === 'in_progress'">进行中</el-tag>
                <el-tag v-else-if="currentProject.status === 'completed'" type="success">已完成</el-tag>
@@ -229,7 +209,7 @@
             <!-- 候选加工商 Tab -->
             <el-tab-pane label="候选加工商" name="match">
                <div v-if="currentProject.status === 'drafted'" style="text-align:center;padding:40px;color:#999">
-                  项目尚未确认，请先在列表页点击"决策"按钮
+                  项目尚未确认，请先在列表页点击"确认"按钮
                </div>
                <div v-else>
                   <el-button v-if="noPriceSuppliers.length > 0" type="warning" plain icon="Promotion" @click="openBatchInquiry" class="mb8">批量询价（{{ noPriceSuppliers.length }}个无价格加工方）</el-button>
@@ -245,6 +225,14 @@
                      <span style="font-weight:bold">本项目所需工艺：</span>
                      <el-tag v-for="p in matchResult.required_processes" :key="p.id" size="small" class="mr4">{{ p.name }}</el-tag>
                   </div>
+
+                  <el-alert
+                     v-if="matchResult.required_processes && matchResult.required_processes.length"
+                     type="info"
+                     :closable="false"
+                     class="mb8"
+                     :title="matchSummaryText"
+                  />
 
                   <!-- A组 -->
                   <div v-if="matchResult.groups && matchResult.groups.A && matchResult.groups.A.length">
@@ -309,7 +297,7 @@
                      </el-table>
                   </div>
 
-                  <!-- B组（仅工序委外模式展示） -->
+                  <!-- B组 -->
                   <div v-if="matchResult.outsource_type === 'operation' && matchResult.groups && matchResult.groups.B && matchResult.groups.B.length">
                      <h4 style="color:#E6A23C">可完成部分工艺</h4>
                      <el-table :data="matchResult.groups.B" border size="small" class="mb8">
@@ -365,7 +353,7 @@
                      </el-table>
                   </div>
 
-                  <!-- C组（仅工序委外模式展示） -->
+                  <!-- C组 -->
                   <div v-if="matchResult.outsource_type === 'operation' && matchResult.groups && matchResult.groups.C && matchResult.groups.C.length">
                      <h4 style="color:#F56C6C">可完成单个工艺</h4>
                      <el-table :data="matchResult.groups.C" border size="small" class="mb8">
@@ -560,7 +548,6 @@ import { listProject, getProject, delProject,
          listPart, updatePart, refreshPartCost,
          listProcessMethods,
          submitProject, getMatchResult } from "@/api/entrust/project";
-import { parseUploadExcel } from "@/api/entrust/upload";
 import { addInquiry, sendInquiry, assignOrderBySupplier } from "@/api/entrust/inquiry";
 import useUserStore from '@/store/modules/user'
 import { useRoute } from 'vue-router'
@@ -580,52 +567,7 @@ const canAward = computed(() => {
    return true;
 });
 
-// ---- 上传委外单 ----
-const uploadOpen = ref(false);
-const uploading = ref(false);
-const uploadRef = ref(null);
-const uploadFileList = ref([]);
-
-function pickUploadFile() {
-   if (!uploadFileList.value?.length) return null;
-   const item = uploadFileList.value[uploadFileList.value.length - 1];
-   if (item?.raw instanceof File) return item.raw;
-   if (item instanceof File) return item;
-   return item?.raw ?? null;
-}
-
-function openUpload() {
-   uploadFileList.value = [];
-   uploadOpen.value = true;
-}
-
-function onUploadExceed(files) {
-   uploadRef.value?.clearFiles();
-   uploadFileList.value = [];
-   const file = files[0];
-   if (file) uploadRef.value?.handleStart(file);
-}
-
-function submitUpload() {
-   const file = pickUploadFile();
-   if (!file) {
-      proxy.$modal.msgWarning('请选择 Excel 文件');
-      return;
-   }
-   const fd = new FormData();
-   fd.append('file', file);
-   uploading.value = true;
-   parseUploadExcel(fd).then(res => {
-      const detectedType = res.data.outsource_type || 'part';
-      const typeLabel = detectedType === 'operation' ? '工序委外' : '零件委外';
-      proxy.$modal.msgSuccess(`导入 ${res.data.lineCount} 行（${typeLabel}），项目已自动创建。图纸拆分在后台进行。`);
-      uploadOpen.value = false;
-      uploadFileList.value = [];
-      getList();
-   }).finally(() => { uploading.value = false });
-}
-
-// ---- 列表 ----
+// ---- 项目列表 ----
 const projectList = ref([]);
 const loading = ref(true);
 const showSearch = ref(true);
@@ -649,7 +591,6 @@ function getList() {
 // ---- 图纸状态轮询 ----
 let pollingTimer = null;
 
-/** 检查是否有拆图中的项目，有则启动轮询 */
 function startPollingIfSplitting() {
    const hasSplitting = projectList.value.some(p => p.drawing_status === 'splitting');
    if (hasSplitting && !pollingTimer) {
@@ -657,7 +598,6 @@ function startPollingIfSplitting() {
    }
 }
 
-/** 轮询：只刷新图纸状态，不重载整个列表 */
 function pollDrawingStatus() {
    const splittingIds = projectList.value
       .filter(p => p.drawing_status === 'splitting')
@@ -667,12 +607,9 @@ function pollDrawingStatus() {
       pollingTimer = null;
       return;
    }
-   // 用列表接口轻量刷新（后端按页查询）
    listProject(queryParams.value).then(response => {
-      const oldMap = new Map(projectList.value.map(p => [p.id, p.drawing_status]));
       projectList.value = response.rows;
       total.value = response.total;
-      // 检查是否还有 splitting
       const stillSplitting = projectList.value.some(p => p.drawing_status === 'splitting');
       if (!stillSplitting) {
          clearInterval(pollingTimer);
@@ -681,7 +618,6 @@ function pollDrawingStatus() {
    });
 }
 
-// 组件销毁时清除定时器
 onBeforeUnmount(() => {
    if (pollingTimer) {
       clearInterval(pollingTimer);
@@ -699,14 +635,12 @@ function handleDelete(row) {
 }
 
 function handleSubmit(row) {
-   proxy.$modal.confirm('确认项目"' + row.name + '"？确认后将生成候选加工方列表。').then(() => {
+   const actionText = row.status === 'pending_decision' ? '决策' : '确认';
+   proxy.$modal.confirm(`${actionText}项目"${row.name}"？${actionText}后将自动拆图、核算价格、匹配加工商。`).then(() => {
       return submitProject(row.id);
-   }).then(res => {
-      proxy.$modal.msgSuccess("项目已确认，候选加工方已生成");
+   }).then(() => {
+      proxy.$modal.msgSuccess("项目已确认，拆图与匹配进行中");
       getList();
-      row.status = 'confirmed';
-      openDetail(row);
-      activeTab.value = 'match';
    }).catch(() => {});
 }
 
@@ -754,12 +688,10 @@ function formatProjectDate(v) {
    return s.length >= 10 ? s.slice(0, 10) : s;
 }
 
-/** 地区匹配：兼容"山东省"/"山东"两种写法 */
 function stripSuffix(s) { return (s || '').replace(/省|市|区/g, '').trim(); }
 function isLocal(province, city) { return stripSuffix(province) === '山东' && stripSuffix(city) === '青岛'; }
 function isSameProvince(province) { return stripSuffix(province) === '山东'; }
 
-/** 创建时间等：保留到分钟，如 2026-05-22 09:57 */
 function formatDateTimeMinute(v) {
    if (!v) return '—';
    const cleaned = String(v).replace('T', ' ').replace(/\.\d+/, '');
@@ -774,7 +706,6 @@ function loadProjectDetail(projectId) {
    });
 }
 
-// 工艺方法
 const processMethodOptions = ref([]);
 
 function loadProcessMethods() {
@@ -807,9 +738,7 @@ function refreshPartPrices() {
       } else {
          proxy.$modal.msgSuccess(msg);
       }
-   }).catch(() => {
-      /* 错误信息由 request 拦截器提示 */
-   }).finally(() => {
+   }).catch(() => {}).finally(() => {
       partLoading.value = false;
    });
 }
@@ -877,6 +806,19 @@ function submitPart() {
 // 匹配结果
 const matchResult = ref({ outsource_type: 'part', required_processes: [], groups: { A: [], B: [], C: [] } });
 
+const matchSummaryText = computed(() => {
+   const matched = matchResult.value.matched_count
+      ?? ((matchResult.value.groups?.A?.length || 0)
+         + (matchResult.value.groups?.B?.length || 0)
+         + (matchResult.value.groups?.C?.length || 0));
+   const total = matchResult.value.total_active_suppliers;
+   const processNames = (matchResult.value.required_processes || []).map(p => p.name).join('、') || '所需工艺';
+   if (total != null) {
+      return `共 ${matched} 家加工商具备「${processNames}」能力（启用加工方 ${total} 家，按分类/能力表匹配）`;
+   }
+   return `共 ${matched} 家加工商具备「${processNames}」能力`;
+});
+
 const noPriceSuppliers = computed(() => {
    const all = [];
    for (const group of ['A', 'B', 'C']) {
@@ -897,7 +839,6 @@ const allMatchedSuppliers = computed(() => {
    return all;
 });
 
-// 批量询价
 const batchInquiryOpen = ref(false);
 const inquiryFormOpen = ref(false);
 const selectedSuppliers = ref([]);
@@ -937,7 +878,6 @@ function openInquiryForm() {
          thickness_val: p.thickness_val,
          processes: (p.process_method_ids || []).map(id => getProcessName(id)),
       };
-      // 工序委外：带参考价；零件委外：不带参考价
       if (isOperation) {
          base.unit_price = p.unit_price || 0;
          base.processing_fee = p.processing_fee || 0;
@@ -949,7 +889,6 @@ function openInquiryForm() {
    const today = new Date();
    const deadlineDate = new Date(today);
    deadlineDate.setDate(deadlineDate.getDate() + 3);
-   // 从项目需求收货日期自动填入交付日期
    const receiveDate = currentProject.value.required_receive_date
       ? (typeof currentProject.value.required_receive_date === 'string'
          ? currentProject.value.required_receive_date.slice(0, 10)
@@ -993,7 +932,6 @@ function submitInquiryForm() {
       }
       const supplierIds = selectedSuppliers.value.map(s => s.supplier_id);
       const sendData = { ...inquiryForm.value, project_id: currentProject.value.id };
-      // 空字符串日期会导致后端 Pydantic 422，需转为 null 或省略
       for (const key of ['inquiry_date', 'deadline', 'delivery_date']) {
          if (sendData[key] === '') sendData[key] = null;
       }
@@ -1051,8 +989,6 @@ openProjectFromQuery();
 
 <style scoped>
 .mr4 { margin-right: 4px; }
-
-/* 零件表：整体与「所需工艺」字号加大 */
 .parts-table :deep(.el-table__cell) {
   padding: 10px 0;
 }

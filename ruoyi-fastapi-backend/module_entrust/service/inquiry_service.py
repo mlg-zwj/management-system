@@ -116,6 +116,11 @@ class InquiryService:
         # ---- 发送前自动查找/拆图，将 drawing_id 写入 scope_json ----
         await InquiryService._ensure_drawings(db, inquiry)
 
+        from module_entrust.service.process_service import ProcessService
+        inquiry.scope_json = await ProcessService.enrich_scope_json(
+            db, inquiry.scope_json, inquiry.project_id,
+        )
+
         # 查询该供应商在该项目中已有的待回复邀请
         project_id = inquiry.project_id
         existing_stmt = (
@@ -452,6 +457,13 @@ class InquiryService:
             stage='pending_accept',
             created_by=user_id,
         )
+        # 从项目继承委外类型
+        if inquiry.project_id:
+            proj = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+            )).scalar_one_or_none()
+            if proj and proj.outsource_type:
+                order.outsource_type = proj.outsource_type
         db.add(order)
 
         inquiry.status = 'awarded'
@@ -522,6 +534,13 @@ class InquiryService:
             stage='pending_accept',
             created_by=user_id,
         )
+        # 从项目继承委外类型
+        if project_id:
+            proj = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == project_id)
+            )).scalar_one_or_none()
+            if proj and proj.outsource_type:
+                order.outsource_type = proj.outsource_type
         db.add(order)
         inquiry.status = 'awarded'
         inquiry.closed_at = datetime.now()
