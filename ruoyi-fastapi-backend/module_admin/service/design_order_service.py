@@ -6,14 +6,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from exceptions.exception import ServiceException
+from module_admin.dao.purchase_request_detail_scrap_decision_dao import PurchaseRequestDetailScrapDecisionDao
+from module_admin.dao.scrap_inventory_dao import ScrapInventoryDao
+from module_admin.dao.scrap_inventory_flow_dao import ScrapInventoryFlowDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.purchase_request_detail_scrap_decision_do import PurchaseRequestDetailScrapDecision
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
 from module_admin.entity.do.scrap_inventory_do import ScrapInventory
+from module_admin.entity.do.scrap_inventory_flow_do import ScrapInventoryFlow
 from module_admin.entity.do.purchase_supplier_arrival_confirm_do import (
     PurchaseSupplierArrivalConfirm,
     PurchaseSupplierArrivalConfirmDetail,
@@ -26,6 +31,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
 from module_admin.entity.vo.design_order_vo import (
     DesignOrderDetailModel,
     DesignOrderItemDetailModel,
+    DesignOrderItemScrapDecisionModel,
     DesignOrderItemUpdateModel,
     DesignOrderModel,
     DesignOrderPageQueryModel,
@@ -66,6 +72,11 @@ class DesignOrderService:
     DIRECT_EDITABLE_STAGES = {"upload_import", "approval_confirm", "split_group", "supplier_decision"}
     SUPPLIER_COMMUNICATION_STAGES = {"place_order", "follow_up"}
     SHIPPING_LOCKED_STAGES = {"shipping_logistics", "receiving_inspection", "finish_inbound", "cancelled"}
+    SCRAP_DECISION_LABELS = {
+        "use": "使用闲置料",
+        "partial": "部分使用闲置料",
+        "skip": "不使用闲置料",
+    }
 
     @staticmethod
     def _to_number(value) -> float:
@@ -175,7 +186,7 @@ class DesignOrderService:
                         }
                     ),
                     "matchNote": (
-                        f"钢料尺寸可覆盖：废料{cls._format_size({'length': getattr(scrap, 'length', None), 'width': getattr(scrap, 'width', None), 'height': getattr(scrap, 'height', None)})}"
+                        f"钢料尺寸可覆盖：闲置料{cls._format_size({'length': getattr(scrap, 'length', None), 'width': getattr(scrap, 'width', None), 'height': getattr(scrap, 'height', None)})}"
                         f" >= 需求{cls._format_size(detail)}"
                         if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
                         else "五金字段匹配"
@@ -194,7 +205,7 @@ class DesignOrderService:
         total_available = sum(float(item.get("availableQuantity") or 0) for item in matched_candidates)
         return {
             "scrap_match_available": True,
-            "scrap_match_summary": f"有{len(matched_candidates)}条废料可匹配，可用数量{total_available:g}，请确认是否使用废料后再下单",
+            "scrap_match_summary": f"有{len(matched_candidates)}条闲置料可匹配，可用数量{total_available:g}，请确认是否使用闲置料后再下单",
             "scrap_match_candidates": matched_candidates[:3],
         }
 
@@ -508,6 +519,7 @@ class DesignOrderService:
         seq: int,
         request_stage_code: str | None,
         scraps: list[ScrapInventory] | None = None,
+        scrap_decision: PurchaseRequestDetailScrapDecision | None = None,
     ) -> dict:
         effective_stage_code = cls._effective_item_stage_code(request_stage_code, row)
         editability = cls._resolve_item_editability(effective_stage_code)
@@ -544,6 +556,25 @@ class DesignOrderService:
             edit_blocked_reason=editability["editBlockedReason"],
             modify_reason=row.get("design_change_impact_note"),
             request_stage_code=effective_stage_code,
+            scrap_decision_id=getattr(scrap_decision, "id", None),
+            scrap_decision=getattr(scrap_decision, "decision", None),
+            scrap_decision_status=getattr(scrap_decision, "status", None),
+            scrap_decision_label=(
+                cls.SCRAP_DECISION_LABELS.get(getattr(scrap_decision, "decision", None), None)
+                if scrap_decision and getattr(scrap_decision, "status", None) in {"active", "skipped"}
+                else None
+            ),
+            scrap_inventory_id=getattr(scrap_decision, "scrap_inventory_id", None),
+            scrap_reserved_quantity=(
+                cls._to_number(getattr(scrap_decision, "used_quantity", None))
+                if scrap_decision
+                else None
+            ),
+            purchase_quantity_after_deduction=(
+                cls._to_number(getattr(scrap_decision, "purchase_quantity_after_deduction", None))
+                if scrap_decision
+                else None
+            ),
             **scrap_match_payload,
         ).model_dump(by_alias=True)
 
@@ -1036,6 +1067,11 @@ class DesignOrderService:
         detail_rows = await cls._query_design_order_detail_rows(db, request_id)
         progress_payload = cls._resolve_stage_progress_payload(header)
         available_scraps = await cls._load_available_scraps_for_detail_rows(db, detail_rows)
+        latest_decisions = await PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids(
+            db,
+            [int(row["id"]) for row in detail_rows if row.get("id") is not None],
+        )
+        decision_map = {int(item.request_detail_id): item for item in latest_decisions}
 
         serialized_items = [
             cls._serialize_item_detail(
@@ -1043,6 +1079,7 @@ class DesignOrderService:
                 seq=index,
                 request_stage_code=progress_payload.get("currentStageCode"),
                 scraps=available_scraps,
+                scrap_decision=decision_map.get(int(row["id"])) if row.get("id") is not None else None,
             )
             for index, row in enumerate(detail_rows, start=1)
         ]
@@ -1068,6 +1105,247 @@ class DesignOrderService:
             items=[DesignOrderItemDetailModel.model_validate(item) for item in serialized_items],
         )
         return detail_model.model_dump(by_alias=True)
+
+    @classmethod
+    def _build_detail_match_row_from_entity(cls, detail: PurchaseRequestDetail) -> dict:
+        return {
+            "id": getattr(detail, "id", None),
+            "material_no": getattr(detail, "material_no", None),
+            "material_name": getattr(detail, "material_name", None),
+            "material_mark": getattr(detail, "material_mark", None),
+            "specification": getattr(detail, "specification", None),
+            "material_category": getattr(detail, "material_category", None),
+            "length": getattr(detail, "length", None),
+            "width": getattr(detail, "width", None),
+            "height": getattr(detail, "height", None),
+            "quantity": getattr(detail, "quantity", None),
+            "ordered_quantity": getattr(detail, "ordered_quantity", None),
+        }
+
+    @classmethod
+    async def _release_scrap_decision(
+        cls,
+        db: AsyncSession,
+        decision: PurchaseRequestDetailScrapDecision,
+        user_id: int | None,
+        *,
+        release_reason: str,
+    ) -> None:
+        used_quantity = cls._to_decimal(getattr(decision, "used_quantity", None))
+        scrap_inventory_id = getattr(decision, "scrap_inventory_id", None)
+        if scrap_inventory_id is not None and used_quantity > 0:
+            scrap = await ScrapInventoryDao.get_by_id_for_update(db, int(scrap_inventory_id))
+            if scrap:
+                before_available = cls._to_decimal(getattr(scrap, "available_quantity", None))
+                before_reserved = cls._to_decimal(getattr(scrap, "reserved_quantity", None))
+                after_available = before_available + used_quantity
+                after_reserved = max(Decimal("0"), before_reserved - used_quantity)
+                await ScrapInventoryDao.edit(
+                    db,
+                    int(scrap.id),
+                    {
+                        "available_quantity": after_available,
+                        "reserved_quantity": after_reserved,
+                        "status": "available",
+                        "updated_by": user_id,
+                        "updated_at": datetime.now(),
+                    },
+                )
+                await ScrapInventoryFlowDao.add(
+                    db,
+                    ScrapInventoryFlow(
+                        scrap_inventory_id=int(scrap.id),
+                        flow_type="release",
+                        quantity=used_quantity,
+                        before_quantity=before_available,
+                        after_quantity=after_available,
+                        business_type="purchase_request_detail",
+                        business_id=getattr(decision, "request_detail_id", None),
+                        remark=release_reason,
+                        created_by=user_id,
+                        created_at=datetime.now(),
+                    ),
+                )
+
+        await PurchaseRequestDetailScrapDecisionDao.update_values(
+            db,
+            int(decision.id),
+            {
+                "status": "released",
+                "updated_by": user_id,
+                "updated_at": datetime.now(),
+            },
+        )
+
+    @classmethod
+    async def save_scrap_decision_services(
+        cls,
+        db: AsyncSession,
+        detail_id: int,
+        decision_model: DesignOrderItemScrapDecisionModel,
+        user_id: int | None,
+    ) -> dict:
+        detail = await db.get(PurchaseRequestDetail, detail_id)
+        if not detail:
+            raise ServiceException(message="设计订单明细不存在")
+
+        active_decision = await PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_id(db, detail_id)
+        if active_decision:
+            await cls._release_scrap_decision(db, active_decision, user_id, release_reason="重新选择闲置料决策")
+
+        decision = str(decision_model.decision or "").strip().lower()
+        detail_quantity = cls._to_decimal(getattr(detail, "quantity", None))
+        if detail_quantity <= 0:
+            raise ServiceException(message="明细数量必须大于0")
+        ordered_quantity = cls._to_decimal(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0))
+                    .select_from(PurchaseOrderDetail)
+                    .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+                    .where(
+                        PurchaseOrderDetail.request_detail_id == detail_id,
+                        or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+                    )
+                )
+            ).scalar()
+        )
+        if ordered_quantity > 0:
+            raise ServiceException(message="已下单明细不能选择闲置料")
+
+        if decision in {"skip", "none", "no_use"}:
+            entity = await PurchaseRequestDetailScrapDecisionDao.add(
+                db,
+                PurchaseRequestDetailScrapDecision(
+                    request_detail_id=detail_id,
+                    scrap_inventory_id=None,
+                    decision="skip",
+                    matched_quantity=Decimal("0"),
+                    used_quantity=Decimal("0"),
+                    purchase_quantity_after_deduction=detail_quantity,
+                    match_score=Decimal("0"),
+                    match_note=cls._clean_text(decision_model.match_note) or "不使用闲置料",
+                    status="skipped",
+                    created_by=user_id,
+                    created_at=datetime.now(),
+                ),
+            )
+            await db.commit()
+            return {"id": entity.id, "decision": "skip", "status": "skipped"}
+
+        if decision not in {"use", "partial"}:
+            raise ServiceException(message="闲置料决策只能是使用、部分使用或不使用")
+        if decision_model.scrap_inventory_id is None:
+            raise ServiceException(message="请选择闲置库存")
+
+        scrap = await ScrapInventoryDao.get_by_id_for_update(db, int(decision_model.scrap_inventory_id))
+        if not scrap or getattr(scrap, "status", None) not in {"available", "reserved"}:
+            raise ServiceException(message="闲置库存不存在或不可用")
+
+        match_payload = cls._build_scrap_match_payload(cls._build_detail_match_row_from_entity(detail), [scrap])
+        if not match_payload.get("scrap_match_available"):
+            raise ServiceException(message="所选闲置库存与当前明细不匹配")
+
+        available_quantity = cls._to_decimal(getattr(scrap, "available_quantity", None))
+        used_quantity = (
+            cls._to_decimal(decision_model.used_quantity)
+            if decision_model.used_quantity is not None
+            else detail_quantity
+        )
+        if used_quantity <= 0:
+            raise ServiceException(message="使用闲置料数量必须大于0")
+        if used_quantity > detail_quantity:
+            raise ServiceException(message="使用闲置料数量不能超过需求数量")
+        if used_quantity > available_quantity:
+            raise ServiceException(message="使用闲置料数量不能超过闲置库存可用数量")
+        if decision == "use" and used_quantity < detail_quantity:
+            raise ServiceException(message="完全使用闲置料必须覆盖需求数量，数量不足请选择部分使用")
+
+        before_available = available_quantity
+        before_reserved = cls._to_decimal(getattr(scrap, "reserved_quantity", None))
+        after_available = before_available - used_quantity
+        after_reserved = before_reserved + used_quantity
+        await ScrapInventoryDao.edit(
+            db,
+            int(scrap.id),
+            {
+                "available_quantity": after_available,
+                "reserved_quantity": after_reserved,
+                "status": "reserved" if after_available <= 0 else "available",
+                "updated_by": user_id,
+                "updated_at": datetime.now(),
+            },
+        )
+        await ScrapInventoryFlowDao.add(
+            db,
+            ScrapInventoryFlow(
+                scrap_inventory_id=int(scrap.id),
+                flow_type="reserve",
+                quantity=used_quantity,
+                before_quantity=before_available,
+                after_quantity=after_available,
+                business_type="purchase_request_detail",
+                business_id=detail_id,
+                remark=cls._clean_text(decision_model.match_note) or "设计订单占用闲置料",
+                created_by=user_id,
+                created_at=datetime.now(),
+            ),
+        )
+
+        purchase_quantity_after_deduction = max(Decimal("0"), detail_quantity - used_quantity)
+        entity = await PurchaseRequestDetailScrapDecisionDao.add(
+            db,
+            PurchaseRequestDetailScrapDecision(
+                request_detail_id=detail_id,
+                scrap_inventory_id=int(scrap.id),
+                decision=decision,
+                matched_quantity=available_quantity,
+                used_quantity=used_quantity,
+                purchase_quantity_after_deduction=purchase_quantity_after_deduction,
+                match_score=Decimal("100"),
+                match_note=cls._clean_text(decision_model.match_note),
+                status="active",
+                created_by=user_id,
+                created_at=datetime.now(),
+            ),
+        )
+        await db.commit()
+        return {
+            "id": entity.id,
+            "decision": decision,
+            "status": "active",
+            "usedQuantity": float(used_quantity),
+            "purchaseQuantityAfterDeduction": float(purchase_quantity_after_deduction),
+        }
+
+    @classmethod
+    async def release_scrap_decision_services(
+        cls,
+        db: AsyncSession,
+        detail_id: int,
+        user_id: int | None,
+    ) -> dict:
+        active_decision = await PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_id(db, detail_id)
+        if not active_decision:
+            return {"released": False}
+        ordered_quantity = cls._to_decimal(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0))
+                    .select_from(PurchaseOrderDetail)
+                    .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+                    .where(
+                        PurchaseOrderDetail.request_detail_id == detail_id,
+                        or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+                    )
+                )
+            ).scalar()
+        )
+        if ordered_quantity > 0:
+            raise ServiceException(message="已下单明细不能释放闲置料")
+        await cls._release_scrap_decision(db, active_decision, user_id, release_reason="取消闲置料选择")
+        await db.commit()
+        return {"released": True}
 
     @classmethod
     async def update_design_order_item_services(

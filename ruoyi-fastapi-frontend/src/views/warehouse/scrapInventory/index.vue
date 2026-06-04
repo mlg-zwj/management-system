@@ -1,8 +1,8 @@
 <template>
   <div class="app-container scrap-inventory-page">
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch">
-      <el-form-item label="废料类型" prop="scrapCategory">
-        <el-select v-model="queryParams.scrapCategory" placeholder="请选择废料类型" clearable style="width: 150px">
+      <el-form-item label="闲置类型" prop="scrapCategory">
+        <el-select v-model="queryParams.scrapCategory" placeholder="请选择闲置类型" clearable style="width: 150px">
           <el-option v-for="item in scrapCategoryOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
@@ -11,10 +11,10 @@
           <el-option v-for="item in materialCategoryFilterOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
-      <el-form-item label="废料编号" prop="scrapNo">
+      <el-form-item label="闲置编号" prop="scrapNo">
         <el-input
           v-model="queryParams.scrapNo"
-          placeholder="请输入废料编号"
+          placeholder="请输入闲置编号"
           clearable
           style="width: 180px"
           @keyup.enter="handleQuery"
@@ -43,7 +43,7 @@
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
         <el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['material:scrap:add']">
-          新增废料
+          新增闲置
         </el-button>
       </el-col>
       <el-col :span="1.5">
@@ -61,8 +61,8 @@
 
     <el-table v-loading="loading" :data="scrapList" @selection-change="handleSelectionChange">
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="废料编号" prop="scrapNo" min-width="150" />
-      <el-table-column label="废料类型" width="110" align="center">
+      <el-table-column label="闲置编号" prop="scrapNo" min-width="150" />
+      <el-table-column label="闲置类型" width="110" align="center">
         <template #default="{ row }">
           <el-tag :type="row.scrapCategory === 'steel_scrap' ? 'success' : 'info'">
             {{ labelScrapCategory(row.scrapCategory) }}
@@ -114,8 +114,8 @@
       <el-form ref="scrapRef" :model="form" :rules="rules" label-width="96px">
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="废料类型" prop="scrapCategory">
-              <el-select v-model="form.scrapCategory" placeholder="请选择废料类型" style="width: 100%" @change="handleScrapCategoryChange">
+            <el-form-item label="闲置类型" prop="scrapCategory">
+              <el-select v-model="form.scrapCategory" placeholder="请选择闲置类型" style="width: 100%" @change="handleScrapCategoryChange">
                 <el-option v-for="item in scrapCategoryOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
@@ -224,10 +224,10 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="废料库存详情" v-model="detailOpen" width="860px" append-to-body>
+    <el-dialog title="闲置库存详情" v-model="detailOpen" width="860px" append-to-body>
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="废料编号">{{ detail.scrapNo || "-" }}</el-descriptions-item>
-        <el-descriptions-item label="废料类型">{{ labelScrapCategory(detail.scrapCategory) }}</el-descriptions-item>
+        <el-descriptions-item label="闲置编号">{{ detail.scrapNo || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="闲置类型">{{ labelScrapCategory(detail.scrapCategory) }}</el-descriptions-item>
         <el-descriptions-item label="物料种类">{{ detail.materialCategoryLabel || "-" }}</el-descriptions-item>
         <el-descriptions-item label="物料编码">{{ detail.materialNo || "-" }}</el-descriptions-item>
         <el-descriptions-item label="物料名称">{{ detail.materialName || "-" }}</el-descriptions-item>
@@ -261,8 +261,8 @@ import {
 const { proxy } = getCurrentInstance();
 
 const scrapCategoryOptions = [
-  { label: "钢料废料", value: "steel_scrap" },
-  { label: "五金废料", value: "hardware_scrap" }
+  { label: "钢料闲置", value: "steel_scrap" },
+  { label: "五金闲置", value: "hardware_scrap" }
 ];
 const materialCategoryFilterOptions = [
   { label: "钢料", value: "steel_plate" },
@@ -302,7 +302,7 @@ const data = reactive({
   },
   form: {},
   rules: {
-    scrapCategory: [{ required: true, message: "请选择废料类型", trigger: "change" }],
+    scrapCategory: [{ required: true, message: "请选择闲置类型", trigger: "change" }],
     materialCategory: [{ required: true, message: "请选择物料种类", trigger: "change" }],
     materialName: [{ required: true, message: "请输入物料名称", trigger: "blur" }],
     quantity: [{ required: true, message: "请输入总数量", trigger: "blur" }]
@@ -418,19 +418,19 @@ function handleSelectionChange(selection) {
 
 function handleAdd() {
   resetForm();
-  title.value = "新增废料库存";
+  title.value = "新增闲置库存";
   open.value = true;
 }
 
 function handleUpdate(row) {
   const scrapId = row?.id || ids.value[0];
   if (!scrapId) {
-    ElMessage.warning("请选择需要修改的废料库存");
+    ElMessage.warning("请选择需要修改的闲置库存");
     return;
   }
   getScrapInventory(scrapId).then((response) => {
     form.value = { ...defaultForm(), ...normalizeRow(response.data || response) };
-    title.value = "修改废料库存";
+    title.value = "修改闲置库存";
     open.value = true;
   });
 }
@@ -445,10 +445,10 @@ function handleDetail(row) {
 function handleDelete(row) {
   const scrapIds = row?.id || ids.value.join(",");
   if (!scrapIds) {
-    ElMessage.warning("请选择需要删除的废料库存");
+    ElMessage.warning("请选择需要删除的闲置库存");
     return;
   }
-  ElMessageBox.confirm(`是否确认删除废料库存 ${scrapIds}？`, "提示", { type: "warning" }).then(() => {
+  ElMessageBox.confirm(`是否确认删除闲置库存 ${scrapIds}？`, "提示", { type: "warning" }).then(() => {
     delScrapInventory(scrapIds).then(() => {
       ElMessage.success("删除成功");
       getList();

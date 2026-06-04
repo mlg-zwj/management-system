@@ -22,3 +22,18 @@ export function updateDesignOrderItem(detailId, data) {
     data,
   });
 }
+
+export function saveDesignOrderItemScrapDecision(detailId, data) {
+  return request({
+    url: `/design/order/item/${detailId}/scrap-decision`,
+    method: "post",
+    data,
+  });
+}
+
+export function releaseDesignOrderItemScrapDecision(detailId) {
+  return request({
+    url: `/design/order/item/${detailId}/scrap-release`,
+    method: "post",
+  });
+}
