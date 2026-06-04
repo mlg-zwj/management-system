@@ -7,8 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.purchase_request_detail_scrap_decision_dao import PurchaseRequestDetailScrapDecisionDao
+from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.scrap_inventory_dao import ScrapInventoryDao
 from module_admin.dao.scrap_inventory_flow_dao import ScrapInventoryFlowDao
+from module_admin.dao.workflow_dao import WorkflowDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_request_detail_scrap_decision_do import PurchaseRequestDetailScrapDecision
@@ -28,6 +30,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDeliveryDetail,
     PurchaseSupplierDeliveryException,
 )
+from module_admin.entity.do.workflow_do import ProcessInstance
 from module_admin.entity.vo.design_order_vo import (
     DesignOrderDetailModel,
     DesignOrderItemDetailModel,
@@ -38,8 +41,10 @@ from module_admin.entity.vo.design_order_vo import (
     DesignOrderStageNodeModel,
     DesignOrderSummaryModel,
 )
+from module_admin.entity.vo.workflow_vo import StartProcessModel
 from module_admin.service.material_service import MaterialService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
+from module_admin.service.workflow_service import WorkflowService
 
 
 class DesignOrderService:
@@ -73,8 +78,8 @@ class DesignOrderService:
     SUPPLIER_COMMUNICATION_STAGES = {"place_order", "follow_up"}
     SHIPPING_LOCKED_STAGES = {"shipping_logistics", "receiving_inspection", "finish_inbound", "cancelled"}
     SCRAP_DECISION_LABELS = {
-        "use": "使用闲置料",
-        "partial": "部分使用闲置料",
+        "use": "已使用闲置料",
+        "partial": "已部分使用闲置料",
         "skip": "不使用闲置料",
     }
     SCRAP_DECISION_USED_LABELS = {
@@ -641,7 +646,7 @@ class DesignOrderService:
             request_no=request_no,
             mold_no=row.get("mold_no") or "-",
             type_label=cls._build_type_label(source_type),
-            item_count=int(row.get("detail_count") or 0),
+            item_count=max(0, int(row.get("detail_count") or 0) - int(row.get("idle_covered_count") or 0)),
             source_type=source_label,
             source_label=source_label,
             status_label=cls._resolve_order_status_label(row, progress_payload),
@@ -663,6 +668,23 @@ class DesignOrderService:
                 PurchaseRequestDetail.request_id.label("request_id"),
                 func.count(PurchaseRequestDetail.id).label("detail_count"),
                 func.max(PurchaseRequestDetail.mold_no).label("mold_no"),
+            )
+            .group_by(PurchaseRequestDetail.request_id)
+            .subquery()
+        )
+        idle_covered_subquery = (
+            select(
+                PurchaseRequestDetail.request_id.label("request_id"),
+                func.count(func.distinct(PurchaseRequestDetail.id)).label("idle_covered_count"),
+            )
+            .select_from(PurchaseRequestDetail)
+            .join(
+                PurchaseRequestDetailScrapDecision,
+                PurchaseRequestDetailScrapDecision.request_detail_id == PurchaseRequestDetail.id,
+            )
+            .where(
+                PurchaseRequestDetailScrapDecision.status.in_(["active", "used"]),
+                PurchaseRequestDetailScrapDecision.purchase_quantity_after_deduction <= 0,
             )
             .group_by(PurchaseRequestDetail.request_id)
             .subquery()
@@ -760,6 +782,7 @@ class DesignOrderService:
                 PurchaseRequest.abnormal_flag,
                 PurchaseRequest.abnormal_reason,
                 func.coalesce(detail_subquery.c.detail_count, 0).label("detail_count"),
+                func.coalesce(idle_covered_subquery.c.idle_covered_count, 0).label("idle_covered_count"),
                 detail_subquery.c.mold_no.label("mold_no"),
                 func.coalesce(order_subquery.c.purchase_order_count, 0).label("purchase_order_count"),
                 func.coalesce(order_subquery.c.accepted_order_count, 0).label("accepted_order_count"),
@@ -770,6 +793,7 @@ class DesignOrderService:
                 func.coalesce(inbound_subquery.c.inbound_count, 0).label("inbound_count"),
             )
             .outerjoin(detail_subquery, detail_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(idle_covered_subquery, idle_covered_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(order_subquery, order_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(split_subquery, split_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(delivery_subquery, delivery_subquery.c.request_id == PurchaseRequest.id)
@@ -850,6 +874,23 @@ class DesignOrderService:
                 PurchaseRequestDetail.request_id.label("request_id"),
                 func.count(PurchaseRequestDetail.id).label("detail_count"),
                 func.max(PurchaseRequestDetail.mold_no).label("mold_no"),
+            )
+            .group_by(PurchaseRequestDetail.request_id)
+            .subquery()
+        )
+        idle_covered_subquery = (
+            select(
+                PurchaseRequestDetail.request_id.label("request_id"),
+                func.count(func.distinct(PurchaseRequestDetail.id)).label("idle_covered_count"),
+            )
+            .select_from(PurchaseRequestDetail)
+            .join(
+                PurchaseRequestDetailScrapDecision,
+                PurchaseRequestDetailScrapDecision.request_detail_id == PurchaseRequestDetail.id,
+            )
+            .where(
+                PurchaseRequestDetailScrapDecision.status.in_(["active", "used"]),
+                PurchaseRequestDetailScrapDecision.purchase_quantity_after_deduction <= 0,
             )
             .group_by(PurchaseRequestDetail.request_id)
             .subquery()
@@ -947,6 +988,7 @@ class DesignOrderService:
                 PurchaseRequest.abnormal_flag,
                 PurchaseRequest.abnormal_reason,
                 func.coalesce(detail_subquery.c.detail_count, 0).label("detail_count"),
+                func.coalesce(idle_covered_subquery.c.idle_covered_count, 0).label("idle_covered_count"),
                 detail_subquery.c.mold_no.label("mold_no"),
                 func.coalesce(split_subquery.c.split_group_count, 0).label("split_group_count"),
                 (func.coalesce(split_subquery.c.supplier_decision_done_count, 0) > 0).label("supplier_decision_done"),
@@ -957,6 +999,7 @@ class DesignOrderService:
                 func.coalesce(inbound_subquery.c.inbound_count, 0).label("inbound_count"),
             )
             .outerjoin(detail_subquery, detail_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(idle_covered_subquery, idle_covered_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(split_subquery, split_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(order_subquery, order_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(delivery_subquery, delivery_subquery.c.request_id == PurchaseRequest.id)
@@ -1166,41 +1209,126 @@ class DesignOrderService:
         if not cls._can_design_approve(header):
             raise ServiceException(message="当前设计订单不能重复转采购审批")
 
-        detail_rows = await cls._query_design_order_detail_rows(db, request_id)
-        available_scraps = await cls._load_available_scraps_for_detail_rows(db, detail_rows)
-        detail_ids = [int(row["id"]) for row in detail_rows if row.get("id") is not None]
-        latest_decisions = await PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids(db, detail_ids)
-        decision_map = {
-            int(item.request_detail_id): item
-            for item in latest_decisions
-            if getattr(item, "status", None) in {"active", "skipped"}
-        }
-
-        unresolved_rows: list[str] = []
-        for index, row in enumerate(detail_rows, start=1):
-            detail_id = int(row.get("id") or 0)
-            if detail_id in decision_map:
-                continue
-            if cls._to_number(row.get("ordered_quantity")) > 0:
-                continue
-            match_payload = cls._build_scrap_match_payload(row, available_scraps)
-            if match_payload.get("scrap_match_available"):
-                unresolved_rows.append(str(index))
-
-        if unresolved_rows:
-            raise ServiceException(message=f"第{', '.join(unresolved_rows)}行存在可用闲置料，请先选择使用、部分使用或不使用")
-
         request = await db.get(PurchaseRequest, request_id)
         if not request or getattr(request, "source_system", None) != "design_upload":
             raise ServiceException(message="设计订单不存在")
         now = datetime.now()
+        instance = await WorkflowService.start_process_services(
+            db,
+            StartProcessModel(
+                process_code="purchase_request_approval",
+                business_type="purchase_request",
+                business_id=request_id,
+                business_no=getattr(request, "request_no", None),
+                title=getattr(request, "title", None) or f"采购申请审批-{getattr(request, 'request_no', request_id)}",
+            ),
+            user_id or int(getattr(request, "applicant_id", 0) or 0) or 0,
+            str(user_id or getattr(request, "applicant_name", None) or "系统"),
+        )
         request.approval_status = "pending"
+        request.workflow_instance_id = instance.id
         request.current_stage_code = "approval_confirm"
         request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
         request.updated_by = user_id
         request.updated_at = now
         await db.commit()
         return {"requestId": request_id, "approvalStatus": "pending"}
+
+    @classmethod
+    async def _query_design_order_detail_ids(cls, db: AsyncSession, request_id: int) -> list[int]:
+        result = await db.execute(
+            select(PurchaseRequestDetail.id)
+            .where(PurchaseRequestDetail.request_id == int(request_id))
+            .order_by(PurchaseRequestDetail.id.asc())
+        )
+        return [int(item) for item in result.scalars().all() if item is not None]
+
+    @classmethod
+    async def _has_purchase_order_details(cls, db: AsyncSession, detail_ids: list[int]) -> bool:
+        if not detail_ids:
+            return False
+        result = await db.execute(
+            select(func.count(PurchaseOrderDetail.id))
+            .select_from(PurchaseOrderDetail)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+            .where(
+                PurchaseOrderDetail.request_detail_id.in_(detail_ids),
+                or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
+            )
+        )
+        return int(result.scalar() or 0) > 0
+
+    @classmethod
+    async def _release_active_scrap_decisions_for_details(
+        cls,
+        db: AsyncSession,
+        detail_ids: list[int],
+        user_id: int | None,
+    ) -> int:
+        active_decisions = await PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids(db, detail_ids)
+        for decision in active_decisions:
+            await cls._release_scrap_decision(db, decision, user_id, release_reason="设计订单删除释放闲置料占用")
+        return len(active_decisions)
+
+    @classmethod
+    async def _cancel_pending_workflows_for_request(cls, db: AsyncSession, request_id: int) -> int:
+        result = await db.execute(
+            select(ProcessInstance).where(
+                ProcessInstance.business_type == "purchase_request",
+                ProcessInstance.business_id == int(request_id),
+                ProcessInstance.status == "pending",
+                ProcessInstance.is_deleted == 0,
+            )
+        )
+        instances = list(result.scalars().all())
+        now = datetime.now()
+        for instance in instances:
+            instance.status = "cancelled"
+            instance.end_time = now
+            instance.updated_at = now
+            await WorkflowDao.cancel_todo_tasks_by_instance(db, int(instance.id))
+        return len(instances)
+
+    @classmethod
+    async def delete_design_order_services(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int | None,
+    ) -> dict:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if (
+            not request
+            or getattr(request, "source_system", None) != "design_upload"
+            or int(getattr(request, "is_deleted", 0) or 0) == 1
+        ):
+            raise ServiceException(message="设计订单不存在")
+
+        detail_ids = await cls._query_design_order_detail_ids(db, int(request_id))
+        if await cls._has_purchase_order_details(db, detail_ids):
+            raise ServiceException(message="已下单的设计订单不能删除")
+
+        released_count = await cls._release_active_scrap_decisions_for_details(db, detail_ids, user_id)
+        await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, [int(request_id)], operator_id=user_id)
+        cancelled_workflow_count = await cls._cancel_pending_workflows_for_request(db, int(request_id))
+
+        now = datetime.now()
+        request.status = 4
+        request.approval_status = "cancelled"
+        request.approval_comment = "设计订单删除"
+        request.last_approval_time = now
+        request.current_stage_code = "cancelled"
+        request.stage_snapshot = None
+        request.is_deleted = 1
+        request.updated_by = user_id
+        request.updated_at = now
+        await db.commit()
+        return {
+            "requestId": int(request_id),
+            "deleted": True,
+            "releasedIdleDecisionCount": released_count,
+            "cancelledWorkflowCount": cancelled_workflow_count,
+        }
 
     @classmethod
     def _build_detail_match_row_from_entity(cls, detail: PurchaseRequestDetail) -> dict:

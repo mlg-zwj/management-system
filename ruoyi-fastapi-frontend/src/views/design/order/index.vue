@@ -72,9 +72,17 @@
             <span class="design-order-page__time">{{ formatCreatedAt(scope.row.createdAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="scope">
             <el-button type="primary" link @click="openDetail(scope.row)">详情</el-button>
+            <el-button
+              type="danger"
+              link
+              :loading="String(deletingRequestId || '') === String(scope.row.requestId ?? scope.row.id)"
+              @click="handleDelete(scope.row)"
+            >
+              删除
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -163,7 +171,7 @@
                 <el-table-column label="闲置匹配" width="130" align="center">
                   <template #default="{ row }">
                     <el-popover
-                      v-if="row.scrapMatchAvailable"
+                      v-if="row.scrapMatchAvailable && !['active', 'skipped'].includes(String(row.scrapDecisionStatus || ''))"
                       placement="left"
                       width="360"
                       trigger="hover"
@@ -200,7 +208,7 @@
                       </div>
                       <template #reference>
                         <el-tag type="warning" effect="light">
-                          {{ row.scrapDecisionLabel || "有闲置" }}
+                          {{ row.scrapDecisionLabel || "有可用闲置料" }}
                         </el-tag>
                       </template>
                     </el-popover>
@@ -296,6 +304,7 @@ import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   approveDesignOrder,
+  deleteDesignOrder,
   getDesignOrderDetail,
   listDesignOrder,
   releaseDesignOrderItemScrapDecision,
@@ -312,6 +321,7 @@ const orderList = ref([]);
 const detailData = ref(null);
 const editingItemId = ref(null);
 const savingItemId = ref(null);
+const deletingRequestId = ref(null);
 const currentDetailRequestId = ref(null);
 const editDraft = reactive({
   materialMark: "",
@@ -557,6 +567,36 @@ async function openDetail(row = {}) {
   }
 }
 
+async function handleDelete(row = {}) {
+  const requestId = row.requestId ?? row.id;
+  if (!requestId || deletingRequestId.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "确认删除该设计订单？删除后会释放已占用的闲置料，并从设计订单和采购审批中移除。",
+      "删除设计订单",
+      {
+        type: "warning",
+        confirmButtonText: "确认删除",
+        cancelButtonText: "取消",
+      }
+    );
+    deletingRequestId.value = requestId;
+    await deleteDesignOrder(requestId);
+    ElMessage.success("删除成功");
+    if (String(currentDetailRequestId.value || "") === String(requestId)) {
+      detailOpen.value = false;
+      detailData.value = null;
+      currentDetailRequestId.value = null;
+    }
+    await getList();
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    ElMessage.error(error?.message || "删除失败");
+  } finally {
+    deletingRequestId.value = null;
+  }
+}
+
 async function saveRowEdit(row = {}) {
   const materialMark = String(editDraft.materialMark || "").trim();
   const specification = String(editDraft.specification || "").trim();
@@ -686,21 +726,10 @@ async function releaseIdleDecision(row = {}) {
   }
 }
 
-function getUnresolvedIdleRows() {
-  return (detailData.value?.items || []).filter((item) => (
-    item.scrapMatchAvailable && !["active", "skipped"].includes(String(item.scrapDecisionStatus || ""))
-  ));
-}
-
 async function approveCurrentDesignOrder() {
   if (!detailData.value?.requestId || approvingDesign.value) return;
-  const unresolvedRows = getUnresolvedIdleRows();
-  if (unresolvedRows.length > 0) {
-    ElMessage.warning(`还有 ${unresolvedRows.length} 行可匹配闲置料，请先选择使用、部分使用或不使用`);
-    return;
-  }
   try {
-    await ElMessageBox.confirm("确认已完成闲置料决策，并转入采购审批？", "转采购审批", {
+    await ElMessageBox.confirm("确认转入采购审批？已选择的闲置料会保留，未选择的物料将正常采购。", "转采购审批", {
       type: "warning",
       confirmButtonText: "确认转交",
       cancelButtonText: "取消"
