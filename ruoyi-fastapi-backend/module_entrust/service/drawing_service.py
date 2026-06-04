@@ -28,6 +28,7 @@ PART_DRAWINGS_REL = 'uploads/part_drawings'
 # 3D 图纸保存根目录
 DRAWINGS_3D_DIR = str(Path(__file__).resolve().parent.parent.parent.parent / 'uploads' / '3D')
 DRAWINGS_3D_REL = 'uploads/3D'
+PREVIEW_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg'}
 
 
 def latest_drawing_order():
@@ -88,6 +89,89 @@ def normalize_part_code(mold_code: str, raw: str) -> str:
             result = re.sub(r'^M\d{6}[.\-]?P\d+[.\-]', '', p, flags=re.IGNORECASE)
         cleaned.append(result)
     return ','.join(cleaned)
+
+
+def _normalize_lookup_token(value: str) -> str:
+    return re.sub(r'[^A-Z0-9]+', '', str(value or '').upper())
+
+
+def _is_preview_image_path(path: str | None) -> bool:
+    return Path(str(path or '')).suffix.lower() in PREVIEW_IMAGE_EXTENSIONS
+
+
+def _iter_attached_order_preview_candidates(cad_root: str | None, mold_code: str, part_code: str) -> list[Path]:
+    if not cad_root:
+        return []
+    root = Path(cad_root)
+    if not root.exists() or not root.is_dir():
+        return []
+
+    mold_token = _normalize_lookup_token(mold_code)
+    mold_base_match = re.search(r'M\d{6}', str(mold_code or '').upper())
+    mold_base_token = _normalize_lookup_token(mold_base_match.group(0)) if mold_base_match else ''
+    part_token = _normalize_lookup_token(part_code)
+    if not part_token:
+        return []
+
+    matches: list[Path] = []
+    for path in root.rglob('*'):
+        if not path.is_file() or path.suffix.lower() not in PREVIEW_IMAGE_EXTENSIONS:
+            continue
+        stem_token = _normalize_lookup_token(path.stem)
+        parent_token = _normalize_lookup_token(str(path.parent))
+        location_token = stem_token + parent_token
+        if part_token not in stem_token:
+            continue
+        if mold_token and mold_token not in location_token and mold_base_token not in location_token:
+            continue
+        matches.append(path)
+
+    matches.sort(key=lambda p: (p.stat().st_mtime, len(str(p))), reverse=True)
+    return matches
+
+
+async def _register_existing_preview_image(
+    db: AsyncSession,
+    mold_code: str,
+    part_code: str,
+    preview_path: Path,
+) -> EntrustDrawing:
+    resolved_path = preview_path.resolve()
+    file_name = preview_path.name
+    file_size_kb = int(preview_path.stat().st_size / 1024) if preview_path.exists() else 0
+
+    existing = (await db.execute(
+        select(EntrustDrawing).where(
+            EntrustDrawing.mold_code == mold_code,
+            EntrustDrawing.part_code == part_code,
+            EntrustDrawing.status == 'available',
+        ).order_by(*latest_drawing_order())
+    )).scalar_one_or_none()
+    if existing:
+        existing.file_name = file_name
+        existing.file_path = str(resolved_path)
+        existing.file_size_kb = file_size_kb
+        existing.source_type = 'preview_image'
+        existing.updated_at = datetime.now()
+        await db.flush()
+        return existing
+
+    drawing = EntrustDrawing(
+        mold_code=mold_code,
+        part_code=part_code,
+        file_name=file_name,
+        file_path=str(resolved_path),
+        file_size_kb=file_size_kb,
+        version=1,
+        is_latest=True,
+        source_type='preview_image',
+        split_at=datetime.now(),
+        status='available',
+        remark='hardware attached-order preview image',
+    )
+    db.add(drawing)
+    await db.flush()
+    return drawing
 
 
 def find_and_copy_3d_prt(mold_code: str) -> Optional[str]:
@@ -163,6 +247,7 @@ async def lookup_drawings(
     db: AsyncSession,
     mold_code: str,
     part_codes_str: str,
+    cad_root: str | None = None,
 ) -> List[dict]:
     """
     批量查找图纸（询价时调用）
@@ -176,13 +261,13 @@ async def lookup_drawings(
     results = []
     for pc in part_codes:
         pc = normalize_part_code(mold_code, pc)
-        result = await _lookup_single(db, mold_code, pc)
+        result = await _lookup_single(db, mold_code, pc, cad_root=cad_root)
         results.append(result)
 
     return results
 
 
-async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> dict:
+async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str, cad_root: str | None = None) -> dict:
     """查找单个零件的图纸"""
 
     # Step1: 查数据库（取最新版）
@@ -193,6 +278,16 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
         EntrustDrawing.status == 'available',
     ).order_by(*latest_drawing_order()).limit(1)
     row = (await db.execute(stmt)).scalar_one_or_none()
+
+    missing_existing_file = False
+    if row and not os.path.exists(_drawing_abs_path(row)):
+        logger.warning(f'[图纸查找] 数据库记录存在但文件不存在，尝试重新拆图: {row.file_path}')
+        missing_existing_file = True
+        row = None
+
+    if cad_root and row and not _is_preview_image_path(row.file_path):
+        logger.info('[drawing lookup] attached-order mode ignores non-preview drawing path: %s', row.file_path)
+        row = None
 
     if row:
         # 如果该模具的图纸记录还没有关联 3D 文件，尝试查找
@@ -220,6 +315,32 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
         }
 
     # Step2: 检查该模具是否已做过全量拆图（避免重复拆）
+    preview_candidates = _iter_attached_order_preview_candidates(cad_root, mold_code, part_code)
+    if preview_candidates:
+        drawing = await _register_existing_preview_image(db, mold_code, part_code, preview_candidates[0])
+        logger.info(
+            '[drawing lookup] reused attached-order preview image, skipped split: %s/%s -> %s',
+            mold_code,
+            part_code,
+            preview_candidates[0],
+        )
+        return {
+            'part_code': part_code,
+            'found': True,
+            'source': 'preview_image',
+            'download_url': f'/entrust/drawing/download/{drawing.id}',
+            'file_path': drawing.file_path,
+            'drawing_id': drawing.id,
+            'file_3d': drawing.file_3d,
+        }
+
+    if cad_root:
+        return {
+            'part_code': part_code,
+            'found': False,
+            'message': f'附图订购未找到可预览图片: {part_code}',
+        }
+
     split_count = (await db.execute(
         select(func.count()).select_from(EntrustDrawing).where(
             EntrustDrawing.mold_code == mold_code,
@@ -228,7 +349,7 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
         )
     )).scalar()
 
-    if split_count > 0:
+    if split_count > 0 and not missing_existing_file:
         # 已经拆过了，说明原图中确实没有这个零件
         return {
             'part_code': part_code,
@@ -245,8 +366,8 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str) -> di
         }
 
     try:
-        cad_root, oda_path = _get_cad_config()
-        source_dwg = find_latest_dwg_path(mold_code, z_root=cad_root)
+        default_cad_root, oda_path = _get_cad_config()
+        source_dwg = find_latest_dwg_path(mold_code, z_root=cad_root or default_cad_root)
         if not source_dwg or not os.path.exists(source_dwg):
             return {
                 'part_code': part_code,
@@ -370,6 +491,11 @@ async def _do_full_split(
             dxf_save_path = save_dir / f'{part_name}.dxf'
             if not dxf_save_path.exists() and os.path.exists(dxf_full):
                 shutil.copyfile(dxf_full, dxf_save_path)
+
+            png_full = os.path.join(exported_dir, f'{part_name}.png')
+            png_save_path = save_dir / f'{part_name}.png'
+            if not png_save_path.exists() and os.path.exists(png_full):
+                shutil.copyfile(png_full, png_save_path)
 
             file_size_kb = int(os.path.getsize(save_path) / 1024) if save_path.exists() else 0
 
@@ -534,6 +660,8 @@ async def get_drawing_by_id(db: AsyncSession, drawing_id: int) -> Optional[Entru
 def _drawing_abs_path(drawing: EntrustDrawing) -> str:
     """解析图纸在磁盘上的绝对路径"""
     rel_path = drawing.file_path or ''
+    if os.path.isabs(rel_path):
+        return rel_path
     if rel_path.startswith(PART_DRAWINGS_REL):
         rel_path = rel_path[len(PART_DRAWINGS_REL) + 1:]
     return os.path.join(PART_DRAWINGS_DIR, rel_path)

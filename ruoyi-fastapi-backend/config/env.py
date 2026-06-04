@@ -2,6 +2,7 @@ import argparse
 import configparser
 import os
 import sys
+from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -203,6 +204,15 @@ class OutsourceDbSettings(BaseSettings):
     outsource_db_database: str = 'postgres'
 
 
+class HardwareDrawingSettings(BaseSettings):
+    """
+    五金图纸目录配置
+    """
+
+    hardware_drawing_total_dir: str = str(Path(__file__).resolve().parents[3] / 'total')
+    hardware_attached_order_dir: str = ''
+
+
 class GenSettings:
     """
     代码生成配置
@@ -348,6 +358,9 @@ class GetConfig:
     def get_outsource_db_config(self) -> OutsourceDbSettings:
         return OutsourceDbSettings()
 
+    def get_hardware_drawing_config(self) -> HardwareDrawingSettings:
+        return HardwareDrawingSettings()
+
     def get_gen_config(self) -> GenSettings:
         """
         获取代码生成配置
@@ -423,6 +436,7 @@ CompanyConfig = get_config.get_company_config()
 # External read-only databases used by entrust module
 CostDbConfig = get_config.get_cost_db_config()
 OutsourceDbConfig = get_config.get_outsource_db_config()
+HardwareDrawingConfig = get_config.get_hardware_drawing_config()
 # 代码生成配置
 GenConfig = get_config.get_gen_config()
 # 上传配置

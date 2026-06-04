@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from urllib.parse import quote
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,8 @@ from module_admin.entity.do.material_density_do import MaterialDensity
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.vo.design_upload_vo import DesignUploadParseResultModel
+from module_admin.service.hardware_drawing_service import HardwareDrawingService
+from config.env import HardwareDrawingConfig
 
 
 class DesignUploadParseService:
@@ -28,6 +31,11 @@ class DesignUploadParseService:
     CONTENT_MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})(?:[-._]?\s*(P\d{1,3}))?", re.IGNORECASE)
     _DRAWING_SEARCH_READY = False
     _DRAWING_SEARCH_FUNC = None
+    HARDWARE_STANDARD_NAME_KEYWORDS = ("厂内标准", "自家标准件", "瑞利杰标准", "RLJ标准")
+    HARDWARE_DRAWING_TOTAL_DIR = Path(HardwareDrawingConfig.hardware_drawing_total_dir)
+    STANDARD_HARDWARE_DRAWING_DIR = HARDWARE_DRAWING_TOTAL_DIR / "瑞利杰厂内标准件"
+    STANDARD_HARDWARE_DRAWING_EXTENSIONS = {".png", ".jpg", ".jpeg", ".pdf", ".bmp", ".webp"}
+    STANDARD_HARDWARE_DRAWING_EXCLUDE_KEYWORDS = ("负载图",)
 
     DEFAULT_STEEL_TECH_REQUIREMENTS = {
         "requirements": [
@@ -132,6 +140,8 @@ class DesignUploadParseService:
             if payload.get("mold_code"):
                 mold_code = payload["mold_code"]
             warnings.extend(payload.get("warnings", []))
+            if db is not None and sheet_type == "hardware" and mold_code and preview_rows:
+                warnings.extend(await cls._enrich_attached_order_rows_with_drawings(db, mold_code, preview_rows))
             if sheet_type == "steel":
                 missing_density_marks = cls._find_missing_density_materials(preview_rows, density_map)
                 if missing_density_marks:
@@ -1088,6 +1098,7 @@ class DesignUploadParseService:
             row["spec_raw"] = cls._normalize_text(str(row.get("spec_raw") or ""))
             row["material_mark"] = cls._normalize_text(str(row.get("material_mark") or ""))
             row["remark"] = cls._normalize_text(str(row.get("remark") or ""))
+            row["material_type"] = cls._detect_hardware_material_type(row)
 
             if row["item_code_full"] in {"鍚堣", "合计"}:
                 continue
@@ -1101,8 +1112,61 @@ class DesignUploadParseService:
         return cleaned_rows, clean_report
 
     @classmethod
+    def _detect_hardware_material_type(cls, row: dict) -> str:
+        item_name = cls._normalize_text(str(row.get("item_name") or ""))
+        remark = cls._normalize_text(str(row.get("remark") or ""))
+        spec_raw = cls._normalize_text(str(row.get("spec_raw") or ""))
+        item_name_upper = item_name.upper()
+
+        if "附图订购" in item_name or "附图订购" in remark:
+            return "附图订购"
+        if any(keyword.upper() in item_name_upper for keyword in cls.HARDWARE_STANDARD_NAME_KEYWORDS):
+            return "厂内标准"
+        if spec_raw.upper().startswith("R-BZ"):
+            return "厂内标准"
+        return "米思米"
+
+    @classmethod
     def _enrich_hardware_rows_with_drawings(cls, rows: list[dict]) -> None:
         for row in rows:
+            if row.get("material_type") == "厂内标准":
+                match = cls._match_standard_hardware_drawing(row)
+                if match:
+                    row["drawing_match"] = True
+                    row["drawing_name"] = match.name
+                    row["drawing_file_name"] = match.name
+                    row["drawing_pdf"] = str(match)
+                    row["drawing_source"] = "厂内标准"
+                    row["drawing_category"] = "厂内标准"
+                    row["drawing_preview_url"] = cls._build_standard_drawing_preview_url(match)
+                    row["drawing_flag"] = "有图"
+                else:
+                    row["drawing_match"] = False
+                    row["drawing_flag"] = "无图"
+                continue
+
+            if row.get("material_type") == "米思米":
+                match = cls._match_misumi_hardware_drawing(row)
+                if match:
+                    row["drawing_match"] = True
+                    row["drawing_name"] = match.get("item_name") or ""
+                    row["drawing_file_name"] = match.get("pdf_file_name") or ""
+                    row["drawing_pdf"] = match.get("pdf_path") or ""
+                    row["drawing_source"] = "米思米"
+                    row["drawing_category"] = "米思米"
+                    row["drawing_part_category"] = match.get("category") or ""
+                    row["drawing_preview_url"] = cls._build_misumi_drawing_preview_url(match)
+                    row["drawing_flag"] = "有图"
+                else:
+                    row["drawing_match"] = False
+                    row["drawing_flag"] = "无图"
+                continue
+
+            if row.get("material_type") == "附图订购":
+                row["drawing_match"] = False
+                row["drawing_flag"] = "无图"
+                continue
+
             drawing_flag = cls._normalize_text(str(row.get("drawing_flag") or ""))
             if drawing_flag and drawing_flag not in {"-", "无图", "否", "false", "0"}:
                 row["drawing_match"] = True
@@ -1122,6 +1186,242 @@ class DesignUploadParseService:
             else:
                 row["drawing_match"] = False
                 row["drawing_flag"] = drawing_flag or "-"
+
+    @classmethod
+    def _match_standard_hardware_drawing(cls, row: dict) -> Path | None:
+        root = cls.STANDARD_HARDWARE_DRAWING_DIR
+        if not root.exists():
+            return None
+
+        keys = cls._build_standard_hardware_drawing_keys(row)
+        if not keys:
+            return None
+
+        for file_path in sorted(root.rglob("*")):
+            if not file_path.is_file() or file_path.suffix.lower() not in cls.STANDARD_HARDWARE_DRAWING_EXTENSIONS:
+                continue
+            if cls._is_excluded_standard_hardware_drawing(file_path):
+                continue
+            file_key = cls._normalize_standard_hardware_drawing_key(file_path.stem)
+            if any(file_key == key or file_key.startswith(f"{key}-") for key in keys):
+                return file_path
+        return None
+
+    @classmethod
+    def _build_standard_hardware_drawing_keys(cls, row: dict) -> list[str]:
+        candidates = [
+            row.get("spec_raw"),
+            row.get("item_code_full"),
+            row.get("item_name"),
+        ]
+        keys: list[str] = []
+        for candidate in candidates:
+            text = cls._normalize_text(str(candidate or ""))
+            for code in cls._extract_standard_hardware_codes(text):
+                key = cls._normalize_standard_hardware_drawing_key(code)
+                if key and key not in keys:
+                    keys.append(key)
+            key = cls._normalize_standard_hardware_drawing_key(text)
+            if key and key not in keys:
+                keys.append(key)
+        return keys
+
+    @classmethod
+    def _extract_standard_hardware_codes(cls, text: str) -> list[str]:
+        normalized = cls._normalize_text(text)
+        codes: list[str] = []
+        for match in re.finditer(r"R\s*[-_]?BZ\s*[-_]?\s*(\d+[A-Za-z]?)", normalized, flags=re.IGNORECASE):
+            number = match.group(1).upper()
+            base_code = f"R-BZ-{number}"
+            if base_code not in codes:
+                codes.append(base_code)
+
+            tail = normalized[match.end():]
+            if tail.startswith("/"):
+                slash_number_match = re.match(r"/(\d+[A-Za-z]?)", tail)
+                if slash_number_match:
+                    slash_number = slash_number_match.group(1).upper()
+                    code_number = f"{slash_number.zfill(len(number))}" if slash_number.isdigit() else slash_number
+                    slash_code = f"R-BZ-{code_number}"
+                    if slash_code not in codes:
+                        codes.append(slash_code)
+        return codes
+
+    @classmethod
+    def _normalize_standard_hardware_drawing_key(cls, value: str) -> str:
+        normalized = cls._normalize_text(str(value or "")).upper()
+        normalized = re.sub(r"[＿_\s—–－]+", "-", normalized)
+        normalized = re.sub(r"-+", "-", normalized)
+        return normalized.strip("-")
+
+    @classmethod
+    def _is_excluded_standard_hardware_drawing(cls, file_path: Path) -> bool:
+        file_name = cls._normalize_text(file_path.name)
+        return any(keyword in file_name for keyword in cls.STANDARD_HARDWARE_DRAWING_EXCLUDE_KEYWORDS)
+
+    @classmethod
+    def _build_standard_drawing_preview_url(cls, file_path: Path) -> str:
+        return f"/design/upload/standard-drawing-preview?fileName={quote(file_path.name)}"
+
+    @classmethod
+    def _match_misumi_hardware_drawing(cls, row: dict) -> dict | None:
+        return HardwareDrawingService.search_misumi_drawing(
+            item_name=str(row.get("item_name") or ""),
+            specification=str(row.get("spec_raw") or ""),
+        )
+
+    @classmethod
+    async def _enrich_attached_order_rows_with_drawings(
+        cls,
+        db: AsyncSession,
+        mold_code: str,
+        rows: list[dict],
+    ) -> list[str]:
+        warnings: list[str] = []
+        try:
+            from module_entrust.service import drawing_service
+        except Exception as exc:
+            return [f"附图订购图纸服务不可用：{exc}"]
+
+        normalized_mold = drawing_service.normalize_mold_code(mold_code)
+        for row in rows:
+            if row.get("material_type") != "附图订购":
+                continue
+
+            part_code = cls._extract_attached_order_part_code(row, normalized_mold)
+            if not part_code:
+                row["drawing_match"] = False
+                row["drawing_flag"] = "无图"
+                warnings.append(f"附图订购未识别零件编号：{row.get('item_name') or row.get('spec_raw') or '-'}")
+                continue
+
+            row["attached_part_code"] = part_code
+            try:
+                results = await drawing_service.lookup_drawings(
+                    db,
+                    normalized_mold,
+                    part_code,
+                    cad_root=str(cls._attached_order_drawing_root_dir()),
+                )
+            except Exception as exc:
+                row["drawing_match"] = False
+                row["drawing_flag"] = "无图"
+                warnings.append(f"附图订购图纸查找失败 {normalized_mold}/{part_code}：{exc}")
+                continue
+
+            match = next((item for item in results if item.get("found") and item.get("drawing_id")), None)
+            if not match:
+                row["drawing_match"] = False
+                row["drawing_flag"] = "无图"
+                message = results[0].get("message") if results else ""
+                if message:
+                    row["drawing_message"] = message
+                continue
+
+            drawing_id = int(match.get("drawing_id") or 0)
+            file_path = cls._normalize_text(str(match.get("file_path") or ""))
+            row["drawing_match"] = True
+            row["drawing_flag"] = "有图"
+            row["drawing_source"] = "附图订购"
+            row["drawing_category"] = "附图订购"
+            row["drawing_id"] = drawing_id
+            row["drawing_name"] = part_code
+            row["drawing_file_name"] = Path(file_path).name if file_path else part_code
+            row["drawing_file_path"] = file_path
+            row["drawing_pdf"] = file_path
+            row["drawing_preview_url"] = f"/entrust/drawing/preview-file/{drawing_id}"
+            row["drawing_download_url"] = match.get("download_url") or f"/entrust/drawing/download/{drawing_id}"
+
+        return warnings
+
+    @classmethod
+    def _extract_attached_order_part_code(cls, row: dict, mold_code: str) -> str:
+        candidates = [
+            row.get("item_code_full"),
+            row.get("spec_raw"),
+            row.get("item_name"),
+            row.get("remark"),
+        ]
+        for candidate in candidates:
+            part_code = cls._extract_attached_order_part_code_from_text(str(candidate or ""), mold_code)
+            if part_code:
+                return part_code
+        return ""
+
+    @classmethod
+    def _attached_order_drawing_root_dir(cls) -> Path:
+        configured = cls._normalize_text(str(getattr(HardwareDrawingConfig, "hardware_attached_order_dir", "") or ""))
+        if configured:
+            return Path(configured)
+        return Path(HardwareDrawingConfig.hardware_drawing_total_dir) / "附图订购"
+
+    @classmethod
+    def _extract_attached_order_part_code_from_text(cls, value: str, mold_code: str) -> str:
+        text = cls._normalize_text(value)
+        if not text or text in {"-", "无图", "有图"}:
+            return ""
+
+        normalized_mold = cls._normalize_text(mold_code).upper()
+        compact_text = text.upper().replace("附图订购", "").strip()
+
+        full_mold_pattern = re.compile(r"M\d{6}[-.]?P\d+[-.\s_]*(?P<part>[A-Z0-9][A-Z0-9_.-]*)", re.IGNORECASE)
+        match = full_mold_pattern.search(compact_text)
+        if match:
+            return cls._clean_attached_order_part_code(match.group("part"))
+
+        mold_match = re.match(r"M\d{3}(?P<seq>\d{3})[-.]?(?P<phase>P\d+)", normalized_mold, re.IGNORECASE)
+        if mold_match:
+            seq = mold_match.group("seq")
+            phase = mold_match.group("phase")
+            short_pattern = re.compile(
+                rf"{re.escape(seq)}[-.]?{re.escape(phase)}[-.\s_]*(?P<part>[A-Z0-9][A-Z0-9_.-]*)",
+                re.IGNORECASE,
+            )
+            match = short_pattern.search(compact_text)
+            if match:
+                return cls._clean_attached_order_part_code(match.group("part"))
+
+        for pattern in (
+            r"\b(?:DIE|UB|LB|U\d|L\d|[A-Z]{1,4})[-.]?\d{1,3}[A-Z]?(?:[-.][A-Z0-9]+)?\b",
+            r"\b[A-Z]\d{1,3}[A-Z]?\b",
+        ):
+            match = re.search(pattern, compact_text, re.IGNORECASE)
+            if match:
+                return cls._clean_attached_order_part_code(match.group(0))
+        return ""
+
+    @classmethod
+    def _clean_attached_order_part_code(cls, value: str) -> str:
+        text = cls._normalize_text(value).upper().strip(" -_.，,;；")
+        text = re.sub(r"\s+", "", text)
+        return text
+
+    @classmethod
+    def _build_misumi_drawing_preview_url(cls, match: dict) -> str:
+        category = quote(str(match.get("category") or ""))
+        file_name = quote(str(match.get("pdf_file_name") or ""))
+        return f"/design/upload/misumi-drawing-preview?category={category}&fileName={file_name}"
+
+    @classmethod
+    def resolve_standard_hardware_drawing_file(cls, file_name: str) -> Path | None:
+        safe_name = Path(file_name or "").name
+        if not safe_name or safe_name != file_name:
+            return None
+
+        root = cls.STANDARD_HARDWARE_DRAWING_DIR.resolve()
+        for candidate in sorted(root.rglob(safe_name)):
+            file_path = candidate.resolve()
+            try:
+                file_path.relative_to(root)
+            except ValueError:
+                continue
+            if (
+                file_path.is_file()
+                and file_path.suffix.lower() in cls.STANDARD_HARDWARE_DRAWING_EXTENSIONS
+                and not cls._is_excluded_standard_hardware_drawing(file_path)
+            ):
+                return file_path
+        return None
 
     @classmethod
     def _match_hardware_drawing(cls, item_name: str, spec_raw: str) -> dict | None:

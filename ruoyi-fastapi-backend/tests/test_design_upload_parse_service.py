@@ -1,5 +1,7 @@
 import io
+import json
 import sys
+import tempfile
 import types
 import unittest
 from datetime import datetime
@@ -24,6 +26,7 @@ config_database_stub.Base = _TestBase
 sys.modules["config.database"] = config_database_stub
 
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
+from module_admin.service.hardware_drawing_service import HardwareDrawingService
 from module_admin.service.design_upload_parse_service import DesignUploadParseService
 from module_admin.service.design_upload_validation_service import DesignUploadValidationService
 
@@ -204,6 +207,288 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.preview_rows[0]["drawing_flag"], "有图")
         self.assertEqual(result.preview_rows[0]["remark"], "常规件")
         self.assertFalse(result.warnings)
+
+    async def test_build_parse_result_detects_hardware_material_type(self):
+        upload_file = DummyUploadFile(
+            "M260032-P1-五金清单.CSV",
+            (
+                "名称,规格,数量,品牌,图纸,备注\n"
+                "厂内标准导柱,SGPH 25-140,8,MISUMI,-,-\n"
+                "内导柱,R-BZ-001,2,-,-,-\n"
+                "附图订购支架,ABC-01,1,-,-,-\n"
+                "压板,ABC-02,1,-,-,需要附图订购\n"
+                "等高套筒,ABC-03,3,MISUMI,-,-\n"
+            ).encode("utf-8"),
+        )
+
+        with patch.object(DesignUploadParseService, "_match_hardware_drawing", return_value=None):
+            result = await DesignUploadParseService.build_parse_result(
+                db=None,
+                file=upload_file,
+                sheet_type="hardware",
+                user_id=1,
+            )
+
+        self.assertEqual(result.mold_code, "M260032-P1")
+        self.assertEqual(
+            [row["material_type"] for row in result.preview_rows],
+            ["厂内标准", "厂内标准", "附图订购", "附图订购", "米思米"],
+        )
+
+    async def test_build_parse_result_keeps_attached_order_out_of_drawing_databases(self):
+        upload_file = DummyUploadFile(
+            "M260032-P1-五金清单.CSV",
+            (
+                "名称,规格,数量,品牌,图纸,备注\n"
+                "附图订购支架,ABC-01,1,-,有图,-\n"
+                "压板,ABC-02,1,-,-,需要附图订购\n"
+            ).encode("utf-8"),
+        )
+
+        with patch.object(
+            DesignUploadParseService,
+            "_match_hardware_drawing",
+            side_effect=AssertionError("附图订购不应走旧图纸库匹配"),
+        ):
+            result = await DesignUploadParseService.build_parse_result(
+                db=None,
+                file=upload_file,
+                sheet_type="hardware",
+                user_id=1,
+            )
+
+        self.assertEqual(result.preview_rows[0]["material_type"], "附图订购")
+        self.assertEqual(result.preview_rows[0]["drawing_flag"], "无图")
+        self.assertFalse(result.preview_rows[0]["drawing_match"])
+        self.assertNotIn("drawing_preview_url", result.preview_rows[0])
+        self.assertEqual(result.preview_rows[1]["material_type"], "附图订购")
+        self.assertEqual(result.preview_rows[1]["drawing_flag"], "无图")
+        self.assertFalse(result.preview_rows[1]["drawing_match"])
+
+    async def test_build_parse_result_matches_attached_order_preview_image(self):
+        upload_file = DummyUploadFile(
+            "M250239-P2-五金清单.CSV",
+            (
+                "名称,规格,数量,品牌,图纸,备注\n"
+                "附图订购M250239-P2-B03,附图订购,1,-,-,-\n"
+            ).encode("utf-8"),
+        )
+
+        async def fake_lookup_drawings(db, mold_code, part_codes, cad_root=None):
+            self.assertIs(db, fake_db)
+            self.assertEqual(mold_code, "M250239-P2")
+            self.assertEqual(part_codes, "B03")
+            self.assertTrue(str(cad_root).endswith("附图订购"))
+            return [
+                {
+                    "part_code": "B03",
+                    "found": True,
+                    "source": "preview_image",
+                    "download_url": "/entrust/drawing/download/88",
+                    "file_path": r"D:\hardware\附图订购\M250239-P2\B03.png",
+                    "drawing_id": 88,
+                }
+            ]
+
+        fake_db = object()
+        with (
+            patch.object(DesignUploadParseService, "_get_duplicate_upload_context", AsyncMock(return_value={"isDuplicate": False, "requestNo": None})),
+            patch("module_entrust.service.drawing_service.lookup_drawings", side_effect=fake_lookup_drawings),
+        ):
+            result = await DesignUploadParseService.build_parse_result(
+                db=fake_db,
+                file=upload_file,
+                sheet_type="hardware",
+                user_id=1,
+            )
+
+        row = result.preview_rows[0]
+        self.assertEqual(row["material_type"], "附图订购")
+        self.assertEqual(row["attached_part_code"], "B03")
+        self.assertEqual(row["drawing_flag"], "有图")
+        self.assertTrue(row["drawing_match"])
+        self.assertEqual(row["drawing_source"], "附图订购")
+        self.assertEqual(row["drawing_id"], 88)
+        self.assertEqual(row["drawing_file_path"], r"D:\hardware\附图订购\M250239-P2\B03.png")
+        self.assertEqual(row["drawing_pdf"], r"D:\hardware\附图订购\M250239-P2\B03.png")
+        self.assertEqual(row["drawing_file_name"], "B03.png")
+        self.assertEqual(row["drawing_preview_url"], "/entrust/drawing/preview-file/88")
+        self.assertEqual(row["drawing_download_url"], "/entrust/drawing/download/88")
+
+    def test_extract_attached_order_part_code_supports_short_mold_names(self):
+        row = {
+            "item_name": "附图订购239-P1-C01",
+            "spec_raw": "",
+            "item_code_full": "",
+            "remark": "",
+        }
+
+        self.assertEqual(DesignUploadParseService._extract_attached_order_part_code(row, "M250239-P1"), "C01")
+
+    async def test_build_parse_result_matches_standard_hardware_drawing_by_spec(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            standard_dir = Path(temp_dir)
+            drawing_file = standard_dir / "R-BZ-001-25内导柱压片.png"
+            drawing_file.write_bytes(b"fake-image")
+            upload_file = DummyUploadFile(
+                "M260032-P1-五金清单.CSV",
+                (
+                    "名称,规格,数量,品牌,图纸,备注\n"
+                    "内导柱,R-BZ-001,2,-,无图,-\n"
+                    "内导套,R-BZ-999,2,-,有图,-\n"
+                ).encode("utf-8"),
+            )
+
+            with (
+                patch.object(DesignUploadParseService, "STANDARD_HARDWARE_DRAWING_DIR", standard_dir),
+                patch.object(DesignUploadParseService, "_match_hardware_drawing", return_value=None),
+            ):
+                result = await DesignUploadParseService.build_parse_result(
+                    db=None,
+                    file=upload_file,
+                    sheet_type="hardware",
+                    user_id=1,
+                )
+
+        self.assertEqual(result.preview_rows[0]["material_type"], "厂内标准")
+        self.assertEqual(result.preview_rows[0]["drawing_flag"], "有图")
+        self.assertEqual(result.preview_rows[0]["drawing_file_name"], "R-BZ-001-25内导柱压片.png")
+        self.assertIn("standard-drawing-preview", result.preview_rows[0]["drawing_preview_url"])
+        self.assertEqual(result.preview_rows[1]["material_type"], "厂内标准")
+        self.assertEqual(result.preview_rows[1]["drawing_flag"], "无图")
+        self.assertFalse(result.preview_rows[1]["drawing_match"])
+
+    async def test_build_parse_result_ignores_standard_hardware_load_drawing_files(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            standard_dir = Path(temp_dir)
+            load_file = standard_dir / "R-BZ-001-负载图.png"
+            normal_file = standard_dir / "R-BZ-001-25内导柱压片.png"
+            load_file.write_bytes(b"fake-load-image")
+            normal_file.write_bytes(b"fake-image")
+            upload_file = DummyUploadFile(
+                "M260032-P1-五金清单.CSV",
+                (
+                    "名称,规格,数量,品牌,图纸,备注\n"
+                    "内导柱,R-BZ-001,2,-,无图,-\n"
+                ).encode("utf-8"),
+            )
+
+            with patch.object(DesignUploadParseService, "STANDARD_HARDWARE_DRAWING_DIR", standard_dir):
+                result = await DesignUploadParseService.build_parse_result(
+                    db=None,
+                    file=upload_file,
+                    sheet_type="hardware",
+                    user_id=1,
+                )
+                resolved_load_file = DesignUploadParseService.resolve_standard_hardware_drawing_file(load_file.name)
+
+        self.assertEqual(result.preview_rows[0]["drawing_flag"], "有图")
+        self.assertEqual(result.preview_rows[0]["drawing_file_name"], normal_file.name)
+        self.assertIsNone(resolved_load_file)
+
+    async def test_build_parse_result_matches_misumi_drawing_by_spec(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            quotation_dir = Path(temp_dir) / "报价数据库"
+            json_dir = quotation_dir / "螺旋弹簧" / "output_json"
+            pdf_dir = quotation_dir / "螺旋弹簧" / "output_pdf"
+            json_dir.mkdir(parents=True)
+            pdf_dir.mkdir(parents=True)
+            (json_dir / "矩形螺旋弹簧－SWF.json").write_text(
+                json.dumps(
+                    {
+                        "item_name": "矩形螺旋弹簧－SWF",
+                        "catalog_types": ["SWF 12-30", "SWF"],
+                        "additional_codes": [],
+                        "source_file": "矩形螺旋弹簧－SWF.pdf",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (pdf_dir / "矩形螺旋弹簧－SWF.pdf").write_bytes(b"%PDF-1.4")
+            upload_file = DummyUploadFile(
+                "M260032-P1-五金清单.CSV",
+                (
+                    "名称,规格,数量,品牌,图纸,备注\n"
+                    "黄色弹簧,SWF 12-30,6,MISUMI,-,-\n"
+                    "未知件,ZZZ 1,1,MISUMI,有图,-\n"
+                ).encode("utf-8"),
+            )
+
+            with patch.object(HardwareDrawingService, "QUOTATION_DB_DIR", quotation_dir):
+                result = await DesignUploadParseService.build_parse_result(
+                    db=None,
+                    file=upload_file,
+                    sheet_type="hardware",
+                    user_id=1,
+                )
+
+        self.assertEqual(result.preview_rows[0]["material_type"], "米思米")
+        self.assertEqual(result.preview_rows[0]["drawing_flag"], "有图")
+        self.assertEqual(result.preview_rows[0]["drawing_source"], "米思米")
+        self.assertEqual(result.preview_rows[0]["drawing_file_name"], "矩形螺旋弹簧－SWF.pdf")
+        self.assertEqual(result.preview_rows[0]["drawing_part_category"], "螺旋弹簧")
+        self.assertIn("misumi-drawing-preview", result.preview_rows[0]["drawing_preview_url"])
+        self.assertEqual(result.preview_rows[1]["material_type"], "米思米")
+        self.assertEqual(result.preview_rows[1]["drawing_flag"], "无图")
+        self.assertFalse(result.preview_rows[1]["drawing_match"])
+
+    async def test_build_parse_result_ignores_misumi_load_drawing_files(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            quotation_dir = Path(temp_dir) / "报价数据库"
+            json_dir = quotation_dir / "螺旋弹簧" / "output_json"
+            pdf_dir = quotation_dir / "螺旋弹簧" / "output_pdf"
+            json_dir.mkdir(parents=True)
+            pdf_dir.mkdir(parents=True)
+            (json_dir / "矩形螺旋弹簧负载图.json").write_text(
+                json.dumps(
+                    {
+                        "item_name": "矩形螺旋弹簧负载图",
+                        "catalog_types": ["SWF"],
+                        "additional_codes": [],
+                        "source_file": "矩形螺旋弹簧负载图.pdf",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (json_dir / "矩形螺旋弹簧－SWF.json").write_text(
+                json.dumps(
+                    {
+                        "item_name": "矩形螺旋弹簧－SWF",
+                        "catalog_types": ["SWF 16-75", "SWF"],
+                        "additional_codes": [],
+                        "source_file": "矩形螺旋弹簧－SWF.pdf",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            load_pdf = pdf_dir / "矩形螺旋弹簧负载图.pdf"
+            normal_pdf = pdf_dir / "矩形螺旋弹簧－SWF.pdf"
+            load_pdf.write_bytes(b"%PDF-1.4 load")
+            normal_pdf.write_bytes(b"%PDF-1.4 normal")
+            upload_file = DummyUploadFile(
+                "M260032-P1-五金清单.CSV",
+                (
+                    "名称,规格,数量,品牌,图纸,备注\n"
+                    "黄色弹簧,SWF 16-75,4,MISUMI,-,-\n"
+                ).encode("utf-8"),
+            )
+
+            with patch.object(HardwareDrawingService, "QUOTATION_DB_DIR", quotation_dir):
+                result = await DesignUploadParseService.build_parse_result(
+                    db=None,
+                    file=upload_file,
+                    sheet_type="hardware",
+                    user_id=1,
+                )
+                resolved_load_file = HardwareDrawingService.resolve_misumi_drawing_file("螺旋弹簧", load_pdf.name)
+
+        self.assertEqual(result.preview_rows[0]["drawing_flag"], "有图")
+        self.assertEqual(result.preview_rows[0]["drawing_file_name"], normal_pdf.name)
+        self.assertNotIn("负载图", result.preview_rows[0]["drawing_name"])
+        self.assertIsNone(resolved_load_file)
 
     async def disabled_test_build_parse_result_supports_legacy_steel_sheet_layout(self):
         workbook = Workbook()
