@@ -288,6 +288,26 @@ class EntrustQuotation(Base):
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
 
 
+class EntrustQuotationHistory(Base):
+    """报价历史（同一邀请再次报价时归档上一版）"""
+    __tablename__ = 'entrust_quotation_history'
+    __table_args__ = {'comment': '委外报价历史'}
+
+    id = Column(Integer, primary_key=True, autoincrement=True, comment='主键')
+    invitation_id = Column(Integer, nullable=False, comment='邀请ID')
+    project_id = Column(Integer, comment='项目ID')
+    supplier_id = Column(Integer, comment='加工方ID')
+    source_quotation_id = Column(Integer, comment='被归档的报价单ID')
+    unit_price = Column(Numeric(14, 2), comment='单价')
+    lead_time_days = Column(Integer, comment='交期(天)')
+    note = Column(Text, comment='备注')
+    lines_json = Column(JSONB, comment='逐项报价明细')
+    submitted_by = Column(BigInteger, comment='报价人')
+    submitted_at = Column(DateTime, comment='原报价时间')
+    archived_at = Column(DateTime, nullable=False, default=datetime.now, comment='归档时间')
+    created_at = Column(DateTime, default=datetime.now, comment='创建时间')
+
+
 class EntrustOutsourceOrder(Base):
     """委外工单"""
     __tablename__ = 'entrust_outsource_orders'

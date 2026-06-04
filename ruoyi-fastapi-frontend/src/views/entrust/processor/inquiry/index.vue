@@ -51,6 +51,7 @@
                   <el-button link type="success" @click="doSendQuote(scope.row)">发送报价</el-button>
                </template>
                <template v-if="scope.row.invitation_status === 'quoted'">
+                  <el-button link type="primary" @click="openQuoteForm(scope.row)">更新报价</el-button>
                   <span style="color:#67C23A;margin-right:8px">已发送</span>
                </template>
                <template v-if="scope.row.invitation_status === 'declined'">
@@ -533,7 +534,10 @@ function openQuoteForm(row) {
    const meta = parseDraftMeta(row.draft_quote_json)
    if (meta?.quote_mode === 'lump') { quoteMode.value = 'lump'; lumpSumPrice.value = Number(meta.lump_sum) || 0 }
    else { quoteMode.value = 'item'; lumpSumPrice.value = 0 }
-   quoteLines.value = buildItemLinesFromScope(scope, row.draft_quote_json, matchDrawing)
+   const draftSource = (row.draft_quote_json && row.draft_quote_json.length)
+      ? row.draft_quote_json
+      : (row.submitted_lines_json || [])
+   quoteLines.value = buildItemLinesFromScope(scope, draftSource, matchDrawing)
    syncAllLineTotals()
    quoteNote.value = ''
    quoteFormOpen.value = true

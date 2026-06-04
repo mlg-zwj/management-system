@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_entrust.entity.do.entrust_do import (
-    EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation,
+    EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustQuotationHistory,
     EntrustOutsourceOrder, EntrustSupplier, EntrustProject, EntrustDrawing,
 )
 from module_entrust.entity.vo.entrust_vo import (
@@ -19,19 +19,134 @@ from module_entrust.entity.vo.entrust_vo import (
     QuoteSubmit, QuoteResponse, QuoteDraftSave, QuoteDecline,
     OutsourceOrderResponse, OrderStatusTransition,
     InquiryGroupedResponse, GroupedSupplierQuote, GroupedInquiryBrief,
-    DrawingBrief,
+    DrawingBrief, QuoteHistoryBrief,
 )
 from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
 from module_entrust.service.order_fulfillment_constants import (
     ORDER_STATUS_OPEN,
     ORDER_STATUS_REJECTED,
     ACTIVE_ORDER_STATUSES,
+    EFFECTIVE_ORDER_STATUSES,
 )
 from module_entrust.service.supplier_service import SupplierService
 
 
 class InquiryService:
     """询价管理服务"""
+
+    AWARD_BLOCKED_EFFECTIVE_ORDER = '已存在有效订单，暂不可重复下单'
+
+    @staticmethod
+    async def _has_effective_order_for_supplier(
+        db: AsyncSession, project_id: int | None, supplier_id: int | None
+    ) -> bool:
+        if not project_id or not supplier_id:
+            return False
+        row = (await db.execute(
+            select(EntrustOutsourceOrder.id).where(
+                EntrustOutsourceOrder.project_id == project_id,
+                EntrustOutsourceOrder.supplier_id == supplier_id,
+                EntrustOutsourceOrder.status.in_(EFFECTIVE_ORDER_STATUSES),
+            ).limit(1)
+        )).scalar()
+        return row is not None
+
+    @staticmethod
+    async def _effective_order_supplier_ids(db: AsyncSession, project_id: int) -> set[int]:
+        rows = (await db.execute(
+            select(EntrustOutsourceOrder.supplier_id).where(
+                EntrustOutsourceOrder.project_id == project_id,
+                EntrustOutsourceOrder.status.in_(EFFECTIVE_ORDER_STATUSES),
+            )
+        )).scalars().all()
+        return {int(sid) for sid in rows if sid is not None}
+
+    @staticmethod
+    def _quote_snapshot_from_quotation(
+        quote: EntrustQuotation, *, is_current: bool, request_id: int | None = None,
+    ) -> dict:
+        return {
+            'quotation_id': quote.id,
+            'invitation_id': quote.invitation_id,
+            'request_id': request_id,
+            'unit_price': float(quote.unit_price) if quote.unit_price is not None else None,
+            'lead_time_days': quote.lead_time_days,
+            'lines_json': quote.lines_json,
+            'note': quote.note,
+            'quoted_at': quote.submitted_at,
+            'is_current': is_current,
+        }
+
+    @staticmethod
+    def _quote_snapshot_from_history(row: EntrustQuotationHistory, *, request_id: int | None = None) -> dict:
+        return {
+            'quotation_id': row.source_quotation_id,
+            'invitation_id': row.invitation_id,
+            'request_id': request_id,
+            'unit_price': float(row.unit_price) if row.unit_price is not None else None,
+            'lead_time_days': row.lead_time_days,
+            'lines_json': row.lines_json,
+            'note': row.note,
+            'quoted_at': row.submitted_at,
+            'is_current': False,
+        }
+
+    @staticmethod
+    async def _collect_supplier_quote_snapshots(
+        db: AsyncSession, project_id: int, supplier_id: int, req_ids: list[int]
+    ) -> list[dict]:
+        if not req_ids:
+            return []
+        inv_rows = (await db.execute(
+            select(EntrustInvitation).where(
+                EntrustInvitation.request_id.in_(req_ids),
+                EntrustInvitation.supplier_id == supplier_id,
+            )
+        )).scalars().all()
+        snapshots: list[dict] = []
+        for inv in inv_rows:
+            quote = (await db.execute(
+                select(EntrustQuotation).where(EntrustQuotation.invitation_id == inv.id)
+            )).scalar_one_or_none()
+            if quote:
+                snapshots.append(InquiryService._quote_snapshot_from_quotation(
+                    quote, is_current=True, request_id=inv.request_id,
+                ))
+            hist_rows = (await db.execute(
+                select(EntrustQuotationHistory)
+                .where(EntrustQuotationHistory.invitation_id == inv.id)
+                .order_by(EntrustQuotationHistory.archived_at.desc())
+            )).scalars().all()
+            for hist in hist_rows:
+                snapshots.append(InquiryService._quote_snapshot_from_history(hist, request_id=inv.request_id))
+        snapshots.sort(
+            key=lambda x: x['quoted_at'] or datetime.min,
+            reverse=True,
+        )
+        return snapshots
+
+    @staticmethod
+    async def _archive_quotation(
+        db: AsyncSession,
+        quote: EntrustQuotation,
+        *,
+        project_id: int | None,
+        supplier_id: int | None,
+        archived_at: datetime,
+    ) -> None:
+        db.add(EntrustQuotationHistory(
+            invitation_id=quote.invitation_id,
+            project_id=project_id,
+            supplier_id=supplier_id,
+            source_quotation_id=quote.id,
+            unit_price=quote.unit_price,
+            lead_time_days=quote.lead_time_days,
+            note=quote.note,
+            lines_json=quote.lines_json,
+            submitted_by=quote.submitted_by,
+            submitted_at=quote.submitted_at,
+            archived_at=archived_at,
+        ))
 
     @staticmethod
     async def _format_delivery_date_label(db: AsyncSession, inquiry: EntrustOutsourceRequest) -> str:
@@ -294,30 +409,47 @@ class InquiryService:
 
     @staticmethod
     async def submit_quote(db: AsyncSession, invitation_id: int, data: QuoteSubmit, user_id: int):
-        """加工方提交报价"""
+        """加工方提交报价（同一邀请再次报价时归档上一版）"""
         stmt = select(EntrustInvitation).where(EntrustInvitation.id == invitation_id)
         invitation = (await db.execute(stmt)).scalar_one_or_none()
         if not invitation:
             return None
 
+        req_stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == invitation.request_id)
+        inquiry = (await db.execute(req_stmt)).scalar_one_or_none()
+        project_id = inquiry.project_id if inquiry else None
+        supplier_id = invitation.supplier_id
+
         now = datetime.now()
-        quote = EntrustQuotation(
-            invitation_id=invitation_id,
-            unit_price=data.unit_price,
-            lead_time_days=data.lead_time_days,
-            note=data.note,
-            lines_json=data.lines,
-            submitted_by=user_id,
-            submitted_at=now,
-        )
-        db.add(quote)
+        existing = (await db.execute(
+            select(EntrustQuotation).where(EntrustQuotation.invitation_id == invitation_id)
+        )).scalar_one_or_none()
+        if existing:
+            await InquiryService._archive_quotation(
+                db, existing, project_id=project_id, supplier_id=supplier_id, archived_at=now,
+            )
+            existing.unit_price = data.unit_price
+            existing.lead_time_days = data.lead_time_days
+            existing.note = data.note
+            existing.lines_json = data.lines
+            existing.submitted_by = user_id
+            existing.submitted_at = now
+            quote = existing
+        else:
+            quote = EntrustQuotation(
+                invitation_id=invitation_id,
+                unit_price=data.unit_price,
+                lead_time_days=data.lead_time_days,
+                note=data.note,
+                lines_json=data.lines,
+                submitted_by=user_id,
+                submitted_at=now,
+            )
+            db.add(quote)
 
         invitation.status = 'quoted'
         invitation.quoted_at = now
 
-        # 同步更新询价单状态为 quoted
-        req_stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == invitation.request_id)
-        inquiry = (await db.execute(req_stmt)).scalar_one_or_none()
         if inquiry and inquiry.status == 'sent':
             inquiry.status = 'quoted'
 
@@ -423,16 +555,6 @@ class InquiryService:
         if not inquiry:
             return None
 
-        # 检查该项目是否已存在未拒绝的委外工单（rejected 的允许重新选标）
-        existing_order = (await db.execute(
-            select(EntrustOutsourceOrder).where(
-                EntrustOutsourceOrder.project_id == inquiry.project_id,
-                EntrustOutsourceOrder.status.in_(ACTIVE_ORDER_STATUSES),
-            ).limit(1)
-        )).scalar()
-        if existing_order:
-            raise ValueError('该项目已存在进行中的委外工单，不可重复下单')
-
         quote_stmt = select(EntrustQuotation).where(EntrustQuotation.id == quotation_id)
         quote = (await db.execute(quote_stmt)).scalar_one_or_none()
         if not quote:
@@ -440,6 +562,9 @@ class InquiryService:
 
         inv_stmt = select(EntrustInvitation).where(EntrustInvitation.id == quote.invitation_id)
         invitation = (await db.execute(inv_stmt)).scalar_one_or_none()
+        supplier_id = invitation.supplier_id if invitation else None
+        if await InquiryService._has_effective_order_for_supplier(db, inquiry.project_id, supplier_id):
+            raise ValueError(InquiryService.AWARD_BLOCKED_EFFECTIVE_ORDER)
 
         # 生成委外工单（待接单状态）
         import time
@@ -502,14 +627,8 @@ class InquiryService:
         if not inquiry:
             raise ValueError('该项目尚无询价单，请先发送询价')
 
-        existing_order = (await db.execute(
-            select(EntrustOutsourceOrder).where(
-                EntrustOutsourceOrder.project_id == project_id,
-                EntrustOutsourceOrder.status.in_(ACTIVE_ORDER_STATUSES),
-            ).limit(1)
-        )).scalar()
-        if existing_order:
-            raise ValueError('该项目已存在进行中的委外工单，不可重复下单')
+        if await InquiryService._has_effective_order_for_supplier(db, project_id, supplier_id):
+            raise ValueError(InquiryService.AWARD_BLOCKED_EFFECTIVE_ORDER)
 
         inv = (await db.execute(
             select(EntrustInvitation).where(
@@ -664,23 +783,23 @@ class InquiryService:
                             supplier_map[sid] = (inv, supplier)
 
                 quoted_count = 0
-                # request_id -> delivery_date 映射
                 req_delivery_map = {r.id: r.delivery_date for r in requests}
+                effective_supplier_ids = await InquiryService._effective_order_supplier_ids(db, project_id)
 
                 for sid, (inv, supplier) in supplier_map.items():
-                    quotation = None
-                    quotation_id = None
-                    if inv.status == 'quoted':
-                        q_stmt = select(EntrustQuotation).where(EntrustQuotation.invitation_id == inv.id)
-                        q = (await db.execute(q_stmt)).scalar_one_or_none()
-                        if q:
-                            quotation = q
-                            quotation_id = q.id
-                            quoted_count += 1
+                    snapshots = await InquiryService._collect_supplier_quote_snapshots(
+                        db, project_id, sid, req_ids,
+                    )
+                    latest = snapshots[0] if snapshots else None
+                    history_briefs = [
+                        QuoteHistoryBrief(**item) for item in snapshots[1:]
+                    ] if len(snapshots) > 1 else []
 
-                    # 找到关联的 request_id
+                    if latest and latest.get('unit_price') is not None:
+                        quoted_count += 1
+
                     req_id = inv.request_id
-
+                    has_effective = sid in effective_supplier_ids
                     all_suppliers.append({
                         'supplier_id': sid,
                         'supplier_name': supplier.name,
@@ -688,15 +807,20 @@ class InquiryService:
                         'city': supplier.city,
                         'invitation_id': inv.id,
                         'invitation_status': inv.status,
-                        'request_id': req_id,
-                        'quotation_id': quotation_id,
-                        'unit_price': float(quotation.unit_price) if quotation and quotation.unit_price else None,
-                        'lead_time_days': quotation.lead_time_days if quotation else None,
+                        'request_id': (latest.get('request_id') if latest else None) or req_id,
+                        'quotation_id': latest.get('quotation_id') if latest else None,
+                        'unit_price': latest.get('unit_price') if latest else None,
+                        'lead_time_days': latest.get('lead_time_days') if latest else None,
                         'delivery_date': req_delivery_map.get(req_id),
-                        'lines_json': quotation.lines_json if quotation else inv.draft_quote_json,
-                        'note': quotation.note if quotation else None,
-                        'quoted_at': quotation.submitted_at if quotation else None,
+                        'lines_json': latest.get('lines_json') if latest else inv.draft_quote_json,
+                        'note': latest.get('note') if latest else None,
+                        'quoted_at': latest.get('quoted_at') if latest else None,
                         'sent_at': inv.sent_at,
+                        'has_effective_order': has_effective,
+                        'award_blocked_reason': (
+                            InquiryService.AWARD_BLOCKED_EFFECTIVE_ORDER if has_effective else None
+                        ),
+                        'quote_history': history_briefs,
                     })
 
                 # 排序：有报价的排前面 → 本地优先 → 价格升序
@@ -722,14 +846,7 @@ class InquiryService:
             # 询价单摘要列表（用于导出）
             inquiry_briefs = [GroupedInquiryBrief.model_validate(r) for r in requests]
 
-            # 检查该项目是否已存在未拒绝的委外工单
-            order_check = (await db.execute(
-                select(EntrustOutsourceOrder).where(
-                    EntrustOutsourceOrder.project_id == project_id,
-                    EntrustOutsourceOrder.status.in_(ACTIVE_ORDER_STATUSES),
-                ).limit(1)
-            )).scalar()
-            has_order = order_check is not None
+            has_order = bool(await InquiryService._effective_order_supplier_ids(db, project_id))
 
             # 查询项目图纸
             project_drawings = await InquiryService._query_project_drawings(db, project_id)
