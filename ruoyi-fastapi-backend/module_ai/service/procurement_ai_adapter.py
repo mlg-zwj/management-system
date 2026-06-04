@@ -157,7 +157,7 @@ class ProcurementAiAdapter:
     ) -> dict[str, Any]:
         payload = {
             'deliveryDays': 1,
-            'remark': remark or '管理系统已有价格，直接进入接单确认。',
+            'remark': remark or '管理系统已有价格，等待采购方确认下单。',
             'items': items,
         }
         result = await cls._request('POST', f'/api/procurement-orders/{order_id}/quote', json=payload)
@@ -272,7 +272,7 @@ class ProcurementAiAdapter:
                 delivery_due_at=delivery_due_at,
                 items=items,
                 demo_options={
-                    'autoAwardAfterQuote': True,
+                    'autoAwardAfterQuote': False,
                     'procurementGroupKey': external_inquiry_id,
                     'source': 'management-system-direct-order',
                 },
@@ -285,17 +285,6 @@ class ProcurementAiAdapter:
         order_id = cls._value(order, 'id')
         if not order_id:
             raise ServiceException(message='采购 AI 服务未返回外部订单ID，无法进入接单流程')
-        if not cls._value(order, 'latest_quote', 'latestQuote'):
-            quote_items = cls._build_quote_items(order, items)
-            if not quote_items:
-                raise ServiceException(message='已有价格流程缺少报价明细，无法进入接单流程')
-            order = await cls.submit_quote(order_id=str(order_id), items=quote_items)
-            status = cls._value(order, 'status')
-            if status in {'awarded', 'order_accepted', 'order_rejected'}:
-                return order
-
-        if status != 'awarded':
-            order = await cls.award_order(str(order_id))
         return order
 
     @classmethod
@@ -346,6 +335,7 @@ class ProcurementAiAdapter:
         cls,
         *,
         external_session_id: str,
+        external_order_id: str | None = None,
         sender: dict[str, Any],
         content: str,
         attachments: list[dict],
@@ -354,7 +344,11 @@ class ProcurementAiAdapter:
         payload = await cls._request(
             'POST',
             f'/api/admin/supplier-sessions/{external_session_id}/messages',
-            json={'content': content},
+            json={
+                'content': content,
+                'orderId': external_order_id,
+                'actorRole': cls._actor_role(sender),
+            },
             admin=True,
         )
         data = payload if isinstance(payload, dict) else {}
@@ -366,6 +360,17 @@ class ProcurementAiAdapter:
             attachments=[],
             created_at=datetime.now(),
         )
+
+    @classmethod
+    def _actor_role(cls, sender: dict[str, Any]) -> str:
+        role = str(sender.get('role') or '').strip().lower()
+        if role in {'buyer', 'purchase', 'purchaser'}:
+            return 'buyer'
+        if role in {'supplier', 'vendor'}:
+            return 'supplier'
+        if role in {'ai_admin', 'admin'}:
+            return 'admin'
+        return 'supplier'
 
     @classmethod
     def _event_to_message(cls, event: dict[str, Any], index: int) -> ProcurementAiConversationMessageModel | None:

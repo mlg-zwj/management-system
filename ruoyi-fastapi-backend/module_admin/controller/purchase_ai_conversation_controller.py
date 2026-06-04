@@ -86,6 +86,7 @@ async def list_purchase_ai_conversation_messages(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     result = await PurchaseSupplierAiConversationService.list_message_services(query_db, conversation_id)
+    await query_db.commit()
     return ResponseUtil.success(data=result)
 
 
@@ -108,6 +109,26 @@ async def send_purchase_ai_conversation_message(
         operator_id=current_user.user.user_id,
         operator_name=current_user.user.nick_name or current_user.user.user_name,
         operator_role='buyer',
+    )
+    await query_db.commit()
+    return ResponseUtil.success(data=result)
+
+
+@purchase_ai_conversation_controller.post(
+    '/{conversation_id}/award',
+    summary='Award quoted supplier and start supplier confirmation',
+    response_model=DataResponseModel[PurchaseSupplierAiConversationModel],
+)
+async def award_purchase_ai_conversation(
+    request: Request,
+    conversation_id: Annotated[str, Path(description='External session ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierAiConversationService.award_services(
+        query_db,
+        conversation_id,
+        operator_id=current_user.user.user_id,
     )
     await query_db.commit()
     return ResponseUtil.success(data=result)

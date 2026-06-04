@@ -4,12 +4,13 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.entity.do.partner_do import Partner
+from module_admin.entity.do.purchase_supplier_ai_conversation_do import PurchaseSupplierAiConversationIndex
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_split_group_do import (
@@ -61,6 +62,18 @@ class PurchaseSupplierAiConversationService:
         if not group:
             raise ServiceException(message='采购决策分组不存在')
         return group
+
+    @classmethod
+    async def _get_group_by_order_id(cls, db: AsyncSession, order_id: int) -> PurchaseRequestSplitGroup | None:
+        result = await db.execute(
+            select(PurchaseRequestSplitGroup)
+            .where(
+                PurchaseRequestSplitGroup.order_id == int(order_id),
+                PurchaseRequestSplitGroup.is_deleted == 0,
+            )
+            .order_by(PurchaseRequestSplitGroup.created_at.desc())
+        )
+        return result.scalars().first()
 
     @classmethod
     async def _get_partner(cls, db: AsyncSession, supplier_id: int) -> Partner:
@@ -125,7 +138,8 @@ class PurchaseSupplierAiConversationService:
                 delivery_due_at=context.get('delivery_due_at'),
                 items=context['items'],
             )
-        return cls._map_external_order(external_order, context)
+        model = cls._map_external_order(external_order, context)
+        return await cls._upsert_conversation_index(db, model)
 
     @classmethod
     async def list_services(
@@ -154,12 +168,15 @@ class PurchaseSupplierAiConversationService:
         external_inquiry_id: str | None = None
         if query_object.order_id:
             order = await cls._get_order(db, int(query_object.order_id))
-            external_inquiry_id = order.order_no
+            source_group = await cls._get_group_by_order_id(db, int(order.id))
+            external_inquiry_id = source_group.group_no if source_group else order.order_no
             local_context.update(
                 {
                     'biz_stage': 'order',
                     'order_id': int(order.id),
                     'order_no': order.order_no,
+                    'group_id': int(source_group.id) if source_group else None,
+                    'group_no': source_group.group_no if source_group else None,
                     'supplier_id': int(order.partner_id) if order.partner_id else local_context.get('supplier_id'),
                     'supplier_name': order.partner_name,
                 }
@@ -182,25 +199,24 @@ class PurchaseSupplierAiConversationService:
                 }
             )
 
+        indexed_models = await cls._list_index_models(
+            db,
+            query_object,
+            supplier_id=bound_supplier_id,
+            context=local_context,
+        )
+        if indexed_models:
+            indexed_models = [await cls._refresh_external_model(db, item) for item in indexed_models]
+            indexed_models = cls._filter_models(indexed_models, query_object)
+            return cls._page_models(indexed_models, query_object, is_page=is_page)
+
         rows = await ProcurementAiAdapter.list_orders(
             supplier_code=supplier_code,
             external_inquiry_id=external_inquiry_id,
         )
         models = [cls._map_external_order(row, local_context) for row in rows]
         models = cls._filter_models(models, query_object)
-        if not is_page:
-            return models
-        page_num = max(int(query_object.page_num or 1), 1)
-        page_size = max(int(query_object.page_size or 10), 1)
-        start = (page_num - 1) * page_size
-        page_rows = models[start : start + page_size]
-        return PageModel(
-            rows=page_rows,
-            pageNum=page_num,
-            pageSize=page_size,
-            total=len(models),
-            hasNext=start + page_size < len(models),
-        )
+        return cls._page_models(models, query_object, is_page=is_page)
 
     @classmethod
     async def detail_services(
@@ -218,11 +234,15 @@ class PurchaseSupplierAiConversationService:
                     'supplier_name': partner.partner_name,
                 }
             )
+        indexed = await cls._get_index_by_session(db, conversation_id, supplier_id=supplier_id)
+        if indexed is not None:
+            return await cls._refresh_external_model(db, cls._index_to_model(indexed, context=local_context))
         rows = await ProcurementAiAdapter.list_orders(supplier_code=supplier_code)
         for row in rows:
             session_id = cls._value(row, 'session_id', 'sessionId')
             if str(session_id or '') == str(conversation_id):
-                return cls._map_external_order(row, local_context)
+                model = cls._map_external_order(row, local_context)
+                return await cls._upsert_conversation_index(db, model)
         raise ServiceException(message='采购 AI 会话不存在或无权访问')
 
     @classmethod
@@ -242,7 +262,9 @@ class PurchaseSupplierAiConversationService:
         cls, db: AsyncSession, conversation_id: str, *, supplier_id: int | None = None
     ) -> list[ProcurementAiConversationMessageModel]:
         await cls.detail_services(db, conversation_id, supplier_id=supplier_id)
-        return await ProcurementAiAdapter.list_messages(conversation_id)
+        messages = await ProcurementAiAdapter.list_messages(conversation_id)
+        await cls._clear_unread(db, conversation_id, target='supplier' if supplier_id is not None else 'buyer')
+        return messages
 
     @classmethod
     async def send_message_services(
@@ -256,9 +278,10 @@ class PurchaseSupplierAiConversationService:
         operator_role: str,
         supplier_id: int | None = None,
     ) -> ProcurementAiConversationMessageModel:
-        await cls.detail_services(db, conversation_id, supplier_id=supplier_id)
-        return await ProcurementAiAdapter.send_message(
+        conversation = await cls.detail_services(db, conversation_id, supplier_id=supplier_id)
+        sent = await ProcurementAiAdapter.send_message(
             external_session_id=conversation_id,
+            external_order_id=conversation.external_order_id,
             sender={
                 'userId': operator_id,
                 'userName': operator_name,
@@ -267,6 +290,34 @@ class PurchaseSupplierAiConversationService:
             content=payload.content,
             attachments=payload.attachments,
         )
+        await cls._mark_message_sent(
+            db,
+            conversation,
+            preview=payload.content,
+            sender_role=operator_role,
+        )
+        return sent
+
+    @classmethod
+    async def award_services(
+        cls,
+        db: AsyncSession,
+        conversation_id: str,
+        *,
+        operator_id: int | None,
+    ) -> PurchaseSupplierAiConversationModel:
+        del operator_id
+        conversation = await cls.detail_services(db, conversation_id)
+        if not conversation.external_order_id:
+            raise ServiceException(message='采购 AI 会话缺少外部订单ID，无法确认下单')
+        if conversation.status != 'quote_submitted':
+            raise ServiceException(message='只有供应商已提交报价后，采购方才能确认下单')
+
+        external_order = await ProcurementAiAdapter.award_order(conversation.external_order_id)
+        model = cls._map_external_order(external_order, cls._model_context(conversation))
+        updated = await cls._upsert_conversation_index(db, model)
+        await cls._mark_award_sent(db, updated)
+        return updated
 
     @classmethod
     async def _build_context(
@@ -282,6 +333,25 @@ class PurchaseSupplierAiConversationService:
             if int(order.partner_id or 0) != supplier_id:
                 raise ServiceException(message='供应商与采购订单不匹配')
             partner = await cls._get_partner(db, supplier_id)
+            source_group = await cls._get_group_by_order_id(db, int(order.id))
+            if source_group and int(source_group.supplier_id or 0) == supplier_id:
+                group_items = await cls._build_group_items(db, int(source_group.id))
+                return {
+                    'biz_stage': 'order',
+                    'group_id': int(source_group.id),
+                    'group_no': source_group.group_no,
+                    'order_id': int(order.id),
+                    'order_no': order.order_no,
+                    'supplier_id': int(partner.id),
+                    'supplier_code': partner.partner_code,
+                    'supplier_name': order.partner_name or partner.partner_name,
+                    'external_inquiry_id': source_group.group_no,
+                    'request_key': f'{source_group.group_no}-{partner.partner_code}',
+                    'category': source_group.category_name or partner.category_name or 'hardware',
+                    'contact_phone': partner.contact_phone,
+                    'delivery_due_at': source_group.delivery_date or order.expected_date,
+                    'items': group_items or await cls._build_order_items(db, int(order.id)),
+                }
             return {
                 'biz_stage': 'order',
                 'order_id': int(order.id),
@@ -421,6 +491,257 @@ class PurchaseSupplierAiConversationService:
         )
 
     @classmethod
+    async def _get_index_by_session(
+        cls,
+        db: AsyncSession,
+        conversation_id: str,
+        *,
+        supplier_id: int | None = None,
+    ) -> PurchaseSupplierAiConversationIndex | None:
+        conditions = [
+            PurchaseSupplierAiConversationIndex.external_session_id == str(conversation_id),
+            PurchaseSupplierAiConversationIndex.is_deleted == 0,
+        ]
+        if supplier_id is not None:
+            conditions.append(PurchaseSupplierAiConversationIndex.supplier_id == int(supplier_id))
+            conditions.append(PurchaseSupplierAiConversationIndex.supplier_visible == 1)
+        result = await db.execute(select(PurchaseSupplierAiConversationIndex).where(*conditions))
+        return result.scalars().first()
+
+    @classmethod
+    async def _get_index_for_model(
+        cls,
+        db: AsyncSession,
+        model: PurchaseSupplierAiConversationModel,
+    ) -> PurchaseSupplierAiConversationIndex | None:
+        if model.external_session_id:
+            result = await db.execute(
+                select(PurchaseSupplierAiConversationIndex).where(
+                    PurchaseSupplierAiConversationIndex.external_session_id == model.external_session_id,
+                    PurchaseSupplierAiConversationIndex.is_deleted == 0,
+                )
+            )
+            row = result.scalars().first()
+            if row:
+                return row
+        if model.supplier_id and model.external_order_id:
+            result = await db.execute(
+                select(PurchaseSupplierAiConversationIndex).where(
+                    PurchaseSupplierAiConversationIndex.supplier_id == int(model.supplier_id),
+                    PurchaseSupplierAiConversationIndex.external_order_id == str(model.external_order_id),
+                    PurchaseSupplierAiConversationIndex.is_deleted == 0,
+                )
+            )
+            return result.scalars().first()
+        return None
+
+    @classmethod
+    async def _upsert_conversation_index(
+        cls,
+        db: AsyncSession,
+        model: PurchaseSupplierAiConversationModel,
+    ) -> PurchaseSupplierAiConversationModel:
+        if not model.external_session_id:
+            return model
+        row = await cls._get_index_for_model(db, model)
+        now = datetime.now()
+        if row is None:
+            row = PurchaseSupplierAiConversationIndex(
+                external_session_id=model.external_session_id,
+                unread_count_buyer=0,
+                unread_count_supplier=0,
+                supplier_visible=1,
+                created_at=now,
+            )
+            db.add(row)
+
+        row.external_order_id = model.external_order_id or row.external_order_id
+        row.external_inquiry_id = model.external_inquiry_id or row.external_inquiry_id
+        row.request_key = model.request_key or row.request_key
+        row.external_provider = model.external_provider or row.external_provider or ProcurementAiAdapter.PROVIDER
+        row.biz_stage = model.biz_stage or row.biz_stage
+        row.group_id = model.group_id if model.group_id is not None else row.group_id
+        row.group_no = model.group_no or row.group_no
+        row.order_id = model.order_id if model.order_id is not None else row.order_id
+        row.order_no = model.order_no or row.order_no
+        row.supplier_id = model.supplier_id if model.supplier_id is not None else row.supplier_id
+        row.supplier_code = model.supplier_code or row.supplier_code
+        row.supplier_name = model.supplier_name or row.supplier_name
+        row.status = model.status or row.status
+        row.supplier_visible = 1
+        row.updated_at = now
+        await db.flush()
+        return cls._index_to_model(row, fallback=model)
+
+    @classmethod
+    async def _list_index_models(
+        cls,
+        db: AsyncSession,
+        query_object: PurchaseSupplierAiConversationPageQueryModel,
+        *,
+        supplier_id: int | None,
+        context: dict[str, Any],
+    ) -> list[PurchaseSupplierAiConversationModel]:
+        conditions = [
+            PurchaseSupplierAiConversationIndex.is_deleted == 0,
+            PurchaseSupplierAiConversationIndex.supplier_visible == 1,
+        ]
+        if supplier_id is not None:
+            conditions.append(PurchaseSupplierAiConversationIndex.supplier_id == int(supplier_id))
+        elif query_object.supplier_id:
+            conditions.append(PurchaseSupplierAiConversationIndex.supplier_id == int(query_object.supplier_id))
+        if query_object.group_id:
+            conditions.append(PurchaseSupplierAiConversationIndex.group_id == int(query_object.group_id))
+        if query_object.order_id:
+            conditions.append(PurchaseSupplierAiConversationIndex.order_id == int(query_object.order_id))
+        if query_object.keyword:
+            keyword = f'%{query_object.keyword}%'
+            conditions.append(
+                or_(
+                    PurchaseSupplierAiConversationIndex.order_no.like(keyword),
+                    PurchaseSupplierAiConversationIndex.group_no.like(keyword),
+                    PurchaseSupplierAiConversationIndex.supplier_code.like(keyword),
+                    PurchaseSupplierAiConversationIndex.supplier_name.like(keyword),
+                    PurchaseSupplierAiConversationIndex.external_session_id.like(keyword),
+                )
+            )
+        result = await db.execute(
+            select(PurchaseSupplierAiConversationIndex)
+            .where(*conditions)
+            .order_by(
+                PurchaseSupplierAiConversationIndex.last_message_at.desc(),
+                PurchaseSupplierAiConversationIndex.updated_at.desc(),
+                PurchaseSupplierAiConversationIndex.id.desc(),
+            )
+        )
+        return [cls._index_to_model(row, context=context) for row in result.scalars().all()]
+
+    @classmethod
+    async def _refresh_external_model(
+        cls,
+        db: AsyncSession,
+        model: PurchaseSupplierAiConversationModel,
+    ) -> PurchaseSupplierAiConversationModel:
+        if not model.external_session_id:
+            return model
+        rows = await ProcurementAiAdapter.list_orders(
+            supplier_code=model.supplier_code,
+            external_inquiry_id=model.external_inquiry_id,
+        )
+        for row in rows:
+            session_id = str(cls._value(row, 'session_id', 'sessionId') or '')
+            order_id = str(cls._value(row, 'id') or '')
+            if session_id == str(model.external_session_id) or (
+                model.external_order_id and order_id == str(model.external_order_id)
+            ):
+                refreshed = cls._map_external_order(row, cls._model_context(model))
+                return await cls._upsert_conversation_index(db, refreshed)
+        return model
+
+    @classmethod
+    async def _clear_unread(cls, db: AsyncSession, conversation_id: str, *, target: str) -> None:
+        row = await cls._get_index_by_session(db, conversation_id)
+        if row is None:
+            return
+        if target == 'supplier':
+            row.unread_count_supplier = 0
+        else:
+            row.unread_count_buyer = 0
+        row.updated_at = datetime.now()
+        await db.flush()
+
+    @classmethod
+    async def _mark_message_sent(
+        cls,
+        db: AsyncSession,
+        conversation: PurchaseSupplierAiConversationModel,
+        *,
+        preview: str,
+        sender_role: str,
+    ) -> None:
+        row_model = await cls._upsert_conversation_index(db, conversation)
+        row = await cls._get_index_by_session(db, row_model.external_session_id or '')
+        if row is None:
+            return
+        row.last_message_preview = preview[:500]
+        row.last_message_at = datetime.now()
+        if sender_role == 'supplier':
+            row.unread_count_buyer = int(row.unread_count_buyer or 0) + 1
+        else:
+            row.unread_count_supplier = int(row.unread_count_supplier or 0) + 1
+        row.updated_at = datetime.now()
+        await db.flush()
+
+    @classmethod
+    async def _mark_award_sent(
+        cls,
+        db: AsyncSession,
+        conversation: PurchaseSupplierAiConversationModel,
+    ) -> None:
+        row = await cls._get_index_by_session(db, conversation.external_session_id or '')
+        if row is None:
+            return
+        row.last_message_preview = '采购方已确认下单，等待供应商确认接单。'
+        row.last_message_at = datetime.now()
+        row.unread_count_supplier = int(row.unread_count_supplier or 0) + 1
+        row.updated_at = datetime.now()
+        await db.flush()
+
+    @classmethod
+    def _index_to_model(
+        cls,
+        row: PurchaseSupplierAiConversationIndex,
+        *,
+        context: dict[str, Any] | None = None,
+        fallback: PurchaseSupplierAiConversationModel | None = None,
+    ) -> PurchaseSupplierAiConversationModel:
+        context = context or {}
+        return PurchaseSupplierAiConversationModel(
+            id=row.external_session_id,
+            biz_stage=row.biz_stage or context.get('biz_stage') or (fallback.biz_stage if fallback else None),
+            group_id=row.group_id if row.group_id is not None else context.get('group_id'),
+            group_no=row.group_no or context.get('group_no'),
+            order_id=row.order_id if row.order_id is not None else context.get('order_id'),
+            order_no=row.order_no or context.get('order_no') or (fallback.order_no if fallback else None),
+            supplier_id=row.supplier_id if row.supplier_id is not None else context.get('supplier_id'),
+            supplier_code=row.supplier_code or context.get('supplier_code') or (fallback.supplier_code if fallback else None),
+            supplier_name=row.supplier_name or context.get('supplier_name') or (fallback.supplier_name if fallback else None),
+            external_provider=row.external_provider or ProcurementAiAdapter.PROVIDER,
+            external_session_id=row.external_session_id,
+            external_order_id=row.external_order_id or (fallback.external_order_id if fallback else None),
+            external_inquiry_id=row.external_inquiry_id or (fallback.external_inquiry_id if fallback else None),
+            request_key=row.request_key or (fallback.request_key if fallback else None),
+            status=row.status or (fallback.status if fallback else 'unknown'),
+            last_message_at=row.last_message_at,
+            last_message_preview=row.last_message_preview,
+            unread_count_buyer=int(row.unread_count_buyer or 0),
+            unread_count_supplier=int(row.unread_count_supplier or 0),
+            created_at=row.created_at or (fallback.created_at if fallback else None),
+            updated_at=row.updated_at or (fallback.updated_at if fallback else None),
+        )
+
+    @classmethod
+    def _page_models(
+        cls,
+        models: list[PurchaseSupplierAiConversationModel],
+        query_object: PurchaseSupplierAiConversationPageQueryModel,
+        *,
+        is_page: bool,
+    ) -> PageModel[PurchaseSupplierAiConversationModel] | list[PurchaseSupplierAiConversationModel]:
+        if not is_page:
+            return models
+        page_num = max(int(query_object.page_num or 1), 1)
+        page_size = max(int(query_object.page_size or 10), 1)
+        start = (page_num - 1) * page_size
+        return PageModel(
+            rows=models[start : start + page_size],
+            pageNum=page_num,
+            pageSize=page_size,
+            total=len(models),
+            hasNext=start + page_size < len(models),
+        )
+
+    @classmethod
     def _filter_models(
         cls,
         models: list[PurchaseSupplierAiConversationModel],
@@ -446,6 +767,19 @@ class PurchaseSupplierAiConversationService:
                 ).lower()
             ]
         return result
+
+    @classmethod
+    def _model_context(cls, model: PurchaseSupplierAiConversationModel) -> dict[str, Any]:
+        return {
+            'biz_stage': model.biz_stage,
+            'group_id': model.group_id,
+            'group_no': model.group_no,
+            'order_id': model.order_id,
+            'order_no': model.order_no,
+            'supplier_id': model.supplier_id,
+            'supplier_code': model.supplier_code,
+            'supplier_name': model.supplier_name,
+        }
 
     @classmethod
     def _value(cls, payload: dict[str, Any], *keys: str) -> Any:

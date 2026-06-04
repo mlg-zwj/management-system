@@ -539,7 +539,7 @@ function openCandidateConversation(candidate = {}) {
     return;
   }
   conversationResolvePayload.value = {
-    bizStage: hasCandidatePrice(candidate) ? "direct_order" : "decision",
+    bizStage: "decision",
     groupId: detail.value.groupId,
     supplierId: candidate.partnerId,
   };
