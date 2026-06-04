@@ -59,7 +59,7 @@
                 type="button"
                 class="operation-route-node"
                 :class="{ active: activeOperationGroupKey === group.key }"
-                @click="activeOperationGroupKey = group.key"
+                @click="selectOperationGroup(group.key)"
               >
                 <span class="operation-route-node__index">{{ index + 1 }}</span>
                 <span class="operation-route-node__name">{{ group.name }}</span>
@@ -881,6 +881,7 @@ const loaded = ref(false)
 const scanData = ref({})
 const scanActiveTab = ref('execute')
 const activeOperationGroupKey = ref('')
+const manualOperationGroupSelected = ref(false)
 const reportOpen = ref(false)
 const reportSubmitting = ref(false)
 const reportRef = ref(null)
@@ -899,6 +900,13 @@ const currentMaterialActionType = ref('issue')
 const abnormalActionOpen = ref(false)
 const abnormalActionType = ref('reschedule')
 const previewOpen = ref(false)
+
+function showVirtualSyncMessages(data) {
+  const syncMessages = Array.isArray(data?.syncMessages) ? data.syncMessages : []
+  syncMessages.filter(Boolean).forEach((item) => {
+    ElMessage.success(item)
+  })
+}
 const previewTitle = ref('')
 const previewSrc = ref('')
 const previewLoading = ref(false)
@@ -1247,6 +1255,22 @@ const activeOperationGroup = computed(() => {
 })
 const activeOperationRows = computed(() => activeOperationGroup.value?.rows || [])
 
+function isOperationRowCompleted(row = {}) {
+  return operationStatusLabel(row) === '已完成'
+}
+
+function preferredOperationGroup(groups = operationGroups.value) {
+  if (!groups.length) {
+    return null
+  }
+  return groups.find((group) => group.rows.some((row) => !isOperationRowCompleted(row))) || groups[groups.length - 1]
+}
+
+function selectOperationGroup(groupKey) {
+  activeOperationGroupKey.value = groupKey
+  manualOperationGroupSelected.value = true
+}
+
 const statusTag = computed(() => {
   const text = String(workOrder.value.statusLabel || '')
   if (text.includes('完成')) return 'success'
@@ -1269,10 +1293,14 @@ onBeforeUnmount(revokePreviewUrl)
 watch(operationGroups, (groups) => {
   if (!groups.length) {
     activeOperationGroupKey.value = ''
+    manualOperationGroupSelected.value = false
     return
   }
   if (!groups.some((group) => group.key === activeOperationGroupKey.value)) {
-    activeOperationGroupKey.value = groups[0].key
+    manualOperationGroupSelected.value = false
+  }
+  if (!manualOperationGroupSelected.value) {
+    activeOperationGroupKey.value = preferredOperationGroup(groups)?.key || groups[0].key
   }
 }, { immediate: true })
 
@@ -1287,6 +1315,7 @@ async function loadScanDetail() {
     const response = await getScanWorkOrderDetail(workOrderId)
     scanData.value = response?.data || {}
     loaded.value = Boolean(scanData.value?.workOrder)
+    manualOperationGroupSelected.value = false
   } finally {
     loading.value = false
   }
@@ -2127,6 +2156,7 @@ function normalizeProcedureRow(row = {}) {
   const operationStatus =
     normalizeProcedureStatus(row.operationStatus ?? row.operation_status ?? row.business_status ?? row.status) ||
     statusFromProcedureReportType(latestReportType)
+  const latestInternalReport = ['start', 'progress', 'complete', 'quality', 'pause'].includes(latestReportType)
   return {
     reference: normalizeProcedureText(row.reference ?? row.action_reference),
     gongdanId: normalizeProcedureText(row.workOrderNo ?? row.work_order_no ?? row.gongdanId ?? row.gongdan_id),
@@ -2145,8 +2175,9 @@ function normalizeProcedureRow(row = {}) {
     actualEnd: row.actualEnd ?? row.actual_end ?? null,
     quantity: Number(row.quantity ?? row.planQuantity ?? row.planned_quantity ?? 0),
     quantityCompleted: Number(row.quantityCompleted ?? row.quantity_completed ?? 0),
-    isOutsourced:
-      Boolean(row.isOutsourced ?? row.is_outsourced) || ['outsource', 'outsourced'].includes(latestReportType),
+    isOutsourced: latestInternalReport
+      ? false
+      : Boolean(row.isOutsourced ?? row.is_outsourced) || ['outsource', 'outsourced'].includes(latestReportType),
   }
 }
 
@@ -2174,7 +2205,7 @@ function compareProcedureRouteOrder(a, b) {
 async function loadProcedureRows() {
   const currentWorkOrderNo = workOrder.value.orderNo || ''
   if (procedureRowsWorkOrderNo.value === currentWorkOrderNo && procedureRows.value.length) {
-    const firstActionable = procedureRows.value.find((item) => defaultProcedureAction(item)) || procedureRows.value[0]
+    const firstActionable = preferredProcedureRow() || procedureRows.value[0]
     applyProcedureSelection(firstActionable)
     return
   }
@@ -2195,7 +2226,7 @@ async function loadProcedureRows() {
       ElMessage.warning('当前工单暂无可报工工序')
       return
     }
-    const firstActionable = procedureRows.value.find((item) => defaultProcedureAction(item)) || procedureRows.value[0]
+    const firstActionable = preferredProcedureRow() || procedureRows.value[0]
     applyProcedureSelection(firstActionable)
   } finally {
     procedureLoading.value = false
@@ -2262,12 +2293,22 @@ function defaultProcedureAction(row = {}) {
   return procedureActionOptions.find((item) => canProcedureAction(row, item.value))?.value || ''
 }
 
+function preferredProcedureRow() {
+  const activeProcessName = normalizeProcedureText(activeOperationGroup.value?.name || activeOperationGroup.value?.operationNo)
+  const activeRows = activeProcessName
+    ? procedureRows.value.filter((item) => item.processName === activeProcessName)
+    : []
+  return activeRows.find((item) => defaultProcedureAction(item)) ||
+    procedureRows.value.find((item) => defaultProcedureAction(item)) ||
+    activeRows[0]
+}
+
 function getProcedureRowsBySelection({ processName, faceDetail, resource, operator } = {}) {
   return procedureRows.value.filter((item) => {
     if (processName !== undefined && item.processName !== processName) return false
     if (faceDetail !== undefined && item.faceDetail !== faceDetail) return false
     if (resource !== undefined && item.scheduledResource !== resource) return false
-    if (operator !== undefined && item.operator !== operator) return false
+    if (operator !== undefined && operator !== '' && item.operator !== operator) return false
     return true
   })
 }
@@ -2507,7 +2548,7 @@ async function submitProcedureReport() {
         ? procedureForm.qualifiedQuantity
         : (procedureForm.qualityDisposition === 'rework' ? procedureForm.reworkQuantity : procedureForm.scrapQuantity))
       : procedureForm.actualQuantity
-    await runDashboardOrderAction({
+    const { data } = await runDashboardOrderAction({
       reference: procedureForm.reference,
       action: dashboardAction,
       faceDetail: procedureForm.faceDetail || undefined,
@@ -2523,6 +2564,7 @@ async function submitProcedureReport() {
       remark: procedureForm.remark || undefined,
     })
     ElMessage.success(`${procedureActionLabelMap[procedureForm.action] || '操作'}成功`)
+    showVirtualSyncMessages(data)
     procedureOpen.value = false
     procedureRowsWorkOrderNo.value = ''
     await loadScanDetail()

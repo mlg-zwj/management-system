@@ -71,6 +71,22 @@ from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateIte
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
 
+class _FakeScalarResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows
+
+
+class _FakeDbResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def scalars(self):
+        return _FakeScalarResult(self._rows)
+
+
 class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _group_candidate_payload(
@@ -316,6 +332,87 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         models = PurchaseDecisionService._build_group_candidate_models(result, group)
         self.assertEqual(models[0].price_priority_no, 1)
         self.assertEqual(models[1].price_priority_no, 2)
+
+    async def test_existing_group_candidates_skip_missing_partner_for_decision_display(self):
+        group = SimpleNamespace(id=98, request_id=78, group_uid='MS-78-98', biz_type='steel_plate', category_name='parts')
+        details = [SimpleNamespace(request_detail_id=1044)]
+        existing = [
+            SimpleNamespace(
+                id=1,
+                request_id=78,
+                split_group_id=98,
+                group_uid='MS-78-98',
+                biz_type='steel_plate',
+                category_name='parts',
+                partner_id=999999,
+                partner_name='deleted supplier',
+                rank_no=1,
+                match_score=0,
+                price_score=0,
+                delivery_score=0,
+                quality_score=0,
+                cooperation_score=0,
+                total_score=0,
+                price=None,
+                status='pending',
+                source_type='category_config',
+                match_rule_id=None,
+                match_reason='category_config',
+                site_priority_level=None,
+                site_priority_type=None,
+                ranking_reason='existing_rank',
+                metadata_json={},
+            ),
+            SimpleNamespace(
+                id=2,
+                request_id=78,
+                split_group_id=98,
+                group_uid='MS-78-98',
+                biz_type='steel_plate',
+                category_name='parts',
+                partner_id=2,
+                partner_name='valid supplier',
+                rank_no=2,
+                match_score=0,
+                price_score=0,
+                delivery_score=0,
+                quality_score=0,
+                cooperation_score=0,
+                total_score=0,
+                price=None,
+                status='pending',
+                source_type='category_config',
+                match_rule_id=None,
+                match_reason='category_config',
+                site_priority_level=None,
+                site_priority_type=None,
+                ranking_reason='existing_rank',
+                metadata_json={},
+            ),
+        ]
+        db = SimpleNamespace(execute=AsyncMock())
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=existing),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PartnerDao.list_partners_by_ids',
+                AsyncMock(return_value=[SimpleNamespace(id=2)]),
+            ),
+            patch.object(PurchaseDecisionService, '_apply_receive_site_priority', AsyncMock(side_effect=lambda db, group, rows: rows)),
+            patch.object(PurchaseDecisionService, '_apply_supplier_price_priority', AsyncMock(side_effect=lambda db, group, details, rows: rows)),
+            patch.object(PurchaseDecisionService, '_apply_supplier_category_config_priority', AsyncMock(side_effect=lambda db, group, rows: rows)),
+        ):
+            result = await PurchaseDecisionService._get_or_rebuild_group_candidates(
+                db,
+                98,
+                group,
+                details,
+            )
+
+        self.assertEqual([item.partner_id for item in result], [2])
 
     def test_build_status_label_uses_phase1_registry_labels(self):
         group = SimpleNamespace(group_status='reconfirm_required')
@@ -1497,6 +1594,48 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0]['supplier_priority_no'], 2)
         self.assertEqual(result[1]['supplier_priority_no'], 1)
 
+    async def test_supplier_category_config_resolves_user_id_before_filtering_candidates(self):
+        user_rows = [SimpleNamespace(user_id=920208, partner_id=208, partner_name='Kebo user')]
+        db = SimpleNamespace(execute=AsyncMock(return_value=_FakeDbResult(user_rows)))
+        group = SimpleNamespace(biz_type='steel_plate', category_name='parts')
+        payloads = [
+            {
+                'partner_id': 208,
+                'partner_name': 'Kebo partner',
+                'site_priority_level': None,
+                'rank_no': 1,
+                'total_score': 0,
+                'price': 100,
+            },
+            {
+                'partner_id': 209,
+                'partner_name': 'Other partner',
+                'site_priority_level': None,
+                'rank_no': 2,
+                'total_score': 0,
+                'price': 50,
+            },
+        ]
+        config_rows = [
+            SimpleNamespace(supplier_id=920208, enabled=1, priority_no=1),
+        ]
+        partner = SimpleNamespace(id=208, partner_name='Kebo partner')
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.SupplierSplitCategoryConfigDao.list_by_category',
+                AsyncMock(return_value=config_rows),
+            ),
+            patch(
+                'module_admin.service.purchase_group_supplier_candidate_service.PartnerDao.list_partners_by_ids',
+                AsyncMock(side_effect=[[], [partner]]),
+            ),
+        ):
+            result = await PurchaseDecisionService._apply_supplier_category_config_priority(db, group, payloads)
+
+        self.assertEqual([item['partner_id'] for item in result], [208])
+        self.assertEqual(result[0]['supplier_priority_no'], 1)
+
     async def test_candidate_priority_scores_use_receive_config_and_price_priority(self):
         db = SimpleNamespace(execute=AsyncMock())
         group = SimpleNamespace(biz_type='steel_plate', category_name='parts')
@@ -1533,6 +1672,24 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item['price_priority_no'] for item in result], [2, 1])
         self.assertGreater(result[0]['total_score'], 0)
         self.assertGreater(result[1]['total_score'], 0)
+
+    async def test_existing_candidate_user_id_is_normalized_to_bound_partner_id(self):
+        user_rows = [SimpleNamespace(user_id=920208, partner_id=208, partner_name='Kebo user')]
+        db = SimpleNamespace(execute=AsyncMock(return_value=_FakeDbResult(user_rows)))
+        payloads = [
+            {'partner_id': 920208, 'partner_name': 'Kebo user', 'rank_no': 1},
+            {'partner_id': 999999, 'partner_name': 'deleted supplier', 'rank_no': 2},
+        ]
+        partner = SimpleNamespace(id=208, partner_name='Kebo partner')
+
+        with patch(
+            'module_admin.service.purchase_group_supplier_candidate_service.PartnerDao.list_partners_by_ids',
+            AsyncMock(side_effect=[[], [partner]]),
+        ):
+            result = await PurchaseDecisionService._normalize_candidate_payload_partner_refs(db, payloads)
+
+        self.assertEqual([item['partner_id'] for item in result], [208])
+        self.assertEqual(result[0]['partner_name'], 'Kebo partner')
 
     def test_candidate_model_exposes_priority_fields_from_metadata(self):
         candidates = [
@@ -2542,6 +2699,22 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=SimpleNamespace(id=921259, mold_no='M260013-P3')),
             ) as get_mold_by_mold_no,
             patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailService.sync_tracking_for_request_details',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.sync_status_by_detail_services',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.refresh_purchase_request_flow_fields',
+                AsyncMock(),
+            ),
+            patch(
                 'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
                 AsyncMock(return_value=order_result),
             ) as create_orders,
@@ -2636,6 +2809,22 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_decision_service.MoldDao.get_mold_by_mold_no',
                 AsyncMock(return_value=SimpleNamespace(id=921259, mold_no='M260013-P3')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailService.sync_tracking_for_request_details',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.sync_status_by_detail_services',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.refresh_purchase_request_flow_fields',
+                AsyncMock(),
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
@@ -2737,6 +2926,22 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.mark_group_ordered',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailService.sync_tracking_for_request_details',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.sync_status_by_detail_services',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.refresh_purchase_request_flow_fields',
                 AsyncMock(),
             ),
             patch(

@@ -990,6 +990,27 @@ class DesignUploadParseService:
         return None
 
     @classmethod
+    def _parse_steel_dimensions(cls, specification: str) -> dict[str, float | None]:
+        spec_text = (
+            str(specification or "")
+            .upper()
+            .replace(" ", "")
+            .replace("×", "*")
+            .replace("X", "*")
+        )
+        match = re.match(r"(\d+\.?\d*)L?\*(\d+\.?\d*)W?\*(\d+\.?\d*)T?", spec_text)
+        if not match:
+            return {"length": None, "width": None, "height": None}
+        try:
+            return {
+                "length": float(match.group(1)),
+                "width": float(match.group(2)),
+                "height": float(match.group(3)),
+            }
+        except (TypeError, ValueError):
+            return {"length": None, "width": None, "height": None}
+
+    @classmethod
     def _normalize_text(cls, text: str) -> str:
         if not text:
             return ""
@@ -1058,6 +1079,10 @@ class DesignUploadParseService:
             row["chamfer_c"] = chamfer_c
             row["angle_degree"] = angle_degree
             row["deep_cooling"] = deep_cooling
+            dimensions = cls._parse_steel_dimensions(spec_raw)
+            for field_name, field_value in dimensions.items():
+                if field_value is not None:
+                    row[field_name] = field_value
             row["material_type"] = cls._detect_steel_material_type(spec_raw)
             row["brand"] = cls._detect_steel_brand(material_mark)
             row["post_treatment"] = cls._detect_post_treatment(remark)

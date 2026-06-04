@@ -158,7 +158,12 @@
           </section>
 
           <section class="drawer-section">
-            <div class="drawer-section__title">组内明细</div>
+            <div class="drawer-section__header">
+              <div class="drawer-section__title">组内明细</div>
+              <el-button type="primary" plain icon="Download" :disabled="!detail.details.length" @click="exportGroupDetailsExcel">
+                导出 Excel
+              </el-button>
+            </div>
             <div class="detail-list">
               <div v-for="item in detail.details" :key="item.requestDetailId" class="detail-card">
                 <div class="detail-card__title">{{ item.materialName || "-" }}</div>
@@ -254,6 +259,7 @@
       mode="purchase"
       title="采购供应商会话"
       :resolve-payload="conversationResolvePayload"
+      :context-form="conversationContextForm"
       :list-params="conversationListParams"
     />
   </div>
@@ -263,6 +269,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import * as XLSX from "xlsx-js-style";
 import { PURCHASE_GROUP_STATUS, decisionGroupTagType, isDecisionConfirmed, isDecisionFinalized } from "@/utils/purchaseFlow";
 import { parseTime } from "@/utils/ruoyi";
 import {
@@ -293,7 +300,21 @@ const supplierOptions = ref([]);
 const quoteForm = ref(createEmptyQuoteForm());
 const conversationOpen = ref(false);
 const conversationResolvePayload = ref(null);
+const conversationContextForm = ref(null);
 const conversationListParams = ref({});
+
+const detailExportColumns = [
+  { label: "名称", key: "materialName", width: 22 },
+  { label: "规格/型号", key: "specification", width: 24 },
+  { label: "零件", key: "partName", width: 18 },
+  { label: "材质", key: "materialMark", width: 14 },
+  { label: "分组总重", key: "splitWeight", width: 14 },
+  { label: "分组数量", key: "groupQuantity", width: 12 },
+  { label: "单价", key: "unitPrice", width: 12 },
+  { label: "基础价", key: "steelBaseAmount", width: 12 },
+  { label: "长条费", key: "steelLongFeeAmount", width: 12 },
+  { label: "价格", key: "totalPrice", width: 12 },
+];
 
 function createEmptyForm() {
   return {
@@ -528,6 +549,47 @@ function formatNumber(value) {
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
 }
 
+function normalizeExportCell(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  return value;
+}
+
+function buildGroupDetailsExportRows(items = []) {
+  return items.map(item => detailExportColumns.map(column => normalizeExportCell(item[column.key])));
+}
+
+function buildGroupDetailsExportFilename(currentDetail = {}) {
+  const groupNo = currentDetail.groupNo || "未命名拆单组";
+  return `采购决策组内明细_${groupNo}_${parseTime(new Date(), "{y}{m}{d}{h}{i}")}.xlsx`;
+}
+
+function exportGroupDetailsExcel() {
+  if (!detail.value?.details?.length) {
+    ElMessage.warning("当前拆单组没有可导出的组内明细");
+    return;
+  }
+  const data = [
+    [`拆单组号：${detail.value.groupNo || "-"}  来源申请：${detail.value.requestNo || "-"}`],
+    detailExportColumns.map(column => column.label),
+    ...buildGroupDetailsExportRows(detail.value.details),
+  ];
+  const worksheet = XLSX.utils.aoa_to_sheet(data);
+  worksheet["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: detailExportColumns.length - 1 } }];
+  worksheet["!cols"] = detailExportColumns.map(column => ({ wch: column.width }));
+  const headerStyle = { font: { bold: true }, alignment: { horizontal: "center", vertical: "center" } };
+  detailExportColumns.forEach((_, columnIndex) => {
+    const headerCell = worksheet[XLSX.utils.encode_cell({ r: 1, c: columnIndex })];
+    if (headerCell) {
+      headerCell.s = headerStyle;
+    }
+  });
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "组内明细");
+  XLSX.writeFile(workbook, buildGroupDetailsExportFilename(detail.value));
+}
+
 function isSteelPricingGroup(row = {}) {
   return ["steel", "steel_plate"].includes(String(row.bizType || row.biz_type || "").trim());
 }
@@ -720,13 +782,42 @@ function openCandidateConversation(candidate = {}) {
     ElMessage.warning("缺少采购分组或供应商信息");
     return;
   }
+  const hasPrice = hasCandidatePrice(candidate);
   conversationResolvePayload.value = {
-    bizStage: hasCandidatePrice(candidate) ? "direct_order" : "decision",
+    bizStage: hasPrice ? "direct_order" : "decision",
     groupId: detail.value.groupId,
     supplierId: candidate.partnerId,
   };
+  conversationContextForm.value = buildConversationContextForm(candidate, hasPrice);
   conversationListParams.value = { groupId: detail.value.groupId };
   conversationOpen.value = true;
+}
+
+function buildConversationContextForm(candidate = {}, hasPrice = false) {
+  const currentDetail = detail.value || {};
+  return {
+    type: hasPrice ? "direct_order" : "inquiry",
+    title: hasPrice ? "接单确认信息" : "采购询价信息",
+    groupNo: currentDetail.groupNo || "",
+    orderNo: currentDetail.orderNo || "",
+    requestNo: currentDetail.requestNo || "",
+    bizType: currentDetail.bizType || "",
+    moldNo: currentDetail.moldNo || "",
+    supplierId: candidate.partnerId,
+    supplierName: candidate.partnerName || "",
+    deliveryDueAt: form.value.deliveryDate || currentDetail.deliveryDate || "",
+    remark: hasPrice ? "请确认是否接单，并反馈预计发货安排。" : "请按明细反馈单价、交期和报价有效期。",
+    items: (currentDetail.details || []).map((item, index) => ({
+      lineNo: String(index + 1),
+      materialNo: item.materialNo || "",
+      partName: item.materialName || item.partName || item.materialNo || `物料${index + 1}`,
+      spec: item.specification || item.materialMark || "",
+      quantity: item.groupQuantity || 1,
+      unit: "件",
+      unitPrice: hasPrice ? item.unitPrice : undefined,
+      totalPrice: hasPrice ? item.totalPrice : undefined,
+    })),
+  };
 }
 
 async function submitDecision() {
@@ -915,6 +1006,18 @@ onMounted(async () => {
   font-size: 16px;
   font-weight: 700;
   color: #111827;
+}
+
+.drawer-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.drawer-section__header .drawer-section__title {
+  margin-bottom: 0;
 }
 
 .summary-list__row {
