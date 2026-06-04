@@ -104,4 +104,7 @@ async def create_purchase_order_from_decision_group(
         operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
     )
     logger.info('Create purchase order from decision group successfully')
-    return ResponseUtil.success(data=result, msg='采购订单已生成')
+    return ResponseUtil.success(
+        data=result,
+        msg='采购订单已生成' if int(result.order_count or 0) > 0 else '已使用闲置料，无需生成采购订单',
+    )

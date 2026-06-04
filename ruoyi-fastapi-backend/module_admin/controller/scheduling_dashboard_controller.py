@@ -133,5 +133,8 @@ async def run_dashboard_outsource(
         face_detail=payload.face_detail,
         resource=payload.resource,
         operator=payload.operator,
+        create_outsource_order=payload.create_outsource_order,
+        supplier_id=payload.supplier_id,
+        supplier_name=payload.supplier_name,
     )
     return ResponseUtil.success(msg=result.get('message') or 'success', dict_content=result)

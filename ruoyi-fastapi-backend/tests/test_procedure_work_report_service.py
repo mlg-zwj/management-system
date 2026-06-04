@@ -67,6 +67,19 @@ from module_admin.service.procedure_work_report_service import ProcedureWorkRepo
 
 
 class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_outsource_report_updates_shared_operationplan_fields(self):
+        source = (
+            BACKEND_ROOT
+            / 'module_admin'
+            / 'dao'
+            / 'procedure_work_report_dao.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn("elif report_type == 'outsource':", source)
+        self.assertIn("next_status = 'outsourced'", source)
+        self.assertIn('outsource_id = CASE', source)
+        self.assertIn("'outsource_id': outsource_id", source)
+
     def test_dashboard_row_internal_report_overrides_stale_outsource_flag(self):
         row = ProcedureWorkReportService._build_dashboard_row(
             {
@@ -85,6 +98,117 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(row['is_outsourced'])
         self.assertEqual(row['status'], 'running')
         self.assertEqual(row['operation_status'], 'running')
+
+    async def test_non_last_operation_complete_syncs_virtual_inventory(self):
+        db = SimpleNamespace()
+        rows = [
+            {
+                'reference': 'op-10',
+                'operationplan_status': 'completed',
+                'operation_name': 'P1 rough',
+                'process_name': 'rough',
+                'quantity': 2,
+                'quantity_completed': 2,
+                'operation_sequence': 10,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20',
+                'operationplan_status': 'confirmed',
+                'operation_name': 'P1 finish',
+                'process_name': 'finish',
+                'quantity': 2,
+                'quantity_completed': 0,
+                'operation_sequence': 20,
+                'latest_report_type': None,
+            },
+        ]
+
+        with (
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no',
+                AsyncMock(return_value=rows),
+            ),
+            patch(
+                'module_admin.service.procedure_work_report_service.WorkshopVirtualLibraryService.inbound_services',
+                AsyncMock(),
+            ) as inbound,
+        ):
+            await ProcedureWorkReportService._sync_virtual_inventory_from_completed_operation(
+                db,
+                snapshot={
+                    'work_order_no': 'WO202606040001',
+                    'part_code': 'P1',
+                    'process_name': 'rough',
+                    'operation_sequence': 10,
+                    'quantity': 2,
+                    'mold_code': 'M250238-P7',
+                },
+                report=ProcedureWorkReportModel(
+                    order_ref='op-10',
+                    report_type='complete',
+                    actual_quantity=2,
+                    resource='MC-01',
+                    operator='Operator A',
+                    report_time=datetime(2026, 6, 4, 10, 0, 0),
+                ),
+                user_id=7,
+                operator_name='Operator A',
+            )
+
+        inbound.assert_awaited_once()
+        payload = inbound.await_args.args[1]
+        self.assertEqual(payload.biz_event_id, 'procedure-finish-op-10')
+        self.assertEqual(payload.work_order_no, 'WO202606040001')
+        self.assertEqual(payload.part_no, 'P1')
+        self.assertEqual(payload.operation_id, '10')
+        self.assertEqual(payload.quantity, 2)
+
+    async def test_dashboard_outsource_generates_shared_outsource_id(self):
+        db = SimpleNamespace()
+        snapshot = {
+            'reference': 'op-10',
+            'work_order_no': 'WO202606040001',
+            'part_code': 'P1',
+            'process_name': 'rough',
+            'quantity': 2,
+            'outsource_id': '',
+        }
+
+        with (
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportDao.get_operation_snapshot',
+                AsyncMock(return_value=snapshot),
+            ),
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportService._generate_outsource_id',
+                AsyncMock(return_value='OS-20260604101010-ABCD'),
+            ),
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportService._ensure_dashboard_outsource_order',
+                AsyncMock(return_value=True),
+            ) as ensure_order,
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportService.add_procedure_work_report_services',
+                AsyncMock(return_value={'success': True}),
+            ) as add_report,
+        ):
+            result = await ProcedureWorkReportService.run_dashboard_outsource_services(
+                db,
+                reference='op-10',
+                user_id=7,
+                operator_name='Operator A',
+                reason='outsource',
+                create_outsource_order=True,
+                supplier_id=11,
+                supplier_name='Supplier A',
+            )
+
+        self.assertEqual(result['status'], 'outsourced')
+        self.assertEqual(result['outsource_order_no'], 'OS-20260604101010-ABCD')
+        self.assertTrue(result['outsource_order_synced'])
+        ensure_order.assert_awaited_once()
+        self.assertEqual(add_report.await_args.kwargs['outsource_id'], 'OS-20260604101010-ABCD')
 
     async def test_last_operation_complete_syncs_work_order_finish_and_quality_pass(self):
         db = SimpleNamespace()

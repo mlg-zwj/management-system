@@ -182,6 +182,29 @@ class OutsourceCompleteInboundModel(BaseModel):
     warehouse_id: int | None = None
 
 
+class ProductionFinishedInboundModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    source_system: str | None = 'mold-scheduling'
+    biz_event_id: str
+    event_time: datetime | None = None
+    operator_name: str | None = None
+    work_order_no: str
+    mold_id: int | None = None
+    mold_no: str | None = None
+    part_id: int | None = None
+    part_no: str
+    part_name: str | None = None
+    quantity: float
+    completed_operations: list[dict[str, Any]] | None = None
+    operation_ref: str | None = None
+    source_order_id: int | None = None
+    source_order_no: str | None = None
+    callback_ref: str | None = None
+    warehouse_id: int | None = None
+    remark: str | None = None
+
+
 class SemiFinishedStartProductionModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 

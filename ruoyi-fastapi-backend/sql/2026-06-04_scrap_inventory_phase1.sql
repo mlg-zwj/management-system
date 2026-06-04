@@ -184,7 +184,7 @@ ALTER TABLE public.purchase_request_detail_scrap_decision
 ALTER TABLE public.purchase_request_detail_scrap_decision
     DROP CONSTRAINT IF EXISTS ck_prd_scrap_decision_status,
     ADD CONSTRAINT ck_prd_scrap_decision_status
-        CHECK (status IN ('active', 'released', 'skipped'));
+        CHECK (status IN ('active', 'released', 'skipped', 'used'));
 
 COMMENT ON TABLE public.scrap_inventory IS '闲置库存';
 COMMENT ON COLUMN public.scrap_inventory.scrap_category IS '闲置类型：steel_scrap-钢料闲置 hardware_scrap-五金闲置';
