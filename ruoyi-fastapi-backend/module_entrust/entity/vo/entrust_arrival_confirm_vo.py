@@ -49,6 +49,7 @@ class EntrustArrivalConfirmDetailItemModel(BaseModel):
     part_name: Optional[str] = None
     is_end_operation: Optional[bool] = None
     is_end_operation_label: Optional[str] = None
+    target_warehouse: Optional[str] = None
     delivery_qty: int = 0
     arrival_confirmed_qty: int = 0
     arrival_exception_qty: int = 0

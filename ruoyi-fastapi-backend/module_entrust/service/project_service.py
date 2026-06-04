@@ -13,6 +13,8 @@ from module_entrust.entity.do.entrust_do import (
     EntrustUploadBatch, EntrustUploadLine, EntrustDrawing,
     EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustOutsourceOrder,
     EntrustException, EntrustProductionProgress, EntrustOperationLog,
+    EntrustProductShipment, EntrustProductShipmentLine,
+    EntrustMaterialShipment, EntrustMaterialShipmentLine,
 )
 from module_entrust.service.external_cost_service import ExternalCostService
 from module_entrust.service.process_service import ProcessService
@@ -312,7 +314,7 @@ class ProjectService:
 
     @staticmethod
     async def _delete_project_orders(db: AsyncSession, project_id: int) -> None:
-        """删除项目下工单及其子表（异常/进度/日志等无级联外键需先删）"""
+        """删除项目下工单及其子表（发货明细/发货单/异常/进度/日志等无级联外键需先删）"""
         order_ids = list(
             (await db.execute(
                 select(EntrustOutsourceOrder.id).where(EntrustOutsourceOrder.project_id == project_id)
@@ -320,6 +322,40 @@ class ProjectService:
         )
         if not order_ids:
             return
+
+        # 删除成品发货明细 → 成品发货单
+        product_shipment_ids = list(
+            (await db.execute(
+                select(EntrustProductShipment.id).where(EntrustProductShipment.order_id.in_(order_ids))
+            )).scalars().all()
+        )
+        if product_shipment_ids:
+            await db.execute(
+                sa_delete(EntrustProductShipmentLine).where(
+                    EntrustProductShipmentLine.shipment_id.in_(product_shipment_ids)
+                )
+            )
+            await db.execute(
+                sa_delete(EntrustProductShipment).where(EntrustProductShipment.id.in_(product_shipment_ids))
+            )
+
+        # 删除原料发货明细 → 原料发货单
+        material_shipment_ids = list(
+            (await db.execute(
+                select(EntrustMaterialShipment.id).where(EntrustMaterialShipment.order_id.in_(order_ids))
+            )).scalars().all()
+        )
+        if material_shipment_ids:
+            await db.execute(
+                sa_delete(EntrustMaterialShipmentLine).where(
+                    EntrustMaterialShipmentLine.shipment_id.in_(material_shipment_ids)
+                )
+            )
+            await db.execute(
+                sa_delete(EntrustMaterialShipment).where(EntrustMaterialShipment.id.in_(material_shipment_ids))
+            )
+
+        # 删除工单子表
         await db.execute(sa_delete(EntrustException).where(EntrustException.order_id.in_(order_ids)))
         await db.execute(
             sa_delete(EntrustProductionProgress).where(EntrustProductionProgress.order_id.in_(order_ids))

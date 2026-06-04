@@ -24,8 +24,12 @@ class PurchaseApprovalService:
             [part if index == 0 else part[:1].upper() + part[1:] for index, part in enumerate(field_name.split('_'))]
         )
         if isinstance(row, dict):
-            return row.get(field_name, row.get(camel_name))
-        return getattr(row, field_name, getattr(row, camel_name, None))
+            if field_name in row:
+                return row.get(field_name)
+            words = field_name.split('_')
+            camel_field_name = words[0] + ''.join(word.capitalize() for word in words[1:])
+            return row.get(camel_field_name)
+        return getattr(row, field_name, None)
 
     @classmethod
     def _normalize_approval_status(cls, row) -> str | None:
@@ -59,12 +63,13 @@ class PurchaseApprovalService:
     @classmethod
     def _build_workflow_todo_row(cls, task, purchase_request) -> dict:
         request_payload = cls._build_request_payload(purchase_request) if purchase_request else {}
+        business_id = cls._value(task, 'business_id')
         return {
             'taskId': cls._value(task, 'id'),
-            'requestId': int(cls._value(task, 'business_id') or 0),
+            'requestId': int(business_id or 0),
             'instanceId': cls._value(task, 'instance_id'),
             'businessType': cls._value(task, 'business_type'),
-            'businessId': cls._value(task, 'business_id'),
+            'businessId': business_id,
             'businessNo': cls._value(task, 'business_no') or request_payload.get('requestNo'),
             'title': cls._value(task, 'title') or request_payload.get('title'),
             'nodeName': cls._value(task, 'node_name'),
@@ -258,6 +263,8 @@ class PurchaseApprovalService:
         for item in rows:
             business_id = int(cls._value(item, 'business_id') or 0)
             purchase_request = request_map.get(business_id)
+            if not purchase_request:
+                continue
             if not cls._is_purchase_approval_ready_request(purchase_request):
                 continue
             workflow_rows.append(cls._build_workflow_todo_row(item, purchase_request))

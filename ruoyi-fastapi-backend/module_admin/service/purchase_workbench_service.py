@@ -355,6 +355,57 @@ class PurchaseWorkbenchService:
         return normalized in {'hardware', 'hardware_standard'}
 
     @classmethod
+    def _has_effective_hardware_price(cls, row: dict) -> bool:
+        unit_price = row.get('unit_price')
+        try:
+            normalized_price = float(unit_price)
+        except (TypeError, ValueError):
+            normalized_price = 0.0
+        return normalized_price > 0 and cls._optional_int(row.get('supplier_id')) is not None
+
+    @classmethod
+    def _resolve_hardware_price_status(cls, row: dict, *, biz_type: str | None) -> str | None:
+        if not cls._is_hardware_biz_type(biz_type):
+            return None
+        return 'priced' if cls._has_effective_hardware_price(row) else 'unpriced'
+
+    @staticmethod
+    def _price_status_label(price_status: str | None) -> str | None:
+        return {
+            'priced': '有价格',
+            'unpriced': '无价格',
+        }.get(price_status)
+
+    @staticmethod
+    def _process_type_label(process_type: str | None) -> str | None:
+        return {
+            'direct_order': '可直接下单',
+            'inquiry_required': '需先询价',
+        }.get(process_type)
+
+    @staticmethod
+    def _action_label(action_type: str | None) -> str | None:
+        return {
+            'order': '生成订单',
+            'inquiry': '发起询价',
+            'split': '拆单处理',
+        }.get(action_type)
+
+    @classmethod
+    def _resolve_split_status_label(cls, group: dict) -> str:
+        process_type = cls._clean_text(group.get('process_type'))
+        if process_type == 'direct_order':
+            return '待下单'
+        if process_type == 'inquiry_required':
+            return '待询价'
+        status = cls._clean_text(group.get('split_status'))
+        if status == 'pending_pricing_confirm':
+            return '待定价确认'
+        if status == 'pending_supplier_decision':
+            return '待供应商决策'
+        return '待拆单'
+
+    @classmethod
     def _calculate_remaining_weight(cls, row: dict) -> float:
         total_weight = cls._to_number(row.get('weight'))
         if total_weight <= 0:
@@ -751,6 +802,24 @@ class PurchaseWorkbenchService:
         return enriched_rows
 
     @classmethod
+    async def _enrich_hardware_rows_with_split_pricing(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return []
+        hardware_indexes = [
+            index
+            for index, row in enumerate(rows)
+            if cls._is_hardware_biz_type(cls._derive_biz_type(row))
+        ]
+        if not hardware_indexes:
+            return rows
+        hardware_rows = [rows[index] for index in hardware_indexes]
+        enriched_hardware_rows = await cls._enrich_rows_with_split_pricing(db, hardware_rows)
+        result = [dict(row) for row in rows]
+        for index, enriched_row in zip(hardware_indexes, enriched_hardware_rows):
+            result[index] = enriched_row
+        return result
+
+    @classmethod
     def _split_rule_keywords(cls, value: str | None) -> list[str]:
         text = cls._clean_text(value)
         if not text:
@@ -935,11 +1004,16 @@ class PurchaseWorkbenchService:
         biz_type: str | None = None,
         category_name: str | None = None,
         mold_no: str | None = None,
+        price_status: str | None = None,
     ) -> str:
         normalized_biz_type = cls._clean_text(biz_type) or 'general'
         normalized_category = cls._clean_text(category_name) or 'unmatched'
         normalized_mold = str(mold_id) if mold_id is not None else (cls._clean_text(mold_no) or 'no_mold')
-        return f'pc:{normalized_biz_type}:{normalized_category}:{normalized_mold}:{receive_mode}'
+        base_key = f'pc:{normalized_biz_type}:{normalized_category}:{normalized_mold}:{receive_mode}'
+        if cls._is_hardware_biz_type(normalized_biz_type) and price_status:
+            supplier_suffix = f':supplier:{supplier_id}' if price_status == 'priced' and supplier_id is not None else ''
+            return f'{base_key}:hw_price:{price_status}{supplier_suffix}'
+        return base_key
 
     @classmethod
     def _build_split_candidates_from_workbench_rows(cls, ready_rows: list[dict]) -> list[dict]:
@@ -953,24 +1027,34 @@ class PurchaseWorkbenchService:
             normalized_mold_id = cls._optional_int(mold_id)
             biz_type = cls._derive_biz_type(row)
             category_name = cls._derive_category_name(row)
-            unit_price = None
-            total_price = 0.0
+            price_status = cls._resolve_hardware_price_status(row, biz_type=biz_type)
+            process_type = 'direct_order' if price_status == 'priced' else 'inquiry_required' if price_status == 'unpriced' else None
+            action_type = 'order' if process_type == 'direct_order' else 'inquiry' if process_type == 'inquiry_required' else 'split'
+            supplier_id = cls._optional_int(row.get('supplier_id')) if price_status == 'priced' else None
+            supplier_name = row.get('supplier_name') if price_status == 'priced' else None
+            unit_price = float(row.get('unit_price')) if price_status == 'priced' and row.get('unit_price') is not None else None
+            total_price = (
+                cls._calculate_split_total_price(row, unit_price=unit_price, biz_type=biz_type)
+                if price_status == 'priced'
+                else 0.0
+            )
             split_status = 'grouped'
             abnormal_flag = False
             abnormal_reason = None
             abnormal_note = None
-            if cls._is_hardware_biz_type(biz_type) and unit_price is None:
+            if price_status == 'unpriced':
                 split_status = 'pending_pricing_confirm'
                 abnormal_flag = True
                 abnormal_reason = 'hardware_price_missing'
                 abnormal_note = 'No approved hardware price matched'
             group_key = cls._build_group_key(
-                supplier_id=None,
+                supplier_id=supplier_id,
                 mold_id=normalized_mold_id,
                 receive_mode=receive_mode,
                 biz_type=biz_type,
                 category_name=category_name,
                 mold_no=row.get('mold_no'),
+                price_status=price_status,
             )
             candidates.append(
                 {
@@ -978,13 +1062,20 @@ class PurchaseWorkbenchService:
                     'request_id': int(row.get('request_id')),
                     'request_no': row.get('request_no'),
                     'request_expected_date': row.get('expected_date') or row.get('request_expected_date'),
-                    'supplier_id': None,
-                    'supplier_name': None,
+                    'supplier_id': supplier_id,
+                    'supplier_name': supplier_name,
                     'mold_id': normalized_mold_id,
                     'mold_no': row.get('mold_no'),
                     'group_key': group_key,
                     'biz_type': biz_type,
                     'category_name': category_name,
+                    'price_status': price_status,
+                    'price_status_label': cls._price_status_label(price_status),
+                    'price_source': row.get('final_price_source'),
+                    'process_type': process_type,
+                    'process_type_label': cls._process_type_label(process_type),
+                    'action_type': action_type,
+                    'action_label': cls._action_label(action_type),
                     'match_rule_ids': row.get('match_rule_ids') or [],
                     'candidate_suppliers': [],
                     'candidate_supplier_summary': None,
@@ -1044,6 +1135,12 @@ class PurchaseWorkbenchService:
                     'mold_no': item.get('mold_no'),
                     'biz_type': item.get('biz_type'),
                     'category_name': item.get('category_name'),
+                    'price_status': item.get('price_status'),
+                    'price_status_label': item.get('price_status_label'),
+                    'process_type': item.get('process_type'),
+                    'process_type_label': item.get('process_type_label'),
+                    'action_type': item.get('action_type'),
+                    'action_label': item.get('action_label'),
                     'match_rule_ids': [],
                     'candidate_suppliers': [],
                     'candidate_supplier_names': set(),
@@ -1065,6 +1162,11 @@ class PurchaseWorkbenchService:
                     'detail_count': 0,
                     'total_quantity': 0.0,
                     'total_amount': 0.0,
+                    'suggested_price': None,
+                    'final_confirmed_price': None,
+                    'pricing_mode': None,
+                    'pricing_remark': None,
+                    'group_status': None,
                     'details': [],
                 }
                 grouped[group_key] = group
@@ -1103,7 +1205,23 @@ class PurchaseWorkbenchService:
             group['candidate_supplier_names'] = []
             group['candidate_supplier_summary'] = None
             group['total_quantity'] = round(group['total_quantity'], 3)
-            group['total_amount'] = 0.0
+            group_total_amount = round(group['total_amount'], 2)
+            if group.get('price_status') == 'priced' and cls._is_hardware_biz_type(group.get('biz_type')):
+                group['total_amount'] = group_total_amount
+                group['suggested_price'] = group_total_amount
+                group['final_confirmed_price'] = group_total_amount
+                group['pricing_mode'] = 'hardware_price'
+                group['pricing_remark'] = 'Hardware price matched during split'
+                group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
+                group['split_status'] = 'ready_order'
+                group['abnormal_flag'] = False
+                group['abnormal_reason'] = None
+                group['abnormal_note'] = None
+            elif group.get('price_status') == 'unpriced' and cls._is_hardware_biz_type(group.get('biz_type')):
+                group['total_amount'] = 0.0
+                group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_PENDING_PRICING_CONFIRM
+            else:
+                group['total_amount'] = 0.0
             group['details'] = sorted(
                 group['details'],
                 key=lambda item: (item.get('request_no') or '', int(item.get('request_detail_id') or 0)),
@@ -1168,6 +1286,15 @@ class PurchaseWorkbenchService:
             moldNo=group.get('mold_no'),
             bizType=group.get('biz_type'),
             categoryName=group.get('category_name'),
+            splitStatus=group.get('split_status'),
+            splitStatusLabel=cls._resolve_split_status_label(group),
+            groupStatus=group.get('group_status'),
+            priceStatus=group.get('price_status'),
+            priceStatusLabel=group.get('price_status_label') or cls._price_status_label(group.get('price_status')),
+            processType=group.get('process_type'),
+            processTypeLabel=group.get('process_type_label') or cls._process_type_label(group.get('process_type')),
+            actionType=group.get('action_type'),
+            actionLabel=group.get('action_label') or cls._action_label(group.get('action_type')),
             receiveMode=group.get('receive_mode') or 'company_warehouse',
             receiveSiteId=cls._optional_int(group.get('receive_site_id')),
             receiveSiteName=group.get('receive_site_name'),
@@ -1175,12 +1302,15 @@ class PurchaseWorkbenchService:
             receiveAddressSnapshot=group.get('receive_address_snapshot'),
             detailCount=int(group.get('detail_count') or 0),
             totalQuantity=cls._to_number(group.get('total_quantity')),
-            totalAmount=0,
+            totalAmount=cls._to_number(group.get('total_amount')),
             detailIds=[int(item.get('request_detail_id')) for item in group.get('details', []) if item.get('request_detail_id') is not None],
         )
 
     @classmethod
     def _build_workbench_pending_detail(cls, row: dict) -> PurchaseWorkbenchSplitDetailItemModel:
+        biz_type = cls._derive_biz_type(row)
+        price_status = cls._resolve_hardware_price_status(row, biz_type=biz_type)
+        process_type = 'direct_order' if price_status == 'priced' else 'inquiry_required' if price_status == 'unpriced' else None
         return PurchaseWorkbenchSplitDetailItemModel(
             requestDetailId=int(row.get('detail_id')),
             requestId=int(row.get('request_id')),
@@ -1193,19 +1323,54 @@ class PurchaseWorkbenchService:
             candidateSupplierSummary=None,
             moldId=int(row.get('mold_id')) if row.get('mold_id') is not None else None,
             moldNo=row.get('mold_no'),
+            bizType=biz_type,
+            priceStatus=price_status,
+            priceStatusLabel=cls._price_status_label(price_status),
+            processType=process_type,
+            processTypeLabel=cls._process_type_label(process_type),
             receiveMode=cls._clean_text(row.get('receive_mode')) or 'company_warehouse',
             quantity=cls._to_number(row.get('quantity')),
             orderedQuantity=cls._to_number(row.get('ordered_quantity')),
             remainingQuantity=cls._to_number(row.get('remaining_quantity')),
             weight=cls._to_number(row.get('weight')),
-            unitPrice=None,
-            totalAmount=0,
+            unitPrice=float(row.get('unit_price')) if price_status == 'priced' and row.get('unit_price') is not None else None,
+            totalAmount=(
+                cls._calculate_split_total_price(row, unit_price=float(row.get('unit_price')), biz_type=biz_type)
+                if price_status == 'priced' and row.get('unit_price') is not None
+                else 0
+            ),
         )
 
     @classmethod
     def _build_split_workbench_row(cls, request_id: int, rows: list[dict]) -> PurchaseWorkbenchSplitRowModel:
         request_no = cls._clean_text(rows[0].get('request_no')) if rows else None
         mold_nos = sorted({cls._clean_text(row.get('mold_no')) for row in rows if cls._clean_text(row.get('mold_no'))})
+        hardware_rows = [row for row in rows if cls._is_hardware_biz_type(cls._derive_biz_type(row))]
+        price_statuses = [
+            cls._resolve_hardware_price_status(row, biz_type=cls._derive_biz_type(row))
+            for row in hardware_rows
+        ]
+        priced_count = len([item for item in price_statuses if item == 'priced'])
+        unpriced_count = len([item for item in price_statuses if item == 'unpriced'])
+        price_summary = None
+        process_summary = None
+        split_status_label = '待拆单'
+        action_type = 'split'
+        if hardware_rows:
+            if priced_count and not unpriced_count:
+                price_summary = '有价格'
+                process_summary = '可直接下单'
+                split_status_label = '待下单确认'
+                action_type = 'order'
+            elif unpriced_count and not priced_count:
+                price_summary = '无价格'
+                process_summary = '需先询价'
+                split_status_label = '待询价确认'
+                action_type = 'inquiry'
+            else:
+                price_summary = f'有价{priced_count} / 无价{unpriced_count}'
+                process_summary = '需拆分处理'
+                split_status_label = '待分组处理'
         supplier_names = sorted(
             {
                 cls._clean_text(supplier.get('supplier_name'))
@@ -1224,7 +1389,15 @@ class PurchaseWorkbenchService:
             quantity=round(sum(cls._to_number(row.get('remaining_quantity')) for row in rows), 3),
             pendingDetailCount=len(rows),
             supplierSummary='、'.join(supplier_names[:3]) if supplier_names else None,
-            splitStatusLabel='待拆单',
+            splitStatusLabel=split_status_label,
+            priceSummary=price_summary,
+            processSummary=process_summary,
+            actionType=action_type,
+            actionLabel={
+                'order': '下单处理',
+                'inquiry': '询价处理',
+                'split': '拆单处理',
+            }.get(action_type, '拆单处理'),
         )
 
     @classmethod
@@ -1501,6 +1674,11 @@ class PurchaseWorkbenchService:
             if not target_group:
                 raise ValueError(f'目标分组不存在: {assignment.targetGroupKey}')
             source_group, detail = current_group_detail
+            if (
+                cls._is_hardware_biz_type(detail.get('biz_type'))
+                and source_group.get('price_status') != target_group.get('price_status')
+            ):
+                raise ValueError('五金有价格和无价格明细不能合并到同一拆单组')
             if source_group is target_group:
                 if assignment.receiveSiteId is not None:
                     target_group['receive_site_id'] = int(assignment.receiveSiteId)
@@ -1535,19 +1713,34 @@ class PurchaseWorkbenchService:
             request_expected_dates = sorted(
                 {item['request_expected_date'] for item in details if item.get('request_expected_date') is not None}
             )
-            recalculated_groups.append(
-                {
-                    **group,
-                    'details': details,
-                    'request_ids': request_ids,
-                    'request_nos': request_nos,
-                    'request_expected_dates': request_expected_dates,
-                    'delivery_date': request_expected_dates[0] if request_expected_dates else group.get('delivery_date'),
-                    'detail_count': len(details),
-                    'total_quantity': round(sum(float(item.get('remaining_quantity') or 0) for item in details), 3),
-                    'total_amount': round(sum(float(item.get('total_price') or 0) for item in details), 2),
-                }
-            )
+            total_amount = round(sum(float(item.get('total_price') or 0) for item in details), 2)
+            recalculated_group = {
+                **group,
+                'details': details,
+                'request_ids': request_ids,
+                'request_nos': request_nos,
+                'request_expected_dates': request_expected_dates,
+                'delivery_date': request_expected_dates[0] if request_expected_dates else group.get('delivery_date'),
+                'detail_count': len(details),
+                'total_quantity': round(sum(float(item.get('remaining_quantity') or 0) for item in details), 3),
+                'total_amount': total_amount,
+            }
+            if recalculated_group.get('price_status') == 'priced' and cls._is_hardware_biz_type(recalculated_group.get('biz_type')):
+                recalculated_group['suggested_price'] = total_amount
+                recalculated_group['final_confirmed_price'] = total_amount
+                recalculated_group['pricing_mode'] = 'hardware_price'
+                recalculated_group['pricing_remark'] = 'Hardware price matched during split'
+                recalculated_group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
+                recalculated_group['split_status'] = 'ready_order'
+                recalculated_group['abnormal_flag'] = False
+                recalculated_group['abnormal_reason'] = None
+                recalculated_group['abnormal_note'] = None
+            elif recalculated_group.get('price_status') == 'unpriced' and cls._is_hardware_biz_type(recalculated_group.get('biz_type')):
+                recalculated_group['total_amount'] = 0.0
+                recalculated_group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_PENDING_PRICING_CONFIRM
+            else:
+                recalculated_group['total_amount'] = 0.0
+            recalculated_groups.append(recalculated_group)
         return recalculated_groups
 
     @classmethod
@@ -1629,6 +1822,7 @@ class PurchaseWorkbenchService:
         ]
         ready_rows = await cls._filter_ungrouped_rows(db, ready_rows)
         ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
+        ready_rows = await cls._enrich_hardware_rows_with_split_pricing(db, ready_rows)
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
         candidates = cls._build_split_candidates_from_workbench_rows(ready_rows)
@@ -1656,6 +1850,7 @@ class PurchaseWorkbenchService:
         ]
         ready_rows = await cls._filter_ungrouped_rows(db, ready_rows)
         ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
+        ready_rows = await cls._enrich_hardware_rows_with_split_pricing(db, ready_rows)
         grouped_rows: dict[int, list[dict]] = {}
         for row in ready_rows:
             request_id = int(row.get('request_id'))
@@ -1960,6 +2155,7 @@ class PurchaseWorkbenchService:
         ]
         ready_rows = await cls._filter_ungrouped_rows(db, ready_rows)
         ready_rows = await cls._decorate_rule_match_snapshots(db, ready_rows)
+        ready_rows = await cls._enrich_hardware_rows_with_split_pricing(db, ready_rows)
         if not ready_rows:
             raise ValueError('当前申请没有可拆单明细')
         candidates = cls._build_split_candidates_from_workbench_rows(ready_rows)

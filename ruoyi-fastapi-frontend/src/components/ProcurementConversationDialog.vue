@@ -8,8 +8,8 @@
     class="procurement-conversation-dialog"
     @opened="handleOpened"
   >
-    <div class="proc-chat-shell">
-      <aside class="proc-chat-sidebar">
+    <div :class="['proc-chat-shell', { 'is-single-session': hideSessionList }]">
+      <aside v-if="!hideSessionList" class="proc-chat-sidebar">
         <div class="proc-chat-sidebar__header">
           <div class="proc-chat-sidebar__title">{{ sidebarTitle }}</div>
           <el-button icon="Refresh" circle @click="loadSessions()" />
@@ -49,13 +49,63 @@
       </aside>
 
       <section class="proc-chat-main">
-        <template v-if="currentSession">
+        <template v-if="launchFormOpen">
+          <header class="proc-chat-main__header">
+            <div>
+              <div class="proc-chat-main__title">{{ launchForm.title }}</div>
+              <div class="proc-chat-main__subtitle">{{ launchForm.supplierName || "待选择供应商" }}</div>
+            </div>
+            <el-tag type="primary">{{ launchForm.type === "direct_order" ? "待供应商确认" : "询价" }}</el-tag>
+          </header>
+          <div class="proc-chat-form-panel">
+            <el-form :model="launchForm" label-width="96px">
+              <div class="proc-chat-form-grid">
+                <el-form-item label="分组号">
+                  <el-input v-model="launchForm.groupNo" disabled />
+                </el-form-item>
+                <el-form-item label="订单号">
+                  <el-input v-model="launchForm.orderNo" disabled placeholder="暂未生成订单" />
+                </el-form-item>
+                <el-form-item label="供应商">
+                  <el-input v-model="launchForm.supplierName" disabled />
+                </el-form-item>
+                <el-form-item label="期望交期">
+                  <el-date-picker v-model="launchForm.deliveryDueAt" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
+                </el-form-item>
+              </div>
+              <el-form-item label="明细">
+                <el-table :data="launchForm.items" border size="small" class="proc-chat-form-table">
+                  <el-table-column prop="lineNo" label="#" width="54" align="center" />
+                  <el-table-column prop="partName" label="物料/零件" min-width="170" show-overflow-tooltip />
+                  <el-table-column prop="spec" label="规格" min-width="150" show-overflow-tooltip />
+                  <el-table-column prop="quantity" label="数量" width="100" align="right" />
+                  <el-table-column prop="unit" label="单位" width="80" align="center" />
+                  <el-table-column v-if="launchForm.type === 'direct_order'" prop="unitPrice" label="单价" width="110" align="right" />
+                  <el-table-column v-if="launchForm.type === 'direct_order'" prop="totalPrice" label="金额" width="120" align="right" />
+                </el-table>
+              </el-form-item>
+              <el-form-item label="备注">
+                <el-input v-model="launchForm.remark" type="textarea" :rows="4" placeholder="写给供应商的说明" />
+              </el-form-item>
+              <div class="proc-chat-form-actions">
+                <el-button @click="launchFormOpen = false">取消</el-button>
+                <el-button type="primary" :loading="launchSubmitting" @click="submitLaunchForm">
+                  {{ launchForm.type === "direct_order" ? "通知供应商确认" : "发送询价表单" }}
+                </el-button>
+              </div>
+            </el-form>
+          </div>
+        </template>
+        <template v-else-if="currentSession">
           <header class="proc-chat-main__header">
             <div>
               <div class="proc-chat-main__title">{{ currentSession.orderNo || currentSession.groupNo || "采购会话" }}</div>
               <div class="proc-chat-main__subtitle">{{ currentSession.supplierName || currentSession.supplierCode || "-" }}</div>
             </div>
-            <el-tag :type="statusTagType(currentSession.status)">{{ statusLabel(currentSession.status) }}</el-tag>
+            <div class="proc-chat-main__tools">
+              <el-button v-if="canSubmitSupplierQuote" type="primary" plain @click="openSupplierQuoteForm">填写报价</el-button>
+              <el-tag :type="statusTagType(currentSession.status)">{{ statusLabel(currentSession.status) }}</el-tag>
+            </div>
           </header>
 
           <div v-loading="messageLoading" ref="messageBoxRef" class="proc-chat-messages">
@@ -82,6 +132,61 @@
           </div>
 
           <footer class="proc-chat-input">
+            <div v-if="supplierQuoteOpen" class="proc-chat-quote-panel">
+              <el-form :model="supplierQuoteForm" label-width="92px">
+                <div class="proc-chat-form-grid">
+                  <el-form-item label="联系人">
+                    <el-input v-model="supplierQuoteForm.contactName" placeholder="请输入联系人" />
+                  </el-form-item>
+                  <el-form-item label="联系电话">
+                    <el-input v-model="supplierQuoteForm.contactPhone" placeholder="请输入联系电话" />
+                  </el-form-item>
+                  <el-form-item label="承诺交期">
+                    <el-date-picker v-model="supplierQuoteForm.deliveryDate" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
+                  </el-form-item>
+                  <el-form-item label="有效期">
+                    <el-date-picker v-model="supplierQuoteForm.validUntil" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
+                  </el-form-item>
+                </div>
+                <el-form-item label="报价明细">
+                  <el-table :data="supplierQuoteForm.items" border size="small" class="proc-chat-form-table">
+                    <el-table-column label="物料/零件" min-width="160">
+                      <template #default="{ row }">
+                        <el-input v-model="row.partName" placeholder="物料名称" />
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="规格" min-width="140">
+                      <template #default="{ row }">
+                        <el-input v-model="row.spec" placeholder="规格" />
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="数量" width="110">
+                      <template #default="{ row }">
+                        <el-input-number v-model="row.quantity" :min="0" :controls="false" style="width: 100%" />
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="单价" width="120">
+                      <template #default="{ row }">
+                        <el-input-number v-model="row.unitPrice" :min="0" :precision="2" :controls="false" style="width: 100%" />
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="80" align="center">
+                      <template #default="{ $index }">
+                        <el-button link type="danger" @click="removeSupplierQuoteItem($index)">删除</el-button>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </el-form-item>
+                <el-form-item label="备注">
+                  <el-input v-model="supplierQuoteForm.remark" type="textarea" :rows="2" placeholder="报价说明、付款条件等" />
+                </el-form-item>
+                <div class="proc-chat-form-actions">
+                  <el-button @click="addSupplierQuoteItem">新增明细</el-button>
+                  <el-button @click="supplierQuoteOpen = false">取消</el-button>
+                  <el-button type="primary" :loading="supplierQuoteSubmitting" @click="submitSupplierQuoteForm">提交报价</el-button>
+                </div>
+              </el-form>
+            </div>
             <el-input
               v-model="inputText"
               type="textarea"
@@ -130,7 +235,9 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   mode: { type: String, default: "purchase" },
   title: { type: String, default: "" },
+  hideSessionList: { type: Boolean, default: false },
   resolvePayload: { type: Object, default: null },
+  contextForm: { type: Object, default: null },
   listParams: { type: Object, default: () => ({}) },
 });
 
@@ -160,6 +267,12 @@ const sessionLoading = ref(false);
 const messageLoading = ref(false);
 const sending = ref(false);
 const messageBoxRef = ref(null);
+const launchFormOpen = ref(false);
+const launchSubmitting = ref(false);
+const launchForm = ref(createEmptyLaunchForm());
+const supplierQuoteOpen = ref(false);
+const supplierQuoteSubmitting = ref(false);
+const supplierQuoteForm = ref(createEmptySupplierQuoteForm());
 
 const apiMap = {
   purchase: {
@@ -185,18 +298,28 @@ const apiMap = {
 const currentApi = computed(() => apiMap[props.mode] || apiMap.purchase);
 const dialogTitle = computed(() => props.title || "采购供应商会话");
 const sidebarTitle = computed(() => (props.mode === "supplier" ? "供应商会话列表" : "采购会话列表"));
+const canSubmitSupplierQuote = computed(() => {
+  if (props.mode !== "supplier" || !currentSession.value?.id) return false;
+  return !["awarded", "order_accepted", "order_rejected", "not_awarded"].includes(String(currentSession.value.status || ""));
+});
 
 watch(
   () => props.modelValue,
   (value) => {
     if (!value) {
       inputText.value = "";
+      launchFormOpen.value = false;
+      supplierQuoteOpen.value = false;
     }
   },
 );
 
 async function handleOpened() {
-  if (props.resolvePayload && currentApi.value.resolve) {
+  if (shouldOpenLaunchForm()) {
+    launchForm.value = createLaunchFormFromContext(props.contextForm);
+    const target = await loadSessions();
+    launchFormOpen.value = !target;
+  } else if (props.resolvePayload && currentApi.value.resolve) {
     await resolveCurrentConversation();
   } else {
     await loadSessions();
@@ -214,6 +337,33 @@ async function resolveCurrentConversation() {
     ElMessage.error(error?.message || "打开采购会话失败");
   } finally {
     sessionLoading.value = false;
+  }
+}
+
+async function submitLaunchForm() {
+  if (!props.resolvePayload || !currentApi.value.resolve) return;
+  if (!launchForm.value.items.length) {
+    ElMessage.warning("请先确认询价明细");
+    return;
+  }
+  launchSubmitting.value = true;
+  try {
+    const response = await currentApi.value.resolve(props.resolvePayload);
+    const resolved = response.data || response;
+    emit("resolved", resolved);
+    if (resolved?.id) {
+      await currentApi.value.send(resolved.id, {
+        content: buildLaunchMessage(launchForm.value),
+        attachments: [],
+      });
+    }
+    launchFormOpen.value = false;
+    await loadSessions(resolved?.id);
+    ElMessage.success(launchForm.value.type === "direct_order" ? "接单确认通知已发送" : "询价表单已发送");
+  } catch (error) {
+    ElMessage.error(error?.message || "发送采购会话表单失败");
+  } finally {
+    launchSubmitting.value = false;
   }
 }
 
@@ -239,8 +389,10 @@ async function loadSessions(preferredId) {
       currentSession.value = null;
       messages.value = [];
     }
+    return target;
   } catch (error) {
     ElMessage.error(error?.message || "加载采购会话失败");
+    return null;
   } finally {
     sessionLoading.value = false;
   }
@@ -280,6 +432,47 @@ async function sendMessage() {
     ElMessage.error(error?.message || "发送消息失败");
   } finally {
     sending.value = false;
+  }
+}
+
+function openSupplierQuoteForm() {
+  supplierQuoteForm.value = createEmptySupplierQuoteForm();
+  supplierQuoteOpen.value = true;
+}
+
+function addSupplierQuoteItem() {
+  supplierQuoteForm.value.items.push(createEmptySupplierQuoteItem());
+}
+
+function removeSupplierQuoteItem(index) {
+  if (supplierQuoteForm.value.items.length <= 1) {
+    supplierQuoteForm.value.items = [createEmptySupplierQuoteItem()];
+    return;
+  }
+  supplierQuoteForm.value.items.splice(index, 1);
+}
+
+async function submitSupplierQuoteForm() {
+  if (!currentSession.value?.id) return;
+  const validItems = supplierQuoteForm.value.items.filter((item) => item.partName || item.spec || Number(item.unitPrice) > 0);
+  if (!validItems.length) {
+    ElMessage.warning("请至少填写一条报价明细");
+    return;
+  }
+  supplierQuoteSubmitting.value = true;
+  try {
+    const content = buildSupplierQuoteMessage({ ...supplierQuoteForm.value, items: validItems });
+    const response = await currentApi.value.send(currentSession.value.id, { content, attachments: [] });
+    const sent = response.data || response;
+    messages.value.push(sent);
+    supplierQuoteOpen.value = false;
+    await scrollToBottom();
+    await loadSessions(currentSession.value.id);
+    ElMessage.success("报价已发送");
+  } catch (error) {
+    ElMessage.error(error?.message || "提交报价失败");
+  } finally {
+    supplierQuoteSubmitting.value = false;
   }
 }
 
@@ -337,6 +530,108 @@ function avatarText(message) {
 function roleLabel(role) {
   return { buyer: "采购", supplier: "供应商", ai_admin: "AI管理", user: "用户", assistant: "AI", system: "系统" }[role] || "用户";
 }
+
+function shouldOpenLaunchForm() {
+  if (props.mode !== "purchase" || !props.resolvePayload || !currentApi.value.resolve) return false;
+  return ["decision", "direct_order"].includes(String(props.resolvePayload.bizStage || ""));
+}
+
+function createEmptyLaunchForm() {
+  return {
+    type: "inquiry",
+    title: "采购询价信息",
+    groupNo: "",
+    orderNo: "",
+    requestNo: "",
+    bizType: "",
+    moldNo: "",
+    supplierName: "",
+    deliveryDueAt: "",
+    remark: "",
+    items: [],
+  };
+}
+
+function createLaunchFormFromContext(context = {}) {
+  const form = { ...createEmptyLaunchForm(), ...(context || {}) };
+  form.type = form.type || "inquiry";
+  form.title = form.title || (form.type === "direct_order" ? "供应商接单确认通知" : "采购询价信息");
+  form.items = Array.isArray(form.items) ? form.items.map((item, index) => ({
+    lineNo: item.lineNo || String(index + 1),
+    materialNo: item.materialNo || "",
+    partName: item.partName || item.materialName || item.materialNo || `物料${index + 1}`,
+    spec: item.spec || item.specification || "",
+    quantity: item.quantity || 1,
+    unit: item.unit || "件",
+    unitPrice: item.unitPrice,
+    totalPrice: item.totalPrice,
+  })) : [];
+  return form;
+}
+
+function buildLaunchMessage(form) {
+  const title = form.type === "direct_order" ? "【请供应商确认接单】" : "【采购询价表单】";
+  const lines = [
+    title,
+    `分组号：${form.groupNo || "-"}`,
+    `订单号：${form.orderNo || "暂未生成"}`,
+    `供应商：${form.supplierName || "-"}`,
+    `期望交期：${form.deliveryDueAt || "-"}`,
+    `备注：${form.remark || "-"}`,
+    "",
+    "明细：",
+    ...form.items.map((item, index) => {
+      const base = `${index + 1}. ${item.partName || "-"} | 规格：${item.spec || "-"} | 数量：${item.quantity || 0}${item.unit || ""}`;
+      if (form.type !== "direct_order") return base;
+      return `${base} | 单价：${formatMoney(item.unitPrice)} | 金额：${formatMoney(item.totalPrice)}`;
+    }),
+  ];
+  return lines.join("\n");
+}
+
+function createEmptySupplierQuoteForm() {
+  return {
+    contactName: "",
+    contactPhone: "",
+    deliveryDate: "",
+    validUntil: "",
+    remark: "",
+    items: [createEmptySupplierQuoteItem()],
+  };
+}
+
+function createEmptySupplierQuoteItem() {
+  return {
+    partName: "",
+    spec: "",
+    quantity: 1,
+    unitPrice: undefined,
+  };
+}
+
+function buildSupplierQuoteMessage(form) {
+  const lines = [
+    "【供应商报价回复】",
+    `联系人：${form.contactName || "-"}`,
+    `联系电话：${form.contactPhone || "-"}`,
+    `承诺交期：${form.deliveryDate || "-"}`,
+    `报价有效期：${form.validUntil || "-"}`,
+    `备注：${form.remark || "-"}`,
+    "",
+    "报价明细：",
+    ...form.items.map((item, index) => {
+      const amount = Number(item.quantity || 0) * Number(item.unitPrice || 0);
+      return `${index + 1}. ${item.partName || "-"} | 规格：${item.spec || "-"} | 数量：${item.quantity || 0} | 单价：${formatMoney(item.unitPrice)} | 金额：${formatMoney(amount)}`;
+    }),
+  ];
+  return lines.join("\n");
+}
+
+function formatMoney(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "-";
+  return number.toFixed(2);
+}
 </script>
 
 <style scoped>
@@ -363,6 +658,10 @@ function roleLabel(role) {
   min-width: 0;
   background: #f3f4f6;
   border: 1px solid #e5e7eb;
+}
+
+.proc-chat-shell.is-single-session {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .proc-chat-sidebar {
@@ -475,6 +774,12 @@ function roleLabel(role) {
   border-bottom: 1px solid #d9dde5;
 }
 
+.proc-chat-main__tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .proc-chat-main__title {
   font-size: 16px;
   font-weight: 700;
@@ -573,6 +878,38 @@ function roleLabel(role) {
   border-top: 1px solid #d9dde5;
 }
 
+.proc-chat-form-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow: auto;
+  background: #fff;
+}
+
+.proc-chat-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+}
+
+.proc-chat-form-table {
+  width: 100%;
+}
+
+.proc-chat-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.proc-chat-quote-panel {
+  padding: 14px;
+  margin-bottom: 12px;
+  background: #fff;
+  border: 1px solid #d9dde5;
+  border-radius: 8px;
+}
+
 .proc-chat-input__actions {
   display: flex;
   justify-content: flex-end;
@@ -600,6 +937,10 @@ function roleLabel(role) {
     max-height: 260px;
     border-right: none;
     border-bottom: 1px solid #e5e7eb;
+  }
+
+  .proc-chat-form-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -148,9 +148,27 @@
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
-              <el-table-column label="会话" width="90" fixed="right">
+              <el-table-column label="操作" width="230" fixed="right">
                 <template #default="{ row }">
-                  <el-button link type="primary" @click="openCandidateConversation(row)">聊天</el-button>
+                  <div class="candidate-actions">
+                    <el-button link type="primary" @click="openCandidateConversation(row)">{{ hasCandidatePrice(row) ? "聊天" : "询价" }}</el-button>
+                    <el-button
+                      v-if="isHardwarePricingGroup(detail)"
+                      link
+                      type="warning"
+                      @click="openCandidateTestConversation(row, 'inquiry')"
+                    >
+                      询价测试
+                    </el-button>
+                    <el-button
+                      v-if="isHardwarePricingGroup(detail) || isSteelPricingGroup(detail)"
+                      link
+                      type="success"
+                      @click="openCandidateTestConversation(row, 'direct_order')"
+                    >
+                      下单测试
+                    </el-button>
+                  </div>
                 </template>
               </el-table-column>
             </el-table>
@@ -182,7 +200,22 @@
           </section>
 
           <section class="drawer-actions">
-            <el-button type="primary" :disabled="isDecisionFinalized(detail.groupStatus)" :loading="confirming" @click="submitDecision">确认采购决策</el-button>
+            <el-button
+              v-if="canSubmitHardwareQuote(detail)"
+              type="warning"
+              :loading="quoteSubmitting"
+              @click="openHardwareQuoteDialog"
+            >
+              提交报价审批
+            </el-button>
+            <el-button
+              type="primary"
+              :disabled="isDecisionFinalized(detail.groupStatus) || canSubmitHardwareQuote(detail)"
+              :loading="confirming"
+              @click="submitDecision"
+            >
+              确认采购决策
+            </el-button>
             <el-button :disabled="!canCreateOrder(detail)" :loading="creatingOrder" @click="createOrder(detail)">
               生成采购订单
             </el-button>
@@ -190,11 +223,62 @@
         </template>
       </div>
     </el-drawer>
+    <el-dialog
+      v-model="quoteDialogOpen"
+      title="五金报价审批"
+      width="760px"
+      destroy-on-close
+    >
+      <el-form :model="quoteForm" label-width="88px">
+        <el-form-item label="报价供应商">
+          <el-select
+            v-model="quoteForm.supplierId"
+            placeholder="请选择报价供应商"
+            filterable
+            style="width: 100%;"
+          >
+            <el-option
+              v-for="supplier in hardwareSupplierOptions"
+              :key="supplier.id"
+              :label="supplier.partnerName"
+              :value="supplier.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="报价明细">
+          <el-table :data="quoteForm.lines" border size="small">
+            <el-table-column prop="materialName" label="物料" min-width="160" show-overflow-tooltip />
+            <el-table-column prop="specification" label="规格" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="groupQuantity" label="数量" width="90" />
+            <el-table-column label="报价单价" width="180">
+              <template #default="{ row }">
+                <el-input-number
+                  v-model="row.unitPrice"
+                  :min="0"
+                  :precision="2"
+                  :step="1"
+                  style="width: 150px;"
+                />
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="quoteForm.remark" type="textarea" :rows="3" placeholder="请输入报价说明" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="quoteDialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="quoteSubmitting" @click="submitHardwareQuote">提交审批</el-button>
+      </template>
+    </el-dialog>
     <ProcurementConversationDialog
       v-model="conversationOpen"
       mode="purchase"
       title="采购供应商会话"
+      :hide-session-list="true"
       :resolve-payload="conversationResolvePayload"
+      :context-form="conversationContextForm"
       :list-params="conversationListParams"
     />
   </div>
@@ -212,7 +296,9 @@ import {
   confirmPurchaseDecision,
   getPurchaseDecisionDetail,
   listPurchaseDecisionGroups,
+  submitHardwareQuoteApproval,
 } from "@/api/purchase/decision";
+import { listProcureSupplier } from "@/api/master/procureSupplier";
 import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 
 const route = useRoute();
@@ -223,12 +309,17 @@ const drawerOpen = ref(false);
 const drawerLoading = ref(false);
 const confirming = ref(false);
 const creatingOrder = ref(false);
+const quoteDialogOpen = ref(false);
+const quoteSubmitting = ref(false);
 const rows = ref([]);
 const activeRow = ref(null);
 const detail = ref(null);
 const form = ref(createEmptyForm());
+const supplierOptions = ref([]);
+const quoteForm = ref(createEmptyQuoteForm());
 const conversationOpen = ref(false);
 const conversationResolvePayload = ref(null);
+const conversationContextForm = ref(null);
 const conversationListParams = ref({});
 
 const detailExportColumns = [
@@ -255,6 +346,14 @@ function createEmptyForm() {
   };
 }
 
+function createEmptyQuoteForm() {
+  return {
+    supplierId: undefined,
+    remark: "",
+    lines: [],
+  };
+}
+
 function normalizeRow(item = {}) {
   return {
     groupId: Number(item.groupId ?? item.group_id ?? 0),
@@ -276,6 +375,7 @@ function normalizeRow(item = {}) {
     finalConfirmedPrice: item.finalConfirmedPrice ?? item.final_confirmed_price,
     groupStatus: item.groupStatus ?? item.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: item.decisionStatusLabel ?? item.decision_status_label ?? "待决策",
+    abnormalReason: item.abnormalReason ?? item.abnormal_reason ?? "",
   };
 }
 
@@ -306,6 +406,7 @@ function normalizeDetail(source = {}) {
     pricingRemark: source.pricingRemark ?? source.pricing_remark ?? "",
     groupStatus: source.groupStatus ?? source.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: source.decisionStatusLabel ?? source.decision_status_label ?? "待决策",
+    abnormalReason: source.abnormalReason ?? source.abnormal_reason ?? "",
     orderNo: source.orderNo ?? source.order_no ?? "",
     candidates: (source.candidates || source.candidateList || source.candidate_list || []).map(item => ({
       id: Number(item.id || 0),
@@ -344,6 +445,20 @@ function normalizeDetail(source = {}) {
 }
 
 const drawerTitle = computed(() => activeRow.value?.groupNo ? `采购决策 · ${activeRow.value.groupNo}` : "采购决策");
+const hardwareSupplierOptions = computed(() => {
+  const merged = new Map();
+  (detail.value?.candidates || []).forEach(item => {
+    if (item.partnerId) {
+      merged.set(String(item.partnerId), { id: item.partnerId, partnerName: item.partnerName });
+    }
+  });
+  supplierOptions.value.forEach(item => {
+    if (item.id) {
+      merged.set(String(item.id), { id: item.id, partnerName: item.partnerName });
+    }
+  });
+  return [...merged.values()];
+});
 
 function decisionTagType(status) {
   return decisionGroupTagType(status);
@@ -351,6 +466,21 @@ function decisionTagType(status) {
 
 function canCreateOrder(row = {}) {
   return isDecisionConfirmed(row.groupStatus) && !row.orderNo;
+}
+
+function isHardwarePricingGroup(row = {}) {
+  return String(row.bizType || row.biz_type || "").trim().startsWith("hardware");
+}
+
+function canSubmitHardwareQuote(row = {}) {
+  return (
+    isHardwarePricingGroup(row) &&
+    !isDecisionFinalized(row.groupStatus) &&
+    (
+      row.groupStatus === PURCHASE_GROUP_STATUS.PENDING_PRICING_CONFIRM ||
+      row.abnormalReason === "hardware_price_missing"
+    )
+  );
 }
 
 function decisionActionText(row = {}) {
@@ -491,7 +621,13 @@ function hasCandidatePrice(candidate = {}) {
 }
 
 function defaultSupplierId(detail = {}) {
-  return detail.supplierId ?? detail.candidates?.find(item => hasCandidatePrice(item))?.partnerId;
+  if (detail.supplierId !== undefined && detail.supplierId !== null) {
+    return detail.supplierId;
+  }
+  if (isHardwarePricingGroup(detail)) {
+    return detail.candidates?.[0]?.partnerId;
+  }
+  return detail.candidates?.find(item => hasCandidatePrice(item))?.partnerId;
 }
 
 function defaultConfirmedPrice(detail = {}, supplierId) {
@@ -508,7 +644,7 @@ function createDecisionFormDefaults(detail = {}) {
   return {
     supplierId,
     deliveryDate: detail.deliveryDate || "",
-    pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : ""),
+    pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : (isHardwarePricingGroup(detail) ? "detail_sum" : "")),
     suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
     finalConfirmedPrice: detail.finalConfirmedPrice ?? defaultDecisionPrice,
     pricingRemark: detail.pricingRemark || "",
@@ -546,6 +682,8 @@ function resetDrawer() {
   activeRow.value = null;
   detail.value = null;
   form.value = createEmptyForm();
+  quoteForm.value = createEmptyQuoteForm();
+  quoteDialogOpen.value = false;
 }
 
 async function openDecisionDrawer(row) {
@@ -593,22 +731,128 @@ async function handleSupplierChange(supplierId) {
   }
 }
 
+async function loadSupplierOptions() {
+  if (supplierOptions.value.length) {
+    return;
+  }
+  const response = await listProcureSupplier({ pageNum: 1, pageSize: 1000, status: "active" });
+  supplierOptions.value = response.rows || response.data?.rows || [];
+}
+
+async function openHardwareQuoteDialog() {
+  if (!detail.value) {
+    return;
+  }
+  try {
+    await loadSupplierOptions();
+    quoteForm.value = {
+      supplierId: detail.value.supplierId ?? detail.value.candidates?.[0]?.partnerId,
+      remark: detail.value.pricingRemark || "",
+      lines: detail.value.details.map(item => ({
+        requestDetailId: item.requestDetailId,
+        materialName: item.materialName,
+        specification: item.specification,
+        groupQuantity: item.groupQuantity,
+        unitPrice: item.unitPrice ?? undefined,
+      })),
+    };
+    quoteDialogOpen.value = true;
+  } catch (error) {
+    ElMessage.error(error?.message || "加载供应商失败");
+  }
+}
+
+async function submitHardwareQuote() {
+  if (!detail.value) {
+    return;
+  }
+  if (!quoteForm.value.supplierId) {
+    ElMessage.warning("请选择报价供应商");
+    return;
+  }
+  const invalidLine = quoteForm.value.lines.find(item => !item.unitPrice || Number(item.unitPrice) <= 0);
+  if (invalidLine) {
+    ElMessage.warning("请填写所有报价明细的单价");
+    return;
+  }
+  quoteSubmitting.value = true;
+  try {
+    const response = await submitHardwareQuoteApproval(detail.value.groupId, {
+      supplierId: quoteForm.value.supplierId,
+      remark: quoteForm.value.remark,
+      lines: quoteForm.value.lines.map(item => ({
+        requestDetailId: item.requestDetailId,
+        unitPrice: item.unitPrice,
+      })),
+    });
+    ElMessage.success(response?.msg || "五金报价已提交审批");
+    quoteDialogOpen.value = false;
+    await loadRows();
+    await openDecisionDrawer(normalizeRow({ ...activeRow.value, groupId: detail.value.groupId, groupNo: detail.value.groupNo }));
+  } catch (error) {
+    ElMessage.error(error?.message || "提交五金报价审批失败");
+  } finally {
+    quoteSubmitting.value = false;
+  }
+}
+
 function openCandidateConversation(candidate = {}) {
+  openCandidateConversationByType(candidate, hasCandidatePrice(candidate) ? "direct_order" : "inquiry");
+}
+
+function openCandidateTestConversation(candidate = {}, type = "inquiry") {
+  openCandidateConversationByType(candidate, type === "direct_order" ? "direct_order" : "inquiry");
+}
+
+function openCandidateConversationByType(candidate = {}, type = "inquiry") {
   if (!detail.value?.groupId || !candidate.partnerId) {
     ElMessage.warning("缺少采购分组或供应商信息");
     return;
   }
+  const isDirectOrder = type === "direct_order";
   conversationResolvePayload.value = {
-    bizStage: hasCandidatePrice(candidate) ? "direct_order" : "decision",
+    bizStage: isDirectOrder ? "direct_order" : "decision",
     groupId: detail.value.groupId,
     supplierId: candidate.partnerId,
   };
-  conversationListParams.value = { groupId: detail.value.groupId };
+  conversationContextForm.value = buildConversationContextForm(candidate, isDirectOrder);
+  conversationListParams.value = { groupId: detail.value.groupId, supplierId: candidate.partnerId };
   conversationOpen.value = true;
+}
+
+function buildConversationContextForm(candidate = {}, hasPrice = false) {
+  const currentDetail = detail.value || {};
+  return {
+    type: hasPrice ? "direct_order" : "inquiry",
+    title: hasPrice ? "供应商接单确认通知" : "采购询价信息",
+    groupNo: currentDetail.groupNo || "",
+    orderNo: currentDetail.orderNo || "",
+    requestNo: currentDetail.requestNo || "",
+    bizType: currentDetail.bizType || "",
+    moldNo: currentDetail.moldNo || "",
+    supplierId: candidate.partnerId,
+    supplierName: candidate.partnerName || "",
+    deliveryDueAt: form.value.deliveryDate || currentDetail.deliveryDate || "",
+    remark: hasPrice ? "请确认是否接单，并反馈预计发货安排。" : "请按明细反馈单价、交期和报价有效期。",
+    items: (currentDetail.details || []).map((item, index) => ({
+      lineNo: String(index + 1),
+      materialNo: item.materialNo || "",
+      partName: item.materialName || item.partName || item.materialNo || `物料${index + 1}`,
+      spec: item.specification || item.materialMark || "",
+      quantity: item.groupQuantity || 1,
+      unit: "件",
+      unitPrice: hasPrice ? item.unitPrice : undefined,
+      totalPrice: hasPrice ? item.totalPrice : undefined,
+    })),
+  };
 }
 
 async function submitDecision() {
   if (!detail.value) {
+    return;
+  }
+  if (canSubmitHardwareQuote(detail.value)) {
+    ElMessage.warning("无价五金需要先提交报价审批");
     return;
   }
   if (!form.value.supplierId || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
@@ -641,9 +885,6 @@ async function createOrder(rowLike) {
     await loadRows();
     if (detail.value && detail.value.groupId === groupId) {
       await openDecisionDrawer(normalizeRow({ ...activeRow.value, groupId }));
-    }
-    if (orderNo) {
-      await router.push({ path: "/purchase/order", query: { orderNo } });
     }
   } catch (error) {
     ElMessage.error(error?.message || "生成采购订单失败");
@@ -743,6 +984,17 @@ onMounted(async () => {
 
 .decision-drawer__body {
   min-height: 100%;
+}
+
+.candidate-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.candidate-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .summary-grid {

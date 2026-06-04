@@ -19,7 +19,9 @@ from module_entrust.entity.vo.entrust_vo import (
     QuoteDraftSave, QuoteDecline, AssignOrderBySupplier,
     SendContractRequest, BatchSendContractRequest,
 )
-from module_entrust.entity.do.entrust_do import EntrustInvitation, EntrustOutsourceRequest, EntrustSupplier, EntrustProject
+from module_entrust.entity.do.entrust_do import (
+    EntrustInvitation, EntrustOutsourceRequest, EntrustSupplier, EntrustProject, EntrustQuotation,
+)
 from module_entrust.service.inquiry_service import InquiryService
 from module_entrust.service.supplier_service import SupplierService
 from module_entrust.service.process_service import ProcessService
@@ -81,6 +83,14 @@ async def get_my_invitations(
                 query_db, req.scope_json, req.project_id,
             )
 
+            submitted_lines_json = None
+            if inv.status == 'quoted':
+                q = (await query_db.execute(
+                    select(EntrustQuotation).where(EntrustQuotation.invitation_id == inv.id)
+                )).scalar_one_or_none()
+                if q and q.lines_json:
+                    submitted_lines_json = q.lines_json
+
             result.append({
                 'invitation_id': inv.id,
                 'inquiry_id': req.id,
@@ -93,6 +103,7 @@ async def get_my_invitations(
                 'quoted_at': inv.quoted_at.isoformat() if inv.quoted_at else None,
                 'decline_remark': inv.decline_remark,
                 'draft_quote_json': inv.draft_quote_json,
+                'submitted_lines_json': submitted_lines_json,
                 # 完整询价单信息
                 'customer_name': req.customer_name,
                 'customer_contact': req.customer_contact,

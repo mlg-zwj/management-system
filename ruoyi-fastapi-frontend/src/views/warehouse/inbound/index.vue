@@ -121,6 +121,24 @@
       <el-form ref="inboundRef" :model="form" :rules="rules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
+            <el-form-item :label="partnerSelectLabel" prop="partnerId">
+              <el-select
+                v-model="form.partnerId"
+                :placeholder="partnerSelectPlaceholder"
+                style="width: 100%"
+                clearable
+                filterable
+                :disabled="isPartnerSelectDisabled"
+                @change="handlePartnerChange"
+              >
+                <el-option v-for="item in formPartnerOptions" :key="item.id" :label="getPartnerOptionLabel(item)" :value="item.id" />
+              </el-select>
+              <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商和发货单后，系统会自动带出该发货单下全部待入库明细。</div>
+              <div v-else-if="showProcessorInboundHint" class="inbound-field-hint">选择加工商和发货单后，系统会带出该委外发货单下的待入库零件明细。</div>
+              <div v-else-if="showPurchaseInboundHint" class="inbound-field-hint">采购订单入库按所选采购订单逐次追加明细，供应商信息由订单自动带出。</div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item :label="sourceSelectLabel" :prop="sourceSelectProp">
               <el-select
                 v-if="isSupplierEntryMode"
@@ -168,24 +186,6 @@
               >
                 <el-option v-for="item in filteredPurchaseOrderOptions" :key="item.id" :label="item.orderNo" :value="item.id" />
               </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item :label="partnerSelectLabel" prop="partnerId">
-              <el-select
-                v-model="form.partnerId"
-                :placeholder="partnerSelectPlaceholder"
-                style="width: 100%"
-                clearable
-                filterable
-                :disabled="isPartnerSelectDisabled"
-                @change="handlePartnerChange"
-              >
-                <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
-              </el-select>
-              <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商和发货单后，系统会自动带出该发货单下全部待入库明细。</div>
-              <div v-else-if="showProcessorInboundHint" class="inbound-field-hint">选择加工商和发货单后，系统会带出该委外发货单下的待入库零件明细。</div>
-              <div v-else-if="showPurchaseInboundHint" class="inbound-field-hint">采购订单入库按所选采购订单逐次追加明细，供应商信息由订单自动带出。</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -254,7 +254,7 @@
             <el-table-column label="物料名称" align="center" width="220">
               <template #default="scope">
                 <el-select
-                  v-if="!isReadOnly && !isOrderLinkedDetail(scope.row)"
+                  v-if="!isReadOnly && !isLinkedInboundDetail(scope.row)"
                   v-model="scope.row.materialId"
                   placeholder="请选择物料"
                   style="width: 100%"
@@ -393,6 +393,7 @@ import {
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
 import { listPurchaseSupplierDelivery, getPurchaseSupplierDelivery } from "@/api/purchase/supplierDelivery";
 import { listOutsourceBatch, listOutsourceBatchItems } from "@/api/production/outsourceBatch";
+import { listEntrustPendingInbound, getEntrustPendingInboundLines, listEntrustArrivalSuppliers } from "@/api/entrust/arrivalConfirm";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { listMaterial } from "@/api/master/material";
 import { listWarehouse } from "@/api/master/warehouse";
@@ -404,6 +405,7 @@ const router = useRouter();
 
 const inboundList = ref([]);
 const partnerOptions = ref([]);
+const processorPartnerOptions = ref([]);
 const materialOptions = ref([]);
 const purchaseOrderOptions = ref([]);
 const supplierDeliveryOptions = ref([]);
@@ -502,6 +504,9 @@ const isPurchaseInboundType = computed(() => Number(form.value?.inboundType) ===
 const isProcessorEntryMode = computed(() => createEntryMode.value === "processor");
 const isOtherInboundType = computed(() => Number(form.value?.inboundType) === 3 && !isProcessorEntryMode.value);
 const isSupplierEntryMode = computed(() => createEntryMode.value === "supplier");
+const formPartnerOptions = computed(() =>
+  isProcessorEntryMode.value ? processorPartnerOptions.value : partnerOptions.value
+);
 const isOrderSelectDisabled = computed(() =>
   isReadOnly.value || isOtherInboundType.value || isProcessorEntryMode.value || (isPurchaseInboundType.value && isSupplierEntryMode.value)
 );
@@ -715,6 +720,10 @@ function isProcessorDeliveryLinkedDetail(detail = {}) {
   return detail.processorDeliveryDetailId !== undefined && detail.processorDeliveryDetailId !== null && detail.processorDeliveryDetailId !== "";
 }
 
+function isLinkedInboundDetail(detail = {}) {
+  return isOrderLinkedDetail(detail) || isSupplierDeliveryLinkedDetail(detail) || isProcessorDeliveryLinkedDetail(detail);
+}
+
 function keepManualDetails(details = []) {
   return details
     .filter(item => !isOrderLinkedDetail(item) && !isSupplierDeliveryLinkedDetail(item) && !isProcessorDeliveryLinkedDetail(item))
@@ -734,8 +743,13 @@ function getPurchaseOrderById(orderId) {
   return purchaseOrderOptions.value.find(item => Number(item.id) === Number(orderId));
 }
 
+function getPartnerOptionLabel(item = {}) {
+  return item.partnerName ?? item.name ?? "";
+}
+
 function getPartnerById(partnerId) {
-  return partnerOptions.value.find(item => Number(item.id) === Number(partnerId));
+  const options = isProcessorEntryMode.value ? processorPartnerOptions.value : partnerOptions.value;
+  return options.find(item => Number(item.id) === Number(partnerId));
 }
 
 function getMaterialOptionById(materialId) {
@@ -1464,14 +1478,10 @@ async function loadProcessorDeliveryOptions(partnerId, currentDetails = [], show
   if (!partnerId) {
     return;
   }
-  const response = await listOutsourceBatch({
-    pageNum: 1,
-    pageSize: 1000,
-    supplierId: partnerId
-  });
+  const response = await listEntrustPendingInbound({ supplierId: partnerId });
   processorDeliveryOptions.value = (response.rows || [])
     .map(item => normalizeProcessorDelivery(item))
-    .filter(item => Number(item.status) !== 4 && Number(item.itemCount || 0) > 0);
+    .filter(item => Number(item.itemCount || 0) > 0);
   if (showTips && !processorDeliveryOptions.value.length) {
     ElMessage.warning("该加工商暂无可入库发货单");
   }
@@ -1488,7 +1498,7 @@ async function loadProcessorDeliveryDetailList(deliveryId, currentDetails = [], 
     return;
   }
   const delivery = processorDeliveryOptions.value.find(item => Number(item.id) === Number(deliveryId));
-  const response = await listOutsourceBatchItems(deliveryId, { pageNum: 1, pageSize: 1000 });
+  const response = await getEntrustPendingInboundLines(deliveryId);
   const rows = response.rows || response.data || [];
   const currentDetailMap = new Map(
     currentDetails
@@ -1773,8 +1783,16 @@ function connectMaterialInboundSocket(candidateIndex = 0) {
 }
 
 async function getPartnerOptions() {
-  const response = await listProcureSupplier({ pageSize: 1000 });
-  partnerOptions.value = response.rows || [];
+  const [procureResponse, processorResponse] = await Promise.all([
+    listProcureSupplier({ pageSize: 1000 }),
+    listEntrustArrivalSuppliers(),
+  ]);
+  partnerOptions.value = procureResponse.rows || [];
+  processorPartnerOptions.value = (processorResponse.data || []).map(item => ({
+    id: item.id,
+    name: item.name,
+    partnerName: item.name,
+  }));
 }
 
 async function getMaterialOptions() {
@@ -1923,7 +1941,7 @@ function handleMaterialChange(row, materialId) {
 
 async function handlePartnerChange(partnerId) {
   const partner = getPartnerById(partnerId);
-  form.value.partnerName = partnerId ? partner?.partnerName : undefined;
+  form.value.partnerName = partnerId ? getPartnerOptionLabel(partner) : undefined;
   if (isProcessorEntryMode.value) {
     const currentDetails = [...detailList.value];
     await loadProcessorDeliveryOptions(partnerId, currentDetails, true);
