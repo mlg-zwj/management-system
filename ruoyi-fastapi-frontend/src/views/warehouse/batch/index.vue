@@ -50,7 +50,7 @@
           type="warning"
           plain
           icon="RefreshRight"
-          :disabled="single"
+          :disabled="transferDisabled"
           @click="handleTransfer()"
           v-hasPermi="['material:scrap:transfer']"
         >
@@ -236,7 +236,7 @@
 import { delMaterialBatch, getMaterialBatch, listMaterialBatch } from "@/api/material/batch";
 import { transferScrapInventory } from "@/api/warehouse/scrapInventory";
 import { parseTime } from "@/utils/ruoyi";
-import { getCurrentInstance, reactive, ref, toRefs } from "vue";
+import { computed, getCurrentInstance, reactive, ref, toRefs } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 const { proxy } = getCurrentInstance();
@@ -253,6 +253,7 @@ const multiple = ref(true);
 const single = ref(true);
 const selectedRows = ref([]);
 const transferOpen = ref(false);
+const transferDisabled = computed(() => single.value || !canTransfer(selectedRows.value[0]));
 
 const transferForm = ref({
   sourceBatchId: undefined,
@@ -302,12 +303,21 @@ function toNumber(value) {
   return Number.isFinite(numberValue) ? numberValue : 0;
 }
 
-function getBatchAvailableQuantity(row = {}) {
-  return toNumber(row.remainingQuantity ?? row.remaining_quantity ?? row.quantity);
+function hasValue(value) {
+  return value !== undefined && value !== null && value !== "";
+}
+
+function getBatchTransferableQuantity(row = {}) {
+  const remainingQuantity = toNumber(row.remainingQuantity ?? row.remaining_quantity ?? row.quantity);
+  const rawUnassignedQuantity = row.unassignedQuantity ?? row.unassigned_quantity;
+  if (!hasValue(rawUnassignedQuantity)) {
+    return remainingQuantity;
+  }
+  return Math.min(remainingQuantity, toNumber(rawUnassignedQuantity));
 }
 
 function canTransfer(row = {}) {
-  return row.status === "available" && getBatchAvailableQuantity(row) > 0;
+  return row.status === "available" && getBatchTransferableQuantity(row) > 0;
 }
 
 function getScrapCategoryLabel(materialCategory) {
@@ -358,10 +368,10 @@ function handleTransfer(row) {
     return;
   }
   if (!canTransfer(target)) {
-    ElMessage.warning("当前批次不可转闲置");
+    ElMessage.warning("当前批次没有未分配数量，不能转闲置");
     return;
   }
-  const maxQuantity = getBatchAvailableQuantity(target);
+  const maxQuantity = getBatchTransferableQuantity(target);
   transferForm.value = {
     sourceBatchId: target.id,
     batchNo: target.batchNo,

@@ -25,6 +25,27 @@ class PurchaseRequestDetailScrapDecisionDao:
         return result.scalars().first()
 
     @classmethod
+    async def get_active_by_detail_ids(
+        cls, db: AsyncSession, request_detail_ids: list[int]
+    ) -> list[PurchaseRequestDetailScrapDecision]:
+        if not request_detail_ids:
+            return []
+        result = await db.execute(
+            select(PurchaseRequestDetailScrapDecision)
+            .where(
+                PurchaseRequestDetailScrapDecision.request_detail_id.in_(request_detail_ids),
+                PurchaseRequestDetailScrapDecision.status == 'active',
+            )
+            .order_by(PurchaseRequestDetailScrapDecision.id.desc())
+        )
+        latest_map: dict[int, PurchaseRequestDetailScrapDecision] = {}
+        for row in result.scalars().all():
+            detail_id = int(row.request_detail_id)
+            if detail_id not in latest_map:
+                latest_map[detail_id] = row
+        return list(latest_map.values())
+
+    @classmethod
     async def get_latest_by_detail_ids(
         cls, db: AsyncSession, request_detail_ids: list[int]
     ) -> list[PurchaseRequestDetailScrapDecision]:

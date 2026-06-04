@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -9,6 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from exceptions.exception import ServiceException
+from module_admin.dao.dept_dao import DeptDao
+from module_admin.dao.role_dao import RoleDao
+from module_admin.dao.user_dao import UserDao
 from module_admin.entity.do.partner_do import Partner
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
@@ -17,6 +21,8 @@ from module_admin.entity.do.purchase_request_split_group_do import (
     PurchaseRequestSplitGroupDetail,
 )
 from module_admin.entity.do.purchase_request_supplier_candidate_do import PurchaseRequestGroupSupplierCandidate
+from module_admin.entity.do.role_do import SysRole
+from module_admin.entity.do.user_do import SysUser
 from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
     ProcurementAiConversationMessageModel,
     ProcurementAiConversationSendMessageModel,
@@ -25,12 +31,17 @@ from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
     PurchaseSupplierAiConversationResolveModel,
     PurchaseSupplierAiConversationStatusModel,
 )
+from module_admin.entity.vo.user_vo import UserModel, UserRoleModel
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
+from utils.pwd_util import PwdUtil
 
 
 class PurchaseSupplierAiConversationService:
     VALID_STAGES = {'decision', 'order', 'direct_order'}
+    DEFAULT_SUPPLIER_DEPT_ID = 118
+    DEFAULT_SUPPLIER_ROLE_ID = 40
+    DEFAULT_SUPPLIER_PASSWORD = '123456'
 
     @classmethod
     def _normalize_stage(cls, stage: str | None) -> str:
@@ -73,6 +84,114 @@ class PurchaseSupplierAiConversationService:
         return partner
 
     @classmethod
+    async def _get_active_supplier_user(cls, db: AsyncSession, supplier_id: int) -> SysUser | None:
+        result = await db.execute(
+            select(SysUser)
+            .where(
+                SysUser.partner_id == int(supplier_id),
+                SysUser.status == '0',
+                SysUser.del_flag == '0',
+            )
+            .order_by(SysUser.user_id)
+        )
+        return result.scalars().first()
+
+    @classmethod
+    async def _get_active_role_by_keys(cls, db: AsyncSession, role_keys: list[str]) -> SysRole | None:
+        result = await db.execute(
+            select(SysRole)
+            .where(
+                SysRole.role_key.in_(role_keys),
+                SysRole.status == '0',
+                SysRole.del_flag == '0',
+            )
+            .order_by(SysRole.role_sort, SysRole.role_id)
+        )
+        return result.scalars().first()
+
+    @classmethod
+    async def _resolve_supplier_role(cls, db: AsyncSession) -> SysRole:
+        role = await cls._get_active_role_by_keys(db, ['supplier', 'entrust_supplier_user'])
+        if role is None:
+            role = await RoleDao.get_role_by_id(db, cls.DEFAULT_SUPPLIER_ROLE_ID)
+        if role is None:
+            raise ServiceException(message='供应商角色不存在，无法自动创建供应商用户')
+        return role
+
+    @classmethod
+    async def _resolve_supplier_dept_id(cls, db: AsyncSession) -> int | None:
+        dept = await DeptDao.get_first_active_dept_by_keywords(db, ['物料供应商', '外协加工商', '供应商'])
+        if dept is None:
+            dept = await DeptDao.get_dept_detail_by_id(db, cls.DEFAULT_SUPPLIER_DEPT_ID)
+        if dept is None:
+            dept = await DeptDao.get_first_active_dept(db)
+        return int(dept.dept_id) if dept is not None and getattr(dept, 'dept_id', None) is not None else None
+
+    @staticmethod
+    def _supplier_user_base_name(partner: Partner) -> str:
+        raw_code = str(getattr(partner, 'partner_code', None) or getattr(partner, 'id', '') or '').lower()
+        normalized_code = re.sub(r'[^a-z0-9]+', '_', raw_code).strip('_') or str(getattr(partner, 'id', 'supplier'))
+        return f'gys_{normalized_code}'[:30]
+
+    @classmethod
+    async def _resolve_unique_supplier_user_name(cls, db: AsyncSession, partner: Partner) -> str:
+        base_name = cls._supplier_user_base_name(partner)
+        existing = await UserDao.get_user_by_info(db, UserModel(userName=base_name))
+        if existing is None or int(getattr(existing, 'partner_id', 0) or 0) == int(partner.id):
+            return base_name
+
+        suffix = f'_{int(partner.id)}'
+        prefix = base_name[: 30 - len(suffix)]
+        candidate = f'{prefix}{suffix}'
+        existing = await UserDao.get_user_by_info(db, UserModel(userName=candidate))
+        if existing is None or int(getattr(existing, 'partner_id', 0) or 0) == int(partner.id):
+            return candidate
+
+        raise ServiceException(message='自动创建供应商用户失败：登录账号已存在')
+
+    @classmethod
+    async def _ensure_supplier_user(cls, db: AsyncSession, partner: Partner, *, operator_id: int | None) -> SysUser:
+        existing_user = await cls._get_active_supplier_user(db, int(partner.id))
+        if existing_user is not None:
+            return existing_user
+
+        now = datetime.now()
+        role = await cls._resolve_supplier_role(db)
+        user_name = await cls._resolve_unique_supplier_user_name(db, partner)
+        dept_id = await cls._resolve_supplier_dept_id(db)
+        supplier_name = partner.partner_name or partner.partner_code or f'供应商{partner.id}'
+        contact_name = partner.contact_name or f'{supplier_name}联系人'
+        nick_name = str(contact_name)[:30]
+        phone = str(partner.contact_phone or '')[:11] or None
+        created_by = str(operator_id or 'admin')
+
+        user = await UserDao.add_user_dao(
+            db,
+            UserModel(
+                deptId=dept_id,
+                userName=user_name,
+                nickName=nick_name,
+                partnerId=int(partner.id),
+                partnerName=supplier_name,
+                userType='00',
+                phonenumber=phone,
+                sex='0',
+                avatar='',
+                password=PwdUtil.get_password_hash(cls.DEFAULT_SUPPLIER_PASSWORD),
+                status='0',
+                delFlag='0',
+                pwdUpdateDate=now,
+                createBy=created_by,
+                createTime=now,
+                updateBy=created_by,
+                updateTime=now,
+                remark='供应商聊天自动创建，初始密码123456',
+            ),
+        )
+        await UserDao.add_user_role_dao(db, UserRoleModel(userId=user.user_id, roleId=role.role_id))
+        return user
+
+    @classmethod
     async def _assert_group_supplier(cls, db: AsyncSession, group_id: int, supplier_id: int) -> None:
         candidate = await db.execute(
             select(PurchaseRequestGroupSupplierCandidate.id).where(
@@ -100,9 +219,9 @@ class PurchaseSupplierAiConversationService:
         *,
         operator_id: int | None,
     ) -> PurchaseSupplierAiConversationModel:
-        del operator_id
         stage = cls._normalize_stage(payload.biz_stage)
         context = await cls._build_context(db, payload, stage)
+        await cls._ensure_supplier_user(db, context['partner'], operator_id=operator_id)
         if stage == 'direct_order':
             external_order = await ProcurementAiAdapter.resolve_direct_order_session(
                 supplier_code=context['supplier_code'],
@@ -289,6 +408,7 @@ class PurchaseSupplierAiConversationService:
                 'supplier_id': int(partner.id),
                 'supplier_code': partner.partner_code,
                 'supplier_name': order.partner_name or partner.partner_name,
+                'partner': partner,
                 'external_inquiry_id': order.order_no,
                 'request_key': f'{order.order_no}-{partner.partner_code}',
                 'category': partner.category_name or 'hardware',
@@ -319,6 +439,7 @@ class PurchaseSupplierAiConversationService:
             'supplier_id': int(partner.id),
             'supplier_code': partner.partner_code,
             'supplier_name': partner.partner_name,
+            'partner': partner,
             'external_inquiry_id': group.group_no,
             'request_key': f'{group.group_no}-{partner.partner_code}-direct'
             if stage == 'direct_order'

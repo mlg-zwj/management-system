@@ -78,6 +78,42 @@ class PurchaseGroupSupplierCandidateServiceTestCase(unittest.IsolatedAsyncioTest
         self.assertEqual(payloads[0]["source_type"], "category_config")
         self.assertEqual(payloads[0]["metadata"]["detailIds"], [1044, 1045])
 
+    async def test_build_payloads_skips_category_config_with_missing_partner(self):
+        group = {
+            "id": 98,
+            "request_id": 78,
+            "group_uid": "MS-78-98",
+            "biz_type": "steel_plate",
+            "category_name": "mold-base",
+        }
+        details = [{"request_detail_id": 1044, "material_id": None, "material_name": "upper plate"}]
+        config_rows = [
+            SimpleNamespace(supplier_id=920208, supplier_name="Kebo", enabled=1, priority_no=1),
+            SimpleNamespace(supplier_id=999999, supplier_name="Deleted supplier", enabled=1, priority_no=2),
+        ]
+        partners = [
+            SimpleNamespace(id=920208, partner_name="Kebo", status="active", is_deleted=0, partner_type=2),
+        ]
+
+        with (
+            patch(
+                "module_admin.service.purchase_group_supplier_candidate_service.SupplierSplitCategoryConfigDao.list_by_category",
+                AsyncMock(return_value=config_rows),
+            ),
+            patch(
+                "module_admin.service.purchase_group_supplier_candidate_service.PartnerDao.list_partners_by_ids",
+                AsyncMock(return_value=partners),
+            ),
+        ):
+            payloads = await PurchaseGroupSupplierCandidateService.build_payloads(
+                SimpleNamespace(),
+                group=group,
+                details=details,
+                operator_id=1,
+            )
+
+        self.assertEqual([item["partner_id"] for item in payloads], [920208])
+
     async def test_build_payloads_falls_back_to_active_category_suppliers(self):
         group = {"id": 99, "request_id": 78, "group_uid": "MS-78-99", "biz_type": "steel_plate", "category_name": "parts"}
         details = [{"request_detail_id": 1074, "material_id": None, "material_name": "die"}]

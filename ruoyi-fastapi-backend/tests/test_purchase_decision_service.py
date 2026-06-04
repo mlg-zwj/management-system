@@ -314,6 +314,87 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(models[0].price_priority_no, 1)
         self.assertEqual(models[1].price_priority_no, 2)
 
+    async def test_existing_group_candidates_skip_missing_partner_for_decision_display(self):
+        group = SimpleNamespace(id=98, request_id=78, group_uid='MS-78-98', biz_type='steel_plate', category_name='parts')
+        details = [SimpleNamespace(request_detail_id=1044)]
+        existing = [
+            SimpleNamespace(
+                id=1,
+                request_id=78,
+                split_group_id=98,
+                group_uid='MS-78-98',
+                biz_type='steel_plate',
+                category_name='parts',
+                partner_id=999999,
+                partner_name='deleted supplier',
+                rank_no=1,
+                match_score=0,
+                price_score=0,
+                delivery_score=0,
+                quality_score=0,
+                cooperation_score=0,
+                total_score=0,
+                price=None,
+                status='pending',
+                source_type='category_config',
+                match_rule_id=None,
+                match_reason='category_config',
+                site_priority_level=None,
+                site_priority_type=None,
+                ranking_reason='existing_rank',
+                metadata_json={},
+            ),
+            SimpleNamespace(
+                id=2,
+                request_id=78,
+                split_group_id=98,
+                group_uid='MS-78-98',
+                biz_type='steel_plate',
+                category_name='parts',
+                partner_id=2,
+                partner_name='valid supplier',
+                rank_no=2,
+                match_score=0,
+                price_score=0,
+                delivery_score=0,
+                quality_score=0,
+                cooperation_score=0,
+                total_score=0,
+                price=None,
+                status='pending',
+                source_type='category_config',
+                match_rule_id=None,
+                match_reason='category_config',
+                site_priority_level=None,
+                site_priority_type=None,
+                ranking_reason='existing_rank',
+                metadata_json={},
+            ),
+        ]
+        db = SimpleNamespace(execute=AsyncMock())
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=existing),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PartnerDao.list_partners_by_ids',
+                AsyncMock(return_value=[SimpleNamespace(id=2)]),
+            ),
+            patch.object(PurchaseDecisionService, '_apply_receive_site_priority', AsyncMock(side_effect=lambda db, group, rows: rows)),
+            patch.object(PurchaseDecisionService, '_apply_supplier_price_priority', AsyncMock(side_effect=lambda db, group, details, rows: rows)),
+            patch.object(PurchaseDecisionService, '_apply_supplier_category_config_priority', AsyncMock(side_effect=lambda db, group, rows: rows)),
+        ):
+            result = await PurchaseDecisionService._get_or_rebuild_group_candidates(
+                db,
+                98,
+                group,
+                details,
+            )
+
+        self.assertEqual([item.partner_id for item in result], [2])
+
     def test_build_status_label_uses_phase1_registry_labels(self):
         group = SimpleNamespace(group_status='reconfirm_required')
 

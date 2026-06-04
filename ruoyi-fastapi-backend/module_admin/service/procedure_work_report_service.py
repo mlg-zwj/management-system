@@ -1,13 +1,17 @@
+import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
+from module_admin.dao.outsource_order_dao import OutsourceOrderDao
 from module_admin.dao.procedure_work_report_dao import ProcedureWorkReportDao
 from module_admin.dao.work_order_dao import WorkOrderDao
 from module_admin.dao.work_report_dao import WorkReportDao
+from module_admin.entity.vo.outsource_order_vo import OutsourceOrderModel
 from module_admin.entity.vo.procedure_work_report_vo import (
     DeleteProcedureWorkReportModel,
     ProcedureWorkProgressQueryModel,
@@ -16,6 +20,8 @@ from module_admin.entity.vo.procedure_work_report_vo import (
     ProcedureWorkReportSaveModel,
 )
 from module_admin.entity.vo.work_report_vo import WorkReportModel
+from module_admin.entity.vo.workshop_virtual_library_vo import WorkshopVirtualInboundModel
+from module_admin.service.workshop_virtual_library_service import WorkshopVirtualLibraryService
 
 
 class ProcedureWorkReportService:
@@ -34,8 +40,68 @@ class ProcedureWorkReportService:
     }
 
     @staticmethod
-    def _clean_text(value: str | None) -> str:
-        return (value or '').strip()
+    def _clean_text(value: Any) -> str:
+        return '' if value is None else str(value).strip()
+
+    @classmethod
+    async def _generate_outsource_id(cls, db: AsyncSession) -> str:
+        while True:
+            candidate = f"OS-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+            result = await db.execute(
+                text(
+                    """
+                    SELECT 1
+                    FROM operationplan
+                    WHERE outsource_id = :outsource_id
+                    LIMIT 1
+                    """
+                ),
+                {'outsource_id': candidate},
+            )
+            if not result.scalar():
+                return candidate
+
+    @classmethod
+    async def _ensure_dashboard_outsource_order(
+        cls,
+        db: AsyncSession,
+        *,
+        snapshot: dict[str, Any],
+        outsource_id: str,
+        supplier_id: int | None,
+        supplier_name: str | None,
+        reason: str | None,
+        user_id: int | None,
+    ) -> bool:
+        if not outsource_id:
+            return False
+        exists = await OutsourceOrderDao.get_outsource_order_by_no(db, outsource_id)
+        if exists:
+            return False
+
+        await OutsourceOrderDao.add_outsource_order_dao(
+            db,
+            OutsourceOrderModel(
+                order_no=outsource_id,
+                source_no=cls._clean_text(snapshot.get('work_order_no')) or None,
+                mold_no=cls._clean_text(snapshot.get('mold_code')) or None,
+                part_no=cls._clean_text(snapshot.get('part_code')) or None,
+                part_name=cls._clean_text(snapshot.get('part_code')) or None,
+                process_name=cls._clean_text(snapshot.get('process_name')) or None,
+                operation_name=cls._clean_text(snapshot.get('operation_name'))
+                or cls._clean_text(snapshot.get('process_name'))
+                or None,
+                outsource_scope='operation',
+                supplier_id=supplier_id,
+                supplier_name=cls._clean_text(supplier_name) or None,
+                quantity=cls._to_float(snapshot.get('quantity')) or 1,
+                status=0,
+                outsource_start_time=datetime.now(),
+                remark=cls._clean_text(reason) or 'dashboard outsource',
+                created_by=user_id,
+            ),
+        )
+        return True
 
     @staticmethod
     def _to_float(value: Any) -> float | None:
@@ -634,6 +700,81 @@ class ProcedureWorkReportService:
         return all(cls._is_operation_report_complete(row) for row in grouped_rows[current_group_index]['rows'])
 
     @classmethod
+    async def _is_last_operation_group(
+        cls,
+        db: AsyncSession,
+        *,
+        work_order_no: str,
+        order_ref: str,
+    ) -> bool:
+        rows = await ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no(db, work_order_no)
+        if not rows:
+            return False
+
+        grouped_rows: list[dict[str, Any]] = []
+        current_group_index: int | None = None
+        for row in rows:
+            group_key = cls._operation_group_key(row)
+            if not grouped_rows or grouped_rows[-1]['key'] != group_key:
+                grouped_rows.append({'key': group_key, 'rows': []})
+            grouped_rows[-1]['rows'].append(row)
+            if cls._clean_text(row.get('reference')) == order_ref:
+                current_group_index = len(grouped_rows) - 1
+
+        return current_group_index is not None and current_group_index == len(grouped_rows) - 1
+
+    @classmethod
+    async def _sync_virtual_inventory_from_completed_operation(
+        cls,
+        db: AsyncSession,
+        *,
+        snapshot: dict[str, Any],
+        report: ProcedureWorkReportModel,
+        user_id: int | None,
+        operator_name: str | None,
+    ) -> None:
+        work_order_no = cls._clean_text(snapshot.get('work_order_no'))
+        order_ref = cls._clean_text(report.order_ref)
+        if not work_order_no or not order_ref:
+            return
+        if await cls._is_last_operation_group(db, work_order_no=work_order_no, order_ref=order_ref):
+            return
+
+        quantity = cls._to_float(report.actual_quantity) or cls._to_float(snapshot.get('quantity')) or 0
+        if quantity <= 0:
+            return
+
+        operation_id = cls._clean_text(snapshot.get('operation_sequence')) or cls._clean_text(snapshot.get('process_name')) or order_ref
+        process_name = cls._clean_text(snapshot.get('process_name')) or cls._clean_text(snapshot.get('operation_name')) or operation_id
+        part_no = cls._clean_text(snapshot.get('part_code'))
+        if not part_no:
+            return
+
+        await WorkshopVirtualLibraryService.inbound_services(
+            db,
+            WorkshopVirtualInboundModel(
+                sourceSystem='mold-scheduling',
+                bizEventId=f'procedure-finish-{order_ref}',
+                workOrderNo=work_order_no,
+                partNo=part_no,
+                partName=part_no,
+                moldNo=cls._clean_text(snapshot.get('mold_code')) or None,
+                operationId=operation_id,
+                operationNo=cls._clean_text(snapshot.get('operation_sequence')) or None,
+                operationName=process_name,
+                equipmentCode=cls._clean_text(report.resource) or cls._clean_text(snapshot.get('scheduled_resource')) or None,
+                equipmentName=cls._clean_text(report.resource) or cls._clean_text(snapshot.get('resource_name')) or None,
+                batchNo=f'{work_order_no}-{operation_id}',
+                quantity=quantity,
+                callbackRef=f'procedure-finish-{order_ref}',
+                operatorName=cls._clean_text(operator_name) or cls._clean_text(report.operator) or None,
+                eventTime=report.report_time or datetime.now(),
+                remark='management-system非末工序完成自动入临时库',
+            ),
+            user_id,
+        )
+
+    @classmethod
     async def _sync_work_order_complete_from_last_operation(
         cls,
         db: AsyncSession,
@@ -915,10 +1056,18 @@ class ProcedureWorkReportService:
         face_detail: str | None = None,
         resource: str | None = None,
         operator: str | None = None,
+        create_outsource_order: bool | None = None,
+        supplier_id: int | None = None,
+        supplier_name: str | None = None,
     ) -> dict[str, Any]:
         normalized_reference = cls._clean_text(reference)
         if not normalized_reference:
             raise ServiceException(message='reference is required')
+
+        snapshot = await ProcedureWorkReportDao.get_operation_snapshot(db, normalized_reference)
+        if not snapshot:
+            raise ServiceException(message='operation reference not found')
+        outsource_id = cls._clean_text(snapshot.get('outsource_id')) or await cls._generate_outsource_id(db)
 
         payload = ProcedureWorkReportSaveModel(
             report_type='outsource',
@@ -928,10 +1077,34 @@ class ProcedureWorkReportService:
             operator=cls._clean_text(operator) or None,
             remark=cls._clean_text(reason) or 'manual outsource',
         )
-        await cls.add_procedure_work_report_services(db, payload, user_id, cls._clean_text(operator_name))
+        order_created = False
+        if create_outsource_order:
+            order_created = await cls._ensure_dashboard_outsource_order(
+                db,
+                snapshot=snapshot,
+                outsource_id=outsource_id,
+                supplier_id=supplier_id,
+                supplier_name=supplier_name,
+                reason=reason,
+                user_id=user_id,
+            )
+        await cls.add_procedure_work_report_services(
+            db,
+            payload,
+            user_id,
+            cls._clean_text(operator_name),
+            outsource_id=outsource_id,
+        )
         return {
             'reference': normalized_reference,
             'action': 'outsource',
+            'status': 'outsourced',
+            'is_outsourced': True,
+            'outsource_id': outsource_id,
+            'outsource_order_no': outsource_id,
+            'outsource_order_nos': [outsource_id],
+            'outsource_order_synced': bool(create_outsource_order),
+            'outsource_order_created': order_created,
             'message': f'order {normalized_reference} outsource success',
         }
 
@@ -942,6 +1115,7 @@ class ProcedureWorkReportService:
         payload: ProcedureWorkReportSaveModel,
         user_id: int | None,
         operator_name: str,
+        outsource_id: str | None = None,
     ) -> dict[str, Any]:
         order_ref = cls._clean_text(payload.order_ref)
         if not order_ref:
@@ -1071,6 +1245,7 @@ class ProcedureWorkReportService:
             quality_disposition=quality_disposition,
             quality_disposition_text=quality_disposition_text,
             quality_remark=quality_remark,
+            outsource_id=outsource_id,
         )
         if report_type == 'start':
             await cls._sync_work_order_start_from_first_operation(
@@ -1081,6 +1256,13 @@ class ProcedureWorkReportService:
                 operator_name=operator_name,
             )
         if report_type == 'complete':
+            await cls._sync_virtual_inventory_from_completed_operation(
+                db,
+                snapshot=snapshot,
+                report=report_model,
+                user_id=user_id,
+                operator_name=operator_name,
+            )
             await cls._sync_work_order_complete_from_last_operation(
                 db,
                 snapshot=snapshot,

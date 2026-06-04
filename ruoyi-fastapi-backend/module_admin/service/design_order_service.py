@@ -77,6 +77,10 @@ class DesignOrderService:
         "partial": "部分使用闲置料",
         "skip": "不使用闲置料",
     }
+    SCRAP_DECISION_USED_LABELS = {
+        "use": "已使用闲置料",
+        "partial": "已部分使用闲置料",
+    }
 
     @staticmethod
     def _to_number(value) -> float:
@@ -111,7 +115,9 @@ class DesignOrderService:
         parts = []
         for value in values:
             number_value = cls._to_decimal(value)
-            text = format(number_value, "f").rstrip("0").rstrip(".")
+            text = format(number_value, "f")
+            if "." in text:
+                text = text.rstrip("0").rstrip(".")
             parts.append(text or "0")
         return "x".join(parts)
 
@@ -523,9 +529,22 @@ class DesignOrderService:
     ) -> dict:
         effective_stage_code = cls._effective_item_stage_code(request_stage_code, row)
         editability = cls._resolve_item_editability(effective_stage_code)
+        status_label = row.get("status_label") or cls._build_item_status_label(
+            ordered_quantity=row.get("ordered_quantity"),
+            inbound_quantity=row.get("inbound_quantity"),
+            arrival_confirmed_quantity=row.get("arrival_confirmed_quantity"),
+            has_supplier_exception=bool(row.get("has_supplier_exception")),
+        )
+        if (
+            scrap_decision
+            and getattr(scrap_decision, "status", None) == "used"
+            and cls._to_number(row.get("ordered_quantity")) <= 0
+        ):
+            status_label = "已用闲置"
         scrap_match_payload = (
             cls._build_scrap_match_payload(row, scraps or [])
             if cls._to_number(row.get("ordered_quantity")) <= 0
+            and getattr(scrap_decision, "status", None) != "used"
             else {
                 "scrap_match_available": False,
                 "scrap_match_summary": None,
@@ -544,13 +563,7 @@ class DesignOrderService:
             width=cls._to_number(row.get("width")) if row.get("width") is not None else None,
             height=cls._to_number(row.get("height")) if row.get("height") is not None else None,
             quantity=cls._to_number(row.get("quantity")),
-            status_label=row.get("status_label")
-            or cls._build_item_status_label(
-                ordered_quantity=row.get("ordered_quantity"),
-                inbound_quantity=row.get("inbound_quantity"),
-                arrival_confirmed_quantity=row.get("arrival_confirmed_quantity"),
-                has_supplier_exception=bool(row.get("has_supplier_exception")),
-            ),
+            status_label=status_label,
             supplier_name=row.get("supplier_name"),
             editable=editability["editable"],
             edit_blocked_reason=editability["editBlockedReason"],
@@ -560,6 +573,9 @@ class DesignOrderService:
             scrap_decision=getattr(scrap_decision, "decision", None),
             scrap_decision_status=getattr(scrap_decision, "status", None),
             scrap_decision_label=(
+                cls.SCRAP_DECISION_USED_LABELS.get(getattr(scrap_decision, "decision", None), None)
+                if scrap_decision and getattr(scrap_decision, "status", None) == "used"
+                else
                 cls.SCRAP_DECISION_LABELS.get(getattr(scrap_decision, "decision", None), None)
                 if scrap_decision and getattr(scrap_decision, "status", None) in {"active", "skipped"}
                 else None

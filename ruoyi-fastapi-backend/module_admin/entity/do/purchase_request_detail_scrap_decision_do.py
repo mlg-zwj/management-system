@@ -22,7 +22,7 @@ class PurchaseRequestDetailScrapDecision(Base):
     )
     match_score = Column(Numeric(10, 3), nullable=True, comment='match score')
     match_note = Column(String(500), nullable=True, comment='match note')
-    status = Column(String(30), nullable=False, default='active', comment='active/released/skipped')
+    status = Column(String(30), nullable=False, default='active', comment='active/released/skipped/used')
     created_by = Column(BigInteger, nullable=True, comment='created by')
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
     updated_by = Column(BigInteger, nullable=True, comment='updated by')

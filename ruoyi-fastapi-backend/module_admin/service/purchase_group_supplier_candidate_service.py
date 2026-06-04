@@ -98,6 +98,8 @@ class PurchaseGroupSupplierCandidateService:
             for index, config in enumerate(enabled_configs, start=1):
                 supplier_id = int(getattr(config, "supplier_id"))
                 partner = partner_map.get(supplier_id)
+                if partner is None:
+                    continue
                 supplier_name = getattr(partner, "partner_name", None) or getattr(config, "supplier_name", None)
                 payloads.append(
                     cls._base_payload(

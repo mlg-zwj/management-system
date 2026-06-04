@@ -1,12 +1,18 @@
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_request_detail_scrap_decision_dao import PurchaseRequestDetailScrapDecisionDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
+from module_admin.dao.scrap_inventory_dao import ScrapInventoryDao
+from module_admin.dao.scrap_inventory_flow_dao import ScrapInventoryFlowDao
+from module_admin.entity.do.purchase_request_detail_scrap_decision_do import PurchaseRequestDetailScrapDecision
+from module_admin.entity.do.scrap_inventory_flow_do import ScrapInventoryFlow
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.dao.supplier_split_category_config_dao import SupplierSplitCategoryConfigDao
@@ -21,6 +27,8 @@ from module_admin.entity.vo.purchase_decision_vo import (
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
+from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
+from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
@@ -53,6 +61,13 @@ class PurchaseDecisionService:
             return round(float(value or 0), 3)
         except (TypeError, ValueError):
             return 0.0
+
+    @classmethod
+    def _to_decimal(cls, value) -> Decimal:
+        try:
+            return Decimal(str(value or 0)).quantize(Decimal('0.001'))
+        except Exception:
+            return Decimal('0')
 
     @staticmethod
     def _get_detail_value(detail, field_name: str, default=None):
@@ -683,6 +698,7 @@ class PurchaseDecisionService:
                 else []
             )
             payloads = [cls._candidate_row_to_payload(item) for item in candidates]
+            payloads = await cls._filter_candidate_payloads_by_existing_partners(db, payloads)
             payloads = await cls._apply_receive_site_priority(db, group, payloads)
             payloads = await cls._apply_supplier_price_priority(db, group, details, payloads)
             payloads = await cls._apply_supplier_category_config_priority(db, group, payloads)
@@ -749,6 +765,31 @@ class PurchaseDecisionService:
             else None,
             'metadata': metadata if isinstance(metadata, dict) else {},
         }
+
+    @classmethod
+    async def _filter_candidate_payloads_by_existing_partners(cls, db: AsyncSession, payloads: list[dict]) -> list[dict]:
+        if not payloads or not hasattr(db, 'execute'):
+            return payloads
+
+        supplier_ids = [
+            int(item.get('partner_id'))
+            for item in payloads
+            if item.get('partner_id') is not None
+        ]
+        if not supplier_ids:
+            return []
+
+        partners = await PartnerDao.list_partners_by_ids(db, supplier_ids)
+        existing_supplier_ids = {
+            int(item.id)
+            for item in partners
+            if getattr(item, 'id', None) is not None
+        }
+        return [
+            item
+            for item in payloads
+            if item.get('partner_id') is not None and int(item.get('partner_id')) in existing_supplier_ids
+        ]
 
     @staticmethod
     def _candidate_payload_to_object(payload: dict):
@@ -1057,6 +1098,124 @@ class PurchaseDecisionService:
         )
 
     @classmethod
+    async def _load_active_idle_decision_map(
+        cls,
+        db: AsyncSession,
+        details: list[dict],
+    ) -> dict[int, PurchaseRequestDetailScrapDecision]:
+        detail_ids = [
+            int(cls._get_detail_value(item, 'request_detail_id', 0) or 0)
+            for item in details
+            if cls._get_detail_value(item, 'request_detail_id', None) is not None
+        ]
+        decisions = await PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids(db, detail_ids)
+        return {
+            int(item.request_detail_id): item
+            for item in decisions
+            if getattr(item, 'request_detail_id', None) is not None
+            and getattr(item, 'decision', None) in {'use', 'partial'}
+        }
+
+    @classmethod
+    def _apply_idle_decisions_to_group_details(
+        cls,
+        details: list[dict],
+        decision_map: dict[int, PurchaseRequestDetailScrapDecision],
+    ) -> tuple[list[dict], list[PurchaseRequestDetailScrapDecision]]:
+        adjusted_details: list[dict] = []
+        applied_decisions: list[PurchaseRequestDetailScrapDecision] = []
+        applied_decision_ids: set[int] = set()
+
+        for item in details:
+            request_detail_id = int(cls._get_detail_value(item, 'request_detail_id', 0) or 0)
+            original_quantity = cls._to_number(cls._get_detail_value(item, 'group_quantity', 0))
+            decision = decision_map.get(request_detail_id)
+            idle_quantity = cls._to_number(getattr(decision, 'used_quantity', 0)) if decision else 0
+            order_quantity = round(max(original_quantity - idle_quantity, 0), 3)
+
+            if decision and getattr(decision, 'id', None) is not None and int(decision.id) not in applied_decision_ids:
+                applied_decisions.append(decision)
+                applied_decision_ids.add(int(decision.id))
+
+            if order_quantity <= 0:
+                continue
+
+            adjusted_item = dict(item)
+            adjusted_item['group_quantity'] = order_quantity
+            adjusted_details.append(adjusted_item)
+
+        return adjusted_details, applied_decisions
+
+    @classmethod
+    async def _finalize_idle_decisions_for_order(
+        cls,
+        db: AsyncSession,
+        decisions: list[PurchaseRequestDetailScrapDecision],
+        operator_id: int | None,
+    ) -> None:
+        now = datetime.now()
+        for decision in decisions:
+            scrap_inventory_id = getattr(decision, 'scrap_inventory_id', None)
+            used_quantity = cls._to_decimal(getattr(decision, 'used_quantity', None))
+            if scrap_inventory_id is None or used_quantity <= 0:
+                continue
+
+            scrap = await ScrapInventoryDao.get_by_id_for_update(db, int(scrap_inventory_id))
+            if not scrap:
+                raise ValueError('闲置库存不存在，不能生成采购订单')
+
+            before_reserved = cls._to_decimal(getattr(scrap, 'reserved_quantity', None))
+            before_used = cls._to_decimal(getattr(scrap, 'used_quantity', None))
+            before_available = cls._to_decimal(getattr(scrap, 'available_quantity', None))
+            if before_reserved < used_quantity:
+                raise ValueError('闲置库存占用数量不足，不能生成采购订单')
+
+            after_reserved = max(Decimal('0'), before_reserved - used_quantity)
+            after_used = before_used + used_quantity
+            if before_available > 0:
+                next_status = 'available'
+            elif after_reserved > 0:
+                next_status = 'reserved'
+            else:
+                next_status = 'depleted'
+
+            await ScrapInventoryDao.edit(
+                db,
+                int(scrap.id),
+                {
+                    'reserved_quantity': after_reserved,
+                    'used_quantity': after_used,
+                    'status': next_status,
+                    'updated_by': operator_id,
+                    'updated_at': now,
+                },
+            )
+            await ScrapInventoryFlowDao.add(
+                db,
+                ScrapInventoryFlow(
+                    scrap_inventory_id=int(scrap.id),
+                    flow_type='use',
+                    quantity=used_quantity,
+                    before_quantity=before_reserved,
+                    after_quantity=after_reserved,
+                    business_type='purchase_request_detail',
+                    business_id=getattr(decision, 'request_detail_id', None),
+                    remark='设计订单使用闲置料抵扣采购',
+                    created_by=operator_id,
+                    created_at=now,
+                ),
+            )
+            await PurchaseRequestDetailScrapDecisionDao.update_values(
+                db,
+                int(decision.id),
+                {
+                    'status': 'used',
+                    'updated_by': operator_id,
+                    'updated_at': now,
+                },
+            )
+
+    @classmethod
     async def create_purchase_order_from_group_services(
         cls,
         db: AsyncSession,
@@ -1087,13 +1246,21 @@ class PurchaseDecisionService:
             raise ValueError(f'当前拆单组关联的采购申请已失效，请重新拆单: {int(group_snapshot["request_id"])}')
 
         details = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
-        pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, details)
+        idle_decision_map = await cls._load_active_idle_decision_map(db, details)
+        order_details, applied_idle_decisions = cls._apply_idle_decisions_to_group_details(details, idle_decision_map)
+        if not order_details and not applied_idle_decisions:
+            raise ValueError('当前分组没有可下单明细')
+        pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, order_details)
         pricing_detail_map = {
             int(item.get('request_detail_id')): item
             for item in pricing_payload.get('detail_rows', [])
             if item.get('request_detail_id') is not None
         }
         group_mold_id, group_mold_no = await cls._resolve_group_mold_snapshot(db, group_snapshot)
+        adjusted_total_quantity = round(sum(cls._to_number(item.get('group_quantity', 0)) for item in order_details), 3)
+        adjusted_total_amount = pricing_payload.get('group_total_amount')
+        if adjusted_total_amount is None:
+            adjusted_total_amount = 0 if applied_idle_decisions else float(group_snapshot.get('final_confirmed_price') or group_snapshot.get('total_amount') or 0)
         group_payload = {
             'supplier_id': int(group_snapshot['supplier_id']),
             'supplier_name': group_snapshot.get('supplier_name'),
@@ -1106,9 +1273,9 @@ class PurchaseDecisionService:
             'request_ids': [int(group_snapshot['request_id'])],
             'request_nos': [group_snapshot['request_no']] if group_snapshot.get('request_no') else [],
             'request_expected_dates': [group_snapshot['delivery_date']] if group_snapshot.get('delivery_date') else [],
-            'detail_count': len(details),
-            'total_quantity': cls._to_number(group_snapshot.get('total_quantity', 0)),
-            'total_amount': float(group_snapshot.get('final_confirmed_price') or group_snapshot.get('total_amount') or 0),
+            'detail_count': len(order_details),
+            'total_quantity': adjusted_total_quantity,
+            'total_amount': float(adjusted_total_amount or 0),
             'details': [
                 {
                     'request_detail_id': int(item['request_detail_id']),
@@ -1137,17 +1304,28 @@ class PurchaseDecisionService:
                     if pricing_detail_map.get(int(item['request_detail_id']), {}).get('total_price') is not None
                     else float(item.get('total_price') or 0),
                 }
-                for item in details
+                for item in order_details
             ],
         }
-        result = await PurchaseOrderService.create_purchase_orders_from_workbench_groups_services(
-            db,
-            [group_payload],
-            expected_date=group_snapshot.get('delivery_date'),
-            operator_id=operator_id,
-            operator_name=operator_name,
-            remark=group_snapshot.get('pricing_remark'),
-        )
+        if group_payload['details']:
+            result = await PurchaseOrderService.create_purchase_orders_from_workbench_groups_services(
+                db,
+                [group_payload],
+                expected_date=group_snapshot.get('delivery_date'),
+                operator_id=operator_id,
+                operator_name=operator_name,
+                remark=group_snapshot.get('pricing_remark'),
+                commit=False,
+            )
+        else:
+            result = PurchaseOrderBatchCreateResultModel(
+                order_count=0,
+                total_detail_count=0,
+                total_quantity=0,
+                total_amount=0,
+                orders=[],
+            )
+        await cls._finalize_idle_decisions_for_order(db, applied_idle_decisions, operator_id)
         first_order = result.orders[0] if result.orders else None
         await PurchaseRequestSplitGroupDao.mark_group_ordered(
             db,
@@ -1156,5 +1334,13 @@ class PurchaseDecisionService:
             order_no=getattr(first_order, 'order_no', None) if first_order else None,
             operator_id=operator_id,
         )
+        affected_detail_ids = {
+            int(cls._get_detail_value(item, 'request_detail_id', 0) or 0)
+            for item in details
+            if cls._get_detail_value(item, 'request_detail_id', None) is not None
+        }
+        await PurchaseRequestDetailService.sync_tracking_for_request_details(db, affected_detail_ids)
+        await PurchaseRequestService.sync_status_by_detail_services(db, {int(group_snapshot['request_id'])})
+        await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(group_snapshot['request_id']))
         await db.commit()
         return result

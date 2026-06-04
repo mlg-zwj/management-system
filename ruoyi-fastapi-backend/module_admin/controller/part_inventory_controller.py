@@ -28,6 +28,7 @@ from module_admin.entity.vo.part_inventory_vo import (
     PartInventoryOutboundModel,
     PartInventoryOutboundPageQueryModel,
     PartInventoryPageQueryModel,
+    ProductionFinishedInboundModel,
     SemiFinishedStartProductionModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
@@ -206,6 +207,25 @@ async def outsource_complete_inbound(
     current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
 ) -> Response:
     result = await PartInventoryService.outsource_complete_inbound_services(
+        query_db,
+        data,
+        current_user.user.user_id,
+    )
+    return ResponseUtil.success(data=result)
+
+
+@part_inventory_collaboration_controller.post(
+    '/production/finished-inbound',
+    summary='Create production finished inventory inbound',
+    response_model=DynamicResponseModel[_DictResult],
+)
+async def production_finished_inbound(
+    request: Request,
+    data: ProductionFinishedInboundModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
+) -> Response:
+    result = await PartInventoryService.production_finished_inbound_services(
         query_db,
         data,
         current_user.user.user_id,
