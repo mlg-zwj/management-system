@@ -55,7 +55,18 @@
               <div class="proc-chat-main__title">{{ currentSession.orderNo || currentSession.groupNo || "采购会话" }}</div>
               <div class="proc-chat-main__subtitle">{{ currentSession.supplierName || currentSession.supplierCode || "-" }}</div>
             </div>
-            <el-tag :type="statusTagType(currentSession.status)">{{ statusLabel(currentSession.status) }}</el-tag>
+            <div class="proc-chat-main__tools">
+              <el-button
+                v-if="canAwardCurrentSession"
+                type="primary"
+                size="small"
+                :loading="awarding"
+                @click="awardCurrentSession"
+              >
+                确认下单
+              </el-button>
+              <el-tag :type="statusTagType(currentSession.status)">{{ statusLabel(currentSession.status) }}</el-tag>
+            </div>
           </header>
 
           <div v-loading="messageLoading" ref="messageBoxRef" class="proc-chat-messages">
@@ -107,8 +118,9 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { ChatDotRound } from "@element-plus/icons-vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
+  awardPurchaseAiConversation,
   listPurchaseAiConversation,
   listPurchaseAiConversationMessages,
   resolvePurchaseAiConversation,
@@ -159,6 +171,7 @@ const inputText = ref("");
 const sessionLoading = ref(false);
 const messageLoading = ref(false);
 const sending = ref(false);
+const awarding = ref(false);
 const messageBoxRef = ref(null);
 
 const apiMap = {
@@ -185,6 +198,9 @@ const apiMap = {
 const currentApi = computed(() => apiMap[props.mode] || apiMap.purchase);
 const dialogTitle = computed(() => props.title || "采购供应商会话");
 const sidebarTitle = computed(() => (props.mode === "supplier" ? "供应商会话列表" : "采购会话列表"));
+const canAwardCurrentSession = computed(
+  () => props.mode === "purchase" && currentSession.value?.status === "quote_submitted" && !!currentSession.value?.id,
+);
 
 watch(
   () => props.modelValue,
@@ -324,9 +340,46 @@ function formatTime(value) {
 }
 
 function messageClass(message) {
-  const role = String(message.role || "").toLowerCase();
+  const role = normalizeMessageRole(message.role);
   if (role === "assistant" || role === "ai" || role === "system") return "is-left";
-  return "is-right";
+  if (role === "user") return "is-right";
+  if (props.mode === "supplier") {
+    return role === "supplier" ? "is-right" : "is-left";
+  }
+  return role === "buyer" || role === "admin" ? "is-right" : "is-left";
+}
+
+async function awardCurrentSession() {
+  if (!canAwardCurrentSession.value || awarding.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "确认后将选中该供应商报价并通知供应商确认接单，是否继续？",
+      "确认下单",
+      {
+        type: "warning",
+        confirmButtonText: "确认下单",
+        cancelButtonText: "取消",
+      },
+    );
+  } catch {
+    return;
+  }
+
+  awarding.value = true;
+  try {
+    const response = await awardPurchaseAiConversation(currentSession.value.id);
+    const updated = response.data || response;
+    if (updated?.id) {
+      currentSession.value = { ...currentSession.value, ...updated };
+    }
+    ElMessage.success("已确认下单，等待供应商确认接单");
+    await loadSessions(currentSession.value.id);
+    await loadMessages();
+  } catch (error) {
+    ElMessage.error(error?.message || "确认下单失败");
+  } finally {
+    awarding.value = false;
+  }
 }
 
 function avatarText(message) {
@@ -335,7 +388,24 @@ function avatarText(message) {
 }
 
 function roleLabel(role) {
-  return { buyer: "采购", supplier: "供应商", ai_admin: "AI管理", user: "用户", assistant: "AI", system: "系统" }[role] || "用户";
+  return {
+    buyer: "采购",
+    supplier: "供应商",
+    admin: "AI管理",
+    user: "用户",
+    assistant: "AI",
+    ai: "AI",
+    system: "系统",
+  }[normalizeMessageRole(role)] || "用户";
+}
+
+function normalizeMessageRole(role) {
+  const value = String(role || "").trim().toLowerCase();
+  if (["buyer", "purchase", "purchaser"].includes(value)) return "buyer";
+  if (["supplier", "vendor"].includes(value)) return "supplier";
+  if (["ai_admin", "admin"].includes(value)) return "admin";
+  if (["assistant", "ai", "system"].includes(value)) return value;
+  return "user";
 }
 </script>
 
@@ -485,6 +555,13 @@ function roleLabel(role) {
   margin-top: 4px;
   font-size: 13px;
   color: #6b7280;
+}
+
+.proc-chat-main__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .proc-chat-messages {

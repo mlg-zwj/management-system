@@ -37,3 +37,10 @@ export function sendPurchaseAiConversationMessage(id, data) {
     data,
   });
 }
+
+export function awardPurchaseAiConversation(id) {
+  return request({
+    url: "/purchase/ai-conversation/" + encodeURIComponent(id) + "/award",
+    method: "post",
+  });
+}

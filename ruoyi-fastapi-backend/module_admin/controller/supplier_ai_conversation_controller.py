@@ -109,6 +109,7 @@ async def list_supplier_ai_conversation_messages(
         conversation_id,
         supplier_id=_current_partner_id(current_user),
     )
+    await query_db.commit()
     return ResponseUtil.success(data=result)
 
 
