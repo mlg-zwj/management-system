@@ -106,3 +106,17 @@ def test_workshop_virtual_inventory_model_accepts_numeric_operation_ids():
     assert inventory.target_operation_id == '920662'
     assert flow.source_operation_id == '920661'
     assert flow.target_operation_id == '920662'
+
+
+def test_workshop_virtual_inbound_keeps_operation_ids_as_text_params():
+    source = (
+        BACKEND_ROOT
+        / 'module_admin'
+        / 'service'
+        / 'workshop_virtual_library_service.py'
+    ).read_text(encoding='utf-8')
+
+    assert "'operation_id': operation_id" in source
+    assert "'source_operation_id': operation_id" in source
+    assert ':source_operation_id, :source_operation_name,' in source
+    assert '_numeric_id_or_none(operation_id)' not in source
