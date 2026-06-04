@@ -139,6 +139,13 @@ async function openDrawingPreview(row) {
     }
     previewName.value = row?.drawing_name || row?.drawingName || fileName || "图纸预览";
     showDrawingPathInfo(row);
+    if (isImageDrawing(row)) {
+      clearPreviewUrl();
+      previewKind.value = "image";
+      previewUrl.value = buildPreviewUrl(row);
+      previewDialogOpen.value = true;
+      return;
+    }
     dxfPreviewId.value = drawingId;
     dxfPreviewOpen.value = true;
     return;
@@ -159,6 +166,24 @@ async function openDrawingPreview(row) {
   } catch (error) {
     ElMessage.error(error?.message || "图纸预览失败");
   }
+}
+
+function isImageDrawing(row) {
+  const fileName = row?.drawing_file_name || row?.drawingFileName || "";
+  const filePath = row?.drawing_file_path || row?.drawingFilePath || row?.drawing_pdf || row?.drawingPdf || "";
+  return /\.(png|jpe?g)$/i.test(fileName) || /\.(png|jpe?g)$/i.test(filePath);
+}
+
+function buildPreviewUrl(row) {
+  const url = row?.drawing_preview_url || row?.drawingPreviewUrl;
+  if (!url) {
+    return "";
+  }
+  if (/^https?:\/\//i.test(url)) {
+    return url;
+  }
+  const baseURL = String(import.meta.env.VITE_APP_BASE_API || "").replace(/\/$/, "");
+  return `${baseURL}${url.startsWith("/") ? url : `/${url}`}`;
 }
 
 function showDrawingPathInfo(row) {
