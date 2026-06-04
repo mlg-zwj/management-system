@@ -13,6 +13,7 @@ from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
+from module_admin.entity.do.scrap_inventory_do import ScrapInventory
 from module_admin.entity.do.purchase_supplier_arrival_confirm_do import (
     PurchaseSupplierArrivalConfirm,
     PurchaseSupplierArrivalConfirmDetail,
@@ -31,6 +32,7 @@ from module_admin.entity.vo.design_order_vo import (
     DesignOrderStageNodeModel,
     DesignOrderSummaryModel,
 )
+from module_admin.service.material_service import MaterialService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
@@ -78,6 +80,151 @@ class DesignOrderService:
             return None
         text = str(value).strip()
         return text or None
+
+    @classmethod
+    def _match_text(cls, value) -> str:
+        return str(value or "").strip().lower()
+
+    @classmethod
+    def _to_decimal(cls, value) -> Decimal:
+        try:
+            return Decimal(str(value or 0))
+        except Exception:
+            return Decimal("0")
+
+    @classmethod
+    def _format_size(cls, row: dict) -> str:
+        values = [row.get("length"), row.get("width"), row.get("height")]
+        if not any(value not in (None, "") for value in values):
+            return "-"
+        parts = []
+        for value in values:
+            number_value = cls._to_decimal(value)
+            text = format(number_value, "f").rstrip("0").rstrip(".")
+            parts.append(text or "0")
+        return "x".join(parts)
+
+    @classmethod
+    def _identity_fields_match(cls, detail: dict, scrap: ScrapInventory) -> bool:
+        detail_no = cls._match_text(detail.get("material_no"))
+        scrap_no = cls._match_text(getattr(scrap, "material_no", None))
+        if detail_no and scrap_no:
+            return detail_no == scrap_no
+
+        detail_name = cls._match_text(detail.get("material_name"))
+        scrap_name = cls._match_text(getattr(scrap, "material_name", None))
+        if detail_name and scrap_name and detail_name != scrap_name:
+            return False
+
+        detail_spec = cls._match_text(detail.get("specification"))
+        scrap_spec = cls._match_text(getattr(scrap, "specification", None))
+        if detail_spec and scrap_spec and detail_spec != scrap_spec:
+            return False
+
+        detail_mark = cls._match_text(detail.get("material_mark"))
+        scrap_mark = cls._match_text(getattr(scrap, "material_mark", None))
+        if detail_mark and scrap_mark and detail_mark != scrap_mark:
+            return False
+
+        return bool((detail_name and scrap_name) or (detail_spec and scrap_spec) or (detail_mark and scrap_mark))
+
+    @classmethod
+    def _steel_size_covers(cls, detail: dict, scrap: ScrapInventory) -> bool:
+        for field in ("length", "width", "height"):
+            required_value = cls._to_decimal(detail.get(field))
+            if required_value <= 0:
+                continue
+            scrap_value = cls._to_decimal(getattr(scrap, field, None))
+            if scrap_value < required_value:
+                return False
+        return True
+
+    @classmethod
+    def _build_scrap_match_payload(cls, detail: dict, scraps: list[ScrapInventory]) -> dict:
+        material_category = MaterialService.normalize_material_category(detail.get("material_category"))
+        matched_candidates: list[dict] = []
+        for scrap in scraps:
+            if cls._to_decimal(getattr(scrap, "available_quantity", None)) <= 0:
+                continue
+            if MaterialService.normalize_material_category(getattr(scrap, "material_category", None)) != material_category:
+                continue
+            if not cls._identity_fields_match(detail, scrap):
+                continue
+            if material_category == MaterialService.MATERIAL_CATEGORY_STEEL and not cls._steel_size_covers(detail, scrap):
+                continue
+
+            available_quantity = cls._to_decimal(getattr(scrap, "available_quantity", None))
+            requested_quantity = cls._to_decimal(detail.get("quantity"))
+            suggested_quantity = min(available_quantity, requested_quantity) if requested_quantity > 0 else available_quantity
+            matched_candidates.append(
+                {
+                    "id": getattr(scrap, "id", None),
+                    "scrapNo": getattr(scrap, "scrap_no", None),
+                    "scrapCategory": getattr(scrap, "scrap_category", None),
+                    "materialNo": getattr(scrap, "material_no", None),
+                    "materialName": getattr(scrap, "material_name", None),
+                    "materialMark": getattr(scrap, "material_mark", None),
+                    "specification": getattr(scrap, "specification", None),
+                    "availableQuantity": float(available_quantity),
+                    "suggestedQuantity": float(suggested_quantity),
+                    "size": cls._format_size(
+                        {
+                            "length": getattr(scrap, "length", None),
+                            "width": getattr(scrap, "width", None),
+                            "height": getattr(scrap, "height", None),
+                        }
+                    ),
+                    "matchNote": (
+                        f"钢料尺寸可覆盖：废料{cls._format_size({'length': getattr(scrap, 'length', None), 'width': getattr(scrap, 'width', None), 'height': getattr(scrap, 'height', None)})}"
+                        f" >= 需求{cls._format_size(detail)}"
+                        if material_category == MaterialService.MATERIAL_CATEGORY_STEEL
+                        else "五金字段匹配"
+                    ),
+                }
+            )
+
+        matched_candidates.sort(key=lambda item: item.get("availableQuantity") or 0, reverse=True)
+        if not matched_candidates:
+            return {
+                "scrap_match_available": False,
+                "scrap_match_summary": None,
+                "scrap_match_candidates": [],
+            }
+
+        total_available = sum(float(item.get("availableQuantity") or 0) for item in matched_candidates)
+        return {
+            "scrap_match_available": True,
+            "scrap_match_summary": f"有{len(matched_candidates)}条废料可匹配，可用数量{total_available:g}，请确认是否使用废料后再下单",
+            "scrap_match_candidates": matched_candidates[:3],
+        }
+
+    @classmethod
+    async def _load_available_scraps_for_detail_rows(
+        cls, db: AsyncSession, detail_rows: list[dict]
+    ) -> list[ScrapInventory]:
+        categories = {
+            MaterialService.normalize_material_category(row.get("material_category"))
+            for row in detail_rows
+            if cls._to_number(row.get("ordered_quantity")) <= 0
+        }
+        categories = {
+            category
+            for category in categories
+            if category in {MaterialService.MATERIAL_CATEGORY_STEEL, MaterialService.MATERIAL_CATEGORY_HARDWARE}
+        }
+        if not categories:
+            return []
+        rows = (
+            await db.execute(
+                select(ScrapInventory).where(
+                    ScrapInventory.is_deleted == 0,
+                    ScrapInventory.status == "available",
+                    ScrapInventory.available_quantity > 0,
+                    ScrapInventory.material_category.in_(categories),
+                )
+            )
+        ).scalars().all()
+        return list(rows)
 
     @classmethod
     def _extract_sheet_type(cls, source_type: str | None) -> str:
@@ -360,9 +507,19 @@ class DesignOrderService:
         *,
         seq: int,
         request_stage_code: str | None,
+        scraps: list[ScrapInventory] | None = None,
     ) -> dict:
         effective_stage_code = cls._effective_item_stage_code(request_stage_code, row)
         editability = cls._resolve_item_editability(effective_stage_code)
+        scrap_match_payload = (
+            cls._build_scrap_match_payload(row, scraps or [])
+            if cls._to_number(row.get("ordered_quantity")) <= 0
+            else {
+                "scrap_match_available": False,
+                "scrap_match_summary": None,
+                "scrap_match_candidates": [],
+            }
+        )
         return DesignOrderItemDetailModel(
             id=row.get("id"),
             seq=seq,
@@ -370,6 +527,10 @@ class DesignOrderService:
             material_name=row.get("material_name"),
             material_mark=row.get("material_mark"),
             specification=row.get("specification"),
+            material_category=row.get("material_category"),
+            length=cls._to_number(row.get("length")) if row.get("length") is not None else None,
+            width=cls._to_number(row.get("width")) if row.get("width") is not None else None,
+            height=cls._to_number(row.get("height")) if row.get("height") is not None else None,
             quantity=cls._to_number(row.get("quantity")),
             status_label=row.get("status_label")
             or cls._build_item_status_label(
@@ -383,6 +544,7 @@ class DesignOrderService:
             edit_blocked_reason=editability["editBlockedReason"],
             modify_reason=row.get("design_change_impact_note"),
             request_stage_code=effective_stage_code,
+            **scrap_match_payload,
         ).model_dump(by_alias=True)
 
     @classmethod
@@ -796,6 +958,10 @@ class DesignOrderService:
                     PurchaseRequestDetail.material_name,
                     PurchaseRequestDetail.material_mark,
                     PurchaseRequestDetail.specification,
+                    PurchaseRequestDetail.material_category,
+                    PurchaseRequestDetail.length,
+                    PurchaseRequestDetail.width,
+                    PurchaseRequestDetail.height,
                     PurchaseRequestDetail.design_change_impact_note,
                     PurchaseRequestDetail.quantity,
                     PurchaseRequestDetail.supplier_name,
@@ -869,9 +1035,15 @@ class DesignOrderService:
 
         detail_rows = await cls._query_design_order_detail_rows(db, request_id)
         progress_payload = cls._resolve_stage_progress_payload(header)
+        available_scraps = await cls._load_available_scraps_for_detail_rows(db, detail_rows)
 
         serialized_items = [
-            cls._serialize_item_detail(row, seq=index, request_stage_code=progress_payload.get("currentStageCode"))
+            cls._serialize_item_detail(
+                row,
+                seq=index,
+                request_stage_code=progress_payload.get("currentStageCode"),
+                scraps=available_scraps,
+            )
             for index, row in enumerate(detail_rows, start=1)
         ]
 

@@ -476,7 +476,12 @@ class ProcedureWorkReportService:
         db_status = cls._clean_text(raw_row.get('operationplan_status')).lower()
         business_status = cls._clean_text(decorated.get('operation_status')).lower() or 'pending'
 
-        is_outsourced = bool(raw_row.get('is_outsourced')) or latest_report_type in {'outsource', 'outsourced'}
+        latest_internal_report = latest_report_type in {'start', 'progress', 'complete', 'quality', 'pause'}
+        is_outsourced = (
+            False
+            if latest_internal_report
+            else bool(raw_row.get('is_outsourced')) or latest_report_type in {'outsource', 'outsourced'}
+        )
         status = 'outsourced' if is_outsourced else (business_status or db_status or 'pending')
 
         process_name = cls._clean_text(raw_row.get('process_name'))
@@ -702,8 +707,9 @@ class ProcedureWorkReportService:
                 ),
             )
 
+        quality_work_report_id: int | None = None
         if pending_quality_quantity > 0:
-            await WorkReportDao.add_work_report_dao(
+            quality_work_report = await WorkReportDao.add_work_report_dao(
                 db,
                 WorkReportModel(
                     order_id=work_order.id,
@@ -725,6 +731,7 @@ class ProcedureWorkReportService:
                     created_by=user_id,
                 ),
             )
+            quality_work_report_id = int(quality_work_report.id) if getattr(quality_work_report, 'id', None) else None
 
         await WorkOrderDao.edit_work_order_dao(
             db,
@@ -741,10 +748,70 @@ class ProcedureWorkReportService:
             },
         )
 
+        if pending_quality_quantity > 0:
+            await cls._create_finished_inventory_from_last_operation(
+                db,
+                work_order=work_order,
+                report=report,
+                quality_work_report_id=quality_work_report_id,
+                qualified_quantity=pending_quality_quantity,
+                user_id=user_id,
+            )
+
         from module_admin.service.work_report_service import WorkReportService
 
         await WorkReportService._refresh_part_and_mold_status(db, work_order.part_id, work_order.mold_id)
         await WorkReportService._refresh_parent_work_order_by_rework(db, work_order)
+
+    @classmethod
+    async def _create_finished_inventory_from_last_operation(
+        cls,
+        db: AsyncSession,
+        *,
+        work_order,
+        report: ProcedureWorkReportModel,
+        quality_work_report_id: int | None,
+        qualified_quantity: Decimal,
+        user_id: int | None,
+    ) -> None:
+        from module_admin.entity.vo.part_inventory_vo import PartInventoryModel
+        from module_admin.service.part_inventory_service import PartInventoryService
+
+        inventory = PartInventoryModel(
+            inventory_type='finished',
+            warehouse_id=None,
+            project_no=getattr(work_order, 'project_no', None),
+            mold_id=getattr(work_order, 'mold_id', None),
+            mold_no=getattr(work_order, 'mold_no', None),
+            mold_name=getattr(work_order, 'mold_name', None),
+            part_id=getattr(work_order, 'part_id', None),
+            part_no=getattr(work_order, 'part_no', None),
+            part_name=getattr(work_order, 'part_name', None),
+            quantity=float(qualified_quantity),
+            unit='件',
+            completed_operation_text='全部工序完成',
+            completed_operation_json={
+                'source': 'last_operation_complete',
+                'workOrderId': int(getattr(work_order, 'id', 0) or 0),
+                'workOrderNo': getattr(work_order, 'order_no', None),
+                'workReportId': quality_work_report_id,
+                'operationRef': report.order_ref,
+                'operationName': getattr(work_order, 'operation_name', None),
+                'qualifiedQuantity': float(qualified_quantity),
+            },
+            delivery_no=None,
+            source_type='production',
+            source_no=getattr(work_order, 'order_no', None),
+            status='qualified',
+            inventory_status='available',
+            quality_status='qualified',
+            source_system='production',
+            source_order_id=int(getattr(work_order, 'id', 0) or 0) or None,
+            source_order_no=getattr(work_order, 'order_no', None),
+            callback_ref=f"work_order:{getattr(work_order, 'id', '')}:last_operation_complete",
+            remark='最后一道工序完成，默认质检合格自动入成品库',
+        )
+        await PartInventoryService.add_part_inventory_services(db, inventory, created_by=user_id)
 
     @classmethod
     async def get_dashboard_orders_services(

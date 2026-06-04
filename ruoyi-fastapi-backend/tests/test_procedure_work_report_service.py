@@ -67,6 +67,25 @@ from module_admin.service.procedure_work_report_service import ProcedureWorkRepo
 
 
 class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_dashboard_row_internal_report_overrides_stale_outsource_flag(self):
+        row = ProcedureWorkReportService._build_dashboard_row(
+            {
+                'reference': 'op-20',
+                'operationplan_status': 'outsourced',
+                'operation_name': 'P1 finish',
+                'process_name': 'finish',
+                'work_order_no': 'WO202606040001',
+                'quantity': 1,
+                'quantity_completed': 0,
+                'is_outsourced': True,
+                'latest_report_type': 'start',
+            }
+        )
+
+        self.assertFalse(row['is_outsourced'])
+        self.assertEqual(row['status'], 'running')
+        self.assertEqual(row['operation_status'], 'running')
+
     async def test_last_operation_complete_syncs_work_order_finish_and_quality_pass(self):
         db = SimpleNamespace()
         report_time = datetime(2026, 6, 4, 10, 30, 0)
@@ -108,6 +127,9 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             plan_quantity=2,
             part_id=9001,
             mold_id=8001,
+            project_no='M250238',
+            mold_name='M250238-P7',
+            operation_name='finish',
         )
 
         with (
@@ -121,12 +143,16 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 'module_admin.service.procedure_work_report_service.WorkReportDao.add_work_report_dao',
-                AsyncMock(),
+                AsyncMock(side_effect=[SimpleNamespace(id=701), SimpleNamespace(id=702)]),
             ) as add_report,
             patch(
                 'module_admin.service.procedure_work_report_service.WorkOrderDao.edit_work_order_dao',
                 AsyncMock(),
             ) as edit_work_order,
+            patch(
+                'module_admin.service.part_inventory_service.PartInventoryService.add_part_inventory_services',
+                AsyncMock(),
+            ) as add_inventory,
             patch(
                 'module_admin.service.work_report_service.WorkReportService._refresh_part_and_mold_status',
                 AsyncMock(),
@@ -168,6 +194,17 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_data['unqualified_quantity'], 0)
         self.assertEqual(update_data['actual_hours'], 4)
         self.assertEqual(update_data['progress'], 100)
+        inventory = add_inventory.await_args.args[1]
+        self.assertEqual(inventory.inventory_type, 'finished')
+        self.assertIsNone(inventory.warehouse_id)
+        self.assertEqual(inventory.quantity, 2.0)
+        self.assertEqual(inventory.source_type, 'production')
+        self.assertEqual(inventory.source_no, 'WO202606040001')
+        self.assertEqual(inventory.source_order_no, 'WO202606040001')
+        self.assertEqual(inventory.quality_status, 'qualified')
+        self.assertEqual(inventory.inventory_status, 'available')
+        self.assertEqual(inventory.completed_operation_json['workReportId'], 702)
+        self.assertEqual(add_inventory.await_args.kwargs['created_by'], 7)
         refresh_part_mold.assert_awaited_once_with(db, 9001, 8001)
         refresh_parent.assert_awaited_once_with(db, work_order)
 

@@ -57,6 +57,16 @@ class ScrapInventoryQueryModel(BaseModel):
     page_size: int = Field(default=10, description='Page size')
 
 
+class ScrapInventoryTransferModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    source_batch_id: int = Field(description='Source material batch id')
+    transfer_quantity: Decimal = Field(description='Transfer quantity')
+    warehouse: str | None = Field(default=None, description='Target warehouse')
+    location: str | None = Field(default=None, description='Target location')
+    remark: str | None = Field(default=None, description='Transfer remark')
+
+
 class ScrapInventorySaveModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
@@ -89,3 +99,29 @@ class DeleteScrapInventoryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     ids: str = Field(description='IDs')
+
+
+class ScrapInventoryFlowModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
+
+    id: int | None = Field(default=None, description='Primary key')
+    scrap_inventory_id: int | None = Field(default=None, description='Scrap inventory id')
+    flow_type: str | None = Field(default=None, description='Flow type')
+    quantity: Decimal | None = Field(default=Decimal('0'), description='Flow quantity')
+    before_quantity: Decimal | None = Field(default=Decimal('0'), description='Before available quantity')
+    after_quantity: Decimal | None = Field(default=Decimal('0'), description='After available quantity')
+    business_type: str | None = Field(default=None, description='Business type')
+    business_id: int | None = Field(default=None, description='Business id')
+    remark: str | None = Field(default=None, description='Remark')
+    created_by: int | None = Field(default=None, description='Created by')
+    created_at: datetime | None = Field(default=None, description='Created at')
+
+
+class ScrapInventoryFlowQueryModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    scrap_inventory_id: int | None = Field(default=None, description='Scrap inventory id')
+    business_type: str | None = Field(default=None, description='Business type')
+    business_id: int | None = Field(default=None, description='Business id')
+    page_num: int = Field(default=1, description='Page number')
+    page_size: int = Field(default=10, description='Page size')

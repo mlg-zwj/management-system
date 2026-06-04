@@ -23,6 +23,22 @@ export function addScrapInventory(data) {
   })
 }
 
+export function transferScrapInventory(data) {
+  return request({
+    url: '/material/scrap/transfer',
+    method: 'post',
+    data: data
+  })
+}
+
+export function listScrapInventoryFlow(query) {
+  return request({
+    url: '/material/scrap/flow/list',
+    method: 'get',
+    params: query
+  })
+}
+
 export function updateScrapInventory(id, data) {
   return request({
     url: '/material/scrap/' + id,

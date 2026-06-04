@@ -772,6 +772,7 @@ class ProcedureWorkReportDao:
                     END,
                     is_outsourced = CASE
                         WHEN :mark_outsourced THEN TRUE
+                        WHEN :clear_outsourced THEN FALSE
                         ELSE COALESCE(is_outsourced, FALSE)
                     END,
                     quality_status = CASE
@@ -820,6 +821,7 @@ class ProcedureWorkReportDao:
                 'actual_end_value': None if actual_end in {None, 'now()'} else actual_end,
                 'clear_actual_end': report_type in {'pause', 'sendback', 'cancel'},
                 'mark_outsourced': report_type == 'outsource',
+                'clear_outsourced': report_type in {'start', 'progress', 'complete', 'quality'},
                 'update_quality_result': report_type == 'quality',
                 'quality_result': quality_result,
                 'quality_result_text': quality_result_text,
