@@ -132,6 +132,18 @@ async def preview_drawing_file(
     if not drawing or drawing.status != 'available':
         raise HTTPException(status_code=404, detail='图纸不存在或不可用')
 
+    abs_path = drawing_service._drawing_abs_path(drawing)
+    ext = os.path.splitext(abs_path)[1].lower()
+    if ext in {'.png', '.jpg', '.jpeg'}:
+        if not os.path.exists(abs_path):
+            raise HTTPException(status_code=404, detail='图纸文件不存在')
+        media_type = 'image/png' if ext == '.png' else 'image/jpeg'
+        return FileResponse(
+            path=abs_path,
+            filename=drawing.file_name,
+            media_type=media_type,
+        )
+
     dxf_path, err = drawing_service.resolve_preview_dxf_path(drawing)
     if err or not dxf_path:
         raise HTTPException(status_code=400, detail=err or '无法生成预览文件')

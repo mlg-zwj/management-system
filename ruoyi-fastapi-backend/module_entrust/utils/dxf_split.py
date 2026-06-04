@@ -58,6 +58,110 @@ except ImportError:
     EZDXF_AVAILABLE = False
 
 if EZDXF_AVAILABLE:
+    try:
+        import matplotlib
+
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        from ezdxf.addons.drawing import Frontend, RenderContext
+        from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
+        import ezdxf.fonts.fonts as ezfonts
+
+        DXF_RENDER_AVAILABLE = True
+    except Exception:
+        plt = None
+        Frontend = None
+        RenderContext = None
+        MatplotlibBackend = None
+        ezfonts = None
+        DXF_RENDER_AVAILABLE = False
+else:
+    plt = None
+    Frontend = None
+    RenderContext = None
+    MatplotlibBackend = None
+    ezfonts = None
+    DXF_RENDER_AVAILABLE = False
+
+
+def _configure_matplotlib_for_cjk_text():
+    if not DXF_RENDER_AVAILABLE:
+        return
+    from matplotlib import font_manager
+
+    windows_fonts_dir = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts')
+    for fname in ['msyh.ttc', 'simhei.ttf', 'simsun.ttc']:
+        fpath = os.path.join(windows_fonts_dir, fname)
+        if os.path.exists(fpath):
+            try:
+                font_manager.fontManager.addfont(fpath)
+            except Exception:
+                pass
+
+    plt.rcParams['font.family'] = 'Microsoft YaHei'
+    plt.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'SimSun', 'DejaVu Sans']
+    plt.rcParams['axes.unicode_minus'] = False
+
+
+def _apply_shx_fallback_for_render(doc):
+    if not DXF_RENDER_AVAILABLE:
+        return
+    try:
+        windows_fonts_dir = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts')
+        try:
+            ezfonts.font_manager.clear()
+            ezfonts.font_manager.build([windows_fonts_dir], support_dirs=False)
+            ezfonts.font_manager.add_synonyms(ezfonts.FONT_SYNONYMS, reverse=True)
+        except Exception:
+            pass
+
+        for style in doc.styles:
+            font_name = str(getattr(style.dxf, 'font', '') or '').strip()
+            bigfont_name = str(getattr(style.dxf, 'bigfont', '') or '').strip()
+            uses_shx = font_name.lower().endswith('.shx') or bigfont_name.lower().endswith('.shx')
+            if uses_shx:
+                style.dxf.font = 'msyh.ttc'
+                if hasattr(style.dxf, 'bigfont'):
+                    style.dxf.bigfont = ''
+    except Exception:
+        pass
+
+
+def _render_dxf_preview_png(doc, msp, png_path: str) -> bool:
+    if not DXF_RENDER_AVAILABLE:
+        return False
+    try:
+        _configure_matplotlib_for_cjk_text()
+        _apply_shx_fallback_for_render(doc)
+        fig = plt.figure(figsize=(8, 6))
+        ax = fig.add_axes([0, 0, 1, 1])
+        fig.patch.set_facecolor('#000000')
+        ax.set_facecolor('#000000')
+        ctx = RenderContext(doc)
+        backend = MatplotlibBackend(ax)
+        Frontend(ctx, backend).draw_layout(msp, finalize=True)
+        ax.set_aspect('equal')
+        ax.set_axis_off()
+        plt.savefig(
+            png_path,
+            bbox_inches='tight',
+            pad_inches=0,
+            dpi=200,
+            facecolor=fig.get_facecolor(),
+            edgecolor='none',
+        )
+        plt.close(fig)
+        return True
+    except Exception as e:
+        try:
+            if plt is not None:
+                plt.close('all')
+        except Exception:
+            pass
+        print(f'[WARN] DXF preview PNG render failed: {e}')
+        return False
+
+if EZDXF_AVAILABLE:
     # 子图编号与文件名提取工具类
     class ProfessionalDrawingNumberExtractor:
         """专业图纸编号提取器 + 子图文件名提取"""
@@ -433,9 +537,9 @@ if EZDXF_AVAILABLE:
             self.classify_map = None
             self.common_factory_model_number = None
 
-            # 拆分条件配置（已去除关键词过滤，所有图框均拆分）
-            self.required_keywords = []
-            self.excluded_keywords = []
+            # Attached-order splitting only exports frames explicitly marked for supplier drawing orders.
+            self.required_keywords = ['附图订购']
+            self.excluded_keywords = ['厂内标准件', '装配', '开料']
 
             # 块边界缓存：{block_name: local_bounds}
             self._block_local_bounds_cache = {}
@@ -1080,6 +1184,9 @@ if EZDXF_AVAILABLE:
                         filename = f"{sanitize_filename(fname_internal)}.dxf"
                     save_path = unique_path(os.path.join(output_dir, filename))
                     new_doc.saveas(save_path)
+                    png_path = os.path.splitext(save_path)[0] + '.png'
+                    if _render_dxf_preview_png(new_doc, target_msp, png_path):
+                        print(f"[OK] Preview PNG saved: {png_path}")
 
                     print(f"[OK] 子图 {region_id} 已导出：{save_path}")
                     print(f"    导出实体数量: {len(selected_entities)}")
@@ -2446,6 +2553,4 @@ def main():
         print("\n❌ DXF拆分失败")
 
 if __name__ == "__main__":
-    main()  
-
-    
+    main()

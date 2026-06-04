@@ -9,7 +9,7 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
+from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.part_inventory_vo import (
     DeletePartInventoryModel,
     OutsourceCompleteInboundModel,
@@ -150,7 +150,7 @@ async def delete_part_inventory(
 @part_inventory_collaboration_controller.post(
     '/semi-finished/outsource-start',
     summary='Transfer virtual inventory to semi-finished inventory for outsource start',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def outsource_start_transfer(
     request: Request,
@@ -169,7 +169,7 @@ async def outsource_start_transfer(
 @part_inventory_collaboration_controller.post(
     '/outsource/outbound-task',
     summary='Handle outsource outbound task by outbound source type',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def outsource_outbound_task(
     request: Request,
@@ -188,7 +188,7 @@ async def outsource_outbound_task(
 @part_inventory_collaboration_controller.post(
     '/outsource/complete-inbound',
     summary='Create outsource complete inbound inventory',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def outsource_complete_inbound(
     request: Request,
@@ -207,7 +207,7 @@ async def outsource_complete_inbound(
 @part_inventory_collaboration_controller.post(
     '/semi-finished/start-production',
     summary='Transfer semi-finished inventory to virtual production inventory',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def semi_finished_start_production(
     request: Request,
@@ -254,7 +254,7 @@ async def get_semi_finished_outbound_detail(
 @part_inventory_collaboration_controller.post(
     '/semi-finished/outbound',
     summary='Create semi-finished outbound order',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def create_semi_finished_outbound(
     request: Request,
@@ -273,7 +273,7 @@ async def create_semi_finished_outbound(
 @part_inventory_collaboration_controller.post(
     '/semi-finished/outbound/{outbound_id}/confirm',
     summary='Confirm semi-finished outbound order',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def confirm_semi_finished_outbound(
     request: Request,
@@ -292,7 +292,7 @@ async def confirm_semi_finished_outbound(
 @part_inventory_collaboration_controller.post(
     '/semi-finished/outbound/{outbound_id}/callback-retry',
     summary='Retry semi-finished outbound callback',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def retry_semi_finished_outbound_callback(
     request: Request,
@@ -311,7 +311,7 @@ async def retry_semi_finished_outbound_callback(
 @part_inventory_collaboration_controller.post(
     '/callback/flow/{flow_id}/retry',
     summary='Retry collaboration callback by inventory flow',
-    response_model=DynamicResponseModel[dict],
+    response_model=DataResponseModel[dict],
 )
 async def retry_flow_callback(
     request: Request,
