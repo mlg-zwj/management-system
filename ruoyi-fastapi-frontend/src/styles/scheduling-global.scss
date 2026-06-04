@@ -1,0 +1,162 @@
+@import 'nprogress/nprogress.css';
+
+:root {
+  --primary: #1677ff;
+  --primary-hover: #4096ff;
+  --bg-layout: #f5f7fa;
+  --bg-container: #ffffff;
+  --bg-container-soft: #fafbfc;
+  --text-primary: #141414;
+  --text-secondary: #595959;
+  --text-tertiary: #8c8c8c;
+  --border-color: #e5eaf0;
+  --border-color-strong: #d9e2ec;
+  --success: #52c41a;
+  --warning: #faad14;
+  --danger: #ff4d4f;
+  --header-height: 48px;
+  --sider-width: 220px;
+  --sider-collapsed-width: 64px;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, 'Noto Sans SC', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+#nprogress .bar {
+  background: var(--primary);
+  height: 2px;
+}
+
+#nprogress .spinner {
+  display: none;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c8d0da;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #aeb8c4;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ant-layout {
+  background: var(--bg-layout);
+}
+
+.ant-layout-sider {
+  box-shadow: none;
+}
+
+.ant-card {
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 6px rgba(0, 0, 0, 0.02);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+
+  &:hover {
+    border-color: var(--border-color-strong);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  }
+}
+
+.ant-card-head {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.ant-card-head-title {
+  color: var(--text-primary);
+}
+
+.ant-statistic-title {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.ant-statistic-content-value {
+  font-weight: 600;
+}
+
+.ant-table-wrapper .ant-table {
+  background: #fff;
+  color: var(--text-primary);
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  background: #fafbfc;
+  color: #262626;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  background: #fff;
+  border-bottom: 1px solid #eef1f5;
+  color: var(--text-primary);
+}
+
+.ant-table-wrapper .ant-table-tbody > tr:hover > td {
+  background: #f7fafd;
+}
+
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-select-selector,
+.ant-picker,
+.ant-input-number,
+.ant-modal-content,
+.ant-modal-header {
+  border-color: var(--border-color) !important;
+}
+
+.ant-btn-default:hover,
+.ant-input:hover,
+.ant-input-affix-wrapper:hover,
+.ant-select:hover .ant-select-selector,
+.ant-picker:hover,
+.ant-input-number:hover {
+  border-color: #b8d3ff !important;
+}
+
+.ant-pagination .ant-pagination-item,
+.ant-pagination .ant-pagination-prev,
+.ant-pagination .ant-pagination-next {
+  background: #fff;
+  border-color: var(--border-color);
+}
+
+.fade-slide-enter-active,
+.fade-slide-leave-active {
+  transition: all 0.18s ease;
+}
+
+.fade-slide-enter-from,
+.fade-slide-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}

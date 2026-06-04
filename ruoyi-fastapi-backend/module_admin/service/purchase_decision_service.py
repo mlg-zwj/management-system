@@ -326,6 +326,7 @@ class PurchaseDecisionService:
         steel_price_cache: dict[str, list] = {}
         hardware_price_cache: dict[str, list] = {}
         total_amount = 0.0
+        has_unpriced_detail = False
         biz_type = cls._get_group_value(group, 'biz_type', None)
         supplier_id = preview_supplier_id if preview_supplier_id is not None else cls._get_group_value(group, 'supplier_id', None)
 
@@ -412,6 +413,9 @@ class PurchaseDecisionService:
                 if matched_price is not None and getattr(matched_price, 'unit_price', None) is not None:
                     unit_price = float(getattr(matched_price, 'unit_price'))
 
+            if unit_price is None:
+                has_unpriced_detail = True
+
             total_price = PurchaseWorkbenchService._calculate_split_total_price(
                 {
                     'weight': weight,
@@ -463,7 +467,7 @@ class PurchaseDecisionService:
 
         return {
             'detail_rows': normalized_details,
-            'group_total_amount': round(total_amount, 2) if details else None,
+            'group_total_amount': round(total_amount, 2) if details and not has_unpriced_detail else None,
         }
 
     @classmethod

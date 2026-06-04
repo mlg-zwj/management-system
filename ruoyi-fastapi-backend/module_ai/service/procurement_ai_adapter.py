@@ -1,0 +1,429 @@
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from typing import Any
+
+import httpx
+
+from exceptions.exception import ServiceException
+from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import ProcurementAiConversationMessageModel
+
+
+class ProcurementAiAdapter:
+    """HTTP boundary for the external aiduihua procurement AI service."""
+
+    PROVIDER = 'aiduihua'
+
+    @classmethod
+    def _base_url(cls) -> str:
+        return os.getenv('PROCUREMENT_AI_BASE_URL', 'http://127.0.0.1:19080').strip().rstrip('/')
+
+    @classmethod
+    def _admin_token(cls) -> str:
+        return os.getenv('PROCUREMENT_AI_ADMIN_TOKEN', 'change-me').strip()
+
+    @classmethod
+    async def _request(
+        cls,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
+        admin: bool = False,
+    ) -> Any:
+        base_url = cls._base_url()
+        if not base_url:
+            raise ServiceException(message='采购 AI 服务地址未配置')
+        headers = {'x-admin-token': cls._admin_token()} if admin else None
+        url = f'{base_url}{path}'
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.request(method, url, params=params, json=json, headers=headers)
+        except httpx.RequestError as exc:
+            raise ServiceException(message=f'采购 AI 服务不可用：{exc}') from exc
+        if response.status_code >= 400:
+            raise ServiceException(message=f'采购 AI 服务调用失败：HTTP {response.status_code} {response.text[:200]}')
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ServiceException(message='采购 AI 服务返回内容不是 JSON') from exc
+
+    @classmethod
+    def _unwrap_list(cls, payload: Any, *keys: str) -> list[dict[str, Any]]:
+        if isinstance(payload, list):
+            return [item for item in payload if isinstance(item, dict)]
+        if isinstance(payload, dict):
+            for key in keys:
+                value = payload.get(key)
+                if isinstance(value, list):
+                    return [item for item in value if isinstance(item, dict)]
+        return []
+
+    @classmethod
+    async def list_orders(
+        cls,
+        *,
+        supplier_code: str | None = None,
+        external_inquiry_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        params = {
+            'supplierCode': supplier_code or None,
+            'externalInquiryId': external_inquiry_id or None,
+        }
+        payload = await cls._request('GET', '/api/external/procurement-orders', params=params)
+        return cls._unwrap_list(payload, 'data', 'orders', 'rows')
+
+    @classmethod
+    async def list_suppliers(cls) -> list[dict[str, Any]]:
+        payload = await cls._request('GET', '/api/procurement/suppliers')
+        return cls._unwrap_list(payload, 'data', 'suppliers', 'rows')
+
+    @classmethod
+    async def create_inquiry(
+        cls,
+        *,
+        supplier_code: str,
+        request_key: str,
+        external_inquiry_id: str,
+        category: str,
+        delivery_due_at: datetime | None,
+        items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        payload = {
+            'requestKey': request_key,
+            'externalInquiryId': external_inquiry_id,
+            'supplierCodes': [supplier_code],
+            'category': category or 'hardware',
+            'deliveryDueAt': delivery_due_at.isoformat() if delivery_due_at else None,
+            'callbackUrl': 'demo://management-system-procurement-callback',
+            'demoOptions': {
+                'autoAwardAfterQuote': False,
+                'procurementGroupKey': external_inquiry_id,
+            },
+            'items': items,
+            'attachments': [],
+        }
+        result = await cls._request('POST', '/api/procurement/inquiries', json=payload)
+        return cls._unwrap_list(result, 'orders', 'data', 'rows')
+
+    @classmethod
+    async def create_order(
+        cls,
+        *,
+        supplier_code: str,
+        supplier_name: str,
+        request_key: str,
+        external_inquiry_id: str,
+        category: str,
+        delivery_due_at: datetime | None,
+        items: list[dict[str, Any]],
+        demo_options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload = {
+            'requestKey': request_key,
+            'externalInquiryId': external_inquiry_id,
+            'supplierCode': supplier_code,
+            'supplierName': supplier_name,
+            'category': category or 'hardware',
+            'deliveryDueAt': delivery_due_at.isoformat() if delivery_due_at else datetime.now().isoformat(),
+            'callbackUrl': 'demo://management-system-procurement-callback',
+            'demoOptions': demo_options or {},
+            'items': [
+                {
+                    'lineNo': str(item.get('lineNo') or index + 1),
+                    'partName': item.get('partName') or '采购物料',
+                    'spec': item.get('spec') or '',
+                    'quantity': item.get('quantity') or 1,
+                    'unit': item.get('unit') or '件',
+                }
+                for index, item in enumerate(items)
+            ],
+            'attachments': [],
+        }
+        result = await cls._request('POST', '/api/external/procurement-orders', json=payload)
+        return result if isinstance(result, dict) else {}
+
+    @classmethod
+    async def submit_quote(
+        cls,
+        *,
+        order_id: str,
+        items: list[dict[str, Any]],
+        remark: str | None = None,
+    ) -> dict[str, Any]:
+        payload = {
+            'deliveryDays': 1,
+            'remark': remark or '管理系统已有价格，直接进入接单确认。',
+            'items': items,
+        }
+        result = await cls._request('POST', f'/api/procurement-orders/{order_id}/quote', json=payload)
+        return result if isinstance(result, dict) else {}
+
+    @classmethod
+    async def award_order(cls, order_id: str) -> dict[str, Any]:
+        result = await cls._request('POST', f'/api/procurement-orders/{order_id}/award', json={})
+        return result if isinstance(result, dict) else {}
+
+    @classmethod
+    async def sync_supplier(
+        cls,
+        *,
+        supplier_code: str,
+        supplier_name: str,
+        category: str,
+        contact_phone: str | None = None,
+    ) -> dict[str, Any]:
+        payload = {
+            'supplierCode': supplier_code,
+            'supplierName': supplier_name,
+            'category': category or 'hardware',
+            'contactPhone': contact_phone,
+            'isDemo': True,
+            'isActive': True,
+        }
+        try:
+            result = await cls._request(
+                'POST',
+                '/api/admin/procurement/suppliers/sync',
+                json=payload,
+                admin=True,
+            )
+        except ServiceException as exc:
+            if 'HTTP 404' in str(exc) or 'HTTP 405' in str(exc):
+                return {}
+            raise
+        return result if isinstance(result, dict) else {}
+
+    @classmethod
+    async def resolve_order_session(
+        cls,
+        *,
+        supplier_code: str,
+        supplier_name: str,
+        request_key: str,
+        external_inquiry_id: str,
+        category: str,
+        contact_phone: str | None,
+        delivery_due_at: datetime | None,
+        items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        await cls.sync_supplier(
+            supplier_code=supplier_code,
+            supplier_name=supplier_name,
+            category=category,
+            contact_phone=contact_phone,
+        )
+        existing = await cls.list_orders(supplier_code=supplier_code, external_inquiry_id=external_inquiry_id)
+        for order in existing:
+            if (order.get('supplier_code') or order.get('supplierCode')) == supplier_code:
+                return order
+        created = await cls.create_inquiry(
+            supplier_code=supplier_code,
+            request_key=request_key,
+            external_inquiry_id=external_inquiry_id,
+            category=category,
+            delivery_due_at=delivery_due_at,
+            items=items,
+        )
+        for order in created:
+            if (order.get('supplier_code') or order.get('supplierCode')) == supplier_code:
+                return order
+        raise ServiceException(message='采购 AI 服务未返回供应商会话')
+
+    @classmethod
+    async def resolve_direct_order_session(
+        cls,
+        *,
+        supplier_code: str,
+        supplier_name: str,
+        request_key: str,
+        external_inquiry_id: str,
+        category: str,
+        contact_phone: str | None,
+        delivery_due_at: datetime | None,
+        items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        await cls.sync_supplier(
+            supplier_code=supplier_code,
+            supplier_name=supplier_name,
+            category=category,
+            contact_phone=contact_phone,
+        )
+        existing = await cls.list_orders(supplier_code=supplier_code, external_inquiry_id=external_inquiry_id)
+        order = next(
+            (
+                row
+                for row in existing
+                if (row.get('supplier_code') or row.get('supplierCode')) == supplier_code
+            ),
+            None,
+        )
+        if order is None:
+            order = await cls.create_order(
+                supplier_code=supplier_code,
+                supplier_name=supplier_name,
+                request_key=request_key,
+                external_inquiry_id=external_inquiry_id,
+                category=category,
+                delivery_due_at=delivery_due_at,
+                items=items,
+                demo_options={
+                    'autoAwardAfterQuote': True,
+                    'procurementGroupKey': external_inquiry_id,
+                    'source': 'management-system-direct-order',
+                },
+            )
+
+        status = cls._value(order, 'status')
+        if status in {'awarded', 'order_accepted', 'order_rejected'}:
+            return order
+
+        order_id = cls._value(order, 'id')
+        if not order_id:
+            raise ServiceException(message='采购 AI 服务未返回外部订单ID，无法进入接单流程')
+        if not cls._value(order, 'latest_quote', 'latestQuote'):
+            quote_items = cls._build_quote_items(order, items)
+            if not quote_items:
+                raise ServiceException(message='已有价格流程缺少报价明细，无法进入接单流程')
+            order = await cls.submit_quote(order_id=str(order_id), items=quote_items)
+            status = cls._value(order, 'status')
+            if status in {'awarded', 'order_accepted', 'order_rejected'}:
+                return order
+
+        if status != 'awarded':
+            order = await cls.award_order(str(order_id))
+        return order
+
+    @classmethod
+    def _build_quote_items(cls, external_order: dict[str, Any], priced_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        external_items = cls._value(external_order, 'items') or []
+        if not isinstance(external_items, list):
+            return []
+        price_by_line = {
+            str(item.get('lineNo') or item.get('line_no') or index + 1): item.get('unitPrice')
+            for index, item in enumerate(priced_items)
+        }
+        quote_items: list[dict[str, Any]] = []
+        for external_item in external_items:
+            if not isinstance(external_item, dict):
+                continue
+            item_id = cls._value(external_item, 'id')
+            line_no = str(cls._value(external_item, 'lineNo', 'line_no') or '')
+            unit_price = price_by_line.get(line_no)
+            if not item_id or unit_price is None:
+                continue
+            quote_items.append(
+                {
+                    'itemId': str(item_id),
+                    'canMake': 'yes',
+                    'unitPrice': unit_price,
+                    'remark': '管理系统已有价格',
+                }
+            )
+        return quote_items
+
+    @classmethod
+    async def list_messages(cls, external_session_id: str) -> list[ProcurementAiConversationMessageModel]:
+        payload = await cls._request(
+            'GET',
+            f'/api/admin/supplier-sessions/{external_session_id}/events/snapshot',
+            admin=True,
+        )
+        events = cls._unwrap_list(payload, 'data', 'events', 'rows')
+        messages: list[ProcurementAiConversationMessageModel] = []
+        for index, event in enumerate(events):
+            message = cls._event_to_message(event, index)
+            if message:
+                messages.append(message)
+        return messages
+
+    @classmethod
+    async def send_message(
+        cls,
+        *,
+        external_session_id: str,
+        sender: dict[str, Any],
+        content: str,
+        attachments: list[dict],
+    ) -> ProcurementAiConversationMessageModel:
+        del attachments
+        payload = await cls._request(
+            'POST',
+            f'/api/admin/supplier-sessions/{external_session_id}/messages',
+            json={'content': content},
+            admin=True,
+        )
+        data = payload if isinstance(payload, dict) else {}
+        return ProcurementAiConversationMessageModel(
+            id=str(data.get('message_id') or data.get('id') or f'{external_session_id}-{int(datetime.now().timestamp() * 1000)}'),
+            role=sender.get('role') or 'supplier',
+            sender_name=sender.get('userName') or sender.get('user_name'),
+            content=data.get('message') or content,
+            attachments=[],
+            created_at=datetime.now(),
+        )
+
+    @classmethod
+    def _event_to_message(cls, event: dict[str, Any], index: int) -> ProcurementAiConversationMessageModel | None:
+        event_type = str(event.get('type') or event.get('event') or '')
+        if isinstance(event.get('data'), dict):
+            data = event.get('data') or {}
+        elif isinstance(event.get('payload'), dict):
+            data = event.get('payload') or {}
+        else:
+            data = {}
+        content = (
+            event.get('content')
+            or event.get('message')
+            or data.get('content')
+            or data.get('message')
+            or data.get('text')
+        )
+        if not content or 'delta' in event_type:
+            return None
+        role = event.get('role') or data.get('role')
+        if not role:
+            if 'assistant' in event_type:
+                role = 'assistant'
+            elif 'user' in event_type:
+                role = 'supplier'
+            else:
+                role = 'system'
+        created_at = cls._parse_datetime(
+            event.get('created_at')
+            or event.get('createdAt')
+            or event.get('timestamp')
+            or data.get('created_at')
+            or data.get('createdAt')
+        )
+        return ProcurementAiConversationMessageModel(
+            id=str(event.get('id') or event.get('event_id') or event.get('seq') or f'event-{index}'),
+            role=str(role),
+            sender_name=event.get('sender_name') or event.get('senderName') or data.get('sender_name') or data.get('senderName'),
+            content=str(content),
+            attachments=data.get('attachments') if isinstance(data.get('attachments'), list) else [],
+            created_at=created_at,
+        )
+
+    @classmethod
+    def _value(cls, payload: dict[str, Any], *keys: str) -> Any:
+        for key in keys:
+            if key in payload:
+                return payload.get(key)
+        return None
+
+    @classmethod
+    def _parse_datetime(cls, value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value
+        if value is None:
+            return None
+        text = str(value).replace('Z', '+00:00')
+        try:
+            return datetime.fromisoformat(text)
+        except ValueError:
+            return None

@@ -55,11 +55,6 @@ export const constantRoutes = [
     meta: { title: '工单扫码详情', noCache: true }
   },
   {
-    path: "/:pathMatch(.*)*",
-    component: () => import('@/views/error/404'),
-    hidden: true
-  },
-  {
     path: '/401',
     component: () => import('@/views/error/401'),
     hidden: true
@@ -105,8 +100,240 @@ export const constantRoutes = [
         meta: { title: '设计上传', activeMenu: '/design/upload' }
       }
     ]
+  },
+  {
+    path: '/ai/assistant',
+    redirect: to => ({ path: '/scheduling/ai/assistant', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/ai/knowledge',
+    redirect: to => ({ path: '/scheduling/ai/knowledge', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/smart',
+    redirect: to => ({ path: '/scheduling/planning/smart', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/order',
+    redirect: to => ({ path: '/scheduling/planning/order', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/gantt',
+    redirect: to => ({ path: '/scheduling/planning/gantt', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/machine-schedule',
+    redirect: to => ({ path: '/scheduling/planning/machine-schedule', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/route-adjustment',
+    redirect: to => ({ path: '/scheduling/planning/route-adjustment', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/exception',
+    redirect: to => ({ path: '/scheduling/planning/exception', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/business/urgent-order',
+    redirect: to => ({ path: '/scheduling/planning/urgent-order', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/device-runtime-status',
+    redirect: to => ({ path: '/scheduling/production/device-runtime-status', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/device-work-report',
+    redirect: to => ({ path: '/scheduling/production/device-work-report', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/worker-coverage-config',
+    redirect: to => ({ path: '/scheduling/resource/worker-coverage-config', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/project/trace',
+    redirect: to => ({ path: '/scheduling/planning/project-trace', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/execution/monitor',
+    redirect: to => ({ path: '/scheduling/cockpit/monitor', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/assets/equipment',
+    redirect: to => ({ path: '/scheduling/resource/equipment', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/assets/tooling',
+    redirect: to => ({ path: '/scheduling/resource/tooling', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/dashboard',
+    redirect: to => ({ path: '/scheduling/cockpit/dashboard', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/center/:pathMatch(.*)*',
+    redirect: to => ({ path: `/scheduling/planning/${to.params.pathMatch || ''}`.replace(/\/+$/, ''), query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/project/trace',
+    redirect: to => ({ path: '/scheduling/planning/project-trace', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/execution/monitor',
+    redirect: to => ({ path: '/scheduling/cockpit/monitor', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/assets/:pathMatch(.*)*',
+    redirect: to => ({ path: `/scheduling/resource/${to.params.pathMatch || ''}`.replace(/\/+$/, ''), query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling/production/worker-coverage-config',
+    redirect: to => ({ path: '/scheduling/resource/worker-coverage-config', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/scheduling',
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: 'cockpit/dashboard',
+        component: () => import('@/views/scheduling/dashboard/Dashboard.vue'),
+        name: 'SchedulingDashboardFallback',
+        meta: { title: '工作台', activeMenu: '/scheduling/cockpit/dashboard' }
+      },
+      {
+        path: 'cockpit/monitor',
+        component: () => import('@/views/scheduling/execution/ProductionMonitor.vue'),
+        name: 'SchedulingProductionMonitorFallback',
+        meta: { title: '运营看板', activeMenu: '/scheduling/cockpit/monitor' }
+      },
+      {
+        path: 'ai/assistant',
+        component: () => import('@/views/scheduling/ai/AIAssistant.vue'),
+        name: 'SchedulingAiAssistantFallback',
+        meta: { title: 'AI 助手', activeMenu: '/scheduling/ai/assistant' }
+      },
+      {
+        path: 'ai/knowledge',
+        component: () => import('@/views/scheduling/ai/KnowledgeBase.vue'),
+        name: 'SchedulingKnowledgeBaseFallback',
+        meta: { title: '知识库', activeMenu: '/scheduling/ai/knowledge' }
+      },
+      {
+        path: 'planning/smart',
+        component: () => import('@/views/scheduling/center/SmartScheduling.vue'),
+        name: 'SchedulingSmartFallback',
+        meta: { title: '预排产', activeMenu: '/scheduling/planning/smart' }
+      },
+      {
+        path: 'planning/order',
+        component: () => import('@/views/scheduling/center/OrderScheduling.vue'),
+        name: 'SchedulingOrderFallback',
+        meta: { title: '订单排程', activeMenu: '/scheduling/planning/order' }
+      },
+      {
+        path: 'planning/gantt',
+        component: () => import('@/views/scheduling/center/GanttChart.vue'),
+        name: 'SchedulingGanttFallback',
+        meta: { title: '甘特计划', activeMenu: '/scheduling/planning/gantt' }
+      },
+      {
+        path: 'planning/machine-schedule',
+        component: () => import('@/views/scheduling/center/MachineSchedule.vue'),
+        name: 'SchedulingMachineScheduleFallback',
+        meta: { title: '机台排程', activeMenu: '/scheduling/planning/machine-schedule' }
+      },
+      {
+        path: 'planning/project-trace',
+        component: () => import('@/views/scheduling/project/ProjectTrace.vue'),
+        name: 'SchedulingProjectTraceFallback',
+        meta: { title: '项目进度', activeMenu: '/scheduling/planning/project-trace' }
+      },
+      {
+        path: 'planning/route-adjustment',
+        component: () => import('@/views/scheduling/center/RouteAdjustment.vue'),
+        name: 'SchedulingRouteAdjustmentFallback',
+        meta: { title: '工艺调整', activeMenu: '/scheduling/planning/route-adjustment' }
+      },
+      {
+        path: 'planning/exception',
+        component: () => import('@/views/scheduling/center/ExceptionMgmt.vue'),
+        name: 'SchedulingExceptionFallback',
+        meta: { title: '异常管理', activeMenu: '/scheduling/planning/exception' }
+      },
+      {
+        path: 'planning/exception-center',
+        component: () => import('@/views/production/exceptionCenter/index.vue'),
+        name: 'ProductionExceptionCenter',
+        meta: { title: '异常中心', activeMenu: '/scheduling/planning/exception-center' }
+      },
+      {
+        path: 'planning/urgent-order',
+        component: () => import('@/views/scheduling/center/UrgentOrder.vue'),
+        name: 'SchedulingUrgentOrderFallback',
+        meta: { title: '紧急插单', activeMenu: '/scheduling/planning/urgent-order' }
+      },
+      {
+        path: 'production/device-runtime-status',
+        component: () => import('@/views/scheduling/center/DeviceRuntimeStatus.vue'),
+        name: 'SchedulingDeviceRuntimeStatusFallback',
+        meta: { title: '设备状态', activeMenu: '/scheduling/production/device-runtime-status' }
+      },
+      {
+        path: 'production/device-work-report',
+        component: () => import('@/views/scheduling/center/DeviceWorkReport.vue'),
+        name: 'SchedulingDeviceWorkReportFallback',
+        meta: { title: '设备报工', activeMenu: '/scheduling/production/device-work-report' }
+      },
+      {
+        path: 'resource/worker-coverage-config',
+        component: () => import('@/views/scheduling/center/WorkerCoverageConfig.vue'),
+        name: 'SchedulingWorkerCoverageConfigFallback',
+        meta: { title: '排班配置', activeMenu: '/scheduling/resource/worker-coverage-config' }
+      },
+      {
+        path: 'resource/equipment',
+        component: () => import('@/views/scheduling/assets/EquipmentMgmt.vue'),
+        name: 'SchedulingEquipmentFallback',
+        meta: { title: '设备管理', activeMenu: '/scheduling/resource/equipment' }
+      },
+      {
+        path: 'resource/tooling',
+        component: () => import('@/views/scheduling/assets/ToolingCenter.vue'),
+        name: 'SchedulingToolingFallback',
+        meta: { title: '刀具中心', activeMenu: '/scheduling/resource/tooling' }
+      }
+    ]
   }
 ]
+
+export const notFoundRoute = {
+  path: "/:pathMatch(.*)*",
+  name: 'NotFound',
+  component: () => import('@/views/error/404'),
+  hidden: true
+}
 
 // 动态路由，基于用户权限动态去加载
 export const dynamicRoutes = [

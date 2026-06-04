@@ -1,0 +1,88 @@
+.monitor-screen-dark {
+  // 暗色作用域 token —— 仅在大屏容器内生效，不污染全局
+  --bg-screen: #04122a;
+  --bg-panel: rgba(13, 30, 64, 0.72);
+  --bg-panel-strong: rgba(20, 40, 78, 0.86);
+  --panel-border: rgba(64, 158, 255, 0.18);
+  --panel-border-strong: rgba(64, 158, 255, 0.36);
+  --text-primary: #e6f1ff;
+  --text-secondary: #9fb3d8;
+  --text-tertiary: #6c84a8;
+  --accent: #00d4ff;
+  --accent-soft: rgba(0, 212, 255, 0.12);
+  --success: #2ad97f;
+  --warning: #ffb547;
+  --danger: #ff5470;
+  --grid-line: rgba(159, 179, 216, 0.12);
+
+  color: var(--text-primary);
+  background: var(--bg-screen);
+
+  // 覆写 Ant Design Vue 组件在大屏内的暗色表现
+  .ant-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--panel-border);
+    box-shadow: 0 0 24px rgba(0, 212, 255, 0.04);
+  }
+
+  .ant-statistic-title {
+    color: var(--text-secondary);
+  }
+
+  .ant-statistic-content,
+  .ant-statistic-content-value {
+    color: var(--text-primary);
+  }
+
+  .ant-table-wrapper .ant-table {
+    background: transparent;
+    color: var(--text-primary);
+  }
+
+  .ant-table-wrapper .ant-table-thead > tr > th {
+    background: rgba(20, 40, 78, 0.5);
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--panel-border);
+  }
+
+  .ant-table-wrapper .ant-table-tbody > tr > td {
+    background: transparent;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--panel-border);
+  }
+
+  .ant-table-wrapper .ant-table-tbody > tr:hover > td {
+    background: var(--accent-soft);
+  }
+
+  .ant-empty-description {
+    color: var(--text-tertiary);
+  }
+
+  .ant-alert-error {
+    background: rgba(255, 84, 112, 0.12);
+    border: 1px solid rgba(255, 84, 112, 0.4);
+    color: var(--text-primary);
+  }
+
+  .ant-alert-error .ant-alert-message {
+    color: #ffb1bd;
+  }
+
+  .ant-tag {
+    background: rgba(64, 158, 255, 0.12);
+    border-color: rgba(64, 158, 255, 0.3);
+    color: var(--accent);
+  }
+
+  .ant-btn-default {
+    background: rgba(64, 158, 255, 0.08);
+    border-color: var(--panel-border-strong);
+    color: var(--text-primary);
+  }
+
+  .ant-btn-default:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+}
