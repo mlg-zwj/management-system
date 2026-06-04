@@ -12,9 +12,12 @@ from common.router import APIRouterPro
 from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.scrap_inventory_vo import (
     DeleteScrapInventoryModel,
+    ScrapInventoryFlowModel,
+    ScrapInventoryFlowQueryModel,
     ScrapInventoryModel,
     ScrapInventoryQueryModel,
     ScrapInventorySaveModel,
+    ScrapInventoryTransferModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.scrap_inventory_service import ScrapInventoryService
@@ -42,6 +45,22 @@ async def get_scrap_inventory_list(
 ) -> Response:
     result = await ScrapInventoryService.get_list_services(query_db, query_object, is_page=True)
     logger.info('获取废料库存列表成功')
+    return ResponseUtil.success(model_content=result)
+
+
+@scrap_inventory_controller.get(
+    '/flow/list',
+    summary='鑾峰彇搴熸枡搴撳瓨娴佹按',
+    response_model=PageResponseModel[ScrapInventoryFlowModel],
+    dependencies=[UserInterfaceAuthDependency('material:scrap:query')],
+)
+async def get_scrap_inventory_flow_list(
+    request: Request,
+    query_object: Annotated[ScrapInventoryFlowQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await ScrapInventoryService.get_flow_list_services(query_db, query_object, is_page=True)
+    logger.info('鑾峰彇搴熸枡搴撳瓨娴佹按鎴愬姛')
     return ResponseUtil.success(model_content=result)
 
 
@@ -78,6 +97,25 @@ async def add_scrap_inventory(
     await ScrapInventoryService.add_services(query_db, model, user_id)
     logger.info('新增废料库存成功')
     return ResponseUtil.success(msg='新增成功')
+
+
+@scrap_inventory_controller.post(
+    '/transfer',
+    summary='浠庣墿鏂欐壒娆¤浆鍏ュ簾鏂欏簱瀛?',
+    response_model=DynamicResponseModel[ScrapInventoryModel],
+    dependencies=[UserInterfaceAuthDependency('material:scrap:transfer')],
+)
+@Log(title='搴熸枡搴撳瓨', business_type=BusinessType.INSERT)
+async def transfer_scrap_inventory(
+    request: Request,
+    model: ScrapInventoryTransferModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    user_id = current_user.user.user_id if current_user and current_user.user else None
+    result = await ScrapInventoryService.transfer_from_batch_services(query_db, model, user_id)
+    logger.info('浠庣墿鏂欐壒娆¤浆鍏ュ簾鏂欏簱瀛樻垚鍔?')
+    return ResponseUtil.success(data=result)
 
 
 @scrap_inventory_controller.put(

@@ -8,13 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from exceptions.exception import ServiceException
+from module_admin.dao.material_batch_dao import MaterialBatchDao
 from module_admin.dao.scrap_inventory_dao import ScrapInventoryDao
+from module_admin.dao.scrap_inventory_flow_dao import ScrapInventoryFlowDao
 from module_admin.entity.do.scrap_inventory_do import ScrapInventory
+from module_admin.entity.do.scrap_inventory_flow_do import ScrapInventoryFlow
 from module_admin.entity.vo.scrap_inventory_vo import (
     DeleteScrapInventoryModel,
+    ScrapInventoryFlowModel,
+    ScrapInventoryFlowQueryModel,
     ScrapInventoryModel,
     ScrapInventoryQueryModel,
     ScrapInventorySaveModel,
+    ScrapInventoryTransferModel,
 )
 from module_admin.service.material_service import MaterialService
 
@@ -28,6 +34,8 @@ class ScrapInventoryService:
     STATUS_USED = 'used'
     STATUS_DEPLETED = 'depleted'
     STATUS_DISABLED = 'disabled'
+    FLOW_TYPE_TRANSFER_IN = 'transfer_in'
+    BUSINESS_TYPE_MATERIAL_BATCH = 'material_batch'
 
     VALID_SCRAP_CATEGORIES = {SCRAP_CATEGORY_STEEL, SCRAP_CATEGORY_HARDWARE}
     VALID_STATUSES = {STATUS_AVAILABLE, STATUS_RESERVED, STATUS_USED, STATUS_DEPLETED, STATUS_DISABLED}
@@ -79,6 +87,25 @@ class ScrapInventoryService:
             raise ServiceException(message='数量格式不正确')
 
     @classmethod
+    def _resolve_assignment_status(
+        cls,
+        *,
+        current_status: str | None,
+        assigned_quantity: Decimal | None,
+        unassigned_quantity: Decimal | None,
+    ) -> str | None:
+        if assigned_quantity is None and unassigned_quantity is None:
+            return current_status
+
+        assigned = assigned_quantity or Decimal('0')
+        unassigned = unassigned_quantity or Decimal('0')
+        if assigned <= 0:
+            return 'pending_allocation'
+        if unassigned > 0:
+            return 'partially_allocated'
+        return 'fully_allocated'
+
+    @classmethod
     def _normalize_status(cls, status_value: str | None, available_quantity: Decimal) -> str:
         normalized = cls._clean_text(status_value).lower()
         if normalized and normalized not in cls.VALID_STATUSES:
@@ -118,6 +145,16 @@ class ScrapInventoryService:
     async def get_detail_services(cls, db: AsyncSession, scrap_id: int) -> ScrapInventoryModel | None:
         entity = await ScrapInventoryDao.get_by_id(db, scrap_id)
         return cls._enrich_model(entity) if entity else None
+
+    @classmethod
+    async def get_flow_list_services(
+        cls, db: AsyncSession, query: ScrapInventoryFlowQueryModel, is_page: bool = False
+    ) -> PageModel | list[ScrapInventoryFlowModel]:
+        result = await ScrapInventoryFlowDao.get_list(db, query, is_page)
+        if isinstance(result, PageModel):
+            result.rows = [ScrapInventoryFlowModel.model_validate(row) for row in result.rows]
+            return result
+        return [ScrapInventoryFlowModel.model_validate(row) for row in result]
 
     @classmethod
     async def add_services(cls, db: AsyncSession, model: ScrapInventorySaveModel, user_id: int | None) -> ScrapInventory:
@@ -171,6 +208,146 @@ class ScrapInventoryService:
         result = await ScrapInventoryDao.add(db, entity)
         await db.commit()
         return result
+
+    @classmethod
+    async def transfer_from_batch_services(
+        cls, db: AsyncSession, model: ScrapInventoryTransferModel, user_id: int | None
+    ) -> ScrapInventoryModel:
+        from module_admin.service.bom_service import BomService
+        from module_admin.service.material_batch_service import MaterialBatchService
+        from module_admin.service.material_inbound_service import MaterialInboundService
+
+        batch = await MaterialBatchDao.get_material_batch_by_id_for_update(db, model.source_batch_id)
+        if not batch:
+            raise ServiceException(message='来源物料批次不存在')
+
+        batch_status = cls._clean_text(getattr(batch, 'status', None)).lower()
+        if batch_status not in {'', cls.STATUS_AVAILABLE}:
+            raise ServiceException(message='仅可用状态的物料批次允许转废料')
+
+        transfer_quantity = cls._to_decimal(model.transfer_quantity)
+        if transfer_quantity <= 0:
+            raise ServiceException(message='转废料数量必须大于0')
+
+        available_batch = (
+            await MaterialBatchService._apply_active_reservations(
+                db,
+                [MaterialBatchService._enrich_batch_model(batch)],
+            )
+        )[0]
+        available_quantity = cls._to_decimal(available_batch.remaining_quantity)
+        if transfer_quantity > available_quantity:
+            raise ServiceException(message=f'转废料数量不能超过当前可用数量{available_quantity:g}')
+
+        raw_unassigned_quantity = (
+            cls._to_decimal(getattr(batch, 'unassigned_quantity', None))
+            if getattr(batch, 'unassigned_quantity', None) is not None
+            else None
+        )
+        if raw_unassigned_quantity is not None and transfer_quantity > raw_unassigned_quantity:
+            raise ServiceException(message=f'转废料数量不能超过当前未分配数量{raw_unassigned_quantity:g}')
+
+        material_category = cls.normalize_material_category(getattr(batch, 'material_category', None), None)
+        scrap_category = cls.normalize_scrap_category(None, material_category)
+        material_name = cls._clean_text(getattr(batch, 'material_name', None))
+        if not material_name:
+            raise ServiceException(message='来源批次缺少物料名称，不能转废料')
+
+        before_batch_quantity = cls._to_decimal(getattr(batch, 'quantity', None))
+        before_remaining_quantity = cls._to_decimal(getattr(batch, 'remaining_quantity', None))
+        next_batch_quantity = max(Decimal('0'), before_batch_quantity - transfer_quantity)
+        next_remaining_quantity = max(Decimal('0'), before_remaining_quantity - transfer_quantity)
+        next_unassigned_quantity = (
+            max(Decimal('0'), raw_unassigned_quantity - transfer_quantity)
+            if raw_unassigned_quantity is not None
+            else None
+        )
+        assigned_quantity = (
+            cls._to_decimal(getattr(batch, 'assigned_quantity', None))
+            if getattr(batch, 'assigned_quantity', None) is not None
+            else None
+        )
+
+        target_warehouse = cls._clean_text(model.warehouse) or cls._clean_text(getattr(batch, 'warehouse', None)) or None
+        target_location = cls._clean_text(model.location) or cls._clean_text(getattr(batch, 'location', None)) or None
+
+        scrap_entity = ScrapInventory(
+            scrap_no=await cls.generate_scrap_no(db, scrap_category),
+            scrap_category=scrap_category,
+            material_category=material_category,
+            material_id=getattr(batch, 'material_id', None),
+            material_no=cls._clean_text(getattr(batch, 'material_no', None)) or None,
+            material_name=material_name,
+            material_mark=cls._clean_text(getattr(batch, 'material_name', None)) or None,
+            specification=cls._clean_text(getattr(batch, 'specification', None)) or None,
+            length=getattr(batch, 'length', None),
+            width=getattr(batch, 'width', None),
+            height=getattr(batch, 'height', None),
+            weight=getattr(batch, 'weight', None),
+            unit=cls._clean_text(getattr(batch, 'unit', None)) or None,
+            quantity=transfer_quantity,
+            available_quantity=transfer_quantity,
+            reserved_quantity=Decimal('0'),
+            used_quantity=Decimal('0'),
+            source_batch_id=getattr(batch, 'id', None),
+            source_batch_no=cls._clean_text(getattr(batch, 'batch_no', None)) or None,
+            source_inbound_detail_id=getattr(batch, 'inbound_detail_id', None),
+            warehouse=target_warehouse,
+            location=target_location,
+            status=cls.STATUS_AVAILABLE,
+            remark=cls._clean_text(model.remark) or None,
+            created_by=user_id,
+            created_at=datetime.now(),
+        )
+        scrap_entity = await ScrapInventoryDao.add(db, scrap_entity)
+
+        await ScrapInventoryFlowDao.add(
+            db,
+            ScrapInventoryFlow(
+                scrap_inventory_id=scrap_entity.id,
+                flow_type=cls.FLOW_TYPE_TRANSFER_IN,
+                quantity=transfer_quantity,
+                before_quantity=Decimal('0'),
+                after_quantity=transfer_quantity,
+                business_type=cls.BUSINESS_TYPE_MATERIAL_BATCH,
+                business_id=getattr(batch, 'id', None),
+                remark=cls._clean_text(model.remark)
+                or f'由物料批次{getattr(batch, "batch_no", "")}转入废料库',
+                created_by=user_id,
+                created_at=datetime.now(),
+            ),
+        )
+
+        update_payload: dict[str, Any] = {
+            'quantity': next_batch_quantity,
+            'remaining_quantity': next_remaining_quantity,
+            'status': cls.STATUS_DEPLETED if next_remaining_quantity <= 0 else cls.STATUS_AVAILABLE,
+            'updated_at': datetime.now(),
+        }
+        if next_unassigned_quantity is not None:
+            update_payload['unassigned_quantity'] = next_unassigned_quantity
+            update_payload['assignment_status'] = cls._resolve_assignment_status(
+                current_status=getattr(batch, 'assignment_status', None),
+                assigned_quantity=assigned_quantity,
+                unassigned_quantity=next_unassigned_quantity,
+            )
+
+        await MaterialBatchDao.update_material_batch_values(db, int(batch.id), update_payload)
+
+        affected_material_ids = {
+            int(getattr(batch, 'material_id'))
+        } if getattr(batch, 'material_id', None) is not None else set()
+        if affected_material_ids:
+            await MaterialInboundService._refresh_material_stock(db, affected_material_ids)
+            await BomService.sync_bom_and_mold_material_complete_by_material_ids(
+                db,
+                affected_material_ids,
+                updated_by=user_id,
+            )
+
+        result_model = cls._enrich_model(scrap_entity)
+        await db.commit()
+        return result_model
 
     @classmethod
     async def edit_services(

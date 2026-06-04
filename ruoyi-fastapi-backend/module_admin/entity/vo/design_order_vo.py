@@ -53,6 +53,10 @@ class DesignOrderItemDetailModel(BaseModel):
     material_name: str | None = Field(default=None, description="Material name")
     material_mark: str | None = Field(default=None, description="Material mark")
     specification: str | None = Field(default=None, description="Specification")
+    material_category: str | None = Field(default=None, description="Material category")
+    length: float | None = Field(default=None, description="Length mm")
+    width: float | None = Field(default=None, description="Width mm")
+    height: float | None = Field(default=None, description="Height mm")
     quantity: float | None = Field(default=None, description="Quantity")
     status_label: str | None = Field(default=None, description="Unified item status label")
     supplier_name: str | None = Field(default=None, description="Supplier name")
@@ -60,6 +64,9 @@ class DesignOrderItemDetailModel(BaseModel):
     edit_blocked_reason: str | None = Field(default=None, description="Why direct edit is blocked")
     modify_reason: str | None = Field(default=None, description="Latest modify reason")
     request_stage_code: str | None = Field(default=None, description="Request stage code")
+    scrap_match_available: bool = Field(default=False, description="Whether scrap inventory can satisfy this item")
+    scrap_match_summary: str | None = Field(default=None, description="Scrap match summary")
+    scrap_match_candidates: list[dict] = Field(default_factory=list, description="Scrap match candidates")
 
 
 class DesignOrderItemUpdateModel(BaseModel):

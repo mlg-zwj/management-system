@@ -160,6 +160,35 @@
                   </template>
                 </el-table-column>
                 <el-table-column label="数量" width="80" align="center" prop="quantity" />
+                <el-table-column label="废料匹配" width="120" align="center">
+                  <template #default="{ row }">
+                    <el-popover
+                      v-if="row.scrapMatchAvailable"
+                      placement="left"
+                      width="360"
+                      trigger="hover"
+                    >
+                      <div class="scrap-match-popover">
+                        <div class="scrap-match-popover__summary">{{ row.scrapMatchSummary }}</div>
+                        <div
+                          v-for="candidate in row.scrapMatchCandidates"
+                          :key="candidate.id"
+                          class="scrap-match-popover__item"
+                        >
+                          <div class="scrap-match-popover__title">
+                            {{ candidate.scrapNo || "-" }} / 可用 {{ candidate.availableQuantity ?? 0 }}
+                          </div>
+                          <div>{{ formatScrapCandidate(candidate) }}</div>
+                          <div class="scrap-match-popover__note">{{ candidate.matchNote || "" }}</div>
+                        </div>
+                      </div>
+                      <template #reference>
+                        <el-tag type="warning" effect="light">有废料</el-tag>
+                      </template>
+                    </el-popover>
+                    <span v-else>-</span>
+                  </template>
+                </el-table-column>
                 <el-table-column label="状态" width="110" align="center">
                   <template #default="{ row }">
                     <span :class="['detail-item-status', itemStatusClassName(row.statusLabel)]">
@@ -297,6 +326,10 @@ function normalizeDetail(source = {}) {
       materialName: item.materialName ?? item.material_name ?? "",
       materialMark: item.materialMark ?? item.material_mark ?? "",
       specification: item.specification ?? "",
+      materialCategory: item.materialCategory ?? item.material_category ?? "",
+      length: item.length,
+      width: item.width,
+      height: item.height,
       quantity: item.quantity ?? 0,
       statusLabel: item.statusLabel ?? item.status_label ?? "",
       supplierName: item.supplierName ?? item.supplier_name ?? "",
@@ -304,6 +337,9 @@ function normalizeDetail(source = {}) {
       editBlockedReason: item.editBlockedReason ?? item.edit_blocked_reason ?? "",
       modifyReason: item.modifyReason ?? item.modify_reason ?? "",
       requestStageCode: item.requestStageCode ?? item.request_stage_code ?? "",
+      scrapMatchAvailable: Boolean(item.scrapMatchAvailable ?? item.scrap_match_available),
+      scrapMatchSummary: item.scrapMatchSummary ?? item.scrap_match_summary ?? "",
+      scrapMatchCandidates: item.scrapMatchCandidates ?? item.scrap_match_candidates ?? [],
     })),
   };
 }
@@ -354,6 +390,16 @@ function formatFullTime(value) {
   const hour = `${date.getHours()}`.padStart(2, "0");
   const minute = `${date.getMinutes()}`.padStart(2, "0");
   return `${year}/${month}/${day} ${hour}:${minute}`;
+}
+
+function formatScrapCandidate(candidate = {}) {
+  return [
+    candidate.materialNo,
+    candidate.materialName,
+    candidate.materialMark,
+    candidate.specification,
+    candidate.size && candidate.size !== "-" ? `尺寸 ${candidate.size}` : "",
+  ].filter(Boolean).join(" / ") || "-";
 }
 
 function resetEditDraft() {
@@ -723,6 +769,34 @@ onMounted(() => {
 .detail-actions__disabled {
   font-size: 12px;
   color: #909399;
+}
+
+.scrap-match-popover {
+  display: grid;
+  gap: 10px;
+  color: #374151;
+  font-size: 13px;
+}
+
+.scrap-match-popover__summary {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.scrap-match-popover__item {
+  padding-top: 8px;
+  border-top: 1px solid #ebeef5;
+}
+
+.scrap-match-popover__title {
+  margin-bottom: 4px;
+  color: #111827;
+  font-weight: 600;
+}
+
+.scrap-match-popover__note {
+  margin-top: 4px;
+  color: #6b7280;
 }
 
 .detail-footer {
