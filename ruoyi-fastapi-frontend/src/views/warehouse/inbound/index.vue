@@ -413,7 +413,7 @@ const processorDeliveryOptions = ref([]);
 const warehouseOptions = ref([]);
 const detailList = ref([]);
 const open = ref(false);
-const loading = ref(true);
+const loading = ref(false);
 const showSearch = ref(true);
 const ids = ref([]);
 const single = ref(true);
@@ -1813,6 +1813,21 @@ async function getWarehouseOptions() {
   ensureDefaultWarehouse();
 }
 
+async function loadInitialOptions() {
+  const results = await Promise.allSettled([
+    getPartnerOptions(),
+    getMaterialOptions(),
+    getPurchaseOrderOptions(),
+    getWarehouseOptions()
+  ]);
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      const optionNames = ["partner", "material", "purchase order", "warehouse"];
+      console.warn(`material inbound ${optionNames[index]} options failed to load:`, result.reason);
+    }
+  });
+}
+
 function getWarehouseKind(row = {}) {
   return row.warehouseKind ?? row.warehouse_kind;
 }
@@ -2370,9 +2385,14 @@ function cancel() {
 }
 
 onMounted(async () => {
-  await Promise.all([getPartnerOptions(), getMaterialOptions(), getPurchaseOrderOptions(), getWarehouseOptions()]);
-  await getList();
-  await handleRouteAutoOpen();
+  const listPromise = getList().catch(error => {
+    console.warn("material inbound list failed to load:", error);
+  });
+  await loadInitialOptions();
+  await listPromise;
+  await handleRouteAutoOpen().catch(error => {
+    console.warn("material inbound route auto open failed:", error);
+  });
   console.log("material inbound page mounted, starting websocket");
   connectMaterialInboundSocket();
 });

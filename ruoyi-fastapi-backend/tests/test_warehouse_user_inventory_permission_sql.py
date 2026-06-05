@@ -23,6 +23,17 @@ class WarehouseUserInventoryPermissionSqlTestCase(unittest.TestCase):
             'system:material:add',
             'system:material:edit',
             'system:material:remove',
+            'system:bom:list',
+            'system:mold:list',
+            'system:mold:query',
+            'system:part:list',
+            'system:part:query',
+            'master:supplier:list',
+            'purchase:order:list',
+            'purchase:supplierDelivery:list',
+            'purchase:supplierDelivery:query',
+            'system:outsourceBatch:list',
+            'system:outsourceBatch:query',
             'material:inbound:list',
             'material:inbound:query',
             'material:inbound:add',
@@ -54,6 +65,12 @@ class WarehouseUserInventoryPermissionSqlTestCase(unittest.TestCase):
         self.assertIn('warehouse:partInventory:list', content)
         self.assertIn('material:inbound:edit', content)
         self.assertIn('system:material:list', content)
+        self.assertIn('master:supplier:list', content)
+        self.assertIn('purchase:order:list', content)
+        self.assertIn('system:outsourceBatch:query', content)
+        self.assertIn('system:bom:list', content)
+        self.assertIn('system:mold:list', content)
+        self.assertIn('system:part:list', content)
 
 
 if __name__ == '__main__':
