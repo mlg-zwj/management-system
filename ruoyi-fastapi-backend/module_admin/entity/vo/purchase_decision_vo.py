@@ -161,6 +161,24 @@ class PurchaseDecisionHardwareQuoteSubmitResultModel(BaseModel):
     approval_ids: list[int] = Field(default_factory=list, description='Created approval IDs')
 
 
+class PurchaseDecisionSupplierInquirySendModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    supplier_id: int = Field(description='Target supplier ID')
+
+
+class PurchaseDecisionSupplierInquirySendResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str = Field(description='Split group no')
+    supplier_id: int = Field(description='Target supplier ID')
+    inquiry_id: int = Field(description='Created or reused inquiry ID')
+    invitation_id: int = Field(description='Created or reused invitation ID')
+    status: str = Field(description='Invitation status')
+    reused: bool = Field(default=False, description='Whether reused an existing invitation')
+
+
 class PurchaseDecisionConfirmResultModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 

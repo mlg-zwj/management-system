@@ -102,6 +102,21 @@ export const constantRoutes = [
     ]
   },
   {
+    path: '/abnormal/report',
+    redirect: '/abnormal/report/index',
+    component: Layout,
+    hidden: true,
+    permissions: ['production:exception:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/exception/index.vue'),
+        name: 'AbnormalReportFallback',
+        meta: { title: '异常上报', activeMenu: '/abnormal/report' }
+      }
+    ]
+  },
+  {
     path: '/ai/assistant',
     redirect: to => ({ path: '/scheduling/ai/assistant', query: to.query }),
     hidden: true

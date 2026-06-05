@@ -98,7 +98,7 @@
       <div class="section-head">
         <div>
           <h2>最新操作</h2>
-          <p>工单执行与审批消息动态</p>
+          <p>工单执行与消息动态</p>
         </div>
         <el-button text @click="navigate({ path: '/production/workOrder' })">
           更多
@@ -283,7 +283,7 @@ const currentDateText = computed(() => parseTime(now.value, '{y}年{m}月{d}日'
 const currentWeekText = computed(() => `星期${parseTime(now.value, '{a}') || '-'}`)
 
 const todayFocusText = computed(() => {
-  if (stats.value.unreadApprovalCount > 0) return `${stats.value.unreadApprovalCount} 条审批消息未读`
+  if (stats.value.unreadApprovalCount > 0) return `${stats.value.unreadApprovalCount} 条消息未读`
   if (stats.value.todoCount > 0) return `${stats.value.todoCount} 条待办待处理`
   return '当前没有紧急审批事项'
 })
@@ -396,7 +396,7 @@ const quickEntries = computed(() => {
     },
     {
       key: 'message',
-      label: '审批消息',
+      label: '消息中心',
       icon: Bell,
       tone: 'purple',
       permission: 'system:message:list',
@@ -465,7 +465,7 @@ const latestOperationRows = computed(() => {
   return messageRows.value.map(item => ({
     id: item.messageKey,
     type: 'message',
-    title: item.title || '审批消息',
+    title: item.title || '消息中心',
     action: item.messageTypeLabel || '消息',
     operatorName: '消息中心',
     objectName: item.contentPreview || item.content || '--',

@@ -1,7 +1,7 @@
 <template>
    <div class="app-container">
       <div v-if="fromWorkbench" class="mb8">
-         <el-button @click="router.push('/entrust/processor')">返回工作台</el-button>
+         <el-button @click="router.push(ENTRUST_PROCESSOR_PATH)">返回工作台</el-button>
       </div>
       <el-form :inline="true" :model="queryParams" class="mb8">
          <el-form-item label="状态">
@@ -226,7 +226,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { getMyInvitations, saveDraftQuote as apiSaveDraft, submitQuote, declineInvitation } from '@/api/entrust/inquiry'
 import * as XLSX from 'xlsx-js-style'
 import DxfPreview from '@/components/DxfPreview/index.vue'
-import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
+import { ENTRUST_CHAT_PATH, ENTRUST_PROCESSOR_PATH } from '@/utils/entrustRoutes'
 
 const router = useRouter()
 const route = useRoute()
@@ -273,7 +273,9 @@ async function loadList(silent) {
          list.value = newList
          tryOpenFromQuery()
       }
-   } catch (e) {}
+   } catch (e) {
+      list.value = []
+   }
    loading.value = false
 }
 
@@ -601,7 +603,9 @@ async function sendFromForm() {
       proxy.$modal.msgSuccess('报价已发送')
       quoteFormOpen.value = false
       await loadList()
-      router.push('/entrust/processor')
+      if (fromWorkbench.value) {
+         router.push(ENTRUST_PROCESSOR_PATH)
+      }
    } catch (e) {}
 }
 
@@ -643,7 +647,7 @@ async function doSendQuote(row) {
       quoteFormOpen.value = false
       await loadList()
       if (route.path.includes('processor-quotation')) {
-         router.push('/entrust/processor')
+         router.push(ENTRUST_PROCESSOR_PATH)
       }
    } catch (e) {}
 }

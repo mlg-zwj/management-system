@@ -10,6 +10,11 @@ logger = logging.getLogger(__name__)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.dao.procure_price_dao import ProcurePriceDao
+from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
+from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcurePriceApproval
+from module_admin.entity.vo.procure_price_vo import ProcureHardwarePriceModel, ProcurePriceApprovalModel
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_entrust.entity.do.entrust_do import (
     EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustQuotationHistory,
     EntrustOutsourceOrder, EntrustSupplier, EntrustProject, EntrustDrawing,
@@ -35,6 +40,163 @@ class InquiryService:
     """询价管理服务"""
 
     AWARD_BLOCKED_EFFECTIVE_ORDER = '已存在有效订单，暂不可重复下单'
+
+    @staticmethod
+    def _quote_decimal(value) -> Decimal | None:
+        try:
+            number = Decimal(str(value or 0)).quantize(Decimal('0.0001'))
+        except Exception:
+            return None
+        return number if number > 0 else None
+
+    @staticmethod
+    def _quote_line_map(lines: list[dict] | None) -> dict[str, dict]:
+        result: dict[str, dict] = {}
+        for line in lines or []:
+            part_no = str(line.get('part_no') or line.get('partNo') or '').strip()
+            if part_no and part_no not in result:
+                result[part_no] = line
+        return result
+
+    @classmethod
+    async def _sync_purchase_supplier_quote_approval(
+        cls,
+        db: AsyncSession,
+        *,
+        inquiry: EntrustOutsourceRequest | None,
+        invitation: EntrustInvitation,
+        quote: EntrustQuotation,
+        user_id: int,
+    ) -> list[int]:
+        scope_json = inquiry.scope_json if inquiry and isinstance(inquiry.scope_json, list) else []
+        purchase_items = [
+            item for item in scope_json
+            if item.get('purchase_group_id') is not None and item.get('request_detail_id') is not None
+        ]
+        if not purchase_items:
+            return []
+
+        supplier_id = int(invitation.supplier_id)
+        supplier = await ProcurePriceDao.get_supplier_by_id(db, supplier_id)
+        if not supplier:
+            return []
+
+        supplier_name = getattr(supplier, 'partner_name', None)
+        supplier_code = getattr(supplier, 'partner_code', None)
+        line_map = cls._quote_line_map(quote.lines_json if isinstance(quote.lines_json, list) else [])
+        now = datetime.now()
+        approval_ids: list[int] = []
+        touched_group_ids: set[int] = set()
+
+        for item in purchase_items:
+            part_no = str(item.get('part_no') or '').strip()
+            line = line_map.get(part_no) or {}
+            unit_price = cls._quote_decimal(line.get('unit_price') or line.get('unitPrice'))
+            if unit_price is None:
+                continue
+
+            group_id = int(item.get('purchase_group_id'))
+            request_detail_id = int(item.get('request_detail_id'))
+            source_ref = f'split_group:{group_id}:detail:{request_detail_id}'
+            material_name = str(item.get('part_name') or part_no or f'明细{request_detail_id}')
+
+            existing_price = (
+                await db.execute(
+                    select(ProcureHardwarePrice).where(
+                        ProcureHardwarePrice.source_ref == source_ref,
+                        ProcureHardwarePrice.source_type == 'supplier_inquiry_quote',
+                        ProcureHardwarePrice.supplier_id == supplier_id,
+                        ProcureHardwarePrice.approval_status == 'pending',
+                        ProcureHardwarePrice.is_deleted == 0,
+                    ).order_by(ProcureHardwarePrice.id.desc())
+                )
+            ).scalars().first()
+
+            if existing_price:
+                existing_price.material_no = part_no or existing_price.material_no
+                existing_price.material_name = material_name
+                existing_price.specification = item.get('spec') or existing_price.specification
+                existing_price.unit_price = unit_price
+                existing_price.remark = f'供应商询价报价：{inquiry.order_no if inquiry else ""}'
+                existing_price.updated_by = user_id
+                existing_price.updated_at = now
+                price_id = int(existing_price.id)
+                approval = (
+                    await db.execute(
+                        select(ProcurePriceApproval).where(
+                            ProcurePriceApproval.price_id == price_id,
+                            ProcurePriceApproval.price_type == 'hardware',
+                            ProcurePriceApproval.status == 'pending',
+                            ProcurePriceApproval.is_deleted == 0,
+                        ).order_by(ProcurePriceApproval.id.desc())
+                    )
+                ).scalars().first()
+                if approval:
+                    approval.material_no = part_no or approval.material_no
+                    approval.material_name = material_name
+                    approval.supplier_id = supplier_id
+                    approval.supplier_name = supplier_name
+                    approval.after_price = unit_price
+                    approval.apply_reason = f'供应商询价报价：{inquiry.order_no if inquiry else source_ref}'
+                    approval.updated_at = now
+                    approval_ids.append(int(approval.id))
+            else:
+                hardware_price = await ProcurePriceDao.add_hardware_price(
+                    db,
+                    ProcureHardwarePriceModel(
+                        material_no=part_no or None,
+                        material_name=material_name,
+                        specification=item.get('spec') or None,
+                        unit_price=unit_price,
+                        supplier_id=supplier_id,
+                        supplier_code=supplier_code,
+                        supplier_name=supplier_name,
+                        effective_status='active',
+                        approval_status='pending',
+                        source_type='supplier_inquiry_quote',
+                        source_ref=source_ref,
+                        remark=f'供应商询价报价：{inquiry.order_no if inquiry else ""}',
+                        created_by=user_id,
+                        created_at=now,
+                        updated_by=user_id,
+                        updated_at=now,
+                    ),
+                )
+                approval = await ProcurePriceDao.add_price_approval(
+                    db,
+                    ProcurePriceApprovalModel(
+                        price_type='hardware',
+                        price_id=int(hardware_price.id),
+                        action_type='create',
+                        material_no=hardware_price.material_no,
+                        material_name=hardware_price.material_name,
+                        supplier_id=supplier_id,
+                        supplier_name=supplier_name,
+                        before_price=None,
+                        after_price=unit_price,
+                        status='pending',
+                        apply_reason=f'供应商询价报价：{inquiry.order_no if inquiry else source_ref}',
+                        applied_by=user_id,
+                        applied_at=now,
+                    ),
+                )
+                approval_ids.append(int(approval.id))
+            touched_group_ids.add(group_id)
+
+        for group_id in touched_group_ids:
+            await PurchaseRequestSplitGroupDao.update_group(
+                db,
+                group_id,
+                {
+                    'group_status': PurchaseStatusRegistry.GROUP_STATUS_PENDING_PRICING_CONFIRM,
+                    'pricing_mode': 'supplier_inquiry_quote',
+                    'pricing_remark': f'供应商报价待审批: {",".join(str(item) for item in approval_ids)}',
+                    'updated_by': user_id,
+                    'updated_at': now,
+                },
+            )
+
+        return approval_ids
 
     @staticmethod
     async def _has_effective_order_for_supplier(
@@ -454,6 +616,13 @@ class InquiryService:
             inquiry.status = 'quoted'
 
         await db.flush()
+        await InquiryService._sync_purchase_supplier_quote_approval(
+            db,
+            inquiry=inquiry,
+            invitation=invitation,
+            quote=quote,
+            user_id=user_id,
+        )
 
         ws = None
         if inquiry:

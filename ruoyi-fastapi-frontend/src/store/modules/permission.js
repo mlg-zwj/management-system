@@ -61,6 +61,7 @@ const usePermissionStore = defineStore(
 // 遍历后台传来的路由字符串，转换为组件对象
 function filterAsyncRouter(asyncRouterMap, lastRouter = false, type = false) {
   return asyncRouterMap.filter(route => {
+    normalizeMessageRouteTitle(route)
     if (type && route.children) {
       route.children = filterChildren(route.children)
     }
@@ -84,6 +85,26 @@ function filterAsyncRouter(asyncRouterMap, lastRouter = false, type = false) {
     }
     return true
   })
+}
+
+function normalizeMessageRouteTitle(route) {
+  if (!route?.meta) {
+    return
+  }
+  const routeName = route.name || route.routeName
+  const routePath = route.path || ''
+  const component = typeof route.component === 'string' ? route.component : ''
+  if (routeName === 'Workflow' || routePath === 'workflow' || routePath === '/workflow') {
+    route.meta.title = '消息管理'
+  }
+  if (
+    routeName === 'ApprovalMessage'
+    || routePath === 'approvalMessage'
+    || routePath === '/workflow/approvalMessage'
+    || component === 'message/index'
+  ) {
+    route.meta.title = '消息中心'
+  }
 }
 
 function buildDashboardSidebarRoutes(constantRouteList, sidebarRouteList) {

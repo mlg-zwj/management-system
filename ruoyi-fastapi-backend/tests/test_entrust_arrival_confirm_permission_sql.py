@@ -33,6 +33,19 @@ class EntrustArrivalConfirmPermissionSqlTestCase(unittest.TestCase):
         self.assertIn("inbound_menu.perms = 'entrust:arrivalConfirm:inbound'", content)
         self.assertIn("material_inbound_menu.perms = 'material:inbound:add'", content)
 
+    def test_message_center_menu_is_granted_to_planners(self):
+        content = (SQL_DIR / '2026-06-05_grant_message_center_to_planners.sql').read_text(encoding='utf-8')
+        seed_content = (SQL_DIR / '2026-05-29_seed_real_org_users_entrust_permissions.sql').read_text(encoding='utf-8')
+
+        self.assertIn("perms = 'system:message:list'", content)
+        self.assertIn("'ApprovalMessage'", content)
+        self.assertIn("'message/index'", content)
+        self.assertIn("U&'\\6d88\\606f\\7ba1\\7406'", content)
+        self.assertIn("U&'\\6d88\\606f\\4e2d\\5fc3'", content)
+        self.assertIn("'entrust_production_user'", content)
+        self.assertIn("message_menu.perms = 'system:message:list'", seed_content)
+        self.assertIn("planner_role.role_key IN", seed_content)
+
 
 if __name__ == '__main__':
     unittest.main()
