@@ -966,6 +966,92 @@ class MaterialInboundService:
         ]
 
     @classmethod
+    async def _try_notify_processor_returned_semi_finished_available(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInboundModel,
+        trigger_detail: MaterialInboundDetailModel,
+        trigger_flow,
+    ) -> list[dict]:
+        if cls._normalize_outsource_scope(trigger_detail.outsource_scope) != 'operation':
+            return []
+        if cls._normalize_last_operation_flag(trigger_detail.is_last_operation) is not False:
+            return []
+        outsource_order_id = trigger_detail.outsource_order_id
+        if outsource_order_id is None:
+            return []
+        expected_quantity = await cls._processor_outsource_expected_quantity(db, outsource_order_id)
+        returned_details = await cls._processor_returned_operation_details(db, int(outsource_order_id))
+        returned_quantity = sum(cls._to_decimal(item.get('quantity')) for item in returned_details)
+        if returned_quantity <= 0:
+            return []
+        if expected_quantity is not None and returned_quantity < expected_quantity:
+            return []
+        if expected_quantity is not None and returned_quantity > expected_quantity:
+            raise ValueError('委外回厂半成品累计入库数量不能大于委外数量')
+
+        callback_refs = [
+            cls._processor_semi_finished_callback_ref(
+                int(item.get('inbound_id')) if item.get('inbound_id') is not None else None,
+                int(item.get('detail_id')) if item.get('detail_id') is not None else None,
+                item.get('batch_no'),
+            )
+            for item in returned_details
+        ]
+        callback_refs = [item for item in callback_refs if item]
+        if not callback_refs:
+            return []
+
+        inventory_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM part_inventory
+                    WHERE callback_ref = ANY(:callback_refs)
+                      AND inventory_type = 'semi_finished'
+                      AND COALESCE(quantity, 0) > 0
+                      AND COALESCE(inventory_status, '') = 'available'
+                    ORDER BY id DESC
+                    """
+                ),
+                {'callback_refs': callback_refs},
+            )
+        ).mappings().all()
+        if not inventory_rows:
+            return []
+
+        representative_inventory = inventory_rows[0]
+        total_quantity = sum(cls._to_decimal(row.get('quantity')) for row in inventory_rows)
+        if total_quantity <= 0:
+            return []
+
+        order_context = await cls._processor_outsource_order_context(db, int(outsource_order_id))
+        event_time = datetime.now().isoformat()
+        return [
+            {
+                'flow_id': trigger_flow.id,
+                'path': '/scheduling/api/outsource/return-unlocked/',
+                'payload': {
+                    **cls._processor_outsource_callback_identity(
+                        int(outsource_order_id),
+                        order_context,
+                    ),
+                    'inventoryId': representative_inventory.get('id'),
+                    'inventoryNo': representative_inventory.get('inventory_no'),
+                    'inventoryType': 'semi_finished',
+                    'quantity': float(total_quantity),
+                    'availableQuantity': float(total_quantity),
+                    'flowNo': trigger_flow.flow_no,
+                    'eventTime': event_time,
+                    'sourceOperationId': representative_inventory.get('source_operation_id')
+                    or str(trigger_detail.operation_id or ''),
+                    'unlockedTime': event_time,
+                },
+            }
+        ]
+
+    @classmethod
     async def _sync_processor_semi_finished_part_inventory(
         cls,
         db: AsyncSession,
@@ -1036,7 +1122,7 @@ class MaterialInboundService:
             )
             PartInventoryService._normalize_part_inventory(part_inventory, is_create=True)
             row = await PartInventoryDao.add_part_inventory_dao(db, part_inventory)
-            await PartInventoryService._add_flow(
+            flow = await PartInventoryService._add_flow(
                 db,
                 {
                     'flow_type': 'inbound',
@@ -1073,11 +1159,11 @@ class MaterialInboundService:
                 },
             )
             callback_tasks.extend(
-                await cls._try_transfer_processor_returned_semi_finished_to_virtual(
+                await cls._try_notify_processor_returned_semi_finished_available(
                     db,
                     material_inbound,
                     detail,
-                    user_id,
+                    flow,
                 )
             )
         return callback_tasks

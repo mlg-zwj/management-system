@@ -1,15 +1,21 @@
 from datetime import datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from module_admin.entity.do.menu_do import SysMenu
+from module_admin.entity.do.role_do import SysRole, SysRoleMenu
+from module_admin.entity.do.user_do import SysUser, SysUserRole
+from module_admin.service.message_center_service import MessageCenterService
 from module_entrust.entity.do.entrust_do import (
     EntrustOutsourceOrder,
     EntrustProductShipment,
     EntrustProductShipmentLine,
     EntrustProject,
     EntrustSupplier,
+    EntrustUploadBatch,
+    EntrustUploadLine,
 )
 from module_entrust.entity.vo.entrust_arrival_confirm_vo import (
     EntrustArrivalConfirmDetailItemModel,
@@ -23,6 +29,7 @@ from module_entrust.entity.vo.entrust_arrival_confirm_vo import (
 )
 from module_entrust.service.order_fulfillment_constants import ORDER_STATUS_OPEN
 from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
+from module_entrust.utils.scheduling_order_ref import extract_scheduling_order_ref
 from utils.page_util import PageUtil
 
 _OUTSOURCE_LABELS = {
@@ -123,6 +130,146 @@ class EntrustArrivalConfirmService:
             .where(EntrustProductShipmentLine.shipment_id == shipment_id)
             .order_by(EntrustProductShipmentLine.id)
         )).scalars().all()
+
+    @classmethod
+    async def _load_scheduling_notice_recipients(cls, db: AsyncSession) -> list[int]:
+        planner_role_keys = {
+            'entrust_production_user',
+            'production_planner',
+            'planner',
+            'scheduling_planner',
+        }
+        rows = (
+            await db.execute(
+                select(SysUser.user_id)
+                .select_from(SysUser)
+                .join(SysUserRole, SysUserRole.user_id == SysUser.user_id)
+                .join(SysRole, SysRole.role_id == SysUserRole.role_id)
+                .outerjoin(SysRoleMenu, SysRoleMenu.role_id == SysRole.role_id)
+                .outerjoin(SysMenu, SysMenu.menu_id == SysRoleMenu.menu_id)
+                .where(
+                    SysUser.status == '0',
+                    SysUser.del_flag == '0',
+                    SysRole.status == '0',
+                    SysRole.del_flag == '0',
+                    or_(
+                        SysRole.role_key.in_(planner_role_keys),
+                        SysRole.role_name.like('%排产%'),
+                        SysMenu.perms == 'scheduling:order:list',
+                    ),
+                )
+                .distinct()
+            )
+        ).scalars().all()
+        return [int(item) for item in rows if item]
+
+    @classmethod
+    async def _load_operator_name(cls, db: AsyncSession, operator_id: int) -> str:
+        operator = (
+            await db.execute(
+                select(SysUser.nick_name, SysUser.user_name).where(SysUser.user_id == operator_id)
+            )
+        ).first()
+        if not operator:
+            return 'system'
+        return operator.nick_name or operator.user_name or 'system'
+
+    @classmethod
+    def _extract_scheduling_order_ref(cls, callback_ref: str | None) -> str:
+        return extract_scheduling_order_ref(callback_ref)
+
+    @classmethod
+    async def _resolve_scheduling_order_ref(
+        cls,
+        db: AsyncSession,
+        *,
+        order: EntrustOutsourceOrder,
+        line: EntrustProductShipmentLine,
+    ) -> str:
+        fallback = cls._clean_text(order.order_no)
+        if not order.project_id or not cls._clean_text(line.part_no):
+            return fallback
+
+        mold_norm = cls._clean_text(line.mold_no).upper()
+        part_norm = cls._clean_text(line.part_no).upper()
+        mold_condition = (
+            or_(
+                func.upper(func.trim(EntrustUploadLine.mold_code_norm)) == mold_norm,
+                func.upper(func.trim(EntrustUploadLine.mold_no)) == mold_norm,
+            )
+            if mold_norm
+            else True
+        )
+        callback_ref = (
+            await db.execute(
+                select(EntrustUploadLine.callback_ref)
+                .join(EntrustUploadBatch, EntrustUploadLine.batch_id == EntrustUploadBatch.id)
+                .where(
+                    EntrustUploadBatch.project_id == order.project_id,
+                    func.upper(func.trim(EntrustUploadLine.part_no)) == part_norm,
+                    EntrustUploadLine.callback_ref.isnot(None),
+                    func.trim(EntrustUploadLine.callback_ref) != '',
+                    mold_condition,
+                )
+                .order_by(EntrustUploadLine.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return cls._extract_scheduling_order_ref(callback_ref) or fallback
+
+    @classmethod
+    async def _notify_operation_return_to_scheduling(
+        cls,
+        db: AsyncSession,
+        *,
+        order: EntrustOutsourceOrder,
+        shipment: EntrustProductShipment,
+        return_lines: list[dict],
+        operator_id: int,
+    ) -> None:
+        recipient_ids = await cls._load_scheduling_notice_recipients(db)
+        if not recipient_ids:
+            return
+        operator_name = await cls._load_operator_name(db, operator_id)
+        for item in return_lines:
+            line = item['line']
+            inbound_qty = item['inbound_qty']
+            scheduling_order_ref = await cls._resolve_scheduling_order_ref(db, order=order, line=line)
+            route_query = {
+                'from': 'outsourceReturn',
+                'order': scheduling_order_ref,
+                'mold': line.mold_no or '',
+                'part': line.part_no or '',
+                'autoRun': '1',
+                'shipmentId': str(shipment.id),
+                'shipmentLineId': str(line.id),
+            }
+            if order.project_id:
+                route_query['project'] = str(order.project_id)
+            content = (
+                f'工序委外已回半成品库，工单 {order.order_no}，'
+                f'模具 {line.mold_no or "-"}，零件 {line.part_no or "-"}，'
+                f'本次入库 {inbound_qty} 件。是否需要排产？'
+            )
+            await MessageCenterService.create_targeted_business_notice(
+                db,
+                title=f'工序委外已回厂：{order.order_no}',
+                content=content,
+                module_name='计划排产',
+                business_type='outsource_operation_return',
+                business_id=int(line.id),
+                business_no=scheduling_order_ref,
+                operator_name=operator_name,
+                operation_type='outsource_return',
+                operation_type_label='工序委外回厂',
+                operation_status='pending',
+                operation_status_label='待排产确认',
+                recipient_user_ids=recipient_ids,
+                message_type='business',
+                action_code='run_order_aps',
+                route_path='/scheduling/planning/order',
+                route_query=route_query,
+            )
 
     @classmethod
     async def list_arrival_shipments_services(
@@ -388,6 +535,7 @@ class EntrustArrivalConfirmService:
         line_map = {int(line.id): line for line in lines}
         now = datetime.now()
         sync_items = []
+        operation_return_lines = []
 
         for item in payload.inbound_details:
             line = line_map.get(int(item.shipment_line_id))
@@ -408,6 +556,8 @@ class EntrustArrivalConfirmService:
                 'receipt_status': 'received',
                 'is_end_operation': line.is_end_operation,
             })
+            if outsource_type == 'operation' and line.is_end_operation is not True:
+                operation_return_lines.append({'line': line, 'inbound_qty': inbound_qty})
 
         if not sync_items:
             raise ValueError('请至少填写一条入库数量')
@@ -425,6 +575,14 @@ class EntrustArrivalConfirmService:
             operator_id=operator_id,
         )
         await OrderFulfillmentService.recalc_stage(db, order)
+        if operation_return_lines:
+            await cls._notify_operation_return_to_scheduling(
+                db,
+                order=order,
+                shipment=shipment,
+                return_lines=operation_return_lines,
+                operator_id=operator_id,
+            )
 
         _tracking = shipment.tracking_no
         _order_no = order.order_no

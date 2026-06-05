@@ -2,7 +2,7 @@
   <div class="app-container message-center" v-loading="loading">
     <section class="message-toolbar">
       <div class="message-toolbar__main">
-        <div class="message-toolbar__title">审批消息</div>
+        <div class="message-toolbar__title">消息中心</div>
         <div class="message-toolbar__desc">{{ listLeadText }}</div>
       </div>
       <div class="message-toolbar__actions">
@@ -164,7 +164,7 @@
         </el-table>
       </div>
 
-      <el-empty v-if="!messageRows.length" description="暂无审批消息" />
+      <el-empty v-if="!messageRows.length" description="暂无消息" />
 
       <pagination
         v-show="total > 0"
@@ -231,10 +231,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { getMessageDetail, listMessage, markAllMessageRead, markMessageRead } from '@/api/system/message'
 import { confirmMaterialInbound } from '@/api/material/inbound'
 import { parseTime } from '@/utils/ruoyi'
+import useMessageStore from '@/store/modules/message'
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
 const router = useRouter()
+const messageStore = useMessageStore()
 
 const loading = ref(false)
 const total = ref(0)
@@ -410,7 +412,7 @@ async function refreshSummary() {
 }
 
 async function refreshPage() {
-  await Promise.all([getList(), refreshSummary()])
+  await Promise.all([getList(), refreshSummary(), messageStore.fetchApprovalUnreadCount()])
 }
 
 async function openDetail(row) {
