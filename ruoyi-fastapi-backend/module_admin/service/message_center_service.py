@@ -40,6 +40,9 @@ class MessageCenterService:
         'statusLabel': 'sl',
         'msgType': 'mt',
         'action': 'ac',
+        'routePath': 'rp',
+        'routeQuery': 'rq',
+        'recipientUserIds': 'ru',
     }
     META_KEY_REVERSE_ALIAS = {value: key for key, value in META_KEY_ALIAS.items()}
 
@@ -98,6 +101,56 @@ class MessageCenterService:
             'statusLabel': operation_status_label,
             'msgType': message_type,
             'action': action_code,
+        }
+        await cls.create_notice(
+            db,
+            title=title,
+            content=content,
+            create_by=operator_name,
+            remark=cls._encode_message_meta(meta),
+        )
+
+    @classmethod
+    async def create_targeted_business_notice(
+        cls,
+        db: AsyncSession,
+        *,
+        title: str,
+        content: str,
+        module_name: str,
+        business_type: str,
+        business_id: int,
+        business_no: str | None,
+        operator_name: str,
+        operation_type: str,
+        operation_type_label: str,
+        operation_status: str,
+        operation_status_label: str,
+        recipient_user_ids: list[int],
+        message_type: str = 'business',
+        action_code: str | None = None,
+        route_path: str | None = None,
+        route_query: dict | None = None,
+    ) -> None:
+        normalized_recipient_ids = sorted({int(item) for item in recipient_user_ids if item})
+        if not normalized_recipient_ids:
+            return
+        meta = {
+            'scene': 'business_trace',
+            'module': module_name,
+            'bizType': business_type,
+            'bizId': business_id,
+            'bizNo': business_no,
+            'actor': operator_name,
+            'op': operation_type,
+            'opLabel': operation_type_label,
+            'status': operation_status,
+            'statusLabel': operation_status_label,
+            'msgType': message_type,
+            'action': action_code,
+            'routePath': route_path,
+            'routeQuery': route_query,
+            'recipientUserIds': normalized_recipient_ids,
         }
         await cls.create_notice(
             db,
@@ -196,7 +249,10 @@ class MessageCenterService:
         current_user: CurrentUserModel,
     ) -> PageModel[MessageCenterItemModel]:
         user_id = cls._get_current_user_id(current_user)
-        notices = await cls._get_active_notices(db)
+        notices = [
+            item for item in await cls._get_active_notices(db)
+            if cls._is_notice_visible_to_user(item, user_id)
+        ]
         todo_tasks = await cls._get_user_pending_todo_tasks(db, user_id)
 
         notice_read_map = await NoticeReadDao.get_notice_read_map(
@@ -242,6 +298,8 @@ class MessageCenterService:
             notice = await NoticeDao.get_notice_detail_by_id(db, query_object.message_id)
             if not notice or getattr(notice, 'status', '0') != '0':
                 raise ServiceException(message='消息不存在')
+            if not cls._is_notice_visible_to_user(notice, user_id):
+                raise ServiceException(message='消息不存在')
             read_record = await NoticeReadDao.get_notice_read_detail(db, user_id, query_object.message_id)
             item = cls._build_notice_item(notice, read_record)
             await cls._normalize_single_item(db, item)
@@ -262,6 +320,8 @@ class MessageCenterService:
             notice = await NoticeDao.get_notice_detail_by_id(db, payload.message_id)
             if not notice or getattr(notice, 'status', '0') != '0':
                 raise ServiceException(message='消息不存在')
+            if not cls._is_notice_visible_to_user(notice, user_id):
+                raise ServiceException(message='消息不存在')
             await NoticeReadDao.mark_notice_read(db, user_id, payload.message_id)
         elif payload.message_source in cls.TODO_SOURCE_SET:
             # 实时待办默认不提供已读能力，这里保持幂等，避免前端误调用时报错。
@@ -279,7 +339,10 @@ class MessageCenterService:
         current_user: CurrentUserModel,
     ) -> None:
         user_id = cls._get_current_user_id(current_user)
-        notices = await cls._get_active_notices(db)
+        notices = [
+            item for item in await cls._get_active_notices(db)
+            if cls._is_notice_visible_to_user(item, user_id)
+        ]
         for notice in notices:
             if getattr(notice, 'notice_id', None) is not None:
                 await NoticeReadDao.mark_notice_read(db, user_id, int(notice.notice_id))
@@ -678,6 +741,17 @@ class MessageCenterService:
             return {}
 
     @classmethod
+    def _is_notice_visible_to_user(cls, notice: SysNotice, user_id: int) -> bool:
+        metadata = cls._parse_message_meta(getattr(notice, 'remark', None))
+        recipient_ids = metadata.get('recipientUserIds')
+        if not recipient_ids:
+            return True
+        if not isinstance(recipient_ids, list):
+            recipient_ids = [recipient_ids]
+        normalized_ids = {cls._safe_int(item) for item in recipient_ids}
+        return int(user_id) in {item for item in normalized_ids if item is not None}
+
+    @classmethod
     def _safe_int(cls, value) -> int | None:
         if value in (None, ''):
             return None
@@ -750,6 +824,10 @@ class MessageCenterService:
 
     @classmethod
     def _infer_business_route(cls, metadata: dict) -> tuple[str | None, dict | None, str | None]:
+        explicit_route_path = metadata.get('routePath')
+        if explicit_route_path:
+            route_query = metadata.get('routeQuery') if isinstance(metadata.get('routeQuery'), dict) else None
+            return str(explicit_route_path), route_query, '查看并排程'
         business_type = metadata.get('bizType')
         business_id = cls._safe_int(metadata.get('bizId'))
         business_no = metadata.get('bizNo')

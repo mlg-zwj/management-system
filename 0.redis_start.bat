@@ -1,4 +1,4 @@
 @echo off
-cd /d "%~dp0ruoyi-fastapi-frontend\redis"
+cd "D:\redis"
 redis-server.exe redis.windows.conf
 pause

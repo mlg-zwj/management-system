@@ -9,6 +9,7 @@ import useUserStore from '@/store/modules/user'
 import useSettingsStore from '@/store/modules/settings'
 import usePermissionStore from '@/store/modules/permission'
 import useChatStore from '@/store/modules/chat'
+import useMessageStore from '@/store/modules/message'
 
 NProgress.configure({ showSpinner: false })
 
@@ -36,6 +37,7 @@ router.beforeEach((to, from, next) => {
           isRelogin.show = false
           // 登录后开始轮询消息未读数，用于菜单栏红点提示
           useChatStore().startPolling()
+          useMessageStore().startPolling()
           usePermissionStore().generateRoutes().then(accessRoutes => {
             // 根据roles权限生成可访问的路由表
             accessRoutes.forEach(route => {

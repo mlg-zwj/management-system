@@ -197,6 +197,18 @@ BEGIN
     ON CONFLICT DO NOTHING;
 
     INSERT INTO public.sys_role_menu(role_id, menu_id)
+    SELECT DISTINCT planner_role.role_id, message_menu.menu_id
+      FROM public.sys_role planner_role
+      JOIN public.sys_menu message_menu ON message_menu.perms = 'system:message:list'
+     WHERE planner_role.status = '0'
+       AND planner_role.del_flag = '0'
+       AND (
+            planner_role.role_key IN ('entrust_production_user', 'production_planner', 'planner', 'scheduling_planner')
+            OR planner_role.role_name LIKE U&'%\6392\4ea7%'
+       )
+    ON CONFLICT DO NOTHING;
+
+    INSERT INTO public.sys_role_menu(role_id, menu_id)
     SELECT DISTINCT design_manager.role_id, approve_menu.menu_id
       FROM public.sys_role design_manager
       JOIN public.sys_menu approve_menu ON approve_menu.perms = 'design:order:approve'

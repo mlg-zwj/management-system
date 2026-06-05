@@ -42,6 +42,7 @@ export function useOrderSchedulingWorkspace() {
   const selectedPartKeys = ref([])
   const partCategory = ref(ALL_PART_CATEGORY)
   const expandSameMoldParts = ref(false)
+  const autoRunConsumedKey = ref('')
   const { markSchedulingVersion, ingestSchedulingLink } = useSchedulingAutoRefresh({
     moduleName: 'order-scheduling',
     refresh: async () => {
@@ -357,6 +358,7 @@ export function useOrderSchedulingWorkspace() {
       }))
       await applyRouteContext()
       markSchedulingVersion()
+      await maybeRunScheduleFromRoute()
     } catch (e) {
       message.error('加载订单失败: ' + (e.response?.data?.error || e.message))
     } finally {
@@ -420,6 +422,34 @@ export function useOrderSchedulingWorkspace() {
       return
     }
     message.warning(data?.message || data?.error || fallbackMessage)
+  }
+
+  function buildAutoRunKey() {
+    return [
+      normalizeQueryValue(route.query.order) || selectedOrderKeys.value[0] || '',
+      normalizeQueryValue(route.query.part) || selectedPartKeys.value[0] || '',
+      normalizeQueryValue(route.query.shipmentLineId) || '',
+      normalizeQueryValue(route.query.t) || '',
+    ].join('|')
+  }
+
+  async function maybeRunScheduleFromRoute() {
+    if (normalizeQueryValue(route.query.autoRun) !== '1') {
+      return
+    }
+    if (!selectedOrderKeys.value.length || !selectedPartKeys.value.length || actionLoading.value) {
+      return
+    }
+    const autoRunKey = buildAutoRunKey()
+    if (autoRunConsumedKey.value === autoRunKey) {
+      return
+    }
+    autoRunConsumedKey.value = autoRunKey
+    try {
+      await runSchedule()
+    } finally {
+      await replaceRouteQuery(router, route, { autoRun: null })
+    }
   }
 
   async function runSchedule() {
@@ -547,13 +577,22 @@ export function useOrderSchedulingWorkspace() {
   })
 
   watch(
-    () => [route.query.order, route.query.part, route.query.project, route.query.mold],
+    () => [
+      route.query.order,
+      route.query.part,
+      route.query.project,
+      route.query.mold,
+      route.query.autoRun,
+      route.query.shipmentLineId,
+      route.query.t,
+    ],
     async () => {
       if (!orders.value.length && !loading.value) {
         await fetchData()
         return
       }
       await applyRouteContext()
+      await maybeRunScheduleFromRoute()
     }
   )
 
