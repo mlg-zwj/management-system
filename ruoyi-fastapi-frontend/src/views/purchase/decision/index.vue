@@ -280,6 +280,7 @@
       :resolve-payload="conversationResolvePayload"
       :context-form="conversationContextForm"
       :list-params="conversationListParams"
+      @supplier-order-confirmed="handleConversationOrderConfirmed"
     />
   </div>
 </template>
@@ -675,6 +676,19 @@ async function loadPage() {
     ElMessage.error(error?.message || "加载采购决策列表失败");
   } finally {
     loading.value = false;
+  }
+}
+
+async function handleConversationOrderConfirmed() {
+  const currentGroupId = detail.value?.groupId;
+  await loadRows();
+  if (!currentGroupId) {
+    return;
+  }
+  const refreshedRow = rows.value.find(item => Number(item.groupId) === Number(currentGroupId));
+  await openDecisionDrawer(refreshedRow || normalizeRow({ ...activeRow.value, groupId: currentGroupId }));
+  if (detail.value?.orderNo) {
+    ElMessage.success(`采购订单 ${detail.value.orderNo} 已生成`);
   }
 }
 

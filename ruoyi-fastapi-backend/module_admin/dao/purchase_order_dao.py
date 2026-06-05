@@ -201,6 +201,16 @@ class PurchaseOrderDao:
         return db_purchase_order
 
     @classmethod
+    async def get_purchase_order_entity_by_order_no(cls, db: AsyncSession, order_no: str) -> PurchaseOrder | None:
+        result = await db.execute(
+            select(PurchaseOrder).where(
+                PurchaseOrder.order_no == str(order_no),
+                PurchaseOrder.is_deleted == 0,
+            )
+        )
+        return result.scalars().first()
+
+    @classmethod
     async def edit_purchase_order_dao(cls, db: AsyncSession, purchase_order: dict) -> None:
         for field_name in cls.NON_PERSISTENT_FIELDS:
             purchase_order.pop(field_name, None)

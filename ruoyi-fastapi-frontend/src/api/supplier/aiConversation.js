@@ -77,6 +77,7 @@ export function confirmSupplierAiConversationOrder(id, data, config = {}) {
     url: "/supplier/ai-conversation/" + encodeURIComponent(id) + "/order-confirm",
     method: "post",
     data,
+    timeout: 60000,
     ...config,
   });
 }

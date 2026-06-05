@@ -34,7 +34,7 @@
             @click="selectSession(session)"
           >
             <div class="proc-chat-session__main">
-              <span class="proc-chat-session__order">{{ session.orderNo || session.groupNo || "-" }}</span>
+              <span class="proc-chat-session__order">{{ sessionDisplayNo(session) }}</span>
               <el-tag size="small" :type="statusTagType(session.status)">{{ statusLabel(session.status) }}</el-tag>
             </div>
             <div class="proc-chat-session__meta">{{ session.supplierName || session.supplierCode || "-" }}</div>
@@ -99,7 +99,7 @@
         <template v-else-if="currentSession">
           <header class="proc-chat-main__header">
             <div>
-              <div class="proc-chat-main__title">{{ currentSession.orderNo || currentSession.groupNo || "采购会话" }}</div>
+              <div class="proc-chat-main__title">{{ sessionDisplayNo(currentSession) || "采购会话" }}</div>
               <div class="proc-chat-main__subtitle">{{ currentSession.supplierName || currentSession.supplierCode || "-" }}</div>
             </div>
             <div class="proc-chat-main__tools">
@@ -131,7 +131,7 @@
                     {{ message.senderName || roleLabel(message.role) }}
                     <span>{{ formatTime(message.createdAt) }}</span>
                   </div>
-                  <div v-if="message.content" class="proc-chat-bubble__content">{{ message.content }}</div>
+                  <div v-if="message.content" class="proc-chat-bubble__content">{{ localizedMessageContent(message) }}</div>
                   <div v-if="message.uiArtifact" class="proc-artifact">
                     <div class="proc-artifact__header">
                       <strong>{{ artifactTitle(message.uiArtifact) }}</strong>
@@ -159,7 +159,7 @@
                             <td>{{ formatNumber(item.quantity) }} {{ item.unit || "" }}</td>
                             <td v-if="isQuoteArtifact(message.uiArtifact)">{{ formatMoney(item.unitPrice) }}</td>
                             <td v-if="isQuoteArtifact(message.uiArtifact)">{{ formatMoney(item.totalAmount) }}</td>
-                            <td>{{ item.remark || item.riskFlag || "-" }}</td>
+                            <td>{{ localizeProcurementText(item.remark || item.riskFlag || "-") }}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -386,6 +386,30 @@ const supplierQuoteOpen = ref(false);
 const supplierQuoteSubmitting = ref(false);
 const supplierQuoteForm = ref(createEmptySupplierQuoteForm());
 
+function sessionDisplayNo(session = {}) {
+  return session?.groupNo || session?.orderNo || "-";
+}
+
+const procurementTextMap = {
+  "Buyer provided prices. Please confirm delivery date and accept or reject the order.": "采购方已给定价格，请确认交期并选择接单或拒单。",
+  "Buyer awarded your quote. Please confirm whether to accept the order.": "采购方已选中你的报价，请确认是否接单。",
+  "Buyer selected your quote. Please confirm whether to accept the order.": "采购方已选中你的报价，请确认是否接单。",
+  "Order confirmation": "接单确认",
+  "Order accepted.": "已确认接单。",
+  "Order rejected.": "已拒绝接单。",
+  "Order accepted. Order detail file generated; follow-up reminders will use the delivery date.": "已确认接单。订单详情文件已生成，后续会根据交期提醒进度。",
+  "Rejection reason recorded and synced to buyer.": "拒单原因已记录并同步给采购方。",
+  "Order detail file": "订单详情文件",
+  "Order progress reminder": "订单进度提醒",
+  "Delivery date approaching": "交期临近",
+  "Quote confirmed and submitted to buyer.": "报价已确认并提交给采购方。",
+  "Uploaded quote parsing result confirmed.": "已确认上传报价解析结果。",
+  "Quote draft parsing result cancelled.": "报价草稿解析结果已取消。",
+  "Procurement inquiry received. Please review details and submit a quote.": "已收到采购询价，请查看明细并提交报价。",
+  "Received buyer inquiry. Please review details and submit your quote.": "已收到采购询价，请查看明细并提交报价。",
+  "External procurement inquiry received. Please review details and submit a quote.": "已收到采购询价，请查看明细并提交报价。",
+};
+
 const apiMap = {
   purchase: {
     list: listPurchaseAiConversation,
@@ -446,7 +470,7 @@ async function handleOpened() {
   if (shouldOpenLaunchForm()) {
     launchForm.value = createLaunchFormFromContext(props.contextForm);
     const target = await loadSessions();
-    launchFormOpen.value = !target;
+    launchFormOpen.value = !target || target.status === "pending_launch";
   } else if (props.resolvePayload && currentApi.value.resolve) {
     await resolveCurrentConversation();
   } else {
@@ -823,10 +847,22 @@ function artifactType(artifact = {}) {
   return String(artifact.type || "");
 }
 
+function localizeProcurementText(value) {
+  if (value === undefined || value === null) {
+    return value;
+  }
+  const text = String(value);
+  return procurementTextMap[text] || text;
+}
+
+function localizedMessageContent(message = {}) {
+  return localizeProcurementText(message.content);
+}
+
 function artifactTitle(artifact = {}) {
   const type = artifactType(artifact);
   if (artifact.title) {
-    return artifact.title;
+    return localizeProcurementText(artifact.title);
   }
   if (type === "inquiry_table") {
     return "询价单";
@@ -858,7 +894,7 @@ function artifactTotal(artifact = {}) {
 }
 
 function artifactMessage(artifact = {}) {
-  return artifact.message || "";
+  return localizeProcurementText(artifact.message || "");
 }
 
 function artifactFile(artifact = {}) {
@@ -876,7 +912,7 @@ function artifactDocumentId(artifact = {}) {
 }
 
 function artifactFilename(artifact = {}) {
-  return artifactFile(artifact).filename || "文件";
+  return localizeProcurementText(artifactFile(artifact).filename || "文件");
 }
 
 function isTableArtifact(artifact = {}) {
@@ -1010,7 +1046,8 @@ function formatNumber(value) {
 
 function shouldOpenLaunchForm() {
   if (props.mode !== "purchase" || !props.resolvePayload || !currentApi.value.resolve) return false;
-  return ["decision", "direct_order"].includes(String(props.resolvePayload.bizStage || ""));
+  const stage = props.resolvePayload?.bizStage;
+  return stage === "decision" || stage === "direct_order";
 }
 
 function createEmptyLaunchForm() {
@@ -1041,7 +1078,7 @@ function createLaunchFormFromContext(context = {}) {
     quantity: item.quantity || 1,
     unit: item.unit || "件",
     unitPrice: item.unitPrice,
-    totalPrice: item.totalPrice,
+    totalPrice: item.totalPrice ?? item.totalAmount ?? computeLineAmount(item.quantity || 1, item.unitPrice),
   })) : [];
   return form;
 }
@@ -1060,10 +1097,18 @@ function buildLaunchMessage(form) {
     ...form.items.map((item, index) => {
       const base = `${index + 1}. ${item.partName || "-"} | 规格：${item.spec || "-"} | 数量：${item.quantity || 0}${item.unit || ""}`;
       if (form.type !== "direct_order") return base;
-      return `${base} | 单价：${formatMoney(item.unitPrice)} | 金额：${formatMoney(item.totalPrice)}`;
+      const amount = item.totalPrice ?? item.totalAmount ?? computeLineAmount(item.quantity || 0, item.unitPrice);
+      return `${base} | 单价：${formatMoney(item.unitPrice)} | 金额：${formatMoney(amount)}`;
     }),
   ];
   return lines.join("\n");
+}
+
+function computeLineAmount(quantity, unitPrice) {
+  const qty = Number(quantity || 0);
+  const price = Number(unitPrice || 0);
+  if (!Number.isFinite(qty) || !Number.isFinite(price) || qty <= 0 || price <= 0) return undefined;
+  return qty * price;
 }
 
 function createEmptySupplierQuoteForm() {

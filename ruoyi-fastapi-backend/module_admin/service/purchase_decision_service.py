@@ -15,6 +15,7 @@ from module_admin.dao.scrap_inventory_flow_dao import ScrapInventoryFlowDao
 from module_admin.entity.do.purchase_request_detail_scrap_decision_do import PurchaseRequestDetailScrapDecision
 from module_admin.entity.do.scrap_inventory_flow_do import ScrapInventoryFlow
 from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.dao.supplier_split_category_config_dao import SupplierSplitCategoryConfigDao
 from module_admin.dao.supplier_receive_site_priority_dao import SupplierReceiveSitePriorityDao
@@ -29,7 +30,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionRowModel,
 )
 from module_admin.entity.vo.procure_price_vo import ProcureHardwarePriceModel, ProcurePriceApprovalModel
-from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
+from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel, PurchaseOrderBatchCreateResultModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
@@ -37,6 +38,7 @@ from module_admin.service.purchase_group_supplier_candidate_service import Purch
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
+from utils.log_util import logger
 
 
 class PurchaseDecisionService:
@@ -78,6 +80,41 @@ class PurchaseDecisionService:
         if isinstance(detail, dict):
             return detail.get(field_name, default)
         return getattr(detail, field_name, default)
+
+    @classmethod
+    def derive_order_no_from_group_no(cls, group_no: str | None) -> str:
+        value = str(group_no or '').strip()
+        if not value.startswith('PG') or len(value) <= 2:
+            raise ValueError('Invalid split group no; cannot derive purchase order no')
+        return f'PO{value[2:]}'
+
+    @classmethod
+    def _existing_order_batch_result(cls, group_snapshot: dict, order_id: int, order_no: str) -> PurchaseOrderBatchCreateResultModel:
+        return PurchaseOrderBatchCreateResultModel(
+            order_count=1,
+            total_detail_count=int(group_snapshot.get('detail_count') or 0),
+            total_quantity=cls._to_number(group_snapshot.get('total_quantity', 0)),
+            total_amount=round(float(group_snapshot.get('final_confirmed_price') or group_snapshot.get('total_amount') or 0), 2),
+            orders=[
+                PurchaseOrderBatchCreateItemModel(
+                    order_id=int(order_id),
+                    order_no=str(order_no),
+                    supplier_id=int(group_snapshot['supplier_id']),
+                    supplier_name=group_snapshot.get('supplier_name'),
+                    mold_id=group_snapshot.get('mold_id'),
+                    mold_no=group_snapshot.get('mold_no'),
+                    receive_mode=group_snapshot.get('receive_mode') or 'company_warehouse',
+                    receive_party_type='company',
+                    receive_party_id=None,
+                    receive_party_name=None,
+                    request_ids=[int(group_snapshot['request_id'])] if group_snapshot.get('request_id') is not None else [],
+                    request_nos=[group_snapshot['request_no']] if group_snapshot.get('request_no') else [],
+                    detail_count=int(group_snapshot.get('detail_count') or 0),
+                    total_quantity=cls._to_number(group_snapshot.get('total_quantity', 0)),
+                    total_amount=round(float(group_snapshot.get('final_confirmed_price') or group_snapshot.get('total_amount') or 0), 2),
+                )
+            ],
+        )
 
     @staticmethod
     def _get_group_value(group, field_name: str, default=None):
@@ -292,6 +329,7 @@ class PurchaseDecisionService:
             'abnormal_reason',
             'abnormal_note',
             'frozen_flag',
+            'order_id',
             'order_no',
         )
         snapshot = {field: cls._get_group_value(group, field, None) for field in snapshot_fields}
@@ -955,6 +993,14 @@ class PurchaseDecisionService:
 
     @classmethod
     async def list_group_rows_services(cls, db: AsyncSession) -> list[PurchaseDecisionRowModel]:
+        try:
+            from module_admin.service.purchase_supplier_ai_conversation_service import (
+                PurchaseSupplierAiConversationService,
+            )
+
+            await PurchaseSupplierAiConversationService.sync_pending_decision_ai_orders_services(db)
+        except Exception as exc:
+            logger.warning('采购决策列表刷新时同步 AI 接单状态失败: {}', exc)
         rows = await PurchaseRequestSplitGroupDao.list_group_rows(db)
         result: list[PurchaseDecisionRowModel] = []
         for group in rows:
@@ -1351,11 +1397,21 @@ class PurchaseDecisionService:
         operator_id: int,
         operator_name: str | None = None,
     ) -> PurchaseOrderBatchCreateResultModel:
-        group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
+        group = await PurchaseRequestSplitGroupDao.get_group_by_id_for_update(db, group_id)
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
         group_snapshot = cls._snapshot_group(group)
         normalized_status = cls._normalize_group_status(group_snapshot)
+        if (
+            normalized_status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED
+            and group_snapshot.get('order_id') is not None
+            and group_snapshot.get('order_no')
+        ):
+            return cls._existing_order_batch_result(
+                group_snapshot,
+                int(group_snapshot['order_id']),
+                str(group_snapshot['order_no']),
+            )
         if normalized_status != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
             raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')
 
@@ -1371,6 +1427,16 @@ class PurchaseDecisionService:
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(group_snapshot['request_id']))
         if not purchase_request:
             raise ValueError(f'当前拆单组关联的采购申请已失效，请重新拆单: {int(group_snapshot["request_id"])}')
+
+        derived_order_no = cls.derive_order_no_from_group_no(group_snapshot.get('group_no'))
+        existing_order = await PurchaseOrderDao.get_purchase_order_entity_by_order_no(db, derived_order_no)
+        if existing_order is not None:
+            existing_group = await PurchaseRequestSplitGroupDao.get_group_by_order_id(db, int(existing_order.id))
+            if int(getattr(group, 'order_id', 0) or 0) == int(existing_order.id) or (
+                existing_group is not None and int(existing_group.id) == int(group_id)
+            ):
+                return cls._existing_order_batch_result(group_snapshot, int(existing_order.id), derived_order_no)
+            raise ValueError(f'Derived purchase order no already exists: {derived_order_no}')
 
         details = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
         idle_decision_map = await cls._load_active_idle_decision_map(db, details)
@@ -1389,6 +1455,7 @@ class PurchaseDecisionService:
         if adjusted_total_amount is None:
             adjusted_total_amount = 0 if applied_idle_decisions else float(group_snapshot.get('final_confirmed_price') or group_snapshot.get('total_amount') or 0)
         group_payload = {
+            'order_no': derived_order_no,
             'supplier_id': int(group_snapshot['supplier_id']),
             'supplier_name': group_snapshot.get('supplier_name'),
             'mold_id': group_mold_id,

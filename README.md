@@ -5,7 +5,7 @@
 本仓库当前不是单一的上游 RuoYi 模板，而是一个本地管理系统工作区，主要包含两套业务项目：
 
 - `ruoyi-fastapi-backend` / `ruoyi-fastapi-frontend`：基于 RuoYi-Vue3-FastAPI 改造的模具项目管理系统。
-- `aiduihua-wujin-danduihua`：多供应商采购 AI 验收系统，使用 FastAPI + Next.js + PostgreSQL + Redis。
+- `aiduihua-wujin-danduihua`：多供应商采购 AI 后端服务，使用 FastAPI + PostgreSQL + Redis；浏览器界面由主项目 `ruoyi-fastapi-frontend` 承载。
 
 根目录还包含本地启动脚本、Docker Compose 配置、导入/清理脚本、输入输出目录和日志目录。
 
@@ -14,7 +14,7 @@
 | 文件 | 当前状态 |
 | --- | --- |
 | `README.md` | 已更新为当前工作区总览。 |
-| `aiduihua-wujin-danduihua/README.md` | 已同步多供应商采购 AI 项目的当前端口、启动脚本、页面入口和接口文档。 |
+| `aiduihua-wujin-danduihua/README.md` | 已同步多供应商采购 AI 后端 API 服务的当前端口、启动脚本和接口文档。 |
 | `ruoyi-fastapi-backend/contract_toolkit/README.md` | 已同步合同工具包当前模块、依赖和用法。 |
 | `ruoyi-fastapi-backend/alembic/README` | Alembic 自动生成说明，内容仍与当前异步迁移配置一致，未修改。 |
 
@@ -24,7 +24,7 @@
 management-system/
   ruoyi-fastapi-backend/       RuoYi FastAPI 后端
   ruoyi-fastapi-frontend/      RuoYi Vue3/Vite 前端
-  aiduihua-wujin-danduihua/    多供应商采购 AI 验收系统
+  aiduihua-wujin-danduihua/    多供应商采购 AI 后端 API 服务
   scripts/                     根目录辅助脚本
   input/                       导入或处理输入目录
   output/                      输出目录
@@ -121,11 +121,11 @@ aiduihua-wujin-danduihua/
 
 主要入口：
 
-| 页面 | 地址 |
+| 服务 | 地址 |
 | --- | --- |
-| 采购方验收页 | `http://127.0.0.1:19081/procurement` |
-| 管理员供应商对话页 | `http://127.0.0.1:19081/admin/supplier-dialogues` |
+| 后端 API | `http://127.0.0.1:19080` |
 | 后端健康检查 | `http://127.0.0.1:19080/health` |
+| 供应商列表检查 | `http://127.0.0.1:19080/api/procurement/suppliers` |
 
 启动：
 
@@ -140,8 +140,7 @@ cd aiduihua-wujin-danduihua
 - 启动 Docker 依赖：`db`、`auth_db`、`redis`。
 - 自动执行 Alembic 迁移。
 - 启动后端 `127.0.0.1:19080`。
-- 启动前端 `127.0.0.1:19081`。
-- 自动打开采购方验收页。
+- 不启动子项目前端；采购 AI 浏览器界面由主项目 `ruoyi-fastapi-frontend` 承载。
 
 更多说明见：
 

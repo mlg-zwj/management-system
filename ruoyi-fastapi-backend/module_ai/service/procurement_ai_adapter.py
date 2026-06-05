@@ -25,6 +25,13 @@ class ProcurementAiAdapter:
         return os.getenv('PROCUREMENT_AI_ADMIN_TOKEN', 'change-me').strip()
 
     @classmethod
+    def _callback_url(cls) -> str:
+        return os.getenv(
+            'PROCUREMENT_AI_CALLBACK_URL',
+            'http://127.0.0.1:9099/purchase/decision/ai-status-callback',
+        ).strip()
+
+    @classmethod
     async def _request(
         cls,
         method: str,
@@ -130,10 +137,11 @@ class ProcurementAiAdapter:
             'supplierCodes': [supplier_code],
             'category': category or 'hardware',
             'deliveryDueAt': delivery_due_at.isoformat() if delivery_due_at else None,
-            'callbackUrl': 'demo://management-system-procurement-callback',
+            'callbackUrl': cls._callback_url(),
             'demoOptions': {
                 'autoAwardAfterQuote': False,
                 'procurementGroupKey': external_inquiry_id,
+                'flowType': 'inquiry',
             },
             'items': items,
             'attachments': [],
@@ -161,7 +169,7 @@ class ProcurementAiAdapter:
             'supplierName': supplier_name,
             'category': category or 'hardware',
             'deliveryDueAt': delivery_due_at.isoformat() if delivery_due_at else datetime.now().isoformat(),
-            'callbackUrl': 'demo://management-system-procurement-callback',
+            'callbackUrl': cls._callback_url(),
             'demoOptions': demo_options or {},
             'items': [
                 {
@@ -175,6 +183,9 @@ class ProcurementAiAdapter:
             ],
             'attachments': [],
         }
+        for payload_item, source_item in zip(payload['items'], items):
+            if source_item.get('unitPrice') is not None:
+                payload_item['unitPrice'] = source_item.get('unitPrice')
         result = await cls._request('POST', '/api/external/procurement-orders', json=payload)
         return result if isinstance(result, dict) else {}
 
@@ -290,6 +301,43 @@ class ProcurementAiAdapter:
         return result if isinstance(result, dict) else {}
 
     @classmethod
+    async def resolve_supplier_session(
+        cls,
+        *,
+        supplier_code: str,
+        supplier_name: str,
+        request_key: str,
+        external_inquiry_id: str,
+        category: str,
+        contact_phone: str | None,
+    ) -> dict[str, Any]:
+        payload = {
+            'supplierCode': supplier_code,
+            'supplierName': supplier_name,
+            'category': category or 'hardware',
+            'contactPhone': contact_phone,
+            'isDemo': True,
+            'isActive': True,
+        }
+        result = await cls._request(
+            'POST',
+            '/api/admin/procurement/supplier-session',
+            json=payload,
+            admin=True,
+        )
+        data = result if isinstance(result, dict) else {}
+        state = data.get('state') if isinstance(data.get('state'), dict) else {}
+        procurement = state.get('procurement') if isinstance(state.get('procurement'), dict) else {}
+        return {
+            'session_id': data.get('session_id') or data.get('sessionId'),
+            'supplier_code': procurement.get('supplier_code') or supplier_code,
+            'supplier_name': procurement.get('supplier_name') or supplier_name,
+            'external_inquiry_id': external_inquiry_id,
+            'request_key': request_key,
+            'status': 'pending_launch',
+        }
+
+    @classmethod
     async def resolve_order_session(
         cls,
         *,
@@ -366,6 +414,7 @@ class ProcurementAiAdapter:
                     'autoAwardAfterQuote': False,
                     'procurementGroupKey': external_inquiry_id,
                     'source': 'management-system-direct-order',
+                    'flowType': 'priced_direct_order',
                 },
             )
 
