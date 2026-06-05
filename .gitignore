@@ -33,6 +33,10 @@ MANIFEST
 *.manifest
 *.spec
 
+# Windows batch scripts
+*.bat
+*.cmd
+
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
@@ -169,3 +173,4 @@ cython_debug/
 *.dxf
 
 !ruoyi-fastapi-frontend/src/config/*.json
+ruoyi-fastapi-backend/redis

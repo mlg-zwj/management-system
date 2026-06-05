@@ -109,6 +109,105 @@ BEGIN
     INSERT INTO public.sys_role_menu(role_id, menu_id)
     SELECT 41, unnest(v_entrust_all);
 
+    WITH RECURSIVE
+    warehouse_roles AS (
+        SELECT role_id
+          FROM public.sys_role
+         WHERE status = '0'
+           AND del_flag = '0'
+           AND (
+               role_key IN ('entrust_warehouse_user', 'warehouse_user', 'warehouse_staff', 'warehouse_manager')
+               OR role_name LIKE U&'%\4ed3\5e93\4eba\5458%'
+           )
+    ),
+    target_menus AS (
+        SELECT menu_id, parent_id
+          FROM public.sys_menu
+         WHERE status = '0'
+           AND (
+               perms IN (
+                   'system:material:list',
+                   'system:material:query',
+                   'system:material:add',
+                   'system:material:edit',
+                   'system:material:remove',
+                   'system:bom:list',
+                   'system:mold:list',
+                   'system:mold:query',
+                   'system:part:list',
+                   'system:part:query',
+                   'master:supplier:list',
+                   'purchase:order:list',
+                   'purchase:supplierDelivery:list',
+                   'purchase:supplierDelivery:query',
+                   'system:outsourceBatch:list',
+                   'system:outsourceBatch:query',
+                   'material:inbound:list',
+                   'material:inbound:query',
+                   'material:inbound:add',
+                   'material:inbound:edit',
+                   'material:inbound:remove',
+                   'warehouse:partInventory:list',
+                   'warehouse:partInventory:query',
+                   'warehouse:partInventory:add',
+                   'warehouse:partInventory:edit',
+                   'warehouse:partInventory:remove'
+               )
+               OR (
+                   path IN ('semiFinishedInventory', 'finishedInventory')
+                   AND component = 'warehouse/partInventory/index'
+               )
+           )
+    ),
+    menu_tree AS (
+        SELECT menu_id, parent_id
+          FROM target_menus
+        UNION
+        SELECT parent.menu_id, parent.parent_id
+          FROM public.sys_menu parent
+          JOIN menu_tree child
+            ON child.parent_id = parent.menu_id
+         WHERE parent.status = '0'
+    )
+    INSERT INTO public.sys_role_menu(role_id, menu_id)
+    SELECT DISTINCT warehouse_roles.role_id, menu_tree.menu_id
+      FROM warehouse_roles
+     CROSS JOIN menu_tree
+     WHERE NOT EXISTS (
+           SELECT 1
+             FROM public.sys_role_menu existing
+            WHERE existing.role_id = warehouse_roles.role_id
+              AND existing.menu_id = menu_tree.menu_id
+       );
+
+    INSERT INTO public.sys_role_menu(role_id, menu_id)
+    SELECT DISTINCT page_role.role_id, confirm_menu.menu_id
+      FROM public.sys_role_menu page_role
+      JOIN public.sys_menu page_menu ON page_menu.menu_id = page_role.menu_id
+      JOIN public.sys_menu confirm_menu ON confirm_menu.perms = 'entrust:arrivalConfirm:confirm'
+     WHERE page_menu.perms = 'entrust:arrivalConfirm:list'
+    ON CONFLICT DO NOTHING;
+
+    INSERT INTO public.sys_role_menu(role_id, menu_id)
+    SELECT DISTINCT inbound_role.role_id, inbound_menu.menu_id
+      FROM public.sys_role_menu inbound_role
+      JOIN public.sys_menu material_inbound_menu ON material_inbound_menu.menu_id = inbound_role.menu_id
+      JOIN public.sys_menu inbound_menu ON inbound_menu.perms = 'entrust:arrivalConfirm:inbound'
+     WHERE material_inbound_menu.perms = 'material:inbound:add'
+    ON CONFLICT DO NOTHING;
+
+    INSERT INTO public.sys_role_menu(role_id, menu_id)
+    SELECT DISTINCT design_manager.role_id, approve_menu.menu_id
+      FROM public.sys_role design_manager
+      JOIN public.sys_menu approve_menu ON approve_menu.perms = 'design:order:approve'
+     WHERE (
+           design_manager.role_key IN ('design_manager', 'design_supervisor', 'design_director', 'entrust_design_manager')
+           OR design_manager.role_name LIKE '%设计主管%'
+       )
+       AND design_manager.status = '0'
+       AND design_manager.del_flag = '0'
+    ON CONFLICT DO NOTHING;
+
     SELECT setval('public.sys_dept_dept_id_seq', GREATEST((SELECT COALESCE(MAX(dept_id), 1) FROM public.sys_dept), (SELECT last_value FROM public.sys_dept_dept_id_seq)), true);
     SELECT setval('public.sys_user_user_id_seq', GREATEST((SELECT COALESCE(MAX(user_id), 1) FROM public.sys_user), (SELECT last_value FROM public.sys_user_user_id_seq)), true);
     SELECT setval('public.sys_role_role_id_seq', GREATEST((SELECT COALESCE(MAX(role_id), 1) FROM public.sys_role), (SELECT last_value FROM public.sys_role_role_id_seq)), true);

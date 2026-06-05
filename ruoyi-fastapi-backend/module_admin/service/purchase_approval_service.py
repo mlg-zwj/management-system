@@ -26,9 +26,9 @@ class PurchaseApprovalService:
         if isinstance(row, dict):
             if field_name in row:
                 return row.get(field_name)
-            words = field_name.split('_')
-            camel_field_name = words[0] + ''.join(word.capitalize() for word in words[1:])
-            return row.get(camel_field_name)
+            parts = field_name.split('_')
+            camel_name = parts[0] + ''.join(part.capitalize() for part in parts[1:])
+            return row.get(camel_name)
         return getattr(row, field_name, None)
 
     @classmethod
@@ -63,10 +63,10 @@ class PurchaseApprovalService:
     @classmethod
     def _build_workflow_todo_row(cls, task, purchase_request) -> dict:
         request_payload = cls._build_request_payload(purchase_request) if purchase_request else {}
-        business_id = cls._value(task, 'business_id')
+        business_id = int(cls._value(task, 'business_id') or 0)
         return {
             'taskId': cls._value(task, 'id'),
-            'requestId': int(business_id or 0),
+            'requestId': business_id,
             'instanceId': cls._value(task, 'instance_id'),
             'businessType': cls._value(task, 'business_type'),
             'businessId': business_id,

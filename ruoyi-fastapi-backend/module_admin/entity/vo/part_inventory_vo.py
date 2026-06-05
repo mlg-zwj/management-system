@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
@@ -110,9 +110,32 @@ class OutsourceStartModel(BaseModel):
     part_no: str | None = None
     part_name: str | None = None
     quantity: float
-    source_inventory_type: str | None = 'virtual'
-    source_inventory_id: int | None = None
-    source_inventory_no: str | None = None
+    source_inventory_type: str | None = Field(
+        default='virtual',
+        validation_alias=AliasChoices('sourceInventoryType', 'source_inventory_type', 'currentInventoryType', 'current_inventory_type'),
+    )
+    source_inventory_id: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            'sourceInventoryId',
+            'source_inventory_id',
+            'currentInventoryId',
+            'current_inventory_id',
+            'inventoryId',
+            'inventory_id',
+        ),
+    )
+    source_inventory_no: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            'sourceInventoryNo',
+            'source_inventory_no',
+            'currentInventoryNo',
+            'current_inventory_no',
+            'inventoryNo',
+            'inventory_no',
+        ),
+    )
     batch_no: str | None = None
     source_operation_id: str | None = None
     source_operation_name: str | None = None
@@ -208,8 +231,27 @@ class ProductionFinishedInboundModel(BaseModel):
 class SemiFinishedStartProductionModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    inventory_id: int
-    inventory_no: str | None = None
+    inventory_id: int = Field(
+        validation_alias=AliasChoices(
+            'inventoryId',
+            'inventory_id',
+            'sourceInventoryId',
+            'source_inventory_id',
+            'currentInventoryId',
+            'current_inventory_id',
+        )
+    )
+    inventory_no: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            'inventoryNo',
+            'inventory_no',
+            'sourceInventoryNo',
+            'source_inventory_no',
+            'currentInventoryNo',
+            'current_inventory_no',
+        ),
+    )
     quantity: float
     mold_id: int | None = None
     part_id: int | None = None

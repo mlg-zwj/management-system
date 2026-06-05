@@ -365,6 +365,10 @@ export function useMachineScheduleWorkspace() {
         ? `，委外单 ${data?.outsource_order_no || ''} 已同步`
         : ''
       message.success((data?.message || '委外同步成功') + suffix)
+      const syncMessages = Array.isArray(data?.syncMessages) ? data.syncMessages : []
+      syncMessages.filter(Boolean).forEach((item) => {
+        message.success(item)
+      })
       outsourceConfirmVisible.value = false
       pendingOutsourceTask.value = null
       detailVisible.value = false

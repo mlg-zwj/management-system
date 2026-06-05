@@ -21,9 +21,15 @@ def _split_sql(raw: str) -> list[str]:
 
 
 async def main():
-    sql_path = Path(__file__).resolve().parent.parent / 'sql' / '2026-06-03_entrust_product_arrival_confirm.sql'
-    raw = sql_path.read_text(encoding='utf-8')
-    statements = _split_sql(raw)
+    sql_dir = Path(__file__).resolve().parent.parent / 'sql'
+    sql_paths = [
+        sql_dir / '2026-06-03_entrust_product_arrival_confirm.sql',
+        sql_dir / '2026-06-05_fix_entrust_arrival_confirm_permissions.sql',
+    ]
+    statements = []
+    for sql_path in sql_paths:
+        raw = sql_path.read_text(encoding='utf-8')
+        statements.extend(_split_sql(raw))
     async with async_engine.begin() as conn:
         for stmt in statements:
             await conn.execute(text(stmt))
