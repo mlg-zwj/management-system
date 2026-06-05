@@ -12,6 +12,7 @@ from module_admin.entity.do.menu_do import SysMenu
 from module_admin.entity.vo.menu_vo import DeleteMenuModel, MenuModel, MenuQueryModel, MenuTreeModel
 from module_admin.entity.vo.role_vo import RoleMenuQueryModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.utils.menu_display_name import get_display_menu_name, normalize_menu_display_names
 from utils.common_util import CamelCaseUtil
 from utils.string_util import StringUtil
 
@@ -80,7 +81,7 @@ class MenuService:
         )
 
         result = CamelCaseUtil.transform_result(menu_list_result)
-        cls._normalize_menu_display_names(result)
+        normalize_menu_display_names(result)
         return result
 
     @classmethod
@@ -196,7 +197,7 @@ class MenuService:
         :return: 菜单树形嵌套数据
         """
         _permission_list = [
-            MenuTreeModel(id=item.menu_id, label=cls._display_menu_name(item), parentId=item.parent_id)
+            MenuTreeModel(id=item.menu_id, label=get_display_menu_name(item), parentId=item.parent_id)
             for item in permission_list
         ]
         # 转成id为key的字典
@@ -218,51 +219,3 @@ class MenuService:
                 parent.children = children
 
         return container
-
-    @classmethod
-    def _display_menu_name(cls, menu: SysMenu) -> str:
-        route_name = getattr(menu, 'route_name', None)
-        path = getattr(menu, 'path', None)
-        component = getattr(menu, 'component', None)
-        perms = getattr(menu, 'perms', None)
-        if route_name == 'Workflow' or path in ('workflow', '/workflow'):
-            return '消息管理'
-        if (
-            route_name == 'ApprovalMessage'
-            or path in ('approvalMessage', '/workflow/approvalMessage')
-            or component == 'message/index'
-            or perms == 'system:message:list'
-        ):
-            return '消息中心'
-        return getattr(menu, 'menu_name', None) or ''
-
-    @classmethod
-    def _normalize_menu_display_names(cls, menus: list[dict[str, Any]] | dict[str, Any]) -> None:
-        if isinstance(menus, dict):
-            menu_list = [menus]
-        else:
-            menu_list = menus
-        for item in menu_list:
-            if not isinstance(item, dict):
-                continue
-            route_name = item.get('routeName') or item.get('route_name')
-            path = item.get('path')
-            component = item.get('component')
-            perms = item.get('perms')
-            if route_name == 'Workflow' or path in ('workflow', '/workflow'):
-                cls._set_menu_name(item, '消息管理')
-            if (
-                route_name == 'ApprovalMessage'
-                or path in ('approvalMessage', '/workflow/approvalMessage')
-                or component == 'message/index'
-                or perms == 'system:message:list'
-            ):
-                cls._set_menu_name(item, '消息中心')
-            cls._normalize_menu_display_names(item.get('children') or [])
-
-    @staticmethod
-    def _set_menu_name(menu: dict[str, Any], name: str) -> None:
-        if 'menuName' in menu or 'menu_name' not in menu:
-            menu['menuName'] = name
-        if 'menu_name' in menu:
-            menu['menu_name'] = name

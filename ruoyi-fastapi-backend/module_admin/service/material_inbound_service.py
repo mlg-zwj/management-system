@@ -18,11 +18,14 @@ from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.warehouse_dao import WarehouseDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
+from module_admin.entity.do.menu_do import SysMenu
 from module_admin.entity.do.material_batch_do import MaterialBatch
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.role_do import SysRole, SysRoleMenu
+from module_admin.entity.do.user_do import SysUser, SysUserRole
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
 from module_admin.entity.vo.material_inbound_vo import (
     MaterialInboundModel,
@@ -36,6 +39,7 @@ from module_admin.service.material_service import MaterialService
 from module_admin.service.part_inventory_service import PartInventoryService
 from module_admin.service.schedule_trigger_event_service import ScheduleTriggerEventService
 from module_admin.service.purchase_request_service import PurchaseRequestService
+from module_entrust.utils.scheduling_order_ref import extract_scheduling_order_ref
 
 
 class MaterialInboundService:
@@ -602,6 +606,122 @@ class MaterialInboundService:
         return payload
 
     @classmethod
+    async def _load_scheduling_notice_recipients(cls, db: AsyncSession) -> list[int]:
+        planner_role_keys = {
+            'entrust_production_user',
+            'production_planner',
+            'planner',
+            'scheduling_planner',
+        }
+        rows = (
+            await db.execute(
+                select(SysUser.user_id)
+                .select_from(SysUser)
+                .join(SysUserRole, SysUserRole.user_id == SysUser.user_id)
+                .join(SysRole, SysRole.role_id == SysUserRole.role_id)
+                .outerjoin(SysRoleMenu, SysRoleMenu.role_id == SysRole.role_id)
+                .outerjoin(SysMenu, SysMenu.menu_id == SysRoleMenu.menu_id)
+                .where(
+                    SysUser.status == '0',
+                    SysUser.del_flag == '0',
+                    SysRole.status == '0',
+                    SysRole.del_flag == '0',
+                    or_(
+                        SysRole.role_key.in_(planner_role_keys),
+                        SysRole.role_name.like('%排产%'),
+                        SysMenu.perms == 'scheduling:order:list',
+                    ),
+                )
+                .distinct()
+            )
+        ).scalars().all()
+        return [int(item) for item in rows if item]
+
+    @classmethod
+    async def _load_operator_name(cls, db: AsyncSession, operator_id: int | None) -> str:
+        if operator_id is None:
+            return 'system'
+        operator = (
+            await db.execute(
+                select(SysUser.nick_name, SysUser.user_name).where(SysUser.user_id == int(operator_id))
+            )
+        ).first()
+        if not operator:
+            return str(operator_id)
+        return operator.nick_name or operator.user_name or str(operator_id)
+
+    @classmethod
+    async def _notify_processor_semi_finished_waiting_schedule(
+        cls,
+        db: AsyncSession,
+        *,
+        material_inbound: MaterialInboundModel,
+        detail: MaterialInboundDetailModel,
+        inventory_row,
+        flow,
+        quantity: Decimal,
+        user_id: int | None,
+    ) -> None:
+        if cls._normalize_outsource_scope(detail.outsource_scope) != 'operation':
+            return
+        if cls._normalize_last_operation_flag(detail.is_last_operation) is not False:
+            return
+        recipient_ids = await cls._load_scheduling_notice_recipients(db)
+        if not recipient_ids:
+            return
+
+        order_context = await cls._processor_outsource_order_context(db, detail.outsource_order_id)
+        scheduling_order_ref = extract_scheduling_order_ref(
+            order_context.get('source_no')
+            or order_context.get('order_no')
+            or detail.order_no
+            or material_inbound.order_no
+            or material_inbound.inbound_no
+        )
+        operator_name = await cls._load_operator_name(db, user_id)
+        route_query = {
+            'from': 'semiFinishedInbound',
+            'order': scheduling_order_ref,
+            'mold': detail.mold_no or '',
+            'part': detail.board_part_code or detail.material_no or getattr(detail, 'part_no', None) or '',
+            'autoRun': '1',
+            'inboundId': str(material_inbound.id or ''),
+            'inboundNo': material_inbound.inbound_no or '',
+            'inboundDetailId': str(detail.id or ''),
+            'inventoryId': str(getattr(inventory_row, 'id', '') or ''),
+            'flowId': str(getattr(flow, 'id', '') or ''),
+            't': datetime.now().strftime('%Y%m%d%H%M%S'),
+        }
+        if detail.mold_id:
+            route_query['moldId'] = str(detail.mold_id)
+
+        part_no = detail.board_part_code or detail.material_no or getattr(detail, 'part_no', None) or '-'
+        content = (
+            f'半成品已入库，等待排产。入库单 {material_inbound.inbound_no or "-"}，'
+            f'模具 {detail.mold_no or "-"}，零件 {part_no}，'
+            f'已完成工序 {detail.operation_name or "-"}，本次入库 {quantity:g} {detail.unit or "件"}。'
+        )
+        await MessageCenterService.create_targeted_business_notice(
+            db,
+            title=f'半成品已入库，等待排产-{material_inbound.inbound_no or part_no}',
+            content=content,
+            module_name='排产管理',
+            business_type='semi_finished_inbound_waiting_schedule',
+            business_id=int(getattr(inventory_row, 'id', None) or detail.id or material_inbound.id or 0),
+            business_no=scheduling_order_ref or material_inbound.inbound_no,
+            operator_name=operator_name,
+            operation_type='semi_finished_inbound',
+            operation_type_label='半成品入库',
+            operation_status='waiting_schedule',
+            operation_status_label='等待排产',
+            recipient_user_ids=recipient_ids,
+            message_type='business',
+            action_code='run_order_aps',
+            route_path='/scheduling/planning/order',
+            route_query=route_query,
+        )
+
+    @classmethod
     async def _send_processor_callback_tasks(cls, db: AsyncSession, callback_tasks: list[dict] | None) -> None:
         for task in callback_tasks or []:
             flow_id = task.get('flow_id')
@@ -1165,6 +1285,15 @@ class MaterialInboundService:
                     detail,
                     flow,
                 )
+            )
+            await cls._notify_processor_semi_finished_waiting_schedule(
+                db,
+                material_inbound=material_inbound,
+                detail=detail,
+                inventory_row=row,
+                flow=flow,
+                quantity=quantity,
+                user_id=user_id,
             )
         return callback_tasks
 
