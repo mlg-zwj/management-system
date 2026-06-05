@@ -24,8 +24,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { DxfViewer } from 'dxf-viewer'
 import * as THREE from 'three'
 import { getToken } from '@/utils/auth'
-// 拉丁数字/符号优先等宽字体（公差表列对齐），再拉丁比例字体，最后中文
-import notoSansMono from '@fontsource/noto-sans-mono/files/noto-sans-mono-latin-400-normal.woff?url'
+// 拉丁数字/符号优先，再 CAD 符号，最后中文
 import notoSansLatin from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
 import notoSansSc from '@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff?url'
 
@@ -36,7 +35,6 @@ function publicFontUrl(name) {
 
 /** dxf-viewer 按顺序查找字形：等宽数字 → 拉丁 → CAD 符号 → 简体中文 */
 const PREVIEW_FONTS = [
-  notoSansMono,
   notoSansLatin,
   publicFontUrl('seguisym.ttf'),
   notoSansSc,

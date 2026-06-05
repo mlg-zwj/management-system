@@ -284,7 +284,7 @@
           <div class="detail-footer">
             <span>创建：{{ formatFullTime(detailData.createdAt) }}</span>
             <el-button
-              v-if="detailData.canDesignApprove"
+              v-if="canShowDesignApproveButton"
               type="primary"
               :loading="approvingDesign"
               @click="approveCurrentDesignOrder"
@@ -300,8 +300,10 @@
 
 <script setup name="DesignOrder">
 import { ChatDotRound, Search } from "@element-plus/icons-vue";
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { checkPermi, checkRole } from "@/utils/permission";
+import useUserStore from "@/store/modules/user";
 import {
   approveDesignOrder,
   deleteDesignOrder,
@@ -319,6 +321,7 @@ const detailOpen = ref(false);
 const total = ref(0);
 const orderList = ref([]);
 const detailData = ref(null);
+const userStore = useUserStore();
 const editingItemId = ref(null);
 const savingItemId = ref(null);
 const deletingRequestId = ref(null);
@@ -334,6 +337,18 @@ const queryParams = ref({
   keyword: "",
   status: "",
 });
+
+const canShowDesignApproveButton = computed(() => {
+  if (!detailData.value?.canDesignApprove) return false;
+  return isDesignManagerUser() || checkPermi(["design:order:approve", "design:order:edit"]);
+});
+
+function isDesignManagerUser() {
+  if (checkRole(["design_manager", "design_supervisor", "design_director", "entrust_design_manager"])) {
+    return true;
+  }
+  return String(userStore.nickName || "").includes("设计主管");
+}
 
 function normalizeOrder(source = {}) {
   return {

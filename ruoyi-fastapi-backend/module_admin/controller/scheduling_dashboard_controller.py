@@ -49,6 +49,7 @@ class DashboardOutsourceModel(BaseModel):
     operator: str | None = Field(default=None, description='operator')
     confirm: bool | None = Field(default=None, description='reserved')
     create_outsource_order: bool | None = Field(default=None, description='reserved')
+    outsource_scope: str | None = Field(default=None, description='part/operation')
     supplier_id: int | None = Field(default=None, description='reserved')
     supplier_name: str | None = Field(default=None, description='reserved')
     process: str | None = Field(default=None, description='reserved')
@@ -134,6 +135,7 @@ async def run_dashboard_outsource(
         resource=payload.resource,
         operator=payload.operator,
         create_outsource_order=payload.create_outsource_order,
+        outsource_scope=payload.outsource_scope,
         supplier_id=payload.supplier_id,
         supplier_name=payload.supplier_name,
     )
