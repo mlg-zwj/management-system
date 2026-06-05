@@ -2054,6 +2054,7 @@ function handleDelete(row) {
 }
 
 onMounted(() => {
+  filterType.value = queryText('type', 'exceptionType', 'exception_type')
   loadWorkOrderOptions()
   loadFilterMoldOptions()
   loadData()
