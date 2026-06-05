@@ -20,7 +20,11 @@ class PurchaseApprovalService:
     @classmethod
     def _value(cls, row, field_name: str):
         if isinstance(row, dict):
-            return row.get(field_name)
+            if field_name in row:
+                return row.get(field_name)
+            parts = field_name.split('_')
+            camel_name = parts[0] + ''.join(part.capitalize() for part in parts[1:])
+            return row.get(camel_name)
         return getattr(row, field_name, None)
 
     @classmethod
@@ -55,16 +59,17 @@ class PurchaseApprovalService:
     @classmethod
     def _build_workflow_todo_row(cls, task, purchase_request) -> dict:
         request_payload = cls._build_request_payload(purchase_request) if purchase_request else {}
+        business_id = int(cls._value(task, 'business_id') or 0)
         return {
-            'taskId': task.id,
-            'requestId': int(getattr(task, 'business_id', 0) or 0),
-            'instanceId': task.instance_id,
-            'businessType': task.business_type,
-            'businessId': task.business_id,
-            'businessNo': getattr(task, 'business_no', None) or request_payload.get('requestNo'),
-            'title': getattr(task, 'title', None) or request_payload.get('title'),
-            'nodeName': task.node_name,
-            'createdAt': getattr(task, 'created_at', None),
+            'taskId': cls._value(task, 'id'),
+            'requestId': business_id,
+            'instanceId': cls._value(task, 'instance_id'),
+            'businessType': cls._value(task, 'business_type'),
+            'businessId': business_id,
+            'businessNo': cls._value(task, 'business_no') or request_payload.get('requestNo'),
+            'title': cls._value(task, 'title') or request_payload.get('title'),
+            'nodeName': cls._value(task, 'node_name'),
+            'createdAt': cls._value(task, 'created_at'),
             'applicantName': request_payload.get('applicantName'),
             'department': request_payload.get('department'),
             'totalAmount': request_payload.get('totalAmount'),
@@ -234,13 +239,15 @@ class PurchaseApprovalService:
         else:
             rows = list(result or [])
 
-        business_ids = [int(getattr(item, 'business_id', 0) or 0) for item in rows if getattr(item, 'business_id', None)]
+        business_ids = [int(cls._value(item, 'business_id') or 0) for item in rows if cls._value(item, 'business_id')]
         request_map = await PurchaseRequestDao.get_purchase_request_map_by_ids(db, business_ids)
 
         workflow_rows = []
         for item in rows:
-            business_id = int(getattr(item, 'business_id', 0) or 0)
+            business_id = int(cls._value(item, 'business_id') or 0)
             purchase_request = request_map.get(business_id)
+            if not purchase_request:
+                continue
             workflow_rows.append(cls._build_workflow_todo_row(item, purchase_request))
 
         if query.request_no:

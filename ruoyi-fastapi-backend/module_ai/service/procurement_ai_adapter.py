@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from typing import Any
 
@@ -39,7 +40,7 @@ class ProcurementAiAdapter:
         headers = {'x-admin-token': cls._admin_token()} if admin else None
         url = f'{base_url}{path}'
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
                 response = await client.request(method, url, params=params, json=json, headers=headers)
         except httpx.RequestError as exc:
             raise ServiceException(message=f'采购 AI 服务不可用：{exc}') from exc
@@ -64,6 +65,22 @@ class ProcurementAiAdapter:
         return []
 
     @classmethod
+    async def _request_raw(cls, method: str, path: str, *, admin: bool = False) -> httpx.Response:
+        base_url = cls._base_url()
+        if not base_url:
+            raise ServiceException(message='Procurement AI service base url is not configured')
+        headers = {'x-admin-token': cls._admin_token()} if admin else None
+        url = f'{base_url}{path}'
+        try:
+            async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
+                response = await client.request(method, url, headers=headers)
+        except httpx.RequestError as exc:
+            raise ServiceException(message=f'Procurement AI service unavailable: {exc}') from exc
+        if response.status_code >= 400:
+            raise ServiceException(message=f'Procurement AI call failed: HTTP {response.status_code} {response.text[:200]}')
+        return response
+
+    @classmethod
     async def list_orders(
         cls,
         *,
@@ -76,6 +93,20 @@ class ProcurementAiAdapter:
         }
         payload = await cls._request('GET', '/api/external/procurement-orders', params=params)
         return cls._unwrap_list(payload, 'data', 'orders', 'rows')
+
+    @classmethod
+    async def get_order(
+        cls,
+        *,
+        order_id: str,
+        supplier_code: str | None = None,
+        external_inquiry_id: str | None = None,
+    ) -> dict[str, Any]:
+        rows = await cls.list_orders(supplier_code=supplier_code, external_inquiry_id=external_inquiry_id)
+        for row in rows:
+            if str(row.get('id') or '') == str(order_id):
+                return row
+        raise ServiceException(message='Procurement AI order not found')
 
     @classmethod
     async def list_suppliers(cls) -> list[dict[str, Any]]:
@@ -167,6 +198,66 @@ class ProcurementAiAdapter:
     async def award_order(cls, order_id: str) -> dict[str, Any]:
         result = await cls._request('POST', f'/api/procurement-orders/{order_id}/award', json={})
         return result if isinstance(result, dict) else {}
+
+    @classmethod
+    async def confirm_quote_draft(cls, *, order_id: str, confirmed: bool) -> dict[str, Any]:
+        result = await cls._request(
+            'POST',
+            f'/api/procurement-orders/{order_id}/quote-draft/confirm',
+            json={'confirmed': bool(confirmed)},
+        )
+        return result if isinstance(result, dict) else {}
+
+    @classmethod
+    async def confirm_supplier_order(
+        cls,
+        *,
+        order_id: str,
+        accepted: bool,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        result = await cls._request(
+            'POST',
+            f'/api/procurement-orders/{order_id}/confirm',
+            json={'accepted': bool(accepted), 'reason': reason},
+        )
+        return result if isinstance(result, dict) else {}
+
+    @classmethod
+    async def upload_session_file(
+        cls,
+        *,
+        external_session_id: str,
+        filename: str,
+        content: bytes,
+        content_type: str | None,
+        purpose: str = 'source',
+    ) -> dict[str, Any]:
+        base_url = cls._base_url()
+        if not base_url:
+            raise ServiceException(message='Procurement AI service base url is not configured')
+        url = f'{base_url}/api/sessions/{external_session_id}/files'
+        files = {'file': (filename, content, content_type or 'application/octet-stream')}
+        data = {'purpose': purpose or 'source'}
+        try:
+            async with httpx.AsyncClient(timeout=120.0, trust_env=False) as client:
+                response = await client.post(url, data=data, files=files)
+        except httpx.RequestError as exc:
+            raise ServiceException(message=f'Procurement AI file upload failed: {exc}') from exc
+        if response.status_code >= 400:
+            raise ServiceException(message=f'Procurement AI file upload failed: HTTP {response.status_code} {response.text[:200]}')
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ServiceException(message='Procurement AI upload response is not JSON') from exc
+        return payload if isinstance(payload, dict) else {}
+
+    @classmethod
+    async def download_supplier_document(cls, document_id: str) -> tuple[bytes, str, str]:
+        response = await cls._request_raw('GET', f'/api/supplier-documents/{document_id}/download')
+        content_type = response.headers.get('content-type') or 'application/octet-stream'
+        filename = cls._filename_from_content_disposition(response.headers.get('content-disposition')) or f'{document_id}.xlsx'
+        return response.content, content_type, filename
 
     @classmethod
     async def sync_supplier(
@@ -358,6 +449,7 @@ class ProcurementAiAdapter:
             sender_name=sender.get('userName') or sender.get('user_name'),
             content=data.get('message') or content,
             attachments=[],
+            ui_artifact=None,
             created_at=datetime.now(),
         )
 
@@ -411,8 +503,29 @@ class ProcurementAiAdapter:
             sender_name=event.get('sender_name') or event.get('senderName') or data.get('sender_name') or data.get('senderName'),
             content=str(content),
             attachments=data.get('attachments') if isinstance(data.get('attachments'), list) else [],
+            ui_artifact=cls._ui_artifact(event, data),
             created_at=created_at,
         )
+
+    @classmethod
+    def _ui_artifact(cls, event: dict[str, Any], data: dict[str, Any]) -> dict[str, Any] | None:
+        artifact = (
+            event.get('ui_artifact')
+            or event.get('uiArtifact')
+            or data.get('ui_artifact')
+            or data.get('uiArtifact')
+        )
+        return artifact if isinstance(artifact, dict) else None
+
+    @classmethod
+    def _filename_from_content_disposition(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        match = re.search(r"filename\*=UTF-8''([^;]+)", value, flags=re.IGNORECASE)
+        if match:
+            return match.group(1).strip('"')
+        match = re.search(r'filename="?([^";]+)"?', value, flags=re.IGNORECASE)
+        return match.group(1) if match else None
 
     @classmethod
     def _value(cls, payload: dict[str, Any], *keys: str) -> Any:

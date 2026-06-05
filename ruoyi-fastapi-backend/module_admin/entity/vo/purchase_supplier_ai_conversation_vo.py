@@ -68,6 +68,7 @@ class ProcurementAiConversationMessageModel(BaseModel):
     sender_name: str | None = Field(default=None, description='Sender name')
     content: str | None = Field(default=None, description='Content')
     attachments: list[dict] = Field(default_factory=list, description='Attachments')
+    ui_artifact: dict | None = Field(default=None, description='Structured UI artifact')
     created_at: datetime | None = Field(default=None, description='Created time')
 
 
@@ -76,3 +77,44 @@ class ProcurementAiConversationSendMessageModel(BaseModel):
 
     content: str = Field(description='Message content')
     attachments: list[dict] = Field(default_factory=list, description='Attachments')
+
+
+class ProcurementAiQuoteDraftConfirmModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    order_id: str | None = Field(default=None, description='External procurement order ID')
+    confirmed: bool = Field(description='Whether to submit the parsed quote draft')
+
+
+class ProcurementAiSupplierOrderConfirmModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    accepted: bool = Field(description='Whether supplier accepts the purchase order')
+    reason: str | None = Field(default=None, description='Reject reason')
+
+
+class ProcurementAiBuyerRejectModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    reason: str | None = Field(default=None, description='Buyer reject reason')
+
+
+class ProcurementAiBuyerConfirmResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    conversation: PurchaseSupplierAiConversationModel = Field(description='Updated AI conversation')
+    order_no: str | None = Field(default=None, description='Created purchase order number')
+    order_id: int | None = Field(default=None, description='Created purchase order ID')
+
+
+class ProcurementAiActiveOrderSyncResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    active_order_ids: list[int] = Field(default_factory=list, description='Accepted unfinished order IDs')
+    synced_conversation_ids: list[str] = Field(default_factory=list, description='Persisted conversation session IDs')
+    closed_order_ids: list[int] = Field(default_factory=list, description='Orders marked closed for polling')
+    accepted_order_ids: list[int] = Field(default_factory=list, description='Orders accepted from AI session sync')
+    rejected_order_ids: list[int] = Field(default_factory=list, description='Orders rejected from AI session sync')
+    refreshed_conversation_ids: list[str] = Field(default_factory=list, description='Refreshed existing conversation session IDs')
+    last_synced_at: datetime | None = Field(default=None, description='Last sync time')
+    has_active_orders: bool = Field(default=False, description='Whether supplier has accepted unfinished orders')

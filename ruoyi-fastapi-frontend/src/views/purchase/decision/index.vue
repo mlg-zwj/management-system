@@ -538,12 +538,32 @@ function openCandidateConversation(candidate = {}) {
     ElMessage.warning("缺少采购分组或供应商信息");
     return;
   }
+  const groupLocked = [PURCHASE_GROUP_STATUS.DECISION_CONFIRMED, PURCHASE_GROUP_STATUS.ORDERED].includes(detail.value.groupStatus);
+  const isSelectedSupplier = String(candidate.partnerId) === String(detail.value.supplierId || "");
+  if (detail.value.groupStatus === PURCHASE_GROUP_STATUS.ORDERED && isSelectedSupplier && detail.value.orderId) {
+    conversationResolvePayload.value = {
+      bizStage: "order",
+      orderId: detail.value.orderId,
+    };
+    conversationListParams.value = { orderId: detail.value.orderId };
+    conversationOpen.value = true;
+    return;
+  }
+  if (groupLocked && !isSelectedSupplier) {
+    conversationResolvePayload.value = null;
+    conversationListParams.value = {
+      groupId: detail.value.groupId,
+      supplierId: candidate.partnerId,
+    };
+    conversationOpen.value = true;
+    return;
+  }
   conversationResolvePayload.value = {
     bizStage: "decision",
     groupId: detail.value.groupId,
     supplierId: candidate.partnerId,
   };
-  conversationListParams.value = { groupId: detail.value.groupId };
+  conversationListParams.value = { groupId: detail.value.groupId, supplierId: candidate.partnerId };
   conversationOpen.value = true;
 }
 

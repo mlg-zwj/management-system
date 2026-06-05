@@ -12,12 +12,12 @@
       <aside class="proc-chat-sidebar">
         <div class="proc-chat-sidebar__header">
           <div class="proc-chat-sidebar__title">{{ sidebarTitle }}</div>
-          <el-button icon="Refresh" circle @click="loadSessions()" />
+          <el-button :icon="Refresh" circle @click="loadSessions()" />
         </div>
         <el-input
           v-model="query.keyword"
           clearable
-          prefix-icon="Search"
+          :prefix-icon="Search"
           placeholder="搜索订单号/供应商"
           @keyup.enter="loadSessions()"
           @clear="loadSessions()"
@@ -56,14 +56,16 @@
               <div class="proc-chat-main__subtitle">{{ currentSession.supplierName || currentSession.supplierCode || "-" }}</div>
             </div>
             <div class="proc-chat-main__tools">
+              <input ref="fileInputRef" class="proc-hidden-input" type="file" accept=".xlsx,.xls" @change="handleFileChange" />
               <el-button
-                v-if="canAwardCurrentSession"
-                type="primary"
+                v-if="canUploadQuote"
+                :icon="Upload"
                 size="small"
-                :loading="awarding"
-                @click="awardCurrentSession"
+                :loading="uploading"
+                :disabled="isConversationClosed"
+                @click="fileInputRef?.click()"
               >
-                确认下单
+                上传报价表
               </el-button>
               <el-tag :type="statusTagType(currentSession.status)">{{ statusLabel(currentSession.status) }}</el-tag>
             </div>
@@ -82,7 +84,79 @@
                     {{ message.senderName || roleLabel(message.role) }}
                     <span>{{ formatTime(message.createdAt) }}</span>
                   </div>
-                  <div class="proc-chat-bubble__content">{{ message.content }}</div>
+                  <div v-if="message.content" class="proc-chat-bubble__content">{{ message.content }}</div>
+                  <div v-if="message.uiArtifact" class="proc-artifact">
+                    <div class="proc-artifact__header">
+                      <strong>{{ artifactTitle(message.uiArtifact) }}</strong>
+                      <span v-if="artifactTotal(message.uiArtifact)">总价 {{ artifactTotal(message.uiArtifact) }}</span>
+                    </div>
+
+                    <div v-if="isTableArtifact(message.uiArtifact)" class="proc-table-wrap">
+                      <table class="proc-table">
+                        <thead>
+                          <tr>
+                            <th>行号</th>
+                            <th>名称</th>
+                            <th>规格</th>
+                            <th>数量</th>
+                            <th v-if="isQuoteArtifact(message.uiArtifact)">单价</th>
+                            <th v-if="isQuoteArtifact(message.uiArtifact)">金额</th>
+                            <th>备注</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="item in artifactItems(message.uiArtifact)" :key="`${item.lineNo}-${item.partName}`">
+                            <td>{{ item.lineNo || "-" }}</td>
+                            <td>{{ item.partName || "-" }}</td>
+                            <td>{{ item.spec || "-" }}</td>
+                            <td>{{ formatNumber(item.quantity) }} {{ item.unit || "" }}</td>
+                            <td v-if="isQuoteArtifact(message.uiArtifact)">{{ formatMoney(item.unitPrice) }}</td>
+                            <td v-if="isQuoteArtifact(message.uiArtifact)">{{ formatMoney(item.totalAmount) }}</td>
+                            <td>{{ item.remark || item.riskFlag || "-" }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <p v-if="artifactMessage(message.uiArtifact)" class="proc-artifact__message">
+                      {{ artifactMessage(message.uiArtifact) }}
+                    </p>
+
+                    <div class="proc-artifact__actions">
+                      <el-button
+                        v-if="artifactDocumentId(message.uiArtifact)"
+                        :icon="Download"
+                        size="small"
+                        @click="downloadDocument(message.uiArtifact)"
+                      >
+                        下载{{ artifactFilename(message.uiArtifact) }}
+                      </el-button>
+                      <template v-if="canConfirmQuoteDraft(message.uiArtifact)">
+                        <el-button type="primary" size="small" :loading="artifactBusy" @click="confirmQuoteDraft(message.uiArtifact, true)">
+                          确认提交报价
+                        </el-button>
+                        <el-button size="small" :loading="artifactBusy" @click="confirmQuoteDraft(message.uiArtifact, false)">
+                          取消
+                        </el-button>
+                      </template>
+                      <template v-if="canConfirmSupplierOrder(message.uiArtifact)">
+                        <el-button type="primary" size="small" :loading="supplierOrderBusy" @click="confirmSupplierOrder(true)">
+                          确认接单
+                        </el-button>
+                        <el-button size="small" :loading="supplierOrderBusy" @click="confirmSupplierOrder(false)">
+                          拒绝接单
+                        </el-button>
+                      </template>
+                      <template v-if="canBuyerActOnQuote(message.uiArtifact)">
+                        <el-button type="primary" size="small" :loading="confirmingOrder" @click="confirmBuyerOrder">
+                          确认下单
+                        </el-button>
+                        <el-button size="small" :loading="rejectingOrder" @click="rejectBuyerOrder">
+                          拒绝下单
+                        </el-button>
+                      </template>
+                    </div>
+                  </div>
                 </div>
               </div>
             </template>
@@ -98,11 +172,15 @@
               type="textarea"
               :rows="3"
               resize="none"
+              :disabled="isConversationClosed"
               placeholder="输入聊天消息"
               @keydown="handleKeydown"
             />
             <div class="proc-chat-input__actions">
-              <el-button type="primary" :loading="sending" :disabled="!inputText.trim()" @click="sendMessage">发送</el-button>
+              <span v-if="isConversationClosed" class="proc-chat-input__hint">当前会话已结束</span>
+              <el-button type="primary" :loading="sending" :disabled="isConversationClosed || !inputText.trim()" @click="sendMessage">
+                发送
+              </el-button>
             </div>
           </footer>
         </template>
@@ -116,21 +194,27 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from "vue";
-import { ChatDotRound } from "@element-plus/icons-vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { ChatDotRound, Download, Refresh, Search, Upload } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
-  awardPurchaseAiConversation,
+  confirmPurchaseAiConversationOrder,
   listPurchaseAiConversation,
   listPurchaseAiConversationMessages,
+  purchaseAiConversationDocumentUrl,
+  rejectPurchaseAiConversationOrder,
   resolvePurchaseAiConversation,
   sendPurchaseAiConversationMessage,
 } from "@/api/purchase/aiConversation";
 import {
+  confirmSupplierAiConversationOrder,
+  confirmSupplierAiConversationQuoteDraft,
   listSupplierAiConversation,
   listSupplierAiConversationMessages,
   resolveSupplierAiConversation,
   sendSupplierAiConversationMessage,
+  supplierAiConversationDocumentUrl,
+  uploadSupplierAiConversationFile,
 } from "@/api/supplier/aiConversation";
 import {
   listProcurementConversation,
@@ -144,9 +228,10 @@ const props = defineProps({
   title: { type: String, default: "" },
   resolvePayload: { type: Object, default: null },
   listParams: { type: Object, default: () => ({}) },
+  preferredSessionId: { type: [String, Number], default: null },
 });
 
-const emit = defineEmits(["update:modelValue", "resolved"]);
+const emit = defineEmits(["update:modelValue", "resolved", "supplier-order-confirmed"]);
 
 const visible = computed({
   get: () => props.modelValue,
@@ -157,12 +242,21 @@ const statusOptions = [
   { label: "已发询价", value: "inquiry_sent" },
   { label: "报价待确认", value: "quote_draft_from_file" },
   { label: "已报价", value: "quote_submitted" },
+  { label: "已生成订单", value: "order_created" },
+  { label: "采购已拒绝", value: "buyer_rejected" },
   { label: "已中标", value: "awarded" },
   { label: "未中标", value: "not_awarded" },
   { label: "已接单", value: "order_accepted" },
   { label: "已拒单", value: "order_rejected" },
 ];
 
+const terminalStatuses = new Set([
+  "buyer_rejected",
+  "not_awarded",
+  "order_rejected",
+  "order_finished",
+  "order_cancelled",
+]);
 const query = reactive({ keyword: "", status: "" });
 const sessions = ref([]);
 const currentSession = ref(null);
@@ -171,8 +265,16 @@ const inputText = ref("");
 const sessionLoading = ref(false);
 const messageLoading = ref(false);
 const sending = ref(false);
-const awarding = ref(false);
+const uploading = ref(false);
+const artifactBusy = ref(false);
+const supplierOrderBusy = ref(false);
+const confirmingOrder = ref(false);
+const rejectingOrder = ref(false);
 const messageBoxRef = ref(null);
+const fileInputRef = ref(null);
+const POLL_INTERVAL = 15000;
+const localErrorConfig = { showError: false };
+let pollTimer = null;
 
 const apiMap = {
   purchase: {
@@ -198,31 +300,45 @@ const apiMap = {
 const currentApi = computed(() => apiMap[props.mode] || apiMap.purchase);
 const dialogTitle = computed(() => props.title || "采购供应商会话");
 const sidebarTitle = computed(() => (props.mode === "supplier" ? "供应商会话列表" : "采购会话列表"));
-const canAwardCurrentSession = computed(
-  () => props.mode === "purchase" && currentSession.value?.status === "quote_submitted" && !!currentSession.value?.id,
-);
+const isConversationClosed = computed(() => terminalStatuses.has(currentSession.value?.status));
+const canUploadQuote = computed(() => props.mode === "supplier" && currentSession.value?.id);
 
 watch(
   () => props.modelValue,
   (value) => {
     if (!value) {
       inputText.value = "";
+      stopPolling();
+    } else {
+      startPolling();
     }
   },
 );
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+}
+
+onBeforeUnmount(() => {
+  stopPolling();
+  if (typeof document !== "undefined") {
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }
+});
 
 async function handleOpened() {
   if (props.resolvePayload && currentApi.value.resolve) {
     await resolveCurrentConversation();
   } else {
-    await loadSessions();
+    await loadSessions(props.preferredSessionId);
   }
+  startPolling();
 }
 
 async function resolveCurrentConversation() {
   sessionLoading.value = true;
   try {
-    const response = await currentApi.value.resolve(props.resolvePayload);
+    const response = await currentApi.value.resolve(props.resolvePayload, localErrorConfig);
     const resolved = response.data || response;
     emit("resolved", resolved);
     await loadSessions(resolved?.id);
@@ -233,64 +349,144 @@ async function resolveCurrentConversation() {
   }
 }
 
-async function loadSessions(preferredId) {
-  sessionLoading.value = true;
+async function loadSessions(preferredId, options = {}) {
+  if (!options.silent) {
+    sessionLoading.value = true;
+  }
   try {
+    const baseParams = props.listParams || {};
     const params = {
       pageNum: 1,
       pageSize: 50,
-      ...props.listParams,
-      keyword: query.keyword || undefined,
-      status: query.status || undefined,
+      ...baseParams,
+      keyword: query.keyword || baseParams.keyword || undefined,
+      status: query.status || baseParams.status || undefined,
     };
-    const response = await currentApi.value.list(params);
+    const response = await currentApi.value.list(params, localErrorConfig);
     sessions.value = response.rows || response.data || [];
     const target =
       sessions.value.find((item) => String(item.id) === String(preferredId)) ||
       sessions.value.find((item) => String(item.id) === String(currentSession.value?.id)) ||
       sessions.value[0];
     if (target) {
-      await selectSession(target);
+      await selectSession(target, options);
     } else {
       currentSession.value = null;
       messages.value = [];
     }
   } catch (error) {
-    ElMessage.error(error?.message || "加载采购会话失败");
+    if (!options.silent) {
+      ElMessage.error(error?.message || "加载采购会话失败");
+    }
   } finally {
-    sessionLoading.value = false;
+    if (!options.silent) {
+      sessionLoading.value = false;
+    }
   }
 }
 
-async function selectSession(session) {
+async function selectSession(session, options = {}) {
   currentSession.value = session;
-  await loadMessages();
+  await loadMessages(options);
+  if (options.silent) {
+    if (isConversationClosed.value) {
+      stopPolling();
+    }
+    return;
+  }
+  startPolling();
 }
 
-async function loadMessages() {
-  if (!currentSession.value?.id) return;
-  messageLoading.value = true;
-  try {
-    const response = await currentApi.value.messages(currentSession.value.id);
-    messages.value = response.data || [];
-    await scrollToBottom();
-  } catch (error) {
-    ElMessage.error(error?.message || "加载聊天记录失败");
-  } finally {
-    messageLoading.value = false;
+async function loadMessages(options = {}) {
+  if (!currentSession.value?.id) {
+    return;
   }
+  if (!options.silent) {
+    messageLoading.value = true;
+  }
+  try {
+    const response = await currentApi.value.messages(currentSession.value.id, localErrorConfig);
+    messages.value = response.data || response || [];
+    await nextTick();
+    scrollMessagesToBottom();
+  } catch (error) {
+    if (!options.silent) {
+      ElMessage.error(error?.message || "加载会话消息失败");
+    }
+  } finally {
+    if (!options.silent) {
+      messageLoading.value = false;
+    }
+  }
+}
+
+function scrollMessagesToBottom() {
+  const el = messageBoxRef.value;
+  if (el) {
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function isDocumentHidden() {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+function shouldPollConversation() {
+  return (
+    props.mode === "supplier" &&
+    visible.value &&
+    Boolean(currentSession.value?.id) &&
+    !isConversationClosed.value &&
+    !isDocumentHidden()
+  );
+}
+
+async function pollConversation() {
+  if (!shouldPollConversation()) {
+    stopPolling();
+    return;
+  }
+  await loadSessions(currentSession.value.id, { silent: true });
+  if (!shouldPollConversation()) {
+    stopPolling();
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  if (!shouldPollConversation()) {
+    return;
+  }
+  pollTimer = window.setInterval(() => {
+    pollConversation();
+  }, POLL_INTERVAL);
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    window.clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function handleVisibilityChange() {
+  if (isDocumentHidden()) {
+    stopPolling();
+    return;
+  }
+  startPolling();
+  pollConversation();
 }
 
 async function sendMessage() {
-  if (!currentSession.value?.id || !inputText.value.trim()) return;
+  if (!currentSession.value?.id || !inputText.value.trim()) {
+    return;
+  }
   sending.value = true;
-  const content = inputText.value.trim();
   try {
-    const response = await currentApi.value.send(currentSession.value.id, { content, attachments: [] });
-    const sent = response.data || response;
-    messages.value.push(sent);
+    await currentApi.value.send(currentSession.value.id, { content: inputText.value.trim(), attachments: [] }, localErrorConfig);
     inputText.value = "";
-    await scrollToBottom();
+    await loadMessages();
     await loadSessions(currentSession.value.id);
   } catch (error) {
     ElMessage.error(error?.message || "发送消息失败");
@@ -300,34 +496,291 @@ async function sendMessage() {
 }
 
 function handleKeydown(event) {
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     sendMessage();
   }
 }
 
-async function scrollToBottom() {
-  await nextTick();
-  const el = messageBoxRef.value;
-  if (el) {
-    el.scrollTop = el.scrollHeight;
+async function handleFileChange(event) {
+  const file = event.target.files?.[0];
+  if (!file || !currentSession.value?.id) {
+    return;
+  }
+  uploading.value = true;
+  try {
+    await uploadSupplierAiConversationFile(currentSession.value.id, file, localErrorConfig);
+    ElMessage.success("报价表已上传，系统将解析报价");
+    await loadMessages();
+    await loadSessions(currentSession.value.id);
+  } catch (error) {
+    ElMessage.error(error?.message || "上传报价表失败");
+  } finally {
+    uploading.value = false;
+    event.target.value = "";
   }
 }
 
+async function confirmQuoteDraft(artifact, confirmed) {
+  if (!currentSession.value?.id) {
+    return;
+  }
+  artifactBusy.value = true;
+  try {
+    await confirmSupplierAiConversationQuoteDraft(currentSession.value.id, {
+      orderId: artifact.orderId,
+      confirmed,
+    }, localErrorConfig);
+    ElMessage.success(confirmed ? "报价已提交给采购方" : "已取消本次报价草稿");
+    await loadMessages();
+    await loadSessions(currentSession.value.id);
+  } catch (error) {
+    ElMessage.error(error?.message || "确认报价草稿失败");
+  } finally {
+    artifactBusy.value = false;
+  }
+}
+
+async function confirmSupplierOrder(accepted) {
+  if (!currentSession.value?.id) {
+    return;
+  }
+  let reason = "";
+  if (!accepted) {
+    try {
+      const result = await ElMessageBox.prompt("请输入拒绝接单原因", "拒绝接单", {
+        confirmButtonText: "确认拒绝",
+        cancelButtonText: "取消",
+        inputPlaceholder: "拒绝原因",
+        inputType: "textarea",
+        inputValidator: (text) => Boolean(String(text || "").trim()) || "请填写拒绝原因",
+      });
+      reason = result.value || "";
+    } catch (error) {
+      return;
+    }
+  }
+  supplierOrderBusy.value = true;
+  try {
+    await confirmSupplierAiConversationOrder(currentSession.value.id, { accepted, reason }, localErrorConfig);
+    ElMessage.success(accepted ? "接单成功" : "已拒绝接单");
+    await loadMessages();
+    await loadSessions(currentSession.value.id);
+    emit("supplier-order-confirmed");
+  } catch (error) {
+    ElMessage.error(error?.message || "确认接单失败");
+  } finally {
+    supplierOrderBusy.value = false;
+  }
+}
+
+async function confirmBuyerOrder() {
+  if (!currentSession.value?.id) {
+    return;
+  }
+  confirmingOrder.value = true;
+  try {
+    const response = await confirmPurchaseAiConversationOrder(currentSession.value.id, localErrorConfig);
+    const orderNo = response?.data?.orderNo || response?.data?.order_no || "";
+    ElMessage.success(orderNo ? `采购订单 ${orderNo} 已生成` : "采购订单已生成");
+    await loadMessages();
+    await loadSessions(currentSession.value.id);
+  } catch (error) {
+    ElMessage.error(error?.message || "确认下单失败");
+  } finally {
+    confirmingOrder.value = false;
+  }
+}
+
+async function rejectBuyerOrder() {
+  if (!currentSession.value?.id) {
+    return;
+  }
+  try {
+    const result = await ElMessageBox.prompt("可填写拒绝原因，也可以直接确认。", "拒绝下单", {
+      confirmButtonText: "确认拒绝",
+      cancelButtonText: "取消",
+      inputPlaceholder: "拒绝原因",
+      inputType: "textarea",
+    });
+    rejectingOrder.value = true;
+    await rejectPurchaseAiConversationOrder(currentSession.value.id, { reason: result.value || "" }, localErrorConfig);
+    ElMessage.success("已通知供应商并结束当前会话");
+    await loadMessages();
+    await loadSessions(currentSession.value.id);
+  } catch (error) {
+    if (error !== "cancel" && error !== "close") {
+      ElMessage.error(error?.message || "拒绝下单失败");
+    }
+  } finally {
+    rejectingOrder.value = false;
+  }
+}
+
+function downloadDocument(artifact) {
+  const documentId = artifactDocumentId(artifact);
+  if (!documentId) {
+    return;
+  }
+  window.open(documentUrl(documentId), "_blank", "noopener");
+}
+
+function documentUrl(documentId) {
+  if (props.mode === "supplier") {
+    return supplierAiConversationDocumentUrl(documentId);
+  }
+  return purchaseAiConversationDocumentUrl(documentId);
+}
+
+function artifactType(artifact = {}) {
+  return String(artifact.type || "");
+}
+
+function artifactTitle(artifact = {}) {
+  const type = artifactType(artifact);
+  if (artifact.title) {
+    return artifact.title;
+  }
+  if (type === "inquiry_table") {
+    return "询价单";
+  }
+  if (type === "quote_draft_table") {
+    return "待确认报价单";
+  }
+  if (type === "quote_table") {
+    return "报价单";
+  }
+  if (type === "confirmation_card") {
+    return "接单确认";
+  }
+  if (type === "download_file") {
+    return "文件下载";
+  }
+  return "采购信息";
+}
+
+function artifactItems(artifact = {}) {
+  return Array.isArray(artifact.items) ? artifact.items : [];
+}
+
+function artifactTotal(artifact = {}) {
+  if (artifact.totalAmount === undefined || artifact.totalAmount === null || artifact.totalAmount === "") {
+    return "";
+  }
+  return formatMoney(artifact.totalAmount);
+}
+
+function artifactMessage(artifact = {}) {
+  return artifact.message || "";
+}
+
+function artifactFile(artifact = {}) {
+  if (artifact.downloadFile && typeof artifact.downloadFile === "object") {
+    return artifact.downloadFile;
+  }
+  if (artifact.file && typeof artifact.file === "object") {
+    return artifact.file;
+  }
+  return artifact;
+}
+
+function artifactDocumentId(artifact = {}) {
+  return artifactFile(artifact).documentId || "";
+}
+
+function artifactFilename(artifact = {}) {
+  return artifactFile(artifact).filename || "文件";
+}
+
+function isTableArtifact(artifact = {}) {
+  return ["inquiry_table", "quote_table", "quote_draft_table", "risk_parts_table"].includes(artifactType(artifact));
+}
+
+function isQuoteArtifact(artifact = {}) {
+  return ["quote_table", "quote_draft_table"].includes(artifactType(artifact));
+}
+
+function canConfirmQuoteDraft(artifact = {}) {
+  return props.mode === "supplier" && artifactType(artifact) === "quote_draft_table" && !isConversationClosed.value;
+}
+
+function canConfirmSupplierOrder(artifact = {}) {
+  return (
+    props.mode === "supplier" &&
+    artifactType(artifact) === "confirmation_card" &&
+    ["awarded", "order_created"].includes(currentSession.value?.status) &&
+    !isConversationClosed.value
+  );
+}
+
+function canBuyerActOnQuote(artifact = {}) {
+  return (
+    props.mode === "purchase" &&
+    artifactType(artifact) === "quote_table" &&
+    currentSession.value?.status === "quote_submitted" &&
+    !isConversationClosed.value
+  );
+}
+
+function messageClass(message) {
+  const role = String(message.role || "").toLowerCase();
+  if (role.includes("buyer") || role.includes("purchase")) {
+    return "is-buyer";
+  }
+  if (role.includes("supplier") || role.includes("vendor")) {
+    return "is-supplier";
+  }
+  return "is-system";
+}
+
+function avatarText(message) {
+  const role = String(message.role || "").toLowerCase();
+  if (role.includes("buyer") || role.includes("purchase")) {
+    return "采";
+  }
+  if (role.includes("supplier") || role.includes("vendor")) {
+    return "供";
+  }
+  return "AI";
+}
+
+function roleLabel(role) {
+  const value = String(role || "").toLowerCase();
+  if (value.includes("buyer") || value.includes("purchase")) {
+    return "采购方";
+  }
+  if (value.includes("supplier") || value.includes("vendor")) {
+    return "供应商";
+  }
+  if (value.includes("assistant")) {
+    return "采购助手";
+  }
+  return "系统";
+}
+
 function statusLabel(status) {
-  return Object.fromEntries(statusOptions.map((item) => [item.value, item.label]))[status] || "未知状态";
+  const statusMap = {
+    order_finished: "订单已结单",
+    order_cancelled: "订单已取消",
+  };
+  if (statusMap[status]) {
+    return statusMap[status];
+  }
+  const option = statusOptions.find((item) => item.value === status);
+  return option?.label || status || "未知";
 }
 
 function statusTagType(status) {
-  return {
-    inquiry_sent: "primary",
-    quote_draft_from_file: "warning",
-    quote_submitted: "success",
-    awarded: "success",
-    not_awarded: "info",
-    order_accepted: "success",
-    order_rejected: "danger",
-  }[status] || "info";
+  if (["quote_submitted", "order_created", "order_accepted", "order_finished"].includes(status)) {
+    return "success";
+  }
+  if (["buyer_rejected", "order_rejected", "not_awarded", "order_cancelled"].includes(status)) {
+    return "danger";
+  }
+  if (status === "quote_draft_from_file") {
+    return "warning";
+  }
+  return "info";
 }
 
 function unreadCount(session) {
@@ -335,126 +788,93 @@ function unreadCount(session) {
 }
 
 function formatTime(value) {
-  if (!value) return "-";
-  return String(value).replace("T", " ").slice(0, 19);
-}
-
-function messageClass(message) {
-  const role = normalizeMessageRole(message.role);
-  if (role === "assistant" || role === "ai" || role === "system") return "is-left";
-  if (role === "user") return "is-right";
-  if (props.mode === "supplier") {
-    return role === "supplier" ? "is-right" : "is-left";
+  if (!value) {
+    return "-";
   }
-  return role === "buyer" || role === "admin" ? "is-right" : "is-left";
-}
-
-async function awardCurrentSession() {
-  if (!canAwardCurrentSession.value || awarding.value) return;
-  try {
-    await ElMessageBox.confirm(
-      "确认后将选中该供应商报价并通知供应商确认接单，是否继续？",
-      "确认下单",
-      {
-        type: "warning",
-        confirmButtonText: "确认下单",
-        cancelButtonText: "取消",
-      },
-    );
-  } catch {
-    return;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
   }
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
-  awarding.value = true;
-  try {
-    const response = await awardPurchaseAiConversation(currentSession.value.id);
-    const updated = response.data || response;
-    if (updated?.id) {
-      currentSession.value = { ...currentSession.value, ...updated };
-    }
-    ElMessage.success("已确认下单，等待供应商确认接单");
-    await loadSessions(currentSession.value.id);
-    await loadMessages();
-  } catch (error) {
-    ElMessage.error(error?.message || "确认下单失败");
-  } finally {
-    awarding.value = false;
+function pad(value) {
+  return String(value).padStart(2, "0");
+}
+
+function formatMoney(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
   }
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(2) : String(value);
 }
 
-function avatarText(message) {
-  const name = message.senderName || roleLabel(message.role);
-  return String(name || "?").slice(0, 1);
-}
-
-function roleLabel(role) {
-  return {
-    buyer: "采购",
-    supplier: "供应商",
-    admin: "AI管理",
-    user: "用户",
-    assistant: "AI",
-    ai: "AI",
-    system: "系统",
-  }[normalizeMessageRole(role)] || "用户";
-}
-
-function normalizeMessageRole(role) {
-  const value = String(role || "").trim().toLowerCase();
-  if (["buyer", "purchase", "purchaser"].includes(value)) return "buyer";
-  if (["supplier", "vendor"].includes(value)) return "supplier";
-  if (["ai_admin", "admin"].includes(value)) return "admin";
-  if (["assistant", "ai", "system"].includes(value)) return value;
-  return "user";
+function formatNumber(value) {
+  if (value === undefined || value === null || value === "") {
+    return "-";
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    return String(value);
+  }
+  return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/\.?0+$/, "");
 }
 </script>
 
 <style scoped>
-:deep(.procurement-conversation-dialog) {
-  max-height: calc(100vh - 48px);
+:deep(.procurement-conversation-dialog.el-dialog) {
   display: flex;
+  max-height: calc(100vh - 48px);
   flex-direction: column;
   overflow: hidden;
 }
 
 :deep(.procurement-conversation-dialog .el-dialog__body) {
-  flex: 1;
   min-height: 0;
-  padding: 0 16px 16px;
+  flex: 1;
   overflow: hidden;
+  padding: 0;
 }
 
 .proc-chat-shell {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  height: min(72vh, calc(100vh - 150px));
-  min-height: 420px;
-  max-height: calc(100vh - 150px);
-  min-width: 0;
-  background: #f3f4f6;
+  grid-template-columns: 320px minmax(0, 1fr);
+  height: min(820px, calc(100vh - 120px));
+  max-height: calc(100vh - 120px);
+  min-height: 0;
+  overflow: hidden;
   border: 1px solid #e5e7eb;
+  background: #ffffff;
 }
 
 .proc-chat-sidebar {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
   min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 12px;
   padding: 14px;
-  background: #fff;
+  overflow: hidden;
   border-right: 1px solid #e5e7eb;
+  background: #f8fafc;
 }
 
-.proc-chat-sidebar__header {
+.proc-chat-sidebar__header,
+.proc-chat-main__header,
+.proc-chat-input__actions,
+.proc-artifact__header,
+.proc-artifact__actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
 }
 
-.proc-chat-sidebar__title {
-  font-size: 16px;
+.proc-chat-sidebar__title,
+.proc-chat-main__title {
   font-weight: 700;
-  color: #1f2937;
+  color: #111827;
 }
 
 .proc-chat-filter {
@@ -462,28 +882,25 @@ function normalizeMessageRole(role) {
 }
 
 .proc-chat-session-list {
-  flex: 1;
   min-height: 0;
+  flex: 1;
   overflow: auto;
 }
 
 .proc-chat-session {
   width: 100%;
-  display: block;
   margin-bottom: 10px;
   padding: 12px;
-  color: #374151;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
   text-align: left;
   cursor: pointer;
-  background: #f8fafc;
-  border: 1px solid #edf0f5;
-  border-radius: 8px;
 }
 
 .proc-chat-session.is-active {
-  color: #fff;
-  background: #2f80ed;
-  border-color: #2f80ed;
+  border-color: #409eff;
+  box-shadow: 0 0 0 1px rgba(64, 158, 255, 0.16);
 }
 
 .proc-chat-session__main,
@@ -497,186 +914,230 @@ function normalizeMessageRole(role) {
 .proc-chat-session__order {
   overflow: hidden;
   font-weight: 700;
+  color: #111827;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.proc-chat-session__meta {
-  margin-top: 6px;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+.proc-chat-session__meta,
 .proc-chat-session__footer {
   margin-top: 8px;
+  color: #6b7280;
   font-size: 12px;
 }
 
 .proc-chat-session__badge {
-  min-width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  min-width: 20px;
+  height: 20px;
   padding: 0 6px;
-  color: #fff;
-  background: #ef4444;
-  border-radius: 9px;
+  border-radius: 999px;
+  background: #f56c6c;
+  color: #ffffff;
+  text-align: center;
+  line-height: 20px;
 }
 
 .proc-chat-main {
   display: flex;
-  flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: #eef0f3;
+  flex-direction: column;
+  overflow: hidden;
+  background: #ffffff;
 }
 
 .proc-chat-main__header {
-  height: 68px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 24px;
-  background: #f8fafc;
-  border-bottom: 1px solid #d9dde5;
-}
-
-.proc-chat-main__title {
-  font-size: 16px;
-  font-weight: 700;
-  color: #111827;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e5e7eb;
 }
 
 .proc-chat-main__subtitle {
   margin-top: 4px;
-  font-size: 13px;
   color: #6b7280;
+  font-size: 13px;
 }
 
 .proc-chat-main__tools {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 10px;
-  flex-shrink: 0;
+}
+
+.proc-hidden-input {
+  display: none;
 }
 
 .proc-chat-messages {
-  flex: 1;
   min-height: 0;
-  padding: 22px 26px;
+  flex: 1;
   overflow: auto;
-}
-
-.proc-chat-empty,
-.proc-chat-main-empty {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  color: #9ca3af;
-}
-
-.proc-chat-empty .el-icon,
-.proc-chat-main-empty .el-icon {
-  font-size: 54px;
+  padding: 18px;
+  background: #f9fafb;
 }
 
 .proc-chat-message {
   display: flex;
-  align-items: flex-start;
   gap: 10px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
-.proc-chat-message.is-right {
+.proc-chat-message.is-buyer {
   flex-direction: row-reverse;
 }
 
 .proc-chat-avatar {
   width: 34px;
   height: 34px;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  background: #d1d5db;
+  flex: 0 0 34px;
   border-radius: 50%;
+  background: #334155;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 34px;
+  text-align: center;
 }
 
-.proc-chat-message.is-right .proc-chat-avatar {
-  background: #2f80ed;
+.proc-chat-message.is-buyer .proc-chat-avatar {
+  background: #2563eb;
+}
+
+.proc-chat-message.is-supplier .proc-chat-avatar {
+  background: #059669;
 }
 
 .proc-chat-bubble {
-  max-width: min(620px, 72%);
+  min-width: 0;
+  max-width: min(760px, calc(100% - 52px));
   padding: 12px 14px;
-  color: #1f2937;
-  background: #fff;
+  border: 1px solid #e5e7eb;
   border-radius: 8px;
-}
-
-.proc-chat-message.is-right .proc-chat-bubble {
-  background: #dbeafe;
+  background: #ffffff;
 }
 
 .proc-chat-bubble__sender {
   display: flex;
-  gap: 10px;
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: #6b7280;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: #374151;
+  font-size: 13px;
+  font-weight: 700;
 }
 
-.proc-chat-message.is-right .proc-chat-bubble__sender {
-  justify-content: flex-end;
+.proc-chat-bubble__sender span {
+  color: #9ca3af;
+  font-weight: 400;
 }
 
 .proc-chat-bubble__content {
-  line-height: 1.6;
   white-space: pre-wrap;
-  word-break: break-word;
+  line-height: 1.7;
+  color: #111827;
+}
+
+.proc-artifact {
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  background: #fbfdff;
+}
+
+.proc-artifact__header {
+  margin-bottom: 10px;
+  color: #111827;
+}
+
+.proc-artifact__header span,
+.proc-artifact__message {
+  color: #4b5563;
+}
+
+.proc-table-wrap {
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.proc-table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.proc-table th,
+.proc-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #edf2f7;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.proc-table th {
+  background: #f3f4f6;
+  color: #374151;
+  font-weight: 700;
+}
+
+.proc-artifact__actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-top: 12px;
 }
 
 .proc-chat-input {
   padding: 14px 18px;
-  background: #f8fafc;
-  border-top: 1px solid #d9dde5;
+  border-top: 1px solid #e5e7eb;
+  background: #ffffff;
 }
 
 .proc-chat-input__actions {
-  display: flex;
   justify-content: flex-end;
-  gap: 10px;
   margin-top: 10px;
 }
 
-@media (max-width: 960px) {
-  :deep(.procurement-conversation-dialog) {
+.proc-chat-input__hint {
+  color: #9ca3af;
+  font-size: 13px;
+}
+
+.proc-chat-empty,
+.proc-chat-main-empty {
+  display: flex;
+  height: 100%;
+  min-height: 220px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #9ca3af;
+}
+
+@media (max-width: 900px) {
+  :deep(.procurement-conversation-dialog.el-dialog) {
     width: calc(100vw - 24px) !important;
     max-height: calc(100vh - 24px);
   }
 
-  :deep(.procurement-conversation-dialog .el-dialog__body) {
-    padding: 0 10px 10px;
-  }
-
   .proc-chat-shell {
     grid-template-columns: 1fr;
-    height: calc(100vh - 120px);
-    min-height: 0;
+    height: calc(100vh - 96px);
+    max-height: calc(100vh - 96px);
   }
 
   .proc-chat-sidebar {
     max-height: 260px;
-    border-right: none;
+    min-height: 240px;
+    border-right: 0;
     border-bottom: 1px solid #e5e7eb;
+  }
+
+  .proc-chat-bubble {
+    max-width: calc(100% - 44px);
   }
 }
 </style>

@@ -37,13 +37,6 @@
         </template>
       </el-table-column>
       <el-table-column label="当前审批节点" align="center" prop="nodeName" width="120" />
-      <el-table-column label="审批来源" align="center" width="140">
-        <template #default="scope">
-          <el-tag :type="scope.row.sourceMode === 'legacy_pending' ? 'warning' : 'success'">
-            {{ approvalSourceLabel(scope.row.sourceMode) }}
-          </el-tag>
-        </template>
-      </el-table-column>
       <el-table-column label="提交时间" align="center" prop="createdAt" width="180">
         <template #default="scope">
           <span>{{ parseTime(scope.row.createdAt) }}</span>
@@ -90,9 +83,6 @@
           <el-descriptions-item label="加急状态">{{ detailData.request.urgencyLevel || '-' }}</el-descriptions-item>
           <el-descriptions-item label="总数量">{{ detailData.request.totalQuantity ?? '-' }}</el-descriptions-item>
           <el-descriptions-item label="当前节点">{{ detailData.task?.nodeName || '审批确认' }}</el-descriptions-item>
-          <el-descriptions-item label="审批来源">
-            {{ approvalSourceLabel(detailData.task?.sourceMode) }}
-          </el-descriptions-item>
           <el-descriptions-item label="审批状态">
             <el-tag :type="approvalStatusTag(detailData.request.approvalStatus)">
               {{ approvalStatusLabel(detailData.request.approvalStatus) }}
